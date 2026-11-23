@@ -777,8 +777,13 @@ export class Supervisor {
 		// From now on deliveries are refused, also those already waiting for the lock.
 		r.retired = true;
 		return r.lock.run(async () => {
-			await this.stopLocked(r, by);
-			await this.stopChild(r);
+			try {
+				await this.stopLocked(r, by);
+				await this.stopChild(r);
+			} catch (error) {
+				r.retired = false; // not archived after all: accept messages again
+				throw error;
+			}
 			this.clearTimers(r);
 			return { dropped: [...r.pending.inbox, ...r.pending.deferred, ...r.pending.inflight] };
 		});
