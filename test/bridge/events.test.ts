@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
+import { type Display, interpretEvent, summarizeCatchUp } from "../../src/extension/bridge/events.ts";
+import { BridgeState } from "../../src/extension/bridge/state.ts";
+import type { HelmEvent } from "../../src/protocol/events.ts";
+import { makeCaptain } from "./helpers.ts";
+
+let seq = 0;
+const time = "2026-03-01T12:00:00.000Z";
+function reply(
+	captainId: string,
+	text: string,
+	opts: { inReplyTo?: string; needsYouChanged?: boolean } = {},
+): HelmEvent {
+	return {
+		type: "captain.reply",
+		seq: ++seq,
+		time,
+		captainId,
+		threadId: `${captainId}-captain`,
+		text,
+		inReplyToUser: opts.inReplyTo !== undefined,
+		needsYouChanged: opts.needsYouChanged === true,
+		...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
+	};
+}
+function digest(captainId: string, needs: Array<[string, string]>, changed = true): HelmEvent {
+	return {
+		type: "digest.changed",
+		seq: ++seq,
+		time,
+		captainId,
+		digest: {
+			headline: "",
+			needsYou: needs.map(([id, text]) => ({ id, text })),
+			inProgress: [],
+			done: [],
+			updatedAt: time,
+		},
+		needsYouChanged: changed,
+	};
+}
+
+function stateWithBoard(): BridgeState {
+	const s = new BridgeState();
+	s.upsertCaptain({ id: "board", name: "Board", needsYou: [] });
+	s.upsertCaptain({ id: "docs", name: "Docs", needsYou: [] });
+	return s;
+}
+
+describe("bridge events", () => {
+	it("shows replies to the user and needs-you changes; other captain turns stay out", () => {
+		const s = stateWithBoard();
+		assert.deepEqual(interpretEvent(reply("board", "read crew reports"), s), []);
+		const shown = interpretEvent(reply("board", "Done. Merge PR #41?", { inReplyTo: "m-1" }), s);
+		assert.equal(shown.length, 1);
+		assert.equal(shown[0]?.type, "reply");
+		assert.equal(shown[0]?.type === "reply" && shown[0].details.captainName, "Board");
+		assert.equal(shown[0]?.type === "reply" && shown[0].details.inReplyTo, "m-1");
+		assert.equal(s.lastSpeaker?.captainId, "board");
+		assert.equal(s.lastSpeaker?.asked, true, "a reply ending in a question counts as asking");
+		assert.equal(s.cursor, seq);
+	});
+
+	it("needs-you: reports added items, and a pure removal as a change without additions", () => {
+		const s = stateWithBoard();
+		const added = interpretEvent(digest("board", [["n1", "Merge PR #41?"]]), s);
+		assert.equal(added[0]?.type === "needsYou" && added[0].details.added.length, 1);
+		assert.deepEqual(interpretEvent(digest("board", [["n1", "Merge PR #41?"]], false), s), []);
+		const removed = interpretEvent(digest("board", []), s);
+		assert.equal(removed[0]?.type === "needsYou" && removed[0].details.added.length, 0);
+		assert.deepEqual(s.captains.get("board")?.needsYou, []);
+	});
+
+	it("needs-you: a captain.list that already saw the change does not swallow the event", () => {
+		const s = stateWithBoard();
+		// route() refreshed the captains from helmd after the change but before its event arrived
+		s.upsertCaptain({ id: "board", name: "Board", needsYou: [{ id: "n1", text: "Merge PR #41?" }] });
+		const shown = interpretEvent(digest("board", [["n1", "Merge PR #41?"]]), s);
+		assert.deepEqual(shown[0]?.type === "needsYou" && shown[0].details.added, ["n1"]);
+	});
+
+	it("reports a failed captain thread and interrupted threads after a helmd restart", () => {
+		const s = stateWithBoard();
+		const err = interpretEvent(
+			{
+				type: "thread.state",
+				seq: ++seq,
+				time,
+				captainId: "board",
+				threadId: "board-captain",
+				state: "error",
+				prev: "running",
+				error: "overloaded",
+			},
+			s,
+		);
+		assert.match(err[0]?.type === "notice" ? err[0].details.text : "", /Board stopped with an error: overloaded/u);
+		const crewErr = interpretEvent(
+			{
+				type: "thread.state",
+				seq: ++seq,
+				time,
+				captainId: "board",
+				threadId: "board-3",
+				state: "error",
+				prev: "running",
+			},
+			s,
+		);
+		assert.deepEqual(crewErr, [], "crew errors go to the captain, not the user");
+		const restart = interpretEvent(
+			{ type: "daemon.started", seq: ++seq, time, pid: 1, version: "x", interrupted: ["board-3"] },
+			s,
+		);
+		assert.equal(restart[0]?.type, "notice");
+	});
+
+	it("tracks captain renames and user messages sent from elsewhere", () => {
+		const s = stateWithBoard();
+		const captain = makeCaptain("board", "Board v2", "p");
+		interpretEvent({ type: "captain.changed", seq: ++seq, time, captainId: "board", change: "updated", captain }, s);
+		assert.equal(s.captainName("board"), "Board v2");
+		interpretEvent(
+			{
+				type: "captain.message",
+				seq: ++seq,
+				time,
+				captainId: "board",
+				threadId: "board-captain",
+				messageId: "cli-1",
+				text: "from the CLI",
+				source: "user",
+				mode: "queue",
+				delivery: "started",
+			},
+			s,
+		);
+		assert.equal(s.recent.at(-1)?.text, "from the CLI");
+	});
+
+	it("catch-up: a few items are shown as they are; many become one summary", () => {
+		const s = stateWithBoard();
+		const few: Display[] = interpretEvent(reply("board", "one", { inReplyTo: "m" }), s, true);
+		assert.equal(summarizeCatchUp(few, s), few);
+		assert.equal(few[0]?.type === "reply" && few[0].details.catchUp, true);
+
+		const many: Display[] = [];
+		for (let i = 0; i < 5; i++)
+			many.push(...interpretEvent(reply("board", `reply ${i}`, { inReplyTo: `m${i}` }), s, true));
+		many.push(...interpretEvent(digest("docs", [["d1", "Approve the outline?"]]), s, true));
+		const summary = summarizeCatchUp(many, s);
+		assert.equal(summary.length, 1);
+		assert.equal(summary[0]?.type, "summary");
+		const text = summary[0]?.details.text ?? "";
+		assert.match(text, /Board replied 5 times\. Latest: "reply 4"/u);
+		assert.match(text, /Docs needs you: Approve the outline\?/u);
+	});
+});
+
+describe("bridge restore", () => {
+	it("reads the cursor from cursor entries and shown items, and the user messages in order", () => {
+		const e = (x: Partial<SessionEntry> & Record<string, unknown>): SessionEntry =>
+			({ id: "x", parentId: null, timestamp: time, ...x }) as SessionEntry;
+		const restored = restoreFromEntries([
+			e({ type: "custom", customType: CURSOR_ENTRY, data: { seq: 7 } }),
+			e({
+				type: "custom_message",
+				customType: "helm-routed",
+				content: "",
+				display: true,
+				details: {
+					messageId: "m1",
+					text: "fix it",
+					captainId: "board",
+					captainName: "Board",
+					step: "address",
+					delivery: "queue",
+				},
+			}),
+			e({
+				type: "custom_message",
+				customType: "helm-reply",
+				content: "",
+				display: true,
+				details: { captainId: "board", captainName: "Board", threadId: "board-captain", text: "ok", seq: 9 },
+			}),
+			e({
+				type: "custom_message",
+				customType: "helm-route-hint",
+				content: "",
+				display: false,
+				details: { messageId: "m2", text: "what now", reason: "unclear", note: "" },
+			}),
+		]);
+		assert.equal(restored.cursor, 9);
+		assert.deepEqual(
+			restored.userMessages.map((m) => [m.messageId, m.routedTo]),
+			[
+				["m1", "board"],
+				["m2", undefined],
+			],
+		);
+		assert.equal(restoreFromEntries([]).cursor, undefined);
+	});
+});

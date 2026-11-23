@@ -1,0 +1,363 @@
+/**
+ * Bridge slash commands (`BRIDGE_COMMANDS`): /captain, /to, /reroute, /helm-doctor. Output goes
+ * to `ctx.ui.notify` (shown in the chat, not persisted, not in the model's context): it answers a
+ * question the user just asked. Routed messages still go into the thread as `helm-routed`.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
+import type { CaptainCreateParams } from "../../protocol/methods.ts";
+import type { DeliveryMode } from "../../protocol/model.ts";
+import { BRIDGE_COMMANDS } from "../shared/messages.ts";
+import type { Bridge } from "./bridge.ts";
+import { PiRegistryClassifier } from "./classifier.ts";
+
+const [CAPTAIN, TO, REROUTE, DOCTOR] = BRIDGE_COMMANDS;
+const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "archive", "unarchive", "delete"] as const;
+
+function say(ctx: ExtensionCommandContext, text: string, level: "info" | "warning" | "error" = "info"): void {
+	if (ctx.hasUI) ctx.ui.notify(text, level);
+	else process.stderr.write(`${text}\n`);
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** Split off the first argument, which may be quoted. */
+export function splitFirst(args: string): { first: string; rest: string } {
+	const trimmed = args.trim();
+	const quoted = /^(?:"([^"]*)"|'([^']*)')\s*/u.exec(trimmed);
+	if (quoted) return { first: quoted[1] ?? quoted[2] ?? "", rest: trimmed.slice(quoted[0].length).trim() };
+	const space = trimmed.search(/\s/u);
+	return space < 0
+		? { first: trimmed, rest: "" }
+		: { first: trimmed.slice(0, space), rest: trimmed.slice(space).trim() };
+}
+
+/** `!queue` / `!steer` / `!interrupt` at the start of a /to message. */
+export function takeMode(text: string): { mode: DeliveryMode; text: string } {
+	const m = /^!(queue|steer|interrupt)(?=\s|$)\s*/iu.exec(text);
+	if (!m) return { mode: "queue", text };
+	return { mode: m[1]!.toLowerCase() as DeliveryMode, text: text.slice(m[0].length) };
+}
+
+/** `/captain new Name: purpose --alias x --dir ~/code/x`. */
+export function parseCaptainNew(args: string): {
+	name?: string;
+	purpose?: string;
+	alias?: string;
+	projectDir?: string;
+} {
+	let rest = args;
+	const out: { name?: string; purpose?: string; alias?: string; projectDir?: string } = {};
+	for (const flag of ["alias", "dir"] as const) {
+		const m = new RegExp(`--${flag}\\s+(?:"([^"]+)"|(\\S+))`, "u").exec(rest);
+		if (!m) continue;
+		const value = m[1] ?? m[2] ?? "";
+		if (flag === "alias") out.alias = value.replace(/^@/u, "");
+		else out.projectDir = value;
+		rest = rest.replace(m[0], " ");
+	}
+	rest = rest.trim();
+	const colon = rest.indexOf(":");
+	const name = (colon >= 0 ? rest.slice(0, colon) : rest).trim();
+	const purpose = colon >= 0 ? rest.slice(colon + 1).trim() : "";
+	if (name) out.name = name;
+	if (purpose) out.purpose = purpose;
+	return out;
+}
+
+function captainCompletions(bridge: Bridge, prefix: string): AutocompleteItem[] | null {
+	const p = prefix.toLowerCase();
+	const items = [...bridge.state.captains.values()]
+		.filter((c) => !c.archived)
+		.flatMap((c) => [c.id, ...(c.alias ? [c.alias] : [])].map((v) => ({ value: v, label: v, description: c.name })))
+		.filter((i) => i.value.toLowerCase().startsWith(p));
+	return items.length > 0 ? items : null;
+}
+
+export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
+	pi.registerCommand(CAPTAIN, {
+		description: "Captains: new | list | show <captain> | archive | unarchive | delete <captain>",
+		getArgumentCompletions(prefix) {
+			const { first, rest } = splitFirst(prefix);
+			if (!prefix.includes(" ")) {
+				const items = CAPTAIN_SUBCOMMANDS.filter((s) => s.startsWith(first)).map((s) => ({ value: s, label: s }));
+				return items.length > 0 ? items : null;
+			}
+			const captains = captainCompletions(bridge, rest);
+			return captains?.map((c) => ({ ...c, value: `${first} ${c.value}` })) ?? null;
+		},
+		async handler(args, ctx) {
+			bridge.bind(ctx);
+			const { first, rest } = splitFirst(args);
+			const sub = first.toLowerCase() || "list";
+			try {
+				if (sub === "new") return await captainNew(bridge, ctx, rest);
+				if (sub === "list") return await captainList(bridge, ctx, rest === "--all" || rest === "all");
+				if (sub === "show") return await captainShow(bridge, ctx, rest);
+				if (sub === "archive" || sub === "unarchive" || sub === "delete")
+					return await captainLifecycle(bridge, ctx, sub, rest);
+				say(ctx, `Unknown subcommand "${sub}". Use: /captain ${CAPTAIN_SUBCOMMANDS.join(" | ")}`, "warning");
+			} catch (error) {
+				say(ctx, `/captain ${sub} failed: ${errorText(error)}`, "error");
+			}
+		},
+	});
+
+	pi.registerCommand(TO, {
+		description: "Send a message to a captain: /to <captain> [!steer|!interrupt] <message>",
+		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : captainCompletions(bridge, prefix)),
+		async handler(args, ctx) {
+			bridge.bind(ctx);
+			const { first, rest } = splitFirst(args);
+			const { mode, text } = takeMode(rest);
+			if (!first || !text.trim()) return say(ctx, "Usage: /to <captain> [!steer|!interrupt] <message>", "warning");
+			try {
+				const target = await bridge.resolveCaptain(first);
+				if (!target.ok) return say(ctx, target.error, "warning");
+				await bridge.sendToCaptain({
+					captainId: target.captain.captain.id,
+					text: text.trim(),
+					mode,
+					messageId: `m-${randomUUID()}`,
+					step: "command",
+					note: "/to",
+				});
+			} catch (error) {
+				say(ctx, `Not sent: ${errorText(error)}. Your message: ${text.trim()}`, "error");
+				ctx.ui.setEditorText(`/to ${args}`);
+			}
+		},
+	});
+
+	pi.registerCommand(REROUTE, {
+		description: "Move your last message to another captain and record the correction: /reroute <captain>",
+		getArgumentCompletions: (prefix) => captainCompletions(bridge, prefix),
+		async handler(args, ctx) {
+			bridge.bind(ctx);
+			const ref = args.trim();
+			if (!ref) return say(ctx, "Usage: /reroute <captain>", "warning");
+			try {
+				await reroute(bridge, ctx, ref);
+			} catch (error) {
+				say(ctx, `/reroute failed: ${errorText(error)}`, "error");
+			}
+		},
+	});
+
+	pi.registerCommand(DOCTOR, {
+		description: "Check Helm: connection, daemon, router config, classifier in use (--live makes one classifier call)",
+		async handler(args, ctx) {
+			bridge.bind(ctx);
+			say(ctx, await doctorReport(bridge, ctx, args.includes("--live")));
+		},
+	});
+}
+
+async function captainNew(bridge: Bridge, ctx: ExtensionCommandContext, args: string): Promise<void> {
+	const parsed = parseCaptainNew(args);
+	if (ctx.hasUI) {
+		parsed.name ??= (await ctx.ui.input("Captain name", "e.g. Board"))?.trim() || undefined;
+		if (!parsed.name) return say(ctx, "Cancelled.");
+		parsed.purpose ??=
+			(await ctx.ui.input(`What does ${parsed.name} own?`, "One or two sentences"))?.trim() || undefined;
+		if (!parsed.purpose) return say(ctx, "Cancelled: a captain needs a purpose.");
+		if (parsed.projectDir === undefined && !args.trim()) {
+			const dir = (await ctx.ui.input("Project directory (optional)", "absolute path, or leave empty"))?.trim();
+			if (dir) parsed.projectDir = dir;
+		}
+	}
+	if (!parsed.name || !parsed.purpose)
+		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path]", "warning");
+	const client = await bridge.client();
+	const params: CaptainCreateParams = { name: parsed.name, purpose: parsed.purpose };
+	if (parsed.alias) params.alias = parsed.alias;
+	if (parsed.projectDir) params.projectDir = parsed.projectDir;
+	const { captain } = await client.request("captain.create", params);
+	bridge.state.upsertCaptain({
+		id: captain.id,
+		name: captain.name,
+		needsYou: [],
+		...(captain.alias ? { alias: captain.alias } : {}),
+	});
+	say(
+		ctx,
+		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). Address it with @${captain.alias ?? captain.id}.`,
+	);
+}
+
+async function captainList(bridge: Bridge, ctx: ExtensionCommandContext, all: boolean): Promise<void> {
+	const infos = await bridge.listCaptains(all);
+	if (infos.length === 0) return say(ctx, "No captains yet. Create one with /captain new, or just say what you need.");
+	const lines = infos.map((i) => {
+		const c = i.captain;
+		const alias = c.alias ? ` @${c.alias}` : "";
+		const archived = c.state === "archived" ? " [archived]" : "";
+		const needs = i.digest.needsYou.length ? ` · needs you: ${i.digest.needsYou.length}` : "";
+		const head = i.digest.headline ? ` · ${i.digest.headline}` : "";
+		return `${c.name} (${c.id}${alias})${archived} · ${i.thread.state} · crew ${i.crew.running}/${i.crew.total}${needs}${head}`;
+	});
+	say(ctx, lines.join("\n"));
+}
+
+async function captainShow(bridge: Bridge, ctx: ExtensionCommandContext, ref: string): Promise<void> {
+	if (!ref) return say(ctx, "Usage: /captain show <captain>", "warning");
+	const target = await bridge.resolveCaptain(ref, { includeArchived: true });
+	if (!target.ok) return say(ctx, target.error, "warning");
+	const client = await bridge.client();
+	const info = await client.request("captain.get", { captainId: target.captain.captain.id });
+	const c = info.captain;
+	const lines = [
+		`${c.name} (${c.id}${c.alias ? `, @${c.alias}` : ""}) · ${c.state}`,
+		`Purpose: ${c.purpose}`,
+		`Project: ${c.projectDir ?? "(none)"} · model ${c.model.provider}/${c.model.id}`,
+		`Thread ${info.thread.id}: ${info.thread.state}`,
+		`Headline: ${info.digest.headline || "(none)"}`,
+		...info.digest.needsYou.map((i) => `Needs you: ${i.text}`),
+		...info.digest.inProgress.map((i) => `In progress: ${i.text}`),
+		...info.crewThreads.map((t) => `Crew ${t.id} (${t.name}): ${t.state}`),
+		`Drive: ${info.drivePath}`,
+	];
+	say(ctx, lines.join("\n"));
+}
+
+async function captainLifecycle(
+	bridge: Bridge,
+	ctx: ExtensionCommandContext,
+	sub: "archive" | "unarchive" | "delete",
+	args: string,
+): Promise<void> {
+	const { first: ref, rest } = splitFirst(args);
+	if (!ref) return say(ctx, `Usage: /captain ${sub} <captain>`, "warning");
+	const target = await bridge.resolveCaptain(ref, { includeArchived: true });
+	if (!target.ok) return say(ctx, target.error, "warning");
+	const id = target.captain.captain.id;
+	const name = target.captain.captain.name;
+	const client = await bridge.client();
+	if (sub === "archive") {
+		await client.request("captain.archive", { captainId: id });
+		return say(ctx, `Archived ${name}.`);
+	}
+	if (sub === "unarchive") {
+		await client.request("captain.unarchive", { captainId: id });
+		return say(ctx, `Unarchived ${name}.`);
+	}
+	const confirmed = rest.includes("--yes")
+		? true
+		: ctx.hasUI
+			? await ctx.ui.confirm(`Delete ${name}?`, "Its Drive, threads and sessions are removed. This cannot be undone.")
+			: false;
+	if (!confirmed) return say(ctx, ctx.hasUI ? "Not deleted." : `Add --yes to delete ${name}.`);
+	await client.request("captain.delete", { captainId: id, removeWorktrees: rest.includes("--worktrees") });
+	bridge.state.captains.delete(id);
+	say(ctx, `Deleted ${name}.`);
+}
+
+async function reroute(bridge: Bridge, ctx: ExtensionCommandContext, ref: string): Promise<void> {
+	const last = bridge.state.lastUserMessage;
+	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
+	const target = await bridge.resolveCaptain(ref);
+	if (!target.ok) return say(ctx, target.error, "warning");
+	const toId = target.captain.captain.id;
+	if (last.routedTo === toId) return say(ctx, `Your last message already went to ${target.captain.captain.name}.`);
+	const client = await bridge.client();
+	const from = last.routedTo;
+	try {
+		const result = await client.request("routing.correct", {
+			messageId: last.messageId,
+			toCaptainId: toId,
+			resend: true,
+		});
+		bridge.state.markRouted(last.messageId, toId);
+		const details = {
+			messageId: result.send?.messageId ?? last.messageId,
+			text: last.text,
+			captainId: toId,
+			captainName: target.captain.captain.name,
+			step: "command" as const,
+			delivery: "queue" as const,
+		};
+		bridge.emitter.routed(from ? { ...details, reroutedFrom: bridge.state.captainName(from) } : details);
+		say(ctx, `Moved to ${target.captain.captain.name}; the correction is recorded for the router.`);
+	} catch (error) {
+		if (!isHelmError(error, ErrorCode.NotImplemented) && !isHelmError(error, ErrorCode.MethodNotFound)) throw error;
+		// helmd without routing.correct: resend ourselves; the correction cannot be recorded.
+		const req = {
+			captainId: toId,
+			text: last.text,
+			mode: "queue" as const,
+			messageId: last.messageId,
+			step: "command" as const,
+			note: `reroute${from ? ` from ${from}` : ""} (routing.correct unavailable)`,
+		};
+		await bridge.sendToCaptain(from ? { ...req, reroutedFrom: from } : req);
+		say(ctx, `Moved to ${target.captain.captain.name} (helmd could not record the correction).`, "warning");
+	}
+}
+
+export async function doctorReport(bridge: Bridge, ctx: ExtensionCommandContext, live: boolean): Promise<string> {
+	const lines: string[] = ["Helm doctor"];
+	lines.push(`mode: ${ctx.mode} · HELM_HOME ${bridge.helm.paths.home}`);
+	try {
+		const client = await bridge.client();
+		const hello = client.hello;
+		lines.push(`connection: ${client.status} · socket ${hello.daemon.socket}`);
+		const status = await client.request("status", {});
+		lines.push(
+			`helmd ${status.daemon.version} pid ${status.daemon.pid} · up ${status.daemon.uptimeSeconds}s · events head ${status.headSeq}`,
+			`captains ${status.counts.captains} · threads ${status.counts.threads} · running ${status.counts.running} · processes ${status.counts.processes}`,
+		);
+		const { config, warnings } = await client.request("config.get", {});
+		lines.push(
+			`router: minConfidence ${config.router.minConfidence} · minMargin ${config.router.minMargin} · timeout ${config.router.timeoutMs} ms`,
+		);
+		for (const w of warnings) lines.push(`config warning: ${w}`);
+		await bridge.refreshConfig();
+	} catch (error) {
+		lines.push(`helmd: NOT CONNECTED (${errorText(error)})`);
+	}
+	lines.push(`bridge: events cursor ${bridge.state.cursor}`);
+
+	bridge.resetClassifier();
+	const classifier = bridge.classifier(ctx);
+	const description = await classifier.describe?.();
+	if (description?.model) {
+		lines.push(`classifier: ${description.model} via ${description.endpoint ?? "?"}`);
+	} else {
+		lines.push("classifier: none available; messages without an @address go to the bridge model");
+	}
+	for (const t of description?.tried ?? []) lines.push(`  ${t.model}: ${t.status}`);
+	if (live && description?.model) {
+		const started = Date.now();
+		const scores = await classifier.classify(
+			{
+				message: "yes, merge it",
+				now: Date.now(),
+				captains: [
+					{ id: "board", name: "Board", purpose: "The board web app", needsYou: ["Merge PR #41?"] },
+					{ id: "docs", name: "Docs", purpose: "User documentation", needsYou: [] },
+				],
+				lastSpeaker: { captainId: "board", at: Date.now() - 60_000, text: "Tests pass. Merge PR #41?", asked: true },
+				recent: [],
+				corrections: [],
+			},
+			AbortSignal.timeout(15_000),
+		);
+		lines.push(
+			scores
+				? `live call: ${scores.model} answered in ${Date.now() - started} ms: ${Object.entries(scores.probabilities)
+						.map(([k, v]) => `${k} ${v.toFixed(2)}`)
+						.join(", ")}`
+				: `live call failed: ${classifier.lastError ?? "unknown error"}`,
+		);
+	} else if (!live && description?.model) {
+		lines.push("(/helm-doctor --live makes one classifier call)");
+	}
+	if (classifier instanceof PiRegistryClassifier && classifier.lastError)
+		lines.push(`last classifier error: ${classifier.lastError}`);
+	return lines.join("\n");
+}

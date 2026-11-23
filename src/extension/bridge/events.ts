@@ -1,0 +1,174 @@
+/**
+ * helmd events → items in the bridge thread. `interpretEvent` updates `BridgeState` and returns
+ * what to show; `summarizeCatchUp` folds what happened while the bridge was closed into a short
+ * summary when there is a lot. Both are pure apart from the state they are handed.
+ *
+ * Shown (DESIGN.md "The router"): a captain reply when it answers a user message or the
+ * captain's needs-you list changed; needs-you changes; failures of a captain's own thread; helmd
+ * restarts that interrupted threads. Other captain turns stay out of the thread and only move the
+ * digest (the ui module's widget).
+ */
+
+import type { HelmEvent } from "../../protocol/events.ts";
+import type { HelmNeedsYouDetails, HelmNoticeDetails, HelmReplyDetails } from "../shared/messages.ts";
+import type { BridgeState } from "./state.ts";
+
+export type Display =
+	| { type: "reply"; details: HelmReplyDetails }
+	| { type: "needsYou"; details: HelmNeedsYouDetails }
+	| { type: "notice"; details: HelmNoticeDetails }
+	/** A notice the model should see (catch-up summary). */
+	| { type: "summary"; details: HelmNoticeDetails };
+
+/** At most this many catch-up items are shown one by one; more are summarized. */
+export const CATCH_UP_INLINE = 4;
+
+function eventTime(event: HelmEvent): number {
+	const t = Date.parse(event.time);
+	return Number.isFinite(t) ? t : Date.now();
+}
+
+function endsWithQuestion(text: string): boolean {
+	return /\?\s*$/u.test(text.trim());
+}
+
+/** Apply one event to the state and return what to put into the thread. */
+export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = false): Display[] {
+	if (event.seq > state.cursor) state.cursor = event.seq;
+	switch (event.type) {
+		case "captain.changed": {
+			const c = event.captain;
+			if (event.change === "deleted") {
+				state.captains.delete(c.id);
+			} else {
+				const known = { id: c.id, name: c.name, needsYou: state.captains.get(c.id)?.needsYou ?? [] };
+				state.upsertCaptain(
+					c.alias
+						? { ...known, alias: c.alias, archived: c.state === "archived" }
+						: { ...known, archived: c.state === "archived" },
+				);
+			}
+			return [];
+		}
+		case "digest.changed": {
+			const prev = state.captains.get(event.captainId);
+			const before = state.needsYouSeen.get(event.captainId) ?? new Set<string>();
+			const items = event.digest.needsYou;
+			state.upsertCaptain({ id: event.captainId, name: prev?.name ?? event.captainId, needsYou: items });
+			state.needsYouSeen.set(event.captainId, new Set(items.map((i) => i.id)));
+			if (!event.needsYouChanged) return [];
+			const added = items.filter((i) => !before.has(i.id)).map((i) => i.id);
+			if (added.length === 0 && items.length === before.size && items.every((i) => before.has(i.id))) return [];
+			return [
+				{
+					type: "needsYou",
+					details: {
+						captainId: event.captainId,
+						captainName: state.captainName(event.captainId),
+						items: items.map((i) => ({ ...i })),
+						added,
+						seq: event.seq,
+					},
+				},
+			];
+		}
+		case "captain.message": {
+			// Messages the user sent from elsewhere (`helm send`) still belong to the conversation.
+			if (event.source === "user" && !state.isOwnMessage(event.messageId)) {
+				state.addTurn({ from: "user", to: event.captainId, text: event.text, at: eventTime(event) });
+			}
+			return [];
+		}
+		case "captain.reply": {
+			if (!event.inReplyToUser && !event.needsYouChanged) return [];
+			const at = eventTime(event);
+			const asked = event.needsYouChanged || endsWithQuestion(event.text);
+			state.lastSpeaker = { captainId: event.captainId, at, text: event.text, asked };
+			state.addTurn({ from: event.captainId, text: event.text, at, asked });
+			const details: HelmReplyDetails = {
+				captainId: event.captainId,
+				captainName: state.captainName(event.captainId),
+				threadId: event.threadId,
+				text: event.text,
+				seq: event.seq,
+			};
+			if (event.inReplyTo) details.inReplyTo = event.inReplyTo;
+			if (catchUp) details.catchUp = true;
+			return [{ type: "reply", details }];
+		}
+		case "thread.state": {
+			const isCaptainThread = event.threadId === `${event.captainId}-captain`;
+			if (!isCaptainThread || event.state !== "error") return [];
+			return [
+				{
+					type: "notice",
+					details: {
+						level: "warning",
+						text: `${state.captainName(event.captainId)} stopped with an error${event.error ? `: ${event.error}` : ""}. Send it a message to retry.`,
+						captainId: event.captainId,
+						threadId: event.threadId,
+						threadState: event.state,
+					},
+				},
+			];
+		}
+		case "daemon.started": {
+			if (event.interrupted.length === 0) return [];
+			return [
+				{
+					type: "notice",
+					details: {
+						level: "warning",
+						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their captains have been told.`,
+					},
+				},
+			];
+		}
+		default:
+			return [];
+	}
+}
+
+function excerpt(text: string, max: number): string {
+	const flat = text.replace(/\s+/gu, " ").trim();
+	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+/**
+ * What to show for the events of a catch-up. A few items are shown as they are; more become one
+ * summary: per captain the number of replies and the latest one, the needs-you items that are
+ * still open, and warnings.
+ */
+export function summarizeCatchUp(items: Display[], state: BridgeState): Display[] {
+	if (items.length <= CATCH_UP_INLINE) return items;
+	const replies = new Map<string, HelmReplyDetails[]>();
+	const needs = new Map<string, HelmNeedsYouDetails>();
+	const warnings: string[] = [];
+	for (const item of items) {
+		if (item.type === "reply") {
+			const list = replies.get(item.details.captainId) ?? [];
+			list.push(item.details);
+			replies.set(item.details.captainId, list);
+		} else if (item.type === "needsYou") {
+			needs.set(item.details.captainId, item.details); // the latest list wins
+		} else if (item.details.level !== "info") {
+			warnings.push(item.details.text);
+		}
+	}
+	const lines: string[] = [];
+	const captainIds = new Set([...replies.keys(), ...needs.keys()]);
+	for (const id of captainIds) {
+		const name = state.captainName(id);
+		const list = replies.get(id);
+		if (list && list.length > 0) {
+			const latest = list[list.length - 1]!;
+			const count = list.length === 1 ? "replied" : `replied ${list.length} times`;
+			lines.push(`- ${name} ${count}. Latest: "${excerpt(latest.text, 400)}" (/thread ${latest.threadId})`);
+		}
+		const open = needs.get(id)?.items ?? [];
+		if (open.length > 0) lines.push(`- ${name} needs you: ${open.map((i) => i.text).join("; ")}`);
+	}
+	for (const warning of warnings) lines.push(`- ${warning}`);
+	const text = `While the bridge was closed (${items.length} updates):\n${lines.join("\n")}`;
+	return [{ type: "summary", details: { level: "info", text } }];
+}
