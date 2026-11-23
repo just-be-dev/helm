@@ -344,6 +344,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				const archived = sup.updateThread(thread.id, { state: "archived", archivedAt: now, queuedSince: undefined });
 				ctx.publish({ type: "thread.archived", captainId: captain.id, threadId: thread.id, thread: archived });
 			}
+			sup.forget(thread.id);
 			if (params.removeWorktrees && thread.worktree) {
 				try {
 					await removeWorktree(thread.worktree.repo, thread.worktree.path, true);
@@ -543,6 +544,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			try {
 				await removeWorktree(thread.worktree.repo, thread.worktree.path);
 			} catch (error) {
+				sup.unretire(thread.id);
 				if (sup.thread(thread.id).state !== "stopped") sup.updateThread(thread.id, { state: "stopped" });
 				throw invalidState(
 					`could not remove the worktree (${errorMessage(error)}); the thread is stopped but not archived. Commit or discard its changes, or archive without removeWorktree.`,
@@ -557,6 +559,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			needs: undefined,
 		});
 		ctx.publish({ type: "thread.archived", captainId: thread.captainId, threadId: thread.id, thread: archived });
+		sup.forget(thread.id);
 		return { thread: archived };
 	});
 

@@ -135,6 +135,8 @@ class ThreadRunner {
 	/** Why helmd killed the child, for the error message. */
 	killNote: string | undefined;
 	restartAfterRun = false;
+	/** Being archived or deleted: refuse deliveries and start nothing. */
+	retired = false;
 	// report loop guard (crew threads)
 	lastReportText: string | undefined;
 	talkStreak = 0;
@@ -327,6 +329,7 @@ export class Supervisor {
 
 	private async deliverLocked(r: ThreadRunner, d: Delivery): Promise<DeliveryOutcome> {
 		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		if (r.retired || this.runners.get(r.id) !== r) throw invalidState(`thread ${r.id} is being archived`);
 		const thread = this.thread(r.id);
 		this.assertDeliverable(thread);
 		if (d.source === "captain" || d.source === "user") r.ask = undefined; // an answer arrived
@@ -356,7 +359,9 @@ export class Supervisor {
 				this.persist(r);
 				throw new HelmError(ErrorCode.PiError, `${r.id}: ${errorMessage(error)}; the message is kept for the next run`);
 			}
-			const current = r.run;
+			// If the run settled while Pi answered, its finishRun is queued behind us and will look
+			// for this message in Pi's queue (recoverStranded).
+			const current = r.run ?? (run.finished ? undefined : run);
 			if (disposition === "queued" && current) {
 				current.deliveries.push(d);
 				current.queued.push(d);
@@ -365,8 +370,10 @@ export class Supervisor {
 			}
 			// "started": the run settled just before and Pi started a new one with this message
 			// (run_start created its record). "handled": an extension consumed it.
-			if (current) current.deliveries.push(d);
-			else if (disposition === "started") r.attach.push(d);
+			if (disposition === "started") {
+				if (r.run) r.run.deliveries.push(d);
+				else r.attach.push(d);
+			} else if (current) current.deliveries.push(d);
 			return disposition === "started" ? "started" : "queued";
 		}
 
@@ -414,7 +421,7 @@ export class Supervisor {
 	 * reports). Needs a slot; waits for one when none is free. Returns whether a run started.
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {
-		if (this.closing || r.run) return false;
+		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return false;
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || thread.state === "archived" || thread.heldBy) return false;
 		const captain = this.ctx.store.getCaptain(thread.captainId);
@@ -547,15 +554,21 @@ export class Supervisor {
 
 	/** A run could not start: keep the messages, release the slot, and set `error`. */
 	private failStart(r: ThreadRunner, kept: Delivery[], message: string): void {
+		this.slots.release(r.id);
+		if (this.closing) {
+			// Shutdown stopped the child mid-start: deliver these after the restart.
+			r.pending.inbox.unshift(...kept);
+			this.persist(r);
+			return;
+		}
 		r.pending.deferred.unshift(...kept);
 		this.persist(r);
-		this.slots.release(r.id);
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
 		this.log.warn(`${r.id}: ${message}`);
 		const after = this.updateThread(r.id, { state: "error", error: message, queuedSince: undefined });
 		if (after.role === "crew") {
-			this.addReport(after.captainId, {
+			const item: ReportItem = {
 				threadId: after.id,
 				name: after.name,
 				state: "error",
@@ -563,7 +576,8 @@ export class Supervisor {
 				error: message,
 				note: "Its messages are kept and will be delivered with the next one.",
 				time: new Date().toISOString(),
-			});
+			};
+			this.guardedReport(r, after, item, kept, true);
 		}
 	}
 
@@ -620,7 +634,13 @@ export class Supervisor {
 		// The slot is still ours: finishRun for the aborted run runs after us and sees the new run.
 		if (!this.slots.tryAcquire(r.id, this.thread(r.id).captainId))
 			this.slots.forceHold(r.id, this.thread(r.id).captainId);
-		await this.startRunLocked(r, [d], userIds);
+		try {
+			await this.startRunLocked(r, [d], userIds);
+		} catch (error) {
+			r.pending.deferred.push(...carried);
+			this.persist(r);
+			throw error;
+		}
 		// Messages that were queued behind the aborted run follow the new message.
 		const next = r.run;
 		const child = r.child;
@@ -630,7 +650,11 @@ export class Supervisor {
 				continue;
 			}
 			try {
-				const disposition = await child.prompt(q.text, "followUp");
+				const disposition = await withTimeout(
+					child.prompt(q.text, "followUp"),
+					this.options.commandTimeoutMs,
+					"Pi did not accept a carried message in time",
+				);
 				next.deliveries.push(q);
 				if (disposition === "queued") next.queued.push(q);
 			} catch {
@@ -692,7 +716,9 @@ export class Supervisor {
 			run.abortReason = reason;
 			run.stoppedBy = by;
 			const carried = await this.abortLocked(r, run);
-			r.pending.deferred.push(...carried);
+			// After a stop they ride with the next message; after a release they go out on reclaim.
+			if (reason === "release") r.pending.inbox.push(...carried);
+			else r.pending.deferred.push(...carried);
 			if (run.settled) await this.finishRun(r, run);
 			else await this.endRunWithoutSettle(r, run, "stopped");
 		}
@@ -736,26 +762,45 @@ export class Supervisor {
 		return r.lock.run(async () => {
 			this.updateThread(threadId, { heldBy: undefined });
 			const delivered = r.pending.inbox.length;
-			if (delivered > 0) await this.drainLocked(r);
+			await this.drainLocked(r); // also held crew reports of a captain
 			return { thread: this.thread(threadId), delivered };
 		});
 	}
 
-	/** Stop the run and the process, then drop the runner (thread.archive, captain delete). */
+	/**
+	 * Stop the run and the process and refuse further messages (thread.archive, captain delete).
+	 * Returns the messages that would be dropped; `forget` drops them, `unretire` undoes this.
+	 */
 	async retire(threadId: string, by: Actor): Promise<{ dropped: Delivery[] }> {
-		const r = this.runners.get(threadId);
-		if (!r) return { dropped: [] };
+		if (!this.ctx.store.getThread(threadId)) return { dropped: [] };
+		const r = this.runner(threadId);
+		// From now on deliveries are refused, also those already waiting for the lock.
+		r.retired = true;
 		return r.lock.run(async () => {
 			await this.stopLocked(r, by);
 			await this.stopChild(r);
-			const dropped = [...r.pending.inbox, ...r.pending.deferred, ...r.pending.inflight];
+			this.clearTimers(r);
+			return { dropped: [...r.pending.inbox, ...r.pending.deferred, ...r.pending.inflight] };
+		});
+	}
+
+	/** The thread is archived (or gone): drop its runner and token. */
+	forget(threadId: string): void {
+		const r = this.runners.get(threadId);
+		if (r) {
+			this.clearTimers(r);
+			r.retired = true;
 			r.pending = { ...emptyPending(), reports: r.pending.reports };
 			this.persist(r);
-			this.clearTimers(r);
-			this.runners.delete(threadId);
-			this.ctx.tokens.revoke(threadId);
-			return { dropped };
-		});
+		}
+		this.runners.delete(threadId);
+		this.ctx.tokens.revoke(threadId);
+	}
+
+	/** Archiving failed after `retire`: accept messages again. */
+	unretire(threadId: string): void {
+		const r = this.runners.get(threadId);
+		if (r) r.retired = false;
 	}
 
 	/** Stop a thread's run and process but keep its messages (captain archive). */
@@ -763,7 +808,8 @@ export class Supervisor {
 		const r = this.runners.get(threadId);
 		if (!r) return;
 		await r.lock.run(async () => {
-			await this.stopLocked(r, by);
+			// Like a release: waiting messages stay in the inbox for after unarchive.
+			await this.stopLocked(r, by, "release");
 			await this.stopChild(r);
 			const thread = this.ctx.store.getThread(threadId);
 			if (thread && thread.state === "running") this.updateThread(threadId, { state: "stopped" });
@@ -780,8 +826,15 @@ export class Supervisor {
 	restartBeforeNextRun(threadId: string): void {
 		const r = this.runners.get(threadId);
 		if (!r) return;
-		if (r.run) r.restartAfterRun = true;
-		else this.background(r, "restart", () => this.stopChild(r));
+		if (r.run) {
+			r.restartAfterRun = true;
+			return;
+		}
+		// Checked again under the lock: a run may start (or be starting) before this runs.
+		this.background(r, "restart", async () => {
+			if (r.run) r.restartAfterRun = true;
+			else await this.stopChild(r);
+		});
 	}
 
 	// ------------------------------------------------------------ children
@@ -940,7 +993,8 @@ export class Supervisor {
 		r.run = run;
 		this.clearIdleTimer(r);
 		if (!this.slots.tryAcquire(r.id, thread.captainId)) this.slots.forceHold(r.id, thread.captainId);
-		if (this.slots.cancel(r.id) && thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		this.slots.cancel(r.id);
+		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		if (thread.state !== "running") this.updateThread(r.id, { state: "running", needs: undefined, error: undefined });
 	}
 
@@ -978,7 +1032,7 @@ export class Supervisor {
 				time: new Date().toISOString(),
 			};
 			if (lost.length > 0) item.note = `${lost.length} message(s) queued for it are kept and go with the next one.`;
-			this.addReport(after.captainId, item);
+			this.guardedReport(r, after, item, run.deliveries, true);
 		}
 		if (r.pending.inbox.length > 0) await this.drainLocked(r);
 	}
@@ -1059,6 +1113,7 @@ export class Supervisor {
 
 		if (!newRun) {
 			this.slots.release(r.id);
+			if (thread.state === "archived") return; // archived meanwhile; nothing more to do
 			thread = this.updateThread(r.id, { ...statePatch, state });
 		}
 
@@ -1145,18 +1200,34 @@ export class Supervisor {
 		error: string | undefined,
 	): void {
 		const text = settled?.text ?? "";
-		const fromCaptainOnly = run.deliveries.length > 0 && run.deliveries.every((d) => d.source === "captain");
 		const normalized = normalizeText(text);
 		const talkOnly = (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
-		r.talkStreak = fromCaptainOnly && talkOnly && state === "idle" ? r.talkStreak + 1 : 0;
 		r.lastReportText = normalized;
 		const item: ReportItem = { threadId: thread.id, name: thread.name, state, text, time: new Date().toISOString() };
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
 		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];
+		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
+	}
+
+	/**
+	 * Report loop guard. A report is talk-only when the run did no work (or failed): if the run
+	 * was triggered only by the captain, the streak grows; anything else resets it. Past the
+	 * limit the report does not wake the captain (it waits, marked, for the next wake-up).
+	 */
+	private guardedReport(
+		r: ThreadRunner,
+		thread: Thread,
+		item: ReportItem,
+		inputs: Delivery[],
+		talkOnly: boolean,
+	): void {
+		const fromCaptainOnly = inputs.length > 0 && inputs.every((d) => d.source === "captain");
+		r.talkStreak = fromCaptainOnly && talkOnly ? r.talkStreak + 1 : 0;
 		if (r.talkStreak > this.options.maxTalkOnlyReports) {
 			item.quiet = true;
-			item.note = `This thread and you have exchanged ${r.talkStreak} messages in a row without it doing any work, so helm did not wake you for this report. It waits here until something else wakes you.`;
+			const extra = `This thread and you have exchanged ${r.talkStreak} messages in a row without it getting any work done, so helm did not wake you for this report. It waits here until something else wakes you.`;
+			item.note = item.note ? `${item.note} ${extra}` : extra;
 			this.log.warn(
 				`${thread.id}: report loop guard: ${r.talkStreak} talk-only reports in a row; not waking the captain`,
 			);
