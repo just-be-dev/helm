@@ -106,18 +106,19 @@ export interface RestoredSession {
 	/** Highest event seq the session recorded (cursor entries and shown items), if any. */
 	cursor: number | undefined;
 	/** User messages the bridge routed or escalated, oldest first (`routedTo` once routed). */
-	userMessages: Array<{ messageId: string; text: string; routedTo?: string; captainName?: string }>;
-	replies: HelmReplyDetails[];
+	userMessages: Array<{ messageId: string; text: string; at: number; routedTo?: string; captainName?: string }>;
+	/** Captain replies shown in the thread, with the time they were shown. */
+	replies: Array<HelmReplyDetails & { at: number }>;
 }
 
 /** Read the bridge's own items from the current branch. Pure. */
 export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSession {
 	const restored: RestoredSession = { cursor: undefined, userMessages: [], replies: [] };
 	const byId = new Map<string, RestoredSession["userMessages"][number]>();
-	const userMessage = (messageId: string, text: string): RestoredSession["userMessages"][number] => {
+	const userMessage = (messageId: string, text: string, at: number): RestoredSession["userMessages"][number] => {
 		let record = byId.get(messageId);
 		if (!record) {
-			record = { messageId, text };
+			record = { messageId, text, at };
 			byId.set(messageId, record);
 			restored.userMessages.push(record);
 		}
@@ -135,20 +136,22 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 			// matching details shape from ../shared/messages.ts or prompt.ts (`details` is `unknown`).
 			const raw: unknown = entry.details;
 			if (!raw || typeof raw !== "object") continue;
+			const parsed = Date.parse(entry.timestamp);
+			const at = Number.isFinite(parsed) ? parsed : 0;
 			if (entry.customType === HELM_MESSAGE.routed) {
 				const routed = raw as HelmRoutedDetails;
-				const record = userMessage(routed.messageId, routed.text);
+				const record = userMessage(routed.messageId, routed.text, at);
 				record.routedTo = routed.captainId;
 				record.captainName = routed.captainName;
 			} else if (entry.customType === HELM_MESSAGE.reply) {
 				const reply = raw as HelmReplyDetails;
-				restored.replies.push(reply);
+				restored.replies.push({ ...reply, at });
 				seen(reply.seq);
 			} else if (entry.customType === HELM_MESSAGE.needsYou) {
 				seen((raw as HelmNeedsYouDetails).seq);
 			} else if (entry.customType === ROUTE_HINT) {
 				const hint = raw as RouteHintDetails;
-				userMessage(hint.messageId, hint.text);
+				userMessage(hint.messageId, hint.text, at);
 			}
 		}
 	}
@@ -442,6 +445,8 @@ export class Bridge {
 		}
 
 		if (decision.action === "reject") {
+			// Give the text back so the user can finish it ("@board" alone sends nothing).
+			if (ctx.hasUI) ctx.ui.setEditorText(event.text);
 			this.emitter.notify(`Not sent: ${decision.note}.`, "warning");
 			this.setStatus(`not sent: ${decision.note}`);
 			return { action: "handled" };
@@ -578,30 +583,38 @@ export class Bridge {
 	/** Rebuild memory from the session's entries. */
 	restore(ctx: ExtensionContext): RestoredSession {
 		const restored = restoreFromEntries(ctx.sessionManager.getBranch());
-		// Oldest first, so the newest user message is the one /reroute moves.
-		for (const m of restored.userMessages.slice(-12)) {
-			if (m.routedTo) {
+		// Replay user messages and replies oldest first, with the times they were shown, so the
+		// classifier sees how long ago things happened and /reroute moves the newest user message.
+		type Item = {
+			at: number;
+			user?: RestoredSession["userMessages"][number];
+			reply?: RestoredSession["replies"][number];
+		};
+		const items: Item[] = [
+			...restored.userMessages.slice(-12).map((user) => ({ at: user.at, user })),
+			...restored.replies.slice(-6).map((reply) => ({ at: reply.at, reply })),
+		].sort((a, b) => a.at - b.at);
+		for (const { user, reply } of items) {
+			if (reply) {
+				this.state.addTurn({ from: reply.captainId, text: reply.text, at: reply.at });
+				this.state.lastSpeaker = { captainId: reply.captainId, at: reply.at, text: reply.text };
+			} else if (user?.routedTo) {
 				this.state.recordUserMessage({
-					messageId: m.messageId,
-					text: m.text,
-					at: this.now(),
-					routedTo: m.routedTo,
+					messageId: user.messageId,
+					text: user.text,
+					at: user.at,
+					routedTo: user.routedTo,
 					step: "command",
 				});
 				this.state.upsertCaptain({
-					id: m.routedTo,
-					name: m.captainName ?? m.routedTo,
-					needsYou: this.state.captains.get(m.routedTo)?.needsYou ?? [],
+					id: user.routedTo,
+					name: user.captainName ?? user.routedTo,
+					needsYou: this.state.captains.get(user.routedTo)?.needsYou ?? [],
 				});
-			} else {
-				this.state.recordUserMessage({ messageId: m.messageId, text: m.text, at: this.now(), step: "escalation" });
+			} else if (user) {
+				this.state.recordUserMessage({ messageId: user.messageId, text: user.text, at: user.at, step: "escalation" });
 			}
 		}
-		const last = restored.replies.at(-1);
-		for (const reply of restored.replies.slice(-6)) {
-			this.state.addTurn({ from: reply.captainId, text: reply.text, at: this.now() });
-		}
-		if (last) this.state.lastSpeaker = { captainId: last.captainId, at: this.now(), text: last.text };
 		if (restored.cursor !== undefined) {
 			this.state.cursor = restored.cursor;
 			this.savedCursor = restored.cursor;

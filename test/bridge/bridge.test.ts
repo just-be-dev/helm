@@ -243,6 +243,52 @@ describe("bridge module", () => {
 		assert.equal(world.sends[0]?.captainId, "board");
 	});
 
+	it("after a restart, remembers who spoke last and when, from the session's own entries", async () => {
+		await helm.dispose();
+		const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+		const entry = (customType: string, details: unknown) =>
+			({
+				type: "custom_message",
+				id: customType,
+				parentId: null,
+				timestamp: twoHoursAgo,
+				customType,
+				content: "",
+				display: true,
+				details,
+			}) as FakePi["entries"][number];
+		await startBridge([
+			entry(HELM_MESSAGE.routed, {
+				messageId: "m-old",
+				text: "ship the inspector",
+				captainId: "board",
+				captainName: "Board",
+				step: "address",
+				delivery: "queue",
+			}),
+			entry(HELM_MESSAGE.reply, {
+				captainId: "board",
+				captainName: "Board",
+				threadId: "board-captain",
+				text: "Shipped. Tag a release?",
+				seq: daemon!.ctx.events.headSeq,
+			}),
+		]);
+		classifier.answer = () => scores({ unclear: 0.9 });
+		await pi.input("sure");
+		const input = classifier.inputs[0]!;
+		assert.equal(input.lastSpeaker?.captainId, "board");
+		assert.equal(input.lastSpeaker?.at, Date.parse(twoHoursAgo));
+		assert.deepEqual(
+			input.recent.map((t) => [t.from, t.to]),
+			[
+				["user", "board"],
+				["board", undefined],
+			],
+		);
+		assert.equal(bridge.state.lastUserMessage?.text, "sure", "the new message is the one /reroute would move");
+	});
+
 	it("passes recent /reroute corrections to the classifier", async () => {
 		await pi.input("@board update the changelog");
 		await pi.commands.get("reroute")!.handler("docs", pi.ctx());
