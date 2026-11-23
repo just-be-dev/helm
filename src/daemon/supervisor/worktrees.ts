@@ -133,11 +133,15 @@ export async function removeWorktree(repo: string, path: string, force = false):
 	await git(repo, args);
 }
 
-/** Modified, staged or untracked files in a worktree (ignored files do not count). */
-export async function worktreeDirty(path: string): Promise<boolean | undefined> {
+/**
+ * Modified, staged or untracked paths in a worktree, as `git status --porcelain` lines ("?? x/",
+ * " M y"); ignored files do not count. Empty when clean, undefined when unknown.
+ */
+export async function worktreeChanges(path: string): Promise<string[] | undefined> {
 	if (!existsSync(path)) return undefined;
 	try {
-		return (await git(path, ["status", "--porcelain", "--untracked-files=normal"])).length > 0;
+		const out = await git(path, ["status", "--porcelain", "--untracked-files=normal"]);
+		return out ? out.split("\n") : [];
 	} catch {
 		return undefined;
 	}

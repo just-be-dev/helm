@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/client.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
@@ -48,7 +49,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		clients.push(client);
 		return client;
 	};
-	const newSync = () => {
+	const newSync = (stoppedOnPurpose?: () => boolean) => {
 		let shared: Promise<HelmClient> | undefined;
 		sync = new UiSync({
 			client: () => {
@@ -61,6 +62,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 			resyncDelayMs: 10,
 			retryMs: 30,
 			maxRetryMs: 60,
+			...(stoppedOnPurpose ? { stoppedOnPurpose } : {}),
 		});
 		return sync;
 	};
@@ -139,5 +141,19 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		w.captains = w.captains.filter((c) => c.captainId !== "gatekeeper");
 		await startHelmd(w);
 		await waitFor(() => s.snapshot.connection === "live" && s.snapshot.captains.length === 2, 8000);
+	});
+
+	it("marks a helmd that was stopped on purpose, and clears the mark when it is back", async () => {
+		await startHelmd(world());
+		const s = newSync(() => existsSync(helmPaths(home, testEnv(home)).stopped));
+		s.start();
+		await waitFor(() => s.snapshot.connection === "live");
+		assert.equal(s.snapshot.stoppedOnPurpose, undefined);
+		await daemon!.shutdown("helm daemon stop"); // writes run/stopped
+		daemon = undefined;
+		await waitFor(() => s.snapshot.stoppedOnPurpose === true, 5000);
+		await startHelmd(world()); // removes it
+		await waitFor(() => s.snapshot.connection === "live", 8000);
+		assert.equal(s.snapshot.stoppedOnPurpose, undefined);
 	});
 });

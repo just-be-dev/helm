@@ -228,6 +228,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		);
 		assert.equal(wts[work.id]?.merged, false);
 		assert.equal(wts[dirty.id]?.dirty, true);
+		assert.match(wts[dirty.id]?.note ?? "", /\(\?\? scratch\.txt\); commit, move or delete them/u, "names the files");
 		assert.match(wts[nothing.id]?.note ?? "", /will be archived/u);
 
 		// Not finished: refused, and nothing changes.

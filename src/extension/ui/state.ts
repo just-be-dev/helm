@@ -40,6 +40,8 @@ export interface UiSnapshot {
 	threads?: Thread[];
 	/** `config.digest.widgetLines`. */
 	widgetLines: number;
+	/** helmd was stopped on purpose (`helm daemon stop`): the bridge will not start it again. */
+	stoppedOnPurpose?: boolean;
 }
 
 export const DEFAULT_WIDGET_LINES = 6;

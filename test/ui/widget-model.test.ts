@@ -100,6 +100,15 @@ describe("digest widget", () => {
 		assert.match(narrow[0]!, /reconnecting · as of 3m ago/);
 	});
 
+	it("says helmd was stopped on purpose instead of reconnecting", () => {
+		const stopped = { ...withConnection(snap(), "reconnecting"), stoppedOnPurpose: true };
+		const out = formatWidget(buildWidgetModel(stopped, { nowMs: NOW }), 100);
+		assert.match(out[0]!, /^helm {2}helmd stopped · as of just now · helm daemon start/);
+		assert.match(footerStatus(stopped), /^helm stopped/);
+		const never = { ...withConnection(initialSnapshot(), "offline"), stoppedOnPurpose: true };
+		assert.match(formatWidget(buildWidgetModel(never, { nowMs: NOW }), 100)[0]!, /helmd stopped/);
+	});
+
 	it("says offline or connecting when there was never a picture", () => {
 		const fresh = initialSnapshot();
 		assert.deepEqual(lines(fresh), ["helm  connecting…"]);

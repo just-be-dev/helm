@@ -32,6 +32,8 @@ export interface UiSyncOptions {
 	/** Re-emit while stale so "as of 3m ago" stays true. Default 15 s. */
 	staleTickMs?: number;
 	onError?: (error: unknown) => void;
+	/** Whether helmd was stopped on purpose (`run/stopped` exists); checked while not live. */
+	stoppedOnPurpose?: () => boolean;
 }
 
 type Listener = (snapshot: UiSnapshot) => void;
@@ -79,6 +81,7 @@ export class UiSync {
 
 	private set(next: UiSnapshot): void {
 		if (next === this.snap) return;
+		next = this.markStopped(next);
 		this.snap = next;
 		this.updateStaleTicker();
 		for (const listener of [...this.listeners]) {
@@ -212,10 +215,22 @@ export class UiSync {
 		this.periodicTimer.unref?.();
 	}
 
+	/** While helmd is unreachable, say whether it was stopped on purpose (the widget says so). */
+	private markStopped(next: UiSnapshot): UiSnapshot {
+		const stopped =
+			next.connection !== "live" && next.connection !== "connecting" && this.opts.stoppedOnPurpose?.() === true;
+		if (stopped === (next.stoppedOnPurpose === true)) return next;
+		const out = { ...next };
+		if (stopped) out.stoppedOnPurpose = true;
+		else delete out.stoppedOnPurpose;
+		return out;
+	}
+
 	private updateStaleTicker(): void {
 		const stale = this.snap.connection !== "live" && this.snap.syncedAt !== undefined;
 		if (stale && !this.staleTimer && !this.stopped) {
 			this.staleTimer = setInterval(() => {
+				this.snap = this.markStopped(this.snap);
 				for (const listener of [...this.listeners]) listener(this.snap);
 			}, this.opts.staleTickMs ?? 15_000);
 			this.staleTimer.unref?.();

@@ -12,6 +12,7 @@
  * errors, so helmd being down, a dropped socket, or a `/reload` never breaks the bridge.
  */
 
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ThreadReadResult } from "../../protocol/methods.ts";
@@ -60,7 +61,7 @@ class BridgeUi {
 
 	constructor(helm: HelmExtension, ctx: ExtensionContext) {
 		this.ctx = ctx;
-		this.sync = new UiSync({ client: () => helm.client() });
+		this.sync = new UiSync({ client: () => helm.client(), stoppedOnPurpose: () => existsSync(helm.paths.stopped) });
 	}
 
 	start(): void {
@@ -126,6 +127,7 @@ class BridgeUi {
 
 	offlineText(): string {
 		const snap = this.sync.snapshot;
+		if (snap.stoppedOnPurpose) return "helmd was stopped (helm daemon stop); `helm daemon start` brings it back.";
 		if (snap.syncedAt === undefined) return `helmd is not reachable${snap.error ? ` (${snap.error})` : ""}; retrying.`;
 		return `helmd is not reachable; showing what was known ${ago(snap.syncedAt, Date.now())} ago.`;
 	}

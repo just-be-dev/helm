@@ -60,7 +60,7 @@ import {
 	isCommit,
 	removeWorktree,
 	repoInfo,
-	worktreeDirty,
+	worktreeChanges,
 } from "./worktrees.ts";
 
 export interface SupervisorParts {
@@ -761,7 +761,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			branchExists: hasBranch,
 			removable: false,
 		};
-		const dirty = await worktreeDirty(wt.path);
+		const changes = await worktreeChanges(wt.path);
+		const dirty = changes === undefined ? undefined : changes.length > 0;
 		if (dirty !== undefined) info.dirty = dirty;
 		const merged = hasBranch ? await branchMerged(wt.repo, wt.branch, wt.baseBranch) : undefined;
 		if (merged !== undefined) info.merged = merged;
@@ -774,7 +775,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			info.note = hasBranch && merged ? `worktree removed; ${branchNote}` : "worktree removed";
 			info.removable = hasBranch && merged === true;
 		} else if (dirty !== false) {
-			info.note = dirty ? "has uncommitted or untracked files; commit or discard them first" : "git status failed";
+			// Name them: often they are a tool's cache (an editor or linter extension), which the user
+			// can delete by hand; Helm never does (they could be work).
+			const shown = (changes ?? []).slice(0, 5).map((l) => l.trim());
+			const more = (changes?.length ?? 0) > shown.length ? ` and ${(changes?.length ?? 0) - shown.length} more` : "";
+			info.note = dirty
+				? `has uncommitted or untracked files (${shown.join(", ")}${more}); commit, move or delete them, then remove it`
+				: "git status failed";
 		} else if (thread.state === "archived") {
 			info.removable = true;
 			info.note = branchNote;

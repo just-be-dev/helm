@@ -170,8 +170,13 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 	if (!hasPicture) {
 		if (snap.connection === "offline" || snap.connection === "reconnecting") {
 			state = "offline";
-			segments.push({ text: "offline", tone: "error", bold: true });
-			segments.push({ text: "helmd not reachable, retrying", tone: "muted" });
+			if (snap.stoppedOnPurpose) {
+				segments.push({ text: "helmd stopped", tone: "warning", bold: true });
+				segments.push({ text: "helm daemon start resumes", tone: "muted" });
+			} else {
+				segments.push({ text: "offline", tone: "error", bold: true });
+				segments.push({ text: "helmd not reachable, retrying", tone: "muted" });
+			}
 		} else {
 			state = "connecting";
 			segments.push({ text: "connecting…", tone: "muted" });
@@ -195,7 +200,9 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 		const since = !age ? "" : age === "now" ? " · as of just now" : ` · as of ${age} ago`;
 		const label = snap.connection === "offline" ? "offline" : "reconnecting";
 		// Staleness outranks every count: put it first so narrow widths keep it.
-		segments.unshift({ text: `${label}${since}`, tone: "warning", bold: true });
+		if (snap.stoppedOnPurpose)
+			segments.unshift({ text: `helmd stopped${since} · helm daemon start`, tone: "warning", bold: true });
+		else segments.unshift({ text: `${label}${since}`, tone: "warning", bold: true });
 	}
 	return { state, totals: t, segments };
 }
@@ -422,8 +429,10 @@ export function footerStatus(snap: UiSnapshot, style: Style = PLAIN): string {
 	}
 	const t = totals(snap);
 	const parts: string[] = [];
-	if (snap.connection !== "live")
-		parts.push(style.fg("warning", snap.connection === "offline" ? "offline" : "reconnecting"));
+	if (snap.connection !== "live") {
+		const label = snap.stoppedOnPurpose ? "stopped" : snap.connection === "offline" ? "offline" : "reconnecting";
+		parts.push(style.fg("warning", label));
+	}
 	if (t.captains === 0) parts.push(style.fg("muted", "no captains"));
 	else {
 		if (t.needsYou > 0) parts.push(style.fg("warning", `⚑ ${t.needsYou} need${t.needsYou === 1 ? "s" : ""} you`));

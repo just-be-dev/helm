@@ -95,7 +95,8 @@ describe("supervisor against the real pi", () => {
 		const first = await find("captain.reply", (e) => e.captainId === created.captain.id);
 		console.log("captain first reply:", first.text);
 		assert.match(first.text, /READY/);
-		assert.equal(first.inReplyToUser, false);
+		// WP7: a firstMessage is delivered as the user's message, so its answer shows in the bridge.
+		assert.equal(first.inReplyToUser, true);
 
 		const crew = await client.request("thread.start", {
 			captainId: created.captain.id,
