@@ -15,6 +15,19 @@ _.path = "node_modules/.bin"
 description = "Install npm dependencies"
 run = "npm install"
 
+[tasks.link]
+description = "Put `helm` on your PATH: symlink bin/helm into ~/.local/bin (or $HELM_BIN_DIR)"
+run = '''
+dir="${HELM_BIN_DIR:-$HOME/.local/bin}"
+mkdir -p "$dir"
+ln -sfn "$PWD/bin/helm" "$dir/helm"
+echo "linked $dir/helm -> $PWD/bin/helm"
+case ":$PATH:" in
+  *":$dir:"*) ;;
+  *) echo "note: $dir is not on your PATH; add it in your shell profile: export PATH=\"$dir:\$PATH\"" ;;
+esac
+'''
+
 [tasks.typecheck]
 description = "Typecheck with tsc (no emit)"
 run = "tsc -p tsconfig.json"
