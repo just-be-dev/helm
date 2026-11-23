@@ -1,0 +1,328 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+	type ExtensionAPI,
+	type ExtensionCommandContext,
+	initTheme,
+	type Theme,
+} from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { HelmClient } from "../../src/client/client.ts";
+import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { HelmExtension } from "../../src/extension/context.ts";
+import { HELM_MESSAGE, UI_COMMANDS, UI_KEYS } from "../../src/extension/shared/messages.ts";
+import { register } from "../../src/extension/ui/index.ts";
+import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
+import { readHelmEnv } from "../../src/protocol/env.ts";
+import { helmPaths } from "../../src/store/paths.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { fixtureDaemon, type FixtureWorld } from "./fixture-daemon.ts";
+import { designCaptains, thread } from "./fixtures.ts";
+
+type Handler = (...args: unknown[]) => unknown;
+
+/** A stand-in for Pi's ExtensionAPI that records what the module registers and appends. */
+function fakePi() {
+	const commands = new Map<string, { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }>();
+	const handlers = new Map<string, Handler[]>();
+	const messageRenderers = new Set<string>();
+	const entryRenderers = new Set<string>();
+	const entries: Array<{ type: string; data: Record<string, unknown> }> = [];
+	const api = {
+		registerCommand: (
+			name: string,
+			options: { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> },
+		) => commands.set(name, options),
+		registerMessageRenderer: (type: string) => messageRenderers.add(type),
+		registerEntryRenderer: (type: string) => entryRenderers.add(type),
+		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
+		appendEntry: (type: string, data: Record<string, unknown>) => entries.push({ type, data }),
+		sendMessage: () => undefined,
+	};
+	return {
+		// SAFETY: the ui module only calls the methods implemented above.
+		pi: api as unknown as ExtensionAPI,
+		commands,
+		handlers,
+		messageRenderers,
+		entryRenderers,
+		entries,
+	};
+}
+
+/** A command context in the given mode that records UI calls. */
+function fakeCtx(mode: "tui" | "rpc") {
+	const widgets = new Map<string, unknown>();
+	const statuses = new Map<string, string | undefined>();
+	const notes: Array<{ text: string; level: string | undefined }> = [];
+	let customCalls = 0;
+	const theme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t, bold: (t: string) => t };
+	const ui = {
+		setWidget: (key: string, content: unknown) => widgets.set(key, content),
+		setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
+		notify: (text: string, level?: string) => notes.push({ text, level }),
+		select: async (_title: string, options: string[]) => options[0],
+		custom: async () => {
+			customCalls++;
+			return undefined;
+		},
+		theme,
+	};
+	return {
+		// SAFETY: the ui module only uses mode, hasUI and the ui methods above.
+		ctx: { mode, hasUI: true, ui } as unknown as ExtensionCommandContext,
+		widgets,
+		statuses,
+		notes,
+		customCalls: () => customCalls,
+	};
+}
+
+describe("ui module in a bridge", () => {
+	let home: string;
+	let cleanup: () => void;
+	let daemon: RunningDaemon | undefined;
+	let fx: ReturnType<typeof fixtureDaemon>;
+	let disposers: Array<() => Promise<void>> = [];
+
+	const w = (): FixtureWorld => ({
+		captains: designCaptains(),
+		threads: [
+			thread("board-captain", "board", "captain", "idle"),
+			thread("board-1", "board", "e2e flake", "running", { lastReply: "Found the race." }),
+			thread("warp-captain", "warp", "captain", "running"),
+		],
+		transcripts: {
+			"board-1": [
+				{ entryId: "a", timestamp: "", role: "user", text: "Fix the flaky e2e test" },
+				{ entryId: "b", timestamp: "", role: "assistant", text: "Found the race." },
+			],
+		},
+		calls: [],
+	});
+
+	/** A HelmExtension whose client connects to the test socket (no ensureDaemon). */
+	function helmExt(): HelmExtension & { dispose(): Promise<void> } {
+		const env = testEnv(home);
+		const cleanups: Array<() => void | Promise<void>> = [];
+		let client: Promise<HelmClient> | undefined;
+		return {
+			role: "bridge",
+			env: readHelmEnv(env),
+			paths: helmPaths(home, env),
+			client() {
+				client ??= HelmClient.connect({
+					socketPath: helmPaths(home, env).socket,
+					hello: { role: "bridge" },
+					backoff: { initialMs: 20, maxMs: 100 },
+					requestTimeoutMs: 2000,
+				}).catch((error: unknown) => {
+					client = undefined;
+					throw error;
+				});
+				return client;
+			},
+			onShutdown(fn) {
+				cleanups.push(fn);
+			},
+			async dispose() {
+				for (const fn of cleanups.splice(0).reverse()) await fn();
+				const c = client;
+				client = undefined;
+				await c?.then((x) => x.close()).catch(() => undefined);
+			},
+		};
+	}
+
+	async function setup(mode: "tui" | "rpc", withDaemon = true) {
+		if (withDaemon) {
+			fx = fixtureDaemon(w());
+			daemon = await startDaemon({ home, env: testEnv(home), plugins: [fx.plugin], logger: createMemoryLogger() });
+		}
+		const pi = fakePi();
+		const helm = helmExt();
+		disposers.push(() => helm.dispose());
+		register(pi.pi, helm);
+		const c = fakeCtx(mode);
+		for (const h of pi.handlers.get("session_start") ?? []) await h({ reason: "startup" }, c.ctx);
+		return { pi, helm, c };
+	}
+
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-uix-"));
+	});
+	afterEach(async () => {
+		for (const d of disposers.splice(0)) await d();
+		disposers = [];
+		await daemon?.shutdown("test end");
+		daemon = undefined;
+		cleanup();
+	});
+
+	it("registers its commands and a message and entry renderer for every Helm item type", async () => {
+		const pi = fakePi();
+		const helm = helmExt();
+		disposers.push(() => helm.dispose());
+		register(pi.pi, helm);
+		assert.deepEqual([...pi.commands.keys()].sort(), [...UI_COMMANDS].sort());
+		for (const type of Object.values(HELM_MESSAGE)) {
+			assert.ok(pi.messageRenderers.has(type), `message renderer for ${type}`);
+			assert.ok(pi.entryRenderers.has(type), `entry renderer for ${type}`);
+		}
+		assert.deepEqual([...pi.entryRenderers].sort(), [...RENDERED_TYPES].sort());
+		assert.deepEqual([...pi.handlers.keys()], ["session_start"], "nothing connects before session_start");
+	});
+
+	it("TUI: sets a component widget and a footer status that follows helmd", async () => {
+		const { c } = await setup("tui");
+		assert.equal(typeof c.widgets.get(UI_KEYS.digestWidget), "function");
+		await waitFor(() => c.statuses.get(UI_KEYS.digestStatus)?.includes("running"));
+		// The fixture helmd counts from its threads: board-1 and warp-captain are running.
+		assert.equal(c.statuses.get(UI_KEYS.digestStatus), "helm ⚑ 1 needs you · ● 2 running");
+	});
+
+	it("RPC: degrades the widget to plain lines and the dashboard to text", async () => {
+		const { pi, c } = await setup("rpc");
+		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.digestWidget)));
+		const lines = c.widgets.get(UI_KEYS.digestWidget) as string[];
+		assert.match(lines[0]!, /^helm {2}1 needs you/);
+		assert.ok(lines.every((l) => !l.includes("\x1b")));
+
+		await pi.commands.get("helm")!.handler("", c.ctx);
+		assert.equal(c.customCalls(), 0, "no custom component under RPC");
+		const view = pi.entries.find((e) => e.type === UI_ENTRY.dashboard);
+		assert.ok(view);
+		assert.match((view.data.lines as string[]).join("\n"), /board-1 e2e flake — running/);
+		assert.match(c.notes.at(-1)!.text, /Board @board/);
+	});
+
+	it("/digest and /thread put views into the thread", async () => {
+		const { pi, c } = await setup("tui");
+		await waitFor(() => c.statuses.get(UI_KEYS.digestStatus)?.includes("running"));
+
+		await pi.commands.get("digest")!.handler("", c.ctx);
+		const all = pi.entries.find((e) => e.type === UI_ENTRY.digest);
+		assert.match(String(all?.data.markdown), /# Helm digest/);
+
+		await pi.commands.get("digest")!.handler("@board", c.ctx);
+		const one = pi.entries.filter((e) => e.type === UI_ENTRY.digest).at(-1);
+		assert.equal(one?.data.captainId, "board");
+		assert.match(String(one?.data.markdown), /# Board/);
+
+		await pi.commands.get("thread")!.handler("board-1", c.ctx);
+		const t = pi.entries.find((e) => e.type === UI_ENTRY.thread);
+		assert.ok(t);
+		assert.equal((t.data.thread as { id: string }).id, "board-1");
+		assert.equal((t.data.items as unknown[]).length, 2);
+
+		await pi.commands.get("digest")!.handler("nobody", c.ctx);
+		assert.match(c.notes.at(-1)!.text, /No captain matches "nobody"/);
+
+		await pi.commands.get("helm")!.handler("", c.ctx);
+		assert.equal(c.customCalls(), 1, "TUI opens the overlay");
+	});
+
+	it("never breaks when helmd is unreachable: offline widget, commands explain", async () => {
+		const { pi, c } = await setup("tui", false);
+		await waitFor(() => c.statuses.get(UI_KEYS.digestStatus) === "helm offline", 5000);
+		await pi.commands.get("digest")!.handler("", c.ctx);
+		const view = pi.entries.find((e) => e.type === UI_ENTRY.digest);
+		assert.match(String(view?.data.markdown), /helmd is not reachable/);
+		await pi.commands.get("thread")!.handler("board-1", c.ctx);
+		assert.equal(c.notes.at(-1)?.level, "warning");
+		assert.match(c.notes.at(-1)!.text, /helmd is not reachable/);
+	});
+
+	it("stops cleanly on shutdown (like /reload) and a new instance starts again", async () => {
+		const first = await setup("tui");
+		await waitFor(() => first.c.statuses.get(UI_KEYS.digestStatus)?.includes("running"));
+		await first.helm.dispose();
+		const pi = fakePi();
+		const helm = helmExt();
+		disposers.push(() => helm.dispose());
+		register(pi.pi, helm);
+		const c = fakeCtx("tui");
+		for (const h of pi.handlers.get("session_start") ?? []) await h({ reason: "reload" }, c.ctx);
+		await waitFor(() => c.statuses.get(UI_KEYS.digestStatus)?.includes("running"));
+	});
+});
+
+describe("renderers", () => {
+	it("render every item type, and survive missing or malformed details", async () => {
+		const { renderHelmItem } = await import("../../src/extension/ui/renderers.ts");
+		initTheme("dark"); // Markdown reads Pi's global theme, which Pi initializes before extensions render
+		// SAFETY: renderers only call fg, bg and bold on the theme.
+		const theme = {
+			fg: (_c: string, t: string) => t,
+			bg: (_c: string, t: string) => t,
+			bold: (t: string) => t,
+		} as unknown as Theme;
+		const opts = { expanded: false, pad: 1 };
+		const text = (type: string, details: unknown, fallback = "fallback") =>
+			renderHelmItem(type, details, opts, theme, fallback)
+				.render(60)
+				.map((l) => stripTerminalSequences(l).trimEnd())
+				.join("\n");
+
+		assert.match(
+			text(HELM_MESSAGE.routed, {
+				messageId: "m1",
+				text: "fix the flaky e2e test",
+				captainId: "board",
+				captainName: "Board",
+				step: "classifier",
+				classifier: "clef",
+				confidence: 0.93,
+				delivery: "queue",
+			}),
+			/fix the flaky e2e test[\s\S]*→ Board {2}clef 0\.93/,
+		);
+		assert.match(
+			text(HELM_MESSAGE.reply, {
+				captainId: "board",
+				captainName: "Board",
+				threadId: "board-captain",
+				text: "Merged **#41**.",
+				seq: 3,
+				catchUp: true,
+			}),
+			/Board {2}while you were away[\s\S]*Merged #41\./,
+		);
+		const needs = text(HELM_MESSAGE.needsYou, {
+			captainId: "board",
+			captainName: "Board",
+			items: [
+				{ id: "a", text: "merge #41?" },
+				{ id: "b", text: "approve retry policy" },
+			],
+			added: ["b"],
+			seq: 4,
+		});
+		assert.match(needs, /⚑ Board needs you/);
+		assert.match(needs, /• approve retry policy {2}new/);
+		assert.match(
+			text(HELM_MESSAGE.needsYou, { captainId: "board", captainName: "Board", items: [], added: [], seq: 5 }),
+			/✓ Board needs nothing/,
+		);
+		assert.match(text(HELM_MESSAGE.notice, { level: "error", text: "classifier down" }), /✗ classifier down/);
+		assert.match(
+			text(UI_ENTRY.digest, { title: "all", markdown: "# Helm digest\n\nhello", fetchedAt: "" }),
+			/Helm digest[\s\S]*hello/,
+		);
+		assert.match(
+			text(UI_ENTRY.thread, {
+				thread: thread("board-1", "board", "e2e", "running"),
+				items: [{ entryId: "1", timestamp: "", role: "user", text: "go" }],
+				fetchedAt: "",
+			}),
+			/board-1 · e2e[\s\S]*user\n\s*go/,
+		);
+
+		// Missing or malformed details fall back to the content text.
+		for (const type of RENDERED_TYPES) {
+			assert.match(text(type, undefined, "plain content"), /plain content/, type);
+			assert.doesNotThrow(() => text(type, { items: "nope", thread: 5, lines: 7, text: 9 }));
+		}
+		assert.match(text("unknown-type", {}, "x"), /\[unknown-type\] x/);
+	});
+});
