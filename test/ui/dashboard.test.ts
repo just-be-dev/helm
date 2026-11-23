@@ -4,8 +4,8 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
 	KeybindingsManager,
 	stripTerminalSequences,
-	TUI_KEYBINDINGS,
 	type TUI,
+	TUI_KEYBINDINGS,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import { type DashboardActions, HelmDashboard } from "../../src/extension/ui/dashboard.ts";

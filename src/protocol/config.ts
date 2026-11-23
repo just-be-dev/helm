@@ -3,7 +3,7 @@
  * `src/store/config.ts`; this file has no I/O so the extension and the daemon share it.
  */
 
-import type { CrewModelPolicy, ModelRef } from "./model.ts";
+import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 
 /** The config file as written by the user: every field optional, models as "provider/id" strings. */
 export interface HelmConfigFile {
@@ -11,6 +11,8 @@ export interface HelmConfigFile {
 		bridge?: string;
 		captain?: string;
 		crew?: { coding?: string; simple?: string; trivial?: string };
+		/** The bridge's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
+		bridgeThinking?: string;
 	};
 	router?: {
 		classifiers?: string[];
@@ -48,6 +50,7 @@ export interface HelmConfig {
 		bridge: string;
 		captain: string;
 		crew: { coding: string; simple: string; trivial: string };
+		bridgeThinking?: ThinkingLevel;
 	};
 	router: {
 		classifiers: string[];
@@ -124,17 +127,29 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 	const take = <T>(path: string, value: unknown, check: (v: unknown) => v is T, apply: (v: T) => void): void => {
 		if (value === undefined) return;
 		if (check(value)) apply(value);
-		else warnings.push(`config.json: ignoring ${path} (wrong type)`);
+		else warnings.push(`config.json: ignoring ${path} (wrong type or out of range)`);
 	};
 	const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 	const isModel = (v: unknown): v is string => isString(v) && parseModelRef(v) !== undefined;
 	const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 	const isPositive = (v: unknown): v is number => isNumber(v) && v > 0;
 	const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+	const isAtLeastOne = (v: unknown): v is number => isNumber(v) && v >= 1;
+	const isThinking = (v: unknown): v is ThinkingLevel => THINKING_LEVELS.includes(v as ThinkingLevel);
+	// A misspelled key would otherwise be ignored without a word.
+	const unknownKeys = (where: string, value: Record<string, unknown>, known: readonly string[]): void => {
+		for (const key of Object.keys(value))
+			if (!known.includes(key)) warnings.push(`config.json: unknown key ${where ? `${where}.` : ""}${key} (ignored)`);
+	};
+	unknownKeys("", file, Object.keys(DEFAULT_CONFIG));
 	const section = (name: string): Record<string, unknown> | undefined => {
 		const value = file[name];
 		if (value === undefined) return undefined;
-		if (isRecord(value)) return value;
+		if (isRecord(value)) {
+			const known = Object.keys(DEFAULT_CONFIG[name as keyof HelmConfig]);
+			unknownKeys(name, value, name === "models" ? [...known, "bridgeThinking"] : known);
+			return value;
+		}
 		warnings.push(`config.json: ignoring ${name} (expected an object)`);
 		return undefined;
 	};
@@ -147,8 +162,16 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		take("models.captain", models.captain, isModel, (v) => {
 			config.models.captain = v;
 		});
+		if (models.bridgeThinking !== undefined) {
+			if (isThinking(models.bridgeThinking)) config.models.bridgeThinking = models.bridgeThinking;
+			else
+				warnings.push(
+					`config.json: ignoring models.bridgeThinking (one of ${THINKING_LEVELS.join(", ")}; got ${JSON.stringify(models.bridgeThinking)})`,
+				);
+		}
 		if (isRecord(models.crew)) {
 			const crew = models.crew;
+			unknownKeys("models.crew", crew, ["coding", "simple", "trivial"]);
 			take("models.crew.coding", crew.coding, isModel, (v) => {
 				config.models.crew.coding = v;
 			});
@@ -182,10 +205,11 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 
 	const limits = section("limits");
 	if (limits) {
-		take("limits.maxRunningThreads", limits.maxRunningThreads, isNumber, (v) => {
+		// Below 1 would stop all work (or all crew) without saying why.
+		take("limits.maxRunningThreads", limits.maxRunningThreads, isAtLeastOne, (v) => {
 			config.limits.maxRunningThreads = v;
 		});
-		take("limits.maxCrewPerCaptain", limits.maxCrewPerCaptain, isNumber, (v) => {
+		take("limits.maxCrewPerCaptain", limits.maxCrewPerCaptain, isAtLeastOne, (v) => {
 			config.limits.maxCrewPerCaptain = v;
 		});
 		take("limits.idleStopSeconds", limits.idleStopSeconds, isNumber, (v) => {

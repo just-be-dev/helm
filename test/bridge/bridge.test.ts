@@ -10,14 +10,14 @@ import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/d
 import type { Bridge } from "../../src/extension/bridge/bridge.ts";
 import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
-import { registerBridge } from "../../src/extension/bridge/index.ts";
+import { BRIDGE_ALLOWED_TOOLS, registerBridge } from "../../src/extension/bridge/index.ts";
 import { ROUTE_HINT } from "../../src/extension/bridge/prompt.ts";
 import type { RouteScores } from "../../src/extension/bridge/router.ts";
 import { HELM_MESSAGE, UI_KEYS } from "../../src/extension/shared/messages.ts";
 import { routerLink } from "../../src/extension/shared/router-link.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 import { FakeCaptains, FakePi, testHelm } from "./helpers.ts";
 
@@ -431,6 +431,47 @@ describe("bridge module", () => {
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Created captain Notes/u);
 	});
 
+	it("/captain set changes a captain's settings after checking the models with Pi; helm_captain_update can too", async () => {
+		const ctx = pi.ctx();
+		const known = new Set(["anthropic/claude-sonnet-5-5", "other/no-auth"]);
+		// SAFETY: the command calls only find and hasConfiguredAuth on the registry.
+		(ctx as unknown as { modelRegistry: unknown }).modelRegistry = {
+			find: (p: string, id: string) => (known.has(`${p}/${id}`) ? { provider: p, id } : undefined),
+			hasConfiguredAuth: (m: { provider: string }) => m.provider === "anthropic",
+		};
+		const captain = pi.commands.get("captain")!;
+		await captain.handler("set board --model anthropic/claude-nope", ctx);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /not a model Pi knows/u);
+		await captain.handler("set board --trivial other/no-auth", ctx);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /no credentials for other/u);
+		await captain.handler("set board --max-crew 0", ctx);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /at least 1/u);
+		await captain.handler("set board --colour red", ctx);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /unknown option --colour/u);
+		assert.equal(world.updates.length, 0);
+		await captain.handler(
+			"set b --model anthropic/claude-sonnet-5-5 --thinking=low --coding anthropic/claude-sonnet-5-5",
+			ctx,
+		);
+		assert.deepEqual(world.updates.at(-1), {
+			captainId: "board",
+			patch: {
+				model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+				thinking: "low",
+				crewModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+			},
+		});
+		assert.match(
+			pi.rec.notifications.at(-1)?.message ?? "",
+			/Updated Board:\n {2}model: +anthropic\/claude-sonnet-5-5 · thinking low/u,
+		);
+		const tool = (await pi.tools.get("helm_captain_update")!.execute("t", { captain: "board", maxCrew: "4" })) as {
+			content: Array<{ text: string }>;
+		};
+		assert.deepEqual(world.updates.at(-1)?.patch, { limits: { maxCrew: 4 } });
+		assert.match(tool.content[0]?.text ?? "", /max crew: 4/u);
+	});
+
 	it("escalation tools: helm_route sends the escalated message once; helm_captain_create creates", async () => {
 		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
 		await pi.input("polish the release notes");
@@ -664,15 +705,29 @@ describe("bridge module", () => {
 		assert.deepEqual(world.corrections.at(-1), { messageId: result.messageId, toCaptainId: "docs", resend: true });
 	});
 
-	it("tells the bridge model to route and manage, and takes away write tools", async () => {
-		assert.ok(
-			!pi.activeTools.includes("bash") && !pi.activeTools.includes("edit") && !pi.activeTools.includes("write"),
-		);
-		assert.ok(pi.activeTools.includes("read") && pi.activeTools.includes("helm_route"));
-		const options = { sections: {} as Record<string, string>, selectedTools: ["read", "bash", "write", "helm_route"] };
+	it("tells the bridge model to route and manage, and gives it an allowlist of tools", async () => {
+		// At session_start: reading and searching files plus Helm's tools, nothing else.
+		assert.deepEqual([...pi.activeTools].sort(), [...BRIDGE_ALLOWED_TOOLS].sort());
+		// A tool registered later (an MCP server that connected, a subagent manager) is activated by
+		// Pi; the next run drops it again.
+		pi.registerOtherTool("subagent_spawn");
+		pi.registerOtherTool("mcp__github__create_issue");
+		const options = {
+			sections: {} as Record<string, string>,
+			selectedTools: ["read", "bash", "write", "codemode", "helm_route", "subagent_spawn", "mcp__github__create_issue"],
+		};
 		await pi.emit("before_agent_start", { type: "before_agent_start", systemPromptOptions: options });
 		assert.match(options.sections.helm_bridge ?? "", /Do not do project work yourself/u);
-		assert.deepEqual(options.selectedTools, ["read", "helm_route"]);
+		assert.deepEqual([...options.selectedTools].sort(), [...BRIDGE_ALLOWED_TOOLS].sort());
+		// And a call that still reaches a tool outside the list mid-run is blocked.
+		for (const toolName of ["bash", "subagent_spawn", "mcp__github__create_issue", "codemode"]) {
+			const [result] = await pi.emit("tool_call", { type: "tool_call", toolName, toolCallId: "c1", input: {} });
+			assert.equal((result as { block?: boolean } | undefined)?.block, true, toolName);
+		}
+		for (const toolName of ["read", "grep", "helm_route"]) {
+			const [result] = await pi.emit("tool_call", { type: "tool_call", toolName, toolCallId: "c2", input: {} });
+			assert.equal(result, undefined, toolName);
+		}
 	});
 
 	it("/new in the bridge asks first in the TUI, and goes ahead without a UI", async () => {
@@ -779,6 +834,24 @@ describe("bridge catch-up", () => {
 		const again = await open([...pi.entries]);
 		await sleep(400);
 		assert.equal(again.messagesOf(HELM_MESSAGE.reply).length, 0);
+	});
+
+	it("a cursor older than the compacted event log starts at the head and says so, with the open items", async () => {
+		const head = daemon.ctx.events.headSeq;
+		for (let i = 1; i <= 3; i++) world.reply("board", `reply ${i}`, { inReplyTo: `m${i}` });
+		world.setNeedsYou("docs", ["Approve the outline?"]);
+		// helmd compacted events.jsonl: the oldest event still there is after the bridge's cursor.
+		const oldest = daemon.ctx.events.headSeq - 1;
+		Object.defineProperty(daemon.ctx.events, "oldestSeq", { get: () => oldest });
+		const pi = await open([cursorAt(head)]);
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.notice).length === 1);
+		const text = String(pi.messagesOf(HELM_MESSAGE.notice)[0]?.content);
+		assert.match(text, /no longer holds what happened meanwhile/u);
+		assert.match(text, /Docs needs you: Approve the outline\?/u);
+		await sleep(400);
+		assert.equal(pi.messagesOf(HELM_MESSAGE.reply).length, 0, "no partial replay");
+		world.reply("board", "live", { inReplyTo: "m9" });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
 	});
 
 	it("summarizes when a lot happened while the bridge was closed", async () => {

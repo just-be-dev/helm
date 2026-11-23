@@ -3,19 +3,19 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { HelmClient } from "../../src/client/index.ts";
 import { daemonEntryPath, ensureDaemon } from "../../src/client/ensure-daemon.ts";
+import { HelmClient } from "../../src/client/index.ts";
 import {
+	createMemoryLogger,
 	DaemonAlreadyRunningError,
 	type DaemonPlugin,
 	type RunningDaemon,
-	createMemoryLogger,
 	readPid,
 	startDaemon,
 } from "../../src/daemon/index.ts";
-import { ErrorCode, type HelmEvent, type HelmError, PROTOCOL_VERSION, type Thread } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { HelmStore, captainThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
+import { ErrorCode, type HelmError, type HelmEvent, PROTOCOL_VERSION, type Thread } from "../../src/protocol/index.ts";
+import { captainThreadId, emptyUsage, HelmStore, helmPaths } from "../../src/store/index.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 async function start(home: string, plugins: DaemonPlugin[] = []): Promise<RunningDaemon> {

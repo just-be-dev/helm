@@ -169,7 +169,7 @@ Reports reach you as messages without asking, so use this to look closer, not to
 			limit: Type.Optional(Type.Number({ description: "Keep the last N transcript entries. Default 20." })),
 		}),
 		async execute(_id, params) {
-			const request: ThreadReadParams = { threadId: params.threadId };
+			const request: ThreadReadParams = { threadId: params.threadId, fullReply: true };
 			if (params.transcript || params.sinceEntryId) {
 				request.transcript = true;
 				request.limit = params.limit ?? 20;

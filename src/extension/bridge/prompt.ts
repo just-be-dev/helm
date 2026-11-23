@@ -23,8 +23,12 @@ export interface RouteHintDetails {
 	candidates?: string[];
 }
 
-/** Built-in tools that write files or run commands; the bridge model does not get them. */
-export const WRITE_TOOLS: readonly string[] = ["bash", "edit", "write", "powershell"];
+/**
+ * Pi's built-in tools the bridge model keeps: reading and searching files. Everything else (shell,
+ * edits, codemode, tool search, subagents, MCP servers, other extensions' tools) is not declared to
+ * it, and a call to it is blocked, so the bridge cannot do project work or start agents.
+ */
+export const BRIDGE_READ_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 
 export const BRIDGE_SYSTEM_PROMPT = `You are the bridge of Helm, a meta-orchestrator. The user talks to Helm in this one thread.
 

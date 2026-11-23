@@ -778,8 +778,12 @@ export class Bridge {
 		if (this.stopped) return;
 		await this.refreshConfig();
 		const infos = await this.listCaptains(true).catch(() => [] as CaptainInfo[]);
-		const { headSeq } = await client.request("status", {});
+		const { headSeq, oldestSeq } = await client.request("status", {});
 		if (this.stopped) return;
+		// helmd compacted events.jsonl past the cursor (the bridge was closed for a long time): the
+		// events in between are gone, so start at the head like a new session and say what is open.
+		const missed = hadCursor && oldestSeq !== undefined && oldestSeq > this.state.cursor + 1;
+		if (missed) hadCursor = false;
 		// Without a catch-up, events are compared with the lists as they are now. With one, the
 		// baseline is unknown (the lists as of the cursor), so replayed changes start from empty.
 		const catchingUpFrom = hadCursor && headSeq > this.state.cursor;
@@ -793,12 +797,14 @@ export class Bridge {
 			this.state.cursor = headSeq;
 			this.saveCursor(true);
 			const open = [...this.state.captains.values()].filter((c) => !c.archived && c.needsYou.length > 0);
-			if (open.length > 0) {
-				this.emitter.noticeMessage({
-					level: "info",
-					text: `Open items:\n${open.map((c) => `- ${c.name} needs you: ${c.needsYou.map((i) => i.text).join("; ")}`).join("\n")}`,
-				});
-			}
+			const lead = missed
+				? "The bridge was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every captain stands."
+				: undefined;
+			const items = open.length
+				? `Open items:\n${open.map((c) => `- ${c.name} needs you: ${c.needsYou.map((i) => i.text).join("; ")}`).join("\n")}`
+				: undefined;
+			const text = [lead, items].filter(Boolean).join("\n");
+			if (text) this.emitter.noticeMessage({ level: "info", text });
 		}
 
 		const catchUpHead = hadCursor && headSeq > this.state.cursor ? headSeq : 0;

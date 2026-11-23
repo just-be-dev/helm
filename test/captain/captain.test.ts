@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
 import { piHasContextFile, register } from "../../src/extension/captain/index.ts";
-import { notImplemented } from "../../src/protocol/errors.ts";
 import { buildCaptainPrompt, CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
 import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/captain/tools.ts";
+import { notImplemented } from "../../src/protocol/errors.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "./harness.ts";
 
@@ -54,6 +54,8 @@ describe("captain module", () => {
 		// Who speaks: [helm] marks Helm's own messages; everything else is the user.
 		assert.match(prompt, /Every message from Helm itself starts with `\[helm\]`/);
 		assert.match(prompt, /Anything that does not start with `\[helm\]` is from the user/);
+		assert.match(prompt, /Whenever you need something from the user[^.]*add it as a needs-you item/);
+		assert.match(prompt, /write the steps into CREW.md once/);
 		assert.match(prompt, /start of its final message, cut after 2000 characters/);
 		assert.doesNotMatch(prompt, /the end of its last message/);
 		// Worktrees: briefs name files and goals, not the main checkout; merging is the captain's step.
@@ -184,7 +186,7 @@ describe("captain module", () => {
 		assert.match(sent.text, /delivered when its current run finishes/);
 
 		const read = await runTool(api.tools, "crew_read", { threadId: "board-1", transcript: true });
-		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1", transcript: true, limit: 20 });
+		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1", fullReply: true, transcript: true, limit: 20 });
 		assert.match(read.text, /Found the race in the login fixture/);
 		assert.match(read.text, /\[e2\] assistant/);
 		assert.match(read.text, /sinceEntryId "e2"/);
@@ -368,6 +370,53 @@ describe("captain helpers", () => {
 			assert.ok(existsSync(new URL(`../../src/extension/captain/templates/${file}`, import.meta.url)), file);
 			assert.doesNotMatch(text, /Placeholder written by WP1/, file);
 			for (const [, key] of text.matchAll(/\{\{(\w+)\}\}/g)) assert.ok(known.has(key ?? ""), `${file}: {{${key}}}`);
+		}
+		// Models are settings (captain.json, shown in the captain's prompt and changed with
+		// /captain set); a copy in AGENTS.md would look editable and go stale.
+		assert.doesNotMatch(readDriveTemplate("AGENTS.md"), /\{\{\w+Model\}\}|claude-/u);
+		assert.match(readDriveTemplate("AGENTS.md"), /\/captain set/u);
+	});
+});
+
+describe("crew_read's last reply", () => {
+	it("is read in full from the session file, not the 4000-character copy", async () => {
+		const { lastAssistantText } = await import("../../src/pi-child/transcript.ts");
+		const { formatThreadRead } = await import("../../src/extension/captain/format.ts");
+		const { tempHome } = await import("../helpers.ts");
+		const { home, cleanup } = tempHome();
+		try {
+			const file = join(home, "s.jsonl");
+			const long = `start ${"x".repeat(9000)} end`;
+			const line = (id: string, role: string, content: unknown) =>
+				JSON.stringify({ type: "message", id, message: { role, content } });
+			writeFileSync(
+				file,
+				[
+					line("1", "user", "task"),
+					line("2", "assistant", [{ type: "text", text: long }]),
+					line("3", "assistant", [{ type: "toolCall", name: "bash" }]),
+					'{"torn',
+				].join("\n"),
+			);
+			assert.equal(lastAssistantText(file), long);
+			assert.equal(lastAssistantText(join(home, "missing.jsonl")), undefined);
+			// SAFETY: formatThreadRead reads only the fields set here.
+			const thread = {
+				id: "b-1",
+				name: "t",
+				role: "crew",
+				state: "idle",
+				cwd: home,
+				model: { provider: "anthropic", id: "x" },
+				thinking: "low",
+				usage: { turns: 1, costUsd: 0 },
+				lastReply: long.slice(0, 4000),
+				sessionFile: file,
+			} as never;
+			const text = formatThreadRead({ thread, lastReplyFull: long });
+			assert.match(text, /x end/u);
+		} finally {
+			cleanup();
 		}
 	});
 });

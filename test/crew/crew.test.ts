@@ -71,6 +71,8 @@ describe("crew module", () => {
 		assert.match(prompt, /Commit your work on your own branch, `helm\/board\/fix`/);
 		assert.match(prompt, /your working directory is \/h\/worktrees\/board\/fix\/app/);
 		assert.match(prompt, /Messages that start with `\[helm\]` come from Helm itself/);
+		assert.match(prompt, /A fresh worktree holds only the files git tracks/);
+		assert.match(prompt, /You may read files from \/tmp\/proj \(for example to copy a `.env`\) but never change them/);
 	});
 
 	it("report writes a file in the Drive's reports/ through helmd", async () => {

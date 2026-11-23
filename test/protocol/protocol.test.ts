@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+	crewModelPolicy,
 	DEFAULT_CONFIG,
+	formatModelRef,
 	HELM_METHODS,
 	HelmError,
 	LineReader,
 	METHOD_ROLES,
-	crewModelPolicy,
-	formatModelRef,
 	parseModelRef,
 	readHelmEnv,
 	resolveConfig,
@@ -49,9 +49,31 @@ describe("config", () => {
 		assert.equal(bad.config.limits.turnTimeoutMinutes, 180);
 		assert.equal(bad.config.limits.stallMinutes, 10);
 		assert.deepEqual(bad.warnings, [
-			"config.json: ignoring limits.turnTimeoutMinutes (wrong type)",
-			"config.json: ignoring limits.stallMinutes (wrong type)",
+			"config.json: ignoring limits.turnTimeoutMinutes (wrong type or out of range)",
+			"config.json: ignoring limits.stallMinutes (wrong type or out of range)",
 		]);
+	});
+
+	it("warns about bridgeThinking, limits below 1 and unknown keys instead of ignoring them silently", () => {
+		const ok = resolveConfig({ models: { bridgeThinking: "low" } });
+		assert.equal(ok.config.models.bridgeThinking, "low");
+		assert.deepEqual(ok.warnings, []);
+		const bad = resolveConfig({
+			models: { bridgeThinking: "lots" },
+			limits: { maxRunningThreads: 0, maxCrewPerCaptain: 0, maxCrew: 3 },
+			router: { minConfidnce: 0.5 },
+			digests: {},
+		});
+		assert.equal(bad.config.models.bridgeThinking, undefined);
+		assert.equal(bad.config.limits.maxRunningThreads, 6);
+		assert.equal(bad.config.limits.maxCrewPerCaptain, 12);
+		const text = bad.warnings.join("\n");
+		assert.match(text, /ignoring models\.bridgeThinking/u);
+		assert.match(text, /ignoring limits\.maxRunningThreads/u);
+		assert.match(text, /ignoring limits\.maxCrewPerCaptain/u);
+		assert.match(text, /unknown key limits\.maxCrew \(ignored\)/u);
+		assert.match(text, /unknown key router\.minConfidnce/u);
+		assert.match(text, /unknown key digests/u);
 	});
 
 	it("parses model refs whose id contains slashes", () => {

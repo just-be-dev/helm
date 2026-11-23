@@ -1,10 +1,12 @@
 /**
- * helmd's log: one line per record in `run/helmd.log` (and stderr when `echo` is set).
+ * helmd's log: one line per record in `run/helmd.log` (and stderr when `echo` is set). Past
+ * `maxBytes` (default 10 MB) the file is copied to `helmd.1.log` and truncated.
  */
 
 import { appendFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ensureDir } from "../store/fs.ts";
+import { fileSize, LOG_MAX_BYTES, rotateLogFile } from "../store/rotate.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -21,6 +23,8 @@ export interface FileLoggerOptions {
 	path: string;
 	echo?: boolean;
 	debug?: boolean;
+	/** Rotate the file past this size. Default `LOG_MAX_BYTES` (10 MB). */
+	maxBytes?: number;
 }
 
 function format(level: LogLevel, scope: string, message: string, data: unknown): string {
@@ -42,11 +46,23 @@ function safeJson(value: unknown): string {
 
 export function createFileLogger(options: FileLoggerOptions, scope = ""): Logger {
 	ensureDir(dirname(options.path));
+	return makeFileLogger(options, scope, { size: fileSize(options.path) });
+}
+
+/** Child loggers share `file`, the size count of the one log file. */
+function makeFileLogger(options: FileLoggerOptions, scope: string, file: { size: number }): Logger {
+	const maxBytes = options.maxBytes ?? LOG_MAX_BYTES;
 	const write = (level: LogLevel, message: string, data: unknown): void => {
 		if (level === "debug" && !options.debug) return;
 		const line = format(level, scope, message, data);
 		try {
 			appendFileSync(options.path, line);
+			file.size += Buffer.byteLength(line);
+			// helmd's stderr also writes here (not counted), so check the real size before rotating.
+			if (file.size > maxBytes) {
+				rotateLogFile(options.path, maxBytes);
+				file.size = fileSize(options.path);
+			}
 		} catch {
 			// logging must never crash helmd
 		}
@@ -57,7 +73,7 @@ export function createFileLogger(options: FileLoggerOptions, scope = ""): Logger
 		info: (m, d) => write("info", m, d),
 		warn: (m, d) => write("warn", m, d),
 		error: (m, d) => write("error", m, d),
-		child: (sub) => createFileLogger(options, scope ? `${scope}:${sub}` : sub),
+		child: (sub) => makeFileLogger(options, scope ? `${scope}:${sub}` : sub, file),
 	};
 }
 

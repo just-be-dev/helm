@@ -8,6 +8,8 @@
  *   helm digest [captain] [--json]
  *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm captains [--all] [--json]
+ *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+ *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
  *   helm daemon start|stop|status|logs [-n N] [-f] [--json]
@@ -17,10 +19,19 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { openBridge } from "./bridge.ts";
-import { captainsCommand, digestCommand, sendCommand, statusCommand, threadsCommand } from "./commands.ts";
+import {
+	captainSetCommand,
+	captainsCommand,
+	digestCommand,
+	sendCommand,
+	statusCommand,
+	threadsCommand,
+	worktreesCommand,
+} from "./commands.ts";
 import { daemonLogs, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
@@ -35,13 +46,19 @@ Usage:
   helm digest [captain]         the global digest, or one captain's
   helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin)
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
-  helm captains [--all]         list captains
+  helm captains [--all]         list captains with their models and limits
+  helm captain set <captain>    change a captain's settings:
+       [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
   helm threads [captain]        list threads [--state idle,running,…] [--all]
+  helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
+       [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
-Read commands take --json. Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
+Read commands take --json and do not start helmd. Put options before the text of helm send,
+or "--" before text that starts with "-". Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN,
+HELM_NODE.
 `;
 
 const OPTIONS = {
@@ -56,7 +73,119 @@ const OPTIONS = {
 	lines: { type: "string", short: "n" },
 	follow: { type: "boolean", short: "f" },
 	force: { type: "boolean" },
+	model: { type: "string" },
+	thinking: { type: "string" },
+	coding: { type: "string" },
+	simple: { type: "string" },
+	trivial: { type: "string" },
+	"max-crew": { type: "string" },
+	remove: { type: "boolean" },
 } as const;
+
+type OptionName = keyof typeof OPTIONS;
+const COMMON: OptionName[] = ["json", "help", "version"];
+/** Which options each command takes; anything else is an error rather than silently ignored. */
+const COMMAND_OPTIONS: Record<string, OptionName[]> = {
+	status: ["all"],
+	digest: [],
+	captains: ["all"],
+	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew"],
+	threads: ["state", "all"],
+	open: [],
+	daemon: ["timeout", "lines", "follow", "force"],
+	doctor: [],
+	worktrees: ["remove", "all"],
+};
+
+function checkOptions(command: string, values: Record<string, unknown>): void {
+	const allowed = COMMAND_OPTIONS[command];
+	if (!allowed) return;
+	for (const [name, value] of Object.entries(values)) {
+		if (value === undefined || COMMON.includes(name as OptionName)) continue;
+		if (!allowed.includes(name as OptionName))
+			throw new CliError(`helm ${command} does not take --${name}\n\n${USAGE}`);
+	}
+}
+
+/** Options `helm send` takes, and whether each has a value. */
+const SEND_OPTIONS: Record<string, { name: "mode" | "wait" | "timeout" | "json" | "help"; value: boolean }> = {
+	"--mode": { name: "mode", value: true },
+	"--wait": { name: "wait", value: false },
+	"--timeout": { name: "timeout", value: true },
+	"--json": { name: "json", value: false },
+	"--help": { name: "help", value: false },
+	"-h": { name: "help", value: false },
+};
+
+interface SendArgs {
+	ref: string | undefined;
+	words: string[];
+	options: { mode?: string; wait?: boolean; timeout?: string; json?: boolean; help?: boolean };
+}
+
+/**
+ * `helm send` arguments. Options go before the message, or after all of it; the message itself is
+ * never searched for options, so "fix the -n 5 case" is not cut short. A word that looks like an
+ * option in the middle of the message is an error (with the fix), not a silent change. After
+ * "--" everything is message text.
+ */
+export function parseSendArgs(args: string[]): SendArgs {
+	const out: SendArgs = { ref: undefined, words: [], options: {} };
+	const looksLikeOption = (w: string): boolean => w.startsWith("-") && w !== "-" && w !== "--";
+	/** Read options starting at i; returns the index after them, or -1 if a word there is not one. */
+	const readOptions = (i: number, until: number, into: SendArgs["options"]): number => {
+		while (i < until && looksLikeOption(args[i]!)) {
+			const [flag, inline] = args[i]!.split("=", 2) as [string, string | undefined];
+			const spec = SEND_OPTIONS[flag];
+			if (!spec) return -1;
+			if (spec.value) {
+				const value = inline ?? args[i + 1];
+				if (value === undefined || (inline === undefined && i + 1 >= until)) return -1;
+				(into as Record<string, unknown>)[spec.name] = value;
+				i += inline === undefined ? 2 : 1;
+			} else {
+				(into as Record<string, unknown>)[spec.name] = true;
+				i += 1;
+			}
+		}
+		return i;
+	};
+	const fail = (word: string): never => {
+		throw new CliError(
+			`helm send: "${word}" looks like an option. Put options before the message, and "--" before a message with words that start with "-":\n  helm send <captain> [--mode m] [--wait] -- <message…>\nor pipe it: echo "<message>" | helm send <captain> -`,
+		);
+	};
+	let i = 0;
+	const lead = (): void => {
+		const next = readOptions(i, args.length, out.options);
+		if (next < 0) fail(args[i]!);
+		i = next;
+	};
+	lead();
+	if (args[i] === "--") {
+		out.ref = args[i + 1];
+		out.words = args.slice(i + 2);
+		return out;
+	}
+	out.ref = args[i++];
+	lead();
+	if (args[i] === "--") {
+		out.words = args.slice(i + 1);
+		return out;
+	}
+	// The message runs to the end, or up to trailing options that are all valid.
+	for (let j = i; j < args.length; j++) {
+		if (args[j] === "--") fail("--");
+		if (!looksLikeOption(args[j]!)) continue;
+		const trailing: SendArgs["options"] = {};
+		if (readOptions(j, args.length, trailing) !== args.length) fail(args[j]!);
+		Object.assign(out.options, trailing);
+		out.words = args.slice(i, j);
+		return out;
+	}
+	out.words = args.slice(i);
+	return out;
+}
 
 function positiveNumber(value: string | undefined, name: string, fallback: number): number {
 	if (value === undefined) return fallback;
@@ -98,6 +227,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 	// `helm -- <pi args>`: everything after -- goes to pi.
 	const dashDash = argv.indexOf("--");
 	if (dashDash === 0) return openBridge(io, argv.slice(1));
+	if (argv[0] === "send") return send(io, argv.slice(1));
 
 	let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
 	try {
@@ -117,6 +247,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		io.stdout(USAGE);
 		return 0;
 	}
+	if (command) checkOptions(command, values);
 
 	switch (command) {
 		case undefined:
@@ -133,17 +264,25 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "threads":
 			expectArgs(rest, 1, "helm threads [captain] [--state s,…] [--all] [--json]");
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
-		case "send": {
-			const [ref, ...words] = rest;
-			if (!ref || words.length === 0) throw new CliError("usage: helm send <captain> <message…|->");
-			const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
-			return sendCommand(io, ref, text, {
+		case "captain": {
+			const [action, ref, ...extra] = rest;
+			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}`;
+			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
+			return captainSetCommand(io, ref, {
 				json,
-				mode: values.mode,
-				wait: values.wait === true,
-				timeoutSeconds: positiveNumber(values.timeout, "--timeout", 600),
+				input: {
+					model: values.model,
+					thinking: values.thinking,
+					coding: values.coding,
+					simple: values.simple,
+					trivial: values.trivial,
+					maxCrew: values["max-crew"],
+				},
 			});
 		}
+		case "worktrees":
+			expectArgs(rest, 1, "helm worktrees [captain] [--remove] [--all] [--json]");
+			return worktreesCommand(io, rest[0], { json, all, remove: values.remove === true });
 		case "open": {
 			const [threadId] = rest;
 			if (!threadId) throw new CliError("usage: helm open <thread>");
@@ -159,6 +298,22 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		default:
 			throw new CliError(`unknown command "${command}"\n\n${USAGE}`);
 	}
+}
+
+async function send(io: CliIO, args: string[]): Promise<number> {
+	const { ref, words, options } = parseSendArgs(args);
+	if (options.help) {
+		io.stdout(USAGE);
+		return 0;
+	}
+	if (!ref || words.length === 0) throw new CliError("usage: helm send <captain> [--mode m] [--wait] <message…|->");
+	const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
+	return sendCommand(io, ref, text, {
+		json: options.json === true,
+		mode: options.mode,
+		wait: options.wait === true,
+		timeoutSeconds: positiveNumber(options.timeout, "--timeout", 600),
+	});
 }
 
 /** Run with process I/O and exit with the command's code. */

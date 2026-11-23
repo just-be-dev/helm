@@ -4,16 +4,24 @@
  *
  * A torn last line (helmd killed mid-write) is skipped on read and the next append starts on a
  * fresh line.
+ *
+ * The file is compacted when it passes `limits.maxBytes` (default 32 MB; also at start, for a file
+ * written before compaction existed): the newest events stay, older ones move to
+ * `events.1.jsonl`. `oldestSeq` says where the file now starts, so a client resuming from an older
+ * seq can tell that it missed events (it gets every event that is still there).
  */
 
 import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import { ensureDir, isNotFound } from "./fs.ts";
+import { type CompactLimits, compactJsonl, EVENTS_LIMITS, fileSize } from "./rotate.ts";
 
 export interface EventLogOptions {
 	/** Events kept in memory for fast replay. Older ones are read from the file. Default 2000. */
 	memoryEvents?: number;
+	/** When to compact the file. Default `EVENTS_LIMITS` (32 MB, keep 8 MB). */
+	limits?: CompactLimits;
 }
 
 export class EventLog {
@@ -22,17 +30,30 @@ export class EventLog {
 	private readonly recent: HelmEvent[] = [];
 	private readonly memoryEvents: number;
 	private needsNewline = false;
+	private readonly limits: CompactLimits;
+	private size = 0;
+	private oldest = 0;
 
 	constructor(path: string, options: EventLogOptions = {}) {
 		this.path = path;
 		this.memoryEvents = options.memoryEvents ?? 2000;
+		this.limits = options.limits ?? EVENTS_LIMITS;
 		ensureDir(dirname(path));
+		compactJsonl(path, this.limits);
 		this.load();
 	}
 
 	/** Seq of the newest event (0 when empty). */
 	get headSeq(): number {
 		return this.seq;
+	}
+
+	/**
+	 * Seq of the oldest event still in the file (0 when empty). Events before it were compacted
+	 * away; a replay from an earlier seq starts here.
+	 */
+	get oldestSeq(): number {
+		return this.oldest;
 	}
 
 	/** Assign seq and time, append to the file, and return the stored event. */
@@ -42,9 +63,22 @@ export class EventLog {
 		appendFileSync(this.path, line);
 		this.needsNewline = false;
 		this.seq = event.seq;
+		if (this.oldest === 0) this.oldest = event.seq;
 		this.recent.push(event);
 		if (this.recent.length > this.memoryEvents) this.recent.splice(0, this.recent.length - this.memoryEvents);
+		this.size += Buffer.byteLength(line);
+		if (this.size > this.limits.maxBytes) this.compact();
 		return event;
+	}
+
+	private compact(): void {
+		try {
+			compactJsonl(this.path, this.limits);
+		} catch {
+			// a failed compaction leaves the file as it was; try again after the next append
+		}
+		this.size = fileSize(this.path);
+		this.oldest = this.readFile()[0]?.seq ?? this.seq;
 	}
 
 	/** Events with seq > sinceSeq, oldest first, at most `limit` (the oldest ones). */
@@ -85,6 +119,8 @@ export class EventLog {
 		const events = this.readFile();
 		const last = events.at(-1);
 		this.seq = last ? last.seq : 0;
+		this.oldest = events[0]?.seq ?? 0;
+		this.size = fileSize(this.path);
 		this.recent.push(...events.slice(-this.memoryEvents));
 		this.needsNewline = !endsWithNewline(this.path);
 	}

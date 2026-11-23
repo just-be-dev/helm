@@ -8,13 +8,13 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { HandlerContext } from "../../src/daemon/registry.ts";
+import type { HelmExtension } from "../../src/extension/context.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEnv } from "../../src/protocol/env.ts";
 import { notFound } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
 import type { Captain, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { captainThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
-import type { HelmExtension } from "../../src/extension/context.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 export const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
@@ -135,6 +135,49 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 		h.register(
 			"captain.list",
 			record("captain.list", () => ({ captains: ctx.store.listCaptains().map(info) })),
+		);
+		const worktree = (threadId: string, removable: boolean) => ({
+			threadId,
+			captainId: "board",
+			threadName: threadId,
+			threadState: "archived" as const,
+			path: `/wt/board/${threadId}`,
+			branch: `helm/board/${threadId}`,
+			baseBranch: "main",
+			repo: "/repo",
+			exists: true,
+			branchExists: true,
+			dirty: !removable,
+			merged: removable,
+			removable,
+			note: removable ? "merged" : "has uncommitted or untracked files; commit or discard them first",
+		});
+		h.register(
+			"worktree.list",
+			record("worktree.list", () => ({ worktrees: [worktree("board-7", true), worktree("board-8", false)] })),
+		);
+		h.register(
+			"worktree.remove",
+			record("worktree.remove", (p) => ({
+				worktree: { ...worktree(p.threadId, true), exists: false, branchExists: false },
+				removed: true,
+				branchDeleted: true,
+				archived: false,
+			})),
+		);
+		h.register(
+			"captain.update",
+			record("captain.update", (p) => {
+				const c = ctx.store.getCaptain(p.captainId);
+				if (!c) throw notFound("captain");
+				const next: Captain = { ...c };
+				if (p.patch.model) next.model = p.patch.model;
+				if (p.patch.thinking) next.thinking = p.patch.thinking;
+				if (p.patch.crewModels) next.crewModels = { ...c.crewModels, ...p.patch.crewModels };
+				if (p.patch.limits === null) delete next.limits;
+				else if (p.patch.limits) next.limits = p.patch.limits;
+				return { captain: ctx.store.saveCaptain(next) };
+			}),
 		);
 		h.register(
 			"thread.get",

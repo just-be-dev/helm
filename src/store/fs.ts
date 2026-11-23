@@ -7,13 +7,13 @@ import { randomBytes } from "node:crypto";
 import {
 	closeSync,
 	fsyncSync,
+	type Mode,
 	mkdirSync,
 	openSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeSync,
-	type Mode,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 

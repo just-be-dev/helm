@@ -10,10 +10,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
+import { classifierLabels, decideRoute, type RouteCaptain } from "../../src/extension/bridge/router.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { EventLog } from "../../src/store/event-log.ts";
 import { RoutingLog } from "../../src/store/routing-log.ts";
-import { classifierLabels, decideRoute, type RouteCaptain } from "../../src/extension/bridge/router.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 

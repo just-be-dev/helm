@@ -12,6 +12,15 @@ are re-read on every turn; the captain edits them.
   or rebase other branches unless the task says so.
 - Verify what you did: run the relevant tests or checks and say which ones in your report.
 
+## Setting up a fresh worktree
+
+A new worktree has only the files git tracks: no `node_modules` or other installed
+dependencies, no build output, no `.env` or local databases. The steps a thread takes first in
+this project go here, so none has to guess (for example: run `npm ci`; copy `.env` from the
+project directory into the worktree; do not run the migrations). None recorded yet: install
+dependencies the project's usual way, and if something you cannot recreate is missing, say so in
+your report.
+
 ## When you are stuck or need a decision
 
 Use `ask_captain` for decisions that are not yours to make (unclear requirements, destructive or

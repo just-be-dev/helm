@@ -8,8 +8,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { nextDue, validateSpec } from "../../src/daemon/supervisor/schedule-time.ts";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
@@ -202,6 +202,69 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(docs.thread.worktree, undefined);
 	});
 
+	it("worktree.list and worktree.remove: only finished worktrees go, never forced, branches only when merged", async () => {
+		const repo = join(home, "proj");
+		makeRepo(repo);
+		h = await boot(home);
+		await h.client.request("captain.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
+		const start = async (name: string) =>
+			(await h!.client.request("thread.start", { captainId: "board", name, task: "t" })).thread;
+		const nothing = await start("Nothing"); // no commits: its branch is trivially merged
+		const work = await start("Work"); // a commit not yet merged
+		const dirty = await start("Dirty"); // an untracked file
+		for (const t of [nothing, work, dirty]) await waitFor(() => h?.supervisor.thread(t.id).state === "idle");
+		writeFileSync(join(work.cwd, "feature.txt"), "x");
+		git(work.cwd, "add", ".");
+		git(work.cwd, "commit", "-q", "-m", "feature");
+		writeFileSync(join(dirty.cwd, "scratch.txt"), "x");
+		const list = async () =>
+			Object.fromEntries(
+				(await h!.client.request("worktree.list", { captainId: "board" })).worktrees.map((w) => [w.threadId, w]),
+			);
+		let wts = await list();
+		assert.deepEqual(
+			[wts[nothing.id]?.removable, wts[work.id]?.removable, wts[dirty.id]?.removable],
+			[true, false, false],
+		);
+		assert.equal(wts[work.id]?.merged, false);
+		assert.equal(wts[dirty.id]?.dirty, true);
+		assert.match(wts[nothing.id]?.note ?? "", /will be archived/u);
+
+		// Not finished: refused, and nothing changes.
+		for (const t of [work, dirty]) {
+			await assert.rejects(
+				h.client.request("worktree.remove", { threadId: t.id }),
+				(e: HelmError) => e.code === ErrorCode.InvalidState,
+			);
+			assert.ok(existsSync(t.worktree!.path));
+		}
+		await h.client.request("thread.archive", { threadId: dirty.id });
+		await assert.rejects(h.client.request("worktree.remove", { threadId: dirty.id }), /uncommitted or untracked/u);
+		assert.ok(existsSync(join(dirty.cwd, "scratch.txt")), "untracked work survives");
+
+		// Finished and merged: archived, removed, branch deleted.
+		const r1 = await h.client.request("worktree.remove", { threadId: nothing.id });
+		assert.deepEqual([r1.archived, r1.removed, r1.branchDeleted], [true, true, true]);
+		assert.equal(h.supervisor.thread(nothing.id).state, "archived");
+		assert.equal(existsSync(nothing.worktree!.path), false);
+		assert.equal(git(repo, "branch", "--list", nothing.worktree!.branch), "");
+
+		// Archived but not merged: the worktree goes, the branch stays.
+		await h.client.request("thread.archive", { threadId: work.id });
+		const r2 = await h.client.request("worktree.remove", { threadId: work.id });
+		assert.deepEqual([r2.removed, r2.branchDeleted], [true, false]);
+		assert.match(git(repo, "branch", "--list", work.worktree!.branch), /work/u);
+		wts = await list();
+		assert.equal(wts[work.id], undefined, "a removed worktree with an unmerged branch is not listed by default");
+		// Once merged, the leftover branch can go too.
+		git(repo, "merge", "-q", "--no-edit", work.worktree!.branch);
+		wts = await list();
+		assert.equal(wts[work.id]?.removable, true);
+		const r3 = await h.client.request("worktree.remove", { threadId: work.id });
+		assert.deepEqual([r3.removed, r3.branchDeleted], [false, true]);
+		assert.equal(git(repo, "branch", "--list", work.worktree!.branch), "");
+	});
+
 	it("crew_start with a cwd in the project still gets a worktree, working in that place of it", async () => {
 		const repo = join(home, "proj");
 		makeRepo(repo);
@@ -292,6 +355,65 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		await assert.rejects(
 			h.client.request("captain.update", { captainId: "board", patch: { thinking: "lots" as never } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
+		);
+	});
+
+	it("captain.update: thinking restarts the captain, crew models apply to new crew, limits are checked and can be reset", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world });
+		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		const updated = await h.client.request("captain.update", {
+			captainId: "board",
+			patch: {
+				thinking: "low",
+				crewModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+				limits: { maxCrew: 1 },
+			},
+		});
+		assert.equal(updated.captain.crewModels.coding.id, "claude-sonnet-5-5");
+		assert.equal(updated.captain.crewModels.trivial.id, "claude-haiku-5-5", "other kinds keep their model");
+		await waitFor(() => !h?.supervisor.hasProcess("board-captain"));
+		await h.client.request("captain.send", { captainId: "board", text: "hello" });
+		assert.equal(world.children.at(-1)?.options.thinking, "low");
+		const crew = await h.client.request("thread.start", {
+			captainId: "board",
+			name: "t",
+			task: "x",
+			kind: "coding",
+			worktree: false,
+		});
+		assert.equal(crew.thread.model.id, "claude-sonnet-5-5");
+		await assert.rejects(
+			h.client.request("thread.start", { captainId: "board", name: "t2", task: "x", worktree: false }),
+			(e: HelmError) => e.code === ErrorCode.LimitReached,
+		);
+		for (const maxCrew of [0, 1.5, -1]) {
+			await assert.rejects(
+				h.client.request("captain.update", { captainId: "board", patch: { limits: { maxCrew } } }),
+				(e: HelmError) => e.code === ErrorCode.InvalidParams && /at least 1/u.test(e.message),
+			);
+		}
+		const reset = await h.client.request("captain.update", { captainId: "board", patch: { limits: null } });
+		assert.equal(reset.captain.limits, undefined);
+	});
+
+	it("a project directory may start with ~/ (the bridge and CLI pass what the user typed)", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world });
+		mkdirSync(join(home, "user", "code"), { recursive: true });
+		const realHome = process.env.HOME;
+		process.env.HOME = join(home, "user"); // os.homedir() reads HOME: never the real one in a test
+		let captain: Awaited<ReturnType<typeof h.client.request<"captain.create">>>["captain"];
+		try {
+			({ captain } = await h.client.request("captain.create", { name: "Home", purpose: "p", projectDir: "~/code" }));
+		} finally {
+			process.env.HOME = realHome;
+		}
+		assert.equal(captain.projectDir, join(home, "user", "code"));
+		await assert.rejects(
+			h.client.request("captain.update", { captainId: captain.id, patch: { projectDir: "relative/x" } }),
+			/absolute path \(or start with ~\/\)/u,
 		);
 	});
 });

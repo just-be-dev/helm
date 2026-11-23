@@ -31,8 +31,15 @@ function eventTime(event: HelmEvent): number {
 	return Number.isFinite(t) ? t : Date.now();
 }
 
-function endsWithQuestion(text: string): boolean {
-	return /\?\s*$/u.test(text.trim());
+/**
+ * Whether a captain's reply asks the user something: a sentence of it ends with a question mark.
+ * Such a reply is shown even when it answers no user message and the needs-you list did not
+ * change (WP8, live: after a crew crash a captain asked "Want me to start a fresh thread to
+ * retry?" in prose only, and the user never saw it). Showing one reply too many is cheap; a
+ * question nobody sees stalls the work.
+ */
+export function asksQuestion(text: string): boolean {
+	return /\?["'”’)\]*_`]*(\s|$)/u.test(text.trim());
 }
 
 /** Apply one event to the state and return what to put into the thread. */
@@ -85,13 +92,14 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			return [];
 		}
 		case "captain.reply": {
-			if (!event.inReplyToUser && !event.needsYouChanged) return [];
+			const question = asksQuestion(event.text);
+			if (!event.inReplyToUser && !event.needsYouChanged && !question) return [];
 			const at = eventTime(event);
-			// Asked: the turn added (or reworded) a needs-you item, or the text ends with a question.
+			// Asked: the turn added (or reworded) a needs-you item, or the text asks a question.
 			// A turn that only resolved items did not ask anything.
 			const addedItems = event.needsYouChanged && state.askedSinceReply.has(event.captainId);
 			state.askedSinceReply.delete(event.captainId);
-			const asked = addedItems || endsWithQuestion(event.text);
+			const asked = addedItems || question;
 			state.lastSpeaker = { captainId: event.captainId, at, text: event.text, asked };
 			state.addTurn({ from: event.captainId, text: event.text, at, asked });
 			const details: HelmReplyDetails = {

@@ -132,3 +132,33 @@ export async function removeWorktree(repo: string, path: string, force = false):
 	args.push("--", path);
 	await git(repo, args);
 }
+
+/** Modified, staged or untracked files in a worktree (ignored files do not count). */
+export async function worktreeDirty(path: string): Promise<boolean | undefined> {
+	if (!existsSync(path)) return undefined;
+	try {
+		return (await git(path, ["status", "--porcelain", "--untracked-files=normal"])).length > 0;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether every commit of `branch` is in `base` (a branch name, or a commit when the thread
+ * started from a detached HEAD: then the repository's current HEAD is the reference).
+ */
+export async function branchMerged(repo: string, branch: string, base: string): Promise<boolean | undefined> {
+	const target = (await branchExists(repo, base)) ? `refs/heads/${base}` : "HEAD";
+	try {
+		await git(repo, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, target]);
+		return true;
+	} catch (error) {
+		// Exit 1 means "not an ancestor"; anything else (a missing ref) is unknown.
+		return error instanceof GitError && error.stderr.trim() === "" ? false : undefined;
+	}
+}
+
+/** Delete a branch the caller has checked is merged (`git branch -D`; -d compares with HEAD only). */
+export async function deleteBranch(repo: string, branch: string): Promise<void> {
+	await git(repo, ["branch", "-D", branch]);
+}

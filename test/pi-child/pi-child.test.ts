@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { type PiChildEvent, RpcPiChild, type SettledRun, piArgs, readTranscript } from "../../src/pi-child/index.ts";
+import { type PiChildEvent, piArgs, RpcPiChild, readTranscript, type SettledRun } from "../../src/pi-child/index.ts";
 import { tempHome } from "../helpers.ts";
 
 const fakePi = fileURLToPath(new URL("../fixtures/fake-pi.ts", import.meta.url));

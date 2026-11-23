@@ -6,11 +6,11 @@
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, rmSync } from "node:fs";
+import { createPiChild } from "../pi-child/rpc-child.ts";
+import type { PiChildFactory } from "../pi-child/types.ts";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
 import { helmVersion } from "../protocol/version.ts";
-import { createPiChild } from "../pi-child/rpc-child.ts";
-import type { PiChildFactory } from "../pi-child/types.ts";
 import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
@@ -19,7 +19,7 @@ import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
-import { DaemonAlreadyRunningError, acquirePidLock, socketAlive } from "./lock.ts";
+import { acquirePidLock, DaemonAlreadyRunningError, socketAlive } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { HandlerRegistry } from "./registry.ts";
 import { HelmServer } from "./server.ts";

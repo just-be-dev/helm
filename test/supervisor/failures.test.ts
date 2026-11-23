@@ -8,9 +8,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { type FakePiChild, FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildOptions } from "../../src/pi-child/types.ts";
+import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { deferred, sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 

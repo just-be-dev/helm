@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { deferred, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 

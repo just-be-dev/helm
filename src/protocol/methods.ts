@@ -88,6 +88,8 @@ export interface StatusResult {
 	daemon: DaemonInfo & { uptimeSeconds: number };
 	/** Seq of the newest event in the log (0 when empty). */
 	headSeq: number;
+	/** Seq of the oldest event still in the log (see `EventsSubscribeResult.oldestSeq`). */
+	oldestSeq?: number;
 	counts: {
 		captains: number;
 		threads: number;
@@ -322,9 +324,13 @@ export interface ThreadReadParams {
 	sinceEntryId?: string;
 	/** Keep the last N items. Default 50. */
 	limit?: number;
+	/** Also return the last reply in full, read from the session file (`Thread.lastReply` is cut). */
+	fullReply?: boolean;
 }
 export interface ThreadReadResult {
 	thread: Thread;
+	/** With `fullReply`: the text of the thread's last assistant message that has text, uncut. */
+	lastReplyFull?: string;
 	/** `truncated`: `limit` dropped older items after `sinceEntryId`. */
 	transcript?: { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean };
 }
@@ -354,6 +360,57 @@ export interface ThreadArchiveParams {
 }
 export interface ThreadArchiveResult {
 	thread: Thread;
+}
+
+/**
+ * Crew worktrees (WP9). `worktree.list` describes the git worktree of every crew thread that has
+ * one, also of archived threads; `worktree.remove` removes a finished one. Finished: the thread
+ * is archived, or it is not running and its branch is merged and its worktree has no changes (it
+ * is then archived as part of the removal). The worktree is removed without `--force`, so git
+ * refuses one with modified or untracked files; the branch is deleted only when it is merged
+ * into the thread's base branch.
+ */
+export interface WorktreeListParams {
+	captainId?: string;
+	/** Also list worktrees whose directory no longer exists. Default false. */
+	includeRemoved?: boolean;
+}
+export interface CrewWorktree {
+	threadId: string;
+	captainId: string;
+	threadName: string;
+	threadState: ThreadState;
+	path: string;
+	branch: string;
+	baseBranch: string;
+	repo: string;
+	/** The worktree directory exists. */
+	exists: boolean;
+	/** The branch still exists. */
+	branchExists: boolean;
+	/** Modified, staged or untracked files (ignored files do not count). Absent when unknown. */
+	dirty?: boolean;
+	/** Every commit of the branch is in the base branch. Absent when unknown. */
+	merged?: boolean;
+	/** `worktree.remove` would remove it. */
+	removable: boolean;
+	/** Why not, or what removal will also do. */
+	note?: string;
+}
+export interface WorktreeListResult {
+	worktrees: CrewWorktree[];
+}
+export interface WorktreeRemoveParams {
+	threadId: string;
+	/** Delete the branch too when it is merged into its base branch. Default true. */
+	deleteMergedBranch?: boolean;
+}
+export interface WorktreeRemoveResult {
+	worktree: CrewWorktree;
+	removed: boolean;
+	branchDeleted: boolean;
+	/** The thread was archived by this call (it was finished but not archived). */
+	archived: boolean;
 }
 
 /**
@@ -492,6 +549,11 @@ export interface EventsSubscribeResult {
 	headSeq: number;
 	/** Number of events that will be replayed. */
 	replayCount: number;
+	/**
+	 * Seq of the oldest event still in the log (helmd compacts events.jsonl). A `sinceSeq` below
+	 * `oldestSeq - 1` missed the events in between. Absent from helmd before compaction existed.
+	 */
+	oldestSeq?: number;
 }
 
 export interface EventsUnsubscribeParams {
@@ -572,6 +634,8 @@ export interface HelmMethods {
 	"thread.archive": { params: ThreadArchiveParams; result: ThreadArchiveResult };
 	"thread.release": { params: ThreadReleaseParams; result: ThreadReleaseResult };
 	"thread.reclaim": { params: ThreadReclaimParams; result: ThreadReclaimResult };
+	"worktree.list": { params: WorktreeListParams; result: WorktreeListResult };
+	"worktree.remove": { params: WorktreeRemoveParams; result: WorktreeRemoveResult };
 
 	"crew.report": { params: CrewReportParams; result: CrewReportResult };
 	"crew.ask": { params: CrewAskParams; result: CrewAskResult };
@@ -629,6 +693,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.archive": USER_CAPTAIN,
 	"thread.release": USER,
 	"thread.reclaim": USER,
+	"worktree.list": USER,
+	"worktree.remove": USER,
 
 	"crew.report": ["crew"],
 	"crew.ask": ["crew"],

@@ -53,6 +53,18 @@ export function classifierProviders(classifiers: string[]): string[] {
 	return providers;
 }
 
+/** Every "provider/id" in `pi --list-models`, or `undefined` when pi cannot be run. */
+export async function listPiModels(io: CliIO): Promise<Set<string> | undefined> {
+	let pi: string;
+	try {
+		pi = findPi(io.env, loadConfig(cliPaths(io).config).config.pi.command).path;
+	} catch {
+		return undefined;
+	}
+	const list = await run(pi, ["--list-models"], { env: { ...io.env, PI_OFFLINE: "1" }, timeoutMs: 60_000 });
+	return list.code === 0 ? parseModelList(list.stdout) : undefined;
+}
+
 export async function runDoctor(io: CliIO): Promise<Check[]> {
 	const checks: Check[] = [];
 	const add = (name: string, level: CheckLevel, detail: string): void => {
@@ -194,9 +206,12 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 				: `none (${missing.join(", ")}): every message escalates to the bridge model`,
 		);
 	}
-	const gateway = ["CLOUDFLARE_GATEWAY_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_KEY"].map(
-		(name) => `${name} ${io.env[name] ? "set" : "unset"}`,
-	);
+	const gateway = [
+		"CLOUDFLARE_GATEWAY_ID",
+		"CLOUDFLARE_GATEWAY_TOKEN",
+		"CLOUDFLARE_ACCOUNT_ID",
+		"CLOUDFLARE_API_KEY",
+	].map((name) => `${name} ${io.env[name] ? "set" : "unset"}`);
 	add(
 		"cloudflare ai gateway",
 		"ok",

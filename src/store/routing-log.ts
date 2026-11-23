@@ -3,27 +3,46 @@
  *
  * A torn last line (helmd killed mid-write) is skipped on read, and the first append after a
  * start begins on a fresh line, so the torn line does not swallow the next record.
+ *
+ * Past `limits.maxBytes` (default 8 MB) the file is compacted: the newest records stay (they hold
+ * the recent corrections and the decisions `/reroute` looks up), older ones move to
+ * `routing.1.jsonl`.
  */
 
 import { appendFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import type { RoutingRecord } from "../protocol/model.ts";
 import { ensureDir, isNotFound, readText } from "./fs.ts";
+import { type CompactLimits, compactJsonl, fileSize, ROUTING_LIMITS } from "./rotate.ts";
 
 export class RoutingLog {
 	readonly path: string;
 	/** Whether the file's end was checked for a torn line (once per process). */
 	private checkedEnd = false;
+	private readonly limits: CompactLimits;
+	private size: number | undefined;
 
-	constructor(path: string) {
+	constructor(path: string, options: { limits?: CompactLimits } = {}) {
 		this.path = path;
+		this.limits = options.limits ?? ROUTING_LIMITS;
 	}
 
 	append<R extends RoutingRecord>(record: R): R {
 		ensureDir(dirname(this.path));
 		const lead = !this.checkedEnd && !endsWithNewline(this.path) ? "\n" : "";
-		appendFileSync(this.path, `${lead}${JSON.stringify(record)}\n`);
+		const line = `${lead}${JSON.stringify(record)}\n`;
+		this.size ??= fileSize(this.path);
+		appendFileSync(this.path, line);
 		this.checkedEnd = true;
+		this.size += Buffer.byteLength(line);
+		if (this.size > this.limits.maxBytes) {
+			try {
+				compactJsonl(this.path, this.limits);
+			} catch {
+				// leave the file as it is; try again after the next append
+			}
+			this.size = fileSize(this.path);
+		}
 		return record;
 	}
 

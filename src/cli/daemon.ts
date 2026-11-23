@@ -2,7 +2,7 @@
  * `helm daemon start|stop|status|logs`.
  */
 
-import { closeSync, openSync, readSync, statSync, watchFile, unwatchFile } from "node:fs";
+import { closeSync, openSync, readSync, statSync, unwatchFile, watchFile } from "node:fs";
 import { ensureDaemon } from "../client/index.ts";
 import { processAlive, readPid, socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";

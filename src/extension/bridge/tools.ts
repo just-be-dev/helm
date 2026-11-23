@@ -5,6 +5,11 @@
 
 import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	type CaptainSettingsInput,
+	captainSettingsPatch,
+	describeCaptainSettings,
+} from "../../protocol/captain-settings.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, CaptainCreateResult, CaptainUpdateParams } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
@@ -228,19 +233,39 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 	pi.registerTool({
 		name: "helm_captain_update",
 		label: "Update captain",
-		description: "Change a captain's name, alias, purpose, or project directory.",
+		description:
+			"Change a captain's name, alias, purpose, project directory, or its settings: its own model and thinking level, the model behind each crew kind (coding, simple, trivial), and its crew limit. Change settings only when the user asked for it. A changed model or thinking applies from the captain's next run; crew models apply to crew threads started afterwards.",
 		parameters: Type.Object({
 			captain: Type.String({ description: "Captain id, alias, or name" }),
 			name: Type.Optional(Type.String()),
 			alias: Type.Optional(Type.String({ description: "New alias; empty string clears it" })),
 			purpose: Type.Optional(Type.String()),
 			projectDir: Type.Optional(Type.String({ description: "New project directory; empty string clears it" })),
+			model: Type.Optional(Type.String({ description: "The captain's own model, provider/id" })),
+			thinking: Type.Optional(
+				Type.String({ description: "The captain's thinking level: off, minimal, low, medium, high, xhigh, max" }),
+			),
+			crewCoding: Type.Optional(Type.String({ description: "Model for coding crew threads, provider/id" })),
+			crewSimple: Type.Optional(Type.String({ description: "Model for simple crew threads, provider/id" })),
+			crewTrivial: Type.Optional(Type.String({ description: "Model for trivial crew threads, provider/id" })),
+			maxCrew: Type.Optional(
+				Type.String({ description: 'Most crew threads it may have (not archived): a number, or "default"' }),
+			),
 		}),
 		async execute(_id, params) {
 			try {
-				const target = await bridge.resolveCaptain(params.captain);
+				const target = await bridge.resolveCaptain(params.captain, { includeArchived: true });
 				if (!target.ok) return fail(target.error);
-				const patch: CaptainUpdateParams["patch"] = {};
+				let patch: CaptainUpdateParams["patch"] = {};
+				const settings: CaptainSettingsInput = {
+					model: params.model,
+					thinking: params.thinking,
+					coding: params.crewCoding,
+					simple: params.crewSimple,
+					trivial: params.crewTrivial,
+					maxCrew: params.maxCrew,
+				};
+				if (Object.values(settings).some((v) => v !== undefined)) patch = captainSettingsPatch(settings).patch;
 				if (params.name) patch.name = params.name;
 				if (params.alias !== undefined) patch.alias = params.alias === "" ? null : params.alias;
 				if (params.purpose) patch.purpose = params.purpose;
@@ -248,7 +273,8 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 				if (Object.keys(patch).length === 0) return fail("nothing to change");
 				const client = await bridge.client();
 				const { captain } = await client.request("captain.update", { captainId: target.captain.captain.id, patch });
-				return ok(`Updated ${captain.name}.`, { captainId: captain.id });
+				const lines = describeCaptainSettings(captain, bridge.helmConfig().limits.maxCrewPerCaptain);
+				return ok(`Updated ${captain.name}.\n${lines.join("\n")}`, { captainId: captain.id });
 			} catch (error) {
 				return fail(`could not update the captain: ${errorText(error)}`);
 			}

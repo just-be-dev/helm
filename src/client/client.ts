@@ -12,7 +12,7 @@
 import { createConnection, type Socket } from "node:net";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
-import { encodeLine, isNotification, isResponse, LineReader, type JsonRpcResponse } from "../protocol/jsonrpc.ts";
+import { encodeLine, isNotification, isResponse, type JsonRpcResponse, LineReader } from "../protocol/jsonrpc.ts";
 import {
 	EVENT_NOTIFICATION,
 	type EventNotificationParams,

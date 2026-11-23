@@ -7,7 +7,10 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
+import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
@@ -16,22 +19,25 @@ import type {
 	CaptainInfo,
 	CaptainSendResult,
 	RoutingCorrectResult,
+	CrewWorktree,
+	ThreadReadResult,
 } from "../../protocol/methods.ts";
 import {
 	type Captain,
+	type CaptainLimits,
 	CREW_KINDS,
 	type CrewKind,
 	type CrewModelPolicy,
 	type ModelRef,
-	type RoutingCorrectionRecord,
-	type RoutingDecisionRecord,
 	ROUTE_HELM,
 	ROUTE_UNCLEAR,
+	type RoutingCorrectionRecord,
+	type RoutingDecisionRecord,
 	THINKING_LEVELS,
 	type ThinkingLevel,
 	type Thread,
+	type ThreadState,
 } from "../../protocol/model.ts";
-import { readTranscript } from "../../pi-child/transcript.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -46,12 +52,15 @@ import type { Actor, Supervisor } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 import {
 	branchExists,
+	branchMerged,
 	createWorktree,
+	deleteBranch,
 	GitError,
 	insideGitDir,
 	isCommit,
 	removeWorktree,
 	repoInfo,
+	worktreeDirty,
 } from "./worktrees.ts";
 
 export interface SupervisorParts {
@@ -61,7 +70,6 @@ export interface SupervisorParts {
 }
 
 const THINKING_BY_KIND: Record<CrewKind, ThinkingLevel> = { coding: "medium", simple: "low", trivial: "off" };
-const DEFAULT_CAPTAIN_THINKING: ThinkingLevel = "medium";
 const ALIAS_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 
 // ------------------------------------------------------------ validation helpers
@@ -93,9 +101,17 @@ function checkThinking(value: unknown, name: string): ThinkingLevel {
 	return value as ThinkingLevel;
 }
 
+/** `~` and `~/…` mean the user's home directory (helmd runs as the user). */
+export function expandHome(path: string): string {
+	if (path === "~") return homedir();
+	return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+}
+
 function checkDir(value: unknown, name: string): string {
-	if (typeof value !== "string" || !isAbsolute(value)) throw invalidParams(`${name} must be an absolute path`);
-	const dir = resolve(value);
+	const path = typeof value === "string" ? expandHome(value.trim()) : value;
+	if (typeof path !== "string" || !isAbsolute(path))
+		throw invalidParams(`${name} must be an absolute path (or start with ~/)`);
+	const dir = resolve(path);
 	let ok = false;
 	try {
 		ok = statSync(dir).isDirectory();
@@ -114,6 +130,15 @@ async function checkWorkDir(value: unknown, name: string): Promise<string> {
 			`${name} ${dir} is a bare git repository or inside a .git directory; give a checkout (working tree) of the repository`,
 		);
 	return dir;
+}
+
+/** `limits` of a captain: `maxCrew` a whole number of at least 1 (0 would silently block all crew). */
+function checkLimits(value: unknown): CaptainLimits {
+	if (!value || typeof value !== "object") throw invalidParams("limits must be an object");
+	const maxCrew = (value as CaptainLimits).maxCrew;
+	if (maxCrew !== undefined && (typeof maxCrew !== "number" || !Number.isInteger(maxCrew) || maxCrew < 1))
+		throw invalidParams("limits.maxCrew must be a whole number of at least 1");
+	return maxCrew === undefined ? {} : { maxCrew };
 }
 
 function mergeCrewModels(base: CrewModelPolicy, patch: unknown): CrewModelPolicy {
@@ -266,10 +291,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (projectDir !== undefined) captain.projectDir = projectDir;
 		if (params.thinking !== undefined) captain.thinking = checkThinking(params.thinking, "thinking");
 		if (params.limits !== undefined) {
-			const maxCrew = params.limits?.maxCrew;
-			if (maxCrew !== undefined && (typeof maxCrew !== "number" || maxCrew < 0))
-				throw invalidParams("limits.maxCrew must be a number >= 0");
-			captain.limits = { ...params.limits };
+			captain.limits = checkLimits(params.limits);
 		}
 		store.createCaptain(captain);
 		const drivePath = store.captainPaths(id).drive;
@@ -353,7 +375,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (patch.thinking !== undefined) next.thinking = checkThinking(patch.thinking, "thinking");
 		if (patch.crewModels !== undefined) next.crewModels = mergeCrewModels(captain.crewModels, patch.crewModels);
 		if (patch.limits === null) delete next.limits;
-		else if (patch.limits !== undefined) next.limits = { ...patch.limits };
+		else if (patch.limits !== undefined) next.limits = checkLimits(patch.limits);
 		store.saveCaptain(next);
 
 		const own = store.getThread(captain.threadId);
@@ -654,10 +676,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("thread.read", (params, h) => {
 		const thread = scopedThread(h, params.threadId, "read");
-		if (!params.transcript) return { thread };
+		const result: ThreadReadResult = { thread };
+		if (params.fullReply) {
+			const full = lastAssistantText(thread.sessionFile);
+			if (full !== undefined) result.lastReplyFull = full;
+		}
+		if (!params.transcript) return result;
 		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
-		return { thread, transcript: readTranscript(thread.sessionFile, options) };
+		result.transcript = readTranscript(thread.sessionFile, options);
+		return result;
 	});
 
 	reg.register("thread.send", async (params, h) => {
@@ -709,6 +737,113 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		ctx.publish({ type: "thread.archived", captainId: thread.captainId, threadId: thread.id, thread: archived });
 		sup.forget(thread.id);
 		return { thread: archived };
+	});
+
+	// ------------------------------------------------------------ crew worktrees
+
+	/** States in which a thread whose branch is merged and whose worktree is clean counts as finished. */
+	const RESTING: readonly ThreadState[] = ["idle", "stopped"];
+
+	const describeWorktree = async (thread: Thread): Promise<CrewWorktree> => {
+		const wt = thread.worktree!;
+		const exists = existsSync(wt.path);
+		const hasBranch = await branchExists(wt.repo, wt.branch).catch(() => false);
+		const info: CrewWorktree = {
+			threadId: thread.id,
+			captainId: thread.captainId,
+			threadName: thread.name,
+			threadState: thread.state,
+			path: wt.path,
+			branch: wt.branch,
+			baseBranch: wt.baseBranch,
+			repo: wt.repo,
+			exists,
+			branchExists: hasBranch,
+			removable: false,
+		};
+		const dirty = await worktreeDirty(wt.path);
+		if (dirty !== undefined) info.dirty = dirty;
+		const merged = hasBranch ? await branchMerged(wt.repo, wt.branch, wt.baseBranch) : undefined;
+		if (merged !== undefined) info.merged = merged;
+		const branchNote = !hasBranch
+			? "branch already gone"
+			: merged
+				? `branch ${wt.branch} is merged into ${wt.baseBranch} and will be deleted`
+				: `branch ${wt.branch} is not merged into ${wt.baseBranch} and is kept`;
+		if (!exists) {
+			info.note = hasBranch && merged ? `worktree removed; ${branchNote}` : "worktree removed";
+			info.removable = hasBranch && merged === true;
+		} else if (dirty !== false) {
+			info.note = dirty ? "has uncommitted or untracked files; commit or discard them first" : "git status failed";
+		} else if (thread.state === "archived") {
+			info.removable = true;
+			info.note = branchNote;
+		} else if (thread.heldBy || thread.queuedSince || !RESTING.includes(thread.state)) {
+			info.note = `thread is ${thread.heldBy ? "held by helm open" : thread.queuedSince ? "waiting to run" : thread.state}; archive it when its work is done`;
+		} else if (merged) {
+			info.removable = true;
+			info.note = `thread is ${thread.state} and its work is merged: it will be archived; ${branchNote}`;
+		} else {
+			info.note = `thread is ${thread.state} and ${wt.branch} is not merged; archive the thread first if it is done`;
+		}
+		return info;
+	};
+
+	reg.register("worktree.list", async (params) => {
+		const filter: Parameters<typeof store.listThreads>[0] = { includeArchived: true, role: "crew" };
+		if (params.captainId) filter.captainId = params.captainId;
+		const out: CrewWorktree[] = [];
+		for (const thread of store.listThreads(filter)) {
+			if (!thread.worktree) continue;
+			const info = await describeWorktree(thread);
+			if (!info.exists && !info.removable && params.includeRemoved !== true) continue;
+			out.push(info);
+		}
+		return { worktrees: out };
+	});
+
+	reg.register("worktree.remove", async (params, h) => {
+		const thread = scopedThread(h, params.threadId, "write");
+		if (!thread.worktree) throw invalidParams(`thread ${thread.id} has no git worktree`);
+		const info = await describeWorktree(thread);
+		if (!info.removable)
+			throw invalidState(`not removing the worktree of ${thread.id}: ${info.note ?? "not finished"}`);
+		let archived = false;
+		if (thread.state !== "archived") {
+			await sup.retire(thread.id, "helm");
+			const now = new Date().toISOString();
+			const done = sup.updateThread(thread.id, {
+				state: "archived",
+				archivedAt: now,
+				queuedSince: undefined,
+				needs: undefined,
+			});
+			ctx.publish({ type: "thread.archived", captainId: thread.captainId, threadId: thread.id, thread: done });
+			sup.forget(thread.id);
+			archived = true;
+		}
+		let removed = false;
+		if (info.exists) {
+			try {
+				await removeWorktree(info.repo, info.path); // never --force
+				removed = true;
+			} catch (error) {
+				throw invalidState(`git kept the worktree ${info.path}: ${errorMessage(error)}`);
+			}
+		}
+		let branchDeleted = false;
+		if (params.deleteMergedBranch !== false && info.branchExists && info.merged === true) {
+			try {
+				await deleteBranch(info.repo, info.branch);
+				branchDeleted = true;
+			} catch (error) {
+				ctx.log.warn(`kept branch ${info.branch}: ${errorMessage(error)}`);
+			}
+		}
+		ctx.log.info(
+			`${thread.id}: worktree ${removed ? "removed" : "was gone"}${branchDeleted ? `, branch ${info.branch} deleted` : ""}`,
+		);
+		return { worktree: await describeWorktree(sup.thread(thread.id)), removed, branchDeleted, archived };
 	});
 
 	reg.register("thread.release", async (params, h) => {

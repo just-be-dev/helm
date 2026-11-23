@@ -10,10 +10,10 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";
 import { ensureDir } from "../store/fs.ts";
 import { helmPaths, resolveHelmHome } from "../store/paths.ts";
-import { socketAlive } from "../daemon/lock.ts";
 
 export interface EnsureDaemonOptions {
 	home?: string;

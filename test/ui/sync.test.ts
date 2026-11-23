@@ -6,7 +6,7 @@ import { totals } from "../../src/extension/ui/state.ts";
 import { UiSync } from "../../src/extension/ui/sync.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
-import { fixtureDaemon, type FixtureWorld } from "./fixture-daemon.ts";
+import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
 import { captain, designCaptains, digest, thread } from "./fixtures.ts";
 
 function world(): FixtureWorld {

@@ -6,6 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HelmClient } from "../../src/client/index.ts";
+import type { DaemonContext } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import {
 	type Digests,
@@ -14,9 +15,8 @@ import {
 	type SupervisorPluginOptions,
 	supervisorPlugin,
 } from "../../src/daemon/supervisor/index.ts";
-import type { DaemonContext } from "../../src/daemon/context.ts";
-import type { HelmConfigFile, HelmEvent } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import type { HelmConfigFile, HelmEvent } from "../../src/protocol/index.ts";
 import { testEnv, waitFor } from "../helpers.ts";
 
 export interface Harness {

@@ -19,7 +19,7 @@ import type { CaptainDigest, Thread } from "../../protocol/model.ts";
 import type { HelmExtension } from "../context.ts";
 import { HELM_MESSAGE, type HelmRoutedDetails, UI_COMMANDS, UI_KEYS } from "../shared/messages.ts";
 import { routerLink } from "../shared/router-link.ts";
-import { HelmDashboard, type DashboardActions } from "./dashboard.ts";
+import { type DashboardActions, HelmDashboard } from "./dashboard.ts";
 import {
 	buildDashboardRows,
 	buildThreadDetail,

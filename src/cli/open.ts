@@ -12,9 +12,9 @@
  */
 
 import { existsSync } from "node:fs";
-import { loadConfig } from "../store/config.ts";
 import { extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
+import { loadConfig } from "../store/config.ts";
 import { runInteractive } from "./bridge.ts";
 import { CliError, type CliIO, cliPaths, connectCli } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";

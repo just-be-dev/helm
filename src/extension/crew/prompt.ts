@@ -24,7 +24,9 @@ export function buildCrewPrompt({ thread, captain, drivePath }: CrewPromptInput)
 	const where = wt
 		? `You work in your own git worktree at ${wt.path}, on branch \`${wt.branch}\` (created from \`${wt.baseBranch}\` of ${wt.repo})${thread.cwd !== wt.path ? `; your working directory is ${thread.cwd}` : ""}. Other threads work in their own worktrees, so your changes do not collide with theirs.
 
-Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belongs to the user, who may be working in it: do not edit files, commit, or switch branches there, even when your task names that path or says to work on \`${wt.baseBranch}\` or the main branch. Your worktree has the same files; a path under ${wt.repo} is the same path under ${wt.path}. Commit your work on your own branch, \`${wt.branch}\`, and do not merge it into another branch unless your task explicitly asks you to; your captain decides about merging.`
+Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belongs to the user, who may be working in it: do not edit files, commit, or switch branches there, even when your task names that path or says to work on \`${wt.baseBranch}\` or the main branch. Your worktree has the same files; a path under ${wt.repo} is the same path under ${wt.path}. Commit your work on your own branch, \`${wt.branch}\`, and do not merge it into another branch unless your task explicitly asks you to; your captain decides about merging.
+
+A fresh worktree holds only the files git tracks: installed dependencies (\`node_modules\`, virtualenvs), build output, \`.env\` and other ignored files are not there. Set up what you need inside your worktree, following CREW.md when it says how. You may read files from ${wt.repo} (for example to copy a \`.env\`) but never change them; if something you need cannot be recreated, say so in your report.`
 		: `Your working directory is ${thread.cwd}.`;
 	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${captain.name}, whose purpose is: ${captain.purpose.trim()}
 

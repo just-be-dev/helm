@@ -5,8 +5,8 @@
  */
 
 import type { CaptainDigest, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
-import { captainStatus, STATUS_MARKER } from "./widget-model.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
+import { captainStatus, STATUS_MARKER } from "./widget-model.ts";
 
 export interface StateLook {
 	marker: string;

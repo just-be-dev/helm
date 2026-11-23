@@ -45,6 +45,7 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?:
 	return {
 		daemon: { ...daemon.info, uptimeSeconds: Math.round((Date.now() - started) / 1000) },
 		headSeq: daemon.events.headSeq,
+		oldestSeq: daemon.events.oldestSeq,
 		counts: {
 			captains: daemon.store.listCaptains().length,
 			threads: threads.length,
@@ -104,7 +105,7 @@ function subscribe(
 		for (const event of buffered.splice(0)) push(event);
 		ready = true;
 	});
-	return { subscriptionId, headSeq, replayCount: replay.length };
+	return { subscriptionId, headSeq, replayCount: replay.length, oldestSeq: daemon.events.oldestSeq };
 }
 
 export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonContext): void {

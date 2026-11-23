@@ -9,10 +9,10 @@ import { registerSupervisorHandlers } from "./handlers.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
 
+export { Digests } from "./digests.ts";
+export { Scheduler } from "./scheduler.ts";
 export type { Actor, SupervisorOptions } from "./supervisor.ts";
 export { Supervisor } from "./supervisor.ts";
-export { Scheduler } from "./scheduler.ts";
-export { Digests } from "./digests.ts";
 
 export interface SupervisorPluginOptions extends SupervisorOptions {
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */

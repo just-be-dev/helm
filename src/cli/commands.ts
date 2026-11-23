@@ -3,18 +3,40 @@
  * Each prints plain text, or the helmd result as JSON with `--json`.
  */
 
+import { existsSync } from "node:fs";
 import type { HelmClient } from "../client/index.ts";
-import { formatModelRef } from "../protocol/config.ts";
+import { socketAlive } from "../daemon/lock.ts";
+import {
+	type CaptainSettingsInput,
+	captainSettingsPatch,
+	describeCaptainSettings,
+} from "../protocol/captain-settings.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainInfo } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
-import { CliError, type CliIO, connectCli, printJson } from "./io.ts";
+import { loadConfig } from "../store/config.ts";
+import { listPiModels } from "./doctor.ts";
+import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 
 /** What `send --wait` prints when the captain ended its turn without any text. */
 export const NO_REPLY_TEXT = "(the captain ended its turn without a reply; `helm digest` shows its state)";
 
-async function withClient<T>(io: CliIO, fn: (client: HelmClient) => Promise<T>): Promise<T> {
-	const client = await connectCli(io);
+/**
+ * Run `fn` with a connection. Read commands pass `ensure: false`: looking at state must not start
+ * helmd, because starting it resumes interrupted work (which costs money).
+ */
+async function withClient<T>(
+	io: CliIO,
+	fn: (client: HelmClient) => Promise<T>,
+	options: { ensure?: boolean } = {},
+): Promise<T> {
+	const ensure = options.ensure ?? true;
+	const paths = cliPaths(io);
+	if (!ensure && !(await socketAlive(paths.socket))) {
+		const state = existsSync(paths.stopped) ? "helmd is stopped (helm daemon stop)" : "helmd is not running";
+		throw new CliError(`${state}. \`helm daemon start\` (or \`helm\`) starts it; it resumes interrupted work.`, 3);
+	}
+	const client = await connectCli(io, { ensure });
 	try {
 		return await fn(client);
 	} finally {
@@ -25,6 +47,10 @@ async function withClient<T>(io: CliIO, fn: (client: HelmClient) => Promise<T>):
 function oneLine(text: string | undefined, max = 80): string {
 	const line = (text ?? "").trim().split("\n", 1)[0] ?? "";
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+	return `${n} ${n === 1 ? one : many}`;
 }
 
 function pad(text: string, width: number): string {
@@ -80,7 +106,7 @@ async function findCaptain(client: HelmClient, ref: string): Promise<CaptainInfo
 // ------------------------------------------------------------------ status
 
 export async function statusCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {
-	const status = await withClient(io, (c) => c.request("status", { includeArchived: opts.all }));
+	const status = await withClient(io, (c) => c.request("status", { includeArchived: opts.all }), { ensure: false });
 	if (opts.json) {
 		printJson(io, status);
 		return 0;
@@ -90,8 +116,8 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const u = status.usage;
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
-		`${n.captains} captain${n.captains === 1 ? "" : "s"} · ${n.threads} threads · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${n.processes} processes`,
-		`usage: ${u.turns} turns · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · $${u.costUsd.toFixed(2)}`,
+		`${plural(n.captains, "captain")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
+		`usage (captains and crew; not the bridge or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · $${u.costUsd.toFixed(2)}`,
 	];
 	if (status.captains.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.captains.map((c) => c.name.length), 4));
@@ -114,10 +140,14 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 // ------------------------------------------------------------------ digest
 
 export async function digestCommand(io: CliIO, ref: string | undefined, opts: { json: boolean }): Promise<number> {
-	const result = await withClient(io, async (client) => {
-		const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
-		return client.request("digest.get", captainId ? { captainId } : {});
-	});
+	const result = await withClient(
+		io,
+		async (client) => {
+			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			return client.request("digest.get", captainId ? { captainId } : {});
+		},
+		{ ensure: false },
+	);
 	if (opts.json) printJson(io, result);
 	else io.stdout(result.markdown.endsWith("\n") ? result.markdown : `${result.markdown}\n`);
 	return 0;
@@ -126,7 +156,10 @@ export async function digestCommand(io: CliIO, ref: string | undefined, opts: { 
 // ------------------------------------------------------------------ captains
 
 export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {
-	const result = await withClient(io, (c) => c.request("captain.list", { includeArchived: opts.all }));
+	const result = await withClient(io, (c) => c.request("captain.list", { includeArchived: opts.all }), {
+		ensure: false,
+	});
+	const defaultMaxCrew = loadConfig(cliPaths(io).config).config.limits.maxCrewPerCaptain;
 	if (opts.json) {
 		printJson(io, result);
 		return 0;
@@ -142,10 +175,50 @@ export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boo
 			`${captain.name} (${captain.id}${alias})${archived}`,
 			`  purpose:  ${oneLine(captain.purpose, 100)}`,
 			`  headline: ${digest.headline || "(none)"}`,
-			`  crew:     ${crew.total} threads, ${crew.running} running, ${crew.needsInput} need input · model ${formatModelRef(captain.model)}`,
+			`  threads:  ${plural(crew.total, "crew thread")}, ${crew.running} running, ${crew.needsInput} need input`,
+			...describeCaptainSettings(captain, defaultMaxCrew).map((l) => `  ${l}`),
 		].join("\n");
 	});
 	io.stdout(`${lines.join("\n\n")}\n`);
+	return 0;
+}
+
+// ------------------------------------------------------------------ captain set
+
+export async function captainSetCommand(
+	io: CliIO,
+	ref: string,
+	opts: { json: boolean; input: CaptainSettingsInput },
+): Promise<number> {
+	let change: ReturnType<typeof captainSettingsPatch>;
+	try {
+		change = captainSettingsPatch(opts.input);
+	} catch (error) {
+		throw new CliError((error as Error).message);
+	}
+	// Check the models against Pi's catalog first: a typo would only show as a failed run later.
+	const known = await listPiModels(io);
+	if (known) {
+		const unknown = change.models.filter((m) => !known.has(m));
+		if (unknown.length)
+			throw new CliError(`${unknown.join(", ")}: not in \`pi --list-models\` (unknown model or no credentials)`);
+	} else io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
+	const result = await withClient(io, async (client) => {
+		const info = await findCaptain(client, ref);
+		return client.request("captain.update", { captainId: info.captain.id, patch: change.patch });
+	});
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	const defaultMaxCrew = loadConfig(cliPaths(io).config).config.limits.maxCrewPerCaptain;
+	io.stdout(
+		`${[
+			`${result.captain.name} (${result.captain.id})`,
+			...describeCaptainSettings(result.captain, defaultMaxCrew).map((l) => `  ${l}`),
+			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
+		].join("\n")}\n`,
+	);
 	return 0;
 }
 
@@ -171,14 +244,18 @@ export async function threadsCommand(
 		const bad = states.filter((s) => !THREAD_STATES.includes(s));
 		if (bad.length) throw new CliError(`unknown state(s): ${bad.join(", ")} (use ${THREAD_STATES.join(", ")})`);
 	}
-	const result = await withClient(io, async (client) => {
-		const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
-		return client.request("thread.list", {
-			...(captainId ? { captainId } : {}),
-			...(states ? { states } : {}),
-			includeArchived: opts.all,
-		});
-	});
+	const result = await withClient(
+		io,
+		async (client) => {
+			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			return client.request("thread.list", {
+				...(captainId ? { captainId } : {}),
+				...(states ? { states } : {}),
+				includeArchived: opts.all,
+			});
+		},
+		{ ensure: false },
+	);
 	if (opts.json) {
 		printJson(io, result);
 		return 0;
@@ -252,4 +329,79 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 			await sub?.close();
 		}
 	});
+}
+
+// ------------------------------------------------------------------ worktrees
+
+function shortHome(io: CliIO, path: string): string {
+	const home = io.env.HOME;
+	return home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/**
+ * `helm worktrees [captain] [--remove] [--all]`: the git worktrees of crew threads, and with
+ * `--remove` take away the finished ones (helmd's `worktree.remove`: never forced, a branch only
+ * when merged).
+ */
+export async function worktreesCommand(
+	io: CliIO,
+	ref: string | undefined,
+	opts: { json: boolean; remove: boolean; all: boolean },
+): Promise<number> {
+	return withClient(
+		io,
+		async (client) => {
+			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			const { worktrees } = await client.request("worktree.list", {
+				...(captainId ? { captainId } : {}),
+				includeRemoved: opts.all,
+			});
+			if (!opts.remove) {
+				if (opts.json) printJson(io, { worktrees });
+				else if (worktrees.length === 0) io.stdout("No crew worktrees.\n");
+				else {
+					const rows = worktrees.map((w) => {
+						const merged = w.merged === undefined ? "" : w.merged ? "merged" : "not merged";
+						const dirty = w.dirty === undefined ? "" : w.dirty ? "uncommitted changes" : "clean";
+						const facts = [w.exists ? dirty : "removed", w.branchExists ? merged : "no branch"].filter(Boolean);
+						return [
+							`${pad(w.threadId, 14)} ${pad(w.threadState, 12)} ${facts.join(", ")}${w.removable ? "  [removable]" : ""}`,
+							`  ${shortHome(io, w.path)}  (${w.branch} from ${w.baseBranch})`,
+							...(w.note ? [`  ${w.note}`] : []),
+						].join("\n");
+					});
+					const removable = worktrees.filter((w) => w.removable).length;
+					const tail = removable
+						? `\n${plural(removable, "worktree")} can be removed: helm worktrees${ref ? ` ${ref}` : ""} --remove`
+						: "";
+					io.stdout(`${rows.join("\n")}\n${tail}\n`);
+				}
+				return 0;
+			}
+			const results: unknown[] = [];
+			let failed = 0;
+			for (const w of worktrees.filter((x) => x.removable)) {
+				try {
+					const r = await client.request("worktree.remove", { threadId: w.threadId });
+					results.push(r);
+					if (!opts.json) {
+						const did = [
+							r.removed ? `removed ${shortHome(io, w.path)}` : "",
+							r.branchDeleted ? `deleted ${w.branch}` : w.branchExists ? `kept ${w.branch}` : "",
+							r.archived ? "archived the thread" : "",
+						].filter(Boolean);
+						io.stdout(`${w.threadId}: ${did.join(", ")}\n`);
+					}
+				} catch (error) {
+					failed++;
+					results.push({ threadId: w.threadId, error: (error as Error).message });
+					if (!opts.json) io.stderr(`${w.threadId}: ${(error as Error).message}\n`);
+				}
+			}
+			if (opts.json) printJson(io, { results });
+			else if (results.length === 0) io.stdout("Nothing to remove. `helm worktrees` says why for each.\n");
+			return failed ? 1 : 0;
+		},
+		{ ensure: false },
+	);
 }

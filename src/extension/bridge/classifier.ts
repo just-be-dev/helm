@@ -10,7 +10,11 @@
  * that gateway (Cloudflare docs, "AI Gateway › REST API › Call a Workers AI model"). So no base-URL
  * override and no direct client are needed: when `CLOUDFLARE_GATEWAY_ID` is set (environment, or
  * the `env` of a stored `cloudflare-ai-gateway` credential), Helm adds that header to every
- * Workers AI classifier request. Unverified live: this machine has no Cloudflare credentials.
+ * Workers AI classifier request. A gateway with authentication turned on also needs
+ * `cf-aig-authorization: Bearer <token>`: Helm sends it from `CLOUDFLARE_GATEWAY_TOKEN`, else the
+ * header Pi resolves for a stored `cloudflare-ai-gateway` credential (Pi's own gateway provider
+ * sends that credential's API key there). Unverified live: this machine has no Cloudflare
+ * credentials.
  *
  * Failure is a supported state: no model, no credentials, a timeout, an error answer, or a
  * malformed one all make `classify` return `undefined`, and the router escalates.
@@ -230,6 +234,8 @@ export const WORKERS_AI_PROVIDER = "cloudflare-workers-ai";
 export const AI_GATEWAY_PROVIDER = "cloudflare-ai-gateway";
 export const GATEWAY_ID_ENV = "CLOUDFLARE_GATEWAY_ID";
 export const GATEWAY_HEADER = "cf-aig-gateway-id";
+export const GATEWAY_TOKEN_ENV = "CLOUDFLARE_GATEWAY_TOKEN";
+export const GATEWAY_AUTH_HEADER = "cf-aig-authorization";
 
 /**
  * Cloudflare's Clef schema lists `input.model` ("clef" or "clef-flash") as required, and its REST
@@ -316,6 +322,20 @@ export class PiRegistryClassifier implements RouteClassifier {
 		}
 	}
 
+	/** The `cf-aig-authorization` value for an authenticated gateway, if one is configured. */
+	private async gatewayAuthorization(): Promise<string | undefined> {
+		const token = (this.options.env ?? process.env)[GATEWAY_TOKEN_ENV]?.trim();
+		if (token) return /^bearer\s/iu.test(token) ? token : `Bearer ${token}`;
+		try {
+			const auth = await this.options.registry.getProviderAuth?.(AI_GATEWAY_PROVIDER);
+			const headers = (auth?.auth as { headers?: Record<string, unknown> } | undefined)?.headers;
+			const value = headers?.[GATEWAY_AUTH_HEADER];
+			return typeof value === "string" && value ? value : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
 	private async resolve(): Promise<Resolved> {
 		const ttl = this.options.resolveTtlMs ?? 60_000;
 		if (this.resolved && Date.now() - this.resolved.at < ttl) return this.resolved;
@@ -359,7 +379,9 @@ export class PiRegistryClassifier implements RouteClassifier {
 				const gateway = await this.gatewayId();
 				if (gateway) {
 					headers[GATEWAY_HEADER] = gateway;
-					description.endpoint = `Cloudflare AI Gateway "${gateway}" (${chosen.baseUrl}/run with ${GATEWAY_HEADER})`;
+					const authorization = await this.gatewayAuthorization();
+					if (authorization) headers[GATEWAY_AUTH_HEADER] = authorization;
+					description.endpoint = `Cloudflare AI Gateway "${gateway}" (${chosen.baseUrl}/run with ${GATEWAY_HEADER}${authorization ? ` and ${GATEWAY_AUTH_HEADER}` : `; no ${GATEWAY_TOKEN_ENV}, so an authenticated gateway will refuse it`})`;
 				} else {
 					description.endpoint = `Workers AI direct (${chosen.baseUrl}/run; set ${GATEWAY_ID_ENV} to go through AI Gateway)`;
 				}

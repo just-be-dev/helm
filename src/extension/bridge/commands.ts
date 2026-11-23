@@ -5,8 +5,15 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import {
+	CAPTAIN_SETTINGS_USAGE,
+	type CaptainSettingsInput,
+	captainSettingsPatch,
+	describeCaptainSettings,
+} from "../../protocol/captain-settings.ts";
+import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
@@ -15,7 +22,7 @@ import type { Bridge, SendRequest } from "./bridge.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
 
 const [CAPTAIN, TO, REROUTE, DOCTOR] = BRIDGE_COMMANDS;
-const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "archive", "unarchive", "delete"] as const;
+const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
 
 function say(ctx: ExtensionCommandContext, text: string, level: "info" | "warning" | "error" = "info"): void {
 	if (ctx.hasUI) ctx.ui.notify(text, level);
@@ -70,6 +77,31 @@ export function parseCaptainNew(args: string): {
 	return out;
 }
 
+const SETTING_FLAGS: Record<string, keyof CaptainSettingsInput> = {
+	"--model": "model",
+	"--thinking": "thinking",
+	"--coding": "coding",
+	"--simple": "simple",
+	"--trivial": "trivial",
+	"--max-crew": "maxCrew",
+};
+
+/** `/captain set <captain> --model a/b --thinking low …`. Throws on an unknown flag or a missing value. */
+export function parseCaptainSet(args: string): { ref: string; input: CaptainSettingsInput } {
+	const { first: ref, rest } = splitFirst(args);
+	const words = rest.split(/\s+/u).filter(Boolean);
+	const input: CaptainSettingsInput = {};
+	for (let i = 0; i < words.length; i++) {
+		const [flag, inline] = words[i]!.split("=", 2) as [string, string | undefined];
+		const key = SETTING_FLAGS[flag];
+		if (!key) throw new Error(`unknown option ${flag}`);
+		const value = inline ?? words[++i];
+		if (value === undefined || value.startsWith("--")) throw new Error(`${flag} needs a value`);
+		input[key] = value;
+	}
+	return { ref, input };
+}
+
 function captainCompletions(bridge: Bridge, prefix: string): AutocompleteItem[] | null {
 	const p = prefix.toLowerCase();
 	const items = [...bridge.state.captains.values()]
@@ -81,7 +113,8 @@ function captainCompletions(bridge: Bridge, prefix: string): AutocompleteItem[] 
 
 export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 	pi.registerCommand(CAPTAIN, {
-		description: "Captains: new | list | show <captain> | archive | unarchive | delete <captain>",
+		description:
+			"Captains: new | list | show <captain> | set <captain> --model … | archive | unarchive | delete <captain>",
 		getArgumentCompletions(prefix) {
 			const { first, rest } = splitFirst(prefix);
 			if (!prefix.includes(" ")) {
@@ -99,6 +132,7 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 				if (sub === "new") return await captainNew(bridge, ctx, rest);
 				if (sub === "list") return await captainList(bridge, ctx, rest === "--all" || rest === "all");
 				if (sub === "show") return await captainShow(bridge, ctx, rest);
+				if (sub === "set") return await captainSet(bridge, ctx, rest);
 				if (sub === "archive" || sub === "unarchive" || sub === "delete")
 					return await captainLifecycle(bridge, ctx, sub, rest);
 				say(ctx, `Unknown subcommand "${sub}". Use: /captain ${CAPTAIN_SUBCOMMANDS.join(" | ")}`, "warning");
@@ -214,7 +248,8 @@ async function captainShow(bridge: Bridge, ctx: ExtensionCommandContext, ref: st
 	const lines = [
 		`${c.name} (${c.id}${c.alias ? `, @${c.alias}` : ""}) · ${c.state}`,
 		`Purpose: ${c.purpose}`,
-		`Project: ${c.projectDir ?? "(none)"} · model ${c.model.provider}/${c.model.id}`,
+		`Project: ${c.projectDir ?? "(none)"}`,
+		...describeCaptainSettings(c, bridge.helmConfig().limits.maxCrewPerCaptain),
 		`Thread ${info.thread.id}: ${info.thread.state}`,
 		`Headline: ${info.digest.headline || "(none)"}`,
 		...info.digest.needsYou.map((i) => `Needs you: ${i.text}`),
@@ -223,6 +258,50 @@ async function captainShow(bridge: Bridge, ctx: ExtensionCommandContext, ref: st
 		`Drive: ${info.drivePath}`,
 	];
 	say(ctx, lines.join("\n"));
+}
+
+/** Check models against Pi's catalog and credentials, as the bridge sees them. */
+function checkModels(ctx: ExtensionCommandContext, models: string[]): string | undefined {
+	const registry = ctx.modelRegistry as Partial<ExtensionCommandContext["modelRegistry"]> | undefined;
+	if (!registry?.find) return undefined;
+	for (const name of models) {
+		const ref = parseModelRef(name);
+		const model = ref ? registry.find(ref.provider, ref.id) : undefined;
+		if (!model) return `${name} is not a model Pi knows (pi --list-models lists them)`;
+		if (registry.hasConfiguredAuth && !registry.hasConfiguredAuth(model))
+			return `${name}: Pi has no credentials for ${ref?.provider} (pi auth login)`;
+	}
+	return undefined;
+}
+
+async function captainSet(bridge: Bridge, ctx: ExtensionCommandContext, args: string): Promise<void> {
+	const usage = `Usage: /captain set <captain> ${CAPTAIN_SETTINGS_USAGE}`;
+	let parsed: ReturnType<typeof parseCaptainSet>;
+	let change: ReturnType<typeof captainSettingsPatch>;
+	try {
+		parsed = parseCaptainSet(args);
+		if (!parsed.ref) return say(ctx, usage, "warning");
+		change = captainSettingsPatch(parsed.input);
+	} catch (error) {
+		return say(ctx, `${errorText(error)}\n${usage}`, "warning");
+	}
+	const target = await bridge.resolveCaptain(parsed.ref, { includeArchived: true });
+	if (!target.ok) return say(ctx, target.error, "warning");
+	const problem = checkModels(ctx, change.models);
+	if (problem) return say(ctx, `Not changed: ${problem}.`, "warning");
+	const client = await bridge.client();
+	const { captain } = await client.request("captain.update", {
+		captainId: target.captain.captain.id,
+		patch: change.patch,
+	});
+	say(
+		ctx,
+		[
+			`Updated ${captain.name}:`,
+			...describeCaptainSettings(captain, bridge.helmConfig().limits.maxCrewPerCaptain).map((l) => `  ${l}`),
+			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
+		].join("\n"),
+	);
 }
 
 async function captainLifecycle(
@@ -249,7 +328,10 @@ async function captainLifecycle(
 	const confirmed = rest.includes("--yes")
 		? true
 		: ctx.hasUI
-			? await ctx.ui.confirm(`Delete ${name}?`, "Its Drive, threads and sessions are removed. This cannot be undone.")
+			? await ctx.ui.confirm(
+					`Delete ${name}?`,
+					`Its threads stop, and its Drive, thread records and sessions move to ~/.helm/deleted/ (restore by hand only). ${rest.includes("--worktrees") ? "Crew worktrees without uncommitted work are removed; " : "Crew worktrees stay; "}branches are never deleted.`,
+				)
 			: false;
 	if (!confirmed) return say(ctx, ctx.hasUI ? "Not deleted." : `Add --yes to delete ${name}.`);
 	const deleted = await client.request("captain.delete", {

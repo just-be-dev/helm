@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
-import { type Display, EMPTY_REPLY_TEXT, interpretEvent, summarizeCatchUp } from "../../src/extension/bridge/events.ts";
+import {
+	asksQuestion,
+	type Display,
+	EMPTY_REPLY_TEXT,
+	interpretEvent,
+	summarizeCatchUp,
+} from "../../src/extension/bridge/events.ts";
 import { BridgeState } from "../../src/extension/bridge/state.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
 import { makeCaptain } from "./helpers.ts";
@@ -102,6 +108,22 @@ describe("bridge events", () => {
 		interpretEvent(reply("board", "Merged", { inReplyTo: "m2", needsYouChanged: true }), s);
 		assert.equal(s.lastSpeaker?.asked, false, "resolving an item is not asking");
 		assert.equal(s.recent.at(-1)?.asked, false);
+	});
+
+	it("a captain turn that asks the user a question is shown although it answers nothing and the needs-you list did not change", () => {
+		const s = stateWithBoard();
+		const asked = interpretEvent(
+			reply("board", "The crew thread was killed (SIGKILL). Want me to start a fresh thread to retry?"),
+			s,
+		);
+		assert.equal(asked.length, 1);
+		assert.equal(asked[0]?.type, "reply");
+		assert.equal(s.lastSpeaker?.asked, true);
+		assert.equal(interpretEvent(reply("board", "Should I merge it? The tests pass."), s).length, 1, "mid-text");
+		assert.equal(interpretEvent(reply("board", 'Ask: "retry?"'), s).length, 1, "before a closing quote");
+		assert.deepEqual(interpretEvent(reply("board", "Report read; nothing changes."), s), []);
+		assert.deepEqual(interpretEvent(reply("board", "Checked https://x.test/a?b=1 and it is fine."), s), []);
+		assert.equal(asksQuestion("Done.\n\nMerge it?\n"), true);
 	});
 
 	it("a reply from a run that ended in an error carries the error", () => {

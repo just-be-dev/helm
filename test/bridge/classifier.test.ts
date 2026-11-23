@@ -205,6 +205,39 @@ describe("classifier: PiRegistryClassifier", () => {
 		);
 	});
 
+	it("sends cf-aig-authorization for an authenticated gateway: CLOUDFLARE_GATEWAY_TOKEN, else Pi's stored gateway credential", async () => {
+		const registry = fakeRegistry(ok);
+		const c = new PiRegistryClassifier({
+			registry,
+			candidates: CANDIDATES,
+			timeoutMs: 1000,
+			env: { CLOUDFLARE_GATEWAY_ID: "helm-gw", CLOUDFLARE_GATEWAY_TOKEN: "gw-token" },
+		});
+		await c.classify(input("x"), new AbortController().signal);
+		assert.deepEqual(registry.calls[0]![2]?.headers, {
+			"cf-aig-gateway-id": "helm-gw",
+			"cf-aig-authorization": "Bearer gw-token",
+		});
+		assert.match((await c.describe()).endpoint ?? "", /and cf-aig-authorization/u);
+
+		const stored = fakeRegistry(ok);
+		stored.getProviderAuth = async (provider) =>
+			provider === "cloudflare-ai-gateway"
+				? { auth: { headers: { "cf-aig-authorization": "Bearer stored-key" } }, env: { CLOUDFLARE_GATEWAY_ID: "gw" } }
+				: undefined;
+		const s = new PiRegistryClassifier({ registry: stored, candidates: CANDIDATES, timeoutMs: 1000, env: {} });
+		await s.classify(input("x"), new AbortController().signal);
+		assert.equal(stored.calls[0]![2]?.headers?.["cf-aig-authorization"], "Bearer stored-key");
+
+		const none = new PiRegistryClassifier({
+			registry: fakeRegistry(ok),
+			candidates: CANDIDATES,
+			timeoutMs: 1000,
+			env: { CLOUDFLARE_GATEWAY_ID: "helm-gw" },
+		});
+		assert.match((await none.describe()).endpoint ?? "", /no CLOUDFLARE_GATEWAY_TOKEN/u);
+	});
+
 	it("reads the gateway id from a stored cloudflare-ai-gateway credential", async () => {
 		const registry = fakeRegistry(ok);
 		registry.getProviderAuth = async (provider) =>
@@ -320,13 +353,14 @@ describe("classifier: Pi's Workers AI transport through AI Gateway (recorded sha
 			registry: piAiRegistry(fetchImpl),
 			candidates: ["cloudflare-workers-ai/@cf/cloudflare/clef-flash"],
 			timeoutMs: 2000,
-			env: { CLOUDFLARE_GATEWAY_ID: "helm-gw" },
+			env: { CLOUDFLARE_GATEWAY_ID: "helm-gw", CLOUDFLARE_GATEWAY_TOKEN: "gw-token" },
 		});
 		const scores = await c.classify(input("yes, merge it"), new AbortController().signal);
 		assert.deepEqual(scores?.probabilities, { board: 0.88, docs: 0.04, helm: 0.03, unclear: 0.05 });
 		const req = requests[0]!;
 		assert.equal(req.url, "https://api.cloudflare.com/client/v4/accounts/acct123/ai/run");
 		assert.equal(req.headers["cf-aig-gateway-id"], "helm-gw");
+		assert.equal(req.headers["cf-aig-authorization"], "Bearer gw-token", "Pi's real transport passes it on");
 		assert.equal(req.headers.authorization, "Bearer cf-token");
 		assert.equal(req.body.model, "@cf/cloudflare/clef-flash");
 		const body = req.body.input as Record<string, unknown>;

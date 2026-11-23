@@ -9,8 +9,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import type { PiChild, PiChildEvent, PiChildFactory, PiChildListener } from "../../src/pi-child/types.ts";
+import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
 

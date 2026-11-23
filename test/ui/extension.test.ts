@@ -17,7 +17,7 @@ import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
-import { fixtureDaemon, type FixtureWorld } from "./fixture-daemon.ts";
+import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
 import { designCaptains, thread } from "./fixtures.ts";
 
 type Handler = (...args: unknown[]) => unknown;

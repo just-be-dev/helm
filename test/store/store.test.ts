@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { Captain, Thread } from "../../src/protocol/index.ts";
 import {
-	EventLog,
-	HelmStore,
-	RoutingLog,
 	captainThreadId,
+	EventLog,
 	emptyUsage,
+	HelmStore,
 	helmPaths,
 	loadConfig,
 	normalizeDigest,
+	RoutingLog,
 	readJson,
 	renderGlobalDigest,
 	resolveHelmHome,
@@ -85,7 +85,8 @@ describe("HelmStore", () => {
 		for (const dir of [cp.skills, cp.reports, cp.handoffs, cp.threadsDir, cp.sessionsDir])
 			assert.ok(existsSync(dir), dir);
 		assert.match(readFileSync(cp.agentsMd, "utf8"), /Purpose: Work on board/);
-		assert.match(readFileSync(cp.agentsMd, "utf8"), /anthropic\/claude-haiku-4-5/);
+		// Models are settings (captain.json), not a table in AGENTS.md that would go stale.
+		assert.doesNotMatch(readFileSync(cp.agentsMd, "utf8"), /anthropic\/claude-haiku-4-5/);
 
 		// Existing Drive files are not overwritten.
 		writeFileSync(cp.notesMd, "mine");

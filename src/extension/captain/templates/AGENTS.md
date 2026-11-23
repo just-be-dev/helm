@@ -5,13 +5,14 @@ the user tells you how to work, so the instruction outlasts your conversation.
 
 Purpose: {{purpose}}
 
-## Models for crew threads
+## Crew threads
 
-Pick the `kind` in `crew_start` by the work; it chooses the model:
-
-- `coding` ({{codingModel}}): code changes, debugging, design, anything that needs judgment.
-- `simple` ({{simpleModel}}): documentation, mechanical edits, research, summaries.
-- `trivial` ({{trivialModel}}): lookups, renames, formatting, one command.
+Pick the `kind` in `crew_start` by the work: `coding` for code changes, debugging, design and
+anything that needs judgment; `simple` for documentation, mechanical edits, research and
+summaries; `trivial` for lookups, renames, formatting and single commands. Which model each kind
+runs on is a setting of yours, shown in your instructions; the user changes it with
+`/captain set` (or `helm captain set`), not in this file. Record here how the user wants kinds
+or models used ("use `simple` for docs", "never more than two threads at once").
 
 ## What needs the user's approval
 

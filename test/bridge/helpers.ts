@@ -7,15 +7,16 @@ import type { ExtensionAPI, ExtensionContext, InputEvent, SessionEntry } from "@
 import { HelmClient } from "../../src/client/index.ts";
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/index.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
-import { HelmError, ErrorCode } from "../../src/protocol/errors.ts";
+import { readHelmEnv } from "../../src/protocol/env.ts";
+import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type {
 	CaptainCreateParams,
+	CaptainUpdateParams,
 	CaptainInfo,
 	CaptainSendParams,
 	RoutingCorrectParams,
 } from "../../src/protocol/methods.ts";
 import type { Captain, DigestItem, Thread } from "../../src/protocol/model.ts";
-import { readHelmEnv } from "../../src/protocol/env.ts";
 import { emptyUsage, helmPaths } from "../../src/store/index.ts";
 
 const T0 = "2026-01-01T00:00:00.000Z";
@@ -60,6 +61,7 @@ export class FakeCaptains {
 	readonly sends: CaptainSendParams[] = [];
 	readonly corrections: RoutingCorrectParams[] = [];
 	readonly creates: Array<CaptainCreateParams & { messageId?: string }> = [];
+	readonly updates: CaptainUpdateParams[] = [];
 	/** Make captain.send fail with this error. */
 	sendError: HelmError | undefined;
 	/** Deliver the next captain.send, then fail it with this error (a reply lost on the way back). */
@@ -121,8 +123,15 @@ export class FakeCaptains {
 		h.register("captain.update", (params) => {
 			const entry = this.captains.get(params.captainId);
 			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such captain");
-			if (params.patch.name) entry.captain.name = params.patch.name;
-			if (params.patch.purpose) entry.captain.purpose = params.patch.purpose;
+			this.updates.push(params);
+			const p = params.patch;
+			if (p.name) entry.captain.name = p.name;
+			if (p.purpose) entry.captain.purpose = p.purpose;
+			if (p.model) entry.captain.model = p.model;
+			if (p.thinking) entry.captain.thinking = p.thinking;
+			if (p.crewModels) entry.captain.crewModels = { ...entry.captain.crewModels, ...p.crewModels };
+			if (p.limits === null) delete entry.captain.limits;
+			else if (p.limits) entry.captain.limits = p.limits;
 			return { captain: entry.captain };
 		});
 		h.register("captain.archive", (params) => {
@@ -246,7 +255,9 @@ export class FakePi {
 	readonly tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
 	readonly commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	readonly rec: Recorded = { messages: [], entries: [], notifications: [], status: new Map(), editorText: [] };
-	activeTools = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+	activeTools = ["read", "bash", "edit", "write"];
+	/** Every registered tool: Pi's built-ins, then extension tools in registration order. */
+	readonly allTools = ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"];
 	/** True while the bridge model "streams" (`ctx.isIdle()` is false). */
 	streaming = false;
 	/** Session entries (what `sessionManager.getBranch()` returns); messages and entries are appended. */
@@ -266,6 +277,7 @@ export class FakePi {
 			},
 			registerTool(tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) {
 				self.tools.set(tool.name, tool);
+				if (!self.allTools.includes(tool.name)) self.allTools.push(tool.name);
 				self.activeTools.push(tool.name);
 			},
 			registerCommand(name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) {
@@ -299,8 +311,9 @@ export class FakePi {
 				} as SessionEntry);
 			},
 			getActiveTools: () => [...self.activeTools],
+			getAllTools: () => self.allTools.map((name) => ({ name })),
 			setActiveTools: (names: string[]) => {
-				self.activeTools = [...names];
+				self.activeTools = names.filter((n) => self.allTools.includes(n));
 			},
 		};
 		// SAFETY: the bridge only calls the members implemented above (checked by the tests running).
@@ -327,6 +340,12 @@ export class FakePi {
 		};
 		// SAFETY: the bridge reads only the members above from its context.
 		return ctx as unknown as ExtensionContext;
+	}
+
+	/** Another extension (an MCP server, a subagent manager) registers a tool late; Pi activates it. */
+	registerOtherTool(name: string): void {
+		this.allTools.push(name);
+		this.activeTools.push(name);
 	}
 
 	async emit(event: string, payload: unknown, ctx: unknown = this.ctx()): Promise<unknown[]> {

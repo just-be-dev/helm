@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { ensureDaemon, extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
 import { loadConfig } from "../store/config.ts";
-import { ensureDir, readJson, readText, writeJsonAtomic } from "../store/fs.ts";
+import { ensureDir, readJson, writeJsonAtomic } from "../store/fs.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import { CliError, type CliIO, cliHome, cliPaths } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
@@ -34,6 +34,8 @@ export interface ChildLaunch {
 export interface BridgeLaunch extends ChildLaunch {
 	/** What this launch sets, to record with `writeBridgeLaunchState` once it runs. */
 	applied: BridgeLaunchState;
+	/** config.json warnings, printed before Pi starts. */
+	warnings?: string[];
 }
 
 /** The model and thinking level the launcher last passed to the bridge. */
@@ -41,9 +43,6 @@ export interface BridgeLaunchState {
 	model?: string;
 	thinking?: string;
 }
-
-/** Pi 1.5.2's `--thinking` levels. */
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 export function bridgeLaunchStatePath(paths: HelmPaths): string {
 	return join(paths.bridgeDir, "launch.json");
@@ -64,24 +63,6 @@ export function writeBridgeLaunchState(paths: HelmPaths, state: BridgeLaunchStat
 	writeJsonAtomic(bridgeLaunchStatePath(paths), state);
 }
 
-/**
- * `models.bridgeThinking` from config.json, read tolerantly here: the shared config parser
- * (`src/protocol/config.ts`) does not know this optional key and ignores it. Anything but a Pi
- * thinking level counts as unset.
- */
-export function configuredBridgeThinking(configPath: string): string | undefined {
-	const text = readText(configPath);
-	if (!text) return undefined;
-	try {
-		const parsed: unknown = JSON.parse(text);
-		const models = (parsed as { models?: unknown } | null)?.models;
-		const value = (models as { bridgeThinking?: unknown } | null | undefined)?.bridgeThinking;
-		return typeof value === "string" && (THINKING_LEVELS as readonly string[]).includes(value) ? value : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 /** Whether the bridge session directory holds a session `--continue` would resume. */
 export function hasBridgeSession(paths: HelmPaths): boolean {
 	try {
@@ -93,12 +74,12 @@ export function hasBridgeSession(paths: HelmPaths): boolean {
 
 /** The command line that opens the bridge (exported for tests and `helm doctor`). Reads files; writes none. */
 export function bridgeLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = []): BridgeLaunch {
-	const { config } = loadConfig(paths.config);
+	const { config, warnings } = loadConfig(paths.config);
 	const pi = findPi(io.env, config.pi.command);
 	const fresh = !hasBridgeSession(paths);
 	const last = readBridgeLaunchState(paths);
 	const model = config.models.bridge;
-	const thinking = configuredBridgeThinking(paths.config);
+	const thinking = config.models.bridgeThinking;
 	const args = ["--session-dir", paths.bridgeSessions, "--continue"];
 	if (fresh || last.model !== model) args.push("--model", model);
 	if (thinking && (fresh || last.thinking !== thinking)) args.push("--thinking", thinking);
@@ -109,7 +90,7 @@ export function bridgeLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = 
 	// HELM_PI_BIN pins helmd's children to the same Pi, even if helmd is later started from
 	// inside the bridge with a PATH that would find another `pi` first.
 	const env = piEnv(io.env, { [ENV.role]: "bridge", [ENV.home]: paths.home, [ENV.piBin]: pi.path });
-	return { command: pi.path, args, cwd: paths.bridgeDir, env, applied };
+	return { command: pi.path, args, cwd: paths.bridgeDir, env, applied, warnings };
 }
 
 /**
@@ -164,6 +145,8 @@ export async function openBridge(io: CliIO, extraArgs: string[]): Promise<number
 		if (error instanceof PiNotFoundError) throw new CliError(error.message);
 		throw error;
 	}
+	// Shown before Pi takes the terminal: a typo in config.json is otherwise silent.
+	for (const warning of launch.warnings ?? []) io.stderr(`helm: ${warning}\n`);
 	try {
 		await ensureDaemon({ home: cliHome(io), env: launch.env });
 	} catch (error) {

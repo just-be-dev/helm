@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { resolveCaptain } from "../../src/cli/commands.ts";
 import { classifierProviders, parseModelList } from "../../src/cli/doctor.ts";
 import type { CliIO } from "../../src/cli/io.ts";
-import { runCli } from "../../src/cli/main.ts";
+import { parseSendArgs, runCli } from "../../src/cli/main.ts";
 import { findPi, PiNotFoundError } from "../../src/cli/pi.ts";
+import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { socketAlive } from "../../src/daemon/lock.ts";
 import type { CaptainInfo } from "../../src/protocol/methods.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { tempHome, testEnv } from "../helpers.ts";
 import { startTestHelm, type TestHelm } from "../captain/harness.ts";
+import { tempHome, testEnv } from "../helpers.ts";
 
 /** A CLI IO that records output. */
 function captureIO(env: NodeJS.ProcessEnv, stdin = ""): CliIO & { out: string[]; err: string[] } {
@@ -192,6 +192,99 @@ describe("CLI against helmd", () => {
 		await assert.rejects(runCli(["send", "board", "x", "--mode", "shout"], captureIO(env)), /--mode must be one of/);
 	});
 
+	it("send: options go before the message or after all of it; a dash word inside it is an error, never cut short", async () => {
+		assert.deepEqual(parseSendArgs(["api", "--wait", "hello"]), {
+			ref: "api",
+			words: ["hello"],
+			options: { wait: true },
+		});
+		assert.deepEqual(parseSendArgs(["--mode", "steer", "api", "fix", "it", "--wait", "--timeout", "5"]), {
+			ref: "api",
+			words: ["fix", "it"],
+			options: { mode: "steer", wait: true, timeout: "5" },
+		});
+		assert.deepEqual(parseSendArgs(["api", "--", "fix", "the", "-n", "5", "case"]).words, [
+			"fix",
+			"the",
+			"-n",
+			"5",
+			"case",
+		]);
+		assert.deepEqual(parseSendArgs(["bd", "-", "--wait"]), { ref: "bd", words: ["-"], options: { wait: true } });
+		assert.deepEqual(parseSendArgs(["api", "a", "-", "b"]).words, ["a", "-", "b"]);
+		assert.throws(() => parseSendArgs(["api", "fix", "the", "-n", "5"]), /"-n" looks like an option/u);
+		assert.throws(() => parseSendArgs(["api", "fix", "the", "--verbose", "flag"]), /"--verbose" looks like an option/u);
+		assert.throws(() => parseSendArgs(["api", "--verbose", "x"]), /looks like an option/u);
+		const io = captureIO(env);
+		assert.equal(await runCli(["send", "board", "--", "fix", "the", "-n", "5", "case"], io), 0);
+		const sent = helm.calls.at(-1)?.params as { text: string } | undefined;
+		assert.equal(sent?.text, "fix the -n 5 case");
+		await new Promise((resolve) => setTimeout(resolve, 60)); // the harness publishes its reply after 20 ms
+		await assert.rejects(runCli(["send", "board", "fix", "the", "-n", "5"], captureIO(env)), /looks like an option/u);
+	});
+
+	it("captain set changes a captain's settings; captains shows them; bad input is refused before helmd", async () => {
+		const pi = writeFakePi(join(fakeDir, "listbin"));
+		writeFileSync(
+			pi,
+			`#!/bin/sh\nprintf 'provider model context\\nanthropic claude-sonnet-5-5 1M\\nanthropic claude-haiku-5-5 200K\\n'\n`,
+		);
+		const setEnv = { ...env, HELM_PI_BIN: pi };
+		let io = captureIO(setEnv);
+		assert.equal(
+			await runCli(
+				["captain", "set", "bd", "--model", "anthropic/claude-sonnet-5-5", "--thinking", "low"].concat([
+					"--coding",
+					"anthropic/claude-sonnet-5-5",
+					"--max-crew",
+					"3",
+				]),
+				io,
+			),
+			0,
+		);
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			patch: {
+				model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+				thinking: "low",
+				crewModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+				limits: { maxCrew: 3 },
+			},
+		});
+		assert.match(io.out.join(""), /model: +anthropic\/claude-sonnet-5-5 · thinking low/u);
+		assert.match(io.out.join(""), /max crew: 3/u);
+		io = captureIO(setEnv);
+		await runCli(["captains"], io);
+		assert.match(io.out.join(""), /crew: +coding anthropic\/claude-sonnet-5-5 · simple/u);
+		const calls = helm.calls.length;
+		await assert.rejects(
+			runCli(["captain", "set", "bd", "--model", "anthropic/claude-nope"], captureIO(setEnv)),
+			/not in `pi --list-models`/u,
+		);
+		await assert.rejects(runCli(["captain", "set", "bd", "--thinking", "huge"], captureIO(setEnv)), /--thinking must/u);
+		await assert.rejects(runCli(["captain", "set", "bd", "--max-crew", "0"], captureIO(setEnv)), /at least 1/u);
+		await assert.rejects(runCli(["captain", "set", "bd"], captureIO(setEnv)), /nothing to change/u);
+		await assert.rejects(runCli(["status", "--model", "x/y"], captureIO(setEnv)), /does not take --model/u);
+		assert.equal(helm.calls.length, calls, "nothing reached helmd");
+	});
+
+	it("worktrees lists crew worktrees and --remove removes only the removable ones", async () => {
+		let io = captureIO(env);
+		assert.equal(await runCli(["worktrees"], io), 0);
+		const text = io.out.join("");
+		assert.match(text, /board-7 +archived +clean, merged {2}\[removable\]/u);
+		assert.match(text, /board-8 +archived +uncommitted changes, not merged\n/u);
+		assert.match(text, /1 worktree can be removed: helm worktrees --remove/u);
+		io = captureIO(env);
+		assert.equal(await runCli(["worktrees", "--remove"], io), 0);
+		assert.deepEqual(
+			helm.calls.filter((c) => c.method === "worktree.remove").map((c) => c.params),
+			[{ threadId: "board-7" }],
+		);
+		assert.match(io.out.join(""), /board-7: removed \/wt\/board\/board-7, deleted helm\/board\/board-7/u);
+	});
+
 	it("opens the bridge: real pi, bridge cwd and session dir, --continue, bridge model, extension, role", async () => {
 		const pi = writeFakePi(join(fakeDir, "bin"));
 		writeFileSync(
@@ -329,6 +422,23 @@ describe("helm daemon", () => {
 			assert.match(io.out.join(""), /helmd stopped|not running/);
 			assert.equal(await socketAlive(paths.socket), false);
 			assert.match(readFileSync(paths.log, "utf8"), /shutting down \(forced\): shutdown requested by cli/);
+			cleanup();
+		}
+	});
+
+	it("read commands do not start helmd (starting it would resume interrupted work)", async () => {
+		const { home, cleanup } = tempHome("helm-r-");
+		try {
+			const env = testEnv(home);
+			for (const args of [["status"], ["captains"], ["digest"], ["threads"]]) {
+				await assert.rejects(runCli(args, captureIO(env)), (error: Error & { exitCode?: number }) => {
+					assert.match(error.message, /helmd is not running/u);
+					assert.equal(error.exitCode, 3);
+					return true;
+				});
+			}
+			assert.equal(await socketAlive(helmPaths(home, env).socket), false);
+		} finally {
 			cleanup();
 		}
 	});

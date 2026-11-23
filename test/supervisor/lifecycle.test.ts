@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { deferred, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 

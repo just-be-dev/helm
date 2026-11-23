@@ -67,8 +67,15 @@ export function formatThreadDetail(thread: Thread): string {
 
 export function formatThreadRead(result: ThreadReadResult): string {
 	const parts = [formatThreadDetail(result.thread)];
-	if (result.thread.lastReply) parts.push(`last reply:\n${indent(result.thread.lastReply)}`);
-	else parts.push("last reply: (none yet)");
+	// The full text when helmd read it from the session; the stored copy is cut at 4000 characters.
+	const reply = result.lastReplyFull ?? result.thread.lastReply;
+	if (reply) {
+		const room = MAX_TOOL_OUTPUT - 4_000;
+		const cut = reply.length > room;
+		parts.push(
+			`last reply${cut ? ` (first ${room} of ${reply.length} characters; the rest is in ${result.thread.sessionFile})` : ""}:\n${indent(cut ? reply.slice(0, room) : reply)}`,
+		);
+	} else parts.push("last reply: (none yet)");
 	const transcript = result.transcript;
 	if (transcript) {
 		if (transcript.items.length === 0) parts.push("transcript: no entries after the cursor.");

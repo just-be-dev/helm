@@ -4,17 +4,17 @@
  * children on shutdown.
  */
 
+import type { PiChildFactory } from "../pi-child/types.ts";
 import type { HelmConfig } from "../protocol/config.ts";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
 import type { Captain, HelmRole, Thread } from "../protocol/model.ts";
-import type { PiChildFactory } from "../pi-child/types.ts";
 import type { EventLog } from "../store/event-log.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import type { RoutingLog } from "../store/routing-log.ts";
 import type { HelmStore } from "../store/store.ts";
-import type { HandlerRegistry } from "./registry.ts";
 import type { Logger } from "./log.ts";
+import type { HandlerRegistry } from "./registry.ts";
 
 /** The identified peer of one socket connection. */
 export interface ConnectionInfo {

@@ -20,8 +20,24 @@ import type { HelmExtension } from "../context.ts";
 import { setRouterLink } from "../shared/router-link.ts";
 import { Bridge, type BridgeOptions } from "./bridge.ts";
 import { registerBridgeCommands } from "./commands.ts";
-import { BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION, WRITE_TOOLS } from "./prompt.ts";
-import { registerBridgeTools } from "./tools.ts";
+import { BRIDGE_READ_TOOLS, BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION } from "./prompt.ts";
+import { BRIDGE_TOOLS, registerBridgeTools } from "./tools.ts";
+
+/** Every tool the bridge model may have: reading and searching files, and Helm's own tools. */
+export const BRIDGE_ALLOWED_TOOLS: readonly string[] = [...BRIDGE_READ_TOOLS, ...BRIDGE_TOOLS];
+const ALLOWED = new Set(BRIDGE_ALLOWED_TOOLS);
+
+/** The allowlist, restricted to tools that are registered (Pi may not have all of them). */
+function allowedRegistered(pi: ExtensionAPI, fallback: readonly string[]): string[] {
+	try {
+		return pi
+			.getAllTools()
+			.map((t) => t.name)
+			.filter((name) => ALLOWED.has(name));
+	} catch {
+		return fallback.filter((name) => ALLOWED.has(name));
+	}
+}
 
 export type { BridgeOptions } from "./bridge.ts";
 
@@ -36,13 +52,14 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 
 	pi.on("session_start", (_event, ctx) => {
 		bridge.bind(ctx);
-		// The bridge model routes and manages; it reads files but does not write them or run commands.
+		// The bridge model routes and manages: an allowlist, not a denylist, so a subagent manager,
+		// a shell-like tool or an MCP server from the user's Pi setup never reaches it. Tools that
+		// register later (MCP servers connect after start-up and activate their tools) are dropped
+		// again in before_agent_start, and a call to one mid-run is blocked in tool_call.
 		try {
-			const active = pi.getActiveTools();
-			const allowed = active.filter((name) => !WRITE_TOOLS.includes(name));
-			if (allowed.length !== active.length) pi.setActiveTools(allowed);
+			pi.setActiveTools(allowedRegistered(pi, pi.getActiveTools()));
 		} catch {
-			// tool registry not ready; before_agent_start filters again
+			// tool registry not ready; before_agent_start sets the tools again
 		}
 		const restored = bridge.restore(ctx);
 		void bridge.startEvents(restored.cursor !== undefined);
@@ -60,8 +77,19 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 	pi.on("before_agent_start", (event) => {
 		const options = event.systemPromptOptions;
 		options.sections[PROMPT_SECTION] = BRIDGE_SYSTEM_PROMPT;
-		const selected = options.selectedTools.filter((name) => !WRITE_TOOLS.includes(name));
-		if (selected.length !== options.selectedTools.length) options.selectedTools = selected;
+		const selected = allowedRegistered(pi, options.selectedTools);
+		const same =
+			selected.length === options.selectedTools.length && selected.every((n) => options.selectedTools.includes(n));
+		if (!same) options.selectedTools = selected;
+	});
+
+	// The last line of defense: a tool another extension activated during the run is still not run.
+	pi.on("tool_call", (event) => {
+		if (ALLOWED.has(event.toolName)) return undefined;
+		return {
+			block: true,
+			reason: `Helm's bridge may only read files and use the helm_* tools; ${event.toolName} is not available here. Route project work to a captain.`,
+		};
 	});
 
 	// The bridge is meant to be one thread: `helm` continues the newest bridge session, so `/new`

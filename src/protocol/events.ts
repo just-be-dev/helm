@@ -9,8 +9,8 @@ import type {
 	DeliveryOutcome,
 	Digest,
 	Schedule,
-	ThreadState,
 	Thread,
+	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
 

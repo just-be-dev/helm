@@ -7,5 +7,5 @@ export {
 	RpcPiChild,
 	resolvePiCommand,
 } from "./rpc-child.ts";
-export { readTranscript, type ReadTranscriptOptions } from "./transcript.ts";
+export { type ReadTranscriptOptions, readTranscript } from "./transcript.ts";
 export type * from "./types.ts";

@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createMemoryLogger, startDaemon } from "../../src/daemon/index.ts";
 import type { ThreadState, TranscriptItem } from "../../src/protocol/model.ts";
-import { fixtureDaemon, type FixtureWorld } from "./fixture-daemon.ts";
+import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
 import { designCaptains, digest, manyCaptains, thread } from "./fixtures.ts";
 
 const home = process.env.HELM_HOME;

@@ -11,17 +11,21 @@ import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import {
+	createMemoryLogger,
+	DaemonAlreadyRunningError,
+	type RunningDaemon,
+	startDaemon,
+} from "../../src/daemon/index.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
 	ErrorCode,
-	type HelmError,
 	HELM_METHODS,
+	type HelmError,
 	LineReader,
 	METHOD_ROLES,
 	PROTOCOL_VERSION,
 } from "../../src/protocol/index.ts";
-import { DaemonAlreadyRunningError } from "../../src/daemon/index.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ensureDir } from "../../src/store/fs.ts";
 import { helmPaths } from "../../src/store/index.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";

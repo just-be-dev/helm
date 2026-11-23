@@ -6,7 +6,6 @@
 
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { LAST_REPLY_MAX_CHARS } from "../protocol/model.ts";
 import type {
 	Captain,
 	CaptainDigest,
@@ -17,6 +16,7 @@ import type {
 	ThreadState,
 	ThreadUsage,
 } from "../protocol/model.ts";
+import { LAST_REPLY_MAX_CHARS } from "../protocol/model.ts";
 import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import { type CaptainPaths, captainPaths, type HelmPaths, threadJsonPath, threadSessionPath } from "./paths.ts";

@@ -105,3 +105,30 @@ export function readTranscript(
 	if (limited.length < items.length) result.truncated = true;
 	return result;
 }
+
+/**
+ * The text of the last assistant message that has text, in full (`Thread.lastReply` is cut at
+ * `LAST_REPLY_MAX_CHARS`). Undefined when the session has none or cannot be read.
+ */
+export function lastAssistantText(sessionFile: string): string | undefined {
+	let text: string;
+	try {
+		text = readFileSync(sessionFile, "utf8");
+	} catch {
+		return undefined;
+	}
+	const lines = text.split("\n");
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i];
+		if (!line?.includes('"assistant"')) continue;
+		try {
+			const entry = JSON.parse(line) as Entry;
+			if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
+			const reply = blocksText(entry.message.content);
+			if (reply) return reply;
+		} catch {
+			// torn line
+		}
+	}
+	return undefined;
+}
