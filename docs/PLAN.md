@@ -48,10 +48,10 @@ WP2 to WP5 run in parallel after WP1 is merged to `main`.
 Kept by the orchestrating session.
 
 - [x] WP1 Foundation (merged)
-- [ ] WP2 Supervisor
-- [ ] WP3 Bridge router
-- [ ] WP4 Bridge UI
-- [ ] WP5 Roles and CLI
+- [x] WP2 Supervisor (merged)
+- [x] WP3 Bridge router (merged)
+- [x] WP4 Bridge UI (merged)
+- [x] WP5 Roles and CLI (merged)
 - [ ] WP6 Docs
 - [ ] WP7 Integration
 - [ ] WP8 Review
