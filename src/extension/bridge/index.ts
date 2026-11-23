@@ -1,15 +1,70 @@
 /**
- * Helm extension, bridge module. Owned by WP3: router (address → classifier → escalation), classifier, bridge tools and commands, captain replies in the thread, event catch-up.
+ * Helm extension, bridge module (WP3): the router (address → classifier → escalation), the
+ * classifier, the bridge model's tools and system prompt, the bridge commands, captain replies and
+ * needs-you changes in the thread, and event catch-up.
  *
- * Stub written by WP1 with the final signature. Called by src/extension/index.ts while Pi runs
- * the extension factory: register tools, commands, and event handlers here, synchronously or
- * async. Do not open sockets, start timers, or spawn processes in this function; do that in
- * `session_start` or on first use (`helm.client()` connects lazily).
+ * `register` runs in Pi's extension factory: it only registers tools, commands, and handlers.
+ * The helmd connection and the event stream start in `session_start`.
+ *
+ * How Pi 1.5.2 delivers input (checked in its source and against the real `pi`):
+ * - Extension commands (`/captain`, `/to`, …) run before `input` fires.
+ * - `input` fires for typed (`interactive`), RPC (`rpc`), and `pi.sendUserMessage` (`extension`)
+ *   input, idle or while the model streams (`streamingBehavior` "steer"/"followUp"). Returning
+ *   `handled` skips the model entirely, also mid-stream (the text is not queued as a steer).
+ * - A throwing `input` handler is reported and the message continues to the model.
+ * - In the TUI a line starting with `!` is a shell command and never reaches `input`.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HelmExtension } from "../context.ts";
+import { Bridge, type BridgeOptions } from "./bridge.ts";
+import { registerBridgeCommands } from "./commands.ts";
+import { BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION, WRITE_TOOLS } from "./prompt.ts";
+import { registerBridgeTools } from "./tools.ts";
 
-export function register(_pi: ExtensionAPI, _helm: HelmExtension): void | Promise<void> {
-	// WP3
+export type { BridgeOptions } from "./bridge.ts";
+
+/** Register the bridge module and return its runtime (tests drive it directly). */
+export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: BridgeOptions = {}): Bridge {
+	const bridge = new Bridge(pi, helm, options);
+
+	registerBridgeTools(pi, bridge);
+	registerBridgeCommands(pi, bridge);
+
+	pi.on("session_start", (_event, ctx) => {
+		bridge.bind(ctx);
+		// The bridge model routes and manages; it reads files but does not write them or run commands.
+		try {
+			const active = pi.getActiveTools();
+			const allowed = active.filter((name) => !WRITE_TOOLS.includes(name));
+			if (allowed.length !== active.length) pi.setActiveTools(allowed);
+		} catch {
+			// tool registry not ready; before_agent_start filters again
+		}
+		const restored = bridge.restore(ctx);
+		void bridge.startEvents(restored.cursor !== undefined);
+	});
+
+	pi.on("input", (event, ctx) => {
+		// Messages other extensions inject with pi.sendUserMessage are theirs, not the user's.
+		if (event.source === "extension") return { action: "continue" };
+		const text = event.text.trim();
+		// Empty input, or a slash command no extension claimed (skills, prompt templates): Pi's.
+		if (!text || text.startsWith("/")) return { action: "continue" };
+		return bridge.handleInput(event, ctx);
+	});
+
+	pi.on("before_agent_start", (event) => {
+		const options = event.systemPromptOptions;
+		options.sections[PROMPT_SECTION] = BRIDGE_SYSTEM_PROMPT;
+		const selected = options.selectedTools.filter((name) => !WRITE_TOOLS.includes(name));
+		if (selected.length !== options.selectedTools.length) options.selectedTools = selected;
+	});
+
+	helm.onShutdown(() => bridge.stop());
+	return bridge;
+}
+
+export function register(pi: ExtensionAPI, helm: HelmExtension): void {
+	registerBridge(pi, helm);
 }

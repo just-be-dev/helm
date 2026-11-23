@@ -192,10 +192,13 @@ wins.
 
 1. **Commands.** Pi runs `/…` extension commands before `input` fires.
 2. **Explicit address.** `@board fix the flaky e2e test` or `captain=Board …` goes to that
-   captain. Matching accepts the alias, the slug, the start of the name, or a whole word of
-   it; more than one match asks you to pick. A leading `!queue` or `!steer` sets the delivery
-   mode; the default interrupts nothing and queues behind the captain's current turn (see
-   Delivery).
+   captain. Matching accepts the alias, the slug, the start of the name (two characters or
+   more), or a whole word of it; more than one match asks you to pick. An `@word` that names no
+   captain is ordinary text (`@types/node`); an unknown `captain=Name` escalates. `!queue` or
+   `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
+   captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
+   with `!` is a shell command and never reaches `input`, so the mode goes after the address
+   there (`@board !steer stop that`); RPC hosts can use either order.
 3. **Classifier.** One call to a classifier model (Cloudflare **Clef** by default, see
    Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
    which captain spoke last and when, and recent corrections. The question is a `choice` whose
@@ -208,7 +211,18 @@ wins.
    the turn, with the classifier's probabilities attached as a hint. It has tools to route the
    message, create or change captains, read digests and threads, and ask you. This also
    covers: no captains yet, classifier unavailable or slower than `router.timeoutMs`
-   (default 3000), and anything addressed to Helm itself.
+   (default 3000), anything addressed to Helm itself, messages with images (`captain.send`
+   carries text only), a failed `captain.send`, and helmd being unreachable. The hint is a
+   hidden custom message (`helm-route-hint`, `display: false`) sent with `deliverAs:
+   "nextTurn"` when idle, or with the input's own `streamingBehavior` while the model streams.
+
+*Verified in WP3 (Pi 1.5.2 source and the real `pi`, TUI and RPC):* `input` fires for typed,
+RPC, and `pi.sendUserMessage` input (`source` "interactive" / "rpc" / "extension"), idle or
+while the model streams (`streamingBehavior`). `handled` skips the model also mid-stream: the
+text is not queued as a steer or follow-up. A throwing handler is reported and the message
+continues to the model. The bridge routes only `interactive` and `rpc` input; text from other
+extensions and unclaimed `/…` input (skills, prompt templates) go to the model unchanged. The
+bridge serializes its handler, so messages reach captains in the order they were typed.
 
 Every decision is appended to `routing.jsonl` (time, message, probabilities, decision, step
 that decided). `/reroute <captain>` moves your last message to another captain and records a
@@ -219,8 +233,21 @@ captain reply under the captain's name. A reply appears in the bridge when it an
 message you sent, or when the captain's needs-you list changed. Other captain turns (reading
 crew reports, updating notes) stay out of the thread and only move the digest.
 
-The bridge keeps the last event `seq` it has shown (as a custom session entry) and catches up
-from `events.jsonl` when it starts, so nothing is lost while it was closed.
+What the bridge model sees later (WP3): routed messages, captain replies (text capped at 1500
+characters; the renderer shows all of it), needs-you changes that add items, and the catch-up
+summary are custom *messages* sent with `triggerTurn: false` (they never start a turn; while
+the model streams, Pi appends them after the current turn). Needs-you changes that only remove
+items, and notices (send failures, a captain thread in `error`, helmd restarts) are custom
+*entries*, kept out of the model's context; warnings also go to `ui.notify`. Command output
+(`/captain list`, `/helm-doctor`) goes to `ui.notify` only.
+
+The bridge keeps the last event `seq` it has shown (as a custom session entry,
+`helm-bridge-cursor`, written at once after anything is shown and otherwise at most every
+15 s) and catches up from `events.jsonl` when it starts, so nothing is lost while it was
+closed and nothing is shown twice. Up to four missed items are shown one by one (marked
+`catchUp`); more become one summary per captain. A bridge session with no cursor yet (a new
+session) starts at the head of the log instead of replaying all history, and lists the open
+needs-you items.
 
 ### Classifier
 
@@ -233,9 +260,11 @@ interface RouteClassifier {
 }
 ```
 
-The default implementation calls `ctx.modelRegistry.classify()` with the first available
-model of `router.classifiers` in `config.json`. The default list is Cloudflare Clef, then
-TypeSafe Jev where credentials exist:
+The default implementation (`PiRegistryClassifier`) calls `ctx.modelRegistry.classify()`
+with the first model of `router.classifiers` in `config.json` that is in Pi's catalog and has
+credentials (`getAvailableOfType("classifier", provider)`), with `maxRetries: 0` and the
+`router.timeoutMs` budget. The default list is Cloudflare Clef, then TypeSafe Jev where
+credentials exist:
 
 ```json
 ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef",
@@ -243,21 +272,36 @@ TypeSafe Jev where credentials exist:
 ```
 
 Requests to Clef go through **Cloudflare AI Gateway** when `CLOUDFLARE_GATEWAY_ID` is set
-(with `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID`): Helm points the Workers AI provider
-at the gateway's Workers AI endpoint
-(`https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/workers-ai`). **Verify** how Pi lets
-an extension or `models.json` override that provider's base URL and that the classifier API
-works through it; if Pi cannot, implement a small direct `fetch` classifier for the gateway
-behind the same interface. The bridge's `/helm-doctor` (WP3) makes one live classifier call and
-reports which model answered and through which endpoint. *Changed in WP5:* `helm doctor` (the
-CLI, outside Pi) does not call the classifier, because `ModelRegistry.classify()` exists only
-inside a Pi process; it reports which classifier providers have credentials
-(`pi auth check --provider <p> --json` for each provider in `router.classifiers`) and whether
-the AI Gateway variables are set.
+(environment, or the `env` of a stored `cloudflare-ai-gateway` credential), with
+`CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` as for Workers AI. *Decided in WP3:* no base
+URL override and no direct client. Pi 1.5.2's Workers AI classifier transport posts
+`{ model, input }` to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`, which
+is AI Gateway's universal endpoint; Cloudflare routes a request through a gateway when it
+carries a `cf-aig-gateway-id` header ("AI Gateway › REST API › Call a Workers AI model"). Pi's
+`classify` options take `headers`, and request headers win over auth headers, so Helm adds
+that header. The older `gateway.ai.cloudflare.com/v1/<account>/<gateway>/workers-ai/<model>`
+URL would not fit Pi's transport (it posts to `<baseUrl>/run` with an envelope). Helm also adds
+Clef's `input.model` selector ("clef" / "clef-flash"), which Cloudflare's Clef schema lists as
+required and Pi 1.5.2 does not send. `/helm-doctor` reports the model in use, the endpoint,
+and why each candidate was skipped; `/helm-doctor --live` makes one classifier call.
+`helm doctor` (the CLI, outside Pi) does not call the classifier, because
+`ModelRegistry.classify()` exists only inside a Pi process; it reports which classifier
+providers have credentials (`pi auth check --provider <p> --json` for each provider in
+`router.classifiers`) and whether the AI Gateway variables are set.
 
-*WP1 checked only* that `ModelRegistry.classify(model, context, options)` exists in Pi
-1.5.2's typings; the gateway override and live behavior remain for WP3 to verify (this machine
-has only Anthropic credentials).
+*Verified in WP3 without credentials:* Pi's real transport (pi-ai 1.5.2) with a fake `fetch`
+produces the URL, `Authorization`, `cf-aig-gateway-id`, and body above, and reads Clef's
+response (Cloudflare envelope around `{ model, answers, usage }`) and its errors. **Not
+verified live:** that Cloudflare accepts the request through a gateway and answers in that
+shape. Every failure (no model, no credentials, timeout, an error or malformed answer) makes
+the classifier unavailable for that message, which escalates.
+
+What the classifier is asked (one `choice` question, `route`): the message; each captain's
+label, name, alias, purpose, headline, open needs-you items, and minutes since it last spoke to
+the user; `last_captain_to_speak` (what it said, whether it asked something, its open
+needs-you items); the last few user messages and captain replies with where each went; and
+recent `/reroute` corrections. The instructions say that a short reply ("yes, merge it")
+almost always answers the captain that spoke last.
 
 No classifier credentials is a supported state: every message escalates to the bridge model.
 
@@ -423,7 +467,21 @@ Commands: `/captain new|list|show|archive|unarchive|delete`, `/to <captain> <mes
 Tools for the bridge model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
 `helm_thread_read`. The bridge model is told to route and manage, and not to do project work
-itself. Its file tools are limited to reading.
+itself (a `helm_bridge` section in `systemPromptOptions.sections`). Its file tools are
+limited to reading: `bash`, `edit`, `write`, and `powershell` are removed from the active tools
+at `session_start` and from `selectedTools` in `before_agent_start`. `helm_route` routes each
+escalated message at most once (it reuses the message's id, so `routing.jsonl` gets a second
+decision with the same `messageId`) and ends the model's run (`terminate: true`), so a
+routed escalation costs one model call.
+
+`/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
+`/reroute <captain>` calls `routing.correct` (resend) for your last message; when helmd lacks
+it, the bridge resends with `captain.send` and says the correction was not recorded.
+`/captain new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
+TUI; `/captain delete` asks to confirm (or takes `--yes`).
+
+The bridge module does not change the session's model: the launcher (WP5) starts the bridge
+with `--model` from `models.bridge`.
 
 ## helmd API
 

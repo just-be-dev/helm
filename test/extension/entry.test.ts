@@ -51,8 +51,9 @@ describe("extension entry", () => {
 			process.env.HELM_ROLE = role;
 			const first = fakePi();
 			await helm(first.pi);
-			// Role modules register tools and handlers first; the entry adds its shutdown handler last.
+			// Role modules register their own tools, commands, and handlers first; the entry's shutdown hook comes last.
 			assert.equal(first.calls.at(-1), "on:session_shutdown", role);
+			assert.equal(first.calls.filter((c) => c === "on:session_shutdown").length, 1, role);
 
 			const second = fakePi();
 			await helm(second.pi);

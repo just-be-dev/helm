@@ -1,0 +1,327 @@
+/**
+ * The router's decision logic, as pure functions of (message, captains, classifier scores,
+ * config). No Pi, no socket, no clock: `index.ts` gathers the inputs, calls the classifier when
+ * `needsClassifier()` says so, and acts on the decision.
+ *
+ * Order (DESIGN.md "The router"): explicit address, then the classifier, then escalation to the
+ * bridge model. Every doubt escalates: a wrong confident route costs the user more than a turn
+ * of the bridge model.
+ */
+
+import type { DeliveryMode } from "../../protocol/model.ts";
+import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
+
+/** What the router knows about one active captain. */
+export interface RouteCaptain {
+	id: string;
+	name: string;
+	alias?: string;
+	purpose: string;
+	headline?: string;
+	/** Open needs-you items (text). */
+	needsYou: string[];
+}
+
+/** Classifier output: probabilities by label (captain ids, `helm`, `unclear`). */
+export interface RouteScores {
+	/** Classifier label, e.g. "clef". */
+	label: string;
+	/** "provider/id" of the model that answered. */
+	model?: string;
+	probabilities: Record<string, number>;
+	latencyMs?: number;
+}
+
+export interface RouterThresholds {
+	minConfidence: number;
+	minMargin: number;
+}
+
+/** Delivery modes the user can pick with a directive. `interrupt` is left to /to and the tools. */
+const MODE_DIRECTIVES: Record<string, DeliveryMode> = { "!queue": "queue", "!steer": "steer" };
+
+export type AddressOutcome =
+	/** No explicit address: the classifier decides. `mode` is set when a `!queue`/`!steer` directive was given. */
+	| { kind: "none"; body: string; mode?: DeliveryMode }
+	| { kind: "match"; captain: RouteCaptain; body: string; mode?: DeliveryMode; ref: string }
+	/** More than one captain fits the reference: ask the user to pick. */
+	| { kind: "ambiguous"; candidates: RouteCaptain[]; body: string; mode?: DeliveryMode; ref: string }
+	/** `captain=Name` named no captain (an unmatched `@word` is not an address; it may be a package or a handle). */
+	| { kind: "unknown"; body: string; mode?: DeliveryMode; ref: string };
+
+const TRAILING_PUNCTUATION = /[,:;.!?]+$/u;
+
+/**
+ * Captains a reference names. An exact alias, id, or full name wins outright; otherwise the start
+ * of the name (two characters or more) or a whole word of it (case-insensitive).
+ */
+export function matchCaptains(ref: string, captains: readonly RouteCaptain[]): RouteCaptain[] {
+	const needle = ref.trim().toLowerCase();
+	if (!needle) return [];
+	const exact = captains.filter(
+		(c) => c.alias?.toLowerCase() === needle || c.id.toLowerCase() === needle || c.name.toLowerCase() === needle,
+	);
+	if (exact.length > 0) return exact;
+	return captains.filter((c) => {
+		const name = c.name.toLowerCase();
+		// A one-letter prefix is too easy to hit by accident ("@a").
+		if (needle.length >= 2 && name.startsWith(needle)) return true;
+		return name.split(/[^\p{L}\p{N}]+/u).some((word) => word === needle);
+	});
+}
+
+/** Strip a leading `:` or `,` and whitespace left over after an address token. */
+function cleanBody(text: string): string {
+	return text.replace(/^[\s,:]+/u, "").trim();
+}
+
+/**
+ * Read the leading directives of a message: at most one address (`@ref` or `captain=Name`,
+ * `captain="Two words"`) and at most one delivery mode (`!queue`, `!steer`), in either order.
+ * In Pi's TUI a line that starts with `!` is a shell command, so there the mode goes after the
+ * address (`@board !steer stop that`); RPC hosts can use either order.
+ */
+export function parseAddress(text: string, captains: readonly RouteCaptain[]): AddressOutcome {
+	let rest = text.trim();
+	let mode: DeliveryMode | undefined;
+	let ref: string | undefined;
+
+	for (let i = 0; i < 2; i++) {
+		const modeMatch = /^(!queue|!steer)(?=\s|$)/iu.exec(rest);
+		if (modeMatch && mode === undefined) {
+			mode = MODE_DIRECTIVES[modeMatch[1]!.toLowerCase()];
+			rest = rest.slice(modeMatch[0].length).trimStart();
+			continue;
+		}
+		if (ref !== undefined) break;
+		const at = /^@([\p{L}\p{N}][\p{L}\p{N}_.-]*)/u.exec(rest);
+		if (at) {
+			const candidate = at[1]!.replace(TRAILING_PUNCTUATION, "");
+			if (matchCaptains(candidate, captains).length === 0) break; // not an address
+			ref = candidate;
+			rest = rest.slice(at[0].length).replace(/^[\s,:]+/u, "");
+			continue;
+		}
+		const eq = /^captain=(?:"([^"]+)"|'([^']+)'|(\S+))/iu.exec(rest);
+		if (eq) {
+			ref = (eq[1] ?? eq[2] ?? eq[3] ?? "").replace(TRAILING_PUNCTUATION, "");
+			rest = rest.slice(eq[0].length).replace(/^[\s,:]+/u, "");
+			continue;
+		}
+		break;
+	}
+
+	const body = cleanBody(rest);
+	const withMode = <T extends object>(o: T): T & { mode?: DeliveryMode } => (mode ? { ...o, mode } : o);
+	if (ref === undefined) return withMode({ kind: "none" as const, body });
+	const matches = matchCaptains(ref, captains);
+	if (matches.length === 1) return withMode({ kind: "match" as const, captain: matches[0]!, body, ref });
+	if (matches.length > 1) return withMode({ kind: "ambiguous" as const, candidates: matches, body, ref });
+	// Only `captain=` reaches here: an unmatched @word was left as plain text above.
+	return withMode({ kind: "unknown" as const, body, ref });
+}
+
+/** Labels the classifier chooses between: one per captain, plus `helm` and `unclear`. */
+export function classifierLabels(captains: readonly RouteCaptain[]): Map<string, string> {
+	const labels = new Map<string, string>(); // label → captain id
+	for (const c of captains) {
+		const label = c.id === ROUTE_HELM || c.id === ROUTE_UNCLEAR ? `captain-${c.id}` : c.id;
+		labels.set(label, c.id);
+	}
+	return labels;
+}
+
+export type EscalationReason =
+	/** No active captain yet: the bridge model offers to create one. */
+	| "no-captains"
+	/** No classifier configured or available, it failed, timed out, or answered nonsense. */
+	| "classifier-unavailable"
+	/** The top captain was below `minConfidence` or within `minMargin` of the runner-up. */
+	| "low-confidence"
+	/** The classifier picked `helm`: about Helm itself. */
+	| "helm"
+	/** The classifier picked `unclear`. */
+	| "unclear"
+	/** `@ref` or `captain=` fits several captains and the user did not pick one. */
+	| "ambiguous-address"
+	/** `captain=Name` named no captain. */
+	| "unknown-captain"
+	/** The message has images, which `captain.send` cannot carry. */
+	| "images"
+	/** Sending to the captain failed (helmd down, captain archived, …). Set by the caller. */
+	| "send-failed"
+	/** Helm could not read the captains (helmd unreachable). Set by the caller. */
+	| "helm-unavailable";
+
+export type RouteDecision =
+	| {
+			action: "route";
+			step: "address" | "classifier";
+			captainId: string;
+			/** Text to send (directives removed). */
+			text: string;
+			mode: DeliveryMode;
+			/** Probability of the chosen captain (classifier step). */
+			probability?: number;
+			scores?: RouteScores;
+	  }
+	| {
+			action: "escalate";
+			reason: EscalationReason;
+			/** The message without directives. */
+			text: string;
+			mode?: DeliveryMode;
+			scores?: RouteScores;
+			/** Candidate captain ids, for an ambiguous address or a close classifier call. */
+			candidates?: string[];
+			/** One line for the routing log and the model's hint. */
+			note: string;
+	  }
+	/** Nothing to send (e.g. `@board` with no text). The caller tells the user; no model turn. */
+	| { action: "reject"; text: string; note: string };
+
+export interface DecideInput {
+	text: string;
+	captains: readonly RouteCaptain[];
+	/**
+	 * Classifier result: scores, `"unavailable"` when it was asked and failed, or `undefined` when
+	 * it was not asked (`needsClassifier` was false).
+	 */
+	scores: RouteScores | "unavailable" | undefined;
+	config: RouterThresholds;
+	hasImages?: boolean;
+}
+
+/** Whether the classifier should be asked for this message. */
+export function needsClassifier(text: string, captains: readonly RouteCaptain[], hasImages = false): boolean {
+	if (hasImages || captains.length === 0) return false;
+	const address = parseAddress(text, captains);
+	return address.kind === "none" && address.body.length > 0;
+}
+
+export interface RankedLabel {
+	/** The classifier label. */
+	label: string;
+	/** Captain id, when the label stands for a captain. */
+	captainId?: string;
+	p: number;
+}
+
+/** Known labels with finite probabilities, most likely first. */
+export function rankScores(scores: RouteScores, captains: readonly RouteCaptain[]): RankedLabel[] {
+	const labels = classifierLabels(captains);
+	const ranked: RankedLabel[] = [];
+	for (const [label, p] of Object.entries(scores.probabilities)) {
+		if (typeof p !== "number" || !Number.isFinite(p)) continue;
+		const captainId = labels.get(label);
+		if (captainId !== undefined) ranked.push({ label, captainId, p });
+		else if (label === ROUTE_HELM || label === ROUTE_UNCLEAR) ranked.push({ label, p });
+	}
+	return ranked.sort((a, b) => b.p - a.p);
+}
+
+/** Float slack for threshold comparisons (0.7 - 0.5 is 0.19999999999999996). */
+const EPSILON = 1e-9;
+
+const pct = (p: number): string => p.toFixed(2);
+
+export function decideRoute(input: DecideInput): RouteDecision {
+	const { captains, config } = input;
+	const address = parseAddress(input.text, captains);
+	const text = address.body;
+	const mode = address.mode;
+	const base = mode ? { mode } : {};
+
+	if (address.kind === "match") {
+		if (!text) return { action: "reject", text, note: `nothing to send to ${address.captain.name}` };
+		if (input.hasImages)
+			return {
+				action: "escalate",
+				reason: "images",
+				text,
+				...base,
+				candidates: [address.captain.id],
+				note: `addressed to ${address.captain.id}, but images cannot be forwarded to a captain`,
+			};
+		return { action: "route", step: "address", captainId: address.captain.id, text, mode: mode ?? "queue" };
+	}
+	if (address.kind === "ambiguous") {
+		return {
+			action: "escalate",
+			reason: "ambiguous-address",
+			text,
+			...base,
+			candidates: address.candidates.map((c) => c.id),
+			note: `"${address.ref}" matches ${address.candidates.map((c) => c.id).join(", ")}`,
+		};
+	}
+	if (address.kind === "unknown") {
+		return {
+			action: "escalate",
+			reason: "unknown-captain",
+			text,
+			...base,
+			note: `no captain named "${address.ref}"`,
+		};
+	}
+
+	if (!text) return { action: "reject", text, note: "empty message" };
+	if (input.hasImages) return { action: "escalate", reason: "images", text, ...base, note: "message has images" };
+	if (captains.length === 0) return { action: "escalate", reason: "no-captains", text, ...base, note: "no captains" };
+
+	const scores = input.scores;
+	if (scores === undefined || scores === "unavailable") {
+		return {
+			action: "escalate",
+			reason: "classifier-unavailable",
+			text,
+			...base,
+			note: scores === undefined ? "classifier not asked" : "classifier unavailable",
+		};
+	}
+	const ranked = rankScores(scores, captains);
+	const [top, second] = ranked;
+	if (!top) {
+		return {
+			action: "escalate",
+			reason: "classifier-unavailable",
+			text,
+			...base,
+			scores,
+			note: "classifier returned no known labels",
+		};
+	}
+	const withScores = { ...base, scores };
+	const captainCandidates = ranked.flatMap((r) => (r.captainId ? [r.captainId] : []));
+	if (top.captainId === undefined) {
+		const reason = top.label === ROUTE_HELM ? "helm" : "unclear";
+		return {
+			action: "escalate",
+			reason,
+			text,
+			...withScores,
+			...(reason === "unclear" && captainCandidates.length ? { candidates: captainCandidates.slice(0, 3) } : {}),
+			note: `${top.label} ${pct(top.p)}`,
+		};
+	}
+	const margin = top.p - (second?.p ?? 0);
+	if (top.p + EPSILON < config.minConfidence || margin + EPSILON < config.minMargin) {
+		return {
+			action: "escalate",
+			reason: "low-confidence",
+			text,
+			...withScores,
+			candidates: captainCandidates.slice(0, 3),
+			note: `top ${top.captainId} ${pct(top.p)}, margin ${pct(margin)} (need ${pct(config.minConfidence)} and ${pct(config.minMargin)})`,
+		};
+	}
+	return {
+		action: "route",
+		step: "classifier",
+		captainId: top.captainId,
+		text,
+		mode: mode ?? "queue",
+		probability: top.p,
+		scores,
+	};
+}
