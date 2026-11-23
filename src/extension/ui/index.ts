@@ -248,7 +248,10 @@ async function digestCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: st
 	} catch (error) {
 		if (!(error instanceof OfflineError)) throw error;
 		// Offline: show the last picture we have, marked as such.
-		markdown = [`_${ui.offlineText()}_`, "", "```", ...widgetLines(ui.sync.snapshot, RPC_WIDTH), "```"].join("\n");
+		const snap = ui.sync.snapshot;
+		const captains = snap.captains.filter((c) => !captainId || c.captainId === captainId);
+		const rows = buildDashboardRows(captains, [], Date.now());
+		markdown = [`_${ui.offlineText()}_`, "", ...dashboardText(rows).map((line) => `- ${line}`)].join("\n");
 	}
 	const data: DigestViewData = { title: captainId ?? "all", markdown, fetchedAt: new Date().toISOString() };
 	if (captainId) data.captainId = captainId;

@@ -331,16 +331,50 @@ No model call is needed for the roll-up. In the bridge:
 - A **widget** above the editor shows the roll-up in a few lines and updates on events:
 
   ```text
-  helm  3 captains · 5 running · 2 need you
-  ⚑ Board       Inspector restyle merged; fixing e2e flake      2 running · needs you: merge #41?
-  ● Warp agent  Codemode behind a flag; tests green             3 running
-  ○ Gatekeeper  Design doc done                                 idle
+  helm  1 needs you · 5 running · 3 captains
+  ⚑ Board       merge #41?                                       2 running
+  ● Warp agent  Codemode behind a flag; tests green              3 running
+  ○ Gatekeeper  Design doc done                                       idle
   ```
 
-- The footer status shows the counts.
+  *Decided in WP4* (what earns a line, in order): the header (counts, and `reconnecting · as
+  of 3m ago` / `offline` when the picture is stale); one line per captain with needs-you items,
+  showing its first item instead of the headline (`+N more` on the right); captains whose own
+  thread is in `error` or `interrupted` (`✗`); captains with running threads; further needs-you
+  items; idle captains, folded into one `○ 3 idle: …` line when space is short. When not
+  everything fits, the last line is `… +5 busy · +6 idle  /helm for all`. `digest.widgetLines`
+  counts every line including the header. Narrow terminals shorten the counts column
+  (`2 run`), then drop it, then drop header segments from the end, before cutting text.
+- The footer status shows the counts (`helm ⚑ 2 need you · ● 5 running`).
 - `/digest` prints the full global digest; `/digest <captain>` one captain's.
 - `/helm` opens a dashboard overlay: captains, their crew, each thread's state and last
-  reply, and a transcript tail; keys to message, stop, or archive.
+  reply, and a transcript tail; keys to message (`m`/Enter), stop (`s`), or archive (`a`,
+  crew only), print the thread into the bridge (`t`), refresh (`r`), close (Esc). There is no
+  per-token stream from helmd: the overlay polls `thread.list` and `thread.read` while open.
+- `/thread <id>` prints a thread's recent transcript into the bridge.
+
+*Verified in WP4* against Pi 1.5.2 (in the TUI under tmux, and with `pi --mode rpc`):
+
+- `ctx.ui.setWidget(key, factory)` gets the real width at render time; a `string[]` widget is
+  capped by Pi at 10 lines and padded one column. Under an RPC host (`ctx.mode === "rpc"`)
+  component factories are ignored and `custom()` returns `undefined`, so the ui module sends
+  the widget as plain `string[]` lines (laid out for 100 columns), and `/helm` prints a text
+  dashboard instead of the overlay.
+- Footer statuses of all extensions share one line, sorted by key and truncated to the width,
+  so `helm-digest` (counts) comes before `helm-router` (the bridge module's status).
+- `/digest`, `/thread`, and the text dashboard are custom **entries** (`pi.appendEntry` with an
+  entry renderer): they show in the thread but stay out of the bridge model's context. An RPC
+  host receives them as `entry_appended` (Pi runs no renderers there), so the ui module also
+  sends their text with `notify`.
+- Pi adds the blank line before a custom message or entry; message renderers get `outputPad`,
+  entry renderers do not. A renderer that throws falls back to Pi's default box, so the ui
+  renderers catch everything themselves and fall back to the message `content`.
+- Runtime imports of `@earendil-works/pi-tui` and `@earendil-works/pi-coding-agent` from the
+  extension resolve to the host Pi's own copies (virtual modules in the compiled binary), so
+  themes and keybindings are the host's.
+- When helmd goes away, the bridge's client starts it again before reconnecting
+  (`ensureDaemon` in `beforeReconnect`); the widget shows the stale picture until then, and a
+  `/reload` reconnects and redraws.
 
 To answer a needs-you item, reply in the bridge ("merge #41"); the router sends it to the
 captain, which acts and drops the item.

@@ -191,7 +191,8 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 	}
 	if (snap.connection !== "live") {
 		state = "stale";
-		const since = snap.syncedAt === undefined ? "" : ` · as of ${ago(snap.syncedAt, nowMs)} ago`;
+		const age = snap.syncedAt === undefined ? "" : ago(snap.syncedAt, nowMs);
+		const since = !age ? "" : age === "now" ? " · as of just now" : ` · as of ${age} ago`;
 		const label = snap.connection === "offline" ? "offline" : "reconnecting";
 		// Staleness outranks every count: put it first so narrow widths keep it.
 		segments.unshift({ text: `${label}${since}`, tone: "warning", bold: true });

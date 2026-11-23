@@ -54,6 +54,12 @@ interface Detail {
 	error?: string;
 }
 
+/** Title of the detail pane: the captain, or the crew thread's id and name. */
+function selectionTitle(row: DashboardRow): string {
+	if (row.kind === "captain") return `${row.label} · captain`;
+	return row.name ? `${row.label} · ${row.name}` : row.label;
+}
+
 export class HelmDashboard implements Component, Focusable {
 	private _focused = false;
 	private readonly tui: TUI;
@@ -104,9 +110,16 @@ export class HelmDashboard implements Component, Focusable {
 
 	private rebuildRows(): void {
 		const snap = this.actions.snapshot();
+		const before = Math.max(
+			0,
+			this.rows.findIndex((r) => r.threadId === this.selected),
+		);
 		this.rows = buildDashboardRows(snap.captains, snap.threads ?? [], this.now());
 		if (!this.selected || !this.rows.some((r) => r.threadId === this.selected)) {
-			this.selected = this.rows[0]?.threadId;
+			// The selected thread went away (archived): stay at the same place in the list.
+			const had = this.selected !== undefined;
+			this.selected = this.rows[Math.min(before, this.rows.length - 1)]?.threadId;
+			if (had) void this.loadDetail();
 		}
 	}
 
@@ -311,10 +324,11 @@ export class HelmDashboard implements Component, Focusable {
 		const snap = this.actions.snapshot();
 		const model = buildWidgetModel(snap, { nowMs: this.now(), maxLines: 1 });
 		const headerText = model.header.segments.map((seg) => s.fg(seg.tone, seg.text)).join(s.fg("dim", " · "));
-		const live = snap.connection === "live" ? s.fg("success", "live") : s.fg("warning", snap.connection);
+		// When not live, the header's first segment already says so (and since when).
+		const live = snap.connection === "live" ? s.fg("success", "live") : "";
 		const top = (() => {
-			const title = ` ${s.bold(s.fg("accent", "Helm"))} ${headerText} `;
-			const right = ` ${live} `;
+			const title = ` ${s.bold(s.fg("accent", "Helm"))}  ${headerText} `;
+			const right = live ? ` ${live} ` : "";
 			const fill = Math.max(0, w - 2 - visibleWidth(title) - visibleWidth(right) - 1);
 			return border("╭─") + fit(title, w - 4 - visibleWidth(right)) + border("─".repeat(fill)) + right + border("╮");
 		})();
@@ -328,7 +342,7 @@ export class HelmDashboard implements Component, Focusable {
 		const lines: string[] = [top];
 		for (const l of this.renderList(inner, listH)) lines.push(row(l));
 		const sel = this.selectedRow();
-		lines.push(rule(sel ? s.bold(fit(sel.kind === "captain" ? `${sel.label} · captain` : sel.label, inner - 10)) : ""));
+		lines.push(rule(sel ? s.bold(fit(selectionTitle(sel), inner - 10)) : ""));
 		for (const l of this.renderDetail(inner, detailH)) lines.push(row(l));
 		lines.push(rule());
 		lines.push(row(this.renderFooter(inner)));
@@ -348,27 +362,41 @@ export class HelmDashboard implements Component, Focusable {
 			0,
 			this.rows.findIndex((r) => r.threadId === this.selected),
 		);
+		// When not everything fits, the last line says what is above and below.
+		const overflow = this.rows.length > height;
+		const view = overflow ? Math.max(1, height - 1) : height;
 		if (index < this.scroll) this.scroll = index;
-		if (index >= this.scroll + height) this.scroll = index - height + 1;
-		this.scroll = Math.max(0, Math.min(this.scroll, Math.max(0, this.rows.length - height)));
-		const visible = this.rows.slice(this.scroll, this.scroll + height);
-		const idW = Math.min(18, Math.max(...this.rows.filter((r) => r.kind === "crew").map((r) => r.label.length), 6));
-		const out = visible.map((r) => this.formatListRow(r, width, idW, r.threadId === this.selected));
-		while (out.length < height) out.push("");
-		const more = this.rows.length - (this.scroll + height);
-		if (more > 0 && out.length > 0) out[out.length - 1] = s.fg("dim", fit(`  ↓ ${more} more`, width));
+		if (index >= this.scroll + view) this.scroll = index - view + 1;
+		this.scroll = Math.max(0, Math.min(this.scroll, Math.max(0, this.rows.length - view)));
+		const visible = this.rows.slice(this.scroll, this.scroll + view);
+		const widest = (kind: DashboardRow["kind"], max: number) =>
+			Math.min(max, Math.max(4, ...this.rows.filter((r) => r.kind === kind).map((r) => visibleWidth(r.label))));
+		const captainW = widest("captain", 24);
+		const idW = widest("crew", 18);
+		const out = visible.map((r) =>
+			this.formatListRow(r, width, r.kind === "captain" ? captainW : idW, r.threadId === this.selected),
+		);
+		while (out.length < view) out.push("");
+		if (overflow) {
+			const above = this.scroll;
+			const below = this.rows.length - (this.scroll + view);
+			const parts = [above > 0 ? `↑ ${above} above` : "", below > 0 ? `↓ ${below} more` : ""].filter(Boolean);
+			out.push(s.fg("dim", fit(`  ${parts.join(" · ")}`, width)));
+		}
 		return out;
 	}
 
-	private formatListRow(r: DashboardRow, width: number, idW: number, selected: boolean): string {
+	private formatListRow(r: DashboardRow, width: number, labelW: number, selected: boolean): string {
 		const s = this.style;
 		const pointer = selected ? s.fg("accent", "▶") : " ";
+		const idW = labelW;
 		let line: string;
 		if (r.kind === "captain") {
-			const label = s.bold(r.label);
+			const nameW = width >= 60 ? labelW : Math.min(labelW, visibleWidth(r.label));
+			const label = s.bold(padRight(r.label, nameW));
 			const right = [r.counts, r.age].filter(Boolean).join(" · ");
 			const rightW = width >= 60 ? visibleWidth(right) : 0;
-			const leftW = width - 2 - visibleWidth(r.label) - 2 - (rightW ? rightW + 2 : 0) - 2;
+			const leftW = width - 4 - nameW - 2 - (rightW ? rightW + 2 : 0);
 			const summary = s.fg(r.summaryTone, padRight(r.summary, Math.max(0, leftW)));
 			line = `${pointer} ${s.fg(r.markerTone, r.marker)} ${label}  ${summary}${rightW ? `  ${s.fg("dim", right)}` : ""}`;
 		} else {

@@ -226,9 +226,8 @@ export const renderThreadView: Renderer<ThreadViewData> = (d, opts, theme, fallb
 	}
 	if (d.truncated) container.addChild(new Text(s.fg("dim", "… earlier items not shown"), opts.pad, 0));
 	for (const item of detail.items) {
-		container.addChild(
-			new Text(`${s.fg(item.labelTone, item.label)}\n${s.fg(item.tone, clampLines(item.text, perItem))}`, opts.pad, 0),
-		);
+		container.addChild(new Text(s.fg(item.labelTone, item.label), opts.pad, 0));
+		container.addChild(new Text(s.fg(item.tone, clampLines(item.text, perItem)), opts.pad + 2, 0));
 	}
 	return container;
 };
