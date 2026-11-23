@@ -71,7 +71,7 @@ export interface ReadTranscriptOptions {
 export function readTranscript(
 	sessionFile: string,
 	options: ReadTranscriptOptions = {},
-): { items: TranscriptItem[]; lastEntryId?: string } {
+): { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean } {
 	let text: string;
 	try {
 		text = readFileSync(sessionFile, "utf8");
@@ -100,5 +100,8 @@ export function readTranscript(
 		.filter((item): item is TranscriptItem => item !== undefined && item.text.length > 0)
 		.map((item) => (item.text.length > max ? { ...item, text: `${item.text.slice(0, max - 1)}…` } : item));
 	const limited = items.slice(-(options.limit ?? 50));
-	return lastEntryId ? { items: limited, lastEntryId } : { items: limited };
+	const result: { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean } = { items: limited };
+	if (lastEntryId) result.lastEntryId = lastEntryId;
+	if (limited.length < items.length) result.truncated = true;
+	return result;
 }

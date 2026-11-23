@@ -269,7 +269,7 @@ export class HelmStore {
 			state: captain.state,
 			digest: this.getDigest(captain.id),
 			running: threads.filter((t) => t.state === "running").length,
-			waiting: threads.filter((t) => t.state === "needs_input").length,
+			needsInput: threads.filter((t) => t.state === "needs_input").length,
 			captainThreadState: own?.state ?? "idle",
 		};
 		if (captain.alias) entry.alias = captain.alias;

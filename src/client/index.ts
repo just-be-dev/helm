@@ -10,6 +10,7 @@ export {
 	type EnsureDaemonOptions,
 	type EnsureDaemonResult,
 	ensureDaemon,
+	extensionEntryPath,
 	resolveNodeBinary,
 } from "./ensure-daemon.ts";
 

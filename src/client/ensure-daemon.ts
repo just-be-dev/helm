@@ -38,6 +38,15 @@ export function daemonEntryPath(): string {
 	return fileURLToPath(new URL(`../daemon/main${ext}`, import.meta.url));
 }
 
+/**
+ * Path of the Helm extension entry (`src/extension/index.ts` or `dist/extension/index.js`).
+ * helmd passes it to children with `-e`; the entry ignores a second load in the same process.
+ */
+export function extensionEntryPath(): string {
+	const ext = extname(fileURLToPath(import.meta.url)) || ".ts";
+	return fileURLToPath(new URL(`../extension/index${ext}`, import.meta.url));
+}
+
 export function resolveNodeBinary(options: { node?: string; env?: NodeJS.ProcessEnv } = {}): string {
 	const env = options.env ?? process.env;
 	if (options.node) return options.node;

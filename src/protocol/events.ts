@@ -68,8 +68,10 @@ export interface CaptainReplyEvent extends EventBase {
 	text: string;
 	/** The turn answered a message the user sent. */
 	inReplyToUser: boolean;
-	/** `messageId` of the user message it answers, when `inReplyToUser`. */
+	/** `messageId` of the (latest) user message it answers, when `inReplyToUser`. */
 	inReplyTo?: string;
+	/** Every user message the run answered, oldest first, when several were queued into one run. */
+	inReplyToAll?: string[];
 	/** The captain's needs-you list changed during the turn. */
 	needsYouChanged: boolean;
 }

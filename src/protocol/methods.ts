@@ -4,9 +4,17 @@
  * Conventions:
  * - For a `captain` or `crew` connection, an omitted `captainId` / `threadId` means "my own"
  *   (taken from `hello`). `bridge` and `cli` connections must pass them.
- * - A `captain` connection may only act on its own captain and its own crew threads; a `crew`
- *   connection only on its own thread. Handlers enforce this scoping; the server enforces the
- *   role table in `METHOD_ROLES`.
+ * - A `captain` connection may only change its own captain and act on its own crew threads; a
+ *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
+ *   the role table in `METHOD_ROLES`. Exception: captains may READ every captain through
+ *   `captain.list`, `captain.get`, and `digest.get` (the `captain_list`/`captain_digest` tools).
+ * - `events.subscribe` from a captain or crew connection is limited to its own captain's events
+ *   (plus events without a captainId).
+ * - Routing log ownership: the bridge (WP3) writes every routing decision with `routing.log`;
+ *   `captain.send` never writes routing.jsonl (its `route` is only echoed for display). An
+ *   escalation that later routes appends a second decision with the same `messageId`.
+ *   `routing.log` and `routing.recent` are implemented by the helmd skeleton; `routing.correct`
+ *   (which also resends) by the supervisor (WP2).
  * - Results are always objects so fields can be added later.
  */
 
@@ -33,6 +41,7 @@ import type {
 	ThinkingLevel,
 	Thread,
 	ThreadState,
+	ThreadUsage,
 	TranscriptItem,
 } from "./model.ts";
 
@@ -88,6 +97,8 @@ export interface StatusResult {
 		/** Live Pi child processes. */
 		processes: number;
 	};
+	/** Usage summed over all threads (archived included), for cost guardrails and `helm status`. */
+	usage: ThreadUsage;
 	/** Per captain roll-up, needs-you first (same order as the global DIGEST.md). */
 	captains: CaptainDigest[];
 }
@@ -276,7 +287,8 @@ export interface ThreadReadParams {
 }
 export interface ThreadReadResult {
 	thread: Thread;
-	transcript?: { items: TranscriptItem[]; lastEntryId?: string };
+	/** `truncated`: `limit` dropped older items after `sinceEntryId`. */
+	transcript?: { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean };
 }
 
 export interface ThreadSendParams {
@@ -304,6 +316,35 @@ export interface ThreadArchiveParams {
 }
 export interface ThreadArchiveResult {
 	thread: Thread;
+}
+
+/**
+ * Hand a thread's session file to another program, e.g. `helm open <thread>`: helmd stops the
+ * thread's Pi process (aborting a run unless `waitForTurn`), sets state `stopped` and
+ * `Thread.heldBy`, and starts no child for it until `thread.reclaim`. Messages delivered
+ * meanwhile (crew reports, `crew_send`) wait with outcome `waiting`.
+ */
+export interface ThreadReleaseParams {
+	threadId: string;
+	/** Shown in `Thread.heldBy`, e.g. "helm open (pid 4242)". */
+	heldBy: string;
+	/** Wait for the current run to settle instead of aborting it. Default false. */
+	waitForTurn?: boolean;
+}
+export interface ThreadReleaseResult {
+	thread: Thread;
+	/** Absolute path of the session file, now free to open. */
+	sessionFile: string;
+}
+
+/** Give a released thread back to helmd (the CLI calls this when the interactive Pi exits). */
+export interface ThreadReclaimParams {
+	threadId: string;
+}
+export interface ThreadReclaimResult {
+	thread: Thread;
+	/** Messages that waited while it was held and are now being delivered. */
+	delivered: number;
 }
 
 // ---------------------------------------------------------------- crew-only
@@ -477,6 +518,8 @@ export interface HelmMethods {
 	"thread.send": { params: ThreadSendParams; result: ThreadSendResult };
 	"thread.stop": { params: ThreadStopParams; result: ThreadStopResult };
 	"thread.archive": { params: ThreadArchiveParams; result: ThreadArchiveResult };
+	"thread.release": { params: ThreadReleaseParams; result: ThreadReleaseResult };
+	"thread.reclaim": { params: ThreadReclaimParams; result: ThreadReclaimResult };
 
 	"crew.report": { params: CrewReportParams; result: CrewReportResult };
 	"crew.ask": { params: CrewAskParams; result: CrewAskResult };
@@ -531,6 +574,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.send": USER_CAPTAIN,
 	"thread.stop": USER_CAPTAIN,
 	"thread.archive": USER_CAPTAIN,
+	"thread.release": USER,
+	"thread.reclaim": USER,
 
 	"crew.report": ["crew"],
 	"crew.ask": ["crew"],

@@ -388,3 +388,128 @@ describe("ensureDaemon", () => {
 		}
 	});
 });
+
+describe("review fixes", () => {
+	it("routing.log and routing.recent work in the skeleton; crew cannot use them", async () => {
+		const { home, cleanup } = tempHome("helmr-");
+		const daemon = await start(home);
+		const bridge = await connect(daemon, "bridge");
+		const cli = await connect(daemon, "cli");
+		try {
+			const { record } = await bridge.request("routing.log", {
+				record: {
+					messageId: "m1",
+					text: "fix the flake",
+					step: "classifier",
+					target: "board",
+					scores: { board: 0.93 },
+				},
+			});
+			assert.equal(record.kind, "decision");
+			assert.ok(record.time);
+			await assert.rejects(cli.request("routing.log", { record }), (e: HelmError) => e.code === ErrorCode.Forbidden);
+			const { records } = await cli.request("routing.recent", { limit: 5 });
+			assert.equal(records.length, 1);
+			assert.equal(records[0]?.kind === "decision" ? records[0].target : undefined, "board");
+		} finally {
+			await bridge.close();
+			await cli.close();
+			await daemon.shutdown("end");
+			cleanup();
+		}
+	});
+
+	it("limits a child's event subscription to its own captain", async () => {
+		const { home, cleanup } = tempHome("helms-");
+		const m = { provider: "a", id: "b" };
+		const now = new Date().toISOString();
+		const daemon = await start(home, [
+			(ctx) => {
+				for (const id of ["board", "warp"]) {
+					ctx.store.createCaptain({
+						id,
+						name: id,
+						purpose: "p",
+						model: m,
+						crewModels: { coding: m, simple: m, trivial: m },
+						threadId: captainThreadId(id),
+						state: "active",
+						createdAt: now,
+						updatedAt: now,
+					});
+				}
+				ctx.store.saveThread({
+					id: "board-1",
+					captainId: "board",
+					role: "crew",
+					name: "t",
+					cwd: "/",
+					model: m,
+					thinking: "low",
+					sessionFile: "/x",
+					state: "idle",
+					usage: emptyUsage(),
+					createdAt: now,
+					updatedAt: now,
+				});
+				return undefined;
+			},
+		]);
+		const token = daemon.ctx.tokens.issue("board-1");
+		const crew = await HelmClient.connect({
+			socketPath: daemon.paths.socket,
+			hello: { role: "crew", threadId: "board-1", token },
+		});
+		try {
+			const seen: HelmEvent[] = [];
+			await crew.subscribe({ captainId: "warp" }, (e) => seen.push(e));
+			for (const captainId of ["warp", "board"]) {
+				daemon.ctx.publish({
+					type: "digest.changed",
+					captainId,
+					digest: daemon.ctx.store.getDigest(captainId),
+					needsYouChanged: false,
+				});
+			}
+			await waitFor(() => seen.length === 1);
+			await sleep(30);
+			assert.deepEqual(
+				seen.map((e) => e.captainId),
+				["board"],
+			);
+		} finally {
+			await crew.close();
+			await daemon.shutdown("end");
+			cleanup();
+		}
+	});
+
+	it("does not keep reconnecting after the first hello is rejected", async () => {
+		const { home, cleanup } = tempHome("helmh-");
+		const { createServer } = await import("node:net");
+		let connections = 0;
+		const socketPath = `${home}/fake.sock`;
+		const server = createServer((socket) => {
+			connections++;
+			socket.on("data", (d) => {
+				const req = JSON.parse(d.toString().trim()) as { id: number };
+				socket.write(
+					`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: ErrorCode.Unauthorized, message: "no" } })}\n`,
+				);
+				socket.end();
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+		try {
+			await assert.rejects(
+				HelmClient.connect({ socketPath, hello: { role: "cli" }, backoff: { initialMs: 10, maxMs: 20 } }),
+				(e: HelmError) => e.code === ErrorCode.Unauthorized,
+			);
+			await sleep(300);
+			assert.equal(connections, 1);
+		} finally {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			cleanup();
+		}
+	});
+});

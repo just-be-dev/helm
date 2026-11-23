@@ -100,7 +100,7 @@ export function renderGlobalDigest(entries: CaptainDigest[], now = new Date().to
 	for (const entry of sorted) {
 		const counts = [
 			entry.running > 0 ? `${entry.running} running` : "",
-			entry.waiting > 0 ? `${entry.waiting} waiting` : "",
+			entry.needsInput > 0 ? `${entry.needsInput} waiting on input` : "",
 		].filter(Boolean);
 		lines.push(`## ${entry.name}${entry.alias ? ` (@${entry.alias})` : ""}`, "");
 		lines.push(`${entry.digest.headline || "_No headline yet._"}${counts.length ? ` — ${counts.join(", ")}` : ""}`);

@@ -1,17 +1,22 @@
 /**
  * Handlers the skeleton implements itself: status, config.get, shutdown, events.subscribe,
- * events.unsubscribe. (`hello` is handled by the server because it identifies the connection.)
+ * events.unsubscribe, routing.log, routing.recent. (`hello` is handled by the server because it
+ * identifies the connection.)
  */
 
 import { randomUUID } from "node:crypto";
 import { invalidParams } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
-import { EVENT_NOTIFICATION, type EventNotificationParams, type EventsSubscribeParams } from "../protocol/methods.ts";
+import {
+	EVENT_NOTIFICATION,
+	type EventNotificationParams,
+	type EventsSubscribeParams,
+	type StatusResult,
+} from "../protocol/methods.ts";
+import type { RoutingDecisionRecord, ThreadUsage } from "../protocol/model.ts";
+import { emptyUsage } from "../store/store.ts";
 import type { DaemonContext } from "./context.ts";
-import type { HandlerRegistry } from "./registry.ts";
-
-/** Replay batches larger than this are streamed from the file in one go anyway; it only bounds memory per read. */
-const MAX_REPLAY = 100_000;
+import type { HandlerContext, HandlerRegistry } from "./registry.ts";
 
 function matches(event: HelmEvent, params: EventsSubscribeParams): boolean {
 	if (params.types && !params.types.includes(event.type)) return false;
@@ -19,26 +24,88 @@ function matches(event: HelmEvent, params: EventsSubscribeParams): boolean {
 	return true;
 }
 
-export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonContext): void {
-	registry.register("status", (params) => {
-		const threads = daemon.store.listThreads();
-		const captains = daemon.store.captainDigests({ includeArchived: params.includeArchived === true });
-		const stats = daemon.runtimeStats();
-		const started = Date.parse(daemon.info.startedAt);
-		return {
-			daemon: { ...daemon.info, uptimeSeconds: Math.round((Date.now() - started) / 1000) },
-			headSeq: daemon.events.headSeq,
-			counts: {
-				captains: daemon.store.listCaptains().length,
-				threads: threads.length,
-				running: threads.filter((t) => t.state === "running").length,
-				needsInput: threads.filter((t) => t.state === "needs_input").length,
-				waiting: stats.waiting,
-				processes: stats.processes,
-			},
-			captains,
-		};
+function totalUsage(daemon: DaemonContext): ThreadUsage {
+	const usage = emptyUsage();
+	for (const t of daemon.store.listThreads({ includeArchived: true })) {
+		usage.turns += t.usage.turns;
+		usage.inputTokens += t.usage.inputTokens;
+		usage.outputTokens += t.usage.outputTokens;
+		usage.cacheReadTokens = (usage.cacheReadTokens ?? 0) + (t.usage.cacheReadTokens ?? 0);
+		usage.cacheWriteTokens = (usage.cacheWriteTokens ?? 0) + (t.usage.cacheWriteTokens ?? 0);
+		usage.costUsd += t.usage.costUsd;
+	}
+	return usage;
+}
+
+function status(daemon: DaemonContext, includeArchived: boolean): StatusResult {
+	const threads = daemon.store.listThreads();
+	const stats = daemon.runtimeStats();
+	const started = Date.parse(daemon.info.startedAt);
+	return {
+		daemon: { ...daemon.info, uptimeSeconds: Math.round((Date.now() - started) / 1000) },
+		headSeq: daemon.events.headSeq,
+		counts: {
+			captains: daemon.store.listCaptains().length,
+			threads: threads.length,
+			running: threads.filter((t) => t.state === "running").length,
+			needsInput: threads.filter((t) => t.state === "needs_input").length,
+			waiting: stats.waiting,
+			processes: stats.processes,
+		},
+		usage: totalUsage(daemon),
+		captains: daemon.store.captainDigests({ includeArchived }),
+	};
+}
+
+/** events.subscribe: replay from `sinceSeq`, then live events, in seq order without gaps. */
+function subscribe(
+	daemon: DaemonContext,
+	subscriptions: Map<string, { connId: string; cancel: () => void }>,
+	requested: EventsSubscribeParams,
+	ctx: HandlerContext,
+) {
+	if (requested.sinceSeq !== undefined && (!Number.isInteger(requested.sinceSeq) || requested.sinceSeq < 0)) {
+		throw invalidParams("sinceSeq must be a non-negative integer");
+	}
+	// Children only see their own captain's events (and events without a captainId).
+	const params: EventsSubscribeParams =
+		ctx.conn.role === "captain" || ctx.conn.role === "crew"
+			? { ...requested, captainId: ctx.conn.captainId }
+			: requested;
+	const subscriptionId = randomUUID();
+	const headSeq = daemon.events.headSeq;
+	const replay =
+		params.sinceSeq === undefined ? [] : daemon.events.readSince(params.sinceSeq).filter((e) => matches(e, params));
+
+	// Live events are buffered until the response and the replay have been written, so the
+	// client sees: response, replayed events (seq <= headSeq), live events (seq > headSeq).
+	let ready = false;
+	const buffered: HelmEvent[] = [];
+	const push = (event: HelmEvent): void => {
+		const payload: EventNotificationParams = { subscriptionId, event };
+		ctx.notify(EVENT_NOTIFICATION, payload);
+	};
+	const unsubscribe = daemon.onEvent((event) => {
+		if (event.seq <= headSeq || !matches(event, params)) return;
+		if (ready) push(event);
+		else buffered.push(event);
 	});
+	const cancel = (): void => {
+		unsubscribe();
+		subscriptions.delete(subscriptionId);
+	};
+	subscriptions.set(subscriptionId, { connId: ctx.conn.id, cancel });
+	ctx.onClose(cancel);
+	ctx.afterResponse(() => {
+		for (const event of replay) push(event);
+		for (const event of buffered.splice(0)) push(event);
+		ready = true;
+	});
+	return { subscriptionId, headSeq, replayCount: replay.length };
+}
+
+export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonContext): void {
+	registry.register("status", (params) => status(daemon, params.includeArchived === true));
 
 	registry.register("config.get", () => ({
 		config: daemon.config(),
@@ -53,50 +120,25 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 		return { ok: true };
 	});
 
-	// Subscriptions of each connection, so events.unsubscribe can find them.
-	const subscriptions = new Map<string, () => void>();
+	const subscriptions = new Map<string, { connId: string; cancel: () => void }>();
+	registry.register("events.subscribe", (params, ctx) => subscribe(daemon, subscriptions, params, ctx));
+	registry.register("events.unsubscribe", (params, ctx) => {
+		const sub = subscriptions.get(params.subscriptionId);
+		if (!sub || sub.connId !== ctx.conn.id) return { unsubscribed: false };
+		sub.cancel();
+		return { unsubscribed: true };
+	});
 
-	registry.register("events.subscribe", (params, ctx) => {
-		if (params.sinceSeq !== undefined && (!Number.isInteger(params.sinceSeq) || params.sinceSeq < 0)) {
-			throw invalidParams("sinceSeq must be a non-negative integer");
+	registry.register("routing.log", (params) => {
+		const input = params.record;
+		if (!input || typeof input.messageId !== "string" || typeof input.text !== "string" || !input.step) {
+			throw invalidParams("record needs messageId, text, and step");
 		}
-		const subscriptionId = randomUUID();
-		const headSeq = daemon.events.headSeq;
-		const replay =
-			params.sinceSeq === undefined
-				? []
-				: daemon.events.readSince(params.sinceSeq, MAX_REPLAY).filter((e) => matches(e, params));
-
-		// Live events are buffered until the response and the replay have been written, so the
-		// client sees: response, replayed events (seq <= headSeq), live events (seq > headSeq).
-		let ready = false;
-		const buffered: HelmEvent[] = [];
-		const push = (event: HelmEvent): void => {
-			const payload: EventNotificationParams = { subscriptionId, event };
-			ctx.notify(EVENT_NOTIFICATION, payload);
-		};
-		const unsubscribe = daemon.onEvent((event) => {
-			if (event.seq <= headSeq || !matches(event, params)) return;
-			if (ready) push(event);
-			else buffered.push(event);
-		});
-		const cancel = (): void => {
-			unsubscribe();
-			subscriptions.delete(subscriptionId);
-		};
-		subscriptions.set(subscriptionId, cancel);
-		ctx.onClose(cancel);
-		ctx.afterResponse(() => {
-			for (const event of replay) push(event);
-			for (const event of buffered.splice(0)) push(event);
-			ready = true;
-		});
-		return { subscriptionId, headSeq, replayCount: replay.length };
+		const record: RoutingDecisionRecord = { ...input, kind: "decision", time: input.time ?? new Date().toISOString() };
+		return { record: daemon.routing.append(record) };
 	});
 
-	registry.register("events.unsubscribe", (params) => {
-		const cancel = subscriptions.get(params.subscriptionId);
-		cancel?.();
-		return { unsubscribed: cancel !== undefined };
-	});
+	registry.register("routing.recent", (params) => ({
+		records: daemon.routing.recent(params.limit ?? 50, params.kind),
+	}));
 }

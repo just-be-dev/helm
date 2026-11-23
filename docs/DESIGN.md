@@ -247,9 +247,11 @@ No classifier credentials is a supported state: every message escalates to the b
 
 ## Captains
 
-A captain is a Pi session with the `captain` role. `helmd` gives it a system prompt addition
-(what a captain is, its purpose, its Drive path, the model policy) and loads `AGENTS.md` from
-its Drive. Its first user message says what it is for; it writes that into its rules and
+A captain is a Pi session with the `captain` role. It gets a system prompt addition
+(what a captain is, its purpose, its Drive path, the model policy) and its Drive's `AGENTS.md`.
+*Decided in WP1:* the captain module of the extension adds these in `before_agent_start`
+(from `hello`'s `self`); helmd passes no prompt text, only the environment and
+`-e <extension entry>`. Its first user message says what it is for; it writes that into its rules and
 plan.
 
 Captain tools (all call `helmd`):
@@ -366,14 +368,17 @@ thread.
 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,
-`thread.start|list|get|read|send|stop|archive`, `crew.report|ask`, `digest.set|get|needsYou`,
+`thread.start|list|get|read|send|stop|archive|release|reclaim`, `crew.report|ask`, `digest.set|get|needsYou`,
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`.
 
 WP1 additions to the original list: `config.get` (the bridge and UI need router thresholds and
 widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
 Helm state, which only helmd may do), `events.unsubscribe`, and `routing.recent` (the
-classifier's recent corrections). `thread.read` takes Pi's session entry id as its transcript
+classifier's recent corrections), and `thread.release`/`thread.reclaim` (stop a thread's
+Pi process and hold it, so `helm open <thread>` can use its session file without two writers;
+messages wait until the CLI reclaims it). `status` also returns
+usage totals for cost guardrails. `thread.read` takes Pi's session entry id as its transcript
 cursor (`sinceEntryId`), not a Helm seq: entry ids are Pi's durable cursors and helmd reads the
 transcript straight from the session file.
 

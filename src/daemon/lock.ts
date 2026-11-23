@@ -54,12 +54,25 @@ export function acquirePidLock(path: string, pid = process.pid): () => void {
 				throw new DaemonAlreadyRunningError(holder, `pid file ${path}`);
 			}
 			// Stale (or unreadable while being written): move it aside; a lost race just retries.
+			const aside = `${path}.stale.${pid}`;
 			try {
-				renameSync(path, `${path}.stale.${pid}`);
-				rmSync(`${path}.stale.${pid}`, { force: true });
+				renameSync(path, aside);
 			} catch {
-				// another contender moved it first
+				continue; // another contender moved it first
 			}
+			// Between our read and the rename, a contender may have replaced the stale file with its
+			// own live lock. If what we moved is not the stale file we saw, put it back and give up.
+			const moved = readPid(aside);
+			if (moved !== holder && moved !== undefined && processAlive(moved)) {
+				try {
+					linkSync(aside, path);
+				} catch {
+					// path was taken again meanwhile; the live holder still owns its pid file content
+				}
+				rmSync(aside, { force: true });
+				throw new DaemonAlreadyRunningError(moved, `pid file ${path}`);
+			}
+			rmSync(aside, { force: true });
 		}
 		throw new DaemonAlreadyRunningError(readPid(path), `could not take ${path}`);
 	} finally {

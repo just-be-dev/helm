@@ -104,6 +104,7 @@ export class HelmClient {
 	private connectedWaiters: Array<{ resolve: () => void; reject: (e: Error) => void }> = [];
 	private _hello: HelloResult | undefined;
 	private reconnectTimer: NodeJS.Timeout | undefined;
+	private attemptInFlight = false;
 
 	private constructor(options: HelmClientOptions) {
 		this.options = options;
@@ -231,6 +232,10 @@ export class HelmClient {
 			});
 			s.once("error", reject);
 		});
+		if (this.isClosed()) {
+			socket.destroy();
+			throw new HelmError(ErrorCode.Unavailable, "client closed");
+		}
 		this.socket = socket;
 		const reader = new LineReader((line) => this.handleLine(line));
 		socket.on("data", (chunk) => {
@@ -251,8 +256,15 @@ export class HelmClient {
 				protocolVersion: PROTOCOL_VERSION,
 			})) as HelloResult;
 		} catch (error) {
+			// Detach first so the close event does not start a reconnect loop of its own.
+			if (this.socket === socket) this.socket = undefined;
 			socket.destroy();
 			throw error;
+		}
+		if (this.isClosed()) {
+			if (this.socket === socket) this.socket = undefined;
+			socket.destroy();
+			throw new HelmError(ErrorCode.Unavailable, "client closed");
 		}
 		this.setStatus("connected");
 		for (const waiter of this.connectedWaiters.splice(0)) waiter.resolve();
@@ -263,6 +275,8 @@ export class HelmClient {
 		if (sinceSeq !== undefined && sinceSeq >= 0) params.sinceSeq = sinceSeq;
 		else delete params.sinceSeq;
 		const result = (await this.rawRequest("events.subscribe", params)) as ResultOf<"events.subscribe">;
+		// The event log was reset (head below our cursor): resume from the new head.
+		if (sinceSeq !== undefined && result.headSeq < sinceSeq) sub.lastSeq = result.headSeq;
 		if (sub.closed) {
 			this.orphanEvents.delete(result.subscriptionId);
 			void this.rawRequest("events.unsubscribe", { subscriptionId: result.subscriptionId }).catch(() => undefined);
@@ -345,6 +359,8 @@ export class HelmClient {
 		this.byServerId.clear();
 		this.orphanEvents.clear();
 		if (this._status === "closed") return;
+		// A reconnect attempt in flight handles its own failure (and schedules the next one).
+		if (this.attemptInFlight) return;
 		if (this.options.reconnect === false) {
 			void this.close();
 			return;
@@ -356,20 +372,37 @@ export class HelmClient {
 	private scheduleReconnect(delayMs: number): void {
 		const max = this.options.backoff?.maxMs ?? 5000;
 		this.reconnectTimer = setTimeout(async () => {
-			if (this._status === "closed") return;
+			if (this.isClosed()) return;
+			this.attemptInFlight = true;
 			try {
 				await this.options.beforeReconnect?.();
+				if (this.isClosed()) return;
 				await this.open();
 				for (const sub of [...this.subscriptions]) {
 					await this.startSubscription(sub, sub.lastSeq >= 0 ? sub.lastSeq : undefined);
 				}
+				this.attemptInFlight = false;
 			} catch (error) {
+				this.attemptInFlight = false;
 				// close() may have run during the awaits above
 				if (this.isClosed()) return;
-				this.socket?.destroy();
+				const socket = this.socket;
 				this.socket = undefined;
+				socket?.destroy();
+				// A rejected hello will not get better by retrying.
+				if (
+					error instanceof HelmError &&
+					(error.code === ErrorCode.VersionMismatch || error.code === ErrorCode.Unauthorized)
+				) {
+					this.setStatus("reconnecting", error);
+					void this.close();
+					return;
+				}
+				this.failPending(new HelmError(ErrorCode.Unavailable, "connection to helmd lost"));
 				this.setStatus("reconnecting", error as Error);
 				this.scheduleReconnect(Math.min(delayMs * 2, max));
+			} finally {
+				this.attemptInFlight = false;
 			}
 		}, delayMs);
 	}

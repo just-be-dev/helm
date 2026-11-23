@@ -33,6 +33,24 @@ export const HELM_ROLES: readonly HelmRole[] = ["bridge", "captain", "crew", "cl
 /** Roles the Pi extension can run in (`HELM_ROLE`). */
 export type ExtensionRole = "bridge" | "captain" | "crew";
 
+/**
+ * Thread states. Whether a Pi process exists is separate (`status.counts.processes`): an idle
+ * thread may or may not have a live child.
+ *
+ * - `idle`: no run in progress; a message starts one. Also the state after an idle stop
+ *   (`limits.idleStopSeconds` ends the process, the thread stays `idle`). A turn waiting for a
+ *   slot under `limits.maxRunningThreads` keeps `idle` and sets `Thread.queuedSince`.
+ * - `running`: a run is in progress (from the prompt until Pi's `agent_settled`).
+ * - `needs_input`: the crew thread asked its captain (`crew.ask`); `Thread.needs` says what.
+ *   A message to it starts a run and clears `needs`.
+ * - `interrupted`: it was `running` when helmd stopped; its captain is told. A message resumes it.
+ * - `error`: the last run failed (provider error after retries, or the child crashed);
+ *   `Thread.error` says why. A message starts a new run.
+ * - `stopped`: `thread.stop` aborted the run, or `thread.release` handed the session file to
+ *   another program (then `Thread.heldBy` is set and nothing starts until `thread.reclaim`).
+ *   A message to a stopped thread without `heldBy` starts a run.
+ * - `archived`: finished; hidden from lists by default; messages are rejected (`InvalidState`).
+ */
 export type ThreadState = "idle" | "running" | "needs_input" | "interrupted" | "error" | "stopped" | "archived";
 export const THREAD_STATES: readonly ThreadState[] = [
 	"idle",
@@ -118,6 +136,13 @@ export interface Thread {
 	needs?: string;
 	/** Error message, when `error`. */
 	error?: string;
+	/** Set while a turn waits for a slot under `limits.maxRunningThreads` (ISO time it started waiting). */
+	queuedSince?: string;
+	/**
+	 * Set while another program owns the session file (`thread.release`), e.g. "helm open (pid 4242)".
+	 * helmd starts no child for the thread until `thread.reclaim`; deliveries wait (`waiting`).
+	 */
+	heldBy?: string;
 	usage: ThreadUsage;
 	createdAt: string;
 	updatedAt: string;
@@ -174,7 +199,7 @@ export interface CaptainDigest {
 	/** Crew + captain threads currently `running`. */
 	running: number;
 	/** Threads currently `needs_input`. */
-	waiting: number;
+	needsInput: number;
 	/** State of the captain's own thread. */
 	captainThreadState: ThreadState;
 }

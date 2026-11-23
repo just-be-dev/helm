@@ -83,8 +83,21 @@ integration session can reconcile parallel branches.
   own captain and crew; a crew connection only its own thread. For captain/crew connections an
   omitted `captainId`/`threadId` means "mine".
 - **Children's environment.** helmd starts each child with `HELM_ROLE`, `HELM_HOME`,
-  `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (see `src/protocol/env.ts`). The extension
-  connects with `connectHelm({ role })`, which reads them.
+  `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (see `src/protocol/env.ts`) and loads the
+  extension with `-e extensionEntryPath()` (from `src/client`). The entry ignores a second copy
+  in the same process, so a global Helm install does not register twice. The extension
+  connects with `connectHelm({ role })`, which reads the variables.
+- **Who writes the captain and crew prompts.** helmd (WP2) passes no `--append-system-prompt`
+  and no prompt text. The captain module (WP5) adds the captain's system prompt (what a captain
+  is, purpose, Drive path, model policy, its Drive's `AGENTS.md`) in `before_agent_start`,
+  using `hello`'s `self`; the crew module (WP5) injects `CREW.md` the same way on every turn.
+  WP2 only sends the first user message (`firstMessage`, or one built from `purpose`).
+- **Routing log.** The bridge (WP3) writes every decision with `routing.log` (implemented in
+  the skeleton, like `routing.recent`). `captain.send` never writes `routing.jsonl`. WP2 owns
+  `routing.correct`.
+- **States.** The meaning of each `ThreadState`, `Thread.queuedSince` (waiting for a slot), and
+  `Thread.heldBy` (released to `helm open`, see `thread.release`/`thread.reclaim`) is written
+  down in `src/protocol/model.ts`. WP2 sets them; everyone else reads them.
 - **Extension modules.** `register(pi, helm)` runs inside Pi's extension factory. Do not open
   sockets, start timers, or spawn processes there (Pi may load extensions without starting a
   session); do it in `session_start` or on first use. `helm.client()` connects lazily and is
