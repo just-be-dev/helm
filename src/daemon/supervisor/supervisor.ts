@@ -26,15 +26,7 @@ import { existsSync } from "node:fs";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
-import type {
-	Captain,
-	DeliveryMode,
-	DeliveryOutcome,
-	Digest,
-	Thread,
-	ThreadState,
-	ThreadUsage,
-} from "../../protocol/model.ts";
+import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, SettledRun } from "../../pi-child/types.ts";
 import { needsYouChanged } from "../../store/digest.ts";
@@ -136,6 +128,8 @@ class ThreadRunner {
 	idleTimer: NodeJS.Timeout | undefined;
 	/** Last `queue_update` from Pi (real children only). */
 	lastQueue: { steering: string[]; followUp: string[] } | undefined;
+	/** Messages Pi started a run with before helmd saw the run start (attached by run_start). */
+	attach: Delivery[] = [];
 	/** Why helmd killed the child, for the error message. */
 	killNote: string | undefined;
 	restartAfterRun = false;
@@ -370,6 +364,7 @@ export class Supervisor {
 			// "started": the run settled just before and Pi started a new one with this message
 			// (run_start created its record). "handled": an extension consumed it.
 			if (current) current.deliveries.push(d);
+			else if (disposition === "started") r.attach.push(d);
 			return disposition === "started" ? "started" : "queued";
 		}
 
@@ -937,7 +932,7 @@ export class Supervisor {
 	private beginUntrackedRun(r: ThreadRunner): void {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
-		const run = this.newRun([]);
+		const run = this.newRun(r.attach.splice(0));
 		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
 		r.run = run;
 		this.clearIdleTimer(r);
@@ -964,7 +959,7 @@ export class Supervisor {
 		if (this.closing) return; // stays `running`; the next start marks it interrupted
 		if (run.abortReason === "stop" || run.abortReason === "release") {
 			if (!r.run) this.updateThread(r.id, { state: "stopped" });
-			if (run.abortReason === "stop" && run.stoppedBy !== "captain") this.reportStop(thread);
+			if (run.abortReason === "stop" && run.stoppedBy === "user") this.reportStop(thread);
 			return;
 		}
 		if (r.run) return;
@@ -1066,7 +1061,7 @@ export class Supervisor {
 
 		if (thread.role === "crew") {
 			if (run.abortReason === "stop") {
-				if (run.stoppedBy !== "captain") this.reportStop(thread);
+				if (run.stoppedBy === "user") this.reportStop(thread);
 			} else if (run.abortReason !== "release") {
 				this.reportCrewRun(r, thread, run, settled, state, statePatch.error);
 			}
@@ -1384,11 +1379,4 @@ function tail(stderr: string): string {
 	const text = stderr.trim();
 	if (!text) return "";
 	return ` Last output: ${text.slice(-300)}`;
-}
-
-/** Resolve the captain of a thread, for handlers. */
-export function captainOf(ctx: DaemonContext, thread: Thread): Captain {
-	const captain = ctx.store.getCaptain(thread.captainId);
-	if (!captain) throw notFound(`captain ${thread.captainId}`);
-	return captain;
 }
