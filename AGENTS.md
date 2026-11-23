@@ -1,0 +1,119 @@
+# Helm: rules for agents working in this repo
+
+Read `docs/DESIGN.md` (architecture and contracts) and `docs/PLAN.md` (work packages and the
+paths each owns) before changing anything. This file holds the conventions every package
+follows.
+
+## Commands
+
+All tasks run through mise (`mise install` once; it runs `npm install`).
+
+| Command | Does |
+| --- | --- |
+| `mise run check` | typecheck, lint, unit tests, format check. Must pass before every commit. |
+| `mise run test` | unit tests only (`node --test`, no paid model calls) |
+| `mise run test:live` | live end-to-end tests against the real `pi` (cheap Anthropic calls); not part of `check` |
+| `mise run format` | apply Biome formatting |
+| `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
+
+## Runtime: Node 24+, TypeScript run directly
+
+- Runtime code runs on plain **Node 24 or later** using Node's built-in **type stripping**: `node
+  src/daemon/main.ts` works with no build step and no flags. mise pins Node 24 so the minimum is
+  what we test.
+- So all TypeScript must be **erasable**: no `enum`, no `namespace`, no constructor parameter
+  properties, no `import x = require()`. Use `as const` objects instead of enums.
+  `erasableSyntaxOnly` in `tsconfig.json` enforces this.
+- **Relative imports carry the `.ts` extension** (`import { x } from "./store.ts"`).
+  Type-only imports use `import type` (`verbatimModuleSyntax`).
+- Node refuses to strip types under `node_modules/`, so an npm-installed copy needs `dist/`
+  (`mise run build`, `tsc` with `rewriteRelativeImportExtensions`). Code that locates sibling
+  files must work from both `src/*.ts` and `dist/*.js`: resolve with `import.meta.url` and the
+  current file's extension (see `daemonEntryPath()` in `src/client/ensure-daemon.ts`). Non-TS
+  assets (the Drive templates) are copied by the build task; add any new ones there.
+- No Bun-only APIs anywhere. Note that **inside Pi, `process.execPath` is the `pi` binary**
+  (Pi is a compiled Bun program, `process.versions.bun` is set); to start Node from extension
+  code use `resolveNodeBinary()` (`HELM_NODE`, else `node` on PATH).
+
+## Dependencies
+
+- `src/protocol`, `src/store`, `src/pi-child`, `src/daemon`, `src/client`: **Node built-ins
+  only at runtime.** helmd and the CLI start outside Pi, where Pi's packages are not
+  guaranteed to resolve. `import type` from `@earendil-works/pi-coding-agent` is fine (erased).
+- `src/extension/**` runs inside Pi and may import `@earendil-works/pi-coding-agent`,
+  `@earendil-works/pi-ai`, `@earendil-works/pi-tui`, and `typebox` at runtime. These are
+  `peerDependencies` (Pi provides them; never add them to `dependencies`) and devDependencies
+  pinned to Pi 1.5.2 for types.
+- Adding any other dependency needs a reason in the commit message. Keep them few.
+
+## Module boundaries (do not cross without saying so in your report)
+
+| Path | Owner | Notes |
+| --- | --- | --- |
+| `src/protocol/` | WP1 | The contract. Add optional fields only. A breaking change bumps `PROTOCOL_VERSION`. |
+| `src/store/` | WP1 | Only helmd writes Helm state. Other processes read files or use the API. |
+| `src/pi-child/` | WP1 | `PiChild` interface, `RpcPiChild`, `FakePiChild` (`src/pi-child/fake.ts`). |
+| `src/daemon/` | WP1 skeleton, WP2 | WP2 adds `src/daemon/supervisor/…` and lists its plugin in `src/daemon/plugins.ts`. |
+| `src/client/` | WP1 | `HelmClient`, `connectHelm`, `ensureDaemon`. |
+| `src/extension/index.ts`, `context.ts` | WP1 | Picks the role from `HELM_ROLE`; should not need edits. |
+| `src/extension/bridge/` | WP3 | entry: `register(pi, helm)` in `index.ts` |
+| `src/extension/ui/` | WP4 | entry: `register(pi, helm)` in `index.ts` |
+| `src/extension/captain/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |
+| `src/extension/crew/` | WP5 | entry: `register(pi, helm)` |
+| `src/cli/`, `bin/helm` | WP5 | |
+| `test/<area>/` | the area's owner | |
+
+If you genuinely need a protocol change in WP2–WP5, prefer adding an optional field or a new
+method/event over changing an existing one, and call it out in your final report so the
+integration session can reconcile parallel branches.
+
+## How the pieces plug together
+
+- **helmd handlers.** `startDaemon({ plugins })` calls each `DaemonPlugin(ctx)`, then stubs
+  every protocol method that has no handler with a `NotImplemented` error. A plugin registers
+  handlers with `ctx.handlers.register("captain.create", handler)` (typed by the method table),
+  publishes events with `ctx.publish({...})`, reads state through `ctx.store`, creates Pi
+  children with `ctx.piChildFactory` (the fake in tests), issues child tokens with
+  `ctx.tokens.issue(threadId)`, reports live counters with `ctx.setRuntimeStats()`, and returns
+  a disposer that stops its children on shutdown. Plugins run **before** interrupted-thread
+  recovery, so a plugin that listens with `ctx.onEvent` sees the `thread.state` and
+  `daemon.started { interrupted }` events of the current start.
+- **Scoping.** The server enforces the role table `METHOD_ROLES`. Handlers enforce ownership:
+  a captain connection (`ctx.conn.role === "captain"`, `ctx.conn.captainId`) may only touch its
+  own captain and crew; a crew connection only its own thread. For captain/crew connections an
+  omitted `captainId`/`threadId` means "mine".
+- **Children's environment.** helmd starts each child with `HELM_ROLE`, `HELM_HOME`,
+  `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (see `src/protocol/env.ts`). The extension
+  connects with `connectHelm({ role })`, which reads them.
+- **Extension modules.** `register(pi, helm)` runs inside Pi's extension factory. Do not open
+  sockets, start timers, or spawn processes there (Pi may load extensions without starting a
+  session); do it in `session_start` or on first use. `helm.client()` connects lazily and is
+  shared by the bridge and UI modules (one connection per Pi process); the entry closes it on
+  `session_shutdown`. Register your own cleanup with `helm.onShutdown()`.
+- **Events.** `client.subscribe({ sinceSeq }, onEvent)` replays then streams; it survives
+  reconnects and never delivers a seq twice. The bridge persists the last shown seq itself.
+
+## Testing
+
+- `node:test` + `node:assert/strict`; files are `test/**/*.test.ts`. Live tests are
+  `test/live/**/*.live.ts`.
+- **Never touch `~/.helm`.** Use `tempHome()` and `testEnv(home)` from `test/helpers.ts`; pass
+  `home`/`env` explicitly to `startDaemon`, `ensureDaemon`, `helmPaths`.
+- No paid model calls in `mise run check`. Use `FakePiWorld` (`src/pi-child/fake.ts`) for Pi
+  children: `startDaemon({ piChildFactory: world.factory, logger: createMemoryLogger() })`.
+  `test/fixtures/fake-pi.ts` is a protocol-faithful fake `pi` process for testing the real
+  JSONL client.
+- Close every `HelmClient` and shut down every daemon a test starts; a reconnecting client
+  keeps the test process alive.
+- Live tests: `anthropic/claude-haiku-4-5`, thinking `off`, `--no-extensions --no-skills
+  --no-context-files --no-mcp`, a handful of calls at most.
+
+## Style
+
+- Biome (tabs, double quotes, width 120) formats and lints TypeScript and JSON; Markdown is
+  hand-formatted. Run `mise run format` before committing.
+- Results of helmd methods are objects (so fields can be added). Errors are `HelmError` with a
+  code from `ErrorCode`.
+- Writes to Helm state go through `writeFileAtomic`/`writeJsonAtomic`.
+- `as unknown as T` needs a `// SAFETY:` comment stating the invariant.
+- Commit on your branch with clear messages; do not push or merge into `main`.

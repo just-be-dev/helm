@@ -51,10 +51,16 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 Three kinds of process, one package:
 
 1. **`helmd`**, a plain Node program with no TUI. It is the only writer of Helm state. It
-   starts, feeds, and stops Pi children through Pi's exported `RpcClient` (**verify** the
-   export and its surface in `@earendil-works/pi-coding-agent`). The bridge starts it on
-   demand, detached, and it keeps running when the bridge closes, so captains and crew keep
-   working.
+   starts, feeds, and stops Pi children through its own JSONL client for Pi's RPC protocol
+   (`src/pi-child/`). The bridge starts it on demand, detached, and it keeps running when the
+   bridge closes, so captains and crew keep working.
+
+   *Verified in WP1:* Pi 1.5.2 exports `RpcClient`, but it does not fit: it spawns
+   `node <cliPath>`, so it cannot run the installed `pi` (a compiled Bun binary); it has no way
+   to answer extension UI dialogs; it copies the child's stderr to ours; and `stop()` sends
+   SIGTERM with a 1 s SIGKILL deadline instead of Pi's orderly stdin-EOF shutdown. Helm speaks
+   the same wire format itself and only uses Pi's exported *types* (`JsonAgentSessionEvent`,
+   `RpcExtensionUIRequest`), so helmd has no runtime dependency on the Pi package.
 2. **The Helm Pi extension**, one entry point with three roles chosen by `HELM_ROLE`
    (`bridge`, `captain`, `crew`). With no role it registers nothing, so installing the package
    globally does not change ordinary Pi sessions.
@@ -72,7 +78,9 @@ it can restart, and a second client (the `helm` CLI) can read the same state.
 ### Why Pi RPC children
 
 Each thread is an ordinary persisted Pi session, run as `pi --mode rpc --session <file>` in
-the thread's working directory. This gives process isolation, real parallelism, steering and
+the thread's working directory (*verified:* `--session <path>` with a path that does not exist
+yet creates the session at exactly that path on the first message; a second process with the
+same path continues it). This gives process isolation, real parallelism, steering and
 abort, and the user's normal Pi setup (extensions, skills, subagents, MCP) in every thread. A
 thread with nothing to do has no process: `helmd` stops idle children after
 `limits.idleStopSeconds` and starts them again when a message arrives. Because threads are
@@ -89,10 +97,12 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   events.jsonl              append-only event log, each event has a monotonic seq
   routing.jsonl             routing decisions and corrections
   run/helm.sock             JSON-RPC socket, mode 0600
-  run/helmd.pid, run/helmd.log
-  bridge/                   working directory and session dir of the bridge
+  run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log
+  bridge/                   working directory of the bridge
+  bridge/sessions/          session dir of the bridge (`pi --session-dir`)
   captains/<slug>/
     captain.json            id, name, alias, purpose, project dir, models, limits, state
+    schedules.json          the captain's schedules (WP1 addition: the scheduler needs them on disk)
     drive/
       AGENTS.md             the captain's own rules (models to use, what needs approval)
       CREW.md               rules every crew thread reads on every turn
@@ -101,13 +111,18 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
       digest.json           the structured digest (source of truth)
       skills/  reports/  handoffs/
     threads/<thread-id>.json   thread metadata
-    sessions/               Pi session files of the captain and its crew
+    sessions/<thread-id>.jsonl Pi session files of the captain and its crew
   worktrees/<captain-slug>/<thread-slug>/   git worktrees of crew threads
 ```
 
 Writes are atomic (write to a temp file, then rename). `helmd` rebuilds its in-memory
 registry from these files on start. A thread that was `running` when `helmd` stopped is
 marked `interrupted`, and its captain is told on the next start.
+
+Thread ids: crew threads are `<captain-slug>-<n>` (`board-12`); a captain's own thread is
+`<captain-slug>-captain`. The Drive's `AGENTS.md`, `CREW.md`, and `NOTES.md` are created from
+the templates in `src/extension/captain/templates/` (`{{name}}`, `{{purpose}}`, model
+placeholders) and never overwritten afterwards.
 
 ## Data model
 
@@ -224,6 +239,10 @@ works through it; if Pi cannot, implement a small direct `fetch` classifier for 
 behind the same interface. `helm doctor` makes one live classifier call and reports which
 model answered and through which endpoint.
 
+*WP1 checked only* that `ModelRegistry.classify(model, context, options)` exists in Pi
+1.5.2's typings; the gateway override and live behavior remain for WP3 to verify (this machine
+has only Anthropic credentials).
+
 No classifier credentials is a supported state: every message escalates to the bridge model.
 
 ## Captains
@@ -279,8 +298,13 @@ For a git project, a crew thread works in its own worktree on branch
 branch).
 
 Child Pi processes have no human at the keyboard. `helmd` answers extension UI dialogs from
-children itself: it cancels them and tells the thread to use `ask_captain` instead
-(**verify** the RPC extension UI records).
+children itself: it cancels them and tells the thread to use `ask_captain` instead.
+*Verified in WP1* against Pi 1.5.2: `select`/`confirm`/`input`/`editor` arrive as
+`extension_ui_request` records and block until an `extension_ui_response` with the same id;
+`{"cancelled": true}` makes `confirm` return `false` and `select` return `undefined`.
+`RpcPiChild` cancels by default (pluggable `dialogHandler`) and emits a `dialog` event with
+the request and answer, which is where WP2 can tell the thread to use `ask_captain`.
+Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as `ui` events.
 
 ## Delivery
 
@@ -332,20 +356,39 @@ itself. Its file tools are limited to reading.
 ## helmd API
 
 Newline-delimited JSON-RPC 2.0 over the Unix socket. A connection identifies itself first
-with `hello { role, threadId?, token? }`; `helmd` gives each child a token in its environment
-and rejects captain-only methods from crew threads.
+with `hello { role, protocolVersion, threadId?, token? }`; roles are `bridge`, `cli`,
+`captain`, `crew`. `helmd` gives each child a token in its environment (`HELM_TOKEN`) and
+checks it with the thread id; the bridge and CLI need no token (the socket is mode 0600). For
+children, the `hello` result includes `self { thread, captain, drivePath }`. Every method has
+a list of allowed roles (`METHOD_ROLES`), enforced before the handler runs; handlers also
+scope captain connections to their own captain and crew, and crew connections to their own
+thread.
 
-Methods: `status`, `captain.create|list|get|update|archive|unarchive|delete|send`,
-`thread.start|list|get|read|send|stop|archive`, `digest.set|get|needsYou`,
-`schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `routing.log|correct`,
-`shutdown`.
+Methods: `hello`, `status`, `config.get`, `shutdown`,
+`captain.create|list|get|update|archive|unarchive|delete|send`,
+`thread.start|list|get|read|send|stop|archive`, `crew.report|ask`, `digest.set|get|needsYou`,
+`schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
+`routing.log|correct|recent`.
+
+WP1 additions to the original list: `config.get` (the bridge and UI need router thresholds and
+widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
+Helm state, which only helmd may do), `events.unsubscribe`, and `routing.recent` (the
+classifier's recent corrections). `thread.read` takes Pi's session entry id as its transcript
+cursor (`sinceEntryId`), not a Helm seq: entry ids are Pi's durable cursors and helmd reads the
+transcript straight from the session file.
 
 Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `captain.reply`
-(with `inReplyToUser`), `digest.changed`, `captain.changed`, `thread.created`,
-`thread.archived`, `schedule.fired`.
+(with `inReplyToUser`, `inReplyTo`, `needsYouChanged`), `captain.message`, `digest.changed`,
+`captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
+`daemon.started` (with the threads marked `interrupted`), `daemon.stopping`. Each has `seq`,
+`time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns
+`{ subscriptionId, headSeq, replayCount }`, then pushes the replay and live events as
+notifications `{"method":"event","params":{"subscriptionId","event"}}`.
 
 The exact TypeScript types live in `src/protocol/` and are the contract between the daemon
-and the extension.
+and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`,
+`Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `InvalidState`, `LimitReached`,
+`PiError`, `Unavailable`, `VersionMismatch`, plus the JSON-RPC standard codes).
 
 ## Configuration
 
@@ -360,21 +403,40 @@ and the extension.
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300 },
-  "digest": { "widgetLines": 6 }
+  "digest": { "widgetLines": 6 },
+  "pi": { "command": "pi", "extraArgs": [] }
 }
 ```
 
-`maxRunningThreads` bounds cost: further turns wait in a queue.
+`maxRunningThreads` bounds cost: further turns wait in a queue. `router.maxCorrections`
+(default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
+binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
+every child's command line. A field of the wrong type is ignored with a warning in the log;
+helmd never refuses to start over config. *Verified:* the default models exist in Pi 1.5.2's
+catalog (`pi --list-models anthropic`).
+
+Environment: `HELM_HOME` (state dir), `HELM_SOCKET` (socket path override; macOS limits socket
+paths to 103 bytes), `HELM_ROLE`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (set by
+helmd for children), `HELM_PI_BIN`, `HELM_NODE` (Node binary for helmd when started from
+inside Pi).
 
 ## Technology
 
 - TypeScript, ES modules. Runtime code must run on plain Node 24 or later, because `helmd`
   and the `helm` launcher start outside any project toolchain. Do not use Bun-only APIs in
-  runtime code.
+  runtime code. Decision (WP1): the source runs directly with Node's built-in type stripping
+  (erasable TypeScript only, `.ts` import specifiers); `mise run build` emits `dist/` for npm
+  installs, because Node does not strip types under `node_modules/`. See `AGENTS.md`.
+- *Verified:* Pi itself is a compiled Bun binary (`process.versions.bun` is set inside
+  extensions and `process.execPath` is `pi`), so the bridge starts helmd with `node` from PATH
+  (or `HELM_NODE`), never with `process.execPath`. Pi loads the extension's `.ts` files,
+  including `.ts` import specifiers and `import.meta.url`, without a build.
 - mise pins the tools and defines the tasks; `mise run check` runs typecheck, lint, tests, and
   the format check.
 - Tool parameter schemas use TypeBox, as Pi does.
-- Few dependencies. `@earendil-works/pi-coding-agent` for `RpcClient` and the extension types.
+- Few dependencies. `@earendil-works/pi-coding-agent` (peer + dev dependency) for the
+  extension API and Pi's RPC types; helmd, the store, the client, and the CLI use only Node
+  built-ins at runtime. Tests use `node:test`; Biome lints and formats.
 - Tests do not call paid models by default. A fake Pi child and a fake classifier cover the
   logic. `mise run test:live` runs a small end-to-end test against the real `pi` with the
   cheapest model.

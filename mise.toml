@@ -45,4 +45,4 @@ depends = ["typecheck", "lint", "test", "format:check"]
 
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
-run = "rm -rf dist && tsc -p tsconfig.build.json"
+run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/templates dist/extension/captain/"
