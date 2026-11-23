@@ -14,11 +14,12 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { HelmClient, Subscription } from "../../client/index.ts";
+import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
-import type { CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
-import type { DeliveryMode, RoutingDecisionRecord, RoutingStep } from "../../protocol/model.ts";
+import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
+import type { Captain, DeliveryMode, RoutingDecisionRecord, RoutingStep } from "../../protocol/model.ts";
 import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
@@ -320,7 +321,7 @@ export class Bridge {
 	async resolveCaptain(
 		ref: string,
 		options: { includeArchived?: boolean } = {},
-	): Promise<{ ok: true; captain: CaptainInfo } | { ok: false; error: string }> {
+	): Promise<{ ok: true; captain: CaptainInfo } | { ok: false; error: string; ambiguous: boolean }> {
 		const infos = await this.listCaptains(options.includeArchived === true);
 		const clean = ref.trim().replace(/^@/u, "");
 		const matches = matchCaptains(
@@ -331,12 +332,65 @@ export class Bridge {
 			const captain = infos.find((i) => i.captain.id === matches[0]!.id)!;
 			return { ok: true, captain };
 		}
-		if (matches.length > 1) return { ok: false, error: `"${ref}" matches ${matches.map((m) => m.id).join(", ")}` };
+		if (matches.length > 1)
+			return { ok: false, ambiguous: true, error: `"${ref}" matches ${matches.map((m) => m.id).join(", ")}` };
 		const names = infos.map((i) => i.captain.id).join(", ");
 		return {
 			ok: false,
+			ambiguous: false,
 			error: `no captain "${ref}"${names ? ` (captains: ${names})` : " (there are no captains yet)"}`,
 		};
+	}
+
+	/**
+	 * The user sent a message to a captain that does not exist: create it (`captain.create`, named
+	 * after the reference, placeholder purpose, see `src/protocol/auto-captain.ts`) with the message
+	 * as its first message, shown and logged like any routed message. Without `message`, only the
+	 * setup note goes (`/reroute` sends the message itself). Throws, creating nothing, when the
+	 * reference matches any captain, archived ones included (unarchive it instead), or holds no name;
+	 * helmd's own checks (a taken alias, an invalid name) also throw.
+	 */
+	async createCaptainFor(ref: string, message?: Omit<SendRequest, "captainId">): Promise<Captain> {
+		const name = autoCaptainName(ref);
+		if (!name) throw new Error(`"${ref}" is not a captain name`);
+		const all = await this.listCaptains(true);
+		const existing = matchCaptains(
+			name,
+			all.map((i) => toRouteCaptain(i)),
+		);
+		if (existing.length > 0) {
+			const archived = existing.every((m) => all.find((i) => i.captain.id === m.id)?.captain.state === "archived");
+			const ids = existing.map((m) => m.id).join(", ");
+			throw new Error(
+				archived
+					? `"${name}" is archived (${ids}); unarchive it with /captain unarchive ${existing[0]!.id}`
+					: `"${name}" matches ${ids}`,
+			);
+		}
+		const params = autoCaptainParams(name, message ? { text: message.text, messageId: message.messageId } : undefined);
+		const client = await this.client();
+		// helmd publishes the first message's captain.message before it answers: it must count as ours.
+		if (params.firstMessage) this.state.markOwn(message!.messageId);
+		const created: CaptainCreateResult = await client.request("captain.create", params);
+		const { captain } = created;
+		this.state.upsertCaptain({
+			id: captain.id,
+			name: captain.name,
+			needsYou: [],
+			...(captain.alias ? { alias: captain.alias } : {}),
+		});
+		if (message && params.firstMessage) {
+			const req: SendRequest = { ...message, captainId: captain.id };
+			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${captain.id} for it`;
+			this.recordRouted(req, { captainId: captain.id, messageId: created.messageId ?? message.messageId });
+			this.setStatus(`→ ${captain.name} · created`);
+		}
+		this.emitter.notice({
+			level: "info",
+			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and the bridge sets its purpose; until then the router knows it by name and your first message.`,
+			captainId: captain.id,
+		});
+		return captain;
 	}
 
 	logDecision(record: Omit<RoutingDecisionRecord, "kind" | "time">): void {
@@ -576,6 +630,27 @@ export class Bridge {
 			this.emitter.notify(`Not sent: ${decision.note}.`, "warning");
 			this.setStatus(`not sent: ${decision.note}`);
 			return { action: "handled" };
+		}
+
+		if (decision.action === "create") {
+			try {
+				await this.createCaptainFor(decision.ref, {
+					text: decision.text,
+					mode: decision.mode,
+					messageId,
+					step: decision.step,
+				});
+				return { action: "handled" };
+			} catch (error) {
+				const failed: Extract<RouteDecision, { action: "escalate" }> = {
+					action: "escalate",
+					reason: "unknown-captain",
+					text: decision.text,
+					mode: decision.mode,
+					note: `no captain named "${decision.ref}", and creating one failed: ${errorText(error)}`,
+				};
+				return this.escalate(failed, messageId, captains, event, classifierError);
+			}
 		}
 
 		if (decision.action === "route") {

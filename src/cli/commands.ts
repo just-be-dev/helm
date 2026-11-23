@@ -3,6 +3,7 @@
  * Each prints plain text, or the helmd result as JSON with `--json`.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
@@ -11,8 +12,9 @@ import {
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../protocol/captain-settings.ts";
+import { autoCaptainParams } from "../protocol/auto-captain.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
-import type { CaptainInfo } from "../protocol/methods.ts";
+import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
 import { loadConfig } from "../store/config.ts";
 import { listPiModels } from "./doctor.ts";
@@ -71,10 +73,10 @@ function formatUptime(seconds: number): string {
 }
 
 /**
- * Resolve a captain reference: id, alias, or name (case-insensitive), then the start of the
- * name, then a whole word of it. More than one match is an error listing them.
+ * The captains a reference names: id, alias, or name (case-insensitive), then the start of the
+ * name, then a whole word of it. The first tier with a match wins; empty when none matches.
  */
-export function resolveCaptain(captains: CaptainInfo[], ref: string): CaptainInfo {
+export function matchCaptainInfos(captains: CaptainInfo[], ref: string): CaptainInfo[] {
 	const lower = ref.toLowerCase().replace(/^@/, "");
 	const tiers: Array<(c: CaptainInfo) => boolean> = [
 		(c) => c.captain.id === lower || c.captain.alias?.toLowerCase() === lower || c.captain.name.toLowerCase() === lower,
@@ -87,12 +89,19 @@ export function resolveCaptain(captains: CaptainInfo[], ref: string): CaptainInf
 	];
 	for (const tier of tiers) {
 		const matches = captains.filter(tier);
-		if (matches.length === 1 && matches[0]) return matches[0];
-		if (matches.length > 1) {
-			throw new CliError(
-				`"${ref}" matches several captains: ${matches.map((c) => `${c.captain.name} (${c.captain.id})`).join(", ")}`,
-			);
-		}
+		if (matches.length > 0) return matches;
+	}
+	return [];
+}
+
+/** Resolve a captain reference (see `matchCaptainInfos`). None, or more than one match, is an error. */
+export function resolveCaptain(captains: CaptainInfo[], ref: string): CaptainInfo {
+	const matches = matchCaptainInfos(captains, ref);
+	if (matches.length === 1 && matches[0]) return matches[0];
+	if (matches.length > 1) {
+		throw new CliError(
+			`"${ref}" matches several captains: ${matches.map((c) => `${c.captain.name} (${c.captain.id})`).join(", ")}`,
+		);
 	}
 	const known = captains.map((c) => c.captain.id).join(", ") || "none";
 	throw new CliError(`no captain matches "${ref}" (captains: ${known})`);
@@ -277,36 +286,69 @@ export interface SendOptions {
 	timeoutSeconds: number;
 }
 
+/**
+ * `helm send`: send to the captain the reference names, or, when it names none (archived ones
+ * included), create a captain by that name with the message as its first (`auto-captain.ts`).
+ */
 export async function sendCommand(io: CliIO, ref: string, text: string, opts: SendOptions): Promise<number> {
 	const mode = (opts.mode ?? "queue") as DeliveryMode;
 	if (!DELIVERY_MODES.includes(mode)) throw new CliError(`--mode must be one of ${DELIVERY_MODES.join(", ")}`);
 	if (!text.trim()) throw new CliError("the message is empty");
 	return withClient(io, async (client) => {
-		const info = await findCaptain(client, ref);
-		// Subscribe before sending so the reply cannot slip past.
+		const { captains } = await client.request("captain.list", { includeArchived: true });
+		const target = matchCaptainInfos(captains, ref).length > 0 ? resolveCaptain(captains, ref) : undefined;
+		let create: CaptainCreateParams | undefined;
+		if (!target) {
+			try {
+				create = autoCaptainParams(ref, { text, messageId: randomUUID() });
+			} catch (error) {
+				throw new CliError((error as Error).message);
+			}
+		}
+		// Subscribe before sending so the reply cannot slip past. A new captain's id is not known
+		// yet: match its reply by the message id alone.
 		let resolveReply: ((event: CaptainReplyEvent) => void) | undefined;
 		const replies: CaptainReplyEvent[] = [];
 		const sub = opts.wait
-			? await client.subscribe({ types: ["captain.reply"], captainId: info.captain.id }, (event) => {
-					if (event.type !== "captain.reply") return;
-					replies.push(event);
-					resolveReply?.(event);
-				})
+			? await client.subscribe(
+					{ types: ["captain.reply"], ...(target ? { captainId: target.captain.id } : {}) },
+					(event) => {
+						if (event.type !== "captain.reply") return;
+						replies.push(event);
+						resolveReply?.(event);
+					},
+				)
 			: undefined;
 		try {
-			const sent = await client.request("captain.send", {
-				captainId: info.captain.id,
-				text,
-				mode,
-				fromUser: true,
-			});
+			let sent: CaptainSendResult;
+			let name: string;
+			if (target) {
+				name = target.captain.name;
+				sent = await client.request("captain.send", { captainId: target.captain.id, text, mode, fromUser: true });
+			} else {
+				const created = await client.request("captain.create", create!);
+				name = created.captain.name;
+				sent = {
+					captainId: created.captain.id,
+					threadId: created.thread.id,
+					messageId: created.messageId ?? create!.messageId!,
+					delivery: created.delivery ?? "waiting",
+				};
+				if (!opts.json)
+					io.stderr(
+						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from the bridge.\n`,
+					);
+				if (!created.delivery)
+					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);
+			}
 			if (!opts.wait) {
-				if (opts.json) printJson(io, sent);
-				else io.stdout(`→ ${info.captain.name} (${sent.delivery}) message ${sent.messageId}\n`);
+				if (opts.json) printJson(io, target ? sent : { ...sent, created: true });
+				else io.stdout(`→ ${name} (${sent.delivery}) message ${sent.messageId}\n`);
 				return 0;
 			}
 			const answers = (e: CaptainReplyEvent): boolean =>
-				e.inReplyTo === sent.messageId || (e.inReplyToAll ?? []).includes(sent.messageId);
+				e.captainId === sent.captainId &&
+				(e.inReplyTo === sent.messageId || (e.inReplyToAll ?? []).includes(sent.messageId));
 			const reply = await new Promise<CaptainReplyEvent | undefined>((resolve) => {
 				const early = replies.find(answers);
 				if (early) return resolve(early);
@@ -318,11 +360,8 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 			});
 			if (!reply)
-				throw new CliError(
-					`no reply from ${info.captain.name} within ${opts.timeoutSeconds}s (message ${sent.messageId})`,
-					2,
-				);
-			if (opts.json) printJson(io, { send: sent, reply });
+				throw new CliError(`no reply from ${name} within ${opts.timeoutSeconds}s (message ${sent.messageId})`, 2);
+			if (opts.json) printJson(io, { send: target ? sent : { ...sent, created: true }, reply });
 			else io.stdout(`${reply.text.trim() ? reply.text.trimEnd() : NO_REPLY_TEXT}\n`);
 			return 0;
 		} finally {

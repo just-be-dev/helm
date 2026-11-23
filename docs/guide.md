@@ -126,8 +126,13 @@ captain="Warp agent" add a --verbose flag
   matches. So `@warp` finds "Warp agent".
 - If more than one captain matches, the TUI asks "Which captain?" (Esc cancels and puts your text
   back in the editor). Without a UI, the message escalates.
-- An `@word` that names no captain is ordinary text (`@types/node` is fine). An unknown
-  `captain=Name` escalates, and the bridge model tells you.
+- An `@name` or `captain=Name` that names no captain **creates that captain** and sends it your
+  message as its first task; a notice in the thread says so. Its purpose starts as a placeholder
+  ("Created on demand…" plus your first message), so tell the bridge what it owns ("release-notes
+  owns the changelog and release notes") and it sets the purpose the router uses. Only a word that
+  matches nothing creates: if it fits several captains you pick one, and if it matches an
+  archived captain the message escalates and you are told to unarchive it. `@types/node` and
+  `@board's` are not addresses (the token must end at a space, `,` `:` `;` `!` `?` or the end).
 - `@api` with no text sends nothing: you get "Not sent: nothing to send to API" and your text
   back in the editor.
 - Archived captains are not routable. Messages with images always escalate (a captain can only
@@ -215,7 +220,10 @@ with `@alias` is free. See [Models and cost](#models-and-cost).
   goes into the classifier's examples (the last `router.maxCorrections`, default 10). Rerouting a
   message to the captain that already has it does nothing.
 - **`/to <captain> [!steer|!interrupt|!queue] <message>`** sends directly and skips the router
-  (logged as step `command`). Use it when `@` is awkward or you need `!interrupt`.
+  (logged as step `command`). Use it when `@` is awkward or you need `!interrupt`. Like `@name`,
+  `/to` and `/reroute` create a captain that does not exist yet. Reading, changing, archiving or
+  deleting one (`/captain show|set|archive|delete`, `helm digest`, `helm captain set`) never
+  creates: those still say "no captain".
 - **Answering a needs-you item**: reply in the bridge. With a classifier, or with the bridge
   model (which sees every captain's open items in its hint), a short "yes" normally reaches the
   captain that asked. If two captains are waiting on you, say which: `@api yes, merge it`.
@@ -223,8 +231,9 @@ with `@alias` is free. See [Models and cost](#models-and-cost).
   your text, step: `command` / `address` / `classifier` / `escalation`, target, scores,
   classifier) and per correction. It contains your messages. `tail -n 3 ~/.helm/routing.jsonl`
   shows what the router did.
-- **From a script**: `helm send <captain> <text>` goes straight to a captain without the router;
-  see [The `helm` command](#the-helm-command).
+- **From a script**: `helm send <captain> <text>` goes straight to a captain without the router
+  (and creates the captain when no captain matches the name); see
+  [The `helm` command](#the-helm-command).
 
 The routing line under a message tells you how it got there: `→ API  addressed`,
 `→ API  clef 0.93`, `→ API  bridge model`, plus the mode if it isn't `queue` and `moved from X`
@@ -698,7 +707,9 @@ captain ids.
 
 All commands honor `HELM_HOME`. Read commands take `--json` (the raw `helmd` result). Captain
 references accept an id, alias or name (case-insensitive), then the start of the name, then a
-whole word of it; several matches is an error that lists them.
+whole word of it; several matches is an error that lists them. No match is an error too, except
+for `helm send`, which then creates a captain by that name and sends it the message as its first
+(a note on stderr says so; `--json` adds `"created": true`).
 
 ```console
 $ helm --help
@@ -709,7 +720,8 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
-  helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin)
+  helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
+                                creates the captain when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:
