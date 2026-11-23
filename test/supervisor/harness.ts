@@ -1,0 +1,119 @@
+/**
+ * Test harness for the supervisor: helmd with the supervisor plugin on a FakePiWorld, a bridge
+ * client subscribed to every event, and helpers to connect as a captain or crew child.
+ */
+
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HelmClient } from "../../src/client/index.ts";
+import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import {
+	type Digests,
+	type Scheduler,
+	type Supervisor,
+	type SupervisorPluginOptions,
+	supervisorPlugin,
+} from "../../src/daemon/supervisor/index.ts";
+import type { DaemonContext } from "../../src/daemon/context.ts";
+import type { HelmConfigFile, HelmEvent } from "../../src/protocol/index.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { testEnv, waitFor } from "../helpers.ts";
+
+export interface Harness {
+	home: string;
+	daemon: RunningDaemon;
+	client: HelmClient;
+	events: HelmEvent[];
+	world: FakePiWorld;
+	supervisor: Supervisor;
+	scheduler: Scheduler;
+	digests: Digests;
+	ctx: DaemonContext;
+	logs: string[];
+	clients: HelmClient[];
+	/** Connect as a captain or crew child of `threadId`. */
+	child(role: "captain" | "crew", threadId: string): Promise<HelmClient>;
+	/** Wait for an event matching `pred` (seen or future). */
+	event<T extends HelmEvent["type"]>(
+		type: T,
+		pred?: (e: Extract<HelmEvent, { type: T }>) => boolean,
+		timeoutMs?: number,
+	): Promise<Extract<HelmEvent, { type: T }>>;
+	eventsOf<T extends HelmEvent["type"]>(type: T): Array<Extract<HelmEvent, { type: T }>>;
+	close(): Promise<void>;
+}
+
+export async function boot(
+	home: string,
+	options: { world?: FakePiWorld; config?: HelmConfigFile; plugin?: SupervisorPluginOptions } = {},
+): Promise<Harness> {
+	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
+	const world = options.world ?? new FakePiWorld();
+	let parts: { supervisor: Supervisor; scheduler: Scheduler; digests: Digests; ctx: DaemonContext } | undefined;
+	const logger = createMemoryLogger();
+	const daemon = await startDaemon({
+		home,
+		env: testEnv(home),
+		plugins: [
+			supervisorPlugin({
+				extensionPath: null,
+				...options.plugin,
+				onReady: (p) => {
+					parts = p;
+				},
+			}),
+		],
+		logger,
+		piChildFactory: world.factory,
+		disposeTimeoutMs: 5000,
+	});
+	if (!parts) throw new Error("supervisor did not start");
+	const ready = parts;
+	const client = await HelmClient.connect({
+		socketPath: daemon.paths.socket,
+		hello: { role: "bridge" },
+		backoff: { initialMs: 20, maxMs: 100 },
+	});
+	const events: HelmEvent[] = [];
+	await client.subscribe({ sinceSeq: 0 }, (e) => events.push(e));
+	const clients: HelmClient[] = [client];
+	const h: Harness = {
+		home,
+		daemon,
+		client,
+		events,
+		world,
+		...ready,
+		logs: logger.lines,
+		clients,
+		async child(role, threadId) {
+			const c = await HelmClient.connect({
+				socketPath: daemon.paths.socket,
+				hello: { role, threadId, token: ready.ctx.tokens.issue(threadId) },
+				reconnect: false,
+			});
+			clients.push(c);
+			return c;
+		},
+		event(type, pred = () => true, timeoutMs = 3000) {
+			return waitFor(
+				() => events.find((e) => e.type === type && pred(e as never)) as never,
+				timeoutMs,
+			);
+		},
+		eventsOf(type) {
+			return events.filter((e) => e.type === type) as never;
+		},
+		async close() {
+			for (const c of clients) await c.close().catch(() => undefined);
+			await daemon.shutdown("test end");
+		},
+	};
+	return h;
+}
+
+/** A responder that tells captain and crew children apart by HELM_ROLE. */
+export function roleOf(child: { options: { env?: Record<string, string> } }): "captain" | "crew" | undefined {
+	const role = child.options.env?.HELM_ROLE;
+	return role === "captain" || role === "crew" ? role : undefined;
+}

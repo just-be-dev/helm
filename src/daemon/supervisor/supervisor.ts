@@ -1,0 +1,1391 @@
+/**
+ * The supervisor's runtime: one ThreadRunner per thread with work, Pi children started through
+ * `ctx.piChildFactory`, the three delivery modes, the running-slot limit, idle stop, reports to
+ * captains, `captain.reply`, the run watchdog, restart recovery, and shutdown.
+ *
+ * Invariants:
+ * - Every action on one thread's child (start, prompt, abort, stop) runs under that runner's
+ *   lock, so they never interleave. Pi events are handled synchronously by a listener that only
+ *   records them; follow-up work is queued on the lock.
+ * - A thread is `running` only while a run is tracked (`runner.run`) on a live child, or while
+ *   helmd shuts down (then the next start marks it `interrupted`). When a child dies, the run
+ *   ends with `error`.
+ * - A message is never dropped silently: it is in a run, in the inbox (waiting), in `deferred`
+ *   (carried to the next run), or in `inflight` (queued in Pi; re-sent after a helmd crash).
+ * - No failure of one thread throws out of a listener or timer; errors are logged.
+ *
+ * Pi behavior this relies on (verified against Pi 1.5.2 in test/live/pi-rpc-semantics.live.ts):
+ * `prompt` with `streamingBehavior` starts a run on an idle session and queues into a running
+ * one; raw `steer`/`follow_up` on an idle session only queue (so helmd never uses them);
+ * `agent_settled` arrives before the `abort` response; `abort` keeps queued messages, and
+ * `clear_queue` returns them.
+ */
+
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { extensionEntryPath } from "../../client/ensure-daemon.ts";
+import { ENV } from "../../protocol/env.ts";
+import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
+import type {
+	Captain,
+	DeliveryMode,
+	DeliveryOutcome,
+	Digest,
+	Thread,
+	ThreadState,
+	ThreadUsage,
+} from "../../protocol/model.ts";
+import { cancelDialog } from "../../pi-child/rpc-child.ts";
+import type { PiChild, PiChildEvent, SettledRun } from "../../pi-child/types.ts";
+import { needsYouChanged } from "../../store/digest.ts";
+import { truncateText } from "../../store/store.ts";
+import type { DaemonContext } from "../context.ts";
+import type { Logger } from "../log.ts";
+import {
+	crashNote,
+	dialogNotice,
+	INTERRUPTED_CAPTAIN_NOTE,
+	INTERRUPTED_CREW_NOTE,
+	type ReportItem,
+	reportMessage,
+} from "./messages.ts";
+import { Mutex } from "./mutex.ts";
+import {
+	type Delivery,
+	type DeliverySource,
+	emptyPending,
+	listPending,
+	loadPending,
+	type PendingState,
+	savePending,
+} from "./pending.ts";
+import { SlotPool } from "./slots.ts";
+import { errorMessage, settleWithin, withTimeout } from "./util.ts";
+
+export interface SupervisorOptions {
+	/** A run longer than this is aborted and the thread set to `error`. Default 3 hours. */
+	turnTimeoutMs?: number;
+	/** Silence from a running child after which helmd checks that it still answers. Default 10 minutes. */
+	stallCheckMs?: number;
+	/** Deadline for one control command to a child (state check, abort, clear_queue). Default 30 s. */
+	commandTimeoutMs?: number;
+	/** Deadline for starting a child. Default 90 s. */
+	startTimeoutMs?: number;
+	/** Grace for a child to exit after stdin closes, before SIGTERM/SIGKILL. Default 5 s. */
+	stopTimeoutMs?: number;
+	/** Longest sleep of the scheduler between checks. Default 30 s. */
+	schedulerTickMs?: number;
+	/**
+	 * Report loop guard: after this many consecutive talk-only reports from one crew thread
+	 * (its run was triggered only by its captain and made no tool calls, or repeated its last
+	 * report), further such reports do not wake the captain. Default 3.
+	 */
+	maxTalkOnlyReports?: number;
+	/** At most this many report-only wake-ups of one captain per hour. Default 60. */
+	maxReportWakesPerHour?: number;
+	/** Extension loaded into every child with `-e`. Default: Helm's entry. `null`: none. */
+	extensionPath?: string | null;
+	/** Clock for the scheduler (tests). */
+	now?: () => Date;
+}
+
+type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">> & {
+	extensionPath: string | null;
+	now: () => Date;
+};
+
+type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown";
+
+/** Who asked for a stop, so a captain is not told about stops it made itself. */
+export type Actor = "user" | "captain" | "helm";
+
+interface ActiveRun {
+	id: number;
+	startedAt: number;
+	lastActivity: number;
+	/** Messages this run consumed: the starting ones and those queued into it. */
+	deliveries: Delivery[];
+	/** Messages queued or steered into the run (may be stranded or lost with the process). */
+	queued: Delivery[];
+	/** User message ids of an interrupted predecessor, answered by this run. */
+	carriedUserIds: string[];
+	abortReason?: AbortReason;
+	stoppedBy?: Actor;
+	/** For captain runs: the digest when the run started (for `needsYouChanged`). */
+	digestBefore?: Digest;
+	dialogNoticeSent: boolean;
+	reportFiles: string[];
+	settled?: SettledRun;
+	finished: boolean;
+	probing: boolean;
+	ended: Promise<void>;
+	resolveEnded: () => void;
+}
+
+class ThreadRunner {
+	readonly id: string;
+	readonly lock = new Mutex();
+	child: PiChild | undefined;
+	childOff: (() => void) | undefined;
+	run: ActiveRun | undefined;
+	pending: PendingState;
+	/** Question from crew.ask during the current run; becomes `needs_input` when it settles. */
+	ask: string | undefined;
+	idleTimer: NodeJS.Timeout | undefined;
+	/** Last `queue_update` from Pi (real children only). */
+	lastQueue: { steering: string[]; followUp: string[] } | undefined;
+	/** Why helmd killed the child, for the error message. */
+	killNote: string | undefined;
+	restartAfterRun = false;
+	// report loop guard (crew threads)
+	lastReportText: string | undefined;
+	talkStreak = 0;
+	// report wake rate limit (captain threads)
+	reportWakes: number[] = [];
+	wakeRetryTimer: NodeJS.Timeout | undefined;
+
+	constructor(id: string, pending: PendingState) {
+		this.id = id;
+		this.pending = pending;
+	}
+}
+
+function combine(deliveries: Delivery[]): string {
+	if (deliveries.length === 1) return deliveries[0]?.text ?? "";
+	return deliveries.map((d) => d.text).join("\n\n---\n\n");
+}
+
+function runUsage(run: SettledRun | undefined): ThreadUsage {
+	const u = run?.usage;
+	return {
+		turns: 1,
+		inputTokens: u?.inputTokens ?? 0,
+		outputTokens: u?.outputTokens ?? 0,
+		cacheReadTokens: u?.cacheReadTokens ?? 0,
+		cacheWriteTokens: u?.cacheWriteTokens ?? 0,
+		costUsd: u?.costUsd ?? 0,
+	};
+}
+
+function addUsage(a: ThreadUsage, b: ThreadUsage): ThreadUsage {
+	return {
+		turns: a.turns + b.turns,
+		inputTokens: a.inputTokens + b.inputTokens,
+		outputTokens: a.outputTokens + b.outputTokens,
+		cacheReadTokens: (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0),
+		cacheWriteTokens: (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0),
+		costUsd: a.costUsd + b.costUsd,
+	};
+}
+
+const normalizeText = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+const EVENT_SOURCE: Record<DeliverySource, "user" | "schedule" | "report" | "system"> = {
+	user: "user",
+	schedule: "schedule",
+	report: "report",
+	system: "system",
+	captain: "system",
+};
+
+export class Supervisor {
+	readonly ctx: DaemonContext;
+	readonly log: Logger;
+	readonly options: ResolvedOptions;
+	readonly slots: SlotPool;
+	private readonly runners = new Map<string, ThreadRunner>();
+	private closing = false;
+	private runSeq = 0;
+	private watchdog: NodeJS.Timeout | undefined;
+
+	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
+		this.ctx = ctx;
+		this.log = ctx.log.child("supervisor");
+		this.options = {
+			turnTimeoutMs: options.turnTimeoutMs ?? 3 * 60 * 60 * 1000,
+			stallCheckMs: options.stallCheckMs ?? 10 * 60 * 1000,
+			commandTimeoutMs: options.commandTimeoutMs ?? 30_000,
+			startTimeoutMs: options.startTimeoutMs ?? 90_000,
+			stopTimeoutMs: options.stopTimeoutMs ?? 5000,
+			schedulerTickMs: options.schedulerTickMs ?? 30_000,
+			maxTalkOnlyReports: options.maxTalkOnlyReports ?? 3,
+			maxReportWakesPerHour: options.maxReportWakesPerHour ?? 60,
+			extensionPath: options.extensionPath === undefined ? extensionEntryPath() : options.extensionPath,
+			now: options.now ?? (() => new Date()),
+		};
+		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
+		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
+		this.watchdog = setInterval(() => this.checkRuns(), tick);
+		this.watchdog.unref();
+	}
+
+	get isClosing(): boolean {
+		return this.closing;
+	}
+
+	/** Live counters for `status`. */
+	stats(): { waiting: number; processes: number } {
+		let processes = 0;
+		for (const r of this.runners.values()) if (r.child && r.child.status !== "exited") processes++;
+		return { waiting: this.slots.waiting, processes };
+	}
+
+	/** True while the thread has a live Pi process (tests and status displays). */
+	hasProcess(threadId: string): boolean {
+		const child = this.runners.get(threadId)?.child;
+		return child !== undefined && child.status !== "exited";
+	}
+
+	/** Messages waiting for a thread (inbox + deferred), for tests and displays. */
+	pendingFor(threadId: string): PendingState {
+		return this.runners.get(threadId)?.pending ?? emptyPending();
+	}
+
+	// ------------------------------------------------------------ thread records
+
+	thread(threadId: string): Thread {
+		const thread = this.ctx.store.getThread(threadId);
+		if (!thread) throw notFound(`thread ${threadId}`);
+		return thread;
+	}
+
+	/** Save a patch; publish `thread.state` when the state changes. */
+	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "captainId">>): Thread {
+		const before = this.thread(threadId);
+		const after = this.ctx.store.updateThread(threadId, patch);
+		if (patch.state !== undefined && patch.state !== before.state) {
+			const event: Parameters<DaemonContext["publish"]>[0] = {
+				type: "thread.state",
+				captainId: after.captainId,
+				threadId: after.id,
+				state: after.state,
+				prev: before.state,
+			};
+			if (after.state === "needs_input" && after.needs) event.needs = after.needs;
+			if (after.state === "error" && after.error) event.error = after.error;
+			this.ctx.publish(event);
+		}
+		return after;
+	}
+
+	private runner(threadId: string): ThreadRunner {
+		let r = this.runners.get(threadId);
+		if (!r) {
+			const thread = this.thread(threadId);
+			r = new ThreadRunner(threadId, loadPending(this.ctx.store, thread.captainId, threadId));
+			this.runners.set(threadId, r);
+		}
+		return r;
+	}
+
+	private persist(r: ThreadRunner): void {
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread) return;
+		try {
+			savePending(this.ctx.store, thread.captainId, r.id, r.pending);
+		} catch (error) {
+			this.log.error(`could not save pending messages of ${r.id}`, error);
+		}
+	}
+
+	/** Run `fn` under the thread's lock, logging instead of throwing (for listeners and timers). */
+	private background(r: ThreadRunner, what: string, fn: () => Promise<void>): void {
+		void r.lock.run(fn).catch((error: unknown) => this.log.error(`${r.id}: ${what} failed`, error));
+	}
+
+	// ------------------------------------------------------------ delivery
+
+	/**
+	 * Deliver a message to a thread. Resolves with what happened to it. Throws InvalidState for
+	 * archived threads or captains, Unavailable during shutdown, PiError when Pi refused it (the
+	 * message is then kept and delivered with the next one).
+	 */
+	async deliver(
+		threadId: string,
+		input: { text: string; mode?: DeliveryMode; source: DeliverySource; messageId?: string },
+	): Promise<DeliveryOutcome> {
+		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		const thread = this.thread(threadId);
+		this.assertDeliverable(thread);
+		const delivery: Delivery = {
+			text: input.text,
+			mode: input.mode ?? "queue",
+			source: input.source,
+			time: new Date().toISOString(),
+		};
+		if (input.messageId) delivery.messageId = input.messageId;
+		const r = this.runner(threadId);
+		const outcome = await r.lock.run(() => this.deliverLocked(r, delivery));
+		return outcome;
+	}
+
+	private assertDeliverable(thread: Thread): void {
+		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
+		const captain = this.ctx.store.getCaptain(thread.captainId);
+		if (!captain) throw notFound(`captain ${thread.captainId}`);
+		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
+	}
+
+	private async deliverLocked(r: ThreadRunner, d: Delivery): Promise<DeliveryOutcome> {
+		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		const thread = this.thread(r.id);
+		this.assertDeliverable(thread);
+		if (d.source === "captain" || d.source === "user") r.ask = undefined; // an answer arrived
+		if (d.source === "user" || d.source === "schedule") r.talkStreak = 0;
+
+		if (thread.heldBy) {
+			r.pending.inbox.push(d);
+			this.persist(r);
+			return "waiting";
+		}
+
+		const run = r.run;
+		const child = r.child;
+		if (run && child && child.status === "ready") {
+			if (d.mode === "interrupt") return this.interruptLocked(r, run, d);
+			const behavior = d.mode === "steer" ? "steer" : "followUp";
+			let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
+			try {
+				disposition = await withTimeout(
+					child.prompt(d.text, behavior),
+					this.options.commandTimeoutMs,
+					"Pi did not accept the message in time",
+				);
+			} catch (error) {
+				// The child is dying or wedged; keep the message for the next run.
+				r.pending.deferred.push(d);
+				this.persist(r);
+				throw new HelmError(ErrorCode.PiError, `${r.id}: ${errorMessage(error)}; the message is kept for the next run`);
+			}
+			const current = r.run;
+			if (disposition === "queued" && current) {
+				current.deliveries.push(d);
+				current.queued.push(d);
+				this.saveInflight(r);
+				return d.mode === "steer" ? "steered" : "queued";
+			}
+			// "started": the run settled just before and Pi started a new one with this message
+			// (run_start created its record). "handled": an extension consumed it.
+			if (current) current.deliveries.push(d);
+			return disposition === "started" ? "started" : "queued";
+		}
+
+		// No run in progress.
+		if (r.pending.inbox.length > 0 || this.slots.isWaiting(r.id)) {
+			r.pending.inbox.push(d);
+			this.persist(r);
+			this.waitForSlot(r);
+			return "waiting";
+		}
+		if (!this.slots.tryAcquire(r.id, thread.captainId)) {
+			r.pending.inbox.push(d);
+			this.persist(r);
+			this.waitForSlot(r);
+			return "waiting";
+		}
+		await this.startRunLocked(r, [d]);
+		return "started";
+	}
+
+	private waitForSlot(r: ThreadRunner): void {
+		if (this.slots.holds(r.id) || this.slots.isWaiting(r.id)) return;
+		const thread = this.thread(r.id);
+		const since = Date.now();
+		if (!thread.queuedSince) this.updateThread(r.id, { queuedSince: new Date(since).toISOString() });
+		this.slots.enqueue({
+			threadId: r.id,
+			captainId: thread.captainId,
+			role: thread.role,
+			since,
+			grant: () => this.background(r, "start after waiting", () => this.onSlotGranted(r)),
+		});
+	}
+
+	private async onSlotGranted(r: ThreadRunner): Promise<void> {
+		const thread = this.ctx.store.getThread(r.id);
+		if (thread?.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		if (r.run) return; // already running (e.g. a run Pi started itself); keep the slot
+		const started = await this.drainLocked(r);
+		if (!started && !r.run) this.slots.release(r.id);
+	}
+
+	/**
+	 * Start a run with whatever waits for this thread (inbox, and for captains the batched crew
+	 * reports). Needs a slot; waits for one when none is free. Returns whether a run started.
+	 */
+	private async drainLocked(r: ThreadRunner): Promise<boolean> {
+		if (this.closing || r.run) return false;
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread || thread.state === "archived" || thread.heldBy) return false;
+		const captain = this.ctx.store.getCaptain(thread.captainId);
+		if (!captain || captain.state === "archived") return false;
+
+		const wakeForReports = thread.role === "captain" && this.reportsCanWake(r);
+		if (r.pending.inbox.length === 0 && !wakeForReports) {
+			this.slots.cancel(r.id);
+			return false;
+		}
+		if (!this.slots.tryAcquire(r.id, thread.captainId)) {
+			this.waitForSlot(r);
+			return false;
+		}
+		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		const deliveries = r.pending.inbox.splice(0);
+		if (thread.role === "captain" && r.pending.reports.length > 0) {
+			const reports = r.pending.reports.splice(0);
+			const report: Delivery = {
+				text: reportMessage(reports),
+				mode: "queue",
+				source: "report",
+				time: new Date().toISOString(),
+			};
+			deliveries.push(report);
+			if (deliveries.length === 1) r.reportWakes.push(Date.now());
+			this.publishCaptainMessage(thread, report, "started");
+		}
+		try {
+			await this.startRunLocked(r, deliveries);
+			return true;
+		} catch (error) {
+			this.log.warn(`${r.id}: could not start a run: ${errorMessage(error)}`);
+			return false;
+		}
+	}
+
+	/** Whether batched reports may wake this captain now (loop guard and hourly rate limit). */
+	private reportsCanWake(r: ThreadRunner): boolean {
+		if (!r.pending.reports.some((item) => !item.quiet)) return false;
+		const hourAgo = Date.now() - 60 * 60 * 1000;
+		r.reportWakes = r.reportWakes.filter((t) => t > hourAgo);
+		if (r.reportWakes.length < this.options.maxReportWakesPerHour) return true;
+		if (!r.wakeRetryTimer) {
+			const oldest = r.reportWakes[0] ?? Date.now();
+			this.log.warn(
+				`${r.id}: ${r.reportWakes.length} report wake-ups in the last hour; holding reports until ${new Date(oldest + 60 * 60 * 1000).toISOString()} or the next message`,
+			);
+			r.wakeRetryTimer = setTimeout(
+				() => {
+					r.wakeRetryTimer = undefined;
+					this.background(r, "deliver held reports", async () => void (await this.drainLocked(r)));
+				},
+				Math.max(1000, oldest + 60 * 60 * 1000 - Date.now()),
+			);
+			r.wakeRetryTimer.unref();
+		}
+		return false;
+	}
+
+	private publishCaptainMessage(thread: Thread, d: Delivery, outcome: DeliveryOutcome): void {
+		if (thread.role !== "captain") return;
+		this.ctx.publish({
+			type: "captain.message",
+			captainId: thread.captainId,
+			threadId: thread.id,
+			messageId: d.messageId ?? randomUUID(),
+			text: truncateText(d.text),
+			source: EVENT_SOURCE[d.source],
+			mode: d.mode,
+			delivery: outcome,
+		});
+	}
+
+	/** Publish `captain.message` for a delivery to a captain thread (used by the handlers). */
+	announceCaptainMessage(threadId: string, d: Omit<Delivery, "time">, outcome: DeliveryOutcome): void {
+		const thread = this.ctx.store.getThread(threadId);
+		if (thread) this.publishCaptainMessage(thread, { ...d, time: new Date().toISOString() }, outcome);
+	}
+
+	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
+	private async startRunLocked(r: ThreadRunner, deliveries: Delivery[], carriedUserIds: string[] = []): Promise<void> {
+		const all = [...r.pending.deferred, ...deliveries];
+		r.pending.deferred = [];
+		this.clearIdleTimer(r);
+		const thread = this.thread(r.id);
+		let child: PiChild;
+		try {
+			child = await this.ensureChild(r, thread);
+		} catch (error) {
+			this.failStart(r, all, `could not start Pi: ${errorMessage(error)}`);
+			throw new HelmError(ErrorCode.PiError, `${r.id}: could not start Pi: ${errorMessage(error)}`);
+		}
+
+		const run = this.newRun(all, carriedUserIds);
+		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
+		r.run = run;
+		this.updateThread(r.id, {
+			state: "running",
+			needs: undefined,
+			error: undefined,
+			queuedSince: undefined,
+		});
+		this.persist(r);
+
+		let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
+		try {
+			disposition = await withTimeout(
+				child.prompt(combine(all), "followUp"),
+				this.options.commandTimeoutMs,
+				"Pi did not accept the prompt in time",
+			);
+		} catch (error) {
+			if (r.run === run) r.run = undefined;
+			run.finished = true;
+			run.resolveEnded();
+			this.failStart(r, all, `Pi refused the message: ${errorMessage(error)}`);
+			throw new HelmError(ErrorCode.PiError, `${r.id}: Pi refused the message: ${errorMessage(error)}`);
+		}
+		if (disposition === "handled" && r.run === run && !child.busy) {
+			// An extension consumed the prompt; no run started.
+			r.run = undefined;
+			run.finished = true;
+			run.resolveEnded();
+			this.slots.release(r.id);
+			this.updateThread(r.id, { state: "idle" });
+			this.armIdleTimer(r);
+		}
+	}
+
+	/** A run could not start: keep the messages, release the slot, and set `error`. */
+	private failStart(r: ThreadRunner, kept: Delivery[], message: string): void {
+		r.pending.deferred.unshift(...kept);
+		this.persist(r);
+		this.slots.release(r.id);
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread) return;
+		this.log.warn(`${r.id}: ${message}`);
+		const after = this.updateThread(r.id, { state: "error", error: message, queuedSince: undefined });
+		if (after.role === "crew") {
+			this.addReport(after.captainId, {
+				threadId: after.id,
+				name: after.name,
+				state: "error",
+				text: "",
+				error: message,
+				note: "Its messages are kept and will be delivered with the next one.",
+				time: new Date().toISOString(),
+			});
+		}
+	}
+
+	private newRun(deliveries: Delivery[], carriedUserIds: string[] = []): ActiveRun {
+		let resolveEnded!: () => void;
+		const ended = new Promise<void>((resolve) => {
+			resolveEnded = resolve;
+		});
+		const now = Date.now();
+		return {
+			id: ++this.runSeq,
+			startedAt: now,
+			lastActivity: now,
+			deliveries: [...deliveries],
+			queued: [],
+			carriedUserIds,
+			dialogNoticeSent: false,
+			reportFiles: [],
+			finished: false,
+			probing: false,
+			ended,
+			resolveEnded,
+		};
+	}
+
+	private saveInflight(r: ThreadRunner): void {
+		const run = r.run;
+		r.pending.inflight = run ? this.unconsumed(r, run) : [];
+		this.persist(r);
+	}
+
+	/** Messages queued into the run that Pi has not consumed, as far as helmd can tell. */
+	private unconsumed(r: ThreadRunner, run: ActiveRun): Delivery[] {
+		if (!r.lastQueue) return [...run.queued]; // no queue_update seen (fake child): assume none consumed
+		const left = [...r.lastQueue.steering, ...r.lastQueue.followUp];
+		return run.queued.filter((d) => {
+			const i = left.indexOf(d.text);
+			if (i === -1) return false;
+			left.splice(i, 1);
+			return true;
+		});
+	}
+
+	// ------------------------------------------------------------ interrupt, stop, abort
+
+	private async interruptLocked(r: ThreadRunner, run: ActiveRun, d: Delivery): Promise<DeliveryOutcome> {
+		run.abortReason = "interrupt";
+		const carried = await this.abortLocked(r, run);
+		const userIds = [
+			...run.carriedUserIds,
+			...run.deliveries.filter((x) => x.source === "user" && x.messageId).map((x) => x.messageId as string),
+		];
+		// The slot is still ours: finishRun for the aborted run runs after us and sees the new run.
+		if (!this.slots.tryAcquire(r.id, this.thread(r.id).captainId))
+			this.slots.forceHold(r.id, this.thread(r.id).captainId);
+		await this.startRunLocked(r, [d], userIds);
+		// Messages that were queued behind the aborted run follow the new message.
+		const next = r.run;
+		const child = r.child;
+		for (const q of carried) {
+			if (!next || !child || child.status !== "ready") {
+				r.pending.deferred.push(q);
+				continue;
+			}
+			try {
+				const disposition = await child.prompt(q.text, "followUp");
+				next.deliveries.push(q);
+				if (disposition === "queued") next.queued.push(q);
+			} catch {
+				r.pending.deferred.push(q);
+			}
+		}
+		this.saveInflight(r);
+		return "interrupted";
+	}
+
+	/**
+	 * Abort the current run: take back queued messages (`clear_queue`), then `abort`. If Pi does
+	 * not answer in time, kill the child. Returns the messages taken back. Caller holds the lock.
+	 */
+	private async abortLocked(r: ThreadRunner, run: ActiveRun): Promise<Delivery[]> {
+		const child = r.child;
+		if (child?.status !== "ready") return [];
+		let carried: Delivery[] = [];
+		try {
+			const cleared = await withTimeout(
+				child.command<{ steering?: string[]; followUp?: string[] } | undefined>({ type: "clear_queue" }),
+				this.options.commandTimeoutMs,
+				"clear_queue timed out",
+			);
+			const texts = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? [])];
+			carried = run.queued.filter((d) => {
+				const i = texts.indexOf(d.text);
+				if (i === -1) return false;
+				texts.splice(i, 1);
+				return true;
+			});
+			run.queued = run.queued.filter((d) => !carried.includes(d));
+			run.deliveries = run.deliveries.filter((d) => !carried.includes(d));
+		} catch (error) {
+			this.log.warn(`${r.id}: clear_queue failed: ${errorMessage(error)}`);
+		}
+		try {
+			await withTimeout(child.abort(), this.options.commandTimeoutMs, "abort timed out");
+		} catch (error) {
+			this.log.warn(`${r.id}: abort failed (${errorMessage(error)}); stopping the process`);
+			await this.killChild(r, `helm could not abort the run (${errorMessage(error)})`);
+		}
+		return carried;
+	}
+
+	/**
+	 * Stop a thread's run (thread.stop, captain archive, release). Messages waiting for it are
+	 * kept for its next run. Caller holds the lock.
+	 */
+	async stopLocked(r: ThreadRunner, by: Actor, reason: "stop" | "release" = "stop"): Promise<void> {
+		if (this.slots.cancel(r.id) || r.pending.inbox.length > 0) {
+			// A stop keeps waiting messages for the next run; a release delivers them on reclaim.
+			if (reason === "stop") r.pending.deferred.push(...r.pending.inbox.splice(0));
+			const thread = this.ctx.store.getThread(r.id);
+			if (thread?.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		}
+		const run = r.run;
+		if (run) {
+			run.abortReason = reason;
+			run.stoppedBy = by;
+			const carried = await this.abortLocked(r, run);
+			r.pending.deferred.push(...carried);
+			if (run.settled) await this.finishRun(r, run);
+			else await this.endRunWithoutSettle(r, run, "stopped");
+		}
+		this.persist(r);
+	}
+
+	/** Stop a thread (thread.stop). */
+	async stopThread(threadId: string, by: Actor): Promise<Thread> {
+		const r = this.runner(threadId);
+		return r.lock.run(async () => {
+			await this.stopLocked(r, by);
+			const thread = this.thread(threadId);
+			if (thread.state !== "archived" && thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
+			this.armIdleTimer(r);
+			return this.thread(threadId);
+		});
+	}
+
+	/**
+	 * Hand the session file to another program: no child runs for the thread until `reclaim`.
+	 * With `waitForTurn`, the current run finishes first; otherwise it is aborted.
+	 */
+	async release(threadId: string, heldBy: string, waitForTurn: boolean): Promise<Thread> {
+		const r = this.runner(threadId);
+		this.updateThread(threadId, { heldBy });
+		if (waitForTurn) {
+			for (let guard = 0; r.run && guard < 100; guard++) await r.run.ended;
+		}
+		return r.lock.run(async () => {
+			await this.stopLocked(r, "user", "release");
+			await this.stopChild(r);
+			const thread = this.thread(threadId);
+			if (thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
+			return this.thread(threadId);
+		});
+	}
+
+	/** Give a released thread back; deliver what waited. */
+	async reclaim(threadId: string): Promise<{ thread: Thread; delivered: number }> {
+		const r = this.runner(threadId);
+		return r.lock.run(async () => {
+			this.updateThread(threadId, { heldBy: undefined });
+			const delivered = r.pending.inbox.length;
+			if (delivered > 0) await this.drainLocked(r);
+			return { thread: this.thread(threadId), delivered };
+		});
+	}
+
+	/** Stop the run and the process, then drop the runner (thread.archive, captain delete). */
+	async retire(threadId: string, by: Actor): Promise<{ dropped: Delivery[] }> {
+		const r = this.runners.get(threadId);
+		if (!r) return { dropped: [] };
+		return r.lock.run(async () => {
+			await this.stopLocked(r, by);
+			await this.stopChild(r);
+			const dropped = [...r.pending.inbox, ...r.pending.deferred, ...r.pending.inflight];
+			r.pending = { ...emptyPending(), reports: r.pending.reports };
+			this.persist(r);
+			this.clearTimers(r);
+			this.runners.delete(threadId);
+			this.ctx.tokens.revoke(threadId);
+			return { dropped };
+		});
+	}
+
+	/** Stop a thread's run and process but keep its messages (captain archive). */
+	async park(threadId: string, by: Actor): Promise<void> {
+		const r = this.runners.get(threadId);
+		if (!r) return;
+		await r.lock.run(async () => {
+			await this.stopLocked(r, by);
+			await this.stopChild(r);
+			const thread = this.ctx.store.getThread(threadId);
+			if (thread && thread.state === "running") this.updateThread(threadId, { state: "stopped" });
+		});
+	}
+
+	/** After unarchive: deliver what waited. */
+	resume(threadId: string): void {
+		const r = this.runner(threadId);
+		this.background(r, "resume", async () => void (await this.drainLocked(r)));
+	}
+
+	/** Model or thinking changed: restart the process before the next run. */
+	restartBeforeNextRun(threadId: string): void {
+		const r = this.runners.get(threadId);
+		if (!r) return;
+		if (r.run) r.restartAfterRun = true;
+		else this.background(r, "restart", () => this.stopChild(r));
+	}
+
+	// ------------------------------------------------------------ children
+
+	private async ensureChild(r: ThreadRunner, thread: Thread): Promise<PiChild> {
+		if (r.child && r.child.status === "ready") return r.child;
+		if (r.child) await this.stopChild(r);
+		if (!existsSync(thread.cwd)) throw new Error(`working directory ${thread.cwd} does not exist`);
+		const config = this.ctx.config();
+		const paths = this.ctx.paths;
+		const env: Record<string, string> = {
+			[ENV.role]: thread.role,
+			[ENV.home]: paths.home,
+			[ENV.socket]: paths.socket,
+			[ENV.threadId]: thread.id,
+			[ENV.captainId]: thread.captainId,
+			[ENV.token]: this.ctx.tokens.issue(thread.id),
+		};
+		const piBin = process.env[ENV.piBin];
+		const child = this.ctx.piChildFactory({
+			sessionFile: thread.sessionFile,
+			cwd: thread.cwd,
+			model: thread.model,
+			thinking: thread.thinking,
+			env,
+			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
+			extraArgs: config.pi.extraArgs,
+			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],
+			name: `${thread.name} (${thread.id})`,
+			startTimeoutMs: this.options.startTimeoutMs,
+			dialogHandler: cancelDialog,
+		});
+		r.child = child;
+		r.lastQueue = undefined;
+		r.killNote = undefined;
+		r.childOff = child.on((event) => {
+			try {
+				this.onChildEvent(r, child, event);
+			} catch (error) {
+				this.log.error(`${r.id}: handling ${event.type} failed`, error);
+			}
+		});
+		try {
+			await withTimeout(child.start(), this.options.startTimeoutMs + 5000, "Pi did not start in time");
+		} catch (error) {
+			if (r.child === child) {
+				r.child = undefined;
+				r.childOff?.();
+				r.childOff = undefined;
+			}
+			await settleWithin(
+				child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
+				this.options.stopTimeoutMs + 5000,
+			);
+			throw error;
+		}
+		this.log.info(`${r.id}: started Pi (pid ${child.pid ?? "?"})`);
+		return child;
+	}
+
+	/** Stop the child process (if any). The run, if one is tracked, must be handled by the caller. */
+	private async stopChild(r: ThreadRunner): Promise<void> {
+		this.clearIdleTimer(r);
+		const child = r.child;
+		if (!child) return;
+		r.child = undefined;
+		r.childOff?.();
+		r.childOff = undefined;
+		r.restartAfterRun = false;
+		const ok = await settleWithin(
+			child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
+			this.options.stopTimeoutMs + 5000,
+		);
+		if (!ok) this.log.warn(`${r.id}: Pi process (pid ${child.pid ?? "?"}) did not exit in time; abandoned`);
+	}
+
+	/** Kill a child that misbehaves; its run (if any) ends with `error`. Caller holds the lock. */
+	private async killChild(r: ThreadRunner, note: string): Promise<void> {
+		const run = r.run;
+		await this.stopChild(r);
+		if (run && !run.finished) {
+			if (run.settled) await this.finishRun(r, run);
+			else await this.endRunWithoutSettle(r, run, note);
+		}
+	}
+
+	private onChildEvent(r: ThreadRunner, child: PiChild, event: PiChildEvent): void {
+		if (r.child !== child) return; // a stale child
+		const run = r.run;
+		switch (event.type) {
+			case "pi_event":
+				if (run) run.lastActivity = Date.now();
+				if (event.event.type === "queue_update") {
+					// SAFETY: a queue_update event carries the complete current queues as string arrays (Pi docs/json.md).
+					const q = event.event as unknown as { steering?: string[]; followUp?: string[] };
+					r.lastQueue = { steering: q.steering ?? [], followUp: q.followUp ?? [] };
+					if (run && run.queued.length > 0) this.saveInflight(r);
+				}
+				return;
+			case "run_start":
+				if (run) {
+					run.lastActivity = Date.now();
+					return;
+				}
+				// A run Pi started on its own (a prompt that raced a settle, or an extension).
+				this.beginUntrackedRun(r);
+				return;
+			case "settled": {
+				const current = run ?? this.newRun([]);
+				r.run = undefined;
+				current.settled = event.run;
+				this.background(r, "finish run", () => this.finishRun(r, current));
+				return;
+			}
+			case "exit": {
+				r.child = undefined;
+				r.childOff?.();
+				r.childOff = undefined;
+				this.clearIdleTimer(r);
+				if (!run) {
+					if (!event.expected) this.log.warn(`${r.id}: idle Pi process exited (code ${event.code})`);
+					return;
+				}
+				r.run = undefined;
+				const note = r.killNote ?? `${crashNote(event.code, event.signal)}${tail(event.stderrTail)}`;
+				this.log.warn(`${r.id}: Pi exited during a run: ${note}`);
+				this.background(r, "end crashed run", () =>
+					run.settled ? this.finishRun(r, run) : this.endRunWithoutSettle(r, run, note),
+				);
+				return;
+			}
+			case "dialog": {
+				const thread = this.ctx.store.getThread(r.id);
+				const title = (event.request as { title?: string }).title ?? event.request.method;
+				this.log.info(`${r.id}: cancelled a ${event.request.method} dialog ("${title}")`);
+				if (!thread || !run || run.dialogNoticeSent || child.status !== "ready") return;
+				run.dialogNoticeSent = true;
+				void child
+					.prompt(dialogNotice(thread, title), "steer")
+					.catch((error: unknown) => this.log.warn(`${r.id}: could not send the dialog notice`, errorMessage(error)));
+				return;
+			}
+			case "error":
+				if (event.source !== "model") this.log.warn(`${r.id}: ${event.source} error: ${event.message}`);
+				return;
+			case "ui":
+				return;
+		}
+	}
+
+	private beginUntrackedRun(r: ThreadRunner): void {
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread) return;
+		const run = this.newRun([]);
+		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
+		r.run = run;
+		this.clearIdleTimer(r);
+		if (!this.slots.tryAcquire(r.id, thread.captainId)) this.slots.forceHold(r.id, thread.captainId);
+		if (this.slots.cancel(r.id) && thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		if (thread.state !== "running") this.updateThread(r.id, { state: "running", needs: undefined, error: undefined });
+	}
+
+	// ------------------------------------------------------------ end of a run
+
+	/** A run ended without `agent_settled`: the process died or helm gave up on it. */
+	private async endRunWithoutSettle(r: ThreadRunner, run: ActiveRun, note: string): Promise<void> {
+		if (run.finished) return;
+		run.finished = true;
+		if (r.run === run) r.run = undefined;
+		const lost = this.unconsumedForCrash(r, run);
+		r.pending.deferred.push(...lost);
+		r.pending.inflight = [];
+		this.persist(r);
+		const thread = this.ctx.store.getThread(r.id);
+		if (!r.run) this.slots.release(r.id);
+		run.resolveEnded();
+		if (!thread || thread.state === "archived") return;
+		if (this.closing) return; // stays `running`; the next start marks it interrupted
+		if (run.abortReason === "stop" || run.abortReason === "release") {
+			if (!r.run) this.updateThread(r.id, { state: "stopped" });
+			if (run.abortReason === "stop" && run.stoppedBy !== "captain") this.reportStop(thread);
+			return;
+		}
+		if (r.run) return;
+		const message = run.abortReason === "timeout" ? this.timeoutMessage() : note;
+		const after = this.updateThread(r.id, { state: "error", error: message });
+		if (after.role === "crew") {
+			const item: ReportItem = {
+				threadId: after.id,
+				name: after.name,
+				state: "error",
+				text: "",
+				error: message,
+				time: new Date().toISOString(),
+			};
+			if (lost.length > 0) item.note = `${lost.length} message(s) queued for it are kept and go with the next one.`;
+			this.addReport(after.captainId, item);
+		}
+		if (r.pending.inbox.length > 0) await this.drainLocked(r);
+	}
+
+	private unconsumedForCrash(r: ThreadRunner, run: ActiveRun): Delivery[] {
+		return this.unconsumed(r, run);
+	}
+
+	private timeoutMessage(): string {
+		return `The run took longer than ${Math.round(this.options.turnTimeoutMs / 60000)} minutes; helm aborted it.`;
+	}
+
+	/** The run settled. Caller holds the lock. Idempotent. */
+	private async finishRun(r: ThreadRunner, run: ActiveRun): Promise<void> {
+		if (run.finished) return;
+		run.finished = true;
+		if (r.run === run) r.run = undefined;
+		const settled = run.settled;
+		try {
+			await this.finishRunInner(r, run, settled);
+		} finally {
+			run.resolveEnded();
+		}
+	}
+
+	private async finishRunInner(r: ThreadRunner, run: ActiveRun, settled: SettledRun | undefined): Promise<void> {
+		const before = this.ctx.store.getThread(r.id);
+		if (!before) {
+			this.slots.release(r.id);
+			return;
+		}
+		// Usage and the reply are recorded for every run, aborted or not.
+		const usage = runUsage(settled);
+		const text = settled?.text ?? "";
+		const patch: Partial<Thread> = {
+			usage: addUsage(before.usage, usage),
+			lastTurnAt: new Date().toISOString(),
+		};
+		if (text) patch.lastReply = truncateText(text);
+		let thread = this.ctx.store.updateThread(r.id, patch);
+		const aborted = settled?.aborted === true || run.abortReason !== undefined;
+		this.ctx.publish({
+			type: "thread.reply",
+			captainId: thread.captainId,
+			threadId: thread.id,
+			role: thread.role,
+			text: truncateText(text),
+			aborted,
+			usage,
+		});
+
+		// Messages that Pi queued but never ran (a follow-up that raced the end of the run).
+		const stranded = await this.recoverStranded(r, run);
+		if (!r.run) r.pending.inflight = [];
+		this.persist(r);
+
+		const newRun = r.run !== undefined;
+		if (run.abortReason === "interrupt") {
+			if (!newRun && !this.slots.isWaiting(r.id)) this.slots.release(r.id);
+			return; // the interrupting message runs next (or failed and set the state itself)
+		}
+		if (this.closing && aborted) return; // shutdown cut it short: stays `running` → interrupted on restart
+
+		let state: ThreadState;
+		const statePatch: Partial<Thread> = {};
+		if (run.abortReason === "stop" || run.abortReason === "release") state = "stopped";
+		else if (run.abortReason === "timeout") {
+			state = "error";
+			statePatch.error = this.timeoutMessage();
+		} else if (settled?.errorMessage && !settled.aborted) {
+			state = "error";
+			statePatch.error = settled.errorMessage;
+		} else if (r.ask) {
+			state = "needs_input";
+			statePatch.needs = r.ask;
+		} else state = "idle";
+		r.ask = state === "needs_input" ? r.ask : undefined;
+
+		if (!newRun) {
+			this.slots.release(r.id);
+			thread = this.updateThread(r.id, { ...statePatch, state });
+		}
+
+		if (thread.role === "crew") {
+			if (run.abortReason === "stop") {
+				if (run.stoppedBy !== "captain") this.reportStop(thread);
+			} else if (run.abortReason !== "release") {
+				this.reportCrewRun(r, thread, run, settled, state, statePatch.error);
+			}
+		} else if (!aborted && !(settled?.errorMessage && !text)) {
+			this.publishCaptainReply(thread, run, text, stranded);
+		}
+
+		if (r.restartAfterRun && !r.run) await this.stopChild(r);
+		if (!r.run) {
+			r.pending.inbox.unshift(...stranded);
+			// After a stop or release nothing starts by itself; the next message does.
+			const stopped = run.abortReason === "stop" || run.abortReason === "release";
+			if (!this.closing && !stopped) await this.drainLocked(r);
+			this.persist(r);
+		}
+		this.armIdleTimer(r);
+	}
+
+	/** After a run that had messages queued into it: re-send any Pi left in its queue. */
+	private async recoverStranded(r: ThreadRunner, run: ActiveRun): Promise<Delivery[]> {
+		const child = r.child;
+		if (run.queued.length === 0 || !child || child.status !== "ready" || r.run || child.busy) return [];
+		try {
+			const state = await withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "get_state timed out");
+			if (state.isStreaming || state.pendingMessageCount === 0) return [];
+			const cleared = await withTimeout(
+				child.command<{ steering?: string[]; followUp?: string[] } | undefined>({ type: "clear_queue" }),
+				this.options.commandTimeoutMs,
+				"clear_queue timed out",
+			);
+			const texts = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? [])];
+			const recovered: Delivery[] = [];
+			for (const text of texts) {
+				const known = run.queued.find((d) => d.text === text && !recovered.includes(d));
+				recovered.push(known ?? { text, mode: "queue", source: "system", time: new Date().toISOString() });
+			}
+			run.deliveries = run.deliveries.filter((d) => !recovered.includes(d));
+			if (recovered.length > 0) this.log.info(`${r.id}: re-sending ${recovered.length} message(s) Pi left queued`);
+			return recovered;
+		} catch (error) {
+			this.log.warn(`${r.id}: could not check Pi's queue: ${errorMessage(error)}`);
+			return [];
+		}
+	}
+
+	private publishCaptainReply(thread: Thread, run: ActiveRun, text: string, stranded: Delivery[]): void {
+		const userIds = [
+			...run.carriedUserIds,
+			...run.deliveries
+				.filter((d) => d.source === "user" && d.messageId && !stranded.includes(d))
+				.map((d) => d.messageId as string),
+		];
+		const unique = [...new Set(userIds)];
+		const changed = run.digestBefore
+			? needsYouChanged(run.digestBefore, this.ctx.store.getDigest(thread.captainId))
+			: false;
+		const event: Parameters<DaemonContext["publish"]>[0] = {
+			type: "captain.reply",
+			captainId: thread.captainId,
+			threadId: thread.id,
+			text: truncateText(text),
+			inReplyToUser: unique.length > 0,
+			needsYouChanged: changed,
+		};
+		if (unique.length > 0) event.inReplyTo = unique[unique.length - 1];
+		if (unique.length > 1) event.inReplyToAll = unique;
+		this.ctx.publish(event);
+	}
+
+	// ------------------------------------------------------------ reports
+
+	private reportCrewRun(
+		r: ThreadRunner,
+		thread: Thread,
+		run: ActiveRun,
+		settled: SettledRun | undefined,
+		state: ThreadState,
+		error: string | undefined,
+	): void {
+		const text = settled?.text ?? "";
+		const fromCaptainOnly = run.deliveries.length > 0 && run.deliveries.every((d) => d.source === "captain");
+		const normalized = normalizeText(text);
+		const talkOnly = (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
+		r.talkStreak = fromCaptainOnly && talkOnly && state === "idle" ? r.talkStreak + 1 : 0;
+		r.lastReportText = normalized;
+		const item: ReportItem = { threadId: thread.id, name: thread.name, state, text, time: new Date().toISOString() };
+		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
+		if (error) item.error = error;
+		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];
+		if (r.talkStreak > this.options.maxTalkOnlyReports) {
+			item.quiet = true;
+			item.note = `This thread and you have exchanged ${r.talkStreak} messages in a row without it doing any work, so helm did not wake you for this report. It waits here until something else wakes you.`;
+			this.log.warn(
+				`${thread.id}: report loop guard: ${r.talkStreak} talk-only reports in a row; not waking the captain`,
+			);
+		}
+		this.addReport(thread.captainId, item);
+	}
+
+	private reportStop(thread: Thread): void {
+		if (thread.role !== "crew") return;
+		this.addReport(thread.captainId, {
+			threadId: thread.id,
+			name: thread.name,
+			state: "stopped",
+			text: "",
+			note: "The user stopped this thread.",
+			time: new Date().toISOString(),
+		});
+	}
+
+	/** Queue a report for a captain; it wakes the captain unless it is busy (then it is batched). */
+	addReport(captainId: string, item: ReportItem): void {
+		const captain = this.ctx.store.getCaptain(captainId);
+		if (!captain) return;
+		const cr = this.runner(captain.threadId);
+		cr.pending.reports.push(item);
+		this.persist(cr);
+		if (this.closing || item.quiet) return;
+		this.background(cr, "deliver reports", async () => {
+			if (cr.run) return; // batched: delivered when the captain's run settles
+			await this.drainLocked(cr);
+		});
+	}
+
+	/** crew.report wrote a file: list it in the thread's next report. */
+	noteReportFile(threadId: string, path: string): void {
+		const run = this.runners.get(threadId)?.run;
+		if (run) run.reportFiles.push(path);
+	}
+
+	/** crew.ask: the thread waits on its captain. */
+	async ask(threadId: string, question: string): Promise<Thread> {
+		const r = this.runner(threadId);
+		if (r.run) {
+			r.ask = question;
+			return this.updateThread(threadId, { needs: question });
+		}
+		return r.lock.run(async () => {
+			if (r.run) {
+				r.ask = question;
+				return this.updateThread(threadId, { needs: question });
+			}
+			const thread = this.updateThread(threadId, { state: "needs_input", needs: question });
+			this.addReport(thread.captainId, {
+				threadId: thread.id,
+				name: thread.name,
+				state: "needs_input",
+				text: "",
+				needs: question,
+				time: new Date().toISOString(),
+			});
+			return thread;
+		});
+	}
+
+	// ------------------------------------------------------------ idle stop and watchdog
+
+	private armIdleTimer(r: ThreadRunner): void {
+		this.clearIdleTimer(r);
+		if (!r.child || r.run || this.closing) return;
+		const seconds = this.ctx.config().limits.idleStopSeconds;
+		r.idleTimer = setTimeout(
+			() => {
+				r.idleTimer = undefined;
+				this.background(r, "idle stop", async () => {
+					if (r.run || !r.child) return;
+					this.log.info(`${r.id}: idle for ${seconds}s; stopping its Pi process`);
+					await this.stopChild(r);
+				});
+			},
+			Math.max(0, seconds * 1000),
+		);
+		r.idleTimer.unref();
+	}
+
+	private clearIdleTimer(r: ThreadRunner): void {
+		if (r.idleTimer) clearTimeout(r.idleTimer);
+		r.idleTimer = undefined;
+	}
+
+	private clearTimers(r: ThreadRunner): void {
+		this.clearIdleTimer(r);
+		if (r.wakeRetryTimer) clearTimeout(r.wakeRetryTimer);
+		r.wakeRetryTimer = undefined;
+	}
+
+	/** Turn timeouts and stalled children. */
+	private checkRuns(): void {
+		if (this.closing) return;
+		const now = Date.now();
+		for (const r of this.runners.values()) {
+			const run = r.run;
+			const child = r.child;
+			if (!run || !child || run.finished) continue;
+			if (!run.abortReason && now - run.startedAt > this.options.turnTimeoutMs) {
+				this.log.warn(`${r.id}: run exceeded the turn timeout; aborting`);
+				run.abortReason = "timeout";
+				this.background(r, "turn timeout", async () => {
+					if (r.run !== run) return;
+					const carried = await this.abortLocked(r, run);
+					r.pending.deferred.push(...carried);
+					if (run.settled) await this.finishRun(r, run);
+					else if (!run.finished) await this.killChild(r, this.timeoutMessage());
+				});
+				continue;
+			}
+			if (!run.probing && now - run.lastActivity > this.options.stallCheckMs) {
+				run.probing = true;
+				void withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "no answer")
+					.then((info) => {
+						run.lastActivity = Date.now();
+						if (!info.isStreaming && r.run === run && !child.busy) {
+							this.log.warn(`${r.id}: Pi is idle but its run never settled; ending the run`);
+							this.background(r, "end lost run", () => this.killChild(r, "Pi lost track of the run."));
+						}
+					})
+					.catch(() => {
+						if (r.run !== run || r.child !== child) return;
+						this.log.warn(`${r.id}: Pi stopped answering; killing it`);
+						r.killNote = `The Pi process stopped answering for ${Math.round(this.options.stallCheckMs / 1000)}s; helm killed it.`;
+						const note = r.killNote;
+						this.background(r, "kill stalled child", () => this.killChild(r, note));
+					})
+					.finally(() => {
+						run.probing = false;
+					});
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ restart recovery
+
+	/**
+	 * After helmd started (`daemon.started`): tell captains about crew threads that were
+	 * interrupted, wake interrupted captains, and deliver every message that waited on disk.
+	 */
+	recover(interrupted: string[]): void {
+		for (const captain of this.ctx.store.listCaptains({ includeArchived: true })) {
+			for (const threadId of listPending(this.ctx.store, captain.id)) {
+				if (!this.ctx.store.getThread(threadId)) continue;
+				const r = this.runner(threadId);
+				// Messages that were inside a Pi process when helmd stopped go out again.
+				if (r.pending.inflight.length > 0) {
+					r.pending.inbox.unshift(...r.pending.inflight);
+					r.pending.inflight = [];
+					this.persist(r);
+				}
+			}
+		}
+		for (const threadId of interrupted) {
+			const thread = this.ctx.store.getThread(threadId);
+			if (!thread) continue;
+			if (thread.role === "crew") {
+				this.addReport(thread.captainId, {
+					threadId: thread.id,
+					name: thread.name,
+					state: "interrupted",
+					text: "",
+					note: INTERRUPTED_CREW_NOTE,
+					time: new Date().toISOString(),
+				});
+			} else {
+				const r = this.runner(threadId);
+				r.pending.inbox.push({
+					text: INTERRUPTED_CAPTAIN_NOTE,
+					mode: "queue",
+					source: "system",
+					time: new Date().toISOString(),
+				});
+				this.persist(r);
+			}
+		}
+		for (const r of this.runners.values()) {
+			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
+				this.background(r, "recover", async () => void (await this.drainLocked(r)));
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ shutdown
+
+	async dispose(): Promise<void> {
+		this.closing = true;
+		if (this.watchdog) clearInterval(this.watchdog);
+		this.watchdog = undefined;
+		const runners = [...this.runners.values()];
+		for (const r of runners) {
+			this.clearTimers(r);
+			if (r.run) {
+				r.run.abortReason ??= "shutdown";
+				r.pending.inflight = this.unconsumed(r, r.run);
+			}
+			this.slots.cancel(r.id);
+			this.persist(r);
+		}
+		await Promise.all(
+			runners.map(async (r) => {
+				const child = r.child;
+				if (!child) return;
+				r.child = undefined;
+				const ok = await settleWithin(
+					child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
+					this.options.stopTimeoutMs + 5000,
+				);
+				if (!ok) this.log.warn(`${r.id}: Pi process did not exit during shutdown`);
+				r.childOff?.();
+				r.childOff = undefined;
+			}),
+		);
+	}
+}
+
+function tail(stderr: string): string {
+	const text = stderr.trim();
+	if (!text) return "";
+	return ` Last output: ${text.slice(-300)}`;
+}
+
+/** Resolve the captain of a thread, for handlers. */
+export function captainOf(ctx: DaemonContext, thread: Thread): Captain {
+	const captain = ctx.store.getCaptain(thread.captainId);
+	if (!captain) throw notFound(`captain ${thread.captainId}`);
+	return captain;
+}
