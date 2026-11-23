@@ -215,7 +215,9 @@ wins.
    message, create or change captains, read digests and threads, and ask you. This also
    covers: no captains yet, classifier unavailable or slower than `router.timeoutMs`
    (default 3000), anything addressed to Helm itself, messages with images (`captain.send`
-   carries text only), a failed `captain.send`, and helmd being unreachable. The hint is a
+   carries text only), a failed `captain.send` (except `PiError`: helmd kept the message and
+   delivers it with the captain's next run, so the bridge counts it as sent and shows a warning),
+   and helmd being unreachable. The hint is a
    hidden custom message (`helm-route-hint`, `display: false`) sent with `deliverAs:
    "nextTurn"` when idle, or with the input's own `streamingBehavior` while the model streams.
 
@@ -232,25 +234,48 @@ that decided). `/reroute <captain>` moves your last message to another captain a
 correction; the last corrections are passed to the classifier as examples.
 
 The bridge shows each routed message with a line such as `→ Board  (clef 0.93)` and each
-captain reply under the captain's name. A reply appears in the bridge when it answers a
-message you sent, or when the captain's needs-you list changed. Other captain turns (reading
-crew reports, updating notes) stay out of the thread and only move the digest.
+captain reply under the captain's name. A message the router consumed (address, classifier,
+`/to`, the `/helm` dashboard) is drawn as a user message with that line under it: the item is its
+only copy. A message the bridge model routed is already in the thread as the user's own message,
+so its item is the routing line alone (`→ Board  bridge model`), with a quote of what was sent
+only when the model reworded it; `/reroute` adds a line with a short dim quote. The same holds
+for the plain-text `content` RPC hosts see. A user message is never shown twice: the item for a
+(message, captain) pair is shown once, even when helmd answers a resend as a duplicate. A reply
+appears in the bridge when it answers a message you sent, or when the captain's needs-you list
+changed. Other captain turns (reading crew reports, updating notes) stay out of the thread and
+only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
+incomplete.
 
 What the bridge model sees later (WP3): routed messages, captain replies (text capped at 1500
-characters; the renderer shows all of it), needs-you changes that add items, and the catch-up
-summary are custom *messages* sent with `triggerTurn: false` (they never start a turn; while
-the model streams, Pi appends them after the current turn). Needs-you changes that only remove
-items, and notices (send failures, a captain thread in `error`, helmd restarts) are custom
-*entries*, kept out of the model's context; warnings also go to `ui.notify`. Command output
+characters; the renderer shows all of it), needs-you changes that add or reword items, and the
+catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
+Needs-you changes that only remove items, and notices (send failures, a captain thread in
+`error`, helmd restarts) are custom *entries*, kept out of the model's context. In the TUI the
+entry is a notice's only display (`ui.notify` would add a second "Warning: …" line there); RPC
+hosts, which run no entry renderers, also get warnings with `ui.notify`. Command output
 (`/captain list`, `/helm-doctor`) goes to `ui.notify` only.
+
+*Decided in WP7:* while the bridge model streams, Pi 1.5.2 holds a `triggerTurn: false` message
+until the current turn ends (`_pendingCustomMessages`) and loses it if the bridge quits first.
+So a message item that arrives then (a message routed mid-turn, the routing line `helm_route`
+adds, a reply) is shown at once as a custom *entry* (persisted at once, drawn by the same
+renderer; RPC hosts also get its text with `ui.notify`), and its copy for the model's context is
+sent with `display: false`, which Pi appends when the turn ends. Shown once, at once, and still
+in the model's context; a quit mid-turn loses only the context copy.
 
 The bridge keeps the last event `seq` it has shown (as a custom session entry,
 `helm-bridge-cursor`, written at once after anything is shown and otherwise at most every
-15 s) and catches up from `events.jsonl` when it starts, so nothing is lost while it was
-closed and nothing is shown twice. Up to four missed items are shown one by one (marked
-`catchUp`); more become one summary per captain. A bridge session with no cursor yet (a new
-session) starts at the head of the log instead of replaying all history, and lists the open
-needs-you items.
+15 s, but never while the bridge model streams: then it waits for `agent_settled`, when Pi has
+appended everything it held) and catches up from `events.jsonl` when it starts, so nothing is
+lost while it was closed and nothing is shown twice. On start the cursor is the highest of the
+cursor entries and the seqs of the items in the session (entries and messages). Up to four
+missed items are shown one by one (marked `catchUp`); more become one summary per captain. A
+bridge session with no cursor yet (a new session) starts at the head of the log instead of
+replaying all history, and lists the open needs-you items.
+
+The bridge marks a message id as its own before `captain.send` (helmd publishes
+`captain.message` before it answers), so the classifier's history counts each routed message
+once.
 
 ### Classifier
 
@@ -301,7 +326,8 @@ the classifier unavailable for that message, which escalates.
 
 What the classifier is asked (one `choice` question, `route`): the message; each captain's
 label, name, alias, purpose, headline, open needs-you items, and minutes since it last spoke to
-the user; `last_captain_to_speak` (what it said, whether it asked something, its open
+the user; `last_captain_to_speak` (what it said, whether it asked something: its turn added or
+reworded a needs-you item, or the text ends with a question; its open
 needs-you items); the last few user messages and captain replies with where each went; and
 recent `/reroute` corrections. The instructions say that a short reply ("yes, merge it")
 almost always answers the captain that spoke last.
@@ -519,7 +545,9 @@ No model call is needed for the roll-up. In the bridge:
 - The footer status shows the counts (`helm ⚑ 2 need you · ● 5 running`).
 - `/digest` prints the full global digest; `/digest <captain>` one captain's.
 - `/helm` opens a dashboard overlay: captains, their crew, each thread's state and last
-  reply, and a transcript tail; keys to message (`m`/Enter), stop (`s`), or archive (`a`,
+  reply, and a transcript tail; keys to message (`m`/Enter; a message to a captain goes through
+  the bridge's router like `/to`: one routed item, logged with step `command`, and `/reroute`
+  moves it), stop (`s`), or archive (`a`,
   crew only), print the thread into the bridge (`t`), refresh (`r`), close (Esc). There is no
   per-token stream from helmd: the overlay polls `thread.list` and `thread.read` while open.
 - `/thread <id>` prints a thread's recent transcript into the bridge.
@@ -563,16 +591,33 @@ limited to reading: `bash`, `edit`, `write`, and `powershell` are removed from t
 at `session_start` and from `selectedTools` in `before_agent_start`. `helm_route` routes each
 escalated message at most once (it reuses the message's id, so `routing.jsonl` gets a second
 decision with the same `messageId`) and ends the model's run (`terminate: true`), so a
-routed escalation costs one model call.
+routed escalation costs one model call. Without `messageId` it routes the only open escalated
+message; with more than one open it refuses and asks for `messageId` (the hint gives it), so a
+later "yes" is never sent in place of the message it answers. Because helmd delivers a repeated
+(captain, `messageId`) only once and answers `duplicate: true`, a resend after a timeout is safe,
+and a duplicate counts as sent.
+
+`helm_captain_create` creates directly when the user asked for a captain and said what it is
+for (and the directory, for code); the bridge model proposes and waits only when the captain is
+its own suggestion. `firstMessage` is the user's own request, verbatim, and only when they asked
+for work; it is left out when they only asked to set up a captain. With it, the tool passes the
+escalated message's id (`CaptainCreateParams.messageId`), so helmd delivers it as that user
+message and the captain's answer shows in the bridge; the escalation counts as routed to the new
+captain (routing line and `routing.log` decision).
 
 `/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
-`/reroute <captain>` calls `routing.correct` (resend) for your last message; when helmd lacks
-it, the bridge resends with `captain.send` and says the correction was not recorded.
+`/reroute <captain>` calls `routing.correct` (resend) for your last message and shows the
+delivery mode helmd used; helmd tells the original captain the message moved ("Moved to Docs;
+Board was told to drop it."). When helmd lacks it, the bridge resends with `captain.send` and
+says the correction was not recorded and the original captain was not told.
 `/captain new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
 TUI; `/captain delete` asks to confirm (or takes `--yes`).
 
-The bridge module does not change the session's model: the launcher (WP5) starts the bridge
-with `--model` from `models.bridge`.
+The bridge module does not change the session's model. The launcher (`helm`) passes `--model`
+from `models.bridge`, and `--thinking` from the optional `models.bridgeThinking`, only when the
+bridge session is new or the config value differs from the one it last passed (recorded in
+`$HELM_HOME/bridge/launch.json`); otherwise Pi restores the session's own model and thinking
+level, so `/model` and thinking changes made in the bridge last.
 
 ## helmd API
 
@@ -623,7 +668,8 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
   "models": {
     "bridge": "anthropic/claude-sonnet-5-5",
     "captain": "anthropic/claude-opus-5-5",
-    "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" }
+    "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" },
+    "bridgeThinking": "low"
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300 },
@@ -632,7 +678,10 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
 }
 ```
 
-`maxRunningThreads` bounds cost: further turns wait in a queue. `router.maxCorrections`
+`models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking
+level; unset, the bridge keeps Pi's default or whatever was chosen in the session. Only the
+launcher reads it (see Bridge commands and tools). `maxRunningThreads` bounds cost: further
+turns wait in a queue. `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
 every child's command line. A field of the wrong type is ignored with a warning in the log;

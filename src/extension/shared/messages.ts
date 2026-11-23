@@ -39,6 +39,17 @@ export interface HelmRoutedDetails {
 	delivery: "queue" | "steer" | "interrupt";
 	/** Set when `/reroute` moved the message here from another captain. */
 	reroutedFrom?: string;
+	/**
+	 * Set by `/reroute`: the message is already in the thread, so the item shows only the routing
+	 * line with a short quote, not the text again as a user message.
+	 */
+	rerouted?: boolean;
+	/**
+	 * Step "escalation" only: the bridge model sent other text than the user typed. The item then
+	 * quotes what was sent. (An escalated message is already in the thread as the user's own
+	 * message, so the item never shows it again as a user message.)
+	 */
+	reworded?: boolean;
 }
 
 export interface HelmReplyDetails {
@@ -52,6 +63,8 @@ export interface HelmReplyDetails {
 	seq: number;
 	/** True when shown during catch-up after the bridge was closed. */
 	catchUp?: boolean;
+	/** Set when the captain's run ended in an error: `text` is what it wrote before that (may be partial). */
+	error?: string;
 }
 
 export interface HelmNeedsYouDetails {
@@ -61,6 +74,8 @@ export interface HelmNeedsYouDetails {
 	items: Array<{ id: string; text: string; threadId?: string; link?: string }>;
 	/** Ids that are new in this change. */
 	added: string[];
+	/** Ids that were already open but whose text changed. */
+	changed?: string[];
 	seq: number;
 }
 
@@ -70,6 +85,8 @@ export interface HelmNoticeDetails {
 	captainId?: string;
 	threadId?: string;
 	threadState?: ThreadState;
+	/** Event seq, when the notice reports a helmd event (so a restart does not show it again). */
+	seq?: number;
 }
 
 export interface HelmMessageDetails {

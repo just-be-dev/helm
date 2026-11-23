@@ -8,7 +8,12 @@ import { HelmClient } from "../../src/client/index.ts";
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/index.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
 import { HelmError, ErrorCode } from "../../src/protocol/errors.ts";
-import type { CaptainInfo, CaptainSendParams, RoutingCorrectParams } from "../../src/protocol/methods.ts";
+import type {
+	CaptainCreateParams,
+	CaptainInfo,
+	CaptainSendParams,
+	RoutingCorrectParams,
+} from "../../src/protocol/methods.ts";
 import type { Captain, DigestItem, Thread } from "../../src/protocol/model.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { emptyUsage, helmPaths } from "../../src/store/index.ts";
@@ -54,8 +59,18 @@ export class FakeCaptains {
 	readonly captains = new Map<string, { captain: Captain; needsYou: DigestItem[]; headline: string }>();
 	readonly sends: CaptainSendParams[] = [];
 	readonly corrections: RoutingCorrectParams[] = [];
+	readonly creates: Array<CaptainCreateParams & { messageId?: string }> = [];
 	/** Make captain.send fail with this error. */
 	sendError: HelmError | undefined;
+	/** Deliver the next captain.send, then fail it with this error (a reply lost on the way back). */
+	deliverThenFail: HelmError | undefined;
+	/**
+	 * Like helmd after the WP7 protocol additions: a repeated (captainId, messageId) is not delivered
+	 * again and answers with the original result plus `duplicate: true`.
+	 */
+	dedupe = true;
+	/** Delivery mode routing.correct reports it used (helmd ≥ the WP7 protocol additions). */
+	correctMode: "queue" | "steer" | "interrupt" | undefined;
 	/** Delay captain.send by this many ms. */
 	sendDelayMs = 0;
 	/** Implement routing.correct (false: leave helmd's NotImplemented stub). */
@@ -97,6 +112,7 @@ export class FakeCaptains {
 			drivePath: "/tmp/drive",
 		}));
 		h.register("captain.create", (params) => {
+			this.creates.push(params);
 			const id = params.id ?? params.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 			const captain = this.add(id, params.name, params.purpose, params.alias);
 			ctx.publish({ type: "captain.changed", captainId: id, change: "created", captain });
@@ -121,9 +137,37 @@ export class FakeCaptains {
 			const entry = this.captains.get(params.captainId);
 			if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${params.captainId} not found`);
 			if (entry.captain.state !== "active") throw new HelmError(ErrorCode.InvalidState, "captain is archived");
+			const messageId = params.messageId ?? `gen-${this.sends.length + 1}`;
+			const result = {
+				captainId: params.captainId,
+				threadId: entry.captain.threadId,
+				messageId,
+				delivery: "started" as const,
+			};
+			if (
+				this.dedupe &&
+				params.messageId &&
+				this.sends.some((s) => s.captainId === params.captainId && s.messageId === params.messageId)
+			) {
+				return { ...result, duplicate: true };
+			}
 			this.sends.push(params);
-			const messageId = params.messageId ?? `gen-${this.sends.length}`;
-			return { captainId: params.captainId, threadId: entry.captain.threadId, messageId, delivery: "started" };
+			ctx.publish({
+				type: "captain.message",
+				captainId: params.captainId,
+				threadId: entry.captain.threadId,
+				messageId,
+				text: params.text,
+				source: "user",
+				mode: params.mode ?? "queue",
+				delivery: "started",
+			});
+			if (this.deliverThenFail) {
+				const error = this.deliverThenFail;
+				this.deliverThenFail = undefined;
+				throw error;
+			}
+			return result;
 		});
 		if (this.implementCorrect) {
 			h.register("routing.correct", (params) => {
@@ -146,14 +190,18 @@ export class FakeCaptains {
 					delivery: "started" as const,
 				};
 				this.sends.push({ captainId: params.toCaptainId, text, messageId: send.messageId });
-				return { record, send };
+				return this.correctMode ? { record, send, mode: this.correctMode } : { record, send };
 			});
 		}
 		return undefined;
 	};
 
 	/** Publish a captain reply event. */
-	reply(captainId: string, text: string, options: { inReplyTo?: string; needsYouChanged?: boolean } = {}) {
+	reply(
+		captainId: string,
+		text: string,
+		options: { inReplyTo?: string; needsYouChanged?: boolean; error?: string } = {},
+	) {
 		const event = {
 			type: "captain.reply" as const,
 			captainId,
@@ -162,6 +210,7 @@ export class FakeCaptains {
 			inReplyToUser: options.inReplyTo !== undefined,
 			needsYouChanged: options.needsYouChanged === true,
 			...(options.inReplyTo ? { inReplyTo: options.inReplyTo } : {}),
+			...(options.error ? { error: options.error } : {}),
 		};
 		return this.ctx!.publish(event);
 	}
@@ -195,6 +244,8 @@ export class FakePi {
 	readonly commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	readonly rec: Recorded = { messages: [], entries: [], notifications: [], status: new Map(), editorText: [] };
 	activeTools = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+	/** True while the bridge model "streams" (`ctx.isIdle()` is false). */
+	streaming = false;
 	/** Session entries (what `sessionManager.getBranch()` returns); messages and entries are appended. */
 	readonly entries: SessionEntry[] = [];
 	selectAnswer: string | undefined;
@@ -269,7 +320,7 @@ export class FakePi {
 			},
 			sessionManager: { getBranch: () => [...this.entries], getEntries: () => [...this.entries] },
 			modelRegistry: {},
-			isIdle: () => true,
+			isIdle: () => !this.streaming,
 		};
 		// SAFETY: the bridge reads only the members above from its context.
 		return ctx as unknown as ExtensionContext;

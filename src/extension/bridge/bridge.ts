@@ -23,6 +23,7 @@ import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
 	type HelmNeedsYouDetails,
+	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
 	UI_KEYS,
@@ -47,7 +48,7 @@ import {
 	type RouteDecision,
 	type RouteScores,
 } from "./router.ts";
-import { BridgeState } from "./state.ts";
+import { BridgeState, type UserMessageRecord } from "./state.ts";
 
 /** Custom entry holding the last event seq the bridge has handled. */
 export const CURSOR_ENTRY = "helm-bridge-cursor";
@@ -75,6 +76,21 @@ export interface SendRequest {
 	probability?: number;
 	reroutedFrom?: string;
 	note?: string;
+	/** Step "escalation": the bridge model sends other text than the user typed. */
+	reworded?: boolean;
+	/** `/reroute` moves a message already in the thread (shown as a routing line with a quote). */
+	rerouted?: boolean;
+}
+
+/** What `sendToCaptain` reports: helmd's result, plus how a repeat or a refused delivery went. */
+export interface SendOutcome extends CaptainSendResult {
+	/**
+	 * helmd already had this message id and did not deliver it again (`CaptainSendResult.duplicate`,
+	 * from the WP7 protocol additions). A success: the message reached the captain once.
+	 */
+	duplicate?: boolean;
+	/** helmd kept the message after Pi refused it (`PiError`); it goes with the captain's next run. */
+	kept?: string;
 }
 
 function errorText(error: unknown): string {
@@ -106,7 +122,14 @@ export interface RestoredSession {
 	/** Highest event seq the session recorded (cursor entries and shown items), if any. */
 	cursor: number | undefined;
 	/** User messages the bridge routed or escalated, oldest first (`routedTo` once routed). */
-	userMessages: Array<{ messageId: string; text: string; at: number; routedTo?: string; captainName?: string }>;
+	userMessages: Array<{
+		messageId: string;
+		text: string;
+		at: number;
+		routedTo?: string;
+		captainName?: string;
+		mode?: DeliveryMode;
+	}>;
 	/** Captain replies shown in the thread, with the time they were shown. */
 	replies: Array<HelmReplyDetails & { at: number }>;
 }
@@ -127,32 +150,40 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 	const seen = (seq: unknown): void => {
 		if (typeof seq === "number" && Number.isFinite(seq)) restored.cursor = Math.max(restored.cursor ?? 0, seq);
 	};
+	const replySeqs = new Set<number>();
 	for (const entry of entries) {
-		if (entry.type === "custom") {
-			if (entry.customType === CURSOR_ENTRY) seen((entry.data as { seq?: unknown } | undefined)?.seq);
-			else if (entry.customType === HELM_MESSAGE.needsYou) seen((entry.data as HelmNeedsYouDetails | undefined)?.seq);
-		} else if (entry.type === "custom_message") {
-			// The bridge is the only writer of these custom types, and it always writes them with the
-			// matching details shape from ../shared/messages.ts or prompt.ts (`details` is `unknown`).
-			const raw: unknown = entry.details;
-			if (!raw || typeof raw !== "object") continue;
-			const parsed = Date.parse(entry.timestamp);
-			const at = Number.isFinite(parsed) ? parsed : 0;
-			if (entry.customType === HELM_MESSAGE.routed) {
-				const routed = raw as HelmRoutedDetails;
-				const record = userMessage(routed.messageId, routed.text, at);
-				record.routedTo = routed.captainId;
-				record.captainName = routed.captainName;
-			} else if (entry.customType === HELM_MESSAGE.reply) {
-				const reply = raw as HelmReplyDetails;
-				restored.replies.push({ ...reply, at });
-				seen(reply.seq);
-			} else if (entry.customType === HELM_MESSAGE.needsYou) {
-				seen((raw as HelmNeedsYouDetails).seq);
-			} else if (entry.customType === ROUTE_HINT) {
-				const hint = raw as RouteHintDetails;
-				userMessage(hint.messageId, hint.text, at);
-			}
+		if (entry.type !== "custom" && entry.type !== "custom_message") continue;
+		// The bridge is the only writer of these custom types, and it always writes them with the
+		// matching details shape from ../shared/messages.ts or prompt.ts (`data`/`details` are
+		// `unknown`). Items shown while the bridge model streamed are entries (`data`), with a hidden
+		// message copy (`details`) for the model's context: both are read, once.
+		const raw: unknown = entry.type === "custom" ? entry.data : entry.details;
+		if (entry.type === "custom" && entry.customType === CURSOR_ENTRY) {
+			seen((raw as { seq?: unknown } | undefined)?.seq);
+			continue;
+		}
+		if (!raw || typeof raw !== "object") continue;
+		const parsed = Date.parse(entry.timestamp);
+		const at = Number.isFinite(parsed) ? parsed : 0;
+		if (entry.customType === HELM_MESSAGE.routed) {
+			const routed = raw as HelmRoutedDetails;
+			const record = userMessage(routed.messageId, routed.text, at);
+			record.routedTo = routed.captainId;
+			record.captainName = routed.captainName;
+			if (routed.delivery) record.mode = routed.delivery;
+		} else if (entry.customType === HELM_MESSAGE.reply) {
+			const reply = raw as HelmReplyDetails;
+			seen(reply.seq);
+			if (replySeqs.has(reply.seq)) continue;
+			replySeqs.add(reply.seq);
+			restored.replies.push({ ...reply, at });
+		} else if (entry.customType === HELM_MESSAGE.needsYou) {
+			seen((raw as HelmNeedsYouDetails).seq);
+		} else if (entry.customType === HELM_MESSAGE.notice) {
+			seen((raw as HelmNoticeDetails).seq);
+		} else if (entry.type === "custom_message" && entry.customType === ROUTE_HINT) {
+			const hint = raw as RouteHintDetails;
+			userMessage(hint.messageId, hint.text, at);
 		}
 	}
 	return restored;
@@ -171,6 +202,8 @@ export class Bridge {
 	private subscription: Subscription | undefined;
 	private readonly aborter = new AbortController();
 	private savedCursor = 0;
+	/** A cursor save waits for the bridge model's run to settle (see `saveCursor`). */
+	private cursorDeferred = false;
 	private cursorTimer: NodeJS.Timeout | undefined;
 	private lastCursorSave = 0;
 	private stopped = false;
@@ -188,10 +221,18 @@ export class Bridge {
 		return this.options.now?.() ?? Date.now();
 	}
 
-	/** Remember the newest context (its UI is where notices go). */
+	/** Remember the newest context (its UI is where notices go; `isIdle` says whether the model streams). */
 	bind(ctx: ExtensionContext): void {
 		this.ctx = ctx;
-		this.emitter.setNotifier(ctx.hasUI ? ctx.ui : undefined);
+		this.emitter.bind(ctx);
+	}
+
+	/** The bridge model's run settled: Pi has appended every message it held; save a deferred cursor. */
+	onSettled(ctx: ExtensionContext): void {
+		this.bind(ctx);
+		if (!this.cursorDeferred || this.stopped) return;
+		this.cursorDeferred = false;
+		this.saveCursor(true);
 	}
 
 	setStatus(text: string | undefined): void {
@@ -290,10 +331,15 @@ export class Bridge {
 	}
 
 	/**
-	 * Send a user message to a captain, then show it in the thread, record it, and log the
-	 * decision. Throws when `captain.send` fails (nothing is shown or logged as routed then).
+	 * Send a user message to a captain, then show it in the thread (once per message and captain),
+	 * record it, and log the decision. Throws when `captain.send` fails (nothing is shown or logged
+	 * as routed then), except for `PiError`: helmd kept the message and delivers it with the
+	 * captain's next run, so it counts as sent (shown, plus a warning notice).
+	 *
+	 * The id is reused on every attempt for the same user message, and helmd delivers a repeated
+	 * (captainId, messageId) only once (`duplicate`), so resending after a timeout is safe.
 	 */
-	async sendToCaptain(req: SendRequest): Promise<CaptainSendResult> {
+	async sendToCaptain(req: SendRequest): Promise<SendOutcome> {
 		const client = await this.client();
 		const params: {
 			captainId: string;
@@ -312,24 +358,71 @@ export class Bridge {
 		};
 		if (req.scores) params.route.classifier = req.scores.label;
 		if (req.probability !== undefined) params.route.probability = req.probability;
-		const result = await client.request("captain.send", params);
+		// helmd publishes captain.message before it answers: the echo must already count as ours.
+		this.state.markOwn(req.messageId);
+		let result: SendOutcome;
+		try {
+			const sent: CaptainSendResult & { duplicate?: boolean } = await client.request("captain.send", params);
+			result = {
+				captainId: sent.captainId,
+				threadId: sent.threadId,
+				messageId: sent.messageId,
+				delivery: sent.delivery,
+			};
+			if (sent.duplicate === true) result.duplicate = true;
+		} catch (error) {
+			if (!isHelmError(error, ErrorCode.PiError)) throw error;
+			result = {
+				captainId: req.captainId,
+				threadId: `${req.captainId}-captain`,
+				messageId: req.messageId,
+				delivery: "waiting",
+				kept: errorText(error),
+			};
+		}
+
+		this.recordRouted(req, result);
+		if (result.kept) {
+			const name = this.state.captainName(result.captainId);
+			this.emitter.notice({
+				level: "warning",
+				text: `${name} did not take your message right away (${result.kept}). helmd keeps it and delivers it with ${name}'s next run.`,
+				captainId: result.captainId,
+			});
+		}
 
 		const name = this.state.captainName(result.captainId);
+		const conf =
+			req.probability !== undefined ? ` (${req.scores?.label ?? "classifier"} ${req.probability.toFixed(2)})` : "";
+		const how = result.kept ? "kept for its next run" : result.duplicate ? "already delivered" : result.delivery;
+		this.setStatus(`→ ${name}${conf} · ${how}`);
+		return result;
+	}
+
+	/**
+	 * A user message reached a captain (by `captain.send`, or as a new captain's first message):
+	 * show the routed item once per message and captain, remember where it went, and log the
+	 * decision.
+	 */
+	recordRouted(req: SendRequest, result: { captainId: string; messageId: string }): void {
 		const details: HelmRoutedDetails = {
 			messageId: result.messageId,
 			text: req.text,
 			captainId: result.captainId,
-			captainName: name,
+			captainName: this.state.captainName(result.captainId),
 			step: req.step,
 			delivery: req.mode,
 		};
 		if (req.step === "classifier" && req.scores) details.classifier = req.scores.label;
 		if (req.step === "classifier" && req.probability !== undefined) details.confidence = req.probability;
+		if (req.step === "escalation" && req.reworded) details.reworded = true;
+		if (req.rerouted) details.rerouted = true;
 		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
-		this.emitter.routed(details);
+		const firstTime = this.state.noteRoutedShown(result.messageId, result.captainId);
+		if (firstTime) this.emitter.routed(details);
 
 		if (this.state.lastUserMessage?.messageId === req.messageId || this.state.escalations.has(req.messageId)) {
-			this.state.markRouted(req.messageId, result.captainId);
+			this.state.markRouted(req.messageId, result.captainId, req.mode);
 		} else {
 			this.state.recordUserMessage({
 				messageId: req.messageId,
@@ -337,9 +430,11 @@ export class Bridge {
 				at: this.now(),
 				routedTo: result.captainId,
 				step: req.step,
+				mode: req.mode,
 			});
 		}
 
+		if (!firstTime) return; // a repeat (helmd's `duplicate`): logged the first time
 		const record: Omit<RoutingDecisionRecord, "kind" | "time"> = {
 			messageId: req.messageId,
 			text: req.text,
@@ -355,11 +450,27 @@ export class Bridge {
 		}
 		if (req.note) record.note = req.note;
 		this.logDecision(record);
+	}
 
-		const conf =
-			req.probability !== undefined ? ` (${req.scores?.label ?? "classifier"} ${req.probability.toFixed(2)})` : "";
-		this.setStatus(`→ ${name}${conf} · ${result.delivery}`);
-		return result;
+	/**
+	 * Send a message the user wrote outside the editor (the `/helm` dashboard) the way `/to` does:
+	 * one routed item in the thread, a `routing.log` decision (step "command"), and it becomes the
+	 * message `/reroute` moves. The ui module reaches this through `../shared/router-link.ts`.
+	 */
+	sendUserMessage(
+		ctx: ExtensionContext,
+		req: { captainId: string; text: string; mode?: DeliveryMode; note?: string },
+	): Promise<SendOutcome> {
+		this.bind(ctx);
+		const send: SendRequest = {
+			captainId: req.captainId,
+			text: req.text,
+			mode: req.mode ?? "queue",
+			messageId: `m-${randomUUID()}`,
+			step: "command",
+		};
+		if (req.note) send.note = req.note;
+		return this.sendToCaptain(send);
 	}
 
 	// ------------------------------------------------------------------ the input handler
@@ -472,7 +583,7 @@ export class Bridge {
 					text: decision.text,
 					mode: decision.mode,
 					candidates: [decision.captainId],
-					note: `sending to ${decision.captainId} failed: ${errorText(error)}${isTimeout(error) ? " (delivery unknown: do not resend without asking)" : ""}`,
+					note: `sending to ${decision.captainId} failed: ${errorText(error)}${isTimeout(error) ? " (delivery unknown; helm_route reuses the message id and helmd delivers a repeat only once, so routing it again is safe)" : ""}`,
 				};
 				if (decision.scores) failed.scores = decision.scores;
 				this.emitter.notice({
@@ -509,7 +620,14 @@ export class Bridge {
 		classifierError?: string,
 	): InputEventResult {
 		const details = routeHintDetails(decision, messageId, captains, classifierError);
-		this.state.recordUserMessage({ messageId, text: decision.text || event.text, at: this.now(), step: "escalation" });
+		const userRecord: UserMessageRecord = {
+			messageId,
+			text: decision.text || event.text,
+			at: this.now(),
+			step: "escalation",
+		};
+		if (decision.mode) userRecord.mode = decision.mode;
+		this.state.recordUserMessage(userRecord);
 		try {
 			const deliverAs =
 				event.streamingBehavior === "followUp"
@@ -605,6 +723,7 @@ export class Bridge {
 					at: user.at,
 					routedTo: user.routedTo,
 					step: "command",
+					...(user.mode ? { mode: user.mode } : {}),
 				});
 				this.state.upsertCaptain({
 					id: user.routedTo,
@@ -643,7 +762,7 @@ export class Bridge {
 		const catchingUpFrom = hadCursor && headSeq > this.state.cursor;
 		if (!catchingUpFrom) {
 			for (const info of infos)
-				this.state.needsYouSeen.set(info.captain.id, new Set(info.digest.needsYou.map((i) => i.id)));
+				this.state.needsYouSeen.set(info.captain.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
 		}
 
 		if (!hadCursor) {
@@ -709,9 +828,18 @@ export class Bridge {
 	/**
 	 * Persist the cursor as a custom entry: at once after something was shown (so a restart never
 	 * shows it twice), otherwise at most every `cursorSaveIntervalMs`.
+	 *
+	 * Never while the bridge model streams: Pi holds `triggerTurn: false` messages until the turn
+	 * ends and loses them if the bridge quits first, so a cursor written then could pass an item
+	 * that never reached the session. The save waits for `agent_settled` (`onSettled`). Items shown
+	 * meanwhile are entries that carry their seq, so a restart does not show them twice either.
 	 */
 	saveCursor(now = false): void {
 		if (this.state.cursor <= this.savedCursor && !now) return;
+		if (this.emitter.busy()) {
+			this.cursorDeferred = true;
+			return;
+		}
 		const interval = this.options.cursorSaveIntervalMs ?? 15_000;
 		const due = now || Date.now() - this.lastCursorSave >= interval;
 		if (!due) {

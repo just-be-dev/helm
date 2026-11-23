@@ -5,9 +5,11 @@
 
 import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { CaptainCreateParams, CaptainUpdateParams } from "../../protocol/methods.ts";
+import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
+import type { CaptainCreateParams, CaptainCreateResult, CaptainUpdateParams } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
 import type { Bridge } from "./bridge.ts";
+import type { UserMessageRecord } from "./state.ts";
 
 export const BRIDGE_TOOLS = [
 	"helm_route",
@@ -35,12 +37,45 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+function excerpt(text: string, max = 80): string {
+	const flat = text.replace(/\s+/gu, " ").trim();
+	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+/**
+ * The escalated message a tool call is about: the one named by `messageId`, else the only open
+ * one, else (none open) the newest one, so a second call for the same request is refused rather
+ * than sent twice. With more than one open, guessing could send the wrong text: the model must
+ * name it.
+ */
+export function pickEscalation(
+	bridge: Bridge,
+	messageId: string | undefined,
+): { ok: true; escalation: UserMessageRecord | undefined } | { ok: false; error: string } {
+	if (messageId) {
+		const named = bridge.state.escalations.get(messageId);
+		return named ? { ok: true, escalation: named } : { ok: false, error: `no escalated message ${messageId}` };
+	}
+	const open = bridge.state.openEscalations();
+	if (open.length > 1) {
+		const list = open
+			.slice(-5)
+			.map((r) => `${r.messageId} "${excerpt(r.text)}"`)
+			.join("; ");
+		return {
+			ok: false,
+			error: `${open.length} escalated messages are not routed yet (${list}). Pass messageId (from the router hint) to say which one this is.`,
+		};
+	}
+	return { ok: true, escalation: open[0] ?? bridge.state.latestEscalation() };
+}
+
 export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 	pi.registerTool({
 		name: "helm_route",
 		label: "Route to captain",
 		description:
-			"Send the user's message to a captain. By default sends the latest message the router escalated to you, word for word; pass `message` only to send different text (for example a version the user approved). Each escalated message can be routed once; a second call is refused.",
+			"Send the user's message to a captain. By default sends the escalated user message word for word; pass `message` only to send different text (for example a version the user approved). Pass `messageId` (from the router hint) when more than one escalated message is waiting. Each escalated message can be routed once; a second call is refused.",
 		promptSnippet: "Send the user's escalated message to a captain",
 		promptGuidelines: [
 			"Use helm_route only when one captain clearly fits; otherwise ask the user which captain they mean.",
@@ -48,7 +83,11 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 		parameters: Type.Object({
 			captain: Type.String({ description: "Captain id, alias, or name" }),
 			message: Type.Optional(Type.String({ description: "Text to send. Default: the escalated user message." })),
-			messageId: Type.Optional(Type.String({ description: "Id of the escalated message (from the router hint)." })),
+			messageId: Type.Optional(
+				Type.String({
+					description: "Id of the escalated message (from the router hint). Needed when more than one is waiting.",
+				}),
+			),
 			mode: Type.Optional(
 				Type.Union([Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")], {
 					description: "queue (default): after the captain's current turn; steer: into it; interrupt: abort it",
@@ -59,22 +98,20 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 			try {
 				const target = await bridge.resolveCaptain(params.captain);
 				if (!target.ok) return fail(target.error);
-				// The escalated message this call routes: the one named, else the newest open one, else
-				// the newest one (so a second call for the same request is refused, not sent twice).
-				const escalation = params.messageId
-					? bridge.state.escalations.get(params.messageId)
-					: (bridge.state.latestOpenEscalation() ?? bridge.state.latestEscalation());
-				if (params.messageId && !escalation) return fail(`no escalated message ${params.messageId}`);
+				const picked = pickEscalation(bridge, params.messageId);
+				if (!picked.ok) return fail(picked.error);
+				const escalation = picked.escalation;
 				if (escalation?.routedTo) {
 					return fail(
 						`message ${escalation.messageId} was already sent to ${bridge.state.captainName(escalation.routedTo)}; not sending it twice`,
 					);
 				}
 				// `message` may rephrase the request; it still answers (and closes) the same escalation.
-				const text = params.message?.trim() || escalation?.text;
+				const given = params.message?.trim();
+				const text = given || escalation?.text;
 				if (!text) return fail("no message to send: pass `message`");
 				const messageId = escalation?.messageId ?? `m-${crypto.randomUUID()}`;
-				const mode: DeliveryMode = params.mode ?? "queue";
+				const mode: DeliveryMode = params.mode ?? escalation?.mode ?? "queue";
 				const result = await bridge.sendToCaptain({
 					captainId: target.captain.captain.id,
 					text,
@@ -82,14 +119,31 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 					messageId,
 					step: "escalation",
 					note: "routed by the bridge model",
+					reworded: given !== undefined && given !== "" && given !== escalation?.text.trim(),
 				});
+				const name = target.captain.captain.name;
+				const how = result.kept
+					? `helmd keeps it for ${name}'s next run (Pi did not take it right away); do not send it again`
+					: result.duplicate
+						? "it had already reached it; helmd did not deliver it twice"
+						: result.delivery;
 				return ok(
-					`Sent to ${target.captain.captain.name} (${result.delivery}). Its reply will appear in this thread; you do not need to add anything.`,
-					{ captainId: result.captainId, messageId: result.messageId, delivery: result.delivery },
+					`Sent to ${name} (${how}). Its reply will appear in this thread; you do not need to add anything.`,
+					{
+						captainId: result.captainId,
+						messageId: result.messageId,
+						delivery: result.delivery,
+						...(result.duplicate ? { duplicate: true } : {}),
+					},
 					true,
 				);
 			} catch (error) {
-				return fail(`could not send: ${errorText(error)}. Do not retry without asking the user.`);
+				const unknown = isHelmError(error, ErrorCode.Unavailable) || /timed out/iu.test(errorText(error));
+				return fail(
+					unknown
+						? `could not confirm the send: ${errorText(error)}. Calling helm_route again for this message is safe (it keeps the message id, and helmd delivers a repeat only once).`
+						: `could not send: ${errorText(error)}. Tell the user it was not sent; do not retry without asking.`,
+				);
 			}
 		},
 	});
@@ -98,36 +152,71 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 		name: "helm_captain_create",
 		label: "Create captain",
 		description:
-			"Create a captain: a long-lived agent that owns one area of work. Only after the user agreed to the name and purpose.",
-		promptSnippet: "Create a captain for an area of work (after the user agrees)",
+			"Create a captain: a long-lived agent that owns one area of work. When the user asked for a captain and said what it is for (and, for code, the directory), create it right away; do not ask them to confirm. Only when the captain is your own suggestion, propose it first and create it after the user agrees.",
+		promptSnippet: "Create a captain for an area of work",
 		parameters: Type.Object({
 			name: Type.String({ description: "Display name, e.g. 'Board'" }),
 			purpose: Type.String({ description: "One or two sentences: what this captain owns. The router's main signal." }),
 			alias: Type.Optional(Type.String({ description: "Short name for @addressing, e.g. 'board'" })),
 			projectDir: Type.Optional(Type.String({ description: "Absolute path of the project its crew works in" })),
 			firstMessage: Type.Optional(
-				Type.String({ description: "First task for the captain, e.g. the user's original request" }),
+				Type.String({
+					description:
+						"The user's own request, word for word, when they asked for work to be done: it becomes the captain's first task and its answer shows in this thread. Omit it when the user only asked to set up a captain. Never write a task the user did not ask for.",
+				}),
+			),
+			messageId: Type.Optional(
+				Type.String({
+					description:
+						"With firstMessage: id of the escalated message it comes from (from the router hint). Needed when more than one is waiting.",
+				}),
 			),
 		}),
 		async execute(_id, params) {
 			try {
-				const client = await bridge.client();
-				const create: CaptainCreateParams = { name: params.name, purpose: params.purpose };
+				const create: CaptainCreateParams & { messageId?: string } = { name: params.name, purpose: params.purpose };
 				if (params.alias) create.alias = params.alias;
 				if (params.projectDir) create.projectDir = params.projectDir;
-				if (params.firstMessage) create.firstMessage = params.firstMessage;
-				const { captain } = await client.request("captain.create", create);
+				const firstMessage = params.firstMessage?.trim();
+				let escalation: UserMessageRecord | undefined;
+				if (firstMessage) {
+					create.firstMessage = firstMessage;
+					const picked = pickEscalation(bridge, params.messageId);
+					if (!picked.ok) return fail(picked.error);
+					if (picked.escalation && !picked.escalation.routedTo) {
+						escalation = picked.escalation;
+						// helmd (WP7 protocol additions) delivers firstMessage as a user message with this id,
+						// so the captain's answer comes back as a reply to it and shows in this thread.
+						create.messageId = escalation.messageId;
+						bridge.state.markOwn(escalation.messageId);
+					}
+				}
+				const client = await bridge.client();
+				const created: CaptainCreateResult & { messageId?: string } = await client.request("captain.create", create);
+				const { captain } = created;
 				bridge.state.upsertCaptain({
 					id: captain.id,
 					name: captain.name,
 					needsYou: [],
 					...(captain.alias ? { alias: captain.alias } : {}),
 				});
-				// The first task went to the captain: the escalated message is handled.
-				const open = bridge.state.latestOpenEscalation();
-				if (params.firstMessage && open) bridge.state.markRouted(open.messageId, captain.id);
+				// The user's request went to the new captain: that escalation is routed.
+				if (firstMessage && escalation) {
+					bridge.recordRouted(
+						{
+							captainId: captain.id,
+							text: firstMessage,
+							mode: "queue",
+							messageId: escalation.messageId,
+							step: "escalation",
+							note: "first message of a captain the bridge model created",
+							reworded: firstMessage !== escalation.text.trim(),
+						},
+						{ captainId: captain.id, messageId: created.messageId ?? escalation.messageId },
+					);
+				}
 				return ok(
-					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${params.firstMessage ? " It received its first task." : ""}`,
+					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
 					{ captainId: captain.id },
 				);
 			} catch (error) {

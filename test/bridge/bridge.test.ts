@@ -8,12 +8,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { Bridge } from "../../src/extension/bridge/bridge.ts";
-import { CURSOR_ENTRY } from "../../src/extension/bridge/bridge.ts";
+import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
 import { registerBridge } from "../../src/extension/bridge/index.ts";
 import { ROUTE_HINT } from "../../src/extension/bridge/prompt.ts";
 import type { RouteScores } from "../../src/extension/bridge/router.ts";
 import { HELM_MESSAGE, UI_KEYS } from "../../src/extension/shared/messages.ts";
+import { routerLink } from "../../src/extension/shared/router-link.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
@@ -159,7 +160,10 @@ describe("bridge module", () => {
 		world.captains.clear();
 		assert.equal((await pi.input("I want to build a CLI for my notes")).action, "continue");
 		assert.equal(classifier.inputs.length, 0);
-		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /no captains yet.*Offer to create one/su);
+		assert.match(
+			String(pi.messagesOf(ROUTE_HINT)[0]?.content),
+			/no captains yet\. If the user asked for one, create it; otherwise offer to create one/su,
+		);
 	});
 
 	it("while the bridge model streams: a routed message is still handled; an escalation follows Pi's queue", async () => {
@@ -174,8 +178,37 @@ describe("bridge module", () => {
 		assert.equal((await pi.input("@board fix it")).action, "continue");
 		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 0, "nothing claims it was routed");
 		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /sending it to the captain failed/u);
-		assert.ok(pi.rec.entries.some((e) => e.customType === HELM_MESSAGE.notice));
+		const notice = pi.rec.entries.find((e) => e.customType === HELM_MESSAGE.notice);
+		assert.match(String((notice?.data as { text: string } | undefined)?.text), /Could not send to Board/u);
+		// In the TUI the entry is the one display: Pi's notify would add a second "Warning: …" line.
+		assert.equal(pi.rec.notifications.length, 0);
+	});
+
+	it("outside the TUI (RPC host, no entry renderers) a warning notice also goes to notify", async () => {
+		world.sendError = new HelmError(ErrorCode.InvalidState, "captain is archived");
+		const rpc = pi.ctx({ mode: "rpc" });
+		const event = { type: "input" as const, text: "@board fix it", source: "rpc" as const };
+		const results = await pi.emit("input", event, rpc);
+		assert.equal((results[0] as { action: string }).action, "continue");
+		assert.equal(pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice).length, 1);
 		assert.ok(pi.rec.notifications.some((n) => n.type === "warning" && /Could not send to Board/u.test(n.message)));
+	});
+
+	it("a PiError from captain.send counts as sent: helmd kept the message for the captain's next run", async () => {
+		world.sendError = new HelmError(ErrorCode.PiError, "board-captain: Pi refused the message: busy");
+		assert.equal((await pi.input("@board fix it")).action, "handled", "not escalated: it is not lost");
+		assert.equal(pi.messagesOf(ROUTE_HINT).length, 0);
+		const routed = pi.messagesOf(HELM_MESSAGE.routed);
+		assert.equal(routed.length, 1);
+		assert.equal(routed[0]?.content, "→ Board: fix it");
+		const notice = pi.rec.entries.find((e) => e.customType === HELM_MESSAGE.notice);
+		assert.match(
+			String((notice?.data as { text: string } | undefined)?.text),
+			/helmd keeps it and delivers it with Board's next run/u,
+		);
+		assert.equal(bridge.state.lastUserMessage?.routedTo, "board");
+		const logged = await waitFor(() => decisions().find((d) => d.target === "board"));
+		assert.equal(logged.step, "address");
 	});
 
 	it("never loses a message: helmd down means escalation", async () => {
@@ -304,8 +337,27 @@ describe("bridge module", () => {
 		await pi.commands.get("reroute")!.handler("docs", pi.ctx());
 		assert.deepEqual(world.corrections, [{ messageId, toCaptainId: "docs", resend: true }]);
 		const moved = pi.messagesOf(HELM_MESSAGE.routed).at(-1);
-		assert.equal(moved?.content, "→ Docs (/to) (moved from Board): update the changelog");
+		assert.equal(moved?.content, '→ Docs (/reroute, moved from Board): "update the changelog"');
+		assert.equal(
+			(moved?.details as { rerouted?: boolean } | undefined)?.rerouted,
+			true,
+			"drawn as a line, not a user message",
+		);
 		assert.equal(bridge.state.lastUserMessage?.routedTo, "docs");
+		assert.match(
+			pi.rec.notifications.at(-1)?.message ?? "",
+			/^Moved to Docs \(started\); Board was told to drop it\. The correction is recorded/u,
+		);
+	});
+
+	it("/reroute shows the delivery mode helmd used for the resend", async () => {
+		world.correctMode = "steer";
+		await pi.input("@board update the changelog");
+		await pi.commands.get("reroute")!.handler("docs", pi.ctx());
+		const moved = pi.messagesOf(HELM_MESSAGE.routed).at(-1);
+		assert.equal((moved?.details as { delivery: string } | undefined)?.delivery, "steer");
+		assert.match(String(moved?.content), /^→ Docs \(\/reroute, moved from Board\) \[steer\]/u);
+		assert.equal(bridge.state.lastUserMessage?.mode, "steer");
 	});
 
 	it("/reroute falls back to a plain resend when helmd has no routing.correct", async () => {
@@ -388,6 +440,195 @@ describe("bridge module", () => {
 		const create = pi.tools.get("helm_captain_create")!;
 		await create.execute("t3", { name: "Gatekeeper", purpose: "Auth service", alias: "gk" });
 		assert.ok(world.captains.has("gatekeeper"));
+	});
+
+	it("an escalated message routed by the bridge model is not shown again: the item is the routing line only", async () => {
+		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
+		await pi.input("polish the release notes");
+		const route = pi.tools.get("helm_route")!;
+		await route.execute("t1", { captain: "docs" });
+		const [routed] = pi.messagesOf(HELM_MESSAGE.routed);
+		assert.equal(routed?.content, "→ Docs (bridge model)", "the user's message is already in the thread");
+		const details = routed?.details as { step: string; reworded?: boolean; text: string };
+		assert.equal(details.step, "escalation");
+		assert.equal(details.reworded, undefined);
+		assert.equal(details.text, "polish the release notes", "details keep the text (restore, /reroute)");
+
+		// Reworded by the model: the line quotes what was actually sent.
+		await pi.input("tidy up the onboarding docs");
+		const hint = pi.messagesOf(ROUTE_HINT)[1]?.details as { messageId: string };
+		await route.execute("t2", { captain: "docs", message: "Tidy the onboarding docs.", messageId: hint.messageId });
+		const reworded = pi.messagesOf(HELM_MESSAGE.routed)[1];
+		assert.equal(reworded?.content, '→ Docs (bridge model): sent "Tidy the onboarding docs."');
+		assert.equal((reworded?.details as { reworded?: boolean } | undefined)?.reworded, true);
+	});
+
+	it("helm_route refuses to guess when more than one escalated message is open", async () => {
+		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
+		await pi.input("polish the release notes");
+		await pi.input("yes");
+		const [first, second] = pi.messagesOf(ROUTE_HINT).map((m) => m.details as { messageId: string });
+		const route = pi.tools.get("helm_route")!;
+		const refused = (await route.execute("t1", { captain: "docs" })) as {
+			isError?: boolean;
+			content: Array<{ text: string }>;
+		};
+		assert.equal(refused.isError, true);
+		assert.match(refused.content[0]!.text, /2 escalated messages are not routed yet/u);
+		assert.ok(
+			refused.content[0]!.text.includes(first!.messageId) && refused.content[0]!.text.includes(second!.messageId),
+		);
+		assert.equal(world.sends.length, 0);
+		const sent = (await route.execute("t2", { captain: "docs", messageId: first!.messageId })) as { isError?: boolean };
+		assert.equal(sent.isError, undefined);
+		assert.deepEqual(
+			world.sends.map((s) => [s.messageId, s.text]),
+			[[first!.messageId, "polish the release notes"]],
+		);
+		// One left open: the default is unambiguous again.
+		await route.execute("t3", { captain: "board" });
+		assert.deepEqual(world.sends[1]?.messageId, second!.messageId);
+	});
+
+	it("a send whose answer was lost escalates; routing it again with the same id is a helmd duplicate, shown once", async () => {
+		world.deliverThenFail = new HelmError(ErrorCode.Unavailable, "request timed out");
+		assert.equal((await pi.input("@board fix it")).action, "continue");
+		assert.equal(world.sends.length, 1, "helmd delivered it");
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 0);
+		const hint = pi.messagesOf(ROUTE_HINT)[0]!;
+		assert.match(String(hint.content), /routing it again is safe/u);
+		const result = (await pi.tools.get("helm_route")!.execute("t1", { captain: "board" })) as {
+			isError?: boolean;
+			content: Array<{ text: string }>;
+			details: { duplicate?: boolean };
+		};
+		assert.equal(result.isError, undefined, "a duplicate is a success");
+		assert.equal(result.details.duplicate, true);
+		assert.match(result.content[0]!.text, /had already reached it/u);
+		assert.equal(world.sends.length, 1, "not delivered twice");
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 1, "shown once");
+		assert.equal(bridge.state.lastUserMessage?.routedTo, "board");
+	});
+
+	it("counts a routed message once in the classifier's history (the captain.message echo comes first)", async () => {
+		await pi.input("@board fix it");
+		await waitFor(() => bridge.state.cursor >= daemon!.ctx.events.headSeq);
+		assert.deepEqual(
+			bridge.state.recent.filter((t) => t.from === "user").map((t) => [t.text, t.to]),
+			[["fix it", "board"]],
+		);
+	});
+
+	it("while the bridge model streams, items show at once as entries and the cursor waits for the run to settle", async () => {
+		pi.streaming = true;
+		const cursorsBefore = pi.rec.entries.filter((e) => e.customType === CURSOR_ENTRY).length;
+		// A message routed mid-turn (Pi would hold a display message until the turn ends).
+		assert.equal((await pi.input("@board fix it", { streamingBehavior: "followUp" })).action, "handled");
+		const messageId = world.sends[0]!.messageId!;
+		world.reply("board", "Fixed it.", { inReplyTo: messageId });
+		await waitFor(() => pi.rec.entries.some((e) => e.customType === HELM_MESSAGE.reply));
+		for (const type of [HELM_MESSAGE.routed, HELM_MESSAGE.reply]) {
+			assert.equal(pi.rec.entries.filter((e) => e.customType === type).length, 1, `${type} shown as an entry`);
+			const copies = pi.messagesOf(type);
+			assert.equal(copies.length, 1, `${type} has one copy for the model`);
+			assert.equal(copies[0]?.display, false, `${type}: the model's copy is hidden (no second display)`);
+		}
+		assert.equal(pi.rec.notifications.length, 0, "the TUI draws entries itself");
+		await sleep(50);
+		assert.equal(
+			pi.rec.entries.filter((e) => e.customType === CURSOR_ENTRY).length,
+			cursorsBefore,
+			"no cursor while Pi may still hold messages",
+		);
+		pi.streaming = false;
+		await pi.emit("agent_settled", { type: "agent_settled", aborted: false });
+		const cursor = pi.rec.entries.filter((e) => e.customType === CURSOR_ENTRY).at(-1);
+		assert.equal((cursor?.data as { seq: number } | undefined)?.seq, bridge.state.cursor);
+
+		// A restart reads the entries: the reply counts once and the cursor covers it.
+		const restored = restoreFromEntries(pi.entries);
+		assert.equal(restored.replies.filter((r) => r.text === "Fixed it.").length, 1);
+		assert.equal(restored.userMessages.find((u) => u.messageId === messageId)?.routedTo, "board");
+		assert.ok(
+			(restored.cursor ?? 0) >=
+				((pi.rec.entries.find((e) => e.customType === HELM_MESSAGE.reply)?.data as { seq: number } | undefined)?.seq ??
+					Number.POSITIVE_INFINITY),
+		);
+	});
+
+	it("a reply from a run that failed is marked incomplete", async () => {
+		await pi.input("@board fix it");
+		world.reply("board", "I started on the", { inReplyTo: world.sends[0]!.messageId!, error: "overloaded" });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+		const reply = pi.messagesOf(HELM_MESSAGE.reply)[0]!;
+		assert.equal((reply.details as { error?: string }).error, "overloaded");
+		assert.equal(reply.content, "Board (run failed: overloaded; may be incomplete): I started on the");
+	});
+
+	it("helm_captain_create sends the user's request with its message id, and only when given", async () => {
+		world.captains.clear();
+		await pi.input("I'm working on a tiny CLI in /tmp/x. Set up a captain for it");
+		const create = pi.tools.get("helm_captain_create")!;
+		await create.execute("t1", { name: "Wordcount", purpose: "The wordcount CLI", projectDir: "/tmp/x" });
+		assert.equal(world.creates[0]?.firstMessage, undefined, "set up only: no task");
+		assert.equal(world.creates[0]?.messageId, undefined);
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 0);
+
+		await pi.input("make a captain for the docs site and have it fix the broken links");
+		const hint = pi.messagesOf(ROUTE_HINT).at(-1)?.details as { messageId: string; text: string };
+		const result = (await create.execute("t2", {
+			name: "Site",
+			purpose: "The docs site",
+			firstMessage: hint.text,
+			messageId: hint.messageId,
+		})) as { isError?: boolean };
+		assert.equal(result.isError, undefined);
+		assert.equal(world.creates[1]?.firstMessage, hint.text);
+		assert.equal(world.creates[1]?.messageId, hint.messageId, "the captain's answer comes back as a reply to it");
+		const routed = pi.messagesOf(HELM_MESSAGE.routed);
+		assert.equal(routed.length, 1);
+		assert.equal(routed[0]?.content, "→ Site (bridge model)");
+		assert.equal(bridge.state.escalations.get(hint.messageId)?.routedTo, "site");
+		const logged = await waitFor(() => decisions().find((d) => d.messageId === hint.messageId && d.target));
+		assert.equal(logged.target, "site");
+		// And its answer shows.
+		world.reply("site", "On it.", { inReplyTo: hint.messageId });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+		// The request is routed: helm_route will not send it again.
+		const again = (await pi.tools.get("helm_route")!.execute("t3", { captain: "site", messageId: hint.messageId })) as {
+			isError?: boolean;
+		};
+		assert.equal(again.isError, true);
+	});
+
+	it("the bridge prompt says: firstMessage is the user's words, create directly when asked", async () => {
+		const options = { sections: {} as Record<string, string>, selectedTools: [] as string[] };
+		await pi.emit("before_agent_start", { type: "before_agent_start", systemPromptOptions: options });
+		const prompt = options.sections.helm_bridge ?? "";
+		assert.match(prompt, /asks you to create a captain[^.]*create it with helm_captain_create right away/u);
+		assert.match(prompt, /Never invent or expand a task/u);
+		assert.match(prompt, /only asked to set up a captain, leave firstMessage out/u);
+	});
+
+	it("the /helm dashboard sends through the router: one routed item, logged, and /reroute moves it", async () => {
+		const link = routerLink(helm);
+		assert.ok(link, "the bridge registers its router for the ui module");
+		const result = await link.sendUserMessage(pi.ctx(), {
+			captainId: "board",
+			text: "check the CI",
+			note: "/helm dashboard",
+		});
+		assert.equal(world.sends[0]?.messageId, result.messageId);
+		assert.deepEqual(world.sends[0]?.route, { step: "command" });
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 1);
+		assert.equal(pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.routed).length, 0, "shown once");
+		const logged = await waitFor(() => decisions().find((d) => d.messageId === result.messageId));
+		assert.deepEqual([logged.step, logged.target], ["command", "board"]);
+		assert.equal(bridge.state.lastUserMessage?.messageId, result.messageId);
+		world.reply("board", "CI is green.", { inReplyTo: result.messageId });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+		await pi.commands.get("reroute")!.handler("docs", pi.ctx());
+		assert.deepEqual(world.corrections.at(-1), { messageId: result.messageId, toCaptainId: "docs", resend: true });
 	});
 
 	it("tells the bridge model to route and manage, and takes away write tools", async () => {

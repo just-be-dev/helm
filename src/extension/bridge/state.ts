@@ -5,7 +5,7 @@
  * entries and from helmd on start.
  */
 
-import type { DigestItem } from "../../protocol/model.ts";
+import type { DeliveryMode, DigestItem } from "../../protocol/model.ts";
 import type { ConversationTurn } from "./classifier.ts";
 
 export interface KnownCaptain {
@@ -23,6 +23,8 @@ export interface UserMessageRecord {
 	/** Captain it went to, if routed. */
 	routedTo?: string;
 	step: "address" | "classifier" | "escalation" | "command";
+	/** Delivery mode it was sent (or asked to be sent) with. */
+	mode?: DeliveryMode;
 }
 
 /** Keep this many conversation turns for the classifier. */
@@ -31,11 +33,13 @@ const MAX_RECENT = 12;
 export class BridgeState {
 	readonly captains = new Map<string, KnownCaptain>();
 	/**
-	 * Needs-you item ids per captain as of the last event the bridge handled. Only events update
-	 * it (not `captain.list`, which can already include a change whose event is still on its way),
-	 * so a `digest.changed` is always compared with what the bridge last showed.
+	 * Needs-you items per captain (id → text) as of the last event the bridge handled. Only events
+	 * update it (not `captain.list`, which can already include a change whose event is still on its
+	 * way), so a `digest.changed` is always compared with what the bridge last showed.
 	 */
-	readonly needsYouSeen = new Map<string, Set<string>>();
+	readonly needsYouSeen = new Map<string, Map<string, string>>();
+	/** Captains that added (or reworded) a needs-you item since their last reply: that reply asked something. */
+	readonly askedSinceReply = new Set<string>();
 	readonly recent: ConversationTurn[] = [];
 	lastSpeaker: { captainId: string; at: number; text: string; asked?: boolean } | undefined;
 	lastUserMessage: UserMessageRecord | undefined;
@@ -47,6 +51,8 @@ export class BridgeState {
 	private readonly ownMessageIds = new Set<string>();
 	/** The conversation turn of each recent user message, to fill in `to` once it is routed. */
 	private readonly turnsById = new Map<string, ConversationTurn>();
+	/** `messageId→captainId` pairs whose routed item is in the thread, so a resend never shows it twice. */
+	private readonly routedShown = new Set<string>();
 
 	captainName(id: string): string {
 		return this.captains.get(id)?.name ?? id;
@@ -65,7 +71,7 @@ export class BridgeState {
 	/** Record a user message the bridge routed or escalated. */
 	recordUserMessage(record: UserMessageRecord): void {
 		this.lastUserMessage = record;
-		this.ownMessageIds.add(record.messageId);
+		this.markOwn(record.messageId);
 		if (record.step === "escalation" && record.routedTo === undefined) {
 			this.escalations.set(record.messageId, record);
 			// Keep the map small: the model only ever routes recent escalations.
@@ -86,11 +92,17 @@ export class BridgeState {
 	}
 
 	/** Mark a message as sent to a captain (address, classifier, tool, /to, or /reroute). */
-	markRouted(messageId: string, captainId: string): void {
-		this.ownMessageIds.add(messageId);
+	markRouted(messageId: string, captainId: string, mode?: DeliveryMode): void {
+		this.markOwn(messageId);
 		const escalation = this.escalations.get(messageId);
-		if (escalation) escalation.routedTo = captainId;
-		if (this.lastUserMessage?.messageId === messageId) this.lastUserMessage.routedTo = captainId;
+		if (escalation) {
+			escalation.routedTo = captainId;
+			if (mode) escalation.mode = mode;
+		}
+		if (this.lastUserMessage?.messageId === messageId) {
+			this.lastUserMessage.routedTo = captainId;
+			if (mode) this.lastUserMessage.mode = mode;
+		}
 		const turn = this.turnsById.get(messageId);
 		if (turn) turn.to = captainId;
 	}
@@ -99,11 +111,38 @@ export class BridgeState {
 		return this.ownMessageIds.has(messageId);
 	}
 
+	/**
+	 * Mark a message id as the bridge's own before it is sent: helmd publishes `captain.message`
+	 * before `captain.send` answers, and that echo must not count as a second user turn.
+	 */
+	markOwn(messageId: string): void {
+		this.ownMessageIds.add(messageId);
+		if (this.ownMessageIds.size > 500) {
+			const oldest = this.ownMessageIds.values().next().value;
+			if (oldest !== undefined) this.ownMessageIds.delete(oldest);
+		}
+	}
+
+	/** Record that the routed item for `messageId` → `captainId` is shown. False when it already was. */
+	noteRoutedShown(messageId: string, captainId: string): boolean {
+		const key = `${messageId}\u0000${captainId}`;
+		if (this.routedShown.has(key)) return false;
+		this.routedShown.add(key);
+		if (this.routedShown.size > 200) {
+			const oldest = this.routedShown.values().next().value;
+			if (oldest !== undefined) this.routedShown.delete(oldest);
+		}
+		return true;
+	}
+
+	/** Escalated messages the bridge model has not routed yet, oldest first. */
+	openEscalations(): UserMessageRecord[] {
+		return [...this.escalations.values()].filter((r) => r.routedTo === undefined);
+	}
+
 	/** The newest escalated message the bridge model has not routed yet. */
 	latestOpenEscalation(): UserMessageRecord | undefined {
-		let latest: UserMessageRecord | undefined;
-		for (const record of this.escalations.values()) if (record.routedTo === undefined) latest = record;
-		return latest;
+		return this.openEscalations().at(-1);
 	}
 
 	/** The newest escalated message, routed or not. */

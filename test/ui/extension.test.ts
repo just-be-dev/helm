@@ -11,7 +11,8 @@ import { HelmClient } from "../../src/client/client.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
 import { HELM_MESSAGE, UI_COMMANDS, UI_KEYS } from "../../src/extension/shared/messages.ts";
-import { register } from "../../src/extension/ui/index.ts";
+import { setRouterLink } from "../../src/extension/shared/router-link.ts";
+import { register, sendFromDashboard } from "../../src/extension/ui/index.ts";
 import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
@@ -247,6 +248,51 @@ describe("ui module in a bridge", () => {
 	});
 });
 
+describe("dashboard messages", () => {
+	const ctx = fakeCtx("tui").ctx;
+
+	it("go through the bridge's router when it runs: no second item, no direct send", async () => {
+		const helm = {};
+		const calls: unknown[] = [];
+		setRouterLink(helm, {
+			sendUserMessage: async (_ctx, req) => {
+				calls.push(req);
+				return { captainId: req.captainId, messageId: "m-1", delivery: "queued" };
+			},
+		});
+		const pi = fakePi();
+		const client = {
+			request: async () => {
+				throw new Error("the router sends, not the dashboard");
+			},
+		};
+		// SAFETY: sendFromDashboard only calls request on the client.
+		const status = await sendFromDashboard(pi.pi, helm, client as never, ctx, "board", "Board", "check CI");
+		assert.equal(status, "sent to Board (queued)");
+		assert.deepEqual(calls, [{ captainId: "board", text: "check CI", note: "/helm dashboard" }]);
+		assert.deepEqual(pi.entries, [], "the router shows the routed item");
+	});
+
+	it("without the bridge module, send with an id and show the item once", async () => {
+		const pi = fakePi();
+		const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const client = {
+			request: async (method: string, params: Record<string, unknown>) => {
+				sent.push({ method, params });
+				return { captainId: "board", threadId: "board-captain", messageId: params.messageId, delivery: "started" };
+			},
+		};
+		// SAFETY: sendFromDashboard only calls request on the client.
+		const status = await sendFromDashboard(pi.pi, {}, client as never, ctx, "board", "Board", "check CI");
+		assert.equal(status, "sent to Board (started)");
+		assert.equal(sent.length, 1);
+		assert.match(String(sent[0]?.params.messageId), /^m-/);
+		assert.equal(pi.entries.length, 1);
+		assert.equal(pi.entries[0]?.type, HELM_MESSAGE.routed);
+		assert.equal(pi.entries[0]?.data.messageId, sent[0]?.params.messageId);
+	});
+});
+
 describe("renderers", () => {
 	it("render every item type, and survive missing or malformed details", async () => {
 		const { renderHelmItem } = await import("../../src/extension/ui/renderers.ts");
@@ -276,6 +322,65 @@ describe("renderers", () => {
 				delivery: "queue",
 			}),
 			/fix the flaky e2e test[\s\S]*→ Board {2}clef 0\.93/,
+		);
+		// An escalated message is already in the thread as the user's message: only the routing line.
+		const escalated = text(HELM_MESSAGE.routed, {
+			messageId: "m2",
+			text: "polish the release notes",
+			captainId: "docs",
+			captainName: "Docs",
+			step: "escalation",
+			delivery: "queue",
+		});
+		assert.equal(escalated.trim(), "→ Docs  bridge model");
+		assert.doesNotMatch(escalated, /polish/);
+		assert.match(
+			text(HELM_MESSAGE.routed, {
+				messageId: "m2",
+				text: "Polish the notes.",
+				captainId: "docs",
+				captainName: "Docs",
+				step: "escalation",
+				delivery: "queue",
+				reworded: true,
+			}).trim(),
+			/^→ Docs {2}bridge model {2}"Polish the notes\."$/,
+		);
+		// /reroute: the line and a short quote on one line, not the message again.
+		const moved = text(HELM_MESSAGE.routed, {
+			messageId: "m1",
+			text: `update the changelog ${"and more ".repeat(20)}`,
+			captainId: "docs",
+			captainName: "Docs",
+			step: "command",
+			delivery: "steer",
+			rerouted: true,
+			reroutedFrom: "Board",
+		});
+		assert.equal(moved.trim().split("\n").length, 1);
+		assert.match(moved, /→ Docs {2}moved from Board · steer {2}"update the/);
+		assert.match(moved, /…"/);
+		assert.match(
+			text(HELM_MESSAGE.reply, {
+				captainId: "board",
+				captainName: "Board",
+				threadId: "board-captain",
+				text: "I started on the",
+				seq: 3,
+				error: "overloaded",
+			}),
+			/Board {2}✗ incomplete: the run failed[\s\S]*I started on the[\s\S]*overloaded/,
+		);
+		assert.match(
+			text(HELM_MESSAGE.needsYou, {
+				captainId: "board",
+				captainName: "Board",
+				items: [{ id: "a", text: "merge #41 or #42?" }],
+				added: [],
+				changed: ["a"],
+				seq: 4,
+			}),
+			/• merge #41 or #42\? {2}updated/,
 		);
 		assert.match(
 			text(HELM_MESSAGE.reply, {
