@@ -1,0 +1,218 @@
+/**
+ * `helm doctor`: check what Helm needs, without changing anything (it does not start helmd).
+ *
+ * Checks: Node for the CLI and for helmd, the `pi` found and its version, the extension entry,
+ * HELM_HOME and config.json, the socket path, whether helmd answers (and its version), the
+ * configured models in `pi --list-models`, and which classifier credentials exist
+ * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables).
+ */
+
+import { existsSync, statSync } from "node:fs";
+import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
+import { readPid, socketAlive } from "../daemon/lock.ts";
+import { parseModelRef } from "../protocol/config.ts";
+import { ENV } from "../protocol/env.ts";
+import { PROTOCOL_VERSION } from "../protocol/methods.ts";
+import { helmVersion } from "../protocol/version.ts";
+import { loadConfig } from "../store/config.ts";
+import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
+import { type CliIO, cliPaths, printJson } from "./io.ts";
+import { findPi, piVersion, run } from "./pi.ts";
+
+export type CheckLevel = "ok" | "warn" | "fail";
+export interface Check {
+	name: string;
+	level: CheckLevel;
+	detail: string;
+}
+
+const MIN_NODE_MAJOR = 24;
+
+function nodeMajor(version: string): number {
+	return Number.parseInt(version.replace(/^v/, ""), 10);
+}
+
+/** Parse `pi --list-models` output into "provider/id" strings. */
+export function parseModelList(text: string): Set<string> {
+	const models = new Set<string>();
+	for (const line of text.split("\n")) {
+		const [provider, id] = line.trim().split(/\s+/);
+		if (!provider || !id || provider === "provider") continue;
+		models.add(`${provider}/${id}`);
+	}
+	return models;
+}
+
+/** Providers of the configured classifier models, in order, without duplicates. */
+export function classifierProviders(classifiers: string[]): string[] {
+	const providers: string[] = [];
+	for (const ref of classifiers) {
+		const provider = parseModelRef(ref)?.provider;
+		if (provider && !providers.includes(provider)) providers.push(provider);
+	}
+	return providers;
+}
+
+export async function runDoctor(io: CliIO): Promise<Check[]> {
+	const checks: Check[] = [];
+	const add = (name: string, level: CheckLevel, detail: string): void => {
+		checks.push({ name, level, detail });
+	};
+	const paths = cliPaths(io);
+	const loaded = loadConfig(paths.config);
+	const config = loaded.config;
+
+	// Node
+	const cliNode = process.version;
+	add(
+		"node (helm)",
+		nodeMajor(cliNode) >= MIN_NODE_MAJOR ? "ok" : "fail",
+		`${cliNode} at ${process.execPath}${nodeMajor(cliNode) >= MIN_NODE_MAJOR ? "" : ` (Helm needs Node ${MIN_NODE_MAJOR}+)`}`,
+	);
+	const daemonNode = resolveNodeBinary({ env: io.env });
+	const daemonNodeVersion = await run(daemonNode, ["--version"], { env: io.env, timeoutMs: 10_000 });
+	if (daemonNodeVersion.code === 0) {
+		const v = daemonNodeVersion.stdout.trim();
+		add(
+			"node (helmd)",
+			nodeMajor(v) >= MIN_NODE_MAJOR ? "ok" : "fail",
+			`${v} from "${daemonNode}"${nodeMajor(v) >= MIN_NODE_MAJOR ? "" : ` (set ${ENV.node} to a Node ${MIN_NODE_MAJOR}+ binary)`}`,
+		);
+	} else add("node (helmd)", "fail", `could not run "${daemonNode}" (set ${ENV.node})`);
+
+	// pi
+	let pi: string | undefined;
+	try {
+		const found = findPi(io.env, config.pi.command);
+		pi = found.path;
+		const version = await piVersion(found.path, io.env);
+		const skipped = found.skipped.length ? `; skipped ${found.skipped.join(", ")} (node_modules)` : "";
+		add(
+			"pi",
+			version ? "ok" : "fail",
+			`${found.path} (from ${found.source}), version ${version ?? "unknown: --version failed"}${skipped}`,
+		);
+	} catch (error) {
+		add("pi", "fail", (error as Error).message);
+	}
+
+	// Helm itself
+	const entry = extensionEntryPath();
+	add(
+		"helm",
+		existsSync(entry) ? "ok" : "fail",
+		`${helmVersion()}, extension ${entry}${existsSync(entry) ? "" : " (missing)"}`,
+	);
+	add(
+		"config",
+		loaded.warnings.length ? "warn" : "ok",
+		`${paths.config}${existsSync(paths.config) ? "" : " (not present; defaults)"}${loaded.warnings.length ? `: ${loaded.warnings.join("; ")}` : ""}`,
+	);
+
+	// socket
+	const socketBytes = Buffer.byteLength(paths.socket);
+	if (socketBytes > MAX_SOCKET_PATH_BYTES) {
+		add("socket", "fail", `${paths.socket} is ${socketBytes} bytes, over ${MAX_SOCKET_PATH_BYTES}; set ${ENV.socket}`);
+	} else if (existsSync(paths.socket)) {
+		const mode = statSync(paths.socket).mode & 0o777;
+		add("socket", mode === 0o600 ? "ok" : "warn", `${paths.socket} (mode ${mode.toString(8)})`);
+	} else add("socket", "ok", `${paths.socket} (not present)`);
+
+	// helmd
+	if (await socketAlive(paths.socket)) {
+		try {
+			const client = await HelmClient.connect({
+				socketPath: paths.socket,
+				hello: { role: "cli", client: { name: "helm-doctor", version: helmVersion() } },
+				reconnect: false,
+				requestTimeoutMs: 5000,
+			});
+			try {
+				const d = client.hello.daemon;
+				const same = d.version === helmVersion();
+				add(
+					"helmd",
+					same ? "ok" : "warn",
+					`running, version ${d.version}, pid ${d.pid}, protocol ${PROTOCOL_VERSION}${same ? "" : ` (this helm is ${helmVersion()}; restart helmd: helm daemon stop)`}`,
+				);
+			} finally {
+				await client.close();
+			}
+		} catch (error) {
+			add("helmd", "fail", `socket answers but hello failed: ${(error as Error).message}`);
+		}
+	} else {
+		const pid = readPid(paths.pid);
+		add(
+			"helmd",
+			"ok",
+			`not running${pid ? ` (stale pid file ${pid})` : ""}; the bridge or \`helm daemon start\` starts it`,
+		);
+	}
+
+	// models and classifier credentials, through pi
+	if (pi) {
+		const list = await run(pi, ["--list-models"], { env: { ...io.env, PI_OFFLINE: "1" }, timeoutMs: 60_000 });
+		if (list.code === 0) {
+			const available = parseModelList(list.stdout);
+			const wanted: Array<[string, string]> = [
+				["bridge", config.models.bridge],
+				["captain", config.models.captain],
+				["crew coding", config.models.crew.coding],
+				["crew simple", config.models.crew.simple],
+				["crew trivial", config.models.crew.trivial],
+			];
+			for (const [use, model] of wanted) {
+				add(
+					`model ${use}`,
+					available.has(model) ? "ok" : "fail",
+					available.has(model) ? model : `${model} is not in \`pi --list-models\` (unknown model or no credentials)`,
+				);
+			}
+		} else add("models", "fail", `pi --list-models failed: ${(list.stderr || list.error || "").trim()}`);
+
+		const ready: string[] = [];
+		const missing: string[] = [];
+		for (const provider of classifierProviders(config.router.classifiers)) {
+			const check = await run(pi, ["auth", "check", "--provider", provider, "--json"], {
+				env: { ...io.env, PI_OFFLINE: "1" },
+				timeoutMs: 20_000,
+			});
+			let status = "unknown";
+			try {
+				status = (JSON.parse(check.stdout) as { status?: string }).status ?? status;
+			} catch {
+				// not JSON: keep unknown
+			}
+			(status === "ready" ? ready : missing).push(`${provider} (${status})`);
+		}
+		add(
+			"classifier credentials",
+			ready.length ? "ok" : "warn",
+			ready.length
+				? `ready: ${ready.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""}`
+				: `none (${missing.join(", ")}): every message escalates to the bridge model`,
+		);
+	}
+	const gateway = ["CLOUDFLARE_GATEWAY_ID", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_KEY"].map(
+		(name) => `${name} ${io.env[name] ? "set" : "unset"}`,
+	);
+	add(
+		"cloudflare ai gateway",
+		"ok",
+		io.env.CLOUDFLARE_GATEWAY_ID ? `in use: ${gateway.join(", ")}` : `not configured (${gateway.join(", ")})`,
+	);
+	return checks;
+}
+
+export async function doctorCommand(io: CliIO, opts: { json: boolean }): Promise<number> {
+	const checks = await runDoctor(io);
+	const failed = checks.some((c) => c.level === "fail");
+	if (opts.json) printJson(io, { ok: !failed, checks });
+	else {
+		const mark: Record<CheckLevel, string> = { ok: "✓", warn: "!", fail: "✗" };
+		const width = Math.max(...checks.map((c) => c.name.length));
+		io.stdout(`${checks.map((c) => `${mark[c.level]} ${c.name.padEnd(width)}  ${c.detail}`).join("\n")}\n`);
+	}
+	return failed ? 1 : 0;
+}

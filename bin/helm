@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// The `helm` command. Runs src/cli/main.ts directly with Node's type stripping in a checkout,
+// and dist/cli/main.js when installed from npm (Node does not strip types under node_modules).
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const major = Number.parseInt(process.versions.node, 10);
+if (major < 24) {
+	process.stderr.write(`helm needs Node 24 or later (this is ${process.version}). Set HELM_NODE or update Node.\n`);
+	process.exit(1);
+}
+
+const root = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))));
+const source = join(root, "src", "cli", "main.ts");
+const built = join(root, "dist", "cli", "main.js");
+const installed = root.split(sep).includes("node_modules");
+const entry = !installed && existsSync(source) ? source : built;
+if (!existsSync(entry)) {
+	process.stderr.write(`helm: cannot find ${entry}. Run \`mise run build\` for an installed copy.\n`);
+	process.exit(1);
+}
+const { main } = await import(pathToFileURL(entry).href);
+await main(process.argv.slice(2));

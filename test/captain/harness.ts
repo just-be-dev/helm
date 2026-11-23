@@ -186,6 +186,44 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			record("thread.send", (p) => ({ threadId: p.threadId, delivery: "queued" })),
 		);
 		h.register(
+			"thread.release",
+			record("thread.release", (p) => {
+				const t = ctx.store.updateThread(p.threadId, { state: "stopped", heldBy: p.heldBy });
+				return { thread: t, sessionFile: t.sessionFile };
+			}),
+		);
+		h.register(
+			"thread.reclaim",
+			record("thread.reclaim", (p) => {
+				const { heldBy: _held, ...rest } = getThread(p.threadId);
+				return { thread: ctx.store.saveThread({ ...rest, state: "idle" }), delivered: 2 };
+			}),
+		);
+		h.register(
+			"captain.send",
+			record("captain.send", (p) => {
+				const messageId = p.messageId ?? `m${calls.length}`;
+				// A reply from another turn first, then the answer, as a supervisor would publish them.
+				setTimeout(() => {
+					for (const [text, inReplyTo] of [
+						["unrelated turn", undefined],
+						[`Board heard: ${p.text}`, messageId],
+					] as const) {
+						ctx.publish({
+							type: "captain.reply",
+							captainId: p.captainId,
+							threadId: captain.threadId,
+							text,
+							inReplyToUser: inReplyTo !== undefined,
+							...(inReplyTo ? { inReplyTo } : {}),
+							needsYouChanged: false,
+						});
+					}
+				}, 20);
+				return { captainId: p.captainId, threadId: captain.threadId, messageId, delivery: "started" };
+			}),
+		);
+		h.register(
 			"thread.stop",
 			record("thread.stop", (p) => ({ thread: ctx.store.updateThread(p.threadId, { state: "stopped" }) })),
 		);

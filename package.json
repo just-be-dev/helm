@@ -8,6 +8,9 @@
 	"engines": {
 		"node": ">=24"
 	},
+	"bin": {
+		"helm": "bin/helm"
+	},
 	"keywords": [
 		"pi-package"
 	],

@@ -3,9 +3,7 @@
 These are your own rules as captain. Helm shows them to you before every run. Change them when
 the user tells you how to work, so the instruction outlasts your conversation.
 
-## Purpose
-
-{{purpose}}
+Purpose: {{purpose}}
 
 ## Models for crew threads
 
