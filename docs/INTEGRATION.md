@@ -1,89 +1,41 @@
 # Helm: integration notes
 
-All five build packages are merged into `main`. They were built in parallel, each against
-fakes of the others, so nothing has run end to end. This file collects what each package's
-report said the others must provide, the decisions left open, and the known defects. It is
-the work list for integration (WP7). Remove an item when it is settled, and delete the file
-when it is empty.
+WP7 ran the merged packages together against the real `pi` and settled the work list that was
+here. What each package assumed about the others is now checked by the code on both sides,
+`test/integration/chain.test.ts` (real helmd, supervisor, bridge, captain and crew modules; only
+Pi faked), and the live runs recorded in DESIGN.md. The decisions are written into DESIGN.md
+where they apply. This file keeps only what is still open. Remove an item when it is settled,
+and delete the file when it is empty.
 
-## Defects seen on `main`
+## Not verified
 
-- `test/supervisor`: "answers user messages with captain.reply, batching queued ones into one
-  run" failed in 2 of 3 consecutive runs of `mise run check` on `main` after the merge
-  (passed alone on the WP2 branch). Timing-dependent.
-- `test/pi-child/pi-child.test.ts` has hung once in several sessions under `mise run check`
-  and left a `test/fixtures/fake-pi.ts` process behind. A leftover one was found after the
-  runs above. Find the cause; a test run must never leave a process.
+- **Clef through Cloudflare AI Gateway.** No Cloudflare credentials exist on this machine, so
+  no live classifier call has been made. Every unaddressed message took the escalation path
+  through the bridge model in the live runs (verified working on Haiku 4.5 and Sonnet 5.5);
+  the classifier path is covered with a scripted classifier against the real supervisor.
+- **Weaker captain models after the WP7 prompt changes.** On Haiku 4.5 (before the changes) a
+  captain answered a crew thread's question itself although the user had said that decision
+  was theirs, wrote long report-style replies, and twice let a brief send a crew thread into
+  the user's checkout. Opus 5.5 with the changed prompts delegated, wrote complete briefs, kept
+  replies to a few sentences, kept the digest short, and its crew stayed in their worktrees.
+  The changed prompts were not re-run on Haiku. A captain asking the user through a crew
+  question (`ask_captain` → needs-you) was not run on Opus.
 
-## Contracts between packages to check with the real parts
+## Known limits
 
-Supervisor (WP2) as relied on by the captain and crew tools (WP5):
-- `crew.ask` leaves the thread `needs_input` after its run settles.
-- `crew.report` notifies the captain.
-- `digest.get` with an explicit `captainId` returns that captain; omitted means the global
-  roll-up. The tools always pass `captainId`.
-- Called from inside a real run, `crew.ask`, `crew.report`, `digest.set` and `needs_you` give
-  the right end state and set `needsYouChanged`.
-- The report text helmd sends (`src/daemon/supervisor/messages.ts`) matches what the captain
-  prompt says about it (`src/extension/captain/prompt.ts`): it names the thread, its state and
-  the end of its last message, and says it comes from Helm, not the user. Same for schedule
-  wake-ups.
-- A captain's own thread runs in its Drive, so Pi loads the Drive's `AGENTS.md` as a context
-  file. The captain module must not inject it a second time (it has a skip for this; confirm
-  it triggers with the real `pi`).
-
-Supervisor as relied on by the bridge router (WP3):
-- `captain.send` echoes the bridge's `messageId`.
-- `captain.reply` carries `inReplyTo` (and `inReplyToAll` for a batched run) and
-  `needsYouChanged`.
-- `digest.changed` keeps needs-you item ids stable across updates; the bridge diffs by id.
-- `routing.correct` finds the decision by `messageId`, resends, and writes a correction with
-  `fromCaptainId`.
-- No `captain.reply` is sent for an aborted run or a failed run with no text. The bridge must
-  show `thread.state` `error` on a captain thread so a failed run is not silent.
-
-Supervisor as relied on by the bridge UI (WP4):
-- `thread.list {}` from a bridge connection returns all non-archived threads.
-- `status.captains` counts agree with the `thread.state` events; `thread.state` carries `prev`.
-- `thread.read` with a transcript works for captain threads; an unknown or archived id returns
-  `NotFound`.
-- `thread.archive` publishes `thread.archived`.
-
-Launcher (WP5): starts the bridge with `--model` set to `models.bridge`; `helm open` calls
-`thread.release`, then `thread.reclaim` when the interactive `pi` exits.
-
-## Decisions left open
-
-- The `/helm` dashboard (WP4) appends a `helm-routed` item with `step: "command"` when the
-  user messages a captain from it. That type belongs to the router (WP3). Keep it, or have the
-  dashboard call into the bridge module, but make sure a message is never shown twice.
-- Notices may now show twice: the ui module's renderer and the bridge module's `ui.notify`.
-- `captain.send` that times out leaves delivery unknown. Make it idempotent in helmd (ignore a
-  repeated `messageId`) so the bridge can retry safely.
-- `helm` passes `--model` on every launch, so a `/model` change in the bridge does not last.
-- `/new` in the bridge starts a second bridge thread, which the next `helm` continues. The
-  product promise is one thread.
-- `helm open` runs plain `pi`, so the thread's captain or crew tools are missing there.
-- The supervisor's turn timeout (3 hours) and stall check (10 minutes) are options, not config.
-- `shutdown { force }` is not passed to plugins; a config reload does not re-check the running
-  limit.
-- npm packaging: `package.json` `files` lists `src` but not `dist`, while `bin/helm` needs
-  `dist/` when installed under `node_modules`. Running from a checkout works.
-- A message routed while the bridge model is streaming appears in the thread only when that
-  turn ends.
-
-## Not verified anywhere yet
-
-- The whole chain with real parts: bridge → `captain.send` → captain → `crew_start` → crew
-  work in a git worktree → report → `digest_set` → widget and `captain.reply` in the bridge.
-- Children running with the user's normal Pi setup (their extensions, skills, MCP servers,
-  subagent tools). Every live test so far turned those off.
-- The router's items drawn by the ui module's renderers in a real `pi`.
-- Bridge restart mid-conversation and the catch-up; helmd killed and restarted under a live
-  bridge; the bridge under an RPC host.
-- A captain model actually behaving as the prompt asks (delegates, keeps the digest short,
-  ends its turn when a report changes nothing) on anything stronger than Haiku.
-- Clef through Cloudflare AI Gateway: no Cloudflare credentials exist on this machine, so no
-  live classifier call has ever been made. The `cf-aig-gateway-id` header on
-  `api.cloudflare.com/client/v4/accounts/<account>/ai/run` is confirmed in Cloudflare's AI
-  Gateway REST API docs. The Clef response shape and the added `input.model` field are not.
+- `helm open` on a thread that is mid-turn aborts that turn (`thread.release`). If the turn was
+  a captain reading a crew report, the report is in the session but the captain never acted on
+  it; the user sees it in the opened session. `thread.release { waitForTurn }` exists, but the
+  CLI does not use it, because a Ctrl+C while waiting would leave the thread held.
+- helmd remembers `captain.send` ids across a restart from `captain.message` events. A send
+  that Pi refused (helmd kept it, `PiError`) publishes none, so a retry of exactly that send
+  after a helmd restart would be delivered twice.
+- Escalations the bridge model answers without routing stay open, so `helm_route` without a
+  `messageId` is refused (and lists the open ids) more often than strictly needed.
+- A captain's reply to a crew report is shown in the bridge only when its needs-you list
+  changed. "Merged" after the user approved a merge therefore appears in the digest, not as a
+  message. This is the design; watch whether users miss it.
+- The bridge's footer status keeps the last routing line (`→ Code · started`) after `/reroute`.
+- `src/extension/captain/prompt.ts` imports a constant from `src/daemon/supervisor/messages.ts`
+  (extension importing daemon code; that file uses only the store and Node built-ins).
+- README.md has only install and first run; the user docs are WP6.

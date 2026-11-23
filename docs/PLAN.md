@@ -53,5 +53,5 @@ Kept by the orchestrating session.
 - [x] WP4 Bridge UI (merged)
 - [x] WP5 Roles and CLI (merged)
 - [ ] WP6 Docs
-- [ ] WP7 Integration
+- [x] WP7 Integration (branch sesh/helm-wp7-integration; open items in INTEGRATION.md)
 - [ ] WP8 Review

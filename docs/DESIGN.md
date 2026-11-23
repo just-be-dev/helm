@@ -413,6 +413,18 @@ started it, takes every held report along). See Supervisor for the report loop g
 | Crew, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
 | Crew, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
 
+*Verified in WP7* with the real `pi` (bridge under tmux and under an RPC host, a throwaway git
+repository): the bridge created a captain on request, routed messages by address, by the
+bridge model on escalation, and by `/reroute`; the captain started crew threads in worktrees,
+read their reports, set its digest and needs-you item, and its replies appeared in the bridge;
+"yes, go ahead" reached the captain that asked; the widget followed. With the default models
+(Opus 5.5 captain and coding crew, Sonnet 5.5 bridge) and the WP7 prompts, the captain split
+two requests into two parallel crew threads with complete briefs, kept replies to a few
+sentences and the digest to one-line items, ended report turns that changed nothing with a
+short note, asked before merging, and had a crew thread merge both branches. Haiku 4.5 as a
+captain (before the WP7 prompt changes) wrote long replies and decided a question the user had
+reserved; see INTEGRATION.md.
+
 ## Crew threads
 
 A crew thread is a full Pi session with the `crew` role. The extension injects the captain's
@@ -769,6 +781,30 @@ paths to 103 bytes), `HELM_ROLE`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOK
 helmd for children), `HELM_PI_BIN`, `HELM_NODE` (Node binary for helmd when started from
 inside Pi).
 
+### The user's Pi setup in children
+
+*Measured in WP7* on a machine with five Pi packages (a subagent manager, a context tool, a todo
+tool, a code-intelligence extension, web access) and MCP servers configured, Haiku 4.5:
+
+| | lean (`--no-extensions --no-skills --no-mcp --no-prompt-templates`) | user's setup |
+| --- | --- | --- |
+| `pi --mode rpc` answers `get_state` | ~0.2 s | ~0.45 s |
+| first-turn prompt (system prompt + tools), captain | ~7.8k tokens | ~26.4k tokens |
+| first-turn prompt, crew | — | ~22k tokens |
+| interaction with nobody at the keyboard | none | none: only fire-and-forget `setStatus`, `setWidget`, and a `notify` ("MCP server needs sign-in"); no dialogs |
+
+So the user's setup costs about 18k extra prompt tokens per thread: written to the cache once
+per process start (and after the cache expires), read on every turn. On Opus-class models that
+is real money across many threads, and the extra tools (a subagent manager in particular) give
+a captain a way to do work itself instead of delegating.
+
+*Decided:* children keep the user's setup by default, because that is the product promise (a
+crew thread is a full Pi session with the user's tools, skills, and MCP servers) and nothing
+in it blocked a child. Users who want lean threads set `pi.captainArgs` (captains coordinate
+and rarely need the user's coding extensions, e.g. `["--no-extensions", "--no-mcp"]`) or
+`pi.crewArgs`; `pi.extraArgs` also applies to the bridge. Explicit `-e` paths (Helm's own
+extension) still load with `--no-extensions`.
+
 ## Technology
 
 - TypeScript, ES modules. Runtime code must run on plain Node 24 or later, because `helmd`
@@ -776,6 +812,13 @@ inside Pi).
   runtime code. Decision (WP1): the source runs directly with Node's built-in type stripping
   (erasable TypeScript only, `.ts` import specifiers); `mise run build` emits `dist/` for npm
   installs, because Node does not strip types under `node_modules/`. See `AGENTS.md`.
+- *Install (WP7):* from a checkout, `mise run link` symlinks `bin/helm` into `~/.local/bin`
+  (`HELM_BIN_DIR` overrides); it runs `src/` directly, no build. The npm package lists `dist`
+  in `files` and builds it in `prepack`; Pi's packages are optional peer dependencies, since Pi
+  provides them to the extension at runtime and npm would otherwise install all of Pi.
+  *Verified:* `npm pack` and `npm install -g --prefix <temp>` give a `helm` that runs `doctor`,
+  the bridge, and a captain from `dist/`. A first run with an empty `HELM_HOME` creates the
+  state directory, starts helmd, and opens the bridge with the default models.
 - *Verified:* Pi itself is a compiled Bun binary (`process.versions.bun` is set inside
   extensions and `process.execPath` is `pi`), so the bridge starts helmd with `node` from PATH
   (or `HELM_NODE`), never with `process.execPath`. Pi loads the extension's `.ts` files,
