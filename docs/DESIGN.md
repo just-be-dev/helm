@@ -67,7 +67,19 @@ Three kinds of process, one package:
 3. **The `helm` launcher**, which opens the bridge: it starts Pi with `HELM_ROLE=bridge`,
    the bridge's working directory (`~/.helm/bridge`), and continues the bridge session, so
    there is always one thread. It also has subcommands for scripts (`helm status`,
-   `helm digest`, `helm send`, `helm daemon`, `helm doctor`, `helm open <thread>`).
+   `helm digest`, `helm send`, `helm captains`, `helm threads`, `helm daemon`, `helm doctor`,
+   `helm open <thread>`).
+
+   *Verified in WP5* against Pi 1.5.2: the launcher runs
+   `pi --session-dir ~/.helm/bridge/sessions --continue --model <models.bridge> -e <extension>
+   [pi.extraArgs] [args after "helm --"]` in `~/.helm/bridge`. `--continue` on an empty
+   session directory creates the first session, and later runs continue the newest one (a
+   second `helm` run remembered the first). `/new` inside the bridge therefore starts the
+   thread that the next `helm` continues. The launcher starts helmd first (`ensureDaemon`) and
+   sets `HELM_PI_BIN` to the `pi` it found, so helmd's children use the same Pi. It finds the
+   real `pi` by skipping PATH entries inside `node_modules` (mise puts the dev dependency's
+   `node_modules/.bin/pi` on PATH in a checkout). `bin/helm` runs `src/cli/main.ts` on plain
+   Node 24, or `dist/cli/main.js` when installed under `node_modules`.
 
 ### Why a daemon
 
@@ -236,8 +248,12 @@ at the gateway's Workers AI endpoint
 (`https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/workers-ai`). **Verify** how Pi lets
 an extension or `models.json` override that provider's base URL and that the classifier API
 works through it; if Pi cannot, implement a small direct `fetch` classifier for the gateway
-behind the same interface. `helm doctor` makes one live classifier call and reports which
-model answered and through which endpoint.
+behind the same interface. The bridge's `/helm-doctor` (WP3) makes one live classifier call and
+reports which model answered and through which endpoint. *Changed in WP5:* `helm doctor` (the
+CLI, outside Pi) does not call the classifier, because `ModelRegistry.classify()` exists only
+inside a Pi process; it reports which classifier providers have credentials
+(`pi auth check --provider <p> --json` for each provider in `router.classifiers`) and whether
+the AI Gateway variables are set.
 
 *WP1 checked only* that `ModelRegistry.classify(model, context, options)` exists in Pi
 1.5.2's typings; the gateway override and live behavior remain for WP3 to verify (this machine
@@ -254,18 +270,31 @@ A captain is a Pi session with the `captain` role. It gets a system prompt addit
 `-e <extension entry>`. Its first user message says what it is for; it writes that into its rules and
 plan.
 
+*Built in WP5* (`src/extension/captain/`): on every run the module sets two Pi system prompt
+sections through `event.systemPromptOptions.sections`: `helm_captain` (what Helm and a captain
+are, its purpose, delegation and complete task briefs, the crew model policy by kind, how
+reports arrive and not to poll, the digest rules, answering the user briefly and ending turns
+that change nothing so captains and crew do not wake each other in a loop, the Drive files,
+the project directory) and `captain_rules` (the Drive's `AGENTS.md`, re-read each run, left out
+when Pi already loaded that file as a context file). *Verified:* Pi diffs sections between runs
+and sends a patch only when one changed, so re-reading costs nothing while files stay the same;
+`before_agent_start` fires once per run (per prompt), not per model turn. The captain's info is
+refreshed with `captain.get`/`thread.get` each run, falling back to `hello`'s `self` and then to
+the files on disk. After Pi compacts the conversation (`session_compact`), the next run starts
+with the Drive's `NOTES.md` as a hidden custom message, since the plan lives there.
+
 Captain tools (all call `helmd`):
 
 | Tool | Does |
 | --- | --- |
 | `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking`, `worktree` (default true when the project is a git repo), `baseBranch`. |
 | `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
-| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a seq. |
+| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). |
 | `crew_list` | The crew with states. |
 | `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
-| `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. |
+| `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. |
-| `schedule` | Wake the captain later or on a schedule with a task (interval or daily time). |
+| `schedule` | Wake the captain later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only). |
 
 The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools.
@@ -294,6 +323,13 @@ adds two tools: `report` (leave a file in the Drive's `reports/`) and `ask_capta
 thread to `needs_input` with a question). The final assistant message of a turn is the
 report the captain receives. Crew threads cannot start Helm threads; they can use whatever
 subagent tools the user's Pi already has.
+
+*Built in WP5* (`src/extension/crew/`): "every turn" means every run (`before_agent_start`).
+Three prompt sections: `helm_crew` (who the thread works for, where it works, that no human
+watches, that its final message is a report for a reader who did not watch it work, when to use
+`ask_captain`), `crew_task` (the thread's original task, so it survives compaction), and
+`crew_rules` (`CREW.md`, re-read each run). `ask_captain` tells the model to end its turn after
+asking; helmd (WP2) must keep the thread `needs_input` when that run settles.
 
 For a git project, a crew thread works in its own worktree on branch
 `helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the project's current
