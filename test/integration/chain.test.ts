@@ -1,0 +1,508 @@
+/**
+ * The first test where the real parts run together and only Pi is faked:
+ *
+ * - helmd with the real supervisor plugin, its Pi children played by a `FakePiWorld`;
+ * - the real bridge module (`registerBridge`) on a recording `FakePi`, connected to that helmd,
+ *   with a scripted classifier;
+ * - inside each fake child, the real captain or crew module (`register`), its tools called the way
+ *   a model would call them, over a connection made from the environment helmd gave the child
+ *   (`HELM_ROLE`, `HELM_THREAD_ID`, `HELM_TOKEN`, `HELM_HOME`, `HELM_SOCKET`).
+ *
+ * Assertions are on what the bridge shows (its messages and entries) and on helmd's state.
+ */
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { connectHelm, type HelmClient } from "../../src/client/index.ts";
+import type { Bridge } from "../../src/extension/bridge/bridge.ts";
+import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
+import { registerBridge } from "../../src/extension/bridge/index.ts";
+import type { RouteScores } from "../../src/extension/bridge/router.ts";
+import { register as registerCaptain } from "../../src/extension/captain/index.ts";
+import { register as registerCrew } from "../../src/extension/crew/index.ts";
+import {
+	HELM_MESSAGE,
+	type HelmNeedsYouDetails,
+	type HelmReplyDetails,
+	type HelmRoutedDetails,
+} from "../../src/extension/shared/messages.ts";
+import { type FakePiChild, FakePiWorld, type FakeReply } from "../../src/pi-child/fake.ts";
+import { readHelmEnv } from "../../src/protocol/env.ts";
+import type { HelmEvent } from "../../src/protocol/events.ts";
+import type { Digest, Thread } from "../../src/protocol/model.ts";
+import { FakePi, testHelm } from "../bridge/helpers.ts";
+import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../captain/harness.ts";
+import { tempHome, waitFor } from "../helpers.ts";
+import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
+
+class ScriptedClassifier implements RouteClassifier {
+	readonly label = "clef";
+	readonly inputs: RouteInput[] = [];
+	lastError: string | undefined;
+	answer: (input: RouteInput) => RouteScores | undefined = () => undefined;
+	async classify(input: RouteInput): Promise<RouteScores | undefined> {
+		this.inputs.push(input);
+		const scores = this.answer(input);
+		if (!scores) this.lastError = "no answer scripted";
+		return scores;
+	}
+}
+
+const scores = (probabilities: Record<string, number>): RouteScores => ({
+	label: "clef",
+	model: "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+	probabilities,
+	latencyMs: 7,
+});
+
+/** One fake Pi child as the Helm extension sees it: the real role module on a fake ExtensionAPI. */
+interface RoleProcess {
+	role: "captain" | "crew";
+	threadId: string;
+	child: FakePiChild;
+	/** Every message this process got, in order. */
+	received: string[];
+	/** Prompt sections the module set on the last run. */
+	sections: Record<string, string>;
+	tool(name: string, params: unknown): Promise<{ text: string; details: unknown }>;
+	/** Fire a Pi event at the module's handlers. */
+	fire(event: string, payload: unknown): Promise<unknown[]>;
+	close(): Promise<void>;
+}
+
+type Turn = (text: string, p: RoleProcess) => FakeReply | Promise<FakeReply>;
+
+const SETUP_NOTE = "[helm] You are the new captain";
+const REPORT = "[helm] Crew report";
+/** Generous: a wait ends as soon as its event arrives; this only bounds a failure under load. */
+const WAIT_MS = 10_000;
+
+describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness;
+	let pi: FakePi;
+	let helm: ReturnType<typeof testHelm>;
+	let bridge: Bridge;
+	let classifier: ScriptedClassifier;
+	let processes: Map<FakePiChild, RoleProcess>;
+	/** Tool calls that threw inside a fake turn (they would otherwise only show as a run error). */
+	let turnErrors: string[];
+	let captainTurn: Turn;
+	let crewTurn: Turn;
+
+	function processOf(child: FakePiChild): RoleProcess {
+		const known = processes.get(child);
+		if (known) return known;
+		const role = roleOf(child);
+		const env = child.options.env;
+		if (!role || !env) throw new Error("a fake child without a Helm role");
+		const helmEnv = readHelmEnv(env);
+		assert.equal(helmEnv.role, role);
+		assert.ok(helmEnv.threadId && helmEnv.token && helmEnv.home === home && helmEnv.socket, "helmd's env is complete");
+		// Connect exactly as the extension inside the child would: from the environment helmd set.
+		let clientPromise: Promise<HelmClient> | undefined;
+		let closed = false;
+		const client = () => {
+			if (closed) return Promise.reject(new Error("this fake Pi process has shut down"));
+			clientPromise ??= connectHelm({ role, env, ensure: false, requestTimeoutMs: 5000 });
+			return clientPromise;
+		};
+		const ext = fakeHelm(role, home, client, helmEnv);
+		const api = fakePi();
+		if (role === "captain") registerCaptain(api.pi, ext);
+		else registerCrew(api.pi, ext);
+		const p: RoleProcess = {
+			role,
+			threadId: helmEnv.threadId,
+			child,
+			received: [],
+			sections: {},
+			tool: (name, params) => runTool(api.tools, name, params),
+			fire: (event, payload) => api.fire(event, payload),
+			async close() {
+				closed = true;
+				const pending = clientPromise;
+				clientPromise = undefined;
+				if (pending) await pending.then((c) => c.close()).catch(() => undefined);
+			},
+		};
+		processes.set(child, p);
+		return p;
+	}
+
+	async function respond({ text, child }: { text: string; child: FakePiChild }): Promise<FakeReply> {
+		const p = processOf(child);
+		p.received.push(text);
+		try {
+			const event = beforeAgentStart();
+			// Pi fires before_agent_start once per run; the fake world asks per message, close enough here.
+			await p.fire("before_agent_start", event);
+			p.sections = event.systemPromptOptions.sections;
+			return await (p.role === "captain" ? captainTurn : crewTurn)(text, p);
+		} catch (error) {
+			turnErrors.push(`${p.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+			throw error;
+		}
+	}
+
+	/** Every process of a thread (a thread gets a new process after an idle stop). */
+	function receivedBy(threadId: string): string[] {
+		return [...processes.values()].filter((p) => p.threadId === threadId).flatMap((p) => p.received);
+	}
+
+	/** Wait until the bridge has taken in everything up to `seq` (so counts of shown items are final). */
+	async function bridgeAt(seq: number): Promise<void> {
+		await waitFor(() => bridge.state.cursor >= seq, WAIT_MS);
+	}
+
+	/** Wait for an event after `afterSeq`. */
+	function eventAfter<T extends HelmEvent["type"]>(
+		afterSeq: number,
+		type: T,
+		pred: (e: Extract<HelmEvent, { type: T }>) => boolean = () => true,
+	): Promise<Extract<HelmEvent, { type: T }>> {
+		return h.event(type, (e) => e.seq > afterSeq && pred(e), WAIT_MS);
+	}
+
+	const headSeq = () => h.events.at(-1)?.seq ?? 0;
+	const routed = () => pi.messagesOf(HELM_MESSAGE.routed).map((m) => m.details as HelmRoutedDetails);
+	const replies = () => pi.messagesOf(HELM_MESSAGE.reply).map((m) => m.details as HelmReplyDetails);
+	const needsYouShown = () => pi.messagesOf(HELM_MESSAGE.needsYou).map((m) => m.details as HelmNeedsYouDetails);
+	const needsYouEntries = () =>
+		pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.needsYou).map((e) => e.data as HelmNeedsYouDetails);
+	const notices = () => [
+		...pi.messagesOf(HELM_MESSAGE.notice).map((m) => m.details),
+		...pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice).map((e) => e.data),
+	];
+
+	beforeEach(async () => {
+		({ home, cleanup } = tempHome("helm-chain-"));
+		processes = new Map();
+		turnErrors = [];
+		captainTurn = (text) => (text.startsWith(SETUP_NOTE) ? "Ready." : "Noted.");
+		crewTurn = () => "Done.";
+		const world = new FakePiWorld({ respond: (input) => respond(input) });
+		h = await boot(home, { world });
+		await h.client.request("captain.create", {
+			name: "Board",
+			purpose: "The board web app: UI, the inspector, e2e tests",
+			alias: "b",
+		});
+		await h.event("captain.reply", (e) => e.captainId === "board");
+
+		classifier = new ScriptedClassifier();
+		pi = new FakePi();
+		helm = testHelm(home);
+		bridge = registerBridge(pi.api, helm, { createClassifier: () => classifier, catchUpTimeoutMs: 300 });
+		await pi.emit("session_start", { type: "session_start", reason: "startup" });
+		await bridge.eventsReady;
+	});
+
+	afterEach(async () => {
+		await helm.dispose();
+		for (const p of processes.values()) await p.close();
+		await h.close();
+		cleanup();
+	});
+
+	/**
+	 * Scenario 1, shared by the follow-up: an unaddressed message → classifier → captain starts a
+	 * crew thread → the crew's report → the captain asks the user (a needs-you item and a question).
+	 */
+	async function classifierRouteToNeedsYou(): Promise<{
+		messageId: string;
+		itemId: string;
+		crewId: string;
+		reportReplySeq: number;
+	}> {
+		let crewId = "";
+		let itemId = "";
+		classifier.answer = () => scores({ board: 0.93, helm: 0.03, unclear: 0.04 });
+		captainTurn = async (text, p) => {
+			if (text.startsWith(REPORT)) {
+				const set = await p.tool("digest_set", {
+					headline: "Inspector overflow fixed; waiting on merge",
+					needsYou: [{ text: "Merge the inspector overflow fix?", threadId: crewId }],
+					inProgress: [],
+				});
+				itemId = (set.details as { digest: Digest }).digest.needsYou[0]?.id ?? "";
+				return "The overflow fix is ready on its branch. Shall I merge it?";
+			}
+			if (text === "the inspector panel overflows on mobile") {
+				const started = await p.tool("crew_start", {
+					name: "Fix inspector overflow",
+					task: "The inspector panel overflows on mobile widths. Find the cause and fix it.",
+					kind: "simple",
+				});
+				crewId = (started.details as { thread: Thread }).thread.id;
+				assert.match(started.text, /Started crew thread board-\d+/u);
+				return "I started a crew thread on the overflow.";
+			}
+			return "Noted.";
+		};
+		crewTurn = (text) => {
+			assert.match(text, /overflows on mobile widths/u);
+			return "Fixed: the panel had a fixed min-width. Changed panel.css; tests pass.";
+		};
+
+		const before = headSeq();
+		assert.equal((await pi.input("the inspector panel overflows on mobile")).action, "handled");
+		const [first] = routed();
+		assert.ok(first, "a routed item");
+		assert.equal(first.step, "classifier");
+		assert.equal(first.captainId, "board");
+		assert.equal(first.confidence, 0.93);
+		const messageId = first.messageId;
+
+		const answer = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === messageId);
+		assert.equal(answer.text, "I started a crew thread on the overflow.");
+		// The crew may settle before or after the captain's turn that started it; the report turn follows both.
+		const reportReply = await eventAfter(before, "captain.reply", (e) => e.seq !== answer.seq);
+		assert.equal(reportReply.inReplyToUser, false, "the report turn answers no user message");
+		assert.equal(reportReply.needsYouChanged, true);
+		await bridgeAt(reportReply.seq);
+		assert.deepEqual(turnErrors, []);
+		return { messageId, itemId, crewId, reportReplySeq: reportReply.seq };
+	}
+
+	it("classifier route: captain starts crew, crew reports, captain asks the user", async () => {
+		const { messageId, itemId, crewId } = await classifierRouteToNeedsYou();
+
+		// The real modules ran against the real helmd.
+		const captainProc = [...processes.values()].find((p) => p.role === "captain");
+		assert.match(captainProc?.sections.helm_captain ?? "", /The board web app/u, "captain prompt from helmd's self");
+		const crewReceived = receivedBy(crewId);
+		assert.equal(crewReceived.length, 1, "the crew got its task once");
+		const reports = receivedBy("board-captain").filter((t) => t.startsWith(REPORT));
+		assert.equal(reports.length, 1);
+		assert.match(reports[0] ?? "", new RegExp(`Fix inspector overflow \\(\`${crewId}\`\\) finished its turn`, "u"));
+		assert.match(reports[0] ?? "", /fixed min-width/u);
+		assert.equal(receivedBy("board-captain").filter((t) => t === "the inspector panel overflows on mobile").length, 1);
+
+		// The bridge: one routed item, the answer to the user's message, the report turn's question
+		// (shown only because its needs-you list changed), and one needs-you item.
+		assert.equal(routed().length, 1);
+		const shown = replies();
+		assert.equal(shown.length, 2, JSON.stringify(shown.map((r) => r.text)));
+		assert.equal(shown[0]?.inReplyTo, messageId);
+		assert.equal(shown[0]?.text, "I started a crew thread on the overflow.");
+		assert.equal(shown[1]?.inReplyTo, undefined);
+		assert.equal(shown[1]?.text, "The overflow fix is ready on its branch. Shall I merge it?");
+		const needs = needsYouShown();
+		assert.equal(needs.length, 1);
+		assert.deepEqual(needs[0]?.added, [itemId]);
+		assert.deepEqual(
+			needs[0]?.items.map((i) => [i.text, i.threadId]),
+			[["Merge the inspector overflow fix?", crewId]],
+		);
+		assert.equal(needsYouEntries().length, 0);
+		assert.deepEqual(notices(), []);
+		assert.equal(bridge.state.lastSpeaker?.captainId, "board");
+		assert.equal(bridge.state.lastSpeaker?.asked, true);
+
+		// helmd: the widget's data (digest.get, status) carries the needs-you item; the crew is idle.
+		const client = await helm.client();
+		const digest = await client.request("digest.get", {});
+		const board = digest.captains.find((c) => c.captainId === "board");
+		assert.deepEqual(
+			board?.digest.needsYou.map((i) => [i.id, i.text]),
+			[[itemId, "Merge the inspector overflow fix?"]],
+		);
+		assert.equal(board?.digest.headline, "Inspector overflow fixed; waiting on merge");
+		assert.match(digest.markdown, /Merge the inspector overflow fix\?/u);
+		const status = await client.request("status", {});
+		assert.equal(status.captains[0]?.captainId, "board");
+		assert.equal(status.captains[0]?.digest.needsYou.length, 1);
+		assert.equal((await client.request("thread.get", { threadId: crewId })).thread.state, "idle");
+
+		// The routing log has the classifier's decision.
+		const decision = h.daemon.ctx.routing.recent(10, "decision").find((d) => d.messageId === messageId);
+		assert.equal(decision?.kind === "decision" ? decision.step : undefined, "classifier");
+	});
+
+	it("follow-up: a short answer reaches the captain that asked, which resolves the item", async () => {
+		const first = await classifierRouteToNeedsYou();
+		classifier.answer = (input) =>
+			input.lastSpeaker?.captainId === "board" && input.lastSpeaker.asked
+				? scores({ board: 0.88, helm: 0.04, unclear: 0.08 })
+				: scores({ unclear: 0.9, board: 0.05, helm: 0.05 });
+		captainTurn = async (text, p) => {
+			if (text === "yes, go ahead") {
+				await p.tool("needs_you", { action: "resolve", itemId: first.itemId });
+				return "Merged the overflow fix.";
+			}
+			return "Noted.";
+		};
+
+		const before = headSeq();
+		assert.equal((await pi.input("yes, go ahead")).action, "handled");
+		const all = routed();
+		assert.equal(all.length, 2);
+		const second = all[1]!;
+		assert.equal(second.captainId, "board");
+		assert.equal(second.step, "classifier");
+		assert.notEqual(second.messageId, first.messageId);
+		assert.equal(classifier.inputs.at(-1)?.lastSpeaker?.asked, true, "the classifier knew the captain asked");
+
+		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === second.messageId);
+		assert.equal(reply.needsYouChanged, true);
+		await bridgeAt(reply.seq);
+		assert.deepEqual(turnErrors, []);
+		assert.equal(receivedBy("board-captain").filter((t) => t === "yes, go ahead").length, 1);
+
+		// One more reply; the removal is an entry (out of the model's context); nothing twice.
+		const shown = replies();
+		assert.equal(shown.length, 3);
+		assert.equal(shown[2]?.inReplyTo, second.messageId);
+		assert.equal(shown[2]?.text, "Merged the overflow fix.");
+		assert.equal(new Set(shown.map((r) => r.seq)).size, shown.length);
+		assert.equal(needsYouShown().length, 1, "the resolve adds no needs-you message");
+		const removals = needsYouEntries();
+		assert.equal(removals.length, 1);
+		assert.deepEqual(removals[0]?.items, []);
+		assert.deepEqual(removals[0]?.added, []);
+		assert.deepEqual(notices(), []);
+
+		const client = await helm.client();
+		const digest = (await client.request("digest.get", { captainId: "board" })).captains[0]?.digest;
+		assert.deepEqual(digest?.needsYou, []);
+		assert.ok(
+			digest?.done.some((i) => i.text === "Merge the inspector overflow fix?"),
+			"resolved to done",
+		);
+	});
+
+	it("crew asks: ask_captain leaves the thread needs_input, the captain answers with crew_send", async () => {
+		let crewId = "";
+		const question = "Delete the flaky login test, or fix the fixture's race?";
+		captainTurn = async (text, p) => {
+			if (text === "the login e2e test flakes; find out why") {
+				const started = await p.tool("crew_start", {
+					name: "Login flake",
+					task: "Find why the login e2e test flakes.",
+					kind: "coding",
+				});
+				crewId = (started.details as { thread: Thread }).thread.id;
+				return "A crew thread is on it.";
+			}
+			if (text.startsWith(REPORT) && text.includes("Question:")) {
+				await p.tool("crew_send", { threadId: crewId, message: "Fix the fixture's race; keep the test." });
+				return "Told the crew to fix the fixture.";
+			}
+			if (text.startsWith(REPORT) && text.includes("Fixed the fixture's race")) return "The login flake is fixed.";
+			return "Noted.";
+		};
+		crewTurn = async (text, p) => {
+			if (text === "Find why the login e2e test flakes.") {
+				await p.tool("ask_captain", { question });
+				return `I need a decision: ${question}`;
+			}
+			if (text.startsWith("Fix the fixture")) return "Fixed the fixture's race; the test passes 50/50 runs.";
+			return "Done.";
+		};
+
+		const before = headSeq();
+		assert.equal((await pi.input("@board the login e2e test flakes; find out why")).action, "handled");
+		const messageId = routed()[0]?.messageId;
+
+		const waiting = await eventAfter(before, "thread.state", (e) => e.threadId === crewId && e.state === "needs_input");
+		assert.equal(waiting.needs, question);
+		const client = await helm.client();
+		const atAsk = (await client.request("thread.get", { threadId: crewId })).thread;
+		assert.ok(["needs_input", "running"].includes(atAsk.state), atAsk.state);
+
+		// The captain's report names the question; its crew_send starts the thread again.
+		const rerun = await eventAfter(
+			waiting.seq,
+			"thread.state",
+			(e) => e.threadId === crewId && e.state === "running" && e.prev === "needs_input",
+		);
+		const reports = receivedBy("board-captain").filter((t) => t.startsWith(REPORT));
+		assert.ok(reports.length >= 1);
+		assert.match(reports[0] ?? "", /needs input/u);
+		assert.ok(reports[0]?.includes(`Question: ${question}`), reports[0]);
+		const done = await eventAfter(rerun.seq, "thread.state", (e) => e.threadId === crewId && e.state === "idle");
+		// The crew's second report wakes the captain once more: wait for that turn to settle.
+		const lastReply = await eventAfter(before, "captain.reply", (e) => e.text === "The login flake is fixed.");
+		assert.ok(lastReply.seq > done.seq);
+		await bridgeAt(lastReply.seq);
+		assert.deepEqual(turnErrors, []);
+
+		assert.deepEqual(receivedBy(crewId), [
+			"Find why the login e2e test flakes.",
+			"Fix the fixture's race; keep the test.",
+		]);
+		const thread = (await client.request("thread.get", { threadId: crewId })).thread;
+		assert.equal(thread.state, "idle");
+		assert.equal(thread.lastReply, "Fixed the fixture's race; the test passes 50/50 runs.");
+
+		// The bridge shows the routed message and the answer to it; the report turns stay out.
+		assert.equal(routed().length, 1);
+		assert.deepEqual(
+			replies().map((r) => [r.inReplyTo, r.text]),
+			[[messageId, "A crew thread is on it."]],
+		);
+		assert.equal(needsYouShown().length + needsYouEntries().length, 0);
+	});
+
+	it("duplicate send: a retried messageId is delivered once and shown once", async () => {
+		const before = headSeq();
+		assert.equal((await pi.input("@board ping")).action, "handled");
+		const messageId = routed()[0]?.messageId ?? "";
+		assert.ok(messageId);
+		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === messageId);
+
+		// The bridge resends after a timeout: same id, through the same code path.
+		const again = await bridge.sendToCaptain({
+			captainId: "board",
+			text: "ping",
+			mode: "queue",
+			messageId,
+			step: "address",
+		});
+		assert.equal(again.duplicate, true);
+		assert.equal(again.messageId, messageId);
+		const raw = await (await helm.client()).request("captain.send", {
+			captainId: "board",
+			text: "ping",
+			fromUser: true,
+			messageId,
+		});
+		assert.equal(raw.duplicate, true);
+
+		// Two sends of a new id at once (a retry racing the original): one delivery.
+		const racedId = "m-raced-1";
+		const req = {
+			captainId: "board",
+			text: "pong",
+			mode: "queue" as const,
+			messageId: racedId,
+			step: "command" as const,
+		};
+		const both = await Promise.all([bridge.sendToCaptain(req), bridge.sendToCaptain(req)]);
+		assert.deepEqual(both.map((r) => r.duplicate === true).sort(), [false, true]);
+		const racedReply = await eventAfter(reply.seq, "captain.reply", (e) => e.inReplyTo === racedId);
+		await bridgeAt(Math.max(racedReply.seq, headSeq()));
+		assert.deepEqual(turnErrors, []);
+
+		assert.equal(receivedBy("board-captain").filter((t) => t === "ping").length, 1);
+		assert.equal(receivedBy("board-captain").filter((t) => t === "pong").length, 1);
+		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === messageId).length, 1);
+		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === racedId).length, 1);
+		assert.deepEqual(
+			routed().map((r) => r.messageId),
+			[messageId, racedId],
+			"one routed item per message",
+		);
+		assert.deepEqual(
+			replies().map((r) => r.inReplyTo),
+			[messageId, racedId],
+		);
+		assert.equal(
+			h.daemon.ctx.routing.recent(20, "decision").filter((d) => d.messageId === messageId).length,
+			1,
+			"logged once",
+		);
+	});
+});
