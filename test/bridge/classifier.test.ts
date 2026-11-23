@@ -17,6 +17,7 @@ import {
 	PiRegistryClassifier,
 	parseClassifierResult,
 	type RouteInput,
+	unavailableReason,
 } from "../../src/extension/bridge/classifier.ts";
 
 const NOW = Date.parse("2026-03-01T12:00:00Z");
@@ -247,6 +248,22 @@ describe("classifier: PiRegistryClassifier", () => {
 		assert.deepEqual(registry.calls[0]![2]?.headers, { "cf-aig-gateway-id": "stored-gw" });
 	});
 
+	it("names each skipped candidate and the credentials that would enable it", () => {
+		assert.equal(
+			unavailableReason([
+				{ model: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", status: "no-credentials" },
+				{ model: "cloudflare-workers-ai/@cf/cloudflare/clef", status: "no-credentials" },
+				{ model: "typesafe/jev-latest", status: "no-credentials" },
+				{ model: "nope/x", status: "unknown-model" },
+			]),
+			"no classifier available: cloudflare-workers-ai/@cf/cloudflare/clef-flash (no credentials), " +
+				"cloudflare-workers-ai/@cf/cloudflare/clef (no credentials), typesafe/jev-latest (no credentials), " +
+				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID, or TYPESAFE_API_KEY " +
+				"in the bridge's environment",
+		);
+		assert.equal(unavailableReason([]), "no classifier available (router.classifiers is empty)");
+	});
+
 	it("is unavailable without credentials or without any known model", async () => {
 		const noCreds = new PiRegistryClassifier({
 			registry: fakeRegistry(ok, { available: false }),
@@ -256,6 +273,7 @@ describe("classifier: PiRegistryClassifier", () => {
 		});
 		assert.equal(await noCreds.classify(input("x"), new AbortController().signal), undefined);
 		assert.match(noCreds.lastError ?? "", /no classifier available/u);
+		assert.match(noCreds.lastError ?? "", /\(no credentials\)/u);
 		const none = new PiRegistryClassifier({
 			registry: fakeRegistry(ok),
 			candidates: ["nope/x"],
