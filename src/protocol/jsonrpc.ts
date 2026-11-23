@@ -70,7 +70,9 @@ export function encodeLine(value: unknown): string {
  */
 export class LineReader {
 	private readonly decoder = new StringDecoder("utf8");
-	private buffer = "";
+	/** Pieces of the current unfinished line, joined only when its LF arrives (linear time). */
+	private parts: string[] = [];
+	private partialLength = 0;
 	private readonly onLine: (line: string) => void;
 	private readonly maxLineBytes: number;
 
@@ -80,24 +82,38 @@ export class LineReader {
 	}
 
 	push(chunk: Buffer | string): void {
-		this.buffer += typeof chunk === "string" ? chunk : this.decoder.write(chunk);
+		// Only the new text is searched for LF, so a long line costs linear time, not quadratic.
+		const text = typeof chunk === "string" ? chunk : this.decoder.write(chunk);
 		let start = 0;
-		while (true) {
-			const nl = this.buffer.indexOf("\n", start);
-			if (nl === -1) break;
-			this.emit(this.buffer.slice(start, nl));
+		let nl = text.indexOf("\n");
+		while (nl !== -1) {
+			this.emit(this.takeLine(text.slice(start, nl)));
 			start = nl + 1;
+			nl = text.indexOf("\n", start);
 		}
-		this.buffer = start === 0 ? this.buffer : this.buffer.slice(start);
-		if (this.buffer.length > this.maxLineBytes) {
+		if (start < text.length) {
+			const rest = start === 0 ? text : text.slice(start);
+			this.parts.push(rest);
+			this.partialLength += rest.length;
+		}
+		if (this.partialLength > this.maxLineBytes) {
 			throw new Error(`line longer than ${this.maxLineBytes} bytes`);
 		}
 	}
 
 	end(): void {
-		this.buffer += this.decoder.end();
-		if (this.buffer.length > 0) this.emit(this.buffer);
-		this.buffer = "";
+		const line = this.takeLine(this.decoder.end());
+		if (line.length > 0) this.emit(line);
+	}
+
+	/** The unfinished line's pieces followed by `tail`; resets the unfinished line. */
+	private takeLine(tail: string): string {
+		if (this.parts.length === 0) return tail;
+		this.parts.push(tail);
+		const line = this.parts.join("");
+		this.parts = [];
+		this.partialLength = 0;
+		return line;
 	}
 
 	private emit(line: string): void {

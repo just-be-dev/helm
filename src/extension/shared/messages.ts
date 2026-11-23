@@ -87,6 +87,8 @@ export interface HelmNoticeDetails {
 	threadState?: ThreadState;
 	/** Event seq, when the notice reports a helmd event (so a restart does not show it again). */
 	seq?: number;
+	/** The escalated message this notice says was never handled (so a restart does not say it again). */
+	unhandledMessageId?: string;
 }
 
 export interface HelmMessageDetails {

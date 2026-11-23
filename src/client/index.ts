@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { ENV, readHelmEnv } from "../protocol/env.ts";
 import type { HelmRole } from "../protocol/model.ts";
 import { helmPaths, resolveHelmHome } from "../store/paths.ts";
@@ -47,7 +48,12 @@ export async function connectHelm(options: ConnectHelmOptions): Promise<HelmClie
 		hello.token = helmEnv.token;
 	}
 	const clientOptions: HelmClientOptions = { socketPath: paths.socket, hello };
-	if (ensure) clientOptions.beforeReconnect = async () => void (await ensureDaemon({ home, env }));
+	// Bring helmd back after a crash, but not after it was stopped on purpose (`helm daemon stop`):
+	// then the client keeps retrying quietly and reconnects when the user starts helmd again.
+	if (ensure)
+		clientOptions.beforeReconnect = async () => {
+			if (!existsSync(paths.stopped)) await ensureDaemon({ home, env });
+		};
 	if (options.requestTimeoutMs !== undefined) clientOptions.requestTimeoutMs = options.requestTimeoutMs;
 	return HelmClient.connect(clientOptions);
 }

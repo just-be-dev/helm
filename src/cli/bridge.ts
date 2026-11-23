@@ -112,15 +112,28 @@ export function bridgeLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = 
 	return { command: pi.path, args, cwd: paths.bridgeDir, env, applied };
 }
 
-/** Run a child with the terminal, forwarding nothing: Ctrl+C belongs to the child. Resolves with its exit code. */
-export function runInteractive(launch: ChildLaunch): Promise<number> {
+/**
+ * Run a child with the terminal, forwarding nothing: Ctrl+C belongs to the child. Resolves with its
+ * exit code. With `forward`, those signals (e.g. SIGHUP, SIGTERM) are passed to the child instead of
+ * ending this process, so the caller's cleanup runs after the child has exited.
+ */
+export function runInteractive(launch: ChildLaunch, forward: readonly NodeJS.Signals[] = []): Promise<number> {
 	return new Promise((resolve, reject) => {
 		const ignore = (): void => {};
 		const signals = ["SIGINT", "SIGQUIT", "SIGTSTP"] as const;
 		for (const signal of signals) process.on(signal, ignore);
 		const child = spawn(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: "inherit" });
+		const pass = (signal: NodeJS.Signals): void => {
+			try {
+				child.kill(signal);
+			} catch {
+				// already gone
+			}
+		};
+		for (const signal of forward) process.on(signal, pass);
 		const done = (): void => {
 			for (const signal of signals) process.off(signal, ignore);
+			for (const signal of forward) process.off(signal, pass);
 		};
 		child.once("error", (error) => {
 			done();
@@ -140,6 +153,8 @@ function signalNumber(signal: string): number | undefined {
 
 export async function openBridge(io: CliIO, extraArgs: string[]): Promise<number> {
 	const paths = cliPaths(io);
+	// HELM_HOME is private (0700): create it first, or the umask's 0755 would apply to it.
+	ensureDir(paths.home, 0o700);
 	ensureDir(paths.bridgeDir);
 	ensureDir(paths.bridgeSessions);
 	let launch: BridgeLaunch;

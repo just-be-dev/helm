@@ -7,6 +7,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { relative } from "node:path";
+import { withoutGitRepoEnv } from "../../protocol/env.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -27,7 +28,7 @@ export function git(cwd: string, args: string[]): Promise<string> {
 			{
 				cwd,
 				timeout: GIT_TIMEOUT_MS,
-				env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+				env: { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
 				maxBuffer: 4 * 1024 * 1024,
 			},
 			(error, stdout, stderr) => {
@@ -71,14 +72,38 @@ export async function repoInfo(dir: string): Promise<RepoInfo | undefined> {
 			head = "";
 		}
 	}
-	const real = (p: string): string => {
-		try {
-			return realpathSync(p);
-		} catch {
-			return p;
-		}
-	};
 	return { root: real(root), head, subdir: relative(real(root), real(dir)) };
+}
+
+function real(p: string): string {
+	try {
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
+}
+
+/** True when `dir` is a bare repository or lies inside a `.git` directory. */
+export async function insideGitDir(dir: string): Promise<boolean> {
+	try {
+		return (await git(dir, ["rev-parse", "--is-inside-git-dir"])) === "true";
+	} catch {
+		return false; // not a repository, or git missing
+	}
+}
+
+/**
+ * Check that `base` names a commit. A name starting with "-" is refused outright: it would read
+ * as an option to git.
+ */
+export async function isCommit(repo: string, base: string): Promise<boolean> {
+	if (base.length === 0 || base.startsWith("-")) return false;
+	try {
+		await git(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`]);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export async function branchExists(repo: string, branch: string): Promise<boolean> {
@@ -96,13 +121,14 @@ export async function createWorktree(options: {
 	branch: string;
 	base: string;
 }): Promise<void> {
-	await git(options.repo, ["worktree", "add", "-b", options.branch, options.path, options.base]);
+	// `--`: the path and the base are never read as options.
+	await git(options.repo, ["worktree", "add", "-b", options.branch, "--", options.path, options.base]);
 }
 
 /** Remove a worktree. Without `force`, git refuses when it has uncommitted changes. */
 export async function removeWorktree(repo: string, path: string, force = false): Promise<void> {
 	const args = ["worktree", "remove"];
 	if (force) args.push("--force");
-	args.push(path);
+	args.push("--", path);
 	await git(repo, args);
 }

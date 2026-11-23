@@ -4,7 +4,7 @@
  * write is atomic. Other processes may read the files (or use helmd's API) but must not write.
  */
 
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { LAST_REPLY_MAX_CHARS } from "../protocol/model.ts";
 import type {
@@ -124,14 +124,24 @@ export class HelmStore {
 		return this.captains.get(captainId);
 	}
 
-	/** A free slug derived from `name` (suffixes -2, -3, … on collision). */
+	/**
+	 * A free slug derived from `name` (suffixes -2, -3, … on collision). An id is taken while a
+	 * captain has it or its directory or worktrees directory exists: the worktrees of a deleted
+	 * captain stay until removed, and a new captain with the same id would reuse their paths.
+	 */
 	allocateCaptainId(name: string): string {
 		const base = slugify(name, 24);
-		if (!this.captains.has(base)) return base;
+		if (!this.captainIdTaken(base)) return base;
 		for (let n = 2; ; n++) {
 			const candidate = `${base}-${n}`;
-			if (!this.captains.has(candidate)) return candidate;
+			if (!this.captainIdTaken(candidate)) return candidate;
 		}
+	}
+
+	/** See `allocateCaptainId`. */
+	captainIdTaken(captainId: string): boolean {
+		const cp = this.captainPaths(captainId);
+		return this.captains.has(captainId) || existsSync(cp.dir) || existsSync(cp.worktreesDir);
 	}
 
 	/**

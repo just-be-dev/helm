@@ -16,8 +16,15 @@ import { initialNextRun, nextDue, validateSpec } from "./schedule-time.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 
+/** Most enabled schedules one captain may have: each fire is a paid captain turn. */
+export const MAX_ENABLED_SCHEDULES = 20;
+
 export function scheduleMessage(schedule: Schedule): string {
-	return `[helm] Scheduled task (schedule ${schedule.id}): ${schedule.task}`;
+	return `${scheduleMessagePrefix(schedule.id)} ${schedule.task}`;
+}
+
+function scheduleMessagePrefix(scheduleId: string): string {
+	return `[helm] Scheduled task (schedule ${scheduleId}):`;
 }
 
 export class Scheduler {
@@ -86,6 +93,12 @@ export class Scheduler {
 				updatedAt: iso,
 			};
 			schedules.push(schedule);
+		}
+		const others = schedules.filter((s) => s.enabled && s.id !== schedule.id).length;
+		if (schedule.enabled && others >= MAX_ENABLED_SCHEDULES) {
+			throw invalidParams(
+				`a captain may have at most ${MAX_ENABLED_SCHEDULES} enabled schedules (it has ${others}); cancel or disable one first, or fold several tasks into one schedule`,
+			);
 		}
 		const next = initialNextRun(spec, now, new Date(schedule.createdAt));
 		if (next) schedule.nextRunAt = next.toISOString();
@@ -171,6 +184,19 @@ export class Scheduler {
 	}
 
 	private async fire(captainId: string, threadId: string, schedule: Schedule): Promise<void> {
+		// Coalesce: while this schedule's last message still waits (no slot, held, or queued in Pi
+		// and not yet consumed), another copy would only pile up behind it. Deferred messages (after a
+		// failed start or a stop) do not count: they only go out with the next message, so a fire is
+		// what retries them.
+		const prefix = scheduleMessagePrefix(schedule.id);
+		const pending = this.supervisor.pendingFor(threadId);
+		const waiting = [...pending.inbox, ...pending.inflight].some(
+			(d) => d.source === "schedule" && d.text.startsWith(prefix),
+		);
+		if (waiting) {
+			this.ctx.log.info(`schedule ${schedule.id}: its previous message to ${captainId} still waits; skipped this run`);
+			return;
+		}
 		this.ctx.publish({ type: "schedule.fired", captainId, schedule });
 		const text = scheduleMessage(schedule);
 		try {

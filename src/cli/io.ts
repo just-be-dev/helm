@@ -3,7 +3,9 @@
  * pass their own to capture output.
  */
 
+import { existsSync } from "node:fs";
 import { connectHelm, type HelmClient } from "../client/index.ts";
+import { socketAlive } from "../daemon/lock.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { type HelmPaths, helmPaths, resolveHelmHome } from "../store/paths.ts";
 
@@ -37,7 +39,15 @@ export function cliPaths(io: CliIO): HelmPaths {
 }
 
 /** Connect as `cli`. `ensure` starts helmd when it is not running (default true). */
-export function connectCli(io: CliIO, options: { ensure?: boolean } = {}): Promise<HelmClient> {
+export async function connectCli(io: CliIO, options: { ensure?: boolean } = {}): Promise<HelmClient> {
+	const paths = cliPaths(io);
+	// After `helm daemon stop`, a status or send must not quietly start helmd again (starting it
+	// resumes interrupted work, which costs money); the user starts it on purpose.
+	if ((options.ensure ?? true) && existsSync(paths.stopped) && !(await socketAlive(paths.socket))) {
+		throw new CliError(
+			"helmd is stopped (helm daemon stop). Start it with `helm daemon start` or `helm`; it resumes interrupted work.",
+		);
+	}
 	return connectHelm({
 		role: "cli",
 		home: cliHome(io),

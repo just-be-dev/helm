@@ -94,7 +94,9 @@ export function parseAddress(text: string, captains: readonly RouteCaptain[]): A
 			continue;
 		}
 		if (ref !== undefined) break;
-		const at = /^@([\p{L}\p{N}][\p{L}\p{N}_.-]*)/u.exec(rest);
+		// The token must end at whitespace, `,` `:` `;` `!` `?`, or the end: `@types/node` or
+		// `@board's` is text, not an address.
+		const at = /^@([\p{L}\p{N}][\p{L}\p{N}_.-]*)(?=[\s,:;!?]|$)/u.exec(rest);
 		if (at) {
 			const candidate = at[1]!.replace(TRAILING_PUNCTUATION, "");
 			if (matchCaptains(candidate, captains).length === 0) break; // not an address
@@ -124,8 +126,14 @@ export function parseAddress(text: string, captains: readonly RouteCaptain[]): A
 /** Labels the classifier chooses between: one per captain, plus `helm` and `unclear`. */
 export function classifierLabels(captains: readonly RouteCaptain[]): Map<string, string> {
 	const labels = new Map<string, string>(); // label → captain id
+	const reserved = (id: string): boolean => id === ROUTE_HELM || id === ROUTE_UNCLEAR;
+	// Captain ids are unique, so the plain ones cannot collide; a captain with a reserved id gets
+	// `captain-<id>` (with a suffix when another captain already has that id, e.g. "Captain Helm").
+	for (const c of captains) if (!reserved(c.id)) labels.set(c.id, c.id);
 	for (const c of captains) {
-		const label = c.id === ROUTE_HELM || c.id === ROUTE_UNCLEAR ? `captain-${c.id}` : c.id;
+		if (!reserved(c.id)) continue;
+		let label = `captain-${c.id}`;
+		for (let n = 2; labels.has(label); n++) label = `captain-${c.id}-${n}`;
 		labels.set(label, c.id);
 	}
 	return labels;

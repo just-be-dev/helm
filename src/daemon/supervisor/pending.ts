@@ -37,6 +37,16 @@ export interface PendingState {
 	 * read back after helmd stopped without finishing the run; then they are delivered again.
 	 */
 	inflight: Delivery[];
+	/**
+	 * Captain threads only: how many helmd starts in a row woke this captain with the restart note
+	 * while no run of it settled in between (the restart-wake limit).
+	 */
+	restartWakes?: number;
+	/**
+	 * User message ids the thread's current run answers (saved while a run is tracked). After helmd
+	 * stopped mid-run, the first run after the restart answers them, so its reply reaches the bridge.
+	 */
+	runUserIds?: string[];
 }
 
 export function emptyPending(): PendingState {
@@ -57,7 +67,9 @@ export function savePending(store: HelmStore, captainId: string, threadId: strin
 		state.inbox.length === 0 &&
 		state.deferred.length === 0 &&
 		state.reports.length === 0 &&
-		state.inflight.length === 0
+		state.inflight.length === 0 &&
+		!state.restartWakes &&
+		!state.runUserIds?.length
 	) {
 		rmSync(path, { force: true });
 		return;
@@ -69,12 +81,18 @@ export function loadPending(store: HelmStore, captainId: string, threadId: strin
 	try {
 		const raw = readJson<Partial<PendingState>>(pendingPath(store, captainId, threadId));
 		if (!raw) return emptyPending();
-		return {
+		const state: PendingState = {
 			inbox: Array.isArray(raw.inbox) ? raw.inbox : [],
 			deferred: Array.isArray(raw.deferred) ? raw.deferred : [],
 			reports: Array.isArray(raw.reports) ? raw.reports : [],
 			inflight: Array.isArray(raw.inflight) ? raw.inflight : [],
 		};
+		if (typeof raw.restartWakes === "number" && raw.restartWakes > 0) state.restartWakes = raw.restartWakes;
+		if (Array.isArray(raw.runUserIds)) {
+			const ids = raw.runUserIds.filter((id): id is string => typeof id === "string");
+			if (ids.length > 0) state.runUserIds = ids;
+		}
+		return state;
 	} catch {
 		return emptyPending();
 	}

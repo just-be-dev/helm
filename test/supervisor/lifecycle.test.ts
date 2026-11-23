@@ -266,6 +266,8 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.ok(h.eventsOf("thread.archived").some((e) => e.threadId === "board-1"));
 		assert.equal(h.supervisor.stats().processes, 0);
 		const created = await h.client.request("captain.create", { name: "Board", purpose: "again", firstMessage: "hi" });
-		assert.equal(created.captain.id, "board");
+		// The deleted captain's crew directory (worktrees/board/a-1) remains, so its id is not
+		// reused: a new "board" would share worktree paths and helm/board/* branch names with it.
+		assert.equal(created.captain.id, "board-2");
 	});
 });

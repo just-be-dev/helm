@@ -252,9 +252,18 @@ async function captainLifecycle(
 			? await ctx.ui.confirm(`Delete ${name}?`, "Its Drive, threads and sessions are removed. This cannot be undone.")
 			: false;
 	if (!confirmed) return say(ctx, ctx.hasUI ? "Not deleted." : `Add --yes to delete ${name}.`);
-	await client.request("captain.delete", { captainId: id, removeWorktrees: rest.includes("--worktrees") });
+	const deleted = await client.request("captain.delete", {
+		captainId: id,
+		removeWorktrees: rest.includes("--worktrees"),
+	});
 	bridge.state.captains.delete(id);
-	say(ctx, `Deleted ${name}.`);
+	const kept = deleted.keptWorktrees ?? [];
+	if (kept.length === 0) return say(ctx, `Deleted ${name}.`);
+	say(
+		ctx,
+		`Deleted ${name}. Kept ${kept.length === 1 ? "a worktree" : `${kept.length} worktrees`} with uncommitted or untracked work: ${kept.join(", ")}`,
+		"warning",
+	);
 }
 
 /** The delivery mode helmd used for a resend, if its `routing.correct` result says (WP7 protocol additions). */

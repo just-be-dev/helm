@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { formatModelRef, parseModelRef } from "../protocol/config.ts";
-import { ENV } from "../protocol/env.ts";
+import { ENV, withoutGitRepoEnv } from "../protocol/env.ts";
 import { LineReader } from "../protocol/jsonrpc.ts";
 import type {
 	DialogAnswer,
@@ -179,7 +179,7 @@ export class RpcPiChild implements PiChild {
 		const command = resolvePiCommand(this.options);
 		const proc = spawn(command, piArgs(this.options), {
 			cwd: this.options.cwd,
-			env: { ...process.env, ...this.options.env },
+			env: { ...withoutGitRepoEnv(process.env), ...this.options.env },
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		this.proc = proc;

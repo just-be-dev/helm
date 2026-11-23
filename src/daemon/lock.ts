@@ -1,9 +1,11 @@
 /**
  * Single-instance guard: `run/helmd.pid` is created atomically (link of a temp file, which fails
  * if the target exists). A pid file whose process is gone is stale and is taken over by renaming
- * it away (only one contender's rename succeeds).
+ * it away (only one contender's rename succeeds). A pid survives a crash or a reboot and may be
+ * reused by an unrelated process, so a live holder only counts when it looks like a helmd.
  */
 
+import { execFileSync } from "node:child_process";
 import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 
@@ -24,6 +26,31 @@ export function processAlive(pid: number): boolean {
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
+}
+
+/**
+ * Whether a live pid may be a helmd: its command line (from `ps`) names helmd's entry point
+ * (`daemon/main.ts` or `daemon/main.js`). When `ps` cannot be run, assume it may be
+ * (refusing to start is the safe side); when `ps` finds no such process, it is not.
+ */
+export function mayBeHelmd(pid: number): boolean {
+	let command: string;
+	try {
+		command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 5000,
+		});
+	} catch (error) {
+		// ps exits 1 when the process does not exist; anything else (no ps, timeout): unsure.
+		return (error as { status?: number | null }).status !== 1;
+	}
+	return /daemon[/\\]main\.[cm]?[jt]s\b/.test(command);
+}
+
+/** A pid file holder that blocks startup: alive and possibly a helmd. */
+function liveHelmd(pid: number): boolean {
+	return processAlive(pid) && mayBeHelmd(pid);
 }
 
 export function readPid(path: string): number | undefined {
@@ -50,7 +77,7 @@ export function acquirePidLock(path: string, pid = process.pid): () => void {
 				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			}
 			const holder = readPid(path);
-			if (holder !== undefined && holder !== pid && processAlive(holder)) {
+			if (holder !== undefined && holder !== pid && liveHelmd(holder)) {
 				throw new DaemonAlreadyRunningError(holder, `pid file ${path}`);
 			}
 			// Stale (or unreadable while being written): move it aside; a lost race just retries.

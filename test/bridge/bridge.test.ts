@@ -322,6 +322,39 @@ describe("bridge module", () => {
 		assert.equal(bridge.state.lastUserMessage?.text, "sure", "the new message is the one /reroute would move");
 	});
 
+	it("after the bridge died mid-escalation, says on start that the message reached no captain, once", async () => {
+		// WP8: a bridge killed while its model decided where an escalated message goes left the
+		// user's message in the thread, routed nowhere, and said nothing after the restart.
+		assert.equal((await pi.input("what does math.js export?")).action, "continue");
+		const hint = pi.messagesOf(ROUTE_HINT)[0]!;
+		const messageId = (hint.details as { messageId: string }).messageId;
+		const entries = [...pi.entries];
+		await helm.dispose();
+		await startBridge(entries);
+		const notices = pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice);
+		const unhandled = notices.filter(
+			(e) => (e.data as { unhandledMessageId?: string }).unhandledMessageId === messageId,
+		);
+		assert.equal(unhandled.length, 1);
+		assert.match(String((unhandled[0]!.data as { text: string }).text), /Not sent to any captain.*math\.js export/su);
+		// A second restart does not say it again; an answered escalation is never reported.
+		const again = [...pi.entries];
+		await helm.dispose();
+		await startBridge(again);
+		assert.equal(pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice).length, 0);
+		const answered = restoreFromEntries([
+			...entries,
+			{
+				type: "message",
+				id: "a1",
+				parentId: null,
+				timestamp: new Date().toISOString(),
+				message: { role: "assistant", content: [], timestamp: Date.now() },
+			} as unknown as FakePi["entries"][number], // SAFETY: restoreFromEntries reads only type and message.role
+		]);
+		assert.deepEqual(answered.unhandled, []);
+	});
+
 	it("passes recent /reroute corrections to the classifier", async () => {
 		await pi.input("@board update the changelog");
 		await pi.commands.get("reroute")!.handler("docs", pi.ctx());

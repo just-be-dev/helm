@@ -5,7 +5,7 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { rmSync } from "node:fs";
+import { chmodSync, rmSync } from "node:fs";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
 import { helmVersion } from "../protocol/version.ts";
@@ -13,7 +13,7 @@ import { createPiChild } from "../pi-child/rpc-child.ts";
 import type { PiChildFactory } from "../pi-child/types.ts";
 import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
-import { ensureDir } from "../store/fs.ts";
+import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
@@ -50,6 +50,10 @@ export interface RunningDaemon {
 
 class Tokens implements TokenRegistry {
 	private readonly tokens = new Map<string, string>();
+	private readonly onRevoke: (threadId: string) => void;
+	constructor(onRevoke: (threadId: string) => void) {
+		this.onRevoke = onRevoke;
+	}
 	issue(threadId: string): string {
 		let token = this.tokens.get(threadId);
 		if (!token) {
@@ -60,11 +64,17 @@ class Tokens implements TokenRegistry {
 	}
 	verify(threadId: string, token: string): boolean {
 		const expected = this.tokens.get(threadId);
-		if (!expected || expected.length !== token.length) return false;
-		return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+		if (!expected || typeof token !== "string") return false;
+		const a = Buffer.from(expected);
+		const b = Buffer.from(token);
+		// timingSafeEqual throws on buffers of different byte lengths (e.g. a non-ASCII token).
+		if (a.length !== b.length) return false;
+		return timingSafeEqual(a, b);
 	}
+	/** Forget the thread's token and close the connections it authenticated. */
 	revoke(threadId: string): void {
 		this.tokens.delete(threadId);
+		this.onRevoke(threadId);
 	}
 }
 
@@ -80,6 +90,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		);
 	}
 	ensureDir(paths.home, 0o700);
+	// mkdir's mode does not apply to an existing directory (e.g. one `helm` created with the umask).
+	try {
+		chmodSync(paths.home, 0o700);
+	} catch {
+		// not ours to change (e.g. owned by another user); the run dir below is still private
+	}
 	ensureDir(paths.runDir, 0o700);
 
 	const releaseLock = acquirePidLock(paths.pid);
@@ -103,7 +119,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		const events = new EventLog(paths.events);
 		const routing = new RoutingLog(paths.routing);
 		const handlers = new HandlerRegistry();
-		const tokens = new Tokens();
+		const tokens = new Tokens((threadId) => server?.dropThread(threadId));
 		const listeners = new Set<(event: HelmEvent) => void>();
 		let statsProvider: () => RuntimeStats = () => ({ waiting: 0, processes: 0 });
 		const info: DaemonInfo = {
@@ -160,6 +176,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
 					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);
+					// Stopped on purpose: connected bridges must not start helmd again on their own (that
+					// would wake every interrupted captain right after `helm daemon stop`). A crash leaves
+					// no marker, so clients still bring helmd back after one.
+					try {
+						writeFileAtomic(paths.stopped, `${JSON.stringify({ reason, time: new Date().toISOString() })}\n`);
+					} catch (error) {
+						log.error("could not write the stopped marker", error);
+					}
 					try {
 						ctx.publish({ type: "daemon.stopping", reason });
 					} catch (error) {
@@ -206,6 +230,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 
 		server = new HelmServer(ctx);
 		await server.listen(paths.socket);
+		rmSync(paths.stopped, { force: true });
 		ctx.publish({
 			type: "daemon.started",
 			pid: process.pid,

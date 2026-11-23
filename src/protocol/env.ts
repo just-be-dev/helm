@@ -24,6 +24,38 @@ export const ENV = {
 	node: "HELM_NODE",
 } as const;
 
+/**
+ * Git variables that point git at a particular repository, index, or object store (git's own
+ * `local_repo_env` list). helmd may be started from an environment that has them (a git hook, a
+ * shell with GIT_DIR exported); its git calls and its Pi children must not inherit them, or a
+ * worktree command or a crew commit acts on that repository instead of the one in `cwd`.
+ */
+export const GIT_REPO_ENV = [
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_IMPLICIT_WORK_TREE",
+	"GIT_INDEX_FILE",
+	"GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_GRAFT_FILE",
+	"GIT_SHALLOW_FILE",
+	"GIT_NO_REPLACE_OBJECTS",
+	"GIT_REPLACE_REF_BASE",
+	"GIT_PREFIX",
+	"GIT_NAMESPACE",
+	"GIT_CONFIG",
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT",
+] as const;
+
+/** A copy of `env` without the variables in `GIT_REPO_ENV`. */
+export function withoutGitRepoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const out: NodeJS.ProcessEnv = { ...env };
+	for (const name of GIT_REPO_ENV) delete out[name];
+	return out;
+}
+
 export interface HelmEnv {
 	role?: ExtensionRole;
 	home?: string;

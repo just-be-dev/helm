@@ -132,11 +132,19 @@ export interface RestoredSession {
 	}>;
 	/** Captain replies shown in the thread, with the time they were shown. */
 	replies: Array<HelmReplyDetails & { at: number }>;
+	/**
+	 * Escalated messages the bridge model never answered: no assistant message follows the hint
+	 * (the bridge quit or was killed before its turn ended) and nothing routed them. They reached
+	 * no captain, although the user's message is in the thread; the bridge says so on start.
+	 */
+	unhandled: Array<{ messageId: string; text: string }>;
 }
 
 /** Read the bridge's own items from the current branch. Pure. */
 export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSession {
-	const restored: RestoredSession = { cursor: undefined, userMessages: [], replies: [] };
+	const restored: RestoredSession = { cursor: undefined, userMessages: [], replies: [], unhandled: [] };
+	/** Escalations whose model turn has not been seen yet (an assistant message or a notice settles them). */
+	const openHints = new Map<string, string>();
 	const byId = new Map<string, RestoredSession["userMessages"][number]>();
 	const userMessage = (messageId: string, text: string, at: number): RestoredSession["userMessages"][number] => {
 		let record = byId.get(messageId);
@@ -152,6 +160,7 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 	};
 	const replySeqs = new Set<number>();
 	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "assistant") openHints.clear();
 		if (entry.type !== "custom" && entry.type !== "custom_message") continue;
 		// The bridge is the only writer of these custom types, and it always writes them with the
 		// matching details shape from ../shared/messages.ts or prompt.ts (`data`/`details` are
@@ -180,11 +189,17 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 		} else if (entry.customType === HELM_MESSAGE.needsYou) {
 			seen((raw as HelmNeedsYouDetails).seq);
 		} else if (entry.customType === HELM_MESSAGE.notice) {
-			seen((raw as HelmNoticeDetails).seq);
+			const notice = raw as HelmNoticeDetails;
+			seen(notice.seq);
+			if (notice.unhandledMessageId) openHints.delete(notice.unhandledMessageId);
 		} else if (entry.type === "custom_message" && entry.customType === ROUTE_HINT) {
 			const hint = raw as RouteHintDetails;
 			userMessage(hint.messageId, hint.text, at);
+			openHints.set(hint.messageId, hint.text);
 		}
+	}
+	for (const [messageId, text] of openHints) {
+		if (!byId.get(messageId)?.routedTo) restored.unhandled.push({ messageId, text });
 	}
 	return restored;
 }
@@ -737,6 +752,14 @@ export class Bridge {
 		if (restored.cursor !== undefined) {
 			this.state.cursor = restored.cursor;
 			this.savedCursor = restored.cursor;
+		}
+		// The bridge stopped while its model was deciding where these go: they reached no captain.
+		for (const { messageId, text } of restored.unhandled) {
+			this.emitter.notice({
+				level: "warning",
+				text: `Not sent to any captain (the bridge closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <captain>.`,
+				unhandledMessageId: messageId,
+			});
 		}
 		return restored;
 	}

@@ -29,14 +29,44 @@ and delete the file when it is empty.
   a captain reading a crew report, the report is in the session but the captain never acted on
   it; the user sees it in the opened session. `thread.release { waitForTurn }` exists, but the
   CLI does not use it, because a Ctrl+C while waiting would leave the thread held.
-- helmd remembers `captain.send` ids across a restart from `captain.message` events. A send
-  that Pi refused (helmd kept it, `PiError`) publishes none, so a retry of exactly that send
-  after a helmd restart would be delivered twice.
 - Escalations the bridge model answers without routing stay open, so `helm_route` without a
   `messageId` is refused (and lists the open ids) more often than strictly needed.
 - A captain's reply to a crew report is shown in the bridge only when its needs-you list
   changed. "Merged" after the user approved a merge therefore appears in the digest, not as a
-  message. This is the design; watch whether users miss it.
+  message. This is the design; watch whether users miss it. *WP8, live (Haiku):* after a crew
+  thread crashed, the captain ended its report turn with "Want me to start a fresh thread to
+  retry the task?" without a needs-you item; the question was never shown, and the widget only
+  said "Sleep task killed by system (SIGKILL)." Recommendation: also show a captain reply that
+  ends with a question (the router already treats that as "asked").
+
+## Open after WP8 (decisions for the owner)
+
+- **The bridge model keeps every tool of the user's Pi setup except `bash`, `edit`, `write`,
+  `powershell`.** With a subagent manager, `ctx_execute`-style shell tools or MCP servers
+  installed (all present on the WP8 machine), "limited to reading" does not hold: the bridge
+  model can start agents or run shell commands in the user's checkout, outside any worktree.
+  Recommendation: an allowlist (`read`, `grep`, `find`, `ls`, the `helm_*` tools), or start the
+  bridge with `--no-extensions` plus Helm's own `-e`.
+- **Children can act as the user.** Captain and crew children run model-written shell commands
+  as the same user, with `HELM_HOME` in their environment; they can connect as `cli` (no token)
+  and call `shutdown`, `captain.delete`, `captain.send`, or `thread.release withToken`. The role
+  table is not a sandbox. Options: a token for `cli`/`bridge` too (a file in `run/`, 0600, which
+  children could still read), drop `HELM_HOME`/`HELM_SOCKET` from what tools see (not possible
+  per tool in Pi), or OS sandboxing. Recommendation: document it now; revisit with sandboxing.
+- **`events.jsonl` grows without bound** and is read whole (one string) on every start, and
+  each run adds up to ~12 KB. It gets slower and, past V8's string limit (~512 MB), helmd
+  would not start. Recommendation: rotate (keep the tail, record the base seq).
+- **Schedule limits** (`everyMinutes` ≥ 10, ≤ 20 enabled schedules per captain) and the
+  restart-wake limit (2) are WP8's choice of numbers; schedules saved before keep their interval.
+- **Captain ids are not reused** while a deleted captain's `worktrees/<id>` exists (a new
+  "Board" becomes `board-2`). Needed only as defense in depth now that scratch directories are
+  always new; drop it if stable ids matter more.
+- **A pi child killed from outside (SIGKILL, OOM) orphans its tool processes** (a `sleep 120`
+  from its bash tool kept running, reparented to init, reproduced live). Pi's bash tool puts
+  commands in their own process group, so helmd cannot reach them; Pi itself cleans up on
+  stdin EOF and SIGTERM, which is what helmd uses.
+- **The "session file in use" check** behind taking back a dead `helm open`'s hold uses `ps`;
+  where it is unavailable the thread stays held (safe, but stuck).
 - The bridge's footer status keeps the last routing line (`→ Code · started`) after `/reroute`.
 - `src/extension/captain/prompt.ts` imports a constant from `src/daemon/supervisor/messages.ts`
   (extension importing daemon code; that file uses only the store and Node built-ins).
