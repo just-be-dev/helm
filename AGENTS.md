@@ -92,7 +92,8 @@ integration session can reconcile parallel branches.
   and no prompt text. The captain module (WP5) adds the captain's system prompt (what a captain
   is, purpose, Drive path, model policy, its Drive's `AGENTS.md`) in `before_agent_start`,
   using `hello`'s `self`; the crew module (WP5) injects `CREW.md` the same way on every turn.
-  WP2 only sends the first user message (`firstMessage`, or one built from `purpose`).
+  WP2 only sends the first message: a `[helm]` setup note built from `purpose`, followed by
+  the user's `firstMessage` when there is one (then delivered as the user's message).
 - **Routing log.** The bridge (WP3) writes every decision with `routing.log` (implemented in
   the skeleton, like `routing.recent`). `captain.send` never writes `routing.jsonl`. WP2 owns
   `routing.correct`.

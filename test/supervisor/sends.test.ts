@@ -101,6 +101,11 @@ describe("supervisor: user messages to captains", () => {
 		assert.equal(h.supervisor.pendingFor("board-captain").deferred.filter((d) => d.messageId === "k1").length, 1);
 
 		await h.client.request("captain.archive", { captainId: "board" });
+		// A retry of a message the captain already has is still a duplicate.
+		assert.equal(
+			(await h.client.request("captain.send", { captainId: "board", text: "hi", messageId: "k1" })).duplicate,
+			true,
+		);
 		await assert.rejects(
 			h.client.request("captain.send", { captainId: "board", text: "later", messageId: "k2" }),
 			(e: HelmError) => e.code === ErrorCode.InvalidState,

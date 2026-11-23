@@ -407,11 +407,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			shownText?: string;
 		},
 	): Promise<CaptainSendResult> => {
-		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
 		const messageId = options.messageId ?? randomUUID();
 		const mode = options.mode ?? "queue";
 		const source = options.fromUser ? "user" : "system";
 		const send = async (): Promise<CaptainSendResult> => {
+			// Checked here, not before the duplicate check: a retry of a message the captain
+			// already has is answered as a duplicate even if the captain was archived since.
+			if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
 			const delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
 			sup.announceCaptainMessage(
 				captain.threadId,
