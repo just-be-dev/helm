@@ -1,0 +1,228 @@
+/**
+ * `~/.helm/config.json`: type, defaults, and pure helpers. Loading from disk lives in
+ * `src/store/config.ts`; this file has no I/O so the extension and the daemon share it.
+ */
+
+import type { CrewModelPolicy, ModelRef } from "./model.ts";
+
+/** The config file as written by the user: every field optional, models as "provider/id" strings. */
+export interface HelmConfigFile {
+	models?: {
+		bridge?: string;
+		captain?: string;
+		crew?: { coding?: string; simple?: string; trivial?: string };
+	};
+	router?: {
+		classifiers?: string[];
+		minConfidence?: number;
+		minMargin?: number;
+		timeoutMs?: number;
+		/** How many recent corrections are passed to the classifier as examples. */
+		maxCorrections?: number;
+	};
+	limits?: {
+		maxRunningThreads?: number;
+		maxCrewPerCaptain?: number;
+		idleStopSeconds?: number;
+	};
+	digest?: { widgetLines?: number };
+	pi?: {
+		/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
+		command?: string;
+		/** Extra arguments appended to every child's command line. */
+		extraArgs?: string[];
+	};
+}
+
+/** The resolved config: defaults applied. */
+export interface HelmConfig {
+	models: {
+		bridge: string;
+		captain: string;
+		crew: { coding: string; simple: string; trivial: string };
+	};
+	router: {
+		classifiers: string[];
+		minConfidence: number;
+		minMargin: number;
+		timeoutMs: number;
+		maxCorrections: number;
+	};
+	limits: {
+		maxRunningThreads: number;
+		maxCrewPerCaptain: number;
+		idleStopSeconds: number;
+	};
+	digest: { widgetLines: number };
+	pi: { command: string; extraArgs: string[] };
+}
+
+export const DEFAULT_CONFIG: HelmConfig = {
+	models: {
+		bridge: "anthropic/claude-sonnet-5-5",
+		captain: "anthropic/claude-opus-5-5",
+		crew: {
+			coding: "anthropic/claude-opus-5-5",
+			simple: "anthropic/claude-sonnet-5-5",
+			trivial: "anthropic/claude-haiku-5-5",
+		},
+	},
+	router: {
+		classifiers: [
+			"cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+			"cloudflare-workers-ai/@cf/cloudflare/clef",
+			"openrouter/cloudflare/clef",
+			"typesafe/jev-latest",
+		],
+		minConfidence: 0.7,
+		minMargin: 0.2,
+		timeoutMs: 3000,
+		maxCorrections: 10,
+	},
+	limits: {
+		maxRunningThreads: 6,
+		maxCrewPerCaptain: 12,
+		idleStopSeconds: 300,
+	},
+	digest: { widgetLines: 6 },
+	pi: { command: "pi", extraArgs: [] },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Apply defaults to a parsed config file. Fields of the wrong type are ignored (and reported
+ * in `warnings`) rather than failing, so a typo never stops helmd.
+ */
+export function resolveConfig(file: unknown): { config: HelmConfig; warnings: string[] } {
+	const warnings: string[] = [];
+	const config = structuredClone(DEFAULT_CONFIG);
+	if (file === undefined || file === null) return { config, warnings };
+	if (!isRecord(file)) {
+		warnings.push("config.json: expected an object; using defaults");
+		return { config, warnings };
+	}
+
+	const take = <T>(path: string, value: unknown, check: (v: unknown) => v is T, apply: (v: T) => void): void => {
+		if (value === undefined) return;
+		if (check(value)) apply(value);
+		else warnings.push(`config.json: ignoring ${path} (wrong type)`);
+	};
+	const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+	const isModel = (v: unknown): v is string => isString(v) && parseModelRef(v) !== undefined;
+	const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+	const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+	const section = (name: string): Record<string, unknown> | undefined => {
+		const value = file[name];
+		if (value === undefined) return undefined;
+		if (isRecord(value)) return value;
+		warnings.push(`config.json: ignoring ${name} (expected an object)`);
+		return undefined;
+	};
+
+	const models = section("models");
+	if (models) {
+		take("models.bridge", models.bridge, isModel, (v) => {
+			config.models.bridge = v;
+		});
+		take("models.captain", models.captain, isModel, (v) => {
+			config.models.captain = v;
+		});
+		if (isRecord(models.crew)) {
+			const crew = models.crew;
+			take("models.crew.coding", crew.coding, isModel, (v) => {
+				config.models.crew.coding = v;
+			});
+			take("models.crew.simple", crew.simple, isModel, (v) => {
+				config.models.crew.simple = v;
+			});
+			take("models.crew.trivial", crew.trivial, isModel, (v) => {
+				config.models.crew.trivial = v;
+			});
+		} else if (models.crew !== undefined) warnings.push("config.json: ignoring models.crew (expected an object)");
+	}
+
+	const router = section("router");
+	if (router) {
+		take("router.classifiers", router.classifiers, isStringArray, (v) => {
+			config.router.classifiers = v;
+		});
+		take("router.minConfidence", router.minConfidence, isNumber, (v) => {
+			config.router.minConfidence = v;
+		});
+		take("router.minMargin", router.minMargin, isNumber, (v) => {
+			config.router.minMargin = v;
+		});
+		take("router.timeoutMs", router.timeoutMs, isNumber, (v) => {
+			config.router.timeoutMs = v;
+		});
+		take("router.maxCorrections", router.maxCorrections, isNumber, (v) => {
+			config.router.maxCorrections = v;
+		});
+	}
+
+	const limits = section("limits");
+	if (limits) {
+		take("limits.maxRunningThreads", limits.maxRunningThreads, isNumber, (v) => {
+			config.limits.maxRunningThreads = v;
+		});
+		take("limits.maxCrewPerCaptain", limits.maxCrewPerCaptain, isNumber, (v) => {
+			config.limits.maxCrewPerCaptain = v;
+		});
+		take("limits.idleStopSeconds", limits.idleStopSeconds, isNumber, (v) => {
+			config.limits.idleStopSeconds = v;
+		});
+	}
+
+	const digest = section("digest");
+	if (digest) {
+		take("digest.widgetLines", digest.widgetLines, isNumber, (v) => {
+			config.digest.widgetLines = v;
+		});
+	}
+
+	const pi = section("pi");
+	if (pi) {
+		take("pi.command", pi.command, isString, (v) => {
+			config.pi.command = v;
+		});
+		take("pi.extraArgs", pi.extraArgs, isStringArray, (v) => {
+			config.pi.extraArgs = v;
+		});
+	}
+
+	return { config, warnings };
+}
+
+/**
+ * Parse "provider/id" into a ModelRef. The id may itself contain slashes
+ * ("cloudflare-workers-ai/@cf/cloudflare/clef" → provider "cloudflare-workers-ai").
+ */
+export function parseModelRef(value: string): ModelRef | undefined {
+	const slash = value.indexOf("/");
+	if (slash <= 0 || slash === value.length - 1) return undefined;
+	return { provider: value.slice(0, slash), id: value.slice(slash + 1) };
+}
+
+/** Format a ModelRef as "provider/id" (the form `pi --model` accepts). */
+export function formatModelRef(ref: ModelRef): string {
+	return `${ref.provider}/${ref.id}`;
+}
+
+/** Parse, throwing on a malformed reference. Use for values that passed `resolveConfig`. */
+export function mustParseModelRef(value: string): ModelRef {
+	const ref = parseModelRef(value);
+	if (!ref) throw new Error(`Invalid model reference "${value}" (expected "provider/id")`);
+	return ref;
+}
+
+/** The crew model policy from config. */
+export function crewModelPolicy(config: HelmConfig): CrewModelPolicy {
+	return {
+		coding: mustParseModelRef(config.models.crew.coding),
+		simple: mustParseModelRef(config.models.crew.simple),
+		trivial: mustParseModelRef(config.models.crew.trivial),
+	};
+}

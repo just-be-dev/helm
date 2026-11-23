@@ -1,0 +1,228 @@
+/**
+ * The helmd socket server: newline-delimited JSON-RPC 2.0 over a Unix socket.
+ *
+ * Per connection: the first request must be `hello` (role, protocol version, and for captain
+ * and crew children the thread id and token). Every later request is checked against
+ * METHOD_ROLES and dispatched through the HandlerRegistry. Requests on one connection run
+ * concurrently; responses carry the request id.
+ */
+
+import { randomUUID } from "node:crypto";
+import { chmodSync, rmSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { ErrorCode, HelmError } from "../protocol/errors.ts";
+import {
+	encodeLine,
+	isNotification,
+	isRequest,
+	type JsonRpcFailure,
+	type JsonRpcId,
+	type JsonRpcSuccess,
+	LineReader,
+} from "../protocol/jsonrpc.ts";
+import {
+	type HelloParams,
+	type HelloResult,
+	isHelmMethod,
+	METHOD_ROLES,
+	PROTOCOL_VERSION,
+} from "../protocol/methods.ts";
+import { HELM_ROLES } from "../protocol/model.ts";
+import type { ConnectionInfo, DaemonContext } from "./context.ts";
+import type { HandlerContext } from "./registry.ts";
+
+interface Connection {
+	socket: Socket;
+	info: ConnectionInfo | undefined;
+	cleanups: Array<() => void>;
+	closed: boolean;
+}
+
+export class HelmServer {
+	private server: Server | undefined;
+	private readonly connections = new Set<Connection>();
+	private readonly ctx: DaemonContext;
+	private accepting = true;
+
+	constructor(ctx: DaemonContext) {
+		this.ctx = ctx;
+	}
+
+	get connectionCount(): number {
+		return this.connections.size;
+	}
+
+	/** Listen on the socket path with mode 0600. The caller has removed any stale socket. */
+	listen(socketPath: string): Promise<void> {
+		const server = createServer((socket) => this.accept(socket));
+		this.server = server;
+		return new Promise((resolve, reject) => {
+			const previous = process.umask(0o177);
+			server.once("error", (error) => {
+				process.umask(previous);
+				reject(error);
+			});
+			server.listen(socketPath, () => {
+				process.umask(previous);
+				try {
+					chmodSync(socketPath, 0o600);
+				} catch {
+					// best effort; umask already applied
+				}
+				resolve();
+			});
+		});
+	}
+
+	/** Stop accepting, close every connection, remove the socket file. */
+	async close(socketPath: string): Promise<void> {
+		this.accepting = false;
+		const server = this.server;
+		// server.close() only calls back once every connection is gone, so drop them first.
+		const closed = server ? new Promise<void>((resolve) => server.close(() => resolve())) : Promise.resolve();
+		for (const conn of this.connections) this.closeConnection(conn);
+		for (const conn of this.connections) conn.socket.destroy();
+		this.connections.clear();
+		await closed;
+		rmSync(socketPath, { force: true });
+	}
+
+	private accept(socket: Socket): void {
+		if (!this.accepting) {
+			socket.destroy();
+			return;
+		}
+		const conn: Connection = { socket, info: undefined, cleanups: [], closed: false };
+		this.connections.add(conn);
+		const reader = new LineReader((line) => this.handleLine(conn, line));
+		socket.on("data", (chunk) => {
+			try {
+				reader.push(chunk);
+			} catch (error) {
+				this.ctx.log.warn("dropping connection with oversized line", (error as Error).message);
+				socket.destroy();
+			}
+		});
+		socket.on("error", () => {
+			// peer vanished; "close" follows
+		});
+		socket.on("close", () => {
+			this.closeConnection(conn);
+			this.connections.delete(conn);
+		});
+	}
+
+	private closeConnection(conn: Connection): void {
+		if (conn.closed) return;
+		conn.closed = true;
+		for (const cleanup of conn.cleanups.splice(0)) {
+			try {
+				cleanup();
+			} catch (error) {
+				this.ctx.log.warn("connection cleanup failed", error);
+			}
+		}
+	}
+
+	private send(conn: Connection, message: unknown): void {
+		if (conn.closed || conn.socket.destroyed) return;
+		conn.socket.write(encodeLine(message));
+	}
+
+	private sendError(conn: Connection, id: JsonRpcId | null, error: HelmError): void {
+		const failure: JsonRpcFailure = { jsonrpc: "2.0", id, error: error.toJSON() };
+		this.send(conn, failure);
+	}
+
+	private handleLine(conn: Connection, line: string): void {
+		let message: unknown;
+		try {
+			message = JSON.parse(line);
+		} catch {
+			this.sendError(conn, null, new HelmError(ErrorCode.ParseError, "invalid JSON"));
+			return;
+		}
+		if (isNotification(message)) return; // clients have nothing to notify helmd about
+		if (!isRequest(message)) {
+			this.sendError(conn, null, new HelmError(ErrorCode.InvalidRequest, "expected a JSON-RPC request"));
+			return;
+		}
+		void this.handleRequest(conn, message.id, message.method, message.params);
+	}
+
+	private async handleRequest(conn: Connection, id: JsonRpcId, method: string, params: unknown): Promise<void> {
+		const afterResponse: Array<() => void> = [];
+		try {
+			let result: unknown;
+			if (method === "hello") {
+				result = this.hello(conn, (params ?? {}) as HelloParams);
+			} else {
+				const info = conn.info;
+				if (!info) throw new HelmError(ErrorCode.Unauthorized, "send hello first");
+				if (!isHelmMethod(method)) throw new HelmError(ErrorCode.MethodNotFound, `unknown method ${method}`);
+				if (!METHOD_ROLES[method].includes(info.role)) {
+					throw new HelmError(ErrorCode.Forbidden, `${info.role} connections may not call ${method}`);
+				}
+				const hctx: HandlerContext = {
+					conn: info,
+					daemon: this.ctx,
+					notify: (m, p) => this.send(conn, { jsonrpc: "2.0", method: m, params: p }),
+					onClose: (cleanup) => {
+						if (conn.closed) cleanup();
+						else conn.cleanups.push(cleanup);
+					},
+					afterResponse: (fn) => afterResponse.push(fn),
+				};
+				result = await this.ctx.handlers.dispatch(method, params, hctx);
+			}
+			const success: JsonRpcSuccess = { jsonrpc: "2.0", id, result: result ?? {} };
+			this.send(conn, success);
+			for (const fn of afterResponse) fn();
+		} catch (error) {
+			const helmError = HelmError.from(error);
+			if (helmError.code === ErrorCode.InternalError) this.ctx.log.error(`${method} failed`, error);
+			this.sendError(conn, id, helmError);
+		}
+	}
+
+	private hello(conn: Connection, params: HelloParams): HelloResult {
+		if (conn.info) throw new HelmError(ErrorCode.InvalidRequest, "hello already done on this connection");
+		if (params.protocolVersion !== PROTOCOL_VERSION) {
+			throw new HelmError(
+				ErrorCode.VersionMismatch,
+				`protocol version ${params.protocolVersion} not supported (helmd speaks ${PROTOCOL_VERSION})`,
+				{ protocolVersion: PROTOCOL_VERSION },
+			);
+		}
+		if (!HELM_ROLES.includes(params.role)) throw new HelmError(ErrorCode.InvalidParams, `unknown role ${params.role}`);
+
+		const info: ConnectionInfo = { id: randomUUID(), role: params.role };
+		const result: HelloResult = {
+			protocolVersion: PROTOCOL_VERSION,
+			daemon: this.ctx.info,
+			connectionId: info.id,
+			role: params.role,
+		};
+		if (params.role === "captain" || params.role === "crew") {
+			const { threadId, token } = params;
+			if (!threadId || !token || !this.ctx.tokens.verify(threadId, token)) {
+				throw new HelmError(ErrorCode.Unauthorized, "invalid thread id or token");
+			}
+			const thread = this.ctx.store.getThread(threadId);
+			const captain = thread ? this.ctx.store.getCaptain(thread.captainId) : undefined;
+			if (!thread || !captain) throw new HelmError(ErrorCode.Unauthorized, `unknown thread ${threadId}`);
+			if (thread.role !== params.role) {
+				throw new HelmError(
+					ErrorCode.Unauthorized,
+					`thread ${threadId} is a ${thread.role} thread, not ${params.role}`,
+				);
+			}
+			info.threadId = thread.id;
+			info.captainId = captain.id;
+			result.self = { thread, captain, drivePath: this.ctx.store.captainPaths(captain.id).drive };
+		}
+		conn.info = info;
+		this.ctx.log.debug(`hello ${info.role}${info.threadId ? ` ${info.threadId}` : ""}`, params.client);
+		return result;
+	}
+}

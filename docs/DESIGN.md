@@ -15,15 +15,15 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 
 ## Terms
 
-| Term | Meaning |
-| --- | --- |
-| Bridge | The one Pi session you type in. Runs the Helm extension in the `bridge` role. |
-| Captain | A long-lived Pi session that coordinates one area or feature. Never does the work itself unless its rules say so. |
-| Crew thread | A full Pi session a captain started for one piece of work. |
-| Thread | A captain or a crew thread: one Pi session file plus Helm metadata. |
-| Drive | A captain's folder of rules, plan, digest, and reports. |
-| Digest | Per captain: a headline, what needs you, what is in progress, what is done. Global: the roll-up of all captains. |
-| `helmd` | The supervisor daemon. Owns all threads and state. |
+| Term        | Meaning                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| Bridge      | The one Pi session you type in. Runs the Helm extension in the `bridge` role.                                     |
+| Captain     | A long-lived Pi session that coordinates one area or feature. Never does the work itself unless its rules say so. |
+| Crew thread | A full Pi session a captain started for one piece of work.                                                        |
+| Thread      | A captain or a crew thread: one Pi session file plus Helm metadata.                                               |
+| Drive       | A captain's folder of rules, plan, digest, and reports.                                                           |
+| Digest      | Per captain: a headline, what needs you, what is in progress, what is done. Global: the roll-up of all captains.  |
+| `helmd`     | The supervisor daemon. Owns all threads and state.                                                                |
 
 ## Architecture
 
@@ -115,46 +115,62 @@ marked `interrupted`, and its captain is told on the next start.
 type ThreadState = "idle" | "running" | "needs_input" | "interrupted" | "error" | "stopped" | "archived";
 
 interface Captain {
-  id: string;            // slug, unique
-  name: string;          // display name
-  alias?: string;        // short name for addressing, e.g. "mob"
-  purpose: string;       // one or two sentences; the router's main signal
-  projectDir?: string;   // crew threads start from this directory
-  model: ModelRef;       // the captain's own model
-  crewModels: CrewModelPolicy;
-  threadId: string;      // the captain's own thread
-  state: "active" | "archived";
-  createdAt: string; updatedAt: string;
+	id: string; // slug, unique
+	name: string; // display name
+	alias?: string; // short name for addressing, e.g. "mob"
+	purpose: string; // one or two sentences; the router's main signal
+	projectDir?: string; // crew threads start from this directory
+	model: ModelRef; // the captain's own model
+	crewModels: CrewModelPolicy;
+	threadId: string; // the captain's own thread
+	state: "active" | "archived";
+	createdAt: string;
+	updatedAt: string;
 }
 
 interface Thread {
-  id: string;            // e.g. "board-12"
-  captainId: string;
-  role: "captain" | "crew";
-  name: string;          // short, human
-  task?: string;         // the first message (crew)
-  cwd: string;
-  worktree?: { path: string; branch: string; baseBranch: string; repo: string };
-  model: ModelRef; thinking: ThinkingLevel;
-  sessionFile: string;
-  state: ThreadState;
-  lastReply?: string;    // final assistant text of the last turn, truncated
-  needs?: string;        // what it waits on, when needs_input
-  usage: { turns: number; inputTokens: number; outputTokens: number; costUsd: number };
-  createdAt: string; updatedAt: string;
+	id: string; // e.g. "board-12"
+	captainId: string;
+	role: "captain" | "crew";
+	name: string; // short, human
+	task?: string; // the first message (crew)
+	cwd: string;
+	worktree?: { path: string; branch: string; baseBranch: string; repo: string };
+	model: ModelRef;
+	thinking: ThinkingLevel;
+	sessionFile: string;
+	state: ThreadState;
+	lastReply?: string; // final assistant text of the last turn, truncated
+	needs?: string; // what it waits on, when needs_input
+	usage: { turns: number; inputTokens: number; outputTokens: number; costUsd: number };
+	createdAt: string;
+	updatedAt: string;
 }
 
-interface Digest {        // per captain
-  headline: string;       // one line, at most 100 characters
-  needsYou: DigestItem[]; // decisions and blockers that are the user's
-  inProgress: DigestItem[];
-  done: DigestItem[];     // recent; helmd trims to the last 10
-  updatedAt: string;
+interface Digest {
+	// per captain
+	headline: string; // one line, at most 100 characters
+	needsYou: DigestItem[]; // decisions and blockers that are the user's
+	inProgress: DigestItem[];
+	done: DigestItem[]; // recent; helmd trims to the last 10
+	updatedAt: string;
 }
-interface DigestItem { id: string; text: string; threadId?: string; link?: string }
+interface DigestItem {
+	id: string;
+	text: string;
+	threadId?: string;
+	link?: string;
+}
 
-interface ModelRef { provider: string; id: string }
-interface CrewModelPolicy { coding: ModelRef; simple: ModelRef; trivial: ModelRef }
+interface ModelRef {
+	provider: string;
+	id: string;
+}
+interface CrewModelPolicy {
+	coding: ModelRef;
+	simple: ModelRef;
+	trivial: ModelRef;
+}
 ```
 
 ## The router
@@ -201,8 +217,8 @@ The router talks to an interface, not to a model:
 
 ```ts
 interface RouteClassifier {
-  readonly label: string; // e.g. "clef"
-  classify(input: RouteInput, signal: AbortSignal): Promise<RouteScores | undefined>; // undefined = unavailable
+	readonly label: string; // e.g. "clef"
+	classify(input: RouteInput, signal: AbortSignal): Promise<RouteScores | undefined>; // undefined = unavailable
 }
 ```
 
@@ -211,8 +227,12 @@ model of `router.classifiers` in `config.json`. The default list is Cloudflare C
 TypeSafe Jev where credentials exist:
 
 ```json
-["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef",
- "openrouter/cloudflare/clef", "typesafe/jev-latest"]
+[
+	"cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+	"cloudflare-workers-ai/@cf/cloudflare/clef",
+	"openrouter/cloudflare/clef",
+	"typesafe/jev-latest"
+]
 ```
 
 Requests to Clef go through **Cloudflare AI Gateway** when `CLOUDFLARE_GATEWAY_ID` is set
@@ -235,17 +255,17 @@ plan.
 
 Captain tools (all call `helmd`):
 
-| Tool | Does |
-| --- | --- |
-| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking`, `worktree` (default true when the project is a git repo), `baseBranch`. |
-| `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
-| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a seq. |
-| `crew_list` | The crew with states. |
-| `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
-| `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. |
-| `needs_you` | Shortcut: add or resolve one needs-you item. |
-| `schedule` | Wake the captain later or on a schedule with a task (interval or daily time). |
-| `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only). |
+| Tool                             | Does                                                                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crew_start`                     | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking`, `worktree` (default true when the project is a git repo), `baseBranch`. |
+| `crew_send`                      | Message a crew thread (`queue`, `steer`, or `interrupt`).                                                                                                                             |
+| `crew_read`                      | A crew thread's state, last reply, and optionally its transcript since a seq.                                                                                                         |
+| `crew_list`                      | The crew with states.                                                                                                                                                                 |
+| `crew_stop`, `crew_archive`      | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`).                                                                                                    |
+| `digest_set`                     | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest.                                                                                           |
+| `needs_you`                      | Shortcut: add or resolve one needs-you item.                                                                                                                                          |
+| `schedule`                       | Wake the captain later or on a schedule with a task (interval or daily time).                                                                                                         |
+| `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only).                                                                                                                        |
 
 The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools.
 
@@ -257,13 +277,13 @@ threads as needed.
 
 **Model policy.** Defaults, overridable per captain and in `config.json`:
 
-| Use | Model |
-| --- | --- |
-| Bridge (escalation, status questions) | `anthropic/claude-sonnet-5-5` |
-| Captain | `anthropic/claude-opus-5-5` |
-| Crew, `coding` | `anthropic/claude-opus-5-5` |
+| Use                                                          | Model                         |
+| ------------------------------------------------------------ | ----------------------------- |
+| Bridge (escalation, status questions)                        | `anthropic/claude-sonnet-5-5` |
+| Captain                                                      | `anthropic/claude-opus-5-5`   |
+| Crew, `coding`                                               | `anthropic/claude-opus-5-5`   |
 | Crew, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
-| Crew, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
+| Crew, `trivial` (lookups, renames, formatting)               | `anthropic/claude-haiku-5-5`  |
 
 ## Crew threads
 
@@ -286,11 +306,11 @@ children itself: it cancels them and tells the thread to use `ask_captain` inste
 
 `captain.send` and `thread.send` take a mode:
 
-| Mode | Idle thread | Running thread |
-| --- | --- | --- |
-| `queue` (default) | starts a turn | Pi `follow_up`: delivered when the current run finishes |
-| `steer` | starts a turn | Pi `steer`: delivered after the current assistant turn and its tool calls |
-| `interrupt` | starts a turn | abort the run, then start a turn with the message |
+| Mode              | Idle thread   | Running thread                                                            |
+| ----------------- | ------------- | ------------------------------------------------------------------------- |
+| `queue` (default) | starts a turn | Pi `follow_up`: delivered when the current run finishes                   |
+| `steer`           | starts a turn | Pi `steer`: delivered after the current assistant turn and its tool calls |
+| `interrupt`       | starts a turn | abort the run, then start a turn with the message                         |
 
 ## Digest
 
@@ -353,14 +373,18 @@ and the extension.
 
 ```json
 {
-  "models": {
-    "bridge": "anthropic/claude-sonnet-5-5",
-    "captain": "anthropic/claude-opus-5-5",
-    "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" }
-  },
-  "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
-  "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300 },
-  "digest": { "widgetLines": 6 }
+	"models": {
+		"bridge": "anthropic/claude-sonnet-5-5",
+		"captain": "anthropic/claude-opus-5-5",
+		"crew": {
+			"coding": "anthropic/claude-opus-5-5",
+			"simple": "anthropic/claude-sonnet-5-5",
+			"trivial": "anthropic/claude-haiku-5-5"
+		}
+	},
+	"router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
+	"limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300 },
+	"digest": { "widgetLines": 6 }
 }
 ```
 

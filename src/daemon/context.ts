@@ -1,0 +1,81 @@
+/**
+ * What helmd gives method handlers and plugins. WP2's supervisor is a DaemonPlugin: it receives
+ * a DaemonContext, registers handlers on `ctx.handlers`, and returns a disposer that stops its
+ * children on shutdown.
+ */
+
+import type { HelmConfig } from "../protocol/config.ts";
+import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
+import type { DaemonInfo } from "../protocol/methods.ts";
+import type { Captain, HelmRole, Thread } from "../protocol/model.ts";
+import type { PiChildFactory } from "../pi-child/types.ts";
+import type { EventLog } from "../store/event-log.ts";
+import type { HelmPaths } from "../store/paths.ts";
+import type { RoutingLog } from "../store/routing-log.ts";
+import type { HelmStore } from "../store/store.ts";
+import type { HandlerRegistry } from "./registry.ts";
+import type { Logger } from "./log.ts";
+
+/** The identified peer of one socket connection. */
+export interface ConnectionInfo {
+	id: string;
+	role: HelmRole;
+	/** For captain and crew connections. */
+	threadId?: string;
+	captainId?: string;
+}
+
+/** Child tokens: helmd issues one per thread and checks it in `hello`. */
+export interface TokenRegistry {
+	/** Issue (or return the existing) token for a thread. Put it in the child's `HELM_TOKEN`. */
+	issue(threadId: string): string;
+	/** Thread id the token belongs to, if any. */
+	verify(threadId: string, token: string): boolean;
+	revoke(threadId: string): void;
+}
+
+export interface DaemonContext {
+	readonly info: DaemonInfo;
+	readonly paths: HelmPaths;
+	readonly store: HelmStore;
+	readonly events: EventLog;
+	readonly routing: RoutingLog;
+	readonly handlers: HandlerRegistry;
+	readonly tokens: TokenRegistry;
+	readonly log: Logger;
+	/** Creates Pi children. Real by default; tests pass the fake. */
+	readonly piChildFactory: PiChildFactory;
+	/** Current config (re-read by `reloadConfig`). */
+	config(): HelmConfig;
+	configWarnings(): string[];
+	reloadConfig(): HelmConfig;
+	/** Append an event to the log and push it to subscribers. Returns the stored event. */
+	publish(event: HelmEventInput): HelmEvent;
+	/** Listen to every published event in-process (e.g. to rewrite the global digest). */
+	onEvent(listener: (event: HelmEvent) => void): () => void;
+	/**
+	 * Live counters the supervisor owns; `status` reports them. The skeleton returns zeros until
+	 * a plugin calls `setRuntimeStats`.
+	 */
+	runtimeStats(): RuntimeStats;
+	setRuntimeStats(provider: () => RuntimeStats): void;
+	/** Begin a clean shutdown (same as the `shutdown` method). */
+	shutdown(reason: string): Promise<void>;
+}
+
+export interface RuntimeStats {
+	/** Turns waiting for a slot under limits.maxRunningThreads. */
+	waiting: number;
+	/** Live Pi child processes. */
+	processes: number;
+}
+
+/** A unit of helmd functionality. Returns an optional disposer run on shutdown (in reverse order). */
+export type DaemonPlugin = (ctx: DaemonContext) => Disposer | undefined | Promise<Disposer | undefined>;
+export type Disposer = () => void | Promise<void>;
+
+/** Scoping helpers shared by handlers. */
+export interface Scoped {
+	captain: Captain;
+	thread?: Thread;
+}

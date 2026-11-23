@@ -1,0 +1,43 @@
+{
+	"name": "helm",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Helm: a meta-orchestrator built on Pi. One bridge thread, captains, crew threads, and the helmd supervisor.",
+	"type": "module",
+	"license": "MIT",
+	"engines": {
+		"node": ">=24"
+	},
+	"keywords": [
+		"pi-package"
+	],
+	"pi": {
+		"extensions": [
+			"./src/extension/index.ts"
+		]
+	},
+	"exports": {
+		"./protocol": "./src/protocol/index.ts",
+		"./client": "./src/client/index.ts",
+		"./pi-child": "./src/pi-child/index.ts",
+		"./pi-child/fake": "./src/pi-child/fake.ts",
+		"./store": "./src/store/index.ts"
+	},
+	"files": [
+		"src",
+		"bin",
+		"docs",
+		"AGENTS.md"
+	],
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.8",
+		"@earendil-works/pi-coding-agent": "1.5.2",
+		"@types/node": "24.19.2",
+		"typebox": "1.3.27",
+		"typescript": "7.0.2"
+	}
+}

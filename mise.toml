@@ -1,0 +1,48 @@
+[settings]
+experimental = true
+pin = true
+
+[tools]
+node = "24.18.1"
+
+[hooks]
+postinstall = "npm install"
+
+[env]
+_.path = "node_modules/.bin"
+
+[tasks.install]
+description = "Install npm dependencies"
+run = "npm install"
+
+[tasks.typecheck]
+description = "Typecheck with tsc (no emit)"
+run = "tsc -p tsconfig.json"
+
+[tasks.lint]
+description = "Lint with Biome"
+run = "biome lint ."
+
+[tasks.format]
+description = "Format with Biome (writes)"
+run = "biome format --write ."
+
+[tasks."format:check"]
+description = "Check formatting with Biome"
+run = "biome format ."
+
+[tasks.test]
+description = "Unit tests (node:test, no paid model calls)"
+run = "node --test --test-reporter=spec --test-timeout=30000 'test/**/*.test.ts'"
+
+[tasks."test:live"]
+description = "Live end-to-end test against the real pi (makes a few cheap Anthropic calls)"
+run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.live.ts'"
+
+[tasks.check]
+description = "Typecheck, lint, test, and format check"
+depends = ["typecheck", "lint", "test", "format:check"]
+
+[tasks.build]
+description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
+run = "rm -rf dist && tsc -p tsconfig.build.json"

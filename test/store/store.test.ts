@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import type { Captain, Thread } from "../../src/protocol/index.ts";
+import {
+	EventLog,
+	HelmStore,
+	RoutingLog,
+	captainThreadId,
+	emptyUsage,
+	helmPaths,
+	loadConfig,
+	normalizeDigest,
+	readJson,
+	renderGlobalDigest,
+	resolveHelmHome,
+	slugify,
+	writeJsonAtomic,
+} from "../../src/store/index.ts";
+import { tempHome, testEnv } from "../helpers.ts";
+
+const now = "2026-01-01T00:00:00.000Z";
+
+function makeCaptain(id: string, extra: Partial<Captain> = {}): Captain {
+	const m = { provider: "anthropic", id: "claude-haiku-4-5" };
+	return {
+		id,
+		name: id[0]!.toUpperCase() + id.slice(1),
+		purpose: `Work on ${id}`,
+		model: m,
+		crewModels: { coding: m, simple: m, trivial: m },
+		threadId: captainThreadId(id),
+		state: "active",
+		createdAt: now,
+		updatedAt: now,
+		...extra,
+	};
+}
+
+function makeThread(store: HelmStore, captainId: string, id: string, extra: Partial<Thread> = {}): Thread {
+	return {
+		id,
+		captainId,
+		role: "crew",
+		name: id,
+		cwd: "/tmp",
+		model: { provider: "anthropic", id: "claude-haiku-4-5" },
+		thinking: "low",
+		sessionFile: store.sessionFileFor(captainId, id),
+		state: "idle",
+		usage: emptyUsage(),
+		createdAt: now,
+		updatedAt: now,
+		...extra,
+	};
+}
+
+describe("paths", () => {
+	it("honors HELM_HOME and HELM_SOCKET", () => {
+		assert.equal(resolveHelmHome({ HELM_HOME: "/x/y" }), "/x/y");
+		const paths = helmPaths("/x/y", { HELM_SOCKET: "/tmp/s.sock" });
+		assert.equal(paths.socket, "/tmp/s.sock");
+		assert.equal(helmPaths("/x/y", {}).socket, "/x/y/run/helm.sock");
+		assert.equal(helmPaths("/x/y", {}).events, "/x/y/events.jsonl");
+	});
+});
+
+describe("HelmStore", () => {
+	let home: string;
+	let cleanup: () => void;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome());
+	});
+	afterEach(() => cleanup());
+
+	it("creates a captain with its Drive and template files, and reloads from disk", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		assert.equal(statSync(home).mode & 0o777, 0o700);
+		const captain = store.createCaptain(makeCaptain("board", { alias: "b" }));
+		const cp = store.captainPaths("board");
+		for (const file of [cp.agentsMd, cp.crewMd, cp.notesMd, cp.digestJson, cp.digestMd, cp.captainJson]) {
+			assert.ok(existsSync(file), file);
+		}
+		for (const dir of [cp.skills, cp.reports, cp.handoffs, cp.threadsDir, cp.sessionsDir])
+			assert.ok(existsSync(dir), dir);
+		assert.match(readFileSync(cp.agentsMd, "utf8"), /Purpose: Work on board/);
+		assert.match(readFileSync(cp.agentsMd, "utf8"), /anthropic\/claude-haiku-4-5/);
+
+		// Existing Drive files are not overwritten.
+		writeFileSync(cp.notesMd, "mine");
+		store.createCaptain(captain);
+		assert.equal(readFileSync(cp.notesMd, "utf8"), "mine");
+
+		store.saveThread(makeThread(store, "board", "board-1"));
+		store.saveThread(makeThread(store, "board", "board-2", { state: "running" }));
+		const reloaded = new HelmStore(helmPaths(home, testEnv(home)));
+		assert.equal(reloaded.getCaptain("board")?.alias, "b");
+		assert.equal(reloaded.findCaptain("B")?.id, "board");
+		assert.equal(reloaded.listThreads({ captainId: "board" }).length, 2);
+		assert.equal(reloaded.allocateThreadId("board"), "board-3");
+		assert.equal(reloaded.allocateCaptainId("Board"), "board-2");
+		assert.equal(reloaded.getThread("board-1")?.sessionFile, join(cp.sessionsDir, "board-1.jsonl"));
+	});
+
+	it("marks running threads interrupted", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		store.createCaptain(makeCaptain("a"));
+		store.saveThread(makeThread(store, "a", "a-1", { state: "running" }));
+		store.saveThread(makeThread(store, "a", "a-2", { state: "idle" }));
+		const changed = store.markInterrupted();
+		assert.deepEqual(
+			changed.map((t) => t.id),
+			["a-1"],
+		);
+		assert.equal(readJson<Thread>(join(store.captainPaths("a").threadsDir, "a-1.json"))?.state, "interrupted");
+	});
+
+	it("filters archived threads unless asked", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		store.createCaptain(makeCaptain("a"));
+		store.saveThread(makeThread(store, "a", "a-1", { state: "archived" }));
+		store.saveThread(makeThread(store, "a", "a-2"));
+		assert.equal(store.listThreads().length, 1);
+		assert.equal(store.listThreads({ includeArchived: true }).length, 2);
+		assert.equal(store.listThreads({ states: ["archived"] }).length, 1);
+	});
+
+	it("writes digests and the global roll-up, needs-you first", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		store.createCaptain(makeCaptain("alpha"));
+		store.createCaptain(makeCaptain("zed"));
+		store.setDigest("zed", { headline: "Waiting on you", needsYou: [{ text: "merge #41?" }] });
+		const digest = store.setDigest("alpha", {
+			headline: "x".repeat(150),
+			done: Array.from({ length: 15 }, (_, i) => ({ text: `d${i}` })),
+		});
+		assert.equal(digest.headline.length, 100);
+		assert.equal(digest.done.length, 10);
+		assert.equal(digest.done[0]?.text, "d5");
+		assert.match(readFileSync(store.captainPaths("zed").digestMd, "utf8"), /## Needs you\n\n- merge #41\?/);
+		const md = store.writeGlobalDigest();
+		assert.ok(md.indexOf("## Zed") < md.indexOf("## Alpha"), md);
+		assert.match(md, /2 captains · 0 running · 1 needs you/);
+		assert.equal(readFileSync(store.paths.globalDigest, "utf8"), md);
+	});
+
+	it("writes reports and schedules", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		store.createCaptain(makeCaptain("a"));
+		const path = store.writeReport("a", "a-1", "Fixed the flake!", "Details.", new Date(now));
+		assert.match(path, /reports\/2026-01-01T00-00-00-000Z-a-1-fixed-the-flake\.md$/);
+		assert.match(readFileSync(path, "utf8"), /^# Fixed the flake!/);
+		assert.deepEqual(store.getSchedules("a"), []);
+		store.saveSchedules("a", [
+			{
+				id: "s1",
+				captainId: "a",
+				task: "t",
+				spec: { kind: "interval", everyMinutes: 5 },
+				enabled: true,
+				createdAt: now,
+				updatedAt: now,
+			},
+		]);
+		assert.equal(store.getSchedules("a")[0]?.id, "s1");
+	});
+
+	it("records unreadable files as load issues instead of failing", () => {
+		const paths = helmPaths(home, testEnv(home));
+		const store = new HelmStore(paths);
+		store.createCaptain(makeCaptain("a"));
+		writeFileSync(join(store.captainPaths("a").threadsDir, "a-9.json"), "{not json");
+		const reloaded = new HelmStore(paths);
+		assert.equal(reloaded.loadIssues.length, 1);
+		assert.equal(reloaded.getCaptain("a")?.id, "a");
+	});
+});
+
+describe("EventLog", () => {
+	let home: string;
+	let cleanup: () => void;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome());
+	});
+	afterEach(() => cleanup());
+
+	it("assigns monotonic seq across reopen and replays from a seq", () => {
+		const path = join(home, "events.jsonl");
+		const log = new EventLog(path, { memoryEvents: 2 });
+		for (let i = 0; i < 5; i++) log.append({ type: "daemon.stopping", reason: `r${i}` });
+		assert.equal(log.headSeq, 5);
+		assert.deepEqual(
+			log.readSince(3).map((e) => e.seq),
+			[4, 5],
+		);
+		// older than the memory window: read from the file
+		assert.deepEqual(
+			log.readSince(0, 2).map((e) => e.seq),
+			[1, 2],
+		);
+		const reopened = new EventLog(path);
+		assert.equal(reopened.headSeq, 5);
+		assert.equal(reopened.append({ type: "daemon.stopping", reason: "x" }).seq, 6);
+		assert.equal(reopened.readSince(6).length, 0);
+	});
+
+	it("skips a torn last line and keeps appending on a new line", () => {
+		const path = join(home, "events.jsonl");
+		const log = new EventLog(path);
+		log.append({ type: "daemon.stopping", reason: "a" });
+		appendFileSync(path, '{"type":"daemon.stopping","seq":2,"ti');
+		const reopened = new EventLog(path);
+		assert.equal(reopened.headSeq, 1);
+		reopened.append({ type: "daemon.stopping", reason: "b" });
+		const again = new EventLog(path);
+		assert.deepEqual(
+			again.readSince(0).map((e) => e.seq),
+			[1, 2],
+		);
+	});
+});
+
+describe("RoutingLog and config", () => {
+	it("appends and reads recent records by kind", () => {
+		const { home, cleanup } = tempHome();
+		try {
+			const log = new RoutingLog(join(home, "routing.jsonl"));
+			log.append({ kind: "decision", time: now, messageId: "m1", text: "hi", step: "classifier", target: "board" });
+			log.append({ kind: "correction", time: now, messageId: "m1", text: "hi", toCaptainId: "warp" });
+			log.append({ kind: "decision", time: now, messageId: "m2", text: "yo", step: "escalation" });
+			assert.equal(log.recent().length, 3);
+			assert.deepEqual(
+				log.recent(10, "decision").map((r) => (r.kind === "decision" ? r.messageId : "")),
+				["m1", "m2"],
+			);
+			assert.equal(log.recent(1)[0]?.kind, "decision");
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("loads config with defaults and survives bad JSON", () => {
+		const { home, cleanup } = tempHome();
+		try {
+			const path = join(home, "config.json");
+			assert.equal(loadConfig(path).config.limits.idleStopSeconds, 300);
+			writeJsonAtomic(path, { limits: { idleStopSeconds: 60 } });
+			assert.equal(loadConfig(path).config.limits.idleStopSeconds, 60);
+			writeFileSync(path, "{");
+			const bad = loadConfig(path);
+			assert.equal(bad.config.limits.idleStopSeconds, 300);
+			assert.equal(bad.warnings.length, 1);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("digest helpers", () => {
+	it("normalizes items and renders an empty roll-up", () => {
+		const d = normalizeDigest({ headline: " a\n b ", needsYou: [{ text: "  " }, { text: "x", id: "keep" }] });
+		assert.equal(d.headline, "a b");
+		assert.deepEqual(
+			d.needsYou.map((i) => i.id),
+			["keep"],
+		);
+		assert.match(renderGlobalDigest([]), /0 captains/);
+		assert.equal(slugify("Warp Agent — Codemode!"), "warp-agent-codemode");
+		assert.equal(slugify("!!!"), "x");
+	});
+});

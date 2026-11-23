@@ -1,0 +1,234 @@
+/**
+ * startDaemon(): assemble helmd. Takes the pid lock, opens the store and logs, registers core
+ * handlers, runs plugins (WP2's supervisor), stubs the remaining methods, marks interrupted
+ * threads, listens on the socket, and shuts down cleanly on a signal or `shutdown`.
+ */
+
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { rmSync } from "node:fs";
+import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
+import type { DaemonInfo } from "../protocol/methods.ts";
+import { helmVersion } from "../protocol/version.ts";
+import { createPiChild } from "../pi-child/rpc-child.ts";
+import type { PiChildFactory } from "../pi-child/types.ts";
+import { type LoadedConfig, loadConfig } from "../store/config.ts";
+import { EventLog } from "../store/event-log.ts";
+import { ensureDir } from "../store/fs.ts";
+import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
+import { RoutingLog } from "../store/routing-log.ts";
+import { HelmStore } from "../store/store.ts";
+import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, TokenRegistry } from "./context.ts";
+import { registerCoreHandlers } from "./core-handlers.ts";
+import { DaemonAlreadyRunningError, acquirePidLock, socketAlive } from "./lock.ts";
+import { createFileLogger, type Logger } from "./log.ts";
+import { HandlerRegistry } from "./registry.ts";
+import { HelmServer } from "./server.ts";
+
+export interface StartDaemonOptions {
+	/** HELM_HOME; default from the environment. */
+	home?: string;
+	/** Environment used for HELM_SOCKET and defaults. Default `process.env`. */
+	env?: NodeJS.ProcessEnv;
+	plugins?: DaemonPlugin[];
+	piChildFactory?: PiChildFactory;
+	logger?: Logger;
+	/** Echo the log to stderr. */
+	foreground?: boolean;
+	/** Install SIGTERM/SIGINT/SIGHUP handlers. Default false (main.ts sets it). */
+	handleSignals?: boolean;
+	/** Time each plugin disposer gets on shutdown. Default 15 s. */
+	disposeTimeoutMs?: number;
+}
+
+export interface RunningDaemon {
+	readonly ctx: DaemonContext;
+	readonly paths: HelmPaths;
+	/** Resolves when the daemon has shut down. */
+	readonly closed: Promise<void>;
+	shutdown(reason?: string): Promise<void>;
+}
+
+class Tokens implements TokenRegistry {
+	private readonly tokens = new Map<string, string>();
+	issue(threadId: string): string {
+		let token = this.tokens.get(threadId);
+		if (!token) {
+			token = randomBytes(24).toString("base64url");
+			this.tokens.set(threadId, token);
+		}
+		return token;
+	}
+	verify(threadId: string, token: string): boolean {
+		const expected = this.tokens.get(threadId);
+		if (!expected || expected.length !== token.length) return false;
+		return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+	}
+	revoke(threadId: string): void {
+		this.tokens.delete(threadId);
+	}
+}
+
+export { DaemonAlreadyRunningError };
+
+export async function startDaemon(options: StartDaemonOptions = {}): Promise<RunningDaemon> {
+	const env = options.env ?? process.env;
+	const home = options.home ?? resolveHelmHome(env);
+	const paths = helmPaths(home, env);
+	if (Buffer.byteLength(paths.socket) > MAX_SOCKET_PATH_BYTES) {
+		throw new Error(
+			`socket path is ${Buffer.byteLength(paths.socket)} bytes, over the ${MAX_SOCKET_PATH_BYTES}-byte limit: ${paths.socket}. Set HELM_SOCKET to a shorter path.`,
+		);
+	}
+	ensureDir(paths.home, 0o700);
+	ensureDir(paths.runDir, 0o700);
+
+	const releaseLock = acquirePidLock(paths.pid);
+	try {
+		if (await socketAlive(paths.socket)) {
+			throw new DaemonAlreadyRunningError(undefined, `socket ${paths.socket} is answering`);
+		}
+		rmSync(paths.socket, { force: true });
+	} catch (error) {
+		releaseLock();
+		throw error;
+	}
+
+	const log = options.logger ?? createFileLogger({ path: paths.log, echo: options.foreground === true });
+	let server: HelmServer | undefined;
+	try {
+		let loaded: LoadedConfig = loadConfig(paths.config);
+		for (const warning of loaded.warnings) log.warn(warning);
+		const store = new HelmStore(paths);
+		for (const issue of store.loadIssues) log.warn(`could not read ${issue.path}: ${issue.error}`);
+		const events = new EventLog(paths.events);
+		const routing = new RoutingLog(paths.routing);
+		const handlers = new HandlerRegistry();
+		const tokens = new Tokens();
+		const listeners = new Set<(event: HelmEvent) => void>();
+		let statsProvider: () => RuntimeStats = () => ({ waiting: 0, processes: 0 });
+		const info: DaemonInfo = {
+			pid: process.pid,
+			version: helmVersion(),
+			startedAt: new Date().toISOString(),
+			home: paths.home,
+			socket: paths.socket,
+		};
+
+		let shutdownPromise: Promise<void> | undefined;
+		let resolveClosed!: () => void;
+		const closed = new Promise<void>((resolve) => {
+			resolveClosed = resolve;
+		});
+		const disposers: Disposer[] = [];
+
+		const ctx: DaemonContext = {
+			info,
+			paths,
+			store,
+			events,
+			routing,
+			handlers,
+			tokens,
+			log,
+			piChildFactory: options.piChildFactory ?? createPiChild,
+			config: () => loaded.config,
+			configWarnings: () => loaded.warnings,
+			reloadConfig: () => {
+				loaded = loadConfig(paths.config);
+				for (const warning of loaded.warnings) log.warn(warning);
+				return loaded.config;
+			},
+			publish: (input: HelmEventInput) => {
+				const event = events.append(input);
+				for (const listener of [...listeners]) {
+					try {
+						listener(event);
+					} catch (error) {
+						log.error(`event listener failed on ${event.type}`, error);
+					}
+				}
+				return event;
+			},
+			onEvent: (listener) => {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			runtimeStats: () => statsProvider(),
+			setRuntimeStats: (provider) => {
+				statsProvider = provider;
+			},
+			shutdown: (reason) => {
+				shutdownPromise ??= (async () => {
+					log.info(`shutting down: ${reason}`);
+					try {
+						ctx.publish({ type: "daemon.stopping", reason });
+					} catch (error) {
+						log.error("could not publish daemon.stopping", error);
+					}
+					const timeoutMs = options.disposeTimeoutMs ?? 15_000;
+					for (const dispose of disposers.reverse()) {
+						try {
+							await Promise.race([
+								Promise.resolve(dispose()),
+								new Promise((resolve) => setTimeout(resolve, timeoutMs).unref()),
+							]);
+						} catch (error) {
+							log.error("plugin dispose failed", error);
+						}
+					}
+					await server?.close(paths.socket);
+					releaseLock();
+					log.info("stopped");
+					resolveClosed();
+				})();
+				return shutdownPromise;
+			},
+		};
+
+		registerCoreHandlers(handlers, ctx);
+		for (const plugin of options.plugins ?? []) {
+			const dispose = await plugin(ctx);
+			if (dispose) disposers.push(dispose);
+		}
+		handlers.stubRemaining();
+
+		const interrupted = store.markInterrupted();
+		for (const thread of interrupted) {
+			ctx.publish({
+				type: "thread.state",
+				captainId: thread.captainId,
+				threadId: thread.id,
+				state: "interrupted",
+				prev: "running",
+			});
+		}
+
+		server = new HelmServer(ctx);
+		await server.listen(paths.socket);
+		ctx.publish({
+			type: "daemon.started",
+			pid: process.pid,
+			version: info.version,
+			interrupted: interrupted.map((t) => t.id),
+		});
+		log.info(
+			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listCaptains().length} captains, ${interrupted.length} interrupted)`,
+		);
+
+		if (options.handleSignals) {
+			const onSignal = (signal: string): void => {
+				void ctx.shutdown(`signal ${signal}`);
+			};
+			for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(signal, onSignal);
+			void closed.then(() => {
+				for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.off(signal, onSignal);
+			});
+		}
+
+		return { ctx, paths, closed, shutdown: (reason = "requested") => ctx.shutdown(reason) };
+	} catch (error) {
+		await server?.close(paths.socket).catch(() => undefined);
+		releaseLock();
+		throw error;
+	}
+}

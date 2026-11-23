@@ -1,0 +1,561 @@
+/**
+ * Every helmd method with its params, result, and the roles allowed to call it.
+ *
+ * Conventions:
+ * - For a `captain` or `crew` connection, an omitted `captainId` / `threadId` means "my own"
+ *   (taken from `hello`). `bridge` and `cli` connections must pass them.
+ * - A `captain` connection may only act on its own captain and its own crew threads; a `crew`
+ *   connection only on its own thread. Handlers enforce this scoping; the server enforces the
+ *   role table in `METHOD_ROLES`.
+ * - Results are always objects so fields can be added later.
+ */
+
+import type { HelmConfig } from "./config.ts";
+import type { HelmEvent, HelmEventType } from "./events.ts";
+import type {
+	Captain,
+	CaptainDigest,
+	CaptainLimits,
+	CrewKind,
+	CrewModelPolicy,
+	DeliveryMode,
+	DeliveryOutcome,
+	Digest,
+	DigestInput,
+	DigestItemInput,
+	HelmRole,
+	ModelRef,
+	RoutingCorrectionRecord,
+	RoutingDecisionRecord,
+	RoutingRecord,
+	Schedule,
+	ScheduleSpec,
+	ThinkingLevel,
+	Thread,
+	ThreadState,
+	TranscriptItem,
+} from "./model.ts";
+
+/** Bump when a change would break an older client. `hello` rejects a mismatch. */
+export const PROTOCOL_VERSION = 1;
+
+// ---------------------------------------------------------------- hello / status / config
+
+export interface HelloParams {
+	role: HelmRole;
+	protocolVersion: number;
+	/** Required for `captain` and `crew`: the thread the child runs. */
+	threadId?: string;
+	/** Required for `captain` and `crew`: `HELM_TOKEN` from the child's environment. */
+	token?: string;
+	/** Free-form client description for logs, e.g. { name: "helm-extension", version, pid }. */
+	client?: { name: string; version?: string; pid?: number };
+}
+
+export interface HelloResult {
+	protocolVersion: number;
+	daemon: DaemonInfo;
+	connectionId: string;
+	role: HelmRole;
+	/** For `captain` and `crew` connections: who this child is. */
+	self?: { thread: Thread; captain: Captain; drivePath: string };
+}
+
+export interface DaemonInfo {
+	pid: number;
+	version: string;
+	startedAt: string;
+	home: string;
+	socket: string;
+}
+
+export interface StatusParams {
+	/** Include archived captains in `captains`. Default false. */
+	includeArchived?: boolean;
+}
+
+export interface StatusResult {
+	daemon: DaemonInfo & { uptimeSeconds: number };
+	/** Seq of the newest event in the log (0 when empty). */
+	headSeq: number;
+	counts: {
+		captains: number;
+		threads: number;
+		running: number;
+		needsInput: number;
+		/** Turns waiting for a slot under `limits.maxRunningThreads`. */
+		waiting: number;
+		/** Live Pi child processes. */
+		processes: number;
+	};
+	/** Per captain roll-up, needs-you first (same order as the global DIGEST.md). */
+	captains: CaptainDigest[];
+}
+
+export type ConfigGetParams = Record<string, never>;
+export interface ConfigGetResult {
+	config: HelmConfig;
+	/** Absolute path of config.json (may not exist). */
+	path: string;
+	warnings: string[];
+}
+
+export interface ShutdownParams {
+	/** Abort running turns instead of waiting for them. Default false: children are asked to stop and given time. */
+	force?: boolean;
+}
+export interface ShutdownResult {
+	ok: true;
+}
+
+// ---------------------------------------------------------------- captains
+
+export interface CaptainCreateParams {
+	name: string;
+	purpose: string;
+	/** Slug; derived from `name` when omitted. */
+	id?: string;
+	alias?: string;
+	projectDir?: string;
+	model?: ModelRef;
+	thinking?: ThinkingLevel;
+	crewModels?: Partial<CrewModelPolicy>;
+	limits?: CaptainLimits;
+	/** First user message to the captain. Default: a message built from `purpose`. */
+	firstMessage?: string;
+}
+export interface CaptainCreateResult {
+	captain: Captain;
+	thread: Thread;
+}
+
+export interface CaptainListParams {
+	includeArchived?: boolean;
+}
+export interface CaptainListResult {
+	captains: CaptainInfo[];
+}
+
+/** A captain with what the bridge and router need about it. */
+export interface CaptainInfo {
+	captain: Captain;
+	/** The captain's own thread. */
+	thread: Thread;
+	digest: Digest;
+	crew: { total: number; running: number; needsInput: number };
+}
+
+export interface CaptainGetParams {
+	captainId?: string;
+}
+export interface CaptainGetResult extends CaptainInfo {
+	/** Crew threads, archived excluded. */
+	crewThreads: Thread[];
+	drivePath: string;
+}
+
+export interface CaptainUpdateParams {
+	captainId: string;
+	/** `null` clears an optional field. */
+	patch: {
+		name?: string;
+		alias?: string | null;
+		purpose?: string;
+		projectDir?: string | null;
+		model?: ModelRef;
+		thinking?: ThinkingLevel;
+		crewModels?: Partial<CrewModelPolicy>;
+		limits?: CaptainLimits | null;
+	};
+}
+export interface CaptainUpdateResult {
+	captain: Captain;
+}
+
+export interface CaptainArchiveParams {
+	captainId: string;
+}
+export interface CaptainArchiveResult {
+	captain: Captain;
+}
+
+export interface CaptainUnarchiveParams {
+	captainId: string;
+}
+export interface CaptainUnarchiveResult {
+	captain: Captain;
+}
+
+export interface CaptainDeleteParams {
+	captainId: string;
+	/** Also remove the crew worktrees. Default false. */
+	removeWorktrees?: boolean;
+}
+export interface CaptainDeleteResult {
+	deleted: true;
+}
+
+/** Routing metadata the bridge attaches to a routed user message. */
+export interface RouteInfo {
+	step: RoutingDecisionRecord["step"];
+	/** Classifier label, e.g. "clef". */
+	classifier?: string;
+	probability?: number;
+}
+
+export interface CaptainSendParams {
+	captainId: string;
+	text: string;
+	/** Default `queue`. */
+	mode?: DeliveryMode;
+	/**
+	 * True when the text is the user's message (the reply then appears in the bridge as an answer,
+	 * `captain.reply.inReplyToUser`). Default true for `bridge` and `cli`.
+	 */
+	fromUser?: boolean;
+	/** Correlation id; generated when omitted. Echoed in `captain.message` and `captain.reply`. */
+	messageId?: string;
+	route?: RouteInfo;
+}
+export interface CaptainSendResult {
+	captainId: string;
+	threadId: string;
+	messageId: string;
+	delivery: DeliveryOutcome;
+}
+
+// ---------------------------------------------------------------- threads
+
+export interface ThreadStartParams {
+	/** Implied for a captain connection. */
+	captainId?: string;
+	name: string;
+	task: string;
+	/** Picks the model from the captain's crew policy. Default `coding`. Ignored when `model` is set. */
+	kind?: CrewKind;
+	model?: ModelRef;
+	thinking?: ThinkingLevel;
+	/** Default true when the captain's projectDir is a git repository. */
+	worktree?: boolean;
+	/** Default: the project's current branch. */
+	baseBranch?: string;
+	/** Working directory when not using a worktree. Default: the captain's projectDir. */
+	cwd?: string;
+}
+export interface ThreadStartResult {
+	thread: Thread;
+	delivery: DeliveryOutcome;
+}
+
+export interface ThreadListParams {
+	captainId?: string;
+	role?: "captain" | "crew";
+	states?: ThreadState[];
+	/** Default false. */
+	includeArchived?: boolean;
+}
+export interface ThreadListResult {
+	threads: Thread[];
+}
+
+export interface ThreadGetParams {
+	threadId?: string;
+}
+export interface ThreadGetResult {
+	thread: Thread;
+}
+
+export interface ThreadReadParams {
+	threadId: string;
+	/** Include transcript items. Default false (state and last reply only). */
+	transcript?: boolean;
+	/** Pi session entry id: only items after it. */
+	sinceEntryId?: string;
+	/** Keep the last N items. Default 50. */
+	limit?: number;
+}
+export interface ThreadReadResult {
+	thread: Thread;
+	transcript?: { items: TranscriptItem[]; lastEntryId?: string };
+}
+
+export interface ThreadSendParams {
+	threadId: string;
+	text: string;
+	/** Default `queue`. */
+	mode?: DeliveryMode;
+}
+export interface ThreadSendResult {
+	threadId: string;
+	delivery: DeliveryOutcome;
+}
+
+export interface ThreadStopParams {
+	threadId: string;
+}
+export interface ThreadStopResult {
+	thread: Thread;
+}
+
+export interface ThreadArchiveParams {
+	threadId: string;
+	/** Default false: the worktree is kept. */
+	removeWorktree?: boolean;
+}
+export interface ThreadArchiveResult {
+	thread: Thread;
+}
+
+// ---------------------------------------------------------------- crew-only
+
+export interface CrewReportParams {
+	/** Implied for a crew connection. */
+	threadId?: string;
+	title: string;
+	/** Markdown body. */
+	body: string;
+}
+export interface CrewReportResult {
+	/** Absolute path of the file written under the Drive's reports/. */
+	path: string;
+}
+
+export interface CrewAskParams {
+	threadId?: string;
+	question: string;
+}
+export interface CrewAskResult {
+	thread: Thread;
+}
+
+// ---------------------------------------------------------------- digests
+
+export interface DigestSetParams {
+	captainId?: string;
+	digest: DigestInput;
+}
+export interface DigestSetResult {
+	digest: Digest;
+}
+
+export interface DigestGetParams {
+	/** Omit for the global roll-up of all active captains. */
+	captainId?: string;
+}
+export interface DigestGetResult {
+	captains: CaptainDigest[];
+	/** Rendered Markdown: the captain's DIGEST.md, or the global DIGEST.md. */
+	markdown: string;
+}
+
+export interface DigestNeedsYouParams {
+	captainId?: string;
+	/** Add an item. */
+	add?: DigestItemInput;
+	/** Resolve (remove) an item by id; it moves to `done` unless `drop` is true. */
+	resolve?: string;
+	drop?: boolean;
+}
+export interface DigestNeedsYouResult {
+	digest: Digest;
+	/** Id of the added item. */
+	itemId?: string;
+}
+
+// ---------------------------------------------------------------- schedules
+
+export interface ScheduleSetParams {
+	captainId?: string;
+	/** Update this schedule; create a new one when omitted. */
+	scheduleId?: string;
+	task: string;
+	spec: ScheduleSpec;
+	enabled?: boolean;
+}
+export interface ScheduleSetResult {
+	schedule: Schedule;
+}
+
+export interface ScheduleListParams {
+	captainId?: string;
+}
+export interface ScheduleListResult {
+	schedules: Schedule[];
+}
+
+export interface ScheduleCancelParams {
+	scheduleId: string;
+}
+export interface ScheduleCancelResult {
+	cancelled: boolean;
+}
+
+// ---------------------------------------------------------------- events
+
+export interface EventsSubscribeParams {
+	/** Replay events with seq > sinceSeq before live ones. Omit for live events only. */
+	sinceSeq?: number;
+	/** Only these event types. Default all. */
+	types?: HelmEventType[];
+	/** Only events about this captain (events without a captainId still pass). */
+	captainId?: string;
+}
+export interface EventsSubscribeResult {
+	subscriptionId: string;
+	/** Newest seq at the moment of subscribing. Replayed events have seq <= headSeq. */
+	headSeq: number;
+	/** Number of events that will be replayed. */
+	replayCount: number;
+}
+
+export interface EventsUnsubscribeParams {
+	subscriptionId: string;
+}
+export interface EventsUnsubscribeResult {
+	unsubscribed: boolean;
+}
+
+/** Server → client notification carrying one event: `{"jsonrpc":"2.0","method":"event","params":...}`. */
+export interface EventNotificationParams {
+	subscriptionId: string;
+	event: HelmEvent;
+}
+export const EVENT_NOTIFICATION = "event";
+
+// ---------------------------------------------------------------- routing
+
+export interface RoutingLogParams {
+	record: Omit<RoutingDecisionRecord, "kind" | "time"> & { time?: string };
+}
+export interface RoutingLogResult {
+	record: RoutingDecisionRecord;
+}
+
+export interface RoutingCorrectParams {
+	/** The routed message being corrected. Default: the newest decision with a captain target. */
+	messageId?: string;
+	toCaptainId: string;
+	/** Also deliver the message to `toCaptainId`. Default true. */
+	resend?: boolean;
+}
+export interface RoutingCorrectResult {
+	record: RoutingCorrectionRecord;
+	/** Set when the message was resent. */
+	send?: CaptainSendResult;
+}
+
+export interface RoutingRecentParams {
+	/** Default 50. */
+	limit?: number;
+	kind?: RoutingRecord["kind"];
+}
+export interface RoutingRecentResult {
+	records: RoutingRecord[];
+}
+
+// ---------------------------------------------------------------- the method table
+
+export interface HelmMethods {
+	hello: { params: HelloParams; result: HelloResult };
+	status: { params: StatusParams; result: StatusResult };
+	"config.get": { params: ConfigGetParams; result: ConfigGetResult };
+	shutdown: { params: ShutdownParams; result: ShutdownResult };
+
+	"captain.create": { params: CaptainCreateParams; result: CaptainCreateResult };
+	"captain.list": { params: CaptainListParams; result: CaptainListResult };
+	"captain.get": { params: CaptainGetParams; result: CaptainGetResult };
+	"captain.update": { params: CaptainUpdateParams; result: CaptainUpdateResult };
+	"captain.archive": { params: CaptainArchiveParams; result: CaptainArchiveResult };
+	"captain.unarchive": { params: CaptainUnarchiveParams; result: CaptainUnarchiveResult };
+	"captain.delete": { params: CaptainDeleteParams; result: CaptainDeleteResult };
+	"captain.send": { params: CaptainSendParams; result: CaptainSendResult };
+
+	"thread.start": { params: ThreadStartParams; result: ThreadStartResult };
+	"thread.list": { params: ThreadListParams; result: ThreadListResult };
+	"thread.get": { params: ThreadGetParams; result: ThreadGetResult };
+	"thread.read": { params: ThreadReadParams; result: ThreadReadResult };
+	"thread.send": { params: ThreadSendParams; result: ThreadSendResult };
+	"thread.stop": { params: ThreadStopParams; result: ThreadStopResult };
+	"thread.archive": { params: ThreadArchiveParams; result: ThreadArchiveResult };
+
+	"crew.report": { params: CrewReportParams; result: CrewReportResult };
+	"crew.ask": { params: CrewAskParams; result: CrewAskResult };
+
+	"digest.set": { params: DigestSetParams; result: DigestSetResult };
+	"digest.get": { params: DigestGetParams; result: DigestGetResult };
+	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
+
+	"schedule.set": { params: ScheduleSetParams; result: ScheduleSetResult };
+	"schedule.list": { params: ScheduleListParams; result: ScheduleListResult };
+	"schedule.cancel": { params: ScheduleCancelParams; result: ScheduleCancelResult };
+
+	"events.subscribe": { params: EventsSubscribeParams; result: EventsSubscribeResult };
+	"events.unsubscribe": { params: EventsUnsubscribeParams; result: EventsUnsubscribeResult };
+
+	"routing.log": { params: RoutingLogParams; result: RoutingLogResult };
+	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
+	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
+}
+
+export type HelmMethod = keyof HelmMethods;
+export type ParamsOf<M extends HelmMethod> = HelmMethods[M]["params"];
+export type ResultOf<M extends HelmMethod> = HelmMethods[M]["result"];
+
+const USER: readonly HelmRole[] = ["bridge", "cli"];
+const USER_CAPTAIN: readonly HelmRole[] = ["bridge", "cli", "captain"];
+const ALL: readonly HelmRole[] = ["bridge", "cli", "captain", "crew"];
+
+/**
+ * Which roles may call each method. The server rejects other roles with `Forbidden` before the
+ * handler runs. `hello` is callable before identification; every other method requires it.
+ */
+export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } = {
+	hello: ALL,
+	status: ALL,
+	"config.get": ALL,
+	shutdown: USER,
+
+	"captain.create": USER,
+	"captain.list": USER_CAPTAIN,
+	"captain.get": USER_CAPTAIN,
+	"captain.update": USER,
+	"captain.archive": USER,
+	"captain.unarchive": USER,
+	"captain.delete": USER,
+	"captain.send": USER,
+
+	"thread.start": USER_CAPTAIN,
+	"thread.list": USER_CAPTAIN,
+	"thread.get": ALL,
+	"thread.read": USER_CAPTAIN,
+	"thread.send": USER_CAPTAIN,
+	"thread.stop": USER_CAPTAIN,
+	"thread.archive": USER_CAPTAIN,
+
+	"crew.report": ["crew"],
+	"crew.ask": ["crew"],
+
+	"digest.set": USER_CAPTAIN,
+	"digest.get": ALL,
+	"digest.needsYou": USER_CAPTAIN,
+
+	"schedule.set": USER_CAPTAIN,
+	"schedule.list": USER_CAPTAIN,
+	"schedule.cancel": USER_CAPTAIN,
+
+	"events.subscribe": ALL,
+	"events.unsubscribe": ALL,
+
+	"routing.log": ["bridge"],
+	"routing.correct": USER,
+	"routing.recent": USER,
+};
+
+export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];
+
+export function isHelmMethod(value: string): value is HelmMethod {
+	return Object.hasOwn(METHOD_ROLES, value);
+}
+
+/** Events a subscriber can receive, re-exported here for convenience of method consumers. */
+export type { HelmEvent };

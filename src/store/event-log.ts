@@ -1,0 +1,110 @@
+/**
+ * The append-only event log, `events.jsonl`. helmd is the only writer. Each line is one
+ * HelmEvent; `seq` starts at 1 and increases by one per event, across restarts.
+ *
+ * A torn last line (helmd killed mid-write) is skipped on read and the next append starts on a
+ * fresh line.
+ */
+
+import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { dirname } from "node:path";
+import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
+import { ensureDir, isNotFound } from "./fs.ts";
+
+export interface EventLogOptions {
+	/** Events kept in memory for fast replay. Older ones are read from the file. Default 2000. */
+	memoryEvents?: number;
+}
+
+export class EventLog {
+	readonly path: string;
+	private seq = 0;
+	private readonly recent: HelmEvent[] = [];
+	private readonly memoryEvents: number;
+	private needsNewline = false;
+
+	constructor(path: string, options: EventLogOptions = {}) {
+		this.path = path;
+		this.memoryEvents = options.memoryEvents ?? 2000;
+		ensureDir(dirname(path));
+		this.load();
+	}
+
+	/** Seq of the newest event (0 when empty). */
+	get headSeq(): number {
+		return this.seq;
+	}
+
+	/** Assign seq and time, append to the file, and return the stored event. */
+	append(input: HelmEventInput): HelmEvent {
+		const event = { ...input, seq: this.seq + 1, time: input.time ?? new Date().toISOString() } as HelmEvent;
+		const line = `${this.needsNewline ? "\n" : ""}${JSON.stringify(event)}\n`;
+		appendFileSync(this.path, line);
+		this.needsNewline = false;
+		this.seq = event.seq;
+		this.recent.push(event);
+		if (this.recent.length > this.memoryEvents) this.recent.splice(0, this.recent.length - this.memoryEvents);
+		return event;
+	}
+
+	/** Events with seq > sinceSeq, oldest first, at most `limit` (the oldest ones). */
+	readSince(sinceSeq: number, limit = Number.POSITIVE_INFINITY): HelmEvent[] {
+		if (sinceSeq >= this.seq) return [];
+		const first = this.recent[0];
+		let events: HelmEvent[];
+		if (first && first.seq <= sinceSeq + 1) {
+			events = this.recent.filter((e) => e.seq > sinceSeq);
+		} else {
+			events = this.readFile().filter((e) => e.seq > sinceSeq);
+		}
+		return events.length > limit ? events.slice(0, limit) : events;
+	}
+
+	private readFile(): HelmEvent[] {
+		let text: string;
+		try {
+			text = readFileSync(this.path, "utf8");
+		} catch (error) {
+			if (isNotFound(error)) return [];
+			throw error;
+		}
+		const events: HelmEvent[] = [];
+		for (const line of text.split("\n")) {
+			if (line.length === 0) continue;
+			try {
+				const event = JSON.parse(line) as HelmEvent;
+				if (typeof event.seq === "number") events.push(event);
+			} catch {
+				// torn or corrupt line: skip
+			}
+		}
+		return events;
+	}
+
+	private load(): void {
+		const events = this.readFile();
+		const last = events.at(-1);
+		this.seq = last ? last.seq : 0;
+		this.recent.push(...events.slice(-this.memoryEvents));
+		this.needsNewline = !endsWithNewline(this.path);
+	}
+}
+
+function endsWithNewline(path: string): boolean {
+	let fd: number;
+	try {
+		fd = openSync(path, "r");
+	} catch (error) {
+		if (isNotFound(error)) return true;
+		throw error;
+	}
+	try {
+		const size = fstatSync(fd).size;
+		if (size === 0) return true;
+		const buf = Buffer.alloc(1);
+		readSync(fd, buf, 0, 1, size - 1);
+		return buf[0] === 0x0a;
+	} finally {
+		closeSync(fd);
+	}
+}

@@ -1,0 +1,172 @@
+/**
+ * Helm events: the lines of `events.jsonl` and the payload of `event` notifications.
+ * helmd assigns `seq` (monotonic, starting at 1, never reused) and `time` when it appends.
+ */
+
+import type {
+	Captain,
+	DeliveryMode,
+	DeliveryOutcome,
+	Digest,
+	Schedule,
+	ThreadState,
+	Thread,
+	ThreadUsage,
+} from "./model.ts";
+
+interface EventBase {
+	seq: number;
+	/** ISO 8601. */
+	time: string;
+	/** Set on every event about a captain or one of its threads; used by subscription filters. */
+	captainId?: string;
+	threadId?: string;
+}
+
+/** helmd started; `interrupted` lists threads that were running when it last stopped. */
+export interface DaemonStartedEvent extends EventBase {
+	type: "daemon.started";
+	pid: number;
+	version: string;
+	interrupted: string[];
+}
+
+export interface DaemonStoppingEvent extends EventBase {
+	type: "daemon.stopping";
+	reason: string;
+}
+
+export interface CaptainChangedEvent extends EventBase {
+	type: "captain.changed";
+	captainId: string;
+	change: "created" | "updated" | "archived" | "unarchived" | "deleted";
+	/** The captain after the change (before it, for `deleted`). */
+	captain: Captain;
+}
+
+/** A message was delivered to a captain (from the user via the bridge or CLI, a schedule, or a report). */
+export interface CaptainMessageEvent extends EventBase {
+	type: "captain.message";
+	captainId: string;
+	threadId: string;
+	messageId: string;
+	text: string;
+	source: "user" | "schedule" | "report" | "system";
+	mode: DeliveryMode;
+	delivery: DeliveryOutcome;
+}
+
+/**
+ * A captain's turn settled with a reply. The bridge shows it when `inReplyToUser` is true or
+ * `needsYouChanged` is true; other captain turns only move the digest.
+ */
+export interface CaptainReplyEvent extends EventBase {
+	type: "captain.reply";
+	captainId: string;
+	threadId: string;
+	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
+	text: string;
+	/** The turn answered a message the user sent. */
+	inReplyToUser: boolean;
+	/** `messageId` of the user message it answers, when `inReplyToUser`. */
+	inReplyTo?: string;
+	/** The captain's needs-you list changed during the turn. */
+	needsYouChanged: boolean;
+}
+
+export interface ThreadCreatedEvent extends EventBase {
+	type: "thread.created";
+	captainId: string;
+	threadId: string;
+	thread: Thread;
+}
+
+export interface ThreadStateEvent extends EventBase {
+	type: "thread.state";
+	captainId: string;
+	threadId: string;
+	state: ThreadState;
+	prev: ThreadState;
+	needs?: string;
+	error?: string;
+}
+
+/** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
+export interface ThreadReplyEvent extends EventBase {
+	type: "thread.reply";
+	captainId: string;
+	threadId: string;
+	role: "captain" | "crew";
+	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
+	text: string;
+	aborted: boolean;
+	/** Usage of this turn only. */
+	usage: ThreadUsage;
+}
+
+export interface ThreadReportEvent extends EventBase {
+	type: "thread.report";
+	captainId: string;
+	threadId: string;
+	title: string;
+	path: string;
+}
+
+export interface ThreadArchivedEvent extends EventBase {
+	type: "thread.archived";
+	captainId: string;
+	threadId: string;
+	thread: Thread;
+}
+
+export interface DigestChangedEvent extends EventBase {
+	type: "digest.changed";
+	captainId: string;
+	digest: Digest;
+	needsYouChanged: boolean;
+}
+
+export interface ScheduleFiredEvent extends EventBase {
+	type: "schedule.fired";
+	captainId: string;
+	schedule: Schedule;
+}
+
+export type HelmEvent =
+	| DaemonStartedEvent
+	| DaemonStoppingEvent
+	| CaptainChangedEvent
+	| CaptainMessageEvent
+	| CaptainReplyEvent
+	| ThreadCreatedEvent
+	| ThreadStateEvent
+	| ThreadReplyEvent
+	| ThreadReportEvent
+	| ThreadArchivedEvent
+	| DigestChangedEvent
+	| ScheduleFiredEvent;
+
+export type HelmEventType = HelmEvent["type"];
+
+export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
+	"daemon.started",
+	"daemon.stopping",
+	"captain.changed",
+	"captain.message",
+	"captain.reply",
+	"thread.created",
+	"thread.state",
+	"thread.reply",
+	"thread.report",
+	"thread.archived",
+	"digest.changed",
+	"schedule.fired",
+];
+
+/** Distributes Omit over the union so each member keeps its own fields. */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** An event before helmd assigns `seq` and `time` (what publishers pass to the event log). */
+export type HelmEventInput = DistributiveOmit<HelmEvent, "seq" | "time"> & { time?: string };
+
+export type EventOfType<T extends HelmEventType> = Extract<HelmEvent, { type: T }>;

@@ -1,0 +1,323 @@
+/**
+ * HelmStore: the on-disk registry of captains, threads, digests, schedules, and reports, with
+ * an in-memory cache rebuilt from the files on construction. helmd is the only writer; every
+ * write is atomic. Other processes may read the files (or use helmd's API) but must not write.
+ */
+
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { LAST_REPLY_MAX_CHARS } from "../protocol/model.ts";
+import type {
+	Captain,
+	CaptainDigest,
+	Digest,
+	DigestInput,
+	Schedule,
+	Thread,
+	ThreadState,
+	ThreadUsage,
+} from "../protocol/model.ts";
+import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
+import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
+import { type CaptainPaths, captainPaths, type HelmPaths, threadJsonPath, threadSessionPath } from "./paths.ts";
+import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
+
+export function emptyUsage(): ThreadUsage {
+	return { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
+}
+
+/** Lowercase ASCII slug: letters, digits, single hyphens; at most `max` characters. */
+export function slugify(text: string, max = 32): string {
+	const slug = text
+		.normalize("NFKD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, max)
+		.replace(/-+$/g, "");
+	return slug.length > 0 ? slug : "x";
+}
+
+export function truncateText(text: string, max = LAST_REPLY_MAX_CHARS): string {
+	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** Id of a captain's own thread. */
+export function captainThreadId(captainId: string): string {
+	return `${captainId}-captain`;
+}
+
+function listDir(path: string): string[] {
+	try {
+		return readdirSync(path);
+	} catch (error) {
+		if (isNotFound(error)) return [];
+		throw error;
+	}
+}
+
+export interface StoreLoadIssue {
+	path: string;
+	error: string;
+}
+
+export class HelmStore {
+	readonly paths: HelmPaths;
+	private readonly captains = new Map<string, Captain>();
+	private readonly threads = new Map<string, Thread>();
+	private readonly digests = new Map<string, Digest>();
+	/** Files that failed to parse during load (reported in the helmd log; never fatal). */
+	readonly loadIssues: StoreLoadIssue[] = [];
+
+	constructor(paths: HelmPaths) {
+		this.paths = paths;
+		ensureDir(paths.home, 0o700);
+		ensureDir(paths.runDir, 0o700);
+		ensureDir(paths.captainsDir);
+		ensureDir(paths.bridgeSessions);
+		this.load();
+	}
+
+	/** Re-read everything from disk. */
+	load(): void {
+		this.captains.clear();
+		this.threads.clear();
+		this.digests.clear();
+		this.loadIssues.length = 0;
+		for (const id of listDir(this.paths.captainsDir)) {
+			const cp = captainPaths(this.paths, id);
+			const captain = this.tryRead<Captain>(cp.captainJson);
+			if (!captain) continue;
+			this.captains.set(captain.id, captain);
+			this.digests.set(captain.id, this.tryRead<Digest>(cp.digestJson) ?? emptyDigest(captain.createdAt));
+			for (const file of listDir(cp.threadsDir)) {
+				if (!file.endsWith(".json")) continue;
+				const thread = this.tryRead<Thread>(join(cp.threadsDir, file));
+				if (thread) this.threads.set(thread.id, thread);
+			}
+		}
+	}
+
+	private tryRead<T>(path: string): T | undefined {
+		try {
+			return readJson<T>(path);
+		} catch (error) {
+			this.loadIssues.push({ path, error: (error as Error).message });
+			return undefined;
+		}
+	}
+
+	captainPaths(captainId: string): CaptainPaths {
+		return captainPaths(this.paths, captainId);
+	}
+
+	// ------------------------------------------------------------ captains
+
+	listCaptains(options: { includeArchived?: boolean } = {}): Captain[] {
+		return [...this.captains.values()]
+			.filter((c) => options.includeArchived || c.state === "active")
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
+	getCaptain(captainId: string): Captain | undefined {
+		return this.captains.get(captainId);
+	}
+
+	/** A free slug derived from `name` (suffixes -2, -3, … on collision). */
+	allocateCaptainId(name: string): string {
+		const base = slugify(name, 24);
+		if (!this.captains.has(base)) return base;
+		for (let n = 2; ; n++) {
+			const candidate = `${base}-${n}`;
+			if (!this.captains.has(candidate)) return candidate;
+		}
+	}
+
+	/**
+	 * Create a captain's directory tree: captain.json, the Drive with its template files (only
+	 * those that do not exist yet), an empty digest, threads/, sessions/.
+	 */
+	createCaptain(captain: Captain): Captain {
+		const cp = this.captainPaths(captain.id);
+		for (const dir of [cp.drive, cp.skills, cp.reports, cp.handoffs, cp.threadsDir, cp.sessionsDir]) ensureDir(dir);
+		const templates = renderDriveTemplates(captain);
+		for (const file of DRIVE_TEMPLATE_FILES) {
+			const path = join(cp.drive, file);
+			if (readText(path) === undefined) writeFileAtomic(path, templates[file]);
+		}
+		this.saveCaptain(captain);
+		if (!this.digests.has(captain.id)) this.setDigest(captain.id, emptyDigest(captain.createdAt));
+		return captain;
+	}
+
+	saveCaptain(captain: Captain): Captain {
+		writeJsonAtomic(this.captainPaths(captain.id).captainJson, captain);
+		this.captains.set(captain.id, captain);
+		return captain;
+	}
+
+	/** Remove the captain's directory (Drive, threads, sessions). Worktrees are not touched. */
+	deleteCaptain(captainId: string): void {
+		rmSync(this.captainPaths(captainId).dir, { recursive: true, force: true });
+		this.captains.delete(captainId);
+		this.digests.delete(captainId);
+		for (const [id, thread] of this.threads) if (thread.captainId === captainId) this.threads.delete(id);
+	}
+
+	/** Find a captain by id, alias, or exact name (case-insensitive). */
+	findCaptain(ref: string): Captain | undefined {
+		const lower = ref.toLowerCase();
+		return (
+			this.captains.get(ref) ??
+			[...this.captains.values()].find((c) => c.alias?.toLowerCase() === lower || c.name.toLowerCase() === lower)
+		);
+	}
+
+	// ------------------------------------------------------------ threads
+
+	listThreads(
+		filter: { captainId?: string; role?: Thread["role"]; states?: ThreadState[]; includeArchived?: boolean } = {},
+	): Thread[] {
+		return [...this.threads.values()]
+			.filter(
+				(t) =>
+					(!filter.captainId || t.captainId === filter.captainId) &&
+					(!filter.role || t.role === filter.role) &&
+					(!filter.states || filter.states.includes(t.state)) &&
+					(filter.includeArchived || filter.states?.includes("archived") || t.state !== "archived"),
+			)
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
+	getThread(threadId: string): Thread | undefined {
+		return this.threads.get(threadId);
+	}
+
+	/** Next crew thread id for a captain: `<captainId>-<n>`, n one more than the highest used. */
+	allocateThreadId(captainId: string): string {
+		const prefix = `${captainId}-`;
+		let max = 0;
+		for (const thread of this.threads.values()) {
+			if (thread.captainId !== captainId || !thread.id.startsWith(prefix)) continue;
+			const n = Number(thread.id.slice(prefix.length));
+			if (Number.isInteger(n) && n > max) max = n;
+		}
+		return `${prefix}${max + 1}`;
+	}
+
+	/** Session file path for a thread (the directory is created; Pi creates the file). */
+	sessionFileFor(captainId: string, threadId: string): string {
+		ensureDir(this.captainPaths(captainId).sessionsDir);
+		return threadSessionPath(this.paths, captainId, threadId);
+	}
+
+	saveThread(thread: Thread): Thread {
+		writeJsonAtomic(threadJsonPath(this.paths, thread.captainId, thread.id), thread);
+		this.threads.set(thread.id, thread);
+		return thread;
+	}
+
+	/** Shallow-merge a patch into a thread, bump `updatedAt`, save, and return it. */
+	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "captainId">>): Thread {
+		const thread = this.threads.get(threadId);
+		if (!thread) throw new Error(`thread ${threadId} not found`);
+		return this.saveThread({ ...thread, ...patch, updatedAt: new Date().toISOString() });
+	}
+
+	/**
+	 * On helmd start: threads that were `running` become `interrupted`. Returns them (after the
+	 * change) so the caller can publish events and tell their captains.
+	 */
+	markInterrupted(): Thread[] {
+		const changed: Thread[] = [];
+		for (const thread of this.threads.values()) {
+			if (thread.state === "running") changed.push(this.updateThread(thread.id, { state: "interrupted" }));
+		}
+		return changed;
+	}
+
+	// ------------------------------------------------------------ digests
+
+	getDigest(captainId: string): Digest {
+		return this.digests.get(captainId) ?? emptyDigest();
+	}
+
+	/** Normalize and store a captain's digest; writes digest.json and DIGEST.md. */
+	setDigest(captainId: string, input: DigestInput | Digest): Digest {
+		const captain = this.captains.get(captainId);
+		const digest = normalizeDigest(input);
+		const cp = this.captainPaths(captainId);
+		writeJsonAtomic(cp.digestJson, digest);
+		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));
+		this.digests.set(captainId, digest);
+		return digest;
+	}
+
+	/** Roll-up entries for active captains (or all), needs-you first. */
+	captainDigests(options: { includeArchived?: boolean } = {}): CaptainDigest[] {
+		const entries = this.listCaptains(options).map((captain) => this.captainDigest(captain));
+		return sortCaptainDigests(entries);
+	}
+
+	captainDigest(captain: Captain): CaptainDigest {
+		const threads = this.listThreads({ captainId: captain.id });
+		const own = this.threads.get(captain.threadId);
+		const entry: CaptainDigest = {
+			captainId: captain.id,
+			name: captain.name,
+			state: captain.state,
+			digest: this.getDigest(captain.id),
+			running: threads.filter((t) => t.state === "running").length,
+			waiting: threads.filter((t) => t.state === "needs_input").length,
+			captainThreadState: own?.state ?? "idle",
+		};
+		if (captain.alias) entry.alias = captain.alias;
+		return entry;
+	}
+
+	/** Render and write `~/.helm/DIGEST.md`; returns the Markdown. */
+	writeGlobalDigest(): string {
+		const markdown = renderGlobalDigest(this.captainDigests());
+		writeFileAtomic(this.paths.globalDigest, markdown);
+		return markdown;
+	}
+
+	readCaptainDigestMarkdown(captainId: string): string {
+		const captain = this.captains.get(captainId);
+		return (
+			readText(this.captainPaths(captainId).digestMd) ??
+			renderCaptainDigest(captain?.name ?? captainId, this.getDigest(captainId))
+		);
+	}
+
+	// ------------------------------------------------------------ schedules
+
+	getSchedules(captainId: string): Schedule[] {
+		return readJson<Schedule[]>(this.captainPaths(captainId).schedules) ?? [];
+	}
+
+	saveSchedules(captainId: string, schedules: Schedule[]): void {
+		writeJsonAtomic(this.captainPaths(captainId).schedules, schedules);
+	}
+
+	// ------------------------------------------------------------ reports
+
+	/** Write a crew report into the Drive's reports/ as `<timestamp>-<thread>-<slug>.md`. */
+	writeReport(captainId: string, threadId: string, title: string, body: string, now = new Date()): string {
+		const stamp = now.toISOString().replace(/[:.]/g, "-");
+		const path = join(this.captainPaths(captainId).reports, `${stamp}-${threadId}-${slugify(title, 40)}.md`);
+		writeFileAtomic(path, `# ${title}\n\nThread: \`${threadId}\`  \nTime: ${now.toISOString()}\n\n${body.trimEnd()}\n`);
+		return path;
+	}
+
+	/** Size and mtime of a file, or undefined. Convenience for status displays. */
+	static fileInfo(path: string): { size: number; mtime: Date } | undefined {
+		try {
+			const s = statSync(path);
+			return { size: s.size, mtime: s.mtime };
+		} catch {
+			return undefined;
+		}
+	}
+}

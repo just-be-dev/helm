@@ -29,16 +29,16 @@ docs/                    DESIGN.md, PLAN.md, user docs (WP6)
 
 ## Packages
 
-| WP | What | Depends on | Model |
-| --- | --- | --- | --- |
-| 1 | Foundation: scaffold, protocol types, store, Pi child runner, daemon skeleton with socket server and event stream, client, extension entry stub | none | Opus 5.5 |
-| 2 | Supervisor: captain and thread lifecycle, delivery modes, reports to captains, concurrency limit, idle stop, restart recovery, worktrees, digests, scheduler | 1 | Opus 5.5 |
-| 3 | Bridge: router pipeline, classifier (Clef through Cloudflare AI Gateway), escalation tools, commands, captain replies in the thread, event catch-up | 1 | Opus 5.5 |
-| 4 | Bridge UI: digest widget, footer status, `/digest`, `/helm` dashboard, message renderers | 1 | Opus 5.5 |
-| 5 | Captain and crew roles, `helm` launcher and CLI, `helm doctor` | 1 | Opus 5.5 |
-| 6 | README and user docs | 2 to 5 | Sonnet 5.5 |
-| 7 | Integration: merge, end-to-end test against the real `pi`, fixes | 2 to 5 | Opus 5.5 |
-| 8 | Independent review of the merged result (correctness, failure handling, cost guardrails) | 7 | Opus 5.5, fresh context |
+| WP  | What                                                                                                                                                         | Depends on | Model                   |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- | ----------------------- |
+| 1   | Foundation: scaffold, protocol types, store, Pi child runner, daemon skeleton with socket server and event stream, client, extension entry stub              | none       | Opus 5.5                |
+| 2   | Supervisor: captain and thread lifecycle, delivery modes, reports to captains, concurrency limit, idle stop, restart recovery, worktrees, digests, scheduler | 1          | Opus 5.5                |
+| 3   | Bridge: router pipeline, classifier (Clef through Cloudflare AI Gateway), escalation tools, commands, captain replies in the thread, event catch-up          | 1          | Opus 5.5                |
+| 4   | Bridge UI: digest widget, footer status, `/digest`, `/helm` dashboard, message renderers                                                                     | 1          | Opus 5.5                |
+| 5   | Captain and crew roles, `helm` launcher and CLI, `helm doctor`                                                                                               | 1          | Opus 5.5                |
+| 6   | README and user docs                                                                                                                                         | 2 to 5     | Sonnet 5.5              |
+| 7   | Integration: merge, end-to-end test against the real `pi`, fixes                                                                                             | 2 to 5     | Opus 5.5                |
+| 8   | Independent review of the merged result (correctness, failure handling, cost guardrails)                                                                     | 7          | Opus 5.5, fresh context |
 
 WP2 to WP5 run in parallel after WP1 is merged to `main`.
 

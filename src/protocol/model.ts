@@ -1,0 +1,261 @@
+/**
+ * Helm data model. These are the shapes stored on disk (captain.json, threads/<id>.json,
+ * digest.json, schedules.json, routing.jsonl) and sent over the helmd socket.
+ *
+ * Contract shared by every work package. Add optional fields only; never change or remove
+ * existing ones without updating every consumer.
+ */
+
+/** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** A model reference. Serialized in config files as the string "provider/id". */
+export interface ModelRef {
+	provider: string;
+	id: string;
+}
+
+/** Which model a captain uses for each kind of crew work. */
+export interface CrewModelPolicy {
+	coding: ModelRef;
+	simple: ModelRef;
+	trivial: ModelRef;
+}
+
+export type CrewKind = keyof CrewModelPolicy;
+export const CREW_KINDS: readonly CrewKind[] = ["coding", "simple", "trivial"];
+
+/** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `bridge` also hosts the UI. */
+export type HelmRole = "bridge" | "captain" | "crew" | "cli";
+export const HELM_ROLES: readonly HelmRole[] = ["bridge", "captain", "crew", "cli"];
+
+/** Roles the Pi extension can run in (`HELM_ROLE`). */
+export type ExtensionRole = "bridge" | "captain" | "crew";
+
+export type ThreadState = "idle" | "running" | "needs_input" | "interrupted" | "error" | "stopped" | "archived";
+export const THREAD_STATES: readonly ThreadState[] = [
+	"idle",
+	"running",
+	"needs_input",
+	"interrupted",
+	"error",
+	"stopped",
+	"archived",
+];
+
+export type CaptainState = "active" | "archived";
+
+/** Per-captain overrides of the global `limits` config. */
+export interface CaptainLimits {
+	maxCrew?: number;
+}
+
+export interface Captain {
+	/** Slug, unique, also the directory name under captains/. */
+	id: string;
+	/** Display name. */
+	name: string;
+	/** Short name for addressing, e.g. "mob". */
+	alias?: string;
+	/** One or two sentences; the router's main signal. */
+	purpose: string;
+	/** Crew threads start from this directory. */
+	projectDir?: string;
+	/** The captain's own model. */
+	model: ModelRef;
+	/** Thinking level of the captain's own thread. */
+	thinking?: ThinkingLevel;
+	crewModels: CrewModelPolicy;
+	limits?: CaptainLimits;
+	/** The captain's own thread id (`<slug>-captain`). */
+	threadId: string;
+	state: CaptainState;
+	createdAt: string;
+	updatedAt: string;
+	archivedAt?: string;
+}
+
+export interface ThreadUsage {
+	/** Settled runs (one prompt and everything Pi did until `agent_settled`). */
+	turns: number;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens?: number;
+	cacheWriteTokens?: number;
+	costUsd: number;
+}
+
+export interface WorktreeInfo {
+	path: string;
+	branch: string;
+	baseBranch: string;
+	/** Root of the repository the worktree was created from. */
+	repo: string;
+}
+
+export interface Thread {
+	/** e.g. "board-12" for crew, "board-captain" for the captain's own thread. */
+	id: string;
+	captainId: string;
+	role: "captain" | "crew";
+	/** Short, human. */
+	name: string;
+	/** The first message (crew). */
+	task?: string;
+	/** Crew kind the model was chosen by, when it was chosen by kind. */
+	kind?: CrewKind;
+	cwd: string;
+	worktree?: WorktreeInfo;
+	model: ModelRef;
+	thinking: ThinkingLevel;
+	/** Absolute path of the Pi session file (`captains/<slug>/sessions/<thread-id>.jsonl`). */
+	sessionFile: string;
+	state: ThreadState;
+	/** Final assistant text of the last turn, truncated (see `LAST_REPLY_MAX_CHARS`). */
+	lastReply?: string;
+	/** What it waits on, when `needs_input`. */
+	needs?: string;
+	/** Error message, when `error`. */
+	error?: string;
+	usage: ThreadUsage;
+	createdAt: string;
+	updatedAt: string;
+	lastTurnAt?: string;
+	archivedAt?: string;
+}
+
+/** Maximum length of `Thread.lastReply` and of reply text in events. */
+export const LAST_REPLY_MAX_CHARS = 4000;
+
+export interface DigestItem {
+	id: string;
+	text: string;
+	threadId?: string;
+	link?: string;
+}
+
+/** Per-captain structured digest; the source of truth for DIGEST.md. */
+export interface Digest {
+	/** One line, at most `DIGEST_HEADLINE_MAX` characters. */
+	headline: string;
+	/** Decisions and blockers that are the user's. */
+	needsYou: DigestItem[];
+	inProgress: DigestItem[];
+	/** Recent; helmd keeps the last `DIGEST_DONE_MAX`. */
+	done: DigestItem[];
+	updatedAt: string;
+}
+
+export const DIGEST_HEADLINE_MAX = 100;
+export const DIGEST_DONE_MAX = 10;
+
+/** A digest as a captain submits it: item ids are optional and assigned by helmd. */
+export interface DigestInput {
+	headline: string;
+	needsYou?: DigestItemInput[];
+	inProgress?: DigestItemInput[];
+	done?: DigestItemInput[];
+}
+export interface DigestItemInput {
+	id?: string;
+	text: string;
+	threadId?: string;
+	link?: string;
+}
+
+/** One captain's line in the global roll-up. */
+export interface CaptainDigest {
+	captainId: string;
+	name: string;
+	alias?: string;
+	state: CaptainState;
+	digest: Digest;
+	/** Crew + captain threads currently `running`. */
+	running: number;
+	/** Threads currently `needs_input`. */
+	waiting: number;
+	/** State of the captain's own thread. */
+	captainThreadState: ThreadState;
+}
+
+/** How a message is delivered to a thread (see DESIGN.md "Delivery"). */
+export type DeliveryMode = "queue" | "steer" | "interrupt";
+export const DELIVERY_MODES: readonly DeliveryMode[] = ["queue", "steer", "interrupt"];
+
+/**
+ * What happened to a delivered message.
+ * - `started`: the thread was idle (or had no process) and a turn started.
+ * - `queued`: Pi `follow_up` on a running thread.
+ * - `steered`: Pi `steer` on a running thread.
+ * - `interrupted`: the run was aborted and a new turn started with the message.
+ * - `waiting`: `limits.maxRunningThreads` was reached; the turn starts when a slot frees up.
+ */
+export type DeliveryOutcome = "started" | "queued" | "steered" | "interrupted" | "waiting";
+
+export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+export type ScheduleSpec =
+	| { kind: "interval"; everyMinutes: number; startAt?: string }
+	| { kind: "daily"; time: string /* "HH:MM", local time of the helmd machine */; days?: Weekday[] }
+	| { kind: "once"; at: string /* ISO 8601 */ };
+
+export interface Schedule {
+	id: string;
+	captainId: string;
+	/** Message sent to the captain when it fires. */
+	task: string;
+	spec: ScheduleSpec;
+	enabled: boolean;
+	nextRunAt?: string;
+	lastRunAt?: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/** Which router step decided (DESIGN.md "The router"). */
+export type RoutingStep = "command" | "address" | "classifier" | "escalation";
+
+/** Target of a routing decision: a captain id, `helm` (Helm itself), or `unclear`. */
+export type RouteTarget = string;
+export const ROUTE_HELM = "helm";
+export const ROUTE_UNCLEAR = "unclear";
+
+export interface RoutingDecisionRecord {
+	kind: "decision";
+	time: string;
+	/** Id of the user message (also used by `captain.send` and `captain.reply`). */
+	messageId: string;
+	text: string;
+	step: RoutingStep;
+	/** Captain id, `helm`, or `unclear`. For escalation: what the bridge model decided, if anything. */
+	target?: RouteTarget;
+	mode?: DeliveryMode;
+	/** Classifier probabilities by label, when the classifier ran. */
+	scores?: Record<string, number>;
+	/** Classifier label and model, e.g. "clef" and "cloudflare-workers-ai/@cf/cloudflare/clef-flash". */
+	classifier?: { label: string; model?: string; latencyMs?: number; error?: string };
+	note?: string;
+}
+
+export interface RoutingCorrectionRecord {
+	kind: "correction";
+	time: string;
+	messageId?: string;
+	text: string;
+	fromCaptainId?: string;
+	toCaptainId: string;
+}
+
+export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord;
+
+/** One item of a thread transcript, read from the Pi session file. */
+export interface TranscriptItem {
+	/** Pi session entry id; a durable cursor (`thread.read` `sinceEntryId`). */
+	entryId: string;
+	timestamp: string;
+	role: "user" | "assistant" | "tool" | "custom" | "summary";
+	text: string;
+	toolName?: string;
+	isError?: boolean;
+}
