@@ -52,6 +52,7 @@ Kept by the orchestrating session.
 - [x] WP3 Bridge router (merged)
 - [x] WP4 Bridge UI (merged)
 - [x] WP5 Roles and CLI (merged)
-- [ ] WP6 Docs
+- [x] WP6 Docs (merged)
 - [x] WP7 Integration (branch sesh/helm-wp7-integration; open items in INTEGRATION.md)
-- [ ] WP8 Review
+- [x] WP8 Review (merged)
+- [x] WP9 Fix pass after the review (merged)

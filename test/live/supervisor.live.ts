@@ -88,7 +88,11 @@ describe("supervisor against the real pi", () => {
 
 		const created = await client.request("captain.create", {
 			name: "Live",
-			purpose: "A test captain.",
+			// The rest of this test reuses the crew thread and counts processes, so the captain must
+			// leave it alone: a Haiku captain sometimes archived it on the report ("Test thread
+			// archived."), which is fine behavior for a captain but ended the test at the count.
+			purpose:
+				"A test captain. Never archive, stop, or message crew threads. When a crew report arrives, reply with one short sentence and use no tools.",
 			thinking: "off",
 			firstMessage: "Reply with exactly: READY. Do not use any tools.",
 		});
