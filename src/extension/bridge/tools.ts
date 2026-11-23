@@ -40,7 +40,7 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 		name: "helm_route",
 		label: "Route to captain",
 		description:
-			"Send the user's message to a captain. By default sends the latest message the router escalated to you; pass `message` only to send different text (for example a cleaned-up version the user approved). Refuses a message that was already sent.",
+			"Send the user's message to a captain. By default sends the latest message the router escalated to you, word for word; pass `message` only to send different text (for example a version the user approved). Each escalated message can be routed once; a second call is refused.",
 		promptSnippet: "Send the user's escalated message to a captain",
 		promptGuidelines: [
 			"Use helm_route only when one captain clearly fits; otherwise ask the user which captain they mean.",
@@ -59,19 +59,21 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 			try {
 				const target = await bridge.resolveCaptain(params.captain);
 				if (!target.ok) return fail(target.error);
+				// The escalated message this call routes: the one named, else the newest open one, else
+				// the newest one (so a second call for the same request is refused, not sent twice).
 				const escalation = params.messageId
 					? bridge.state.escalations.get(params.messageId)
 					: (bridge.state.latestOpenEscalation() ?? bridge.state.latestEscalation());
 				if (params.messageId && !escalation) return fail(`no escalated message ${params.messageId}`);
-				if (escalation?.routedTo && (params.message === undefined || params.message === escalation.text)) {
+				if (escalation?.routedTo) {
 					return fail(
 						`message ${escalation.messageId} was already sent to ${bridge.state.captainName(escalation.routedTo)}; not sending it twice`,
 					);
 				}
-				const text = params.message ?? escalation?.text;
-				if (!text?.trim()) return fail("no message to send: pass `message`");
-				const sameMessage = escalation !== undefined && text === escalation.text;
-				const messageId = sameMessage ? escalation.messageId : `m-${crypto.randomUUID()}`;
+				// `message` may rephrase the request; it still answers (and closes) the same escalation.
+				const text = params.message?.trim() || escalation?.text;
+				if (!text) return fail("no message to send: pass `message`");
+				const messageId = escalation?.messageId ?? `m-${crypto.randomUUID()}`;
 				const mode: DeliveryMode = params.mode ?? "queue";
 				const result = await bridge.sendToCaptain({
 					captainId: target.captain.captain.id,

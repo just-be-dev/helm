@@ -329,6 +329,16 @@ describe("bridge module", () => {
 			],
 		);
 
+		// The real model (live test) rephrases and passes the hint's messageId: still one route per message.
+		await pi.input("tidy up the onboarding docs");
+		const hint2 = pi.messagesOf(ROUTE_HINT)[1]?.details as { messageId: string };
+		await route.execute("t4", { captain: "docs", message: "Tidy the onboarding docs.", messageId: hint2.messageId });
+		assert.equal(world.sends[1]?.messageId, hint2.messageId);
+		assert.equal(world.sends[1]?.text, "Tidy the onboarding docs.");
+		const again2 = (await route.execute("t5", { captain: "docs", message: "Tidy docs!" })) as { isError?: boolean };
+		assert.equal(again2.isError, true);
+		assert.equal(world.sends.length, 2);
+
 		const create = pi.tools.get("helm_captain_create")!;
 		await create.execute("t3", { name: "Gatekeeper", purpose: "Auth service", alias: "gk" });
 		assert.ok(world.captains.has("gatekeeper"));
