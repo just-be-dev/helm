@@ -1,0 +1,139 @@
+/**
+ * Plain-text renderings of Helm objects for tool results (what the captain model reads).
+ */
+
+import { formatModelRef } from "../../protocol/config.ts";
+import type { CaptainInfo, ThreadReadResult } from "../../protocol/methods.ts";
+import type { DeliveryOutcome, Digest, DigestItem, Schedule, ScheduleSpec, Thread } from "../../protocol/model.ts";
+import { clip, firstLine, indent } from "./tool-kit.ts";
+
+/** Longest tool output text (characters); Pi's own tools stop at 50 KB. */
+export const MAX_TOOL_OUTPUT = 40_000;
+
+export function describeDelivery(outcome: DeliveryOutcome): string {
+	switch (outcome) {
+		case "started":
+			return "It started a turn with your message.";
+		case "queued":
+			return "It is busy; your message is delivered when its current run finishes.";
+		case "steered":
+			return "Your message is delivered into its current run, after the tool calls in progress.";
+		case "interrupted":
+			return "Its current run was aborted and it started a new turn with your message.";
+		case "waiting":
+			return "Helm's limit on running threads is reached; the turn starts when a slot frees up.";
+	}
+}
+
+function stateText(thread: Thread): string {
+	let text: string = thread.state;
+	if (thread.state === "needs_input" && thread.needs) text += ` (asks: ${firstLine(thread.needs, 200)})`;
+	if (thread.state === "error" && thread.error) text += ` (${firstLine(thread.error, 200)})`;
+	if (thread.queuedSince) text += " (waiting for a slot)";
+	if (thread.heldBy) text += ` (held by ${thread.heldBy})`;
+	return text;
+}
+
+function placeText(thread: Thread): string {
+	if (thread.worktree)
+		return `worktree ${thread.worktree.path} on branch ${thread.worktree.branch} (from ${thread.worktree.baseBranch})`;
+	return `cwd ${thread.cwd}`;
+}
+
+/** One line per thread, for lists. */
+export function formatThreadLine(thread: Thread): string {
+	const kind = thread.kind ? `${thread.kind}, ` : "";
+	const reply = thread.lastReply ? `\n    last reply: ${firstLine(thread.lastReply, 200)}` : "";
+	return `- ${thread.id} "${thread.name}": ${stateText(thread)}. ${kind}${formatModelRef(thread.model)}${reply}`;
+}
+
+export function formatThreadList(threads: Thread[]): string {
+	if (threads.length === 0) return "No crew threads.";
+	return `${threads.length} crew thread${threads.length === 1 ? "" : "s"}:\n${threads.map(formatThreadLine).join("\n")}`;
+}
+
+/** Full detail of one thread (crew_read, crew_start). */
+export function formatThreadDetail(thread: Thread): string {
+	const lines = [
+		`${thread.id} "${thread.name}" (${thread.role})`,
+		`state: ${stateText(thread)}`,
+		`model: ${formatModelRef(thread.model)}${thread.kind ? ` (${thread.kind})` : ""}, thinking ${thread.thinking}`,
+		`where: ${placeText(thread)}`,
+		`turns: ${thread.usage.turns}, cost $${thread.usage.costUsd.toFixed(2)}`,
+	];
+	if (thread.lastTurnAt) lines.push(`last turn: ${thread.lastTurnAt}`);
+	return lines.join("\n");
+}
+
+export function formatThreadRead(result: ThreadReadResult): string {
+	const parts = [formatThreadDetail(result.thread)];
+	if (result.thread.lastReply) parts.push(`last reply:\n${indent(result.thread.lastReply)}`);
+	else parts.push("last reply: (none yet)");
+	const transcript = result.transcript;
+	if (transcript) {
+		if (transcript.items.length === 0) parts.push("transcript: no entries after the cursor.");
+		else {
+			const items = transcript.items.map((item) => {
+				const who = item.role === "tool" ? `tool ${item.toolName ?? ""}${item.isError ? " (error)" : ""}` : item.role;
+				return `[${item.entryId}] ${who}:\n${indent(clip(item.text, 3000))}`;
+			});
+			const head = transcript.truncated
+				? "transcript (older entries dropped, raise `limit` to see more):"
+				: "transcript:";
+			parts.push(`${head}\n${items.join("\n")}`);
+		}
+		if (transcript.lastEntryId)
+			parts.push(`To read only newer entries next time, pass sinceEntryId "${transcript.lastEntryId}".`);
+	}
+	return clip(parts.join("\n\n"), MAX_TOOL_OUTPUT);
+}
+
+function formatItems(items: DigestItem[]): string {
+	if (items.length === 0) return "  (none)";
+	return items
+		.map((item) => {
+			const refs = [item.threadId, item.link].filter(Boolean).join(", ");
+			return `  - [${item.id}] ${item.text}${refs ? ` (${refs})` : ""}`;
+		})
+		.join("\n");
+}
+
+export function formatDigest(digest: Digest): string {
+	return [
+		`headline: ${digest.headline || "(empty)"}`,
+		`needsYou:\n${formatItems(digest.needsYou)}`,
+		`inProgress:\n${formatItems(digest.inProgress)}`,
+		`done:\n${formatItems(digest.done)}`,
+	].join("\n");
+}
+
+export function formatCaptainInfo(info: CaptainInfo, selfId: string | undefined): string {
+	const c = info.captain;
+	const names = [c.id, c.alias ? `alias "${c.alias}"` : ""].filter(Boolean).join(", ");
+	const you = c.id === selfId ? " (you)" : "";
+	const archived = c.state === "archived" ? " [archived]" : "";
+	const needs = info.digest.needsYou.length;
+	return [
+		`- ${c.name}${you}${archived} (${names})`,
+		`    purpose: ${firstLine(c.purpose, 300)}`,
+		`    headline: ${info.digest.headline || "(none)"}`,
+		`    crew: ${info.crew.total} threads, ${info.crew.running} running, ${info.crew.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
+	].join("\n");
+}
+
+function describeSpec(spec: ScheduleSpec): string {
+	switch (spec.kind) {
+		case "interval":
+			return `every ${spec.everyMinutes} min${spec.startAt ? ` from ${spec.startAt}` : ""}`;
+		case "daily":
+			return `daily at ${spec.time}${spec.days?.length ? ` on ${spec.days.join(", ")}` : ""}`;
+		case "once":
+			return `once at ${spec.at}`;
+	}
+}
+
+export function formatSchedule(schedule: Schedule): string {
+	const next = schedule.nextRunAt ? `, next ${schedule.nextRunAt}` : "";
+	const state = schedule.enabled ? "" : " [disabled]";
+	return `- ${schedule.id}${state}: ${describeSpec(schedule.spec)}${next}\n    task: ${firstLine(schedule.task, 300)}`;
+}

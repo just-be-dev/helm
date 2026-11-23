@@ -1,0 +1,508 @@
+/**
+ * The captain's tools. Each is a thin call to helmd; the descriptions are what the captain model
+ * knows about each operation, so they say when and why to use it, not only what it does.
+ */
+
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { parseModelRef } from "../../protocol/config.ts";
+import type { ScheduleSetParams, ThreadReadParams, ThreadStartParams } from "../../protocol/methods.ts";
+import {
+	CREW_KINDS,
+	DELIVERY_MODES,
+	DIGEST_HEADLINE_MAX,
+	type DigestInput,
+	type DigestItem,
+	type DigestItemInput,
+	type ScheduleSpec,
+	THINKING_LEVELS,
+	type Weekday,
+} from "../../protocol/model.ts";
+import {
+	describeDelivery,
+	formatCaptainInfo,
+	formatDigest,
+	formatSchedule,
+	formatThreadDetail,
+	formatThreadList,
+	formatThreadRead,
+	MAX_TOOL_OUTPUT,
+} from "./format.ts";
+import { type ClientSource, callHelm, clip, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
+
+/** What the tools need from the extension: the shared client and the captain's id. */
+export interface CaptainToolContext {
+	client: ClientSource;
+	/** The captain this process runs (from `HELM_CAPTAIN_ID`, or `hello`). */
+	captainId: () => Promise<string>;
+}
+
+const threadIdParam = Type.String({ description: 'Crew thread id, e.g. "board-3" (see crew_list).' });
+
+const digestItemSchema = Type.Object({
+	id: Type.Optional(
+		Type.String({
+			description:
+				"Keep the id of an existing item (shown in brackets by digest_set and captain_digest). Omit for a new item.",
+		}),
+	),
+	text: Type.String({ description: "One line." }),
+	threadId: Type.Optional(Type.String({ description: "The crew thread this item is about." })),
+	link: Type.Optional(Type.String({ description: "A URL, e.g. a pull request." })),
+});
+
+const WEEKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+// ------------------------------------------------------------------ crew_start
+
+function crewStart(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_start",
+		label: "Start crew thread",
+		description: `Start a crew thread: a separate agent session that does one piece of project work and reports back to you.
+
+The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, where to work, what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
+
+\`kind\` picks the model from your crew policy: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Use the cheapest kind that will do the job well.
+
+In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
+		promptSnippet: "Start a crew thread for one piece of work (complete task brief, kind picks the model)",
+		parameters: Type.Object({
+			name: Type.String({ description: 'Short human name, e.g. "Fix login redirect".' }),
+			task: Type.String({ description: "The complete task brief. This is all the thread knows." }),
+			kind: stringEnum(CREW_KINDS, { description: "Kind of work; picks the model from your crew policy." }),
+			model: Type.Optional(
+				Type.String({
+					description: 'Explicit model "provider/id", only when your rules or the user ask for one. Overrides `kind`.',
+				}),
+			),
+			thinking: Type.Optional(
+				stringEnum(THINKING_LEVELS, { description: "Thinking level. Default: the model's default." }),
+			),
+			worktree: Type.Optional(
+				Type.Boolean({
+					description: "Work in a separate git worktree. Default true when the project is a git repository.",
+				}),
+			),
+			baseBranch: Type.Optional(
+				Type.String({ description: "Branch the worktree starts from. Default: the project's current branch." }),
+			),
+			cwd: Type.Optional(
+				Type.String({ description: "Working directory when not using a worktree. Default: your project directory." }),
+			),
+		}),
+		async execute(_id, params) {
+			const request: ThreadStartParams = {
+				captainId: await ctx.captainId(),
+				name: params.name,
+				task: params.task,
+				kind: params.kind,
+			};
+			if (params.model) {
+				const model = parseModelRef(params.model);
+				if (!model) throw new Error(`model must look like "provider/id", got "${params.model}"`);
+				request.model = model;
+			}
+			if (params.thinking) request.thinking = params.thinking;
+			if (params.worktree !== undefined) request.worktree = params.worktree;
+			if (params.baseBranch) request.baseBranch = params.baseBranch;
+			if (params.cwd) request.cwd = params.cwd;
+			const result = await callHelm(ctx.client, "thread.start", request);
+			const text = `Started crew thread ${result.thread.id}.\n${formatThreadDetail(result.thread)}\n${describeDelivery(result.delivery)} Its report will arrive as a message when its turn ends.`;
+			return textResult(text, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ crew_send
+
+function crewSend(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_send",
+		label: "Message crew thread",
+		description: `Send a message to one of your crew threads: an answer to its question, a correction, or follow-up work that builds on what it already knows.
+
+\`mode\` decides what happens when the thread is busy:
+- \`queue\` (default): delivered when its current run finishes.
+- \`steer\`: delivered into the current run after the tool calls in progress. Use it for a correction it should apply right away.
+- \`interrupt\`: abort the current run and start over with this message. Use it only when the thread is going the wrong way.
+An idle thread starts a turn in every mode. Every message wakes the thread and produces another report to you, so send one only when you want it to act.`,
+		promptSnippet: "Message a crew thread (answer, correction, or follow-up work)",
+		parameters: Type.Object({
+			threadId: threadIdParam,
+			message: Type.String({ description: "The message. Self-contained: say what you want and why." }),
+			mode: Type.Optional(stringEnum(DELIVERY_MODES, { description: "queue (default), steer, or interrupt." })),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "thread.send", {
+				threadId: params.threadId,
+				text: params.message,
+				mode: params.mode ?? "queue",
+			});
+			return textResult(`Sent to ${result.threadId}. ${describeDelivery(result.delivery)}`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ crew_read
+
+function crewRead(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_read",
+		label: "Read crew thread",
+		description: `Read a crew thread: its state, where it works, and its full last reply. With \`transcript: true\`, also the recent entries of its conversation (messages and tool calls), for when the report is not enough to understand what happened.
+
+Reports reach you as messages without asking, so use this to look closer, not to poll. Each transcript read returns a cursor; pass it as \`sinceEntryId\` to see only what is new.`,
+		promptSnippet: "Read a crew thread's state, full last reply, and optionally its transcript",
+		parameters: Type.Object({
+			threadId: threadIdParam,
+			transcript: Type.Optional(Type.Boolean({ description: "Include transcript entries. Default false." })),
+			sinceEntryId: Type.Optional(Type.String({ description: "Only transcript entries after this cursor." })),
+			limit: Type.Optional(Type.Number({ description: "Keep the last N transcript entries. Default 20." })),
+		}),
+		async execute(_id, params) {
+			const request: ThreadReadParams = { threadId: params.threadId };
+			if (params.transcript || params.sinceEntryId) {
+				request.transcript = true;
+				request.limit = params.limit ?? 20;
+				if (params.sinceEntryId) request.sinceEntryId = params.sinceEntryId;
+			}
+			const result = await callHelm(ctx.client, "thread.read", request);
+			return textResult(formatThreadRead(result), result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ crew_list
+
+function crewList(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_list",
+		label: "List crew",
+		description:
+			"List your crew threads with their state (idle, running, needs_input, interrupted, error, stopped), model, and the first line of their last reply. Use it to get your bearings, for example after your conversation was compacted. Archived threads are left out unless `includeArchived` is true.",
+		promptSnippet: "List your crew threads and their states",
+		parameters: Type.Object({
+			includeArchived: Type.Optional(Type.Boolean({ description: "Include archived threads. Default false." })),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "thread.list", {
+				captainId: await ctx.captainId(),
+				role: "crew",
+				includeArchived: params.includeArchived === true,
+			});
+			return textResult(clip(formatThreadList(result.threads), MAX_TOOL_OUTPUT), result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ crew_stop / crew_archive
+
+function crewStop(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_stop",
+		label: "Stop crew thread",
+		description:
+			"Abort a crew thread's current run. The thread keeps its conversation and worktree, and a later crew_send starts it again. Use it when a thread is doing the wrong thing or is no longer needed; to correct it instead, use crew_send with mode `steer` or `interrupt`.",
+		promptSnippet: "Abort a crew thread's current run",
+		parameters: Type.Object({ threadId: threadIdParam }),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "thread.stop", { threadId: params.threadId });
+			return textResult(`Stopped.\n${formatThreadDetail(result.thread)}`, result);
+		},
+	});
+}
+
+function crewArchive(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "crew_archive",
+		label: "Archive crew thread",
+		description:
+			"Archive a crew thread whose work is finished (merged, abandoned, or reported and no longer needed). It disappears from crew_list and can no longer be messaged. Its worktree and branch are kept unless `removeWorktree` is true; remove the worktree only when its branch is merged or the work is discarded.",
+		promptSnippet: "Archive a finished crew thread",
+		parameters: Type.Object({
+			threadId: threadIdParam,
+			removeWorktree: Type.Optional(
+				Type.Boolean({ description: "Also delete the thread's git worktree. Default false." }),
+			),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "thread.archive", {
+				threadId: params.threadId,
+				removeWorktree: params.removeWorktree === true,
+			});
+			return textResult(`Archived ${result.thread.id}.`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ digest_set
+
+/** Give items without an id the id of an existing item with the same text, so the bridge does not see them as new. */
+export function keepItemIds(
+	items: DigestItemInput[] | undefined,
+	existing: DigestItem[],
+): DigestItemInput[] | undefined {
+	if (!items) return items;
+	const byText = new Map(existing.map((item) => [item.text.trim(), item.id]));
+	const used = new Set(items.map((item) => item.id).filter(Boolean));
+	return items.map((item) => {
+		if (item.id) return item;
+		const id = byText.get(item.text.trim());
+		if (!id || used.has(id)) return item;
+		used.add(id);
+		return { ...item, id };
+	});
+}
+
+function digestSet(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "digest_set",
+		label: "Set digest",
+		description: `Replace your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Send the whole digest each time; lists you leave out become empty.
+
+- \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
+- \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in the bridge.
+- \`inProgress\`: one line per active piece of work, with its threadId.
+- \`done\`: recent outcomes worth knowing; Helm keeps the last 10.
+
+Keep the \`id\` of items that stay; an item without an id whose text matches an existing item keeps that item's id.`,
+		promptSnippet: "Replace your digest (headline, needsYou, inProgress, done)",
+		parameters: Type.Object({
+			headline: Type.String({ description: `One line, at most ${DIGEST_HEADLINE_MAX} characters.` }),
+			needsYou: Type.Optional(Type.Array(digestItemSchema)),
+			inProgress: Type.Optional(Type.Array(digestItemSchema)),
+			done: Type.Optional(Type.Array(digestItemSchema)),
+		}),
+		async execute(_id, params) {
+			const headline = params.headline.replace(/\s+/g, " ").trim();
+			if (headline.length > DIGEST_HEADLINE_MAX) {
+				throw new Error(
+					`headline is ${headline.length} characters; the limit is ${DIGEST_HEADLINE_MAX}. Shorten it to the essential state and call digest_set again.`,
+				);
+			}
+			const captainId = await ctx.captainId();
+			let current: { needsYou: DigestItem[]; inProgress: DigestItem[]; done: DigestItem[] } = {
+				needsYou: [],
+				inProgress: [],
+				done: [],
+			};
+			try {
+				const got = await callHelm(ctx.client, "digest.get", { captainId });
+				current = got.captains.find((c) => c.captainId === captainId)?.digest ?? current;
+			} catch {
+				// keeping ids is best effort
+			}
+			const digest: DigestInput = { headline };
+			const needsYou = keepItemIds(params.needsYou, current.needsYou);
+			const inProgress = keepItemIds(params.inProgress, current.inProgress);
+			const done = keepItemIds(params.done, current.done);
+			if (needsYou) digest.needsYou = needsYou;
+			if (inProgress) digest.inProgress = inProgress;
+			if (done) digest.done = done;
+			const result = await callHelm(ctx.client, "digest.set", { captainId, digest });
+			return textResult(`Digest updated.\n${formatDigest(result.digest)}`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ needs_you
+
+function needsYou(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "needs_you",
+		label: "Needs you",
+		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
+
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in the bridge.
+\`resolve\`: remove an item once the user answered or it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).`,
+		promptSnippet: "Add or resolve one needs-you item on your digest",
+		parameters: Type.Object({
+			action: stringEnum(["add", "resolve"] as const),
+			text: Type.Optional(Type.String({ description: "For add: the item, one line." })),
+			threadId: Type.Optional(Type.String({ description: "For add: the crew thread it is about." })),
+			link: Type.Optional(Type.String({ description: "For add: a URL, e.g. a pull request." })),
+			itemId: Type.Optional(Type.String({ description: "For resolve: the item id (see captain_digest)." })),
+			drop: Type.Optional(Type.Boolean({ description: "For resolve: remove without moving it to done." })),
+		}),
+		async execute(_id, params) {
+			const captainId = await ctx.captainId();
+			if (params.action === "add") {
+				if (!params.text?.trim()) throw new Error("add needs `text`");
+				const add: DigestItemInput = { text: params.text.trim() };
+				if (params.threadId) add.threadId = params.threadId;
+				if (params.link) add.link = params.link;
+				const result = await callHelm(ctx.client, "digest.needsYou", { captainId, add });
+				return textResult(`Added needs-you item ${result.itemId ?? ""}.\n${formatDigest(result.digest)}`, result);
+			}
+			if (!params.itemId) throw new Error("resolve needs `itemId`");
+			const result = await callHelm(ctx.client, "digest.needsYou", {
+				captainId,
+				resolve: params.itemId,
+				drop: params.drop === true,
+			});
+			return textResult(`Resolved ${params.itemId}.\n${formatDigest(result.digest)}`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ schedule
+
+export function scheduleSpecFrom(params: {
+	everyMinutes?: number | undefined;
+	dailyAt?: string | undefined;
+	days?: string[] | undefined;
+	at?: string | undefined;
+}): ScheduleSpec {
+	const given = [params.everyMinutes !== undefined, params.dailyAt !== undefined, params.at !== undefined].filter(
+		Boolean,
+	).length;
+	if (given !== 1) throw new Error("give exactly one of `everyMinutes`, `dailyAt`, or `at`");
+	if (params.everyMinutes !== undefined) {
+		if (!Number.isFinite(params.everyMinutes) || params.everyMinutes < 1)
+			throw new Error("everyMinutes must be at least 1");
+		return { kind: "interval", everyMinutes: Math.round(params.everyMinutes) };
+	}
+	if (params.dailyAt !== undefined) {
+		if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.dailyAt)) throw new Error('dailyAt must be "HH:MM" (24-hour)');
+		const spec: ScheduleSpec = { kind: "daily", time: params.dailyAt };
+		if (params.days?.length) {
+			const days = params.days.map((d) => d.toLowerCase().slice(0, 3));
+			const bad = days.filter((d) => !WEEKDAYS.includes(d as Weekday));
+			if (bad.length) throw new Error(`unknown day(s): ${bad.join(", ")}; use mon, tue, wed, thu, fri, sat, sun`);
+			spec.days = days as Weekday[];
+		}
+		return spec;
+	}
+	const at = params.at as string;
+	if (Number.isNaN(Date.parse(at))) throw new Error("at must be an ISO 8601 time, e.g. 2025-06-01T09:00:00");
+	return { kind: "once", at };
+}
+
+function schedule(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "schedule",
+		label: "Schedule",
+		description: `Wake yourself later with a task: once (\`at\`), at an interval (\`everyMinutes\`), or daily (\`dailyAt\` "HH:MM" in the local time of the machine, optionally on certain \`days\`). When it fires, Helm sends you \`task\` as a message.
+
+Use it for follow-ups that depend on time (check a deploy, a nightly triage, a reminder to the user), not to wait for crew threads: their reports arrive on their own. Write \`task\` so that you will know what to do when you read it without context. \`list\` shows your schedules; \`cancel\` removes one; \`set\` with a \`scheduleId\` changes one.`,
+		promptSnippet: "Wake yourself later or on a schedule with a task",
+		parameters: Type.Object({
+			action: stringEnum(["set", "list", "cancel"] as const),
+			task: Type.Optional(Type.String({ description: "For set: the message you will receive." })),
+			everyMinutes: Type.Optional(Type.Number({ description: "For set: interval in minutes." })),
+			dailyAt: Type.Optional(Type.String({ description: 'For set: daily time "HH:MM".' })),
+			days: Type.Optional(
+				Type.Array(Type.String(), { description: "With dailyAt: mon, tue, wed, thu, fri, sat, sun." }),
+			),
+			at: Type.Optional(Type.String({ description: "For set: one time, ISO 8601." })),
+			scheduleId: Type.Optional(
+				Type.String({ description: "For set: update this schedule. For cancel: the one to remove." }),
+			),
+			enabled: Type.Optional(Type.Boolean({ description: "For set: false pauses the schedule." })),
+		}),
+		async execute(_id, params) {
+			const captainId = await ctx.captainId();
+			if (params.action === "list") {
+				const result = await callHelm(ctx.client, "schedule.list", { captainId });
+				const text = result.schedules.length
+					? `${result.schedules.length} schedule(s):\n${result.schedules.map(formatSchedule).join("\n")}`
+					: "No schedules.";
+				return textResult<unknown>(text, result);
+			}
+			if (params.action === "cancel") {
+				if (!params.scheduleId) throw new Error("cancel needs `scheduleId`");
+				const result = await callHelm(ctx.client, "schedule.cancel", { scheduleId: params.scheduleId });
+				return textResult<unknown>(
+					result.cancelled ? `Cancelled ${params.scheduleId}.` : `No schedule ${params.scheduleId}.`,
+					result,
+				);
+			}
+			if (!params.task?.trim()) throw new Error("set needs `task`");
+			const spec = scheduleSpecFrom(params);
+			const request: ScheduleSetParams = { captainId, task: params.task.trim(), spec };
+			if (params.scheduleId) request.scheduleId = params.scheduleId;
+			if (params.enabled !== undefined) request.enabled = params.enabled;
+			const result = await callHelm(ctx.client, "schedule.set", request);
+			return textResult<unknown>(`Scheduled.\n${formatSchedule(result.schedule)}`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ captain_list / captain_digest
+
+function captainList(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "captain_list",
+		label: "List captains",
+		description:
+			"List all captains in Helm (you included): name, id, alias, purpose, headline, and crew counts. Read-only. Use it to check whether another captain already owns some work, or to tell the user who does. You cannot direct other captains' crews.",
+		promptSnippet: "List all captains with their purposes and headlines (read-only)",
+		parameters: Type.Object({}),
+		async execute() {
+			const selfId = await ctx.captainId().catch(() => undefined);
+			const result = await callHelm(ctx.client, "captain.list", {});
+			const text = result.captains.length
+				? result.captains.map((info) => formatCaptainInfo(info, selfId)).join("\n")
+				: "No captains.";
+			return textResult(clip(text, MAX_TOOL_OUTPUT), result);
+		},
+	});
+}
+
+function captainDigest(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "captain_digest",
+		label: "Captain digest",
+		description:
+			"Read a captain's digest (headline, needs-you, in progress, done), yours included, with item ids. Without `captainId`, the global roll-up of all captains. Read-only.",
+		promptSnippet: "Read a captain's digest or the global roll-up (read-only)",
+		parameters: Type.Object({
+			captainId: Type.Optional(
+				Type.String({ description: "Captain id (see captain_list). Omit for the roll-up of all captains." }),
+			),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "digest.get", params.captainId ? { captainId: params.captainId } : {});
+			let text: string;
+			if (params.captainId) {
+				const entry = result.captains.find((c) => c.captainId === params.captainId);
+				text = entry ? `${entry.name} (${entry.captainId})\n${formatDigest(entry.digest)}` : result.markdown;
+			} else text = result.markdown || "No captains.";
+			return textResult(clip(text, MAX_TOOL_OUTPUT), result);
+		},
+	});
+}
+
+/** All captain tools, in the order the model sees them. */
+export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
+	const tools = [
+		crewStart(ctx),
+		crewSend(ctx),
+		crewRead(ctx),
+		crewList(ctx),
+		crewStop(ctx),
+		crewArchive(ctx),
+		digestSet(ctx),
+		needsYou(ctx),
+		schedule(ctx),
+		captainList(ctx),
+		captainDigest(ctx),
+	];
+	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
+	return tools as unknown as ToolDefinition[];
+}
+
+export const CAPTAIN_TOOL_NAMES = [
+	"crew_start",
+	"crew_send",
+	"crew_read",
+	"crew_list",
+	"crew_stop",
+	"crew_archive",
+	"digest_set",
+	"needs_you",
+	"schedule",
+	"captain_list",
+	"captain_digest",
+] as const;

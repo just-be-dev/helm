@@ -1,0 +1,66 @@
+/**
+ * The crew thread's tools: `report` (leave a write-up in the captain's Drive) and `ask_captain`
+ * (set the thread to needs_input with a question). Both write Helm state, so they go through
+ * helmd (`crew.report`, `crew.ask`).
+ */
+
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
+
+export interface CrewToolContext {
+	client: ClientSource;
+	/** This thread's id (from `HELM_THREAD_ID`); omitted means "mine" for a crew connection. */
+	threadId?: string;
+}
+
+function report(ctx: CrewToolContext) {
+	return defineHelmTool({
+		name: "report",
+		label: "Report",
+		description: `Save a write-up as a Markdown file in your captain's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. Your captain is notified that a report was filed.
+
+This does not replace your final message: still end your turn with a short report, and mention the file's path there. Write the file for a reader who did not watch you work.`,
+		promptSnippet: "Save a long write-up (findings, research, logs) to the captain's Drive",
+		parameters: Type.Object({
+			title: Type.String({ description: 'Short title, e.g. "Flaky e2e test: root cause".' }),
+			body: Type.String({ description: "The report, in Markdown." }),
+		}),
+		async execute(_id, params) {
+			const request: { title: string; body: string; threadId?: string } = { title: params.title, body: params.body };
+			if (ctx.threadId) request.threadId = ctx.threadId;
+			const result = await callHelm(ctx.client, "crew.report", request);
+			return textResult(`Report saved to ${result.path}. Mention this path in your final message.`, result);
+		},
+	});
+}
+
+function askCaptain(ctx: CrewToolContext) {
+	return defineHelmTool({
+		name: "ask_captain",
+		label: "Ask captain",
+		description: `Ask your captain a question you cannot answer yourself: a decision that is not yours (unclear requirement, a choice with real tradeoffs, a destructive or irreversible step, a change of scope) or something you lack (access, credentials, information only they have). Your thread is marked as waiting for input and the captain is told.
+
+After calling ask_captain, stop working on what depends on the answer and end your turn with a short message that restates the question and the options you see. The answer arrives as your next message. Do not ask about things you can find out or reasonably decide yourself.`,
+		promptSnippet: "Ask your captain for a decision you should not make yourself, then end your turn",
+		parameters: Type.Object({
+			question: Type.String({ description: "The question, with the options you see and what you recommend." }),
+		}),
+		async execute(_id, params) {
+			const request: { question: string; threadId?: string } = { question: params.question };
+			if (ctx.threadId) request.threadId = ctx.threadId;
+			await callHelm(ctx.client, "crew.ask", request);
+			return textResult(
+				"Your captain has the question. End your turn now with a short message restating it; the answer arrives as your next message.",
+				{ question: params.question },
+			);
+		},
+	});
+}
+
+export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
+	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
+	return [report(ctx), askCaptain(ctx)] as unknown as ToolDefinition[];
+}
+
+export const CREW_TOOL_NAMES = ["report", "ask_captain"] as const;

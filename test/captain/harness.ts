@@ -1,0 +1,381 @@
+/**
+ * Test harness for the captain and crew modules: a helmd started with recording test handlers
+ * for the supervisor methods (WP2 builds the real ones), a seeded captain with one crew thread,
+ * a fake ExtensionAPI that keeps registered tools and handlers, and a HelmExtension stand-in.
+ */
+
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { HelmClient } from "../../src/client/index.ts";
+import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { HandlerContext } from "../../src/daemon/registry.ts";
+import type { HelmEnv } from "../../src/protocol/env.ts";
+import { notFound } from "../../src/protocol/errors.ts";
+import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
+import type { Captain, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { captainThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
+import type { HelmExtension } from "../../src/extension/context.ts";
+import { tempHome, testEnv } from "../helpers.ts";
+
+export const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
+export const POLICY = {
+	coding: { provider: "anthropic", id: "claude-opus-5-5" },
+	simple: { provider: "anthropic", id: "claude-sonnet-5-5" },
+	trivial: { provider: "anthropic", id: "claude-haiku-5-5" },
+};
+
+export interface Call {
+	method: string;
+	params: unknown;
+	role: string;
+	captainId: string | undefined;
+	threadId: string | undefined;
+}
+
+export interface TestHelm {
+	home: string;
+	daemon: RunningDaemon;
+	calls: Call[];
+	captain: Captain;
+	crewThread: Thread;
+	captainToken: string;
+	crewToken: string;
+	connect(role: "captain" | "crew"): Promise<HelmClient>;
+	stop(): Promise<void>;
+}
+
+type Handlers = {
+	[M in HelmMethod]?: (params: ParamsOf<M>, ctx: HandlerContext) => ResultOf<M> | Promise<ResultOf<M>>;
+};
+
+/** helmd with test handlers standing in for the supervisor, a captain "board" and crew thread "board-1". */
+export async function startTestHelm(options: { projectDir?: string; overrides?: Handlers } = {}): Promise<TestHelm> {
+	const { home, cleanup } = tempHome("helm-wp5-");
+	const calls: Call[] = [];
+	const now = new Date().toISOString();
+	const captain: Captain = {
+		id: "board",
+		name: "Board",
+		alias: "bd",
+		purpose: "Ship the inspector restyle for the board app.",
+		model: MODEL,
+		crewModels: POLICY,
+		threadId: captainThreadId("board"),
+		state: "active",
+		createdAt: now,
+		updatedAt: now,
+	};
+	if (options.projectDir) captain.projectDir = options.projectDir;
+	let crewThread!: Thread;
+	const schedules: Schedule[] = [];
+
+	const plugin: DaemonPlugin = (ctx) => {
+		ctx.store.createCaptain(captain);
+		const thread = (id: string, role: "captain" | "crew", extra: Partial<Thread> = {}): Thread =>
+			ctx.store.saveThread({
+				id,
+				captainId: "board",
+				role,
+				name: role === "captain" ? "Board" : "Fix flaky e2e",
+				cwd: ctx.store.captainPaths("board").drive,
+				model: MODEL,
+				thinking: "off",
+				sessionFile: ctx.store.sessionFileFor("board", id),
+				state: "idle",
+				usage: emptyUsage(),
+				createdAt: now,
+				updatedAt: now,
+				...extra,
+			});
+		thread(captain.threadId, "captain");
+		crewThread = thread("board-1", "crew", {
+			task: "Find why the e2e login test flakes and fix it.",
+			kind: "coding",
+			lastReply: "Found the race in the login fixture.\nDetails follow.",
+		});
+
+		const record =
+			<M extends HelmMethod>(method: M, handler: (params: ParamsOf<M>, hctx: HandlerContext) => ResultOf<M>) =>
+			(params: ParamsOf<M>, hctx: HandlerContext): ResultOf<M> | Promise<ResultOf<M>> => {
+				calls.push({
+					method,
+					params,
+					role: hctx.conn.role,
+					captainId: hctx.conn.captainId,
+					threadId: hctx.conn.threadId,
+				});
+				const override = options.overrides?.[method];
+				return override ? override(params, hctx) : handler(params, hctx);
+			};
+		const getThread = (id: string): Thread => {
+			const t = ctx.store.getThread(id);
+			if (!t) throw notFound(`thread ${id}`);
+			return t;
+		};
+		const info = (c: Captain) => ({
+			captain: c,
+			thread: getThread(c.threadId),
+			digest: ctx.store.getDigest(c.id),
+			crew: { total: 1, running: 0, needsInput: 0 },
+		});
+
+		const h = ctx.handlers;
+		h.register(
+			"captain.get",
+			record("captain.get", (p, hctx) => {
+				const c = ctx.store.getCaptain(p.captainId ?? hctx.conn.captainId ?? "");
+				if (!c) throw notFound("captain");
+				return {
+					...info(c),
+					crewThreads: ctx.store.listThreads({ captainId: c.id, role: "crew" }),
+					drivePath: ctx.store.captainPaths(c.id).drive,
+				};
+			}),
+		);
+		h.register(
+			"captain.list",
+			record("captain.list", () => ({ captains: ctx.store.listCaptains().map(info) })),
+		);
+		h.register(
+			"thread.get",
+			record("thread.get", (p, hctx) => ({ thread: getThread(p.threadId ?? hctx.conn.threadId ?? "") })),
+		);
+		h.register(
+			"thread.start",
+			record("thread.start", (p) => {
+				const id = ctx.store.allocateThreadId("board");
+				const t = thread(id, "crew", {
+					name: p.name,
+					task: p.task,
+					model: p.model ?? POLICY[p.kind ?? "coding"],
+					...(p.model ? {} : { kind: p.kind ?? "coding" }),
+					state: "running",
+				});
+				return { thread: t, delivery: "started" };
+			}),
+		);
+		h.register(
+			"thread.list",
+			record("thread.list", (p) => ({
+				threads: ctx.store.listThreads({
+					captainId: p.captainId ?? "board",
+					...(p.role ? { role: p.role } : {}),
+					includeArchived: p.includeArchived === true,
+				}),
+			})),
+		);
+		h.register(
+			"thread.read",
+			record("thread.read", (p) => ({
+				thread: getThread(p.threadId),
+				...(p.transcript
+					? {
+							transcript: {
+								items: [
+									{ entryId: "e1", timestamp: now, role: "user" as const, text: "Find the flake." },
+									{ entryId: "e2", timestamp: now, role: "assistant" as const, text: "Found it." },
+								],
+								lastEntryId: "e2",
+							},
+						}
+					: {}),
+			})),
+		);
+		h.register(
+			"thread.send",
+			record("thread.send", (p) => ({ threadId: p.threadId, delivery: "queued" })),
+		);
+		h.register(
+			"thread.stop",
+			record("thread.stop", (p) => ({ thread: ctx.store.updateThread(p.threadId, { state: "stopped" }) })),
+		);
+		h.register(
+			"thread.archive",
+			record("thread.archive", (p) => ({ thread: ctx.store.updateThread(p.threadId, { state: "archived" }) })),
+		);
+		h.register(
+			"digest.set",
+			record("digest.set", (p) => ({ digest: ctx.store.setDigest(p.captainId ?? "board", p.digest) })),
+		);
+		h.register(
+			"digest.get",
+			record("digest.get", (p) => {
+				if (p.captainId) {
+					const c = ctx.store.getCaptain(p.captainId);
+					if (!c) throw notFound("captain");
+					return { captains: [ctx.store.captainDigest(c)], markdown: ctx.store.readCaptainDigestMarkdown(c.id) };
+				}
+				return { captains: ctx.store.captainDigests(), markdown: ctx.store.writeGlobalDigest() };
+			}),
+		);
+		h.register(
+			"digest.needsYou",
+			record("digest.needsYou", (p) => {
+				const id = p.captainId ?? "board";
+				const d = ctx.store.getDigest(id);
+				let itemId: string | undefined;
+				let needsYou = d.needsYou;
+				if (p.add) {
+					itemId = "n1";
+					needsYou = [...needsYou, { ...p.add, id: itemId }];
+				}
+				if (p.resolve) needsYou = needsYou.filter((i) => i.id !== p.resolve);
+				const digest = ctx.store.setDigest(id, { ...d, needsYou });
+				return itemId ? { digest, itemId } : { digest };
+			}),
+		);
+		h.register(
+			"schedule.set",
+			record("schedule.set", (p) => {
+				const s: Schedule = {
+					id: p.scheduleId ?? `s${schedules.length + 1}`,
+					captainId: "board",
+					task: p.task,
+					spec: p.spec,
+					enabled: p.enabled ?? true,
+					createdAt: now,
+					updatedAt: now,
+				};
+				schedules.push(s);
+				return { schedule: s };
+			}),
+		);
+		h.register(
+			"schedule.list",
+			record("schedule.list", () => ({ schedules })),
+		);
+		h.register(
+			"schedule.cancel",
+			record("schedule.cancel", (p) => ({ cancelled: schedules.some((s) => s.id === p.scheduleId) })),
+		);
+		h.register(
+			"crew.report",
+			record("crew.report", (p, hctx) => ({
+				path: ctx.store.writeReport("board", p.threadId ?? hctx.conn.threadId ?? "", p.title, p.body),
+			})),
+		);
+		h.register(
+			"crew.ask",
+			record("crew.ask", (p, hctx) => ({
+				thread: ctx.store.updateThread(p.threadId ?? hctx.conn.threadId ?? "", {
+					state: "needs_input",
+					needs: p.question,
+				}),
+			})),
+		);
+		return undefined;
+	};
+
+	const daemon = await startDaemon({
+		home,
+		env: testEnv(home),
+		plugins: [plugin],
+		logger: createMemoryLogger(),
+		piChildFactory: new FakePiWorld().factory,
+	});
+	const captainToken = daemon.ctx.tokens.issue(captain.threadId);
+	const crewToken = daemon.ctx.tokens.issue("board-1");
+	const clients: HelmClient[] = [];
+	return {
+		home,
+		daemon,
+		calls,
+		captain,
+		crewThread,
+		captainToken,
+		crewToken,
+		async connect(role) {
+			const client = await HelmClient.connect({
+				socketPath: daemon.paths.socket,
+				hello:
+					role === "captain"
+						? { role, threadId: captain.threadId, token: captainToken }
+						: { role, threadId: "board-1", token: crewToken },
+				reconnect: false,
+			});
+			clients.push(client);
+			return client;
+		},
+		async stop() {
+			for (const client of clients) await client.close();
+			await daemon.shutdown("test end");
+			cleanup();
+		},
+	};
+}
+
+/** A HelmExtension stand-in whose client is the given connection. */
+export function fakeHelm(
+	role: ExtensionRole,
+	home: string,
+	client: () => Promise<HelmClient>,
+	env: Partial<HelmEnv> = {},
+): HelmExtension {
+	return {
+		role,
+		env: { role, home, ...env },
+		paths: helmPaths(home, testEnv(home)),
+		client,
+		onShutdown() {},
+	};
+}
+
+type AnyHandler = (event: unknown, ctx: unknown) => unknown;
+
+/** A minimal ExtensionAPI: keeps tools and event handlers. */
+export function fakePi(): {
+	pi: ExtensionAPI;
+	tools: Map<string, ToolDefinition>;
+	fire(event: string, payload?: unknown): Promise<unknown[]>;
+	events(): string[];
+} {
+	const tools = new Map<string, ToolDefinition>();
+	const handlers = new Map<string, AnyHandler[]>();
+	const api = {
+		registerTool(tool: ToolDefinition) {
+			tools.set(tool.name, tool);
+		},
+		on(event: string, handler: AnyHandler) {
+			const list = handlers.get(event) ?? [];
+			list.push(handler);
+			handlers.set(event, list);
+			return () => undefined;
+		},
+	};
+	return {
+		// SAFETY: the captain and crew modules only call registerTool and on during registration.
+		pi: api as unknown as ExtensionAPI,
+		tools,
+		async fire(event, payload = {}) {
+			const results: unknown[] = [];
+			for (const handler of handlers.get(event) ?? []) results.push(await handler(payload, {}));
+			return results;
+		},
+		events: () => [...handlers.keys()],
+	};
+}
+
+/** A before_agent_start event with empty prompt sections. */
+export function beforeAgentStart(contextFiles: Array<{ path: string; content: string }> = []) {
+	return {
+		type: "before_agent_start",
+		messageType: "user",
+		prompt: "hi",
+		systemPrompt: "",
+		systemPromptOptions: { sections: {} as Record<string, string>, contextFiles, cwd: "/" },
+	};
+}
+
+/** Run a registered tool and return its text. */
+export async function runTool(
+	tools: Map<string, ToolDefinition>,
+	name: string,
+	params: unknown,
+): Promise<{ text: string; details: unknown }> {
+	const tool = tools.get(name);
+	if (!tool) throw new Error(`no tool ${name}`);
+	// SAFETY: the modules' execute functions only use toolCallId and params.
+	const result = await tool.execute("call-1", params as never, undefined, undefined, {} as never);
+	const first = result.content[0];
+	return { text: first && first.type === "text" ? first.text : "", details: result.details };
+}

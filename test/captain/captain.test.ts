@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import type { HelmClient } from "../../src/client/index.ts";
+import { register } from "../../src/extension/captain/index.ts";
+import { notImplemented } from "../../src/protocol/errors.ts";
+import { CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
+import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
+import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/captain/tools.ts";
+import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
+import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "./harness.ts";
+
+describe("captain module", () => {
+	let helm: TestHelm;
+	let client: HelmClient;
+	let api: ReturnType<typeof fakePi>;
+	let drive: string;
+
+	beforeEach(async () => {
+		helm = await startTestHelm({ projectDir: "/work/board" });
+		client = await helm.connect("captain");
+		api = fakePi();
+		register(
+			api.pi,
+			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-captain" }),
+		);
+		drive = join(helm.home, "captains", "board", "drive");
+	});
+	afterEach(async () => {
+		await helm.stop();
+	});
+
+	it("registers every captain tool with a description and prompt snippet", () => {
+		assert.deepEqual([...api.tools.keys()], [...CAPTAIN_TOOL_NAMES]);
+		for (const tool of api.tools.values()) {
+			assert.ok(tool.description.length > 80, `${tool.name} has a real description`);
+			assert.ok(tool.promptSnippet, `${tool.name} has a prompt snippet`);
+		}
+		assert.deepEqual(api.events().sort(), ["before_agent_start", "session_compact"]);
+	});
+
+	it("adds the captain prompt and the Drive's AGENTS.md, re-read on every run", async () => {
+		const event = beforeAgentStart();
+		await api.fire("before_agent_start", event);
+		const prompt = event.systemPromptOptions.sections[CAPTAIN_SECTION] ?? "";
+		assert.match(prompt, /You are Board, a captain in Helm/);
+		assert.match(prompt, /Ship the inspector restyle/);
+		assert.match(prompt, new RegExp(drive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+		assert.match(prompt, /`coding` \(anthropic\/claude-opus-5-5\)/);
+		assert.match(prompt, /`trivial` \(anthropic\/claude-haiku-5-5\)/);
+		assert.match(prompt, /Project directory: \/work\/board/);
+		assert.match(prompt, /NOTES\.md/);
+		const rules = event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] ?? "";
+		assert.match(rules, /Board: captain rules/);
+
+		writeFileSync(join(drive, "AGENTS.md"), "# Board rules\n\n- Always use worktrees.\n");
+		const second = beforeAgentStart();
+		await api.fire("before_agent_start", second);
+		assert.match(second.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] ?? "", /Always use worktrees/);
+	});
+
+	it("does not inject AGENTS.md twice when Pi already loaded it as a context file", async () => {
+		const event = beforeAgentStart([{ path: join(drive, "AGENTS.md"), content: "x" }]);
+		event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] = "stale";
+		await api.fire("before_agent_start", event);
+		assert.equal(event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION], undefined);
+		assert.ok(event.systemPromptOptions.sections[CAPTAIN_SECTION]);
+	});
+
+	it("hands NOTES.md to the first run after a compaction, once", async () => {
+		writeFileSync(join(drive, "NOTES.md"), "# Plan\n\n- board-1 fixes the flake\n");
+		const [before] = await api.fire("before_agent_start", beforeAgentStart());
+		assert.equal(before, undefined);
+		await api.fire("session_compact", {});
+		const [after] = (await api.fire("before_agent_start", beforeAgentStart())) as Array<{
+			message?: { content: string };
+		}>;
+		assert.match(after?.message?.content ?? "", /board-1 fixes the flake/);
+		const [again] = await api.fire("before_agent_start", beforeAgentStart());
+		assert.equal(again, undefined);
+	});
+
+	it("crew_start passes the brief, kind, and options to thread.start", async () => {
+		const { text } = await runTool(api.tools, "crew_start", {
+			name: "Restyle header",
+			task: "Restyle the inspector header per the spec in docs/inspector.md.",
+			kind: "simple",
+			thinking: "low",
+			worktree: true,
+			baseBranch: "main",
+		});
+		const call = helm.calls.find((c) => c.method === "thread.start");
+		assert.deepEqual(call?.params, {
+			captainId: "board",
+			name: "Restyle header",
+			task: "Restyle the inspector header per the spec in docs/inspector.md.",
+			kind: "simple",
+			thinking: "low",
+			worktree: true,
+			baseBranch: "main",
+		});
+		assert.equal(call?.role, "captain");
+		assert.match(text, /Started crew thread board-2/);
+		assert.match(text, /anthropic\/claude-sonnet-5-5 \(simple\)/);
+		assert.match(text, /report will arrive as a message/);
+	});
+
+	it("crew_start accepts an explicit model and rejects a malformed one", async () => {
+		await runTool(api.tools, "crew_start", {
+			name: "x",
+			task: "y",
+			kind: "coding",
+			model: "anthropic/claude-haiku-4-5",
+		});
+		const call = helm.calls.find((c) => c.method === "thread.start");
+		assert.ok(call);
+		assert.deepEqual((call.params as { model: unknown }).model, { provider: "anthropic", id: "claude-haiku-4-5" });
+		await assert.rejects(
+			runTool(api.tools, "crew_start", { name: "x", task: "y", kind: "coding", model: "haiku" }),
+			/provider\/id/,
+		);
+	});
+
+	it("crew_send, crew_read, crew_list, crew_stop, crew_archive reach helmd", async () => {
+		const sent = await runTool(api.tools, "crew_send", {
+			threadId: "board-1",
+			message: "Use the fixture lock.",
+			mode: "steer",
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1", text: "Use the fixture lock.", mode: "steer" });
+		assert.match(sent.text, /delivered when its current run finishes/);
+
+		const read = await runTool(api.tools, "crew_read", { threadId: "board-1", transcript: true });
+		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1", transcript: true, limit: 20 });
+		assert.match(read.text, /Found the race in the login fixture/);
+		assert.match(read.text, /\[e2\] assistant/);
+		assert.match(read.text, /sinceEntryId "e2"/);
+
+		const list = await runTool(api.tools, "crew_list", {});
+		assert.deepEqual(helm.calls.at(-1)?.params, { captainId: "board", role: "crew", includeArchived: false });
+		assert.match(list.text, /board-1 "Fix flaky e2e": idle/);
+
+		const stopped = await runTool(api.tools, "crew_stop", { threadId: "board-1" });
+		assert.match(stopped.text, /state: stopped/);
+		const archived = await runTool(api.tools, "crew_archive", { threadId: "board-1" });
+		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1", removeWorktree: false });
+		assert.match(archived.text, /Archived board-1/);
+	});
+
+	it("digest_set keeps ids of unchanged items and rejects a long headline", async () => {
+		await runTool(api.tools, "digest_set", {
+			headline: "Restyle in progress",
+			needsYou: [{ text: "Merge #41?" }],
+			inProgress: [{ text: "Header restyle", threadId: "board-2" }],
+		});
+		const first = (helm.calls.findLast((c) => c.method === "digest.set")?.params ?? {}) as { captainId: string };
+		assert.equal(first.captainId, "board");
+		const digestPath = join(drive, "digest.json");
+		const firstDigest = JSON.parse(readFileSync(digestPath, "utf8"));
+		const id = firstDigest.needsYou[0].id;
+
+		const { text } = await runTool(api.tools, "digest_set", {
+			headline: "Restyle in progress; header done",
+			needsYou: [{ text: "Merge #41?" }, { text: "Ship on Friday?" }],
+			done: [{ text: "Header restyle" }],
+		});
+		const second = JSON.parse(readFileSync(digestPath, "utf8"));
+		assert.equal(second.needsYou[0].id, id, "same text keeps its id");
+		assert.notEqual(second.needsYou[1].id, id);
+		assert.match(text, /\[.+\] Ship on Friday\?/);
+
+		await assert.rejects(runTool(api.tools, "digest_set", { headline: "x".repeat(101) }), /limit is 100/);
+	});
+
+	it("needs_you adds and resolves an item", async () => {
+		const added = await runTool(api.tools, "needs_you", {
+			action: "add",
+			text: "Approve the deploy?",
+			threadId: "board-1",
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			add: { text: "Approve the deploy?", threadId: "board-1" },
+		});
+		assert.match(added.text, /Added needs-you item n1/);
+		await runTool(api.tools, "needs_you", { action: "resolve", itemId: "n1" });
+		assert.deepEqual(helm.calls.at(-1)?.params, { captainId: "board", resolve: "n1", drop: false });
+		await assert.rejects(runTool(api.tools, "needs_you", { action: "add" }), /needs `text`/);
+	});
+
+	it("schedule sets, lists, and cancels", async () => {
+		const set = await runTool(api.tools, "schedule", {
+			action: "set",
+			task: "Check the nightly e2e run.",
+			dailyAt: "09:00",
+			days: ["Mon", "tue"],
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			task: "Check the nightly e2e run.",
+			spec: { kind: "daily", time: "09:00", days: ["mon", "tue"] },
+		});
+		assert.match(set.text, /daily at 09:00 on mon, tue/);
+		const list = await runTool(api.tools, "schedule", { action: "list" });
+		assert.match(list.text, /1 schedule/);
+		const cancel = await runTool(api.tools, "schedule", { action: "cancel", scheduleId: "s1" });
+		assert.match(cancel.text, /Cancelled s1/);
+	});
+
+	it("captain_list and captain_digest read other captains", async () => {
+		const list = await runTool(api.tools, "captain_list", {});
+		assert.match(list.text, /Board \(you\) \(board, alias "bd"\)/);
+		assert.match(list.text, /purpose: Ship the inspector restyle/);
+		await runTool(api.tools, "digest_set", { headline: "All good" });
+		const one = await runTool(api.tools, "captain_digest", { captainId: "board" });
+		assert.match(one.text, /headline: All good/);
+		const all = await runTool(api.tools, "captain_digest", {});
+		assert.match(all.text, /All good/);
+	});
+
+	it("turns helmd errors into messages the model can act on", async () => {
+		await assert.rejects(runTool(api.tools, "crew_read", { threadId: "nope" }), /Not found: thread nope not found/);
+	});
+});
+
+describe("captain module without the supervisor", () => {
+	it("reports methods helmd does not implement yet", async () => {
+		const helm = await startTestHelm({
+			overrides: {
+				"thread.start": () => {
+					throw notImplemented("thread.start");
+				},
+			},
+		});
+		try {
+			const client = await helm.connect("captain");
+			const api = fakePi();
+			register(
+				api.pi,
+				fakeHelm("captain", helm.home, async () => client, { captainId: "board" }),
+			);
+			await assert.rejects(
+				runTool(api.tools, "crew_start", { name: "a", task: "b", kind: "trivial" }),
+				/Helm cannot do this yet \(thread.start is not implemented/,
+			);
+		} finally {
+			await helm.stop();
+		}
+	});
+
+	it("falls back to the files when helmd is unreachable", async () => {
+		const helm = await startTestHelm();
+		try {
+			const ext = fakeHelm(
+				"captain",
+				helm.home,
+				async () => {
+					throw new Error("connect ECONNREFUSED");
+				},
+				{ captainId: "board", threadId: "board-captain" },
+			);
+			const self = loadSelfFromFiles(ext.paths, ext.env);
+			assert.equal(self?.captain.name, "Board");
+			const api = fakePi();
+			register(api.pi, ext);
+			const event = beforeAgentStart();
+			await api.fire("before_agent_start", event);
+			assert.match(event.systemPromptOptions.sections[CAPTAIN_SECTION] ?? "", /You are Board/);
+			await assert.rejects(runTool(api.tools, "crew_list", {}), /helmd\) is not reachable/);
+		} finally {
+			await helm.stop();
+		}
+	});
+});
+
+describe("captain helpers", () => {
+	it("keepItemIds reuses ids by text, once each", () => {
+		const existing = [
+			{ id: "a", text: "Merge #41?" },
+			{ id: "b", text: "Ship?" },
+		];
+		assert.deepEqual(
+			keepItemIds(
+				[{ text: "Merge #41? " }, { text: "Merge #41?" }, { text: "New" }, { id: "z", text: "Ship?" }],
+				existing,
+			),
+			[{ text: "Merge #41? ", id: "a" }, { text: "Merge #41?" }, { text: "New" }, { id: "z", text: "Ship?" }],
+		);
+		assert.equal(keepItemIds(undefined, existing), undefined);
+	});
+
+	it("scheduleSpecFrom validates", () => {
+		assert.deepEqual(scheduleSpecFrom({ everyMinutes: 30 }), { kind: "interval", everyMinutes: 30 });
+		assert.deepEqual(scheduleSpecFrom({ at: "2030-01-01T09:00:00Z" }), { kind: "once", at: "2030-01-01T09:00:00Z" });
+		assert.throws(() => scheduleSpecFrom({}), /exactly one/);
+		assert.throws(() => scheduleSpecFrom({ everyMinutes: 5, at: "2030-01-01" }), /exactly one/);
+		assert.throws(() => scheduleSpecFrom({ dailyAt: "9:00" }), /HH:MM/);
+		assert.throws(() => scheduleSpecFrom({ dailyAt: "09:00", days: ["funday"] }), /unknown day/);
+		assert.throws(() => scheduleSpecFrom({ at: "soon" }), /ISO 8601/);
+	});
+
+	it("the Drive templates exist and use only known placeholders", () => {
+		const known = new Set([
+			"name",
+			"id",
+			"purpose",
+			"projectDir",
+			"captainModel",
+			"codingModel",
+			"simpleModel",
+			"trivialModel",
+		]);
+		for (const file of DRIVE_TEMPLATE_FILES) {
+			const text = readDriveTemplate(file);
+			assert.ok(existsSync(new URL(`../../src/extension/captain/templates/${file}`, import.meta.url)), file);
+			assert.doesNotMatch(text, /Placeholder written by WP1/, file);
+			for (const [, key] of text.matchAll(/\{\{(\w+)\}\}/g)) assert.ok(known.has(key ?? ""), `${file}: {{${key}}}`);
+		}
+	});
+});

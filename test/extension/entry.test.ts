@@ -51,7 +51,8 @@ describe("extension entry", () => {
 			process.env.HELM_ROLE = role;
 			const first = fakePi();
 			await helm(first.pi);
-			assert.deepEqual(first.calls, ["on:session_shutdown"], role);
+			// Role modules register tools and handlers first; the entry adds its shutdown handler last.
+			assert.equal(first.calls.at(-1), "on:session_shutdown", role);
 
 			const second = fakePi();
 			await helm(second.pi);
@@ -60,7 +61,7 @@ describe("extension entry", () => {
 			await first.emit("session_shutdown"); // like /reload
 			const third = fakePi();
 			await helm(third.pi);
-			assert.deepEqual(third.calls, ["on:session_shutdown"], `${role}: registers again after shutdown`);
+			assert.deepEqual(third.calls, first.calls, `${role}: registers again after shutdown`);
 			await third.emit("session_shutdown");
 		}
 	});
