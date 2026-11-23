@@ -152,7 +152,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 
 	pi.on("session_start", (_event, ctx) => {
 		try {
-			startUi(ctx);
+			// Print and JSON modes have nothing to draw; the commands still connect on first use.
+			if (ctx.hasUI) startUi(ctx);
 		} catch {
 			// never break session startup
 		}
