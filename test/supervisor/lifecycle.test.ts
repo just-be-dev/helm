@@ -93,7 +93,8 @@ describe("supervisor: captains, threads, reports", () => {
 
 	it("starts crew threads, and a crew turn's end reaches its captain as a report", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? `crew did: ${text}` : `captain read: ${text.slice(0, 40)}`),
+			respond: ({ text, child }) =>
+				roleOf(child) === "crew" ? `crew did: ${text}` : `captain read: ${text.slice(0, 40)}`,
 		});
 		h = await boot(home);
 		h.world.respond = world.respond;
@@ -103,7 +104,11 @@ describe("supervisor: captains, threads, reports", () => {
 		const self = captain.hello.self;
 		assert.equal(self?.captain.id, "board");
 
-		const started = await captain.request("thread.start", { name: "Fix e2e", task: "fix the flaky test", kind: "trivial" });
+		const started = await captain.request("thread.start", {
+			name: "Fix e2e",
+			task: "fix the flaky test",
+			kind: "trivial",
+		});
 		assert.equal(started.thread.id, "board-1");
 		assert.equal(started.thread.role, "crew");
 		assert.equal(started.thread.thinking, "off");
@@ -116,9 +121,9 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.match(report.text, /Fix e2e \(`board-1`\) finished its turn/);
 		assert.match(report.text, /crew did: fix the flaky test/);
 		await waitFor(() =>
-			h?.world.history(join(home, "captains", "board", "sessions", "board-captain.jsonl")).some((m) =>
-				m.text.includes("crew did: fix the flaky test"),
-			),
+			h?.world
+				.history(join(home, "captains", "board", "sessions", "board-captain.jsonl"))
+				.some((m) => m.text.includes("crew did: fix the flaky test")),
 		);
 		const replies = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1");
 		assert.equal(replies.length, 1);
@@ -134,7 +139,10 @@ describe("supervisor: captains, threads, reports", () => {
 		await rejects(captain.request("thread.stop", { threadId: "board-captain" }), ErrorCode.Forbidden);
 		const warp = await captain.request("captain.get", { captainId: "warp" });
 		assert.equal(warp.captain.id, "warp");
-		assert.equal((await captain.request("thread.list", {})).threads.every((t) => t.captainId === "board"), true);
+		assert.equal(
+			(await captain.request("thread.list", {})).threads.every((t) => t.captainId === "board"),
+			true,
+		);
 
 		// A crew connection only sees its own thread.
 		const crew = await h.child("crew", "board-1");
@@ -172,13 +180,21 @@ describe("supervisor: captains, threads, reports", () => {
 	});
 
 	it("enforces maxCrewPerCaptain and records usage in status", async () => {
-		const world = new FakePiWorld({ respond: () => ({ text: "x", usage: { costUsd: 0.5, inputTokens: 10, outputTokens: 2 } }) });
+		const world = new FakePiWorld({
+			respond: () => ({ text: "x", usage: { costUsd: 0.5, inputTokens: 10, outputTokens: 2 } }),
+		});
 		h = await boot(home, { world, config: { limits: { maxCrewPerCaptain: 1 } } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
-		await rejects(h.client.request("thread.start", { captainId: "board", name: "B", task: "b" }), ErrorCode.LimitReached);
+		await rejects(
+			h.client.request("thread.start", { captainId: "board", name: "B", task: "b" }),
+			ErrorCode.LimitReached,
+		);
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle" && h.supervisor.thread("board-captain").usage.turns >= 2);
+		await waitFor(
+			() =>
+				h?.supervisor.thread("board-captain").state === "idle" && h.supervisor.thread("board-captain").usage.turns >= 2,
+		);
 		const status = await h.client.request("status", {});
 		assert.ok(status.usage.costUsd >= 1.5, `cost ${status.usage.costUsd}`);
 		assert.equal(status.usage.inputTokens, status.usage.turns * 10);

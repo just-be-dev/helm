@@ -73,6 +73,8 @@ export interface SupervisorOptions {
 	startTimeoutMs?: number;
 	/** Grace for a child to exit after stdin closes, before SIGTERM/SIGKILL. Default 5 s. */
 	stopTimeoutMs?: number;
+	/** After that grace and the kill signals, how long to wait before abandoning a process. Default 5 s. */
+	killWaitMs?: number;
 	/** Longest sleep of the scheduler between checks. Default 30 s. */
 	schedulerTickMs?: number;
 	/**
@@ -207,6 +209,7 @@ export class Supervisor {
 			commandTimeoutMs: options.commandTimeoutMs ?? 30_000,
 			startTimeoutMs: options.startTimeoutMs ?? 90_000,
 			stopTimeoutMs: options.stopTimeoutMs ?? 5000,
+			killWaitMs: options.killWaitMs ?? 5000,
 			schedulerTickMs: options.schedulerTickMs ?? 30_000,
 			maxTalkOnlyReports: options.maxTalkOnlyReports ?? 3,
 			maxReportWakesPerHour: options.maxReportWakesPerHour ?? 60,
@@ -431,18 +434,7 @@ export class Supervisor {
 		}
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		const deliveries = r.pending.inbox.splice(0);
-		if (thread.role === "captain" && r.pending.reports.length > 0) {
-			const reports = r.pending.reports.splice(0);
-			const report: Delivery = {
-				text: reportMessage(reports),
-				mode: "queue",
-				source: "report",
-				time: new Date().toISOString(),
-			};
-			deliveries.push(report);
-			if (deliveries.length === 1) r.reportWakes.push(Date.now());
-			this.publishCaptainMessage(thread, report, "started");
-		}
+		if (deliveries.length === 0) r.reportWakes.push(Date.now());
 		try {
 			await this.startRunLocked(r, deliveries);
 			return true;
@@ -497,10 +489,21 @@ export class Supervisor {
 
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
 	private async startRunLocked(r: ThreadRunner, deliveries: Delivery[], carriedUserIds: string[] = []): Promise<void> {
+		const thread = this.thread(r.id);
 		const all = [...r.pending.deferred, ...deliveries];
 		r.pending.deferred = [];
+		// A captain's run takes every batched crew report along.
+		if (thread.role === "captain" && r.pending.reports.length > 0) {
+			const report: Delivery = {
+				text: reportMessage(r.pending.reports.splice(0)),
+				mode: "queue",
+				source: "report",
+				time: new Date().toISOString(),
+			};
+			all.push(report);
+			this.publishCaptainMessage(thread, report, "started");
+		}
 		this.clearIdleTimer(r);
-		const thread = this.thread(r.id);
 		let child: PiChild;
 		try {
 			child = await this.ensureChild(r, thread);
@@ -833,7 +836,7 @@ export class Supervisor {
 			}
 			await settleWithin(
 				child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
-				this.options.stopTimeoutMs + 5000,
+				this.options.stopTimeoutMs + this.options.killWaitMs,
 			);
 			throw error;
 		}
@@ -852,7 +855,7 @@ export class Supervisor {
 		r.restartAfterRun = false;
 		const ok = await settleWithin(
 			child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
-			this.options.stopTimeoutMs + 5000,
+			this.options.stopTimeoutMs + this.options.killWaitMs,
 		);
 		if (!ok) this.log.warn(`${r.id}: Pi process (pid ${child.pid ?? "?"}) did not exit in time; abandoned`);
 	}
@@ -1367,7 +1370,7 @@ export class Supervisor {
 				r.child = undefined;
 				const ok = await settleWithin(
 					child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
-					this.options.stopTimeoutMs + 5000,
+					this.options.stopTimeoutMs + this.options.killWaitMs,
 				);
 				if (!ok) this.log.warn(`${r.id}: Pi process did not exit during shutdown`);
 				r.childOff?.();

@@ -96,10 +96,7 @@ export async function boot(
 			return c;
 		},
 		event(type, pred = () => true, timeoutMs = 3000) {
-			return waitFor(
-				() => events.find((e) => e.type === type && pred(e as never)) as never,
-				timeoutMs,
-			);
+			return waitFor(() => events.find((e) => e.type === type && pred(e as never)) as never, timeoutMs);
 		},
 		eventsOf(type) {
 			return events.filter((e) => e.type === type) as never;
