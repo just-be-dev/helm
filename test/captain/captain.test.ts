@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
 import { piHasContextFile, register } from "../../src/extension/captain/index.ts";
 import { notImplemented } from "../../src/protocol/errors.ts";
-import { CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
+import { buildCaptainPrompt, CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
 import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/captain/tools.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
@@ -51,6 +51,17 @@ describe("captain module", () => {
 		assert.match(prompt, /`trivial` \(anthropic\/claude-haiku-5-5\)/);
 		assert.match(prompt, /Project directory: \/work\/board/);
 		assert.match(prompt, /NOTES\.md/);
+		// Who speaks: [helm] marks Helm's own messages; everything else is the user.
+		assert.match(prompt, /Every message from Helm itself starts with `\[helm\]`/);
+		assert.match(prompt, /Anything that does not start with `\[helm\]` is from the user/);
+		assert.match(prompt, /start of its final message, cut after 2000 characters/);
+		assert.doesNotMatch(prompt, /the end of its last message/);
+		// Worktrees: briefs name files and goals, not the main checkout; merging is the captain's step.
+		assert.match(prompt, /automatically gets its own worktree and a new branch made from the project's current branch/);
+		assert.match(prompt, /do not tell a thread to work in the project's main checkout, on the main branch/);
+		assert.match(prompt, /Merging a finished branch is a separate step/);
+		// Replies are short chat answers, not reports.
+		assert.match(prompt, /a few sentences at most, plain prose, no headings, no checkmark or status lists/);
 		const rules = event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] ?? "";
 		assert.match(rules, /Board: captain rules/);
 
@@ -58,6 +69,23 @@ describe("captain module", () => {
 		const second = beforeAgentStart();
 		await api.fire("before_agent_start", second);
 		assert.match(second.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] ?? "", /Always use worktrees/);
+	});
+
+	it("tells a captain without a project that crew threads get scratch directories", () => {
+		const { projectDir: _p, ...noProject } = helm.captain;
+		const prompt = buildCaptainPrompt({ captain: noProject, drivePath: drive });
+		assert.match(prompt, /each crew thread starts in an empty scratch directory of its own/);
+		assert.doesNotMatch(prompt, /start in your Drive/);
+	});
+
+	it("crew_start describes the thinking default by kind and what cwd and worktree do", () => {
+		const parameters = JSON.stringify(api.tools.get("crew_start")?.parameters);
+		assert.match(parameters, /Default by kind: coding medium, simple low, trivial off/);
+		assert.match(parameters, /Inside the project: that place in the thread's own worktree/);
+		assert.match(
+			api.tools.get("crew_start")?.description ?? "",
+			/Do not tell it to work in the project's main checkout/,
+		);
 	});
 
 	it("does not inject AGENTS.md twice when Pi already loaded it as a context file", async () => {

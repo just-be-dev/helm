@@ -267,11 +267,18 @@ export interface ThreadStartParams {
 	kind?: CrewKind;
 	model?: ModelRef;
 	thinking?: ThinkingLevel;
-	/** Default true when the captain's projectDir is a git repository. */
+	/**
+	 * Work in a new git worktree of the project. Default true when the captain's projectDir is in
+	 * a git repository and `cwd` is omitted or inside that repository.
+	 */
 	worktree?: boolean;
 	/** Default: the project's current branch. */
 	baseBranch?: string;
-	/** Working directory when not using a worktree. Default: the captain's projectDir. */
+	/**
+	 * Working directory. Inside the project's repository with a worktree: the same place in the
+	 * thread's worktree. Otherwise used as given. Default: the captain's projectDir (or its
+	 * place in the worktree; a scratch directory when the captain has no project).
+	 */
 	cwd?: string;
 }
 export interface ThreadStartResult {

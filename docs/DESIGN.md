@@ -331,20 +331,30 @@ the project directory) and `captain_rules` (the Drive's `AGENTS.md`, re-read eac
 when Pi's context files already hold that file with the same text). *WP7:* the paths are
 compared by real path (Pi 1.5.2 names context files from `process.cwd()`, the physical path,
 while the Drive path comes from `HELM_HOME` as given, which may be a symlink such as macOS
-`/tmp`), and the text is compared too, because Pi reads context files once at process start: after
-the captain rewrites `AGENTS.md`, Pi's copy is stale until the process restarts, so the fresh
-file is injected. *Verified:* Pi diffs sections between runs
-and sends a patch only when one changed, so re-reading costs nothing while files stay the same;
+`/tmp`), and the text is compared too, because Pi reads context files once at process start:
+after the captain rewrites `AGENTS.md`, Pi's copy is stale until the process restarts, so the
+fresh file is injected. *Verified:* Pi diffs sections between runs and sends a patch only when
+one changed, so re-reading costs nothing while files stay the same;
 `before_agent_start` fires once per run (per prompt), not per model turn. The captain's info is
 refreshed with `captain.get`/`thread.get` each run, falling back to `hello`'s `self` and then to
 the files on disk. After Pi compacts the conversation (`session_compact`), the next run starts
 with the Drive's `NOTES.md` as a hidden custom message, since the plan lives there.
 
+*WP7:* `helm_captain` also says that every message from Helm starts with `[helm]`
+(reports, scheduled tasks, the restart note, dialog and moved-message notices) and anything
+else is from the user; that a report holds the start of the crew's final message, cut after
+2000 characters; that crew threads of a git project get their own worktree and branch, so
+briefs name files and goals and never send a thread to the main checkout or the main branch,
+and that merging is the captain's separate step; that crew of a captain without a project
+start in scratch directories; and that replies to the user are a few sentences of plain prose
+(no headings or checkmark lists), because the digest carries status. A live Haiku captain wrote
+multi-section reports before that last rule.
+
 Captain tools (all call `helmd`):
 
 | Tool | Does |
 | --- | --- |
-| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking`, `worktree` (default true when the project is a git repo), `baseBranch`. |
+| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the project is a git repo and `cwd`, if given, is inside it), `baseBranch`, `cwd`. |
 | `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
 | `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). |
 | `crew_list` | The crew with states. |
@@ -386,8 +396,8 @@ subagent tools the user's Pi already has.
 
 *Built in WP5* (`src/extension/crew/`): "every turn" means every run (`before_agent_start`).
 Three prompt sections: `helm_crew` (who the thread works for, where it works, that no human
-watches, that its final message is a report for a reader who did not watch it work, when to use
-`ask_captain`), `crew_task` (the thread's original task, so it survives compaction), and
+watches, that `[helm]` messages come from Helm and the rest from its captain, that its final
+message is a report for a reader who did not watch it work, when to use `ask_captain`), `crew_task` (the thread's original task, so it survives compaction), and
 `crew_rules` (`CREW.md`, re-read each run). `ask_captain` tells the model to end its turn after
 asking; helmd (WP2) must keep the thread `needs_input` when that run settles.
 
@@ -395,7 +405,15 @@ For a git project, a crew thread works in its own worktree on branch
 `helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the project's current
 branch). *WP2:* the thread slug is the slugified name, with `-<n>` appended when that branch
 or directory already exists. When `projectDir` is a subdirectory of the repository, the
-thread's `cwd` is the same subdirectory of the worktree. `thread.archive` keeps the worktree;
+thread's `cwd` is the same subdirectory of the worktree. *WP7:* a `cwd` passed to `thread.start`
+that lies inside the project's repository also gets a worktree by default, and the thread works
+in the same place of it; a `cwd` outside the repository is used as given (no worktree), and
+`worktree: true` with such a `cwd` is rejected. Only `worktree: false` puts a thread in the
+user's own checkout. The crew prompt tells a thread with a worktree to work only there: the
+original checkout (`worktree.repo`) belongs to the user, so it must not edit, commit, or switch
+branches there even when its task names that path (a live crew thread whose brief said
+"Repository: /tmp/proj on the main branch" committed on `main` in the user's checkout), and it
+commits on its own branch without merging unless asked. `thread.archive` keeps the worktree;
 with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
 it fail (InvalidState, thread left `stopped`); the branch is never deleted. A project that
 is not a git repository runs crew in the project directory; a captain without a project gets
@@ -499,6 +517,10 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   resets the count. A captain is woken by reports alone at most 60 times an hour.
 - **Dialogs.** Children's dialogs are cancelled; the first in a run is followed by a steer
   telling the thread to use `ask_captain` (crew) or `needs_you` (captain).
+- **`[helm]`.** Every message helmd itself sends a thread starts with `[helm]` (a captain's
+  setup note, reports, scheduled tasks, restart notes, dialog notices, moved-message notes),
+  so the prompts can tell the models that anything else is from the user (captains) or the
+  captain (crew).
 - **Restart.** On `daemon.started` helmd sends a report for each interrupted crew thread,
   wakes each interrupted captain with a note to continue, re-sends in-flight messages, and
   delivers everything that waited. On shutdown it refuses new messages (`Unavailable`), saves

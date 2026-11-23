@@ -202,6 +202,54 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(docs.thread.worktree, undefined);
 	});
 
+	it("crew_start with a cwd in the project still gets a worktree, working in that place of it", async () => {
+		const repo = join(home, "proj");
+		makeRepo(repo);
+		mkdirSync(join(repo, "app", "src"));
+		writeFileSync(join(repo, "app", "src", "x.ts"), "x\n");
+		git(repo, "add", ".");
+		git(repo, "commit", "-q", "-m", "src");
+		const elsewhere = join(home, "elsewhere");
+		mkdirSync(elsewhere);
+		h = await boot(home);
+		await h.client.request("captain.create", { name: "Board", purpose: "p", projectDir: repo });
+
+		const inside = await h.client.request("thread.start", {
+			captainId: "board",
+			name: "Src",
+			task: "t",
+			cwd: join(repo, "app", "src"),
+		});
+		assert.equal(inside.thread.worktree?.branch, "helm/board/src");
+		assert.equal(inside.thread.cwd, join(home, "worktrees", "board", "src", "app", "src"));
+		assert.ok(existsSync(join(inside.thread.cwd, "x.ts")));
+
+		// A directory outside the project is used as given.
+		const outside = await h.client.request("thread.start", {
+			captainId: "board",
+			name: "Out",
+			task: "t",
+			cwd: elsewhere,
+		});
+		assert.equal(outside.thread.worktree, undefined);
+		assert.equal(outside.thread.cwd, elsewhere);
+		await assert.rejects(
+			h.client.request("thread.start", { captainId: "board", name: "Bad", task: "t", cwd: elsewhere, worktree: true }),
+			(e: HelmError) => e.code === ErrorCode.InvalidParams,
+		);
+		// worktree: false is the explicit way into the user's checkout.
+		const direct = await h.client.request("thread.start", {
+			captainId: "board",
+			name: "Direct",
+			task: "t",
+			cwd: join(repo, "app"),
+			worktree: false,
+		});
+		assert.equal(direct.thread.worktree, undefined);
+		assert.equal(direct.thread.cwd, join(repo, "app"));
+		for (const t of [inside, outside, direct]) await waitFor(() => h?.supervisor.thread(t.thread.id).state === "idle");
+	});
+
 	it("routing.correct records the correction and resends the message", async () => {
 		h = await boot(home);
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });

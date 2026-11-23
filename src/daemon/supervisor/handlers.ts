@@ -470,11 +470,21 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			const number = id.slice(captain.id.length + 1);
 			const slug = slugify(name, 40);
 			const repo = captain.projectDir ? await repoInfo(captain.projectDir) : undefined;
-			const useWorktree = params.worktree ?? repo !== undefined;
+			// A cwd inside the project's repository names a place in the project. By default the
+			// thread still gets its own worktree and works in that place of it: the original
+			// checkout belongs to the user. A cwd elsewhere is used as given.
+			const askedCwd = params.cwd !== undefined ? checkDir(params.cwd, "cwd") : undefined;
+			const cwdRepo = askedCwd !== undefined && repo ? await repoInfo(askedCwd) : undefined;
+			const cwdInProject = cwdRepo !== undefined && cwdRepo.root === repo?.root;
+			const useWorktree = params.worktree ?? (repo !== undefined && (askedCwd === undefined || cwdInProject));
 			let cwd: string;
 			let worktree: Thread["worktree"];
 			if (useWorktree) {
 				if (!repo) throw invalidParams("worktree needs a captain projectDir inside a git repository");
+				if (askedCwd !== undefined && !cwdInProject)
+					throw invalidParams(
+						`cwd ${askedCwd} is not inside the project's repository ${repo.root}; pass worktree: false`,
+					);
 				const base = params.baseBranch ?? repo.head;
 				if (!base) throw invalidState(`cannot tell the current branch of ${repo.root}; pass baseBranch`);
 				let threadSlug = slug;
@@ -493,10 +503,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					throw invalidState(`could not create a worktree: ${detail}`);
 				}
 				worktree = { path, branch, baseBranch: base, repo: repo.root };
-				const sub = repo.subdir ? join(path, repo.subdir) : path;
+				const subdir = cwdInProject ? (cwdRepo?.subdir ?? "") : repo.subdir;
+				const sub = subdir ? join(path, subdir) : path;
 				cwd = existsSync(sub) ? sub : path;
-			} else if (params.cwd !== undefined) {
-				cwd = checkDir(params.cwd, "cwd");
+			} else if (askedCwd !== undefined) {
+				cwd = askedCwd;
 			} else if (captain.projectDir) {
 				cwd = captain.projectDir;
 			} else {

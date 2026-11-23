@@ -61,11 +61,11 @@ function crewStart(ctx: CaptainToolContext) {
 		label: "Start crew thread",
 		description: `Start a crew thread: a separate agent session that does one piece of project work and reports back to you.
 
-The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, where to work, what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
+The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, what to work on (files, modules, documents), what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
 
 \`kind\` picks the model from your crew policy: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Use the cheapest kind that will do the job well.
 
-In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
+In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. Without a project, it gets an empty scratch directory unless you pass \`cwd\`. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
 		promptSnippet: "Start a crew thread for one piece of work (complete task brief, kind picks the model)",
 		parameters: Type.Object({
 			name: Type.String({ description: 'Short human name, e.g. "Fix login redirect".' }),
@@ -77,18 +77,24 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 				}),
 			),
 			thinking: Type.Optional(
-				stringEnum(THINKING_LEVELS, { description: "Thinking level. Default: the model's default." }),
+				stringEnum(THINKING_LEVELS, {
+					description: "Thinking level. Default by kind: coding medium, simple low, trivial off.",
+				}),
 			),
 			worktree: Type.Optional(
 				Type.Boolean({
-					description: "Work in a separate git worktree. Default true when the project is a git repository.",
+					description:
+						"Work in a new git worktree on its own branch. Default true when the project is a git repository (and `cwd`, if given, is inside it). false makes the thread work directly in the user's checkout; use it only when the user asked for that.",
 				}),
 			),
 			baseBranch: Type.Optional(
 				Type.String({ description: "Branch the worktree starts from. Default: the project's current branch." }),
 			),
 			cwd: Type.Optional(
-				Type.String({ description: "Working directory when not using a worktree. Default: your project directory." }),
+				Type.String({
+					description:
+						"Absolute working directory. Inside the project: that place in the thread's own worktree. Outside it: used as is, without a worktree. Default: your project directory (in the thread's worktree), or a scratch directory when you have no project.",
+				}),
 			),
 		}),
 		async execute(_id, params) {

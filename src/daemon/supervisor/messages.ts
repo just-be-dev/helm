@@ -1,6 +1,9 @@
 /**
  * The text helmd itself sends into threads: a captain's first message, crew reports, the notice
- * after a cancelled dialog, and restart notes. Kept in one place so the wording is easy to tune.
+ * after a cancelled dialog, restart notes, and the note about a message the user moved away.
+ * Kept in one place so the wording is easy to tune. Every message helmd sends a thread starts
+ * with `[helm]` (the captain and crew prompts tell the models so); the scheduler's message does
+ * too (scheduler.ts).
  */
 
 import type { Captain, Thread, ThreadState } from "../../protocol/model.ts";

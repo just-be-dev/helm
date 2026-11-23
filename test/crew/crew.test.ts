@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
 import { register } from "../../src/extension/crew/index.ts";
-import { CREW_RULES_SECTION, CREW_SECTION, CREW_TASK_SECTION } from "../../src/extension/crew/prompt.ts";
+import {
+	buildCrewPrompt,
+	CREW_RULES_SECTION,
+	CREW_SECTION,
+	CREW_TASK_SECTION,
+} from "../../src/extension/crew/prompt.ts";
 import { CREW_TOOL_NAMES } from "../../src/extension/crew/tools.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/errors.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "../captain/harness.ts";
@@ -47,6 +52,25 @@ describe("crew module", () => {
 		const next = beforeAgentStart();
 		await api.fire("before_agent_start", next);
 		assert.match(next.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
+	});
+
+	it("keeps a thread with a worktree out of the user's checkout and explains [helm] messages", () => {
+		const prompt = buildCrewPrompt({
+			thread: {
+				...helm.crewThread,
+				cwd: "/h/worktrees/board/fix/app",
+				worktree: { path: "/h/worktrees/board/fix", branch: "helm/board/fix", baseBranch: "main", repo: "/tmp/proj" },
+			},
+			captain: helm.captain,
+			drivePath: drive,
+		});
+		assert.match(prompt, /Work only inside \/h\/worktrees\/board\/fix\./);
+		assert.match(prompt, /original checkout at \/tmp\/proj belongs to the user/);
+		assert.match(prompt, /do not edit files, commit, or switch branches there, even when your task names that path/);
+		assert.match(prompt, /a path under \/tmp\/proj is the same path under \/h\/worktrees\/board\/fix/);
+		assert.match(prompt, /Commit your work on your own branch, `helm\/board\/fix`/);
+		assert.match(prompt, /your working directory is \/h\/worktrees\/board\/fix\/app/);
+		assert.match(prompt, /Messages that start with `\[helm\]` come from Helm itself/);
 	});
 
 	it("report writes a file in the Drive's reports/ through helmd", async () => {

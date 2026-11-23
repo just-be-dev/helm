@@ -20,14 +20,17 @@ export interface CrewPromptInput {
 }
 
 export function buildCrewPrompt({ thread, captain, drivePath }: CrewPromptInput): string {
-	const where = thread.worktree
-		? `You work in a git worktree at ${thread.worktree.path}, on branch \`${thread.worktree.branch}\` (created from \`${thread.worktree.baseBranch}\` of ${thread.worktree.repo}). Other threads work in their own worktrees, so your changes do not collide with theirs.`
+	const wt = thread.worktree;
+	const where = wt
+		? `You work in your own git worktree at ${wt.path}, on branch \`${wt.branch}\` (created from \`${wt.baseBranch}\` of ${wt.repo})${thread.cwd !== wt.path ? `; your working directory is ${thread.cwd}` : ""}. Other threads work in their own worktrees, so your changes do not collide with theirs.
+
+Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belongs to the user, who may be working in it: do not edit files, commit, or switch branches there, even when your task names that path or says to work on \`${wt.baseBranch}\` or the main branch. Your worktree has the same files; a path under ${wt.repo} is the same path under ${wt.path}. Commit your work on your own branch, \`${wt.branch}\`, and do not merge it into another branch unless your task explicitly asks you to; your captain decides about merging.`
 		: `Your working directory is ${thread.cwd}.`;
 	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${captain.name}, whose purpose is: ${captain.purpose.trim()}
 
 The captain gave you a task (your first message, repeated below in <${CREW_TASK_SECTION}>) and may send follow-ups. ${where}
 
-No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked.
+No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked. Messages that start with \`[helm]\` come from Helm itself (for example, a notice that a dialog was cancelled); everything else comes from your captain, or now and then from the user directly.
 
 Your final message of each turn is your report. It is all your captain reads, and the captain did not watch you work, so write it for a reader without context: the outcome first (done, partly done, or blocked), then what you changed or found, how you verified it, and what is left or risky. Be short and concrete. Put long material in a file with the \`report\` tool (it goes to the captain's Drive at ${drivePath}/reports/) and mention it.
 
