@@ -385,11 +385,12 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   captain run that fails with no reply text publishes only `thread.state` `error`; aborted
   captain runs publish no `captain.reply`. Stopping, archiving, or deleting by helm itself
   (captain archive or delete) sends no report.
-- **Report loop guard.** A crew report is talk-only when its run was triggered only by the
-  captain and made no tool calls (one assistant message) or repeated its last report. After
-  3 talk-only reports in a row from one thread, further ones do not wake the captain; they
-  wait (marked) until something else wakes it. A captain is woken by reports alone at most 60
-  times an hour.
+- **Report loop guard.** A crew report counts toward the guard when its run was triggered
+  only by the captain and got nothing done: no tool calls (one assistant message), a repeat
+  of its last report, or a failure (error, crash, start failure). After 3 such reports in a
+  row from one thread, further ones do not wake the captain; they wait (marked) until
+  something else wakes it. Any message from the user or a schedule, or a run that did work,
+  resets the count. A captain is woken by reports alone at most 60 times an hour.
 - **Dialogs.** Children's dialogs are cancelled; the first in a run is followed by a steer
   telling the thread to use `ask_captain` (crew) or `needs_you` (captain).
 - **Restart.** On `daemon.started` helmd sends a report for each interrupted crew thread,
@@ -400,7 +401,10 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
 - **Deleting a captain** stops and archives all its threads, removes worktrees only with
   `removeWorktrees`, and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
   Archiving a captain stops its threads (`running` ones become `stopped`); messages and
-  reports for it wait until it is unarchived.
+  reports for it wait until it is unarchived. `thread.archive` drops messages still waiting
+  for the thread (logged). `thread.release` keeps the messages queued behind an aborted run
+  and sends them, with everything that arrived meanwhile, on `thread.reclaim`; a reclaimed
+  captain also gets the crew reports held while it was released.
 - **Schedules** fire through the captain's normal delivery (`source: "schedule"`). After
   downtime a missed schedule fires once and its next time is computed from now. A `once`
   schedule in the past fires once, then is disabled.
