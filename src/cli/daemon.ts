@@ -36,7 +36,10 @@ export async function daemonStart(io: CliIO, opts: { json: boolean }): Promise<n
 	return 0;
 }
 
-export async function daemonStop(io: CliIO, opts: { json: boolean; timeoutSeconds: number }): Promise<number> {
+export async function daemonStop(
+	io: CliIO,
+	opts: { json: boolean; timeoutSeconds: number; force?: boolean },
+): Promise<number> {
 	const paths = cliPaths(io);
 	if (!(await socketAlive(paths.socket))) {
 		if (opts.json) printJson(io, { stopped: false, running: false });
@@ -46,7 +49,7 @@ export async function daemonStop(io: CliIO, opts: { json: boolean; timeoutSecond
 	const pid = readPid(paths.pid);
 	const client = await connectCli(io, { ensure: false });
 	try {
-		await client.request("shutdown", {});
+		await client.request("shutdown", opts.force ? { force: true } : {});
 	} finally {
 		await client.close();
 	}

@@ -106,6 +106,36 @@ describe("supervisor: interrupted and failed runs", () => {
 		assert.match(again?.error ?? "", /ENOENT/);
 	});
 
+	it("takes the turn timeout and stall check from config limits", async () => {
+		const world = new FakePiWorld({
+			respond: ({ child }) => (roleOf(child) === "crew" ? { text: "never", delayMs: 60_000 } : "c"),
+		});
+		h = await boot(home, { world, config: { limits: { turnTimeoutMinutes: 0.02, stallMinutes: 0.5 } } });
+		assert.equal(h.supervisor.options.turnTimeoutMs, 1200);
+		assert.equal(h.supervisor.options.stallCheckMs, 30_000);
+		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Slow", task: "t" });
+		const err = await h.event("thread.state", (e) => e.threadId === thread.id && e.state === "error", 5000);
+		assert.match(err.error ?? "", /longer than/);
+	});
+
+	it("shutdown { force } gives children only a short deadline to exit", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world });
+		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		const child = world.live()[0];
+		assert.ok(child);
+		child.stop = () => new Promise(() => {}); // never exits
+		const started = Date.now();
+		await h.daemon.shutdown("test", { force: true });
+		const elapsed = Date.now() - started;
+		assert.ok(elapsed < 4000, `forced shutdown took ${elapsed} ms`);
+		assert.ok(h.logs.some((l) => l.includes("did not exit during shutdown")));
+		assert.ok(h.logs.some((l) => l.includes("shutting down (forced)")));
+	});
+
 	it("captain.reply carries the error of a run that failed after writing some text", async () => {
 		const hold = deferred();
 		const world = new FakePiWorld({

@@ -487,9 +487,11 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
 - **Crashes and hangs.** A child that exits during a run ends it with `error` (the exit code
   and stderr tail in `Thread.error`); a crew thread's captain gets a report. helmd does not
   restart it on its own (no crash loops that cost money): the next message does. A run longer
-  than 3 hours is aborted (`error`); a child silent for 10 minutes gets a `get_state` probe and
-  is killed if it does not answer within 30 s. Both are supervisor options, not config. A
-  child that cannot be started or refuses the prompt sets `error` and keeps the message.
+  than `limits.turnTimeoutMinutes` (default 180) is aborted (`error`); a child silent for
+  `limits.stallMinutes` (default 10) gets a `get_state` probe and is killed if it does not
+  answer within 30 s (*WP7:* config, read at start; supervisor options override them in
+  tests). A child that cannot be started or refuses the prompt sets `error` and keeps the
+  message.
 - **No message is lost silently.** Each thread's waiting messages, messages carried over
   after a stop or crash, and a captain's held reports are saved to
   `captains/<slug>/pending/<thread-id>.json`. Messages queued into a running Pi are saved as
@@ -525,7 +527,9 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   wakes each interrupted captain with a note to continue, re-sends in-flight messages, and
   delivers everything that waited. On shutdown it refuses new messages (`Unavailable`), saves
   what waits, and stops every child (stdin EOF, then signals); runs cut short stay `running`
-  on disk so the next start marks them `interrupted`.
+  on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
+  before it is signalled; with `shutdown { force: true }` (`helm daemon stop --force`) 1 s, and
+  each plugin disposer at most 5 s. Neither waits for running turns to finish.
 - **Deleting a captain** stops and archives all its threads, removes worktrees only with
   `removeWorktrees`, and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
   Archiving a captain stops its threads (`running` ones become `stopped`); messages and
@@ -684,13 +688,16 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
     "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" }
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
-  "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300 },
+  "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
+              "turnTimeoutMinutes": 180, "stallMinutes": 10 },
   "digest": { "widgetLines": 6 },
   "pi": { "command": "pi", "extraArgs": [] }
 }
 ```
 
-`maxRunningThreads` bounds cost: further turns wait in a queue. `router.maxCorrections`
+`maxRunningThreads` bounds cost: further turns wait in a queue. `turnTimeoutMinutes` and
+`stallMinutes` bound a single run (see Supervisor; they must be above 0). helmd reads
+`config.json` once, at start: change it and restart helmd (`helm daemon stop`). `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
 every child's command line. A field of the wrong type is ignored with a warning in the log;

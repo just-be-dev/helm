@@ -38,7 +38,7 @@ Usage:
   helm captains [--all]         list captains
   helm threads [captain]        list threads [--state idle,running,…] [--all]
   helm open <thread>            take over a thread's session in an interactive pi
-  helm daemon start|stop|status|logs [-n <lines>] [-f]
+  helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json. Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
@@ -55,6 +55,7 @@ const OPTIONS = {
 	state: { type: "string" },
 	lines: { type: "string", short: "n" },
 	follow: { type: "boolean", short: "f" },
+	force: { type: "boolean" },
 } as const;
 
 function positiveNumber(value: string | undefined, name: string, fallback: number): number {
@@ -71,12 +72,21 @@ function expectArgs(rest: string[], max: number, usage: string): void {
 function daemonCommand(
 	io: CliIO,
 	action: string | undefined,
-	values: { timeout?: string | undefined; lines?: string | undefined; follow?: boolean | undefined },
+	values: {
+		timeout?: string | undefined;
+		lines?: string | undefined;
+		follow?: boolean | undefined;
+		force?: boolean | undefined;
+	},
 	json: boolean,
 ): Promise<number> {
 	if (action === "start") return daemonStart(io, { json });
 	if (action === "stop")
-		return daemonStop(io, { json, timeoutSeconds: positiveNumber(values.timeout, "--timeout", 30) });
+		return daemonStop(io, {
+			json,
+			timeoutSeconds: positiveNumber(values.timeout, "--timeout", 30),
+			force: values.force === true,
+		});
 	if (action === "status") return daemonStatus(io, { json });
 	if (action === "logs") {
 		return daemonLogs(io, { lines: positiveNumber(values.lines, "--lines", 50), follow: values.follow === true });

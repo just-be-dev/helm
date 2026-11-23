@@ -264,6 +264,17 @@ describe("helmd skeleton", () => {
 		await client.close();
 	});
 
+	it("passes shutdown { force } to plugin disposers", async () => {
+		const seen: unknown[] = [];
+		daemon = await start(home, [() => (options) => void seen.push(options)]);
+		const client = await connect(daemon, "cli");
+		assert.deepEqual(await client.request("shutdown", { force: true }), { ok: true });
+		await daemon.closed;
+		daemon = undefined;
+		assert.deepEqual(seen, [{ force: true }]);
+		await client.close();
+	});
+
 	it("marks running threads interrupted on start and reports them in daemon.started", async () => {
 		// State left behind by a helmd that died while c-1 was running.
 		{

@@ -55,9 +55,9 @@ import { SlotPool } from "./slots.ts";
 import { errorMessage, settleWithin, withTimeout } from "./util.ts";
 
 export interface SupervisorOptions {
-	/** A run longer than this is aborted and the thread set to `error`. Default 3 hours. */
+	/** A run longer than this is aborted and the thread set to `error`. Default: config `limits.turnTimeoutMinutes` (3 hours). */
 	turnTimeoutMs?: number;
-	/** Silence from a running child after which helmd checks that it still answers. Default 10 minutes. */
+	/** Silence from a running child after which helmd checks that it still answers. Default: config `limits.stallMinutes` (10 minutes). */
 	stallCheckMs?: number;
 	/** Deadline for one control command to a child (state check, abort, clear_queue). Default 30 s. */
 	commandTimeoutMs?: number;
@@ -89,6 +89,9 @@ type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">
 };
 
 type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown";
+
+/** With `shutdown { force }`, the longest a child gets to exit (and then to die after signals). */
+export const FORCE_STOP_MS = 1000;
 
 /** What an interrupted run hands to the run that replaces it. */
 interface RunCarry {
@@ -216,9 +219,10 @@ export class Supervisor {
 	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
 		this.ctx = ctx;
 		this.log = ctx.log.child("supervisor");
+		const limits = ctx.config().limits;
 		this.options = {
-			turnTimeoutMs: options.turnTimeoutMs ?? 3 * 60 * 60 * 1000,
-			stallCheckMs: options.stallCheckMs ?? 10 * 60 * 1000,
+			turnTimeoutMs: options.turnTimeoutMs ?? limits.turnTimeoutMinutes * 60 * 1000,
+			stallCheckMs: options.stallCheckMs ?? limits.stallMinutes * 60 * 1000,
 			commandTimeoutMs: options.commandTimeoutMs ?? 30_000,
 			startTimeoutMs: options.startTimeoutMs ?? 90_000,
 			stopTimeoutMs: options.stopTimeoutMs ?? 5000,
@@ -1481,7 +1485,15 @@ export class Supervisor {
 
 	// ------------------------------------------------------------ shutdown
 
-	async dispose(): Promise<void> {
+	/**
+	 * Shutdown: refuse new messages, save what waits, stop every child. Children get stdin EOF and
+	 * `stopTimeoutMs` to exit before signals; with `force`, at most FORCE_STOP_MS each.
+	 */
+	async dispose(options: { force?: boolean } = {}): Promise<void> {
+		const stopTimeoutMs = options.force
+			? Math.min(this.options.stopTimeoutMs, FORCE_STOP_MS)
+			: this.options.stopTimeoutMs;
+		const killWaitMs = options.force ? Math.min(this.options.killWaitMs, FORCE_STOP_MS) : this.options.killWaitMs;
 		this.closing = true;
 		if (this.watchdog) clearInterval(this.watchdog);
 		this.watchdog = undefined;
@@ -1501,8 +1513,8 @@ export class Supervisor {
 				if (!child) return;
 				r.child = undefined;
 				const ok = await settleWithin(
-					child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
-					this.options.stopTimeoutMs + this.options.killWaitMs,
+					child.stop({ timeoutMs: stopTimeoutMs }).catch(() => undefined),
+					stopTimeoutMs + killWaitMs,
 				);
 				if (!ok) this.log.warn(`${r.id}: Pi process did not exit during shutdown`);
 				r.childOff?.();

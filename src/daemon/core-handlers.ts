@@ -113,9 +113,10 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 		warnings: daemon.configWarnings(),
 	}));
 
-	registry.register("shutdown", (_params, ctx) => {
+	registry.register("shutdown", (params, ctx) => {
+		const force = params?.force === true;
 		ctx.afterResponse(() => {
-			void daemon.shutdown(`shutdown requested by ${ctx.conn.role}`);
+			void daemon.shutdown(`shutdown requested by ${ctx.conn.role}`, { force });
 		});
 		return { ok: true };
 	});

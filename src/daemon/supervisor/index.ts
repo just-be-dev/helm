@@ -44,10 +44,10 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		});
 
 		options.onReady?.({ supervisor, scheduler, digests, ctx });
-		return async () => {
+		return async (shutdown) => {
 			off();
 			scheduler.stop();
-			await supervisor.dispose();
+			await supervisor.dispose(shutdown);
 			digests.dispose();
 		};
 	};

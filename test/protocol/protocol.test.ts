@@ -38,6 +38,20 @@ describe("config", () => {
 		assert.equal(warnings.length, 2);
 	});
 
+	it("reads the turn timeout and stall check limits, ignoring wrong types and zero", () => {
+		const ok = resolveConfig({ limits: { turnTimeoutMinutes: 30, stallMinutes: 2.5 } });
+		assert.equal(ok.config.limits.turnTimeoutMinutes, 30);
+		assert.equal(ok.config.limits.stallMinutes, 2.5);
+		assert.deepEqual(ok.warnings, []);
+		const bad = resolveConfig({ limits: { turnTimeoutMinutes: "long", stallMinutes: 0 } });
+		assert.equal(bad.config.limits.turnTimeoutMinutes, 180);
+		assert.equal(bad.config.limits.stallMinutes, 10);
+		assert.deepEqual(bad.warnings, [
+			"config.json: ignoring limits.turnTimeoutMinutes (wrong type)",
+			"config.json: ignoring limits.stallMinutes (wrong type)",
+		]);
+	});
+
 	it("parses model refs whose id contains slashes", () => {
 		assert.deepEqual(parseModelRef("cloudflare-workers-ai/@cf/cloudflare/clef"), {
 			provider: "cloudflare-workers-ai",

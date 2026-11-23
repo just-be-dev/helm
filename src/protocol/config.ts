@@ -24,6 +24,10 @@ export interface HelmConfigFile {
 		maxRunningThreads?: number;
 		maxCrewPerCaptain?: number;
 		idleStopSeconds?: number;
+		/** A run longer than this is aborted and the thread set to `error`. Default 180. */
+		turnTimeoutMinutes?: number;
+		/** Silence from a running child after which helmd checks that it still answers. Default 10. */
+		stallMinutes?: number;
 	};
 	digest?: { widgetLines?: number };
 	pi?: {
@@ -52,6 +56,8 @@ export interface HelmConfig {
 		maxRunningThreads: number;
 		maxCrewPerCaptain: number;
 		idleStopSeconds: number;
+		turnTimeoutMinutes: number;
+		stallMinutes: number;
 	};
 	digest: { widgetLines: number };
 	pi: { command: string; extraArgs: string[] };
@@ -83,6 +89,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		maxRunningThreads: 6,
 		maxCrewPerCaptain: 12,
 		idleStopSeconds: 300,
+		turnTimeoutMinutes: 180,
+		stallMinutes: 10,
 	},
 	digest: { widgetLines: 6 },
 	pi: { command: "pi", extraArgs: [] },
@@ -113,6 +121,7 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 	const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 	const isModel = (v: unknown): v is string => isString(v) && parseModelRef(v) !== undefined;
 	const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+	const isPositive = (v: unknown): v is number => isNumber(v) && v > 0;
 	const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
 	const section = (name: string): Record<string, unknown> | undefined => {
 		const value = file[name];
@@ -173,6 +182,12 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		});
 		take("limits.idleStopSeconds", limits.idleStopSeconds, isNumber, (v) => {
 			config.limits.idleStopSeconds = v;
+		});
+		take("limits.turnTimeoutMinutes", limits.turnTimeoutMinutes, isPositive, (v) => {
+			config.limits.turnTimeoutMinutes = v;
+		});
+		take("limits.stallMinutes", limits.stallMinutes, isPositive, (v) => {
+			config.limits.stallMinutes = v;
 		});
 	}
 

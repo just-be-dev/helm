@@ -113,7 +113,11 @@ export interface ConfigGetResult {
 }
 
 export interface ShutdownParams {
-	/** Abort running turns instead of waiting for them. Default false: children are asked to stop and given time. */
+	/**
+	 * Do not wait for orderly child stops beyond a short deadline: each Pi child gets about 1 s
+	 * after stdin closes (instead of 5 s) before it is signalled. Default false. Either way
+	 * running turns are cut short and marked `interrupted` on the next start.
+	 */
 	force?: boolean;
 }
 export interface ShutdownResult {

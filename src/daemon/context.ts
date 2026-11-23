@@ -60,7 +60,7 @@ export interface DaemonContext {
 	runtimeStats(): RuntimeStats;
 	setRuntimeStats(provider: () => RuntimeStats): void;
 	/** Begin a clean shutdown (same as the `shutdown` method). */
-	shutdown(reason: string): Promise<void>;
+	shutdown(reason: string, options?: ShutdownOptions): Promise<void>;
 }
 
 export interface RuntimeStats {
@@ -70,9 +70,15 @@ export interface RuntimeStats {
 	processes: number;
 }
 
+/** How helmd shuts down. */
+export interface ShutdownOptions {
+	/** Do not wait for orderly child stops beyond a short deadline (`shutdown { force: true }`). */
+	force?: boolean;
+}
+
 /** A unit of helmd functionality. Returns an optional disposer run on shutdown (in reverse order). */
 export type DaemonPlugin = (ctx: DaemonContext) => Disposer | undefined | Promise<Disposer | undefined>;
-export type Disposer = () => void | Promise<void>;
+export type Disposer = (options: ShutdownOptions) => void | Promise<void>;
 
 /** Scoping helpers shared by handlers. */
 export interface Scoped {

@@ -280,9 +280,10 @@ describe("helm daemon", () => {
 			assert.match(io.out.join(""), /listening on/);
 		} finally {
 			const io = captureIO(env);
-			await runCli(["daemon", "stop"], io);
+			await runCli(["daemon", "stop", "--force"], io);
 			assert.match(io.out.join(""), /helmd stopped|not running/);
 			assert.equal(await socketAlive(paths.socket), false);
+			assert.match(readFileSync(paths.log, "utf8"), /shutting down \(forced\): shutdown requested by cli/);
 			cleanup();
 		}
 	});

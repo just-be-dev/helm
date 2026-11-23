@@ -17,7 +17,7 @@ import { ensureDir } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
-import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, TokenRegistry } from "./context.ts";
+import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
 import { DaemonAlreadyRunningError, acquirePidLock, socketAlive } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
@@ -36,7 +36,7 @@ export interface StartDaemonOptions {
 	foreground?: boolean;
 	/** Install SIGTERM/SIGINT/SIGHUP handlers. Default false (main.ts sets it). */
 	handleSignals?: boolean;
-	/** Time each plugin disposer gets on shutdown. Default 15 s. */
+	/** Time each plugin disposer gets on shutdown. Default 15 s (with `force`, at most 5 s). */
 	disposeTimeoutMs?: number;
 }
 
@@ -45,7 +45,7 @@ export interface RunningDaemon {
 	readonly paths: HelmPaths;
 	/** Resolves when the daemon has shut down. */
 	readonly closed: Promise<void>;
-	shutdown(reason?: string): Promise<void>;
+	shutdown(reason?: string, options?: ShutdownOptions): Promise<void>;
 }
 
 class Tokens implements TokenRegistry {
@@ -157,19 +157,20 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			setRuntimeStats: (provider) => {
 				statsProvider = provider;
 			},
-			shutdown: (reason) => {
+			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
-					log.info(`shutting down: ${reason}`);
+					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);
 					try {
 						ctx.publish({ type: "daemon.stopping", reason });
 					} catch (error) {
 						log.error("could not publish daemon.stopping", error);
 					}
-					const timeoutMs = options.disposeTimeoutMs ?? 15_000;
+					const configured = options.disposeTimeoutMs ?? 15_000;
+					const timeoutMs = shutdownOptions.force ? Math.min(configured, 5000) : configured;
 					for (const dispose of disposers.reverse()) {
 						try {
 							await Promise.race([
-								Promise.resolve(dispose()),
+								Promise.resolve(dispose(shutdownOptions)),
 								new Promise((resolve) => setTimeout(resolve, timeoutMs).unref()),
 							]);
 						} catch (error) {
@@ -225,7 +226,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			});
 		}
 
-		return { ctx, paths, closed, shutdown: (reason = "requested") => ctx.shutdown(reason) };
+		return {
+			ctx,
+			paths,
+			closed,
+			shutdown: (reason = "requested", shutdownOptions) => ctx.shutdown(reason, shutdownOptions),
+		};
 	} catch (error) {
 		await server?.close(paths.socket).catch(() => undefined);
 		releaseLock();
