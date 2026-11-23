@@ -26,7 +26,7 @@ describe("config", () => {
 			models: { captain: "anthropic/claude-haiku-4-5", crew: { trivial: 42 } },
 			router: { minConfidence: 0.9, classifiers: ["a/b"] },
 			limits: { maxRunningThreads: "many" },
-			pi: { command: "/opt/pi", extraArgs: ["--offline"] },
+			pi: { command: "/opt/pi", extraArgs: ["--offline"], captainArgs: ["--no-mcp"], crewArgs: "nope" },
 		});
 		assert.equal(config.models.captain, "anthropic/claude-haiku-4-5");
 		assert.equal(config.models.crew.trivial, DEFAULT_CONFIG.models.crew.trivial);
@@ -35,7 +35,9 @@ describe("config", () => {
 		assert.equal(config.limits.maxRunningThreads, 6);
 		assert.equal(config.pi.command, "/opt/pi");
 		assert.deepEqual(config.pi.extraArgs, ["--offline"]);
-		assert.equal(warnings.length, 2);
+		assert.deepEqual(config.pi.captainArgs, ["--no-mcp"]);
+		assert.deepEqual(config.pi.crewArgs, [], "a wrong type is ignored");
+		assert.equal(warnings.length, 3);
 	});
 
 	it("reads the turn timeout and stall check limits, ignoring wrong types and zero", () => {

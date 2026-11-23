@@ -5,12 +5,16 @@
  * writers to the session file; messages for it wait meanwhile. When the interactive Pi exits,
  * the thread goes back to helmd (`thread.reclaim`), which delivers what waited.
  *
- * The interactive Pi runs without the Helm role: captain and crew tools need a token only helmd
- * hands to its own children, so the user drives the session with plain Pi.
+ * The interactive Pi loads the Helm extension in the thread's role (WP7): helmd hands the CLI the
+ * thread's token with the release, so a captain opened this way keeps its crew_* and digest tools
+ * and its captain prompt, and a crew thread its report and ask_captain tools. Without a token
+ * (an older helmd) it runs plain Pi.
  */
 
 import { existsSync } from "node:fs";
 import { loadConfig } from "../store/config.ts";
+import { extensionEntryPath } from "../client/index.ts";
+import { ENV } from "../protocol/env.ts";
 import { runInteractive } from "./bridge.ts";
 import { CliError, type CliIO, cliPaths, connectCli } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
@@ -32,15 +36,28 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 		const released = await client.request("thread.release", {
 			threadId,
 			heldBy: `helm open (pid ${process.pid})`,
+			withToken: true,
 		});
+		const args = ["--session", released.sessionFile];
+		let env = piEnv(io.env);
+		if (released.token) {
+			args.push("-e", extensionEntryPath());
+			env = piEnv(io.env, {
+				[ENV.role]: thread.role,
+				[ENV.home]: paths.home,
+				[ENV.threadId]: thread.id,
+				[ENV.captainId]: thread.captainId,
+				[ENV.token]: released.token,
+			});
+		}
 		io.stderr(`helm: ${thread.id} "${thread.name}" is held for this session; messages to it wait until you exit.\n`);
 		let code = 1;
 		try {
 			code = await runInteractive({
 				command: pi,
-				args: ["--session", released.sessionFile],
+				args,
 				cwd: existsSync(thread.cwd) ? thread.cwd : paths.home,
-				env: piEnv(io.env),
+				env,
 			});
 		} finally {
 			try {

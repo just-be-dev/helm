@@ -362,11 +362,18 @@ export interface ThreadReleaseParams {
 	heldBy: string;
 	/** Wait for the current run to settle instead of aborting it. Default false. */
 	waitForTurn?: boolean;
+	/**
+	 * Return the thread's token (WP7), so the process that opens the session can load the Helm
+	 * extension in the thread's role (captain or crew tools). Only the CLI may ask.
+	 */
+	withToken?: boolean;
 }
 export interface ThreadReleaseResult {
 	thread: Thread;
 	/** Absolute path of the session file, now free to open. */
 	sessionFile: string;
+	/** With `withToken`: the thread's `HELM_TOKEN`, valid while the thread exists. */
+	token?: string;
 }
 
 /** Give a released thread back to helmd (the CLI calls this when the interactive Pi exits). */

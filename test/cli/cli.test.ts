@@ -40,7 +40,7 @@ const pick = (k) => process.env[k] ?? null;
 fs.writeFileSync(process.env.FAKE_PI_OUT, JSON.stringify({
 	argv: process.argv.slice(2),
 	cwd: process.cwd(),
-	env: { HELM_ROLE: pick("HELM_ROLE"), HELM_HOME: pick("HELM_HOME"), HELM_TOKEN: pick("HELM_TOKEN"), HELM_PI_BIN: pick("HELM_PI_BIN") },
+	env: { HELM_ROLE: pick("HELM_ROLE"), HELM_HOME: pick("HELM_HOME"), HELM_TOKEN: pick("HELM_TOKEN"), HELM_PI_BIN: pick("HELM_PI_BIN"), HELM_THREAD_ID: pick("HELM_THREAD_ID"), HELM_CAPTAIN_ID: pick("HELM_CAPTAIN_ID") },
 }));
 process.exit(Number(process.env.FAKE_PI_EXIT ?? 0));
 `,
@@ -220,7 +220,14 @@ describe("CLI against helmd", () => {
 			"high",
 		]);
 		assert.equal(got.cwd, paths.bridgeDir);
-		assert.deepEqual(got.env, { HELM_ROLE: "bridge", HELM_HOME: helm.home, HELM_TOKEN: null, HELM_PI_BIN: pi });
+		assert.deepEqual(got.env, {
+			HELM_ROLE: "bridge",
+			HELM_HOME: helm.home,
+			HELM_TOKEN: null,
+			HELM_PI_BIN: pi,
+			HELM_THREAD_ID: null,
+			HELM_CAPTAIN_ID: null,
+		});
 	});
 
 	it("passes --model and --thinking only for a new bridge session or when config changed them", async () => {
@@ -262,7 +269,7 @@ describe("CLI against helmd", () => {
 		assert.equal(await runCli([], io), 7);
 	});
 
-	it("open releases the thread, runs pi on its session file, and reclaims it", async () => {
+	it("open releases the thread, runs pi on its session file in the thread's Helm role, and reclaims it", async () => {
 		writeFakePi(join(fakeDir, "bin"));
 		const io = captureIO({ ...env, PATH: `${join(fakeDir, "bin")}:${env.PATH}`, HELM_ROLE: "captain" });
 		assert.equal(await runCli(["open", "board-1"], io), 0);
@@ -272,8 +279,13 @@ describe("CLI against helmd", () => {
 		assert.ok(release);
 		assert.match((release.params as { heldBy: string }).heldBy, /^helm open \(pid \d+\)$/);
 		const got = JSON.parse(readFileSync(env.FAKE_PI_OUT as string, "utf8"));
-		assert.deepEqual(got.argv, ["--session", helm.crewThread.sessionFile]);
-		assert.equal(got.env.HELM_ROLE, null);
+		assert.equal((release.params as { withToken?: boolean }).withToken, true);
+		assert.deepEqual(got.argv.slice(0, 3), ["--session", helm.crewThread.sessionFile, "-e"]);
+		assert.match(got.argv[3], /extension[/\\]index\.(ts|js)$/);
+		assert.equal(got.env.HELM_ROLE, "crew", "the caller's stale HELM_ROLE is replaced by the thread's");
+		assert.equal(got.env.HELM_THREAD_ID, helm.crewThread.id);
+		assert.equal(got.env.HELM_CAPTAIN_ID, helm.crewThread.captainId);
+		assert.equal(got.env.HELM_TOKEN, "tok-open");
 		assert.match(io.err.join(""), /delivering 2 waiting message/);
 	});
 

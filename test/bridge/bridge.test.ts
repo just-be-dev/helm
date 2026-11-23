@@ -642,6 +642,24 @@ describe("bridge module", () => {
 		assert.deepEqual(options.selectedTools, ["read", "helm_route"]);
 	});
 
+	it("/new in the bridge asks first in the TUI, and goes ahead without a UI", async () => {
+		const confirmed = await pi.emit("session_before_switch", { type: "session_before_switch", reason: "new" });
+		assert.deepEqual(confirmed, [undefined]);
+		const tui = pi.ctx();
+		tui.ui.confirm = async () => false;
+		assert.deepEqual(await pi.emit("session_before_switch", { type: "session_before_switch", reason: "new" }, tui), [
+			{ cancel: true },
+		]);
+		const headless = pi.ctx({ hasUI: false });
+		assert.deepEqual(
+			await pi.emit("session_before_switch", { type: "session_before_switch", reason: "new" }, headless),
+			[undefined],
+		);
+		assert.deepEqual(await pi.emit("session_before_switch", { type: "session_before_switch", reason: "resume" }, tui), [
+			undefined,
+		]);
+	});
+
 	it("/helm-doctor reports the connection and the classifier", async () => {
 		await pi.commands.get("helm-doctor")!.handler("", pi.ctx());
 		const report = pi.rec.notifications.at(-1)?.message ?? "";

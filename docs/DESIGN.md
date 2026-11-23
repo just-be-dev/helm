@@ -75,7 +75,10 @@ Three kinds of process, one package:
    [pi.extraArgs] [args after "helm --"]` in `~/.helm/bridge`. `--continue` on an empty
    session directory creates the first session, and later runs continue the newest one (a
    second `helm` run remembered the first). `/new` inside the bridge therefore starts the
-   thread that the next `helm` continues. The launcher starts helmd first (`ensureDaemon`) and
+   thread that the next `helm` continues. *Decided in WP7:* that is allowed (it is how a user
+   clears a long bridge thread; captains live in helmd and are unaffected, and the new session
+   lists open needs-you items), but in the TUI the bridge asks first (`session_before_switch`),
+   saying the new thread replaces this one and pointing to `/compact`. The launcher starts helmd first (`ensureDaemon`) and
    sets `HELM_PI_BIN` to the `pi` it found, so helmd's children use the same Pi. It finds the
    real `pi` by skipping PATH entries inside `node_modules` (mise puts the dev dependency's
    `node_modules/.bin/pi` on PATH in a checkout). `bin/helm` runs `src/cli/main.ts` on plain
@@ -498,7 +501,8 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
 - **Children.** A thread gets a `pi --mode rpc --session <file>` child when it has work. The
   child runs in `Thread.cwd` (a captain's own thread runs in its Drive, so Pi also loads the
   Drive's `AGENTS.md` as a context file), with `--model`, `--thinking`, `--name "<name>
-  (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs`, and the environment `HELM_ROLE`,
+  (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs` then `pi.captainArgs` or
+  `pi.crewArgs` (WP7), and the environment `HELM_ROLE`,
   `HELM_HOME`, `HELM_SOCKET`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN`. Default
   thinking: captain `medium`; crew by kind `coding` medium, `simple` low, `trivial` off.
 - **Slots.** A thread holds one of `limits.maxRunningThreads` slots from the moment helmd
@@ -562,7 +566,12 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   reports for it wait until it is unarchived. `thread.archive` drops messages still waiting
   for the thread (logged). `thread.release` keeps the messages queued behind an aborted run
   and sends them, with everything that arrived meanwhile, on `thread.reclaim`; a reclaimed
-  captain also gets the crew reports held while it was released.
+  captain also gets the crew reports held while it was released. *WP7:* only a release that
+  cut a run short makes the thread `stopped`; an idle thread stays idle. With `withToken`
+  (CLI connections only) the result carries the thread's `HELM_TOKEN`, and `helm open` runs
+  the interactive Pi with `-e <extension>` and the thread's `HELM_ROLE`, `HELM_THREAD_ID`,
+  `HELM_CAPTAIN_ID`, and token, so an opened captain keeps its crew and digest tools and its
+  prompt, and an opened crew thread its `report` and `ask_captain`.
 - **Schedules** fire through the captain's normal delivery (`source: "schedule"`). After
   downtime a missed schedule fires once and its next time is computed from now. A `once`
   schedule in the past fires once, then is disabled.
@@ -737,7 +746,7 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
               "turnTimeoutMinutes": 180, "stallMinutes": 10 },
   "digest": { "widgetLines": 6 },
-  "pi": { "command": "pi", "extraArgs": [] }
+  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] }
 }
 ```
 
@@ -749,7 +758,9 @@ Supervisor; they must be above 0). helmd reads `config.json` once, at start: cha
 restart helmd (`helm daemon stop`). `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
-every child's command line. A field of the wrong type is ignored with a warning in the log;
+every Pi command line Helm starts (the bridge and children); `pi.captainArgs` and `pi.crewArgs`
+(WP7) are appended after them for captain or crew children only (see "The user's Pi setup in
+children"). A field of the wrong type is ignored with a warning in the log;
 helmd never refuses to start over config. *Verified:* the default models exist in Pi 1.5.2's
 catalog (`pi --list-models anthropic`).
 

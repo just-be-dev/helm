@@ -33,8 +33,12 @@ export interface HelmConfigFile {
 	pi?: {
 		/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
 		command?: string;
-		/** Extra arguments appended to every child's command line. */
+		/** Extra arguments appended to the command line of every Pi helm starts (bridge and children). */
 		extraArgs?: string[];
+		/** Arguments for captain children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
+		captainArgs?: string[];
+		/** Arguments for crew children only, after `extraArgs`. */
+		crewArgs?: string[];
 	};
 }
 
@@ -60,7 +64,11 @@ export interface HelmConfig {
 		stallMinutes: number;
 	};
 	digest: { widgetLines: number };
-	pi: { command: string; extraArgs: string[] };
+	/**
+	 * `extraArgs` go to every Pi helm starts (bridge and children); `captainArgs` and `crewArgs`
+	 * (WP7) only to captain or crew children, after `extraArgs`.
+	 */
+	pi: { command: string; extraArgs: string[]; captainArgs: string[]; crewArgs: string[] };
 }
 
 export const DEFAULT_CONFIG: HelmConfig = {
@@ -93,7 +101,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		stallMinutes: 10,
 	},
 	digest: { widgetLines: 6 },
-	pi: { command: "pi", extraArgs: [] },
+	pi: { command: "pi", extraArgs: [], captainArgs: [], crewArgs: [] },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -205,6 +213,12 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		});
 		take("pi.extraArgs", pi.extraArgs, isStringArray, (v) => {
 			config.pi.extraArgs = v;
+		});
+		take("pi.captainArgs", pi.captainArgs, isStringArray, (v) => {
+			config.pi.captainArgs = v;
+		});
+		take("pi.crewArgs", pi.crewArgs, isStringArray, (v) => {
+			config.pi.crewArgs = v;
 		});
 	}
 

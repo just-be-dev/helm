@@ -189,7 +189,9 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			"thread.release",
 			record("thread.release", (p) => {
 				const t = ctx.store.updateThread(p.threadId, { state: "stopped", heldBy: p.heldBy });
-				return { thread: t, sessionFile: t.sessionFile };
+				return p.withToken
+					? { thread: t, sessionFile: t.sessionFile, token: "tok-open" }
+					: { thread: t, sessionFile: t.sessionFile };
 			}),
 		);
 		h.register(

@@ -64,6 +64,19 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 		if (selected.length !== options.selectedTools.length) options.selectedTools = selected;
 	});
 
+	// The bridge is meant to be one thread: `helm` continues the newest bridge session, so `/new`
+	// makes the fresh one "the" bridge from now on. Captains and their work are unaffected (they
+	// live in helmd), and the new session lists open needs-you items, but the old conversation is
+	// out of view. Ask first when someone can answer; RPC hosts and print mode go ahead.
+	pi.on("session_before_switch", async (event, ctx) => {
+		if (event.reason !== "new" || !ctx.hasUI) return undefined;
+		const ok = await ctx.ui.confirm(
+			"Start a new bridge thread?",
+			"Helm's bridge is one thread. A new one becomes the thread `helm` opens from now on; captains keep working and their open questions are listed again, but this conversation leaves the view. (/compact shortens this thread instead.)",
+		);
+		return ok ? undefined : { cancel: true };
+	});
+
 	// Pi has appended everything it held during the run: a deferred cursor save can go now.
 	pi.on("agent_settled", (_event, ctx) => bridge.onSettled(ctx));
 

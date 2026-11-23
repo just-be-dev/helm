@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { HelmClient } from "../../src/client/index.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { type FakePiChild, FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildOptions } from "../../src/pi-child/types.ts";
@@ -353,6 +354,40 @@ describe("supervisor: failures and races", () => {
 		assert.equal(reclaimed.delivered, 1);
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
 		assert.equal(h.supervisor.thread("board-1").heldBy, undefined);
+	});
+
+	it("releasing an idle thread keeps it idle, and hands the CLI the thread's token for helm open", async () => {
+		const world = new FakePiWorld();
+		const h = await captainWithCrew(world);
+		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
+		const cli = await HelmClient.connect({
+			socketPath: h.daemon.paths.socket,
+			hello: { role: "cli" },
+			reconnect: false,
+		});
+		h.clients.push(cli);
+		const released = await cli.request("thread.release", { threadId: "board-1", heldBy: "helm open", withToken: true });
+		assert.equal(released.thread.state, "idle");
+		assert.ok(released.token);
+		// The token works for a crew connection of that thread, as it does for helmd's own children.
+		const crew = await HelmClient.connect({
+			socketPath: h.daemon.paths.socket,
+			hello: { role: "crew", threadId: "board-1", token: released.token },
+			reconnect: false,
+		});
+		h.clients.push(crew);
+		assert.equal((await crew.request("thread.get", {})).thread.id, "board-1");
+		// The bridge cannot get a token.
+		const viaBridge = await h.client.request("thread.release", {
+			threadId: "board-captain",
+			heldBy: "x",
+			withToken: true,
+		});
+		assert.equal(viaBridge.token, undefined);
+		const reclaimed = await cli.request("thread.reclaim", { threadId: "board-1" });
+		assert.equal(reclaimed.thread.state, "idle");
+		assert.equal(reclaimed.thread.heldBy, undefined);
 	});
 
 	it("thread.stop aborts the run, keeps queued messages, and tells the captain only about user stops", async () => {

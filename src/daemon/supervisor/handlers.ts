@@ -629,7 +629,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (thread.heldBy)
 			throw new HelmError(ErrorCode.Conflict, `thread ${thread.id} is already held by ${thread.heldBy}`);
 		const released = await sup.release(thread.id, heldBy, params.waitForTurn === true);
-		return { thread: released, sessionFile: released.sessionFile };
+		const result: { thread: Thread; sessionFile: string; token?: string } = {
+			thread: released,
+			sessionFile: released.sessionFile,
+		};
+		if (params.withToken === true && h.conn.role === "cli") result.token = ctx.tokens.issue(thread.id);
+		return result;
 	});
 
 	reg.register("thread.reclaim", async (params, h) => {

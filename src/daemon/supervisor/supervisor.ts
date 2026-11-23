@@ -789,10 +789,13 @@ export class Supervisor {
 			for (let guard = 0; r.run && guard < 100; guard++) await r.run.ended;
 		}
 		return r.lock.run(async () => {
+			// Only a run cut short makes the thread `stopped`; an idle (or waiting, or failed)
+			// thread keeps its state, so it looks the same again after `reclaim`.
+			const wasRunning = r.run !== undefined || this.thread(threadId).state === "running";
 			await this.stopLocked(r, "user", "release");
 			await this.stopChild(r);
 			const thread = this.thread(threadId);
-			if (thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
+			if (wasRunning && thread.state !== "stopped") this.updateThread(threadId, { state: "stopped" });
 			return this.thread(threadId);
 		});
 	}
@@ -907,7 +910,7 @@ export class Supervisor {
 			thinking: thread.thinking,
 			env,
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-			extraArgs: config.pi.extraArgs,
+			extraArgs: [...config.pi.extraArgs, ...(thread.role === "captain" ? config.pi.captainArgs : config.pi.crewArgs)],
 			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],
 			name: `${thread.name} (${thread.id})`,
 			startTimeoutMs: this.options.startTimeoutMs,
