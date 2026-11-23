@@ -112,6 +112,8 @@ interface ActiveRun {
 	settled?: SettledRun;
 	finished: boolean;
 	probing: boolean;
+	/** Consecutive probes that found Pi idle while the run was still tracked. */
+	idleProbes: number;
 	ended: Promise<void>;
 	resolveEnded: () => void;
 }
@@ -582,6 +584,7 @@ export class Supervisor {
 			reportFiles: [],
 			finished: false,
 			probing: false,
+			idleProbes: 0,
 			ended,
 			resolveEnded,
 		};
@@ -1176,7 +1179,7 @@ export class Supervisor {
 	/** Queue a report for a captain; it wakes the captain unless it is busy (then it is batched). */
 	addReport(captainId: string, item: ReportItem): void {
 		const captain = this.ctx.store.getCaptain(captainId);
-		if (!captain) return;
+		if (!captain || !this.ctx.store.getThread(captain.threadId)) return;
 		const cr = this.runner(captain.threadId);
 		cr.pending.reports.push(item);
 		this.persist(cr);
@@ -1274,10 +1277,20 @@ export class Supervisor {
 				void withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "no answer")
 					.then((info) => {
 						run.lastActivity = Date.now();
-						if (!info.isStreaming && r.run === run && !child.busy) {
-							this.log.warn(`${r.id}: Pi is idle but its run never settled; ending the run`);
-							this.background(r, "end lost run", () => this.killChild(r, "Pi lost track of the run."));
+						if (info.isStreaming || r.run !== run) {
+							run.idleProbes = 0;
+							return;
 						}
+						// Pi says it is idle, but no agent_settled arrived. Pi clears isStreaming just
+						// before its extensions' agent_settled handlers run, so look again shortly
+						// before giving up on the run.
+						run.idleProbes++;
+						if (run.idleProbes < 2) {
+							run.lastActivity = Date.now() - this.options.stallCheckMs + Math.min(5000, this.options.stallCheckMs);
+							return;
+						}
+						this.log.warn(`${r.id}: Pi is idle but its run never settled; ending the run`);
+						this.background(r, "end lost run", () => this.killChild(r, "Pi lost track of the run."));
 					})
 					.catch(() => {
 						if (r.run !== run || r.child !== child) return;

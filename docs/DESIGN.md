@@ -112,12 +112,15 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
       skills/  reports/  handoffs/
     threads/<thread-id>.json   thread metadata
     sessions/<thread-id>.jsonl Pi session files of the captain and its crew
-  worktrees/<captain-slug>/<thread-slug>/   git worktrees of crew threads
+    pending/<thread-id>.json   messages not yet inside a Pi process (WP2, see Supervisor)
+  worktrees/<captain-slug>/<thread-slug>/   git worktrees of crew threads (scratch dirs
+                            for crew of a captain without a project)
+  deleted/<slug>-<time>/    a deleted captain's directory (threads are never deleted)
 ```
 
 Writes are atomic (write to a temp file, then rename). `helmd` rebuilds its in-memory
 registry from these files on start. A thread that was `running` when `helmd` stopped is
-marked `interrupted`, and its captain is told on the next start.
+marked `interrupted`, and its captain is told on the next start (see Supervisor).
 
 Thread ids: crew threads are `<captain-slug>-<n>` (`board-12`); a captain's own thread is
 `<captain-slug>-captain`. The Drive's `AGENTS.md`, `CREW.md`, and `NOTES.md` are created from
@@ -273,8 +276,10 @@ The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file to
 **Reports.** When a crew thread's turn ends, errors, or needs input, `helmd` sends its captain
 a report message: thread name and id, state, and the last reply (truncated, with a note to
 use `crew_read` for more). Reports that arrive while the captain is busy are batched into one
-follow-up message. The captain then updates its notes and digest, and steers or starts
-threads as needed.
+message. The captain then updates its notes and digest, and steers or starts threads as
+needed. *WP2:* batching does not use Pi `follow_up`: helmd holds reports while the captain's
+run is going and sends them all as one message when it settles (any captain run, whatever
+started it, takes every held report along). See Supervisor for the report loop guard.
 
 **Model policy.** Defaults, overridable per captain and in `config.json`:
 
@@ -297,7 +302,13 @@ subagent tools the user's Pi already has.
 
 For a git project, a crew thread works in its own worktree on branch
 `helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the project's current
-branch).
+branch). *WP2:* the thread slug is the slugified name, with `-<n>` appended when that branch
+or directory already exists. When `projectDir` is a subdirectory of the repository, the
+thread's `cwd` is the same subdirectory of the worktree. `thread.archive` keeps the worktree;
+with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
+it fail (InvalidState, thread left `stopped`); the branch is never deleted. A project that
+is not a git repository runs crew in the project directory; a captain without a project gets
+a scratch directory per crew thread under `worktrees/<captain>/`.
 
 Child Pi processes have no human at the keyboard. `helmd` answers extension UI dialogs from
 children itself: it cancels them and tells the thread to use `ask_captain` instead.
@@ -317,6 +328,82 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
 | `queue` (default) | starts a turn | Pi `follow_up`: delivered when the current run finishes |
 | `steer` | starts a turn | Pi `steer`: delivered after the current assistant turn and its tool calls |
 | `interrupt` | starts a turn | abort the run, then start a turn with the message |
+
+*Verified in WP2* against Pi 1.5.2 (`test/live/pi-rpc-semantics.live.ts`):
+
+- Raw `steer` and `follow_up` commands sent to an **idle** child only queue: they return
+  `queued`, start no run, and sit in Pi's queue until the next prompt. So helmd never uses
+  them. It sends every message as `prompt` with `streamingBehavior` (`followUp` for `queue`,
+  `steer` for `steer`): on an idle session that starts a run (`started`), on a running one it
+  queues (`queued`) and the message is answered in the same run before one `agent_settled`.
+  A prompt that races the end of a run is deferred by Pi and starts the next run (from
+  Pi's source, not reproduced live); helmd attaches it to the run Pi starts.
+- `agent_settled` (`aborted: true`) arrives before the `abort` response. `abort` keeps
+  queued messages in Pi's queue (they would ride along with the next prompt); `clear_queue`
+  returns them. So `interrupt` is: `clear_queue`, `abort`, `prompt` the new message, then
+  re-send the cleared messages as follow-ups. `thread.stop` keeps the cleared messages for the
+  thread's next run instead.
+- A run's final text is only the last assistant message's text: when several messages are
+  answered in one run, `captain.reply.text` answers the last one (`inReplyToAll` lists all).
+
+## Supervisor
+
+WP2's part of helmd (`src/daemon/supervisor/`), as built:
+
+- **Children.** A thread gets a `pi --mode rpc --session <file>` child when it has work. The
+  child runs in `Thread.cwd` (a captain's own thread runs in its Drive, so Pi also loads the
+  Drive's `AGENTS.md` as a context file), with `--model`, `--thinking`, `--name "<name>
+  (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs`, and the environment `HELM_ROLE`,
+  `HELM_HOME`, `HELM_SOCKET`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN`. Default
+  thinking: captain `medium`; crew by kind `coding` medium, `simple` low, `trivial` off.
+- **Slots.** A thread holds one of `limits.maxRunningThreads` slots from the moment helmd
+  starts a run (including starting the process) until it settles or the process dies.
+  Messages queued into a running run need no slot. Without a free slot a message waits
+  (`waiting`, `Thread.queuedSince`). When a slot frees, captain threads go first, then the
+  waiter whose captain holds the fewest slots, then the longest waiting. A run Pi starts on its
+  own (an extension, a racing prompt) is counted even above the limit.
+- **Idle stop.** `limits.idleStopSeconds` after a run settles, the process is stopped; the
+  thread stays `idle` and the next message starts a new process on the same session file.
+  Changing a captain's model or thinking restarts its process before the next run.
+- **Crashes and hangs.** A child that exits during a run ends it with `error` (the exit code
+  and stderr tail in `Thread.error`); a crew thread's captain gets a report. helmd does not
+  restart it on its own (no crash loops that cost money): the next message does. A run longer
+  than 3 hours is aborted (`error`); a child silent for 10 minutes gets a `get_state` probe and
+  is killed if it does not answer within 30 s. Both are supervisor options, not config. A
+  child that cannot be started or refuses the prompt sets `error` and keeps the message.
+- **No message is lost silently.** Each thread's waiting messages, messages carried over
+  after a stop or crash, and a captain's held reports are saved to
+  `captains/<slug>/pending/<thread-id>.json`. Messages queued into a running Pi are saved as
+  in flight until Pi's `queue_update` shows them consumed; after helmd dies they are sent
+  again (with the fake child, which emits no `queue_update`, possibly twice). After a run
+  settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded.
+- **Reports and replies.** A crew run that settles (`idle`, `needs_input`, `error`) reports to
+  its captain; aborted runs do not, and a stop reports only when the user (not the captain)
+  stopped it. A captain run that settles without error publishes `captain.reply` with the
+  user message ids it consumed (`inReplyTo`, `inReplyToAll`) and whether its needs-you list
+  changed; an interrupted run's user messages carry over to the run that replaced it. A
+  captain run that fails with no reply text publishes only `thread.state` `error`; aborted
+  captain runs publish no `captain.reply`. Stopping, archiving, or deleting by helm itself
+  (captain archive or delete) sends no report.
+- **Report loop guard.** A crew report is talk-only when its run was triggered only by the
+  captain and made no tool calls (one assistant message) or repeated its last report. After
+  3 talk-only reports in a row from one thread, further ones do not wake the captain; they
+  wait (marked) until something else wakes it. A captain is woken by reports alone at most 60
+  times an hour.
+- **Dialogs.** Children's dialogs are cancelled; the first in a run is followed by a steer
+  telling the thread to use `ask_captain` (crew) or `needs_you` (captain).
+- **Restart.** On `daemon.started` helmd sends a report for each interrupted crew thread,
+  wakes each interrupted captain with a note to continue, re-sends in-flight messages, and
+  delivers everything that waited. On shutdown it refuses new messages (`Unavailable`), saves
+  what waits, and stops every child (stdin EOF, then signals); runs cut short stay `running`
+  on disk so the next start marks them `interrupted`.
+- **Deleting a captain** stops and archives all its threads, removes worktrees only with
+  `removeWorktrees`, and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
+  Archiving a captain stops its threads (`running` ones become `stopped`); messages and
+  reports for it wait until it is unarchived.
+- **Schedules** fire through the captain's normal delivery (`source: "schedule"`). After
+  downtime a missed schedule fires once and its next time is computed from now. A `once`
+  schedule in the past fires once, then is disabled.
 
 ## Digest
 

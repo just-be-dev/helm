@@ -318,7 +318,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (captain.state === "archived") return { captain };
 		const now = new Date().toISOString();
 		const archived = store.saveCaptain({ ...captain, state: "archived", archivedAt: now, updatedAt: now });
-		for (const thread of store.listThreads({ captainId: captain.id })) await sup.park(thread.id, actorOf(h));
+		for (const thread of store.listThreads({ captainId: captain.id })) await sup.park(thread.id, "helm");
 		publishCaptain(archived, "archived");
 		return { captain: archived };
 	});
@@ -339,7 +339,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const now = new Date().toISOString();
 		const threads = store.listThreads({ captainId: captain.id, includeArchived: true });
 		for (const thread of threads) {
-			await sup.retire(thread.id, actorOf(h));
+			await sup.retire(thread.id, "helm");
 			if (thread.state !== "archived") {
 				const archived = sup.updateThread(thread.id, { state: "archived", archivedAt: now, queuedSince: undefined });
 				ctx.publish({ type: "thread.archived", captainId: captain.id, threadId: thread.id, thread: archived });
@@ -537,7 +537,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.role === "captain") throw invalidParams("archive the captain with captain.archive");
 		if (thread.state === "archived") return { thread };
-		const { dropped } = await sup.retire(thread.id, actorOf(h));
+		const { dropped } = await sup.retire(thread.id, "helm");
 		if (dropped.length > 0) ctx.log.info(`${thread.id}: archived with ${dropped.length} undelivered message(s)`);
 		if (params.removeWorktree && thread.worktree) {
 			try {
