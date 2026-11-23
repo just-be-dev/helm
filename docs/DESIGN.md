@@ -373,7 +373,8 @@ started it, takes every held report along). See Supervisor for the report loop g
 
 A crew thread is a full Pi session with the `crew` role. The extension injects the captain's
 `CREW.md` into the system prompt on every turn (re-read each turn, so rule changes apply) and
-adds two tools: `report` (leave a file in the Drive's `reports/`) and `ask_captain` (set the
+adds two tools: `report` (leave a file in the Drive's `reports/`; the captain is not woken for
+it, helmd lists the file's path in the thread's next report) and `ask_captain` (set the
 thread to `needs_input` with a question). The final assistant message of a turn is the
 report the captain receives. Crew threads cannot start Helm threads; they can use whatever
 subagent tools the user's Pi already has.
@@ -476,9 +477,14 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   its captain; aborted runs do not, and a stop reports only when the user (not the captain)
   stopped it. A captain run that settles without error publishes `captain.reply` with the
   user message ids it consumed (`inReplyTo`, `inReplyToAll`) and whether its needs-you list
-  changed; an interrupted run's user messages carry over to the run that replaced it. A
-  captain run that fails with no reply text publishes only `thread.state` `error`; aborted
-  captain runs publish no `captain.reply`. Stopping, archiving, or deleting by helm itself
+  changed; an interrupted run's user messages carry over to the run that replaced it, and so
+  do its report files (listed in the replacement's report) and, for captains, the digest from
+  before it (so `needsYouChanged` counts changes made by the interrupted run). A captain run
+  that fails with no reply text publishes only `thread.state` `error`; one that fails after
+  writing some text publishes `captain.reply` with that text and `error`. Aborted captain runs
+  publish no `captain.reply`. When a thread already in `error` fails to start again, helmd
+  publishes `thread.state` with `state` and `prev` both `error` and the new `error`, so the
+  message that waited is not silent. Stopping, archiving, or deleting by helm itself
   (captain archive or delete) sends no report.
 - **Report loop guard.** A crew report counts toward the guard when its run was triggered
   only by the captain and got nothing done: no tool calls (one assistant message), a repeat
@@ -626,7 +632,8 @@ cursor (`sinceEntryId`), not a Helm seq: entry ids are Pi's durable cursors and 
 transcript straight from the session file.
 
 Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `captain.reply`
-(with `inReplyToUser`, `inReplyTo`, `needsYouChanged`), `captain.message`, `digest.changed`,
+(with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, and `error` when the run failed after
+some text), `captain.message`, `digest.changed`,
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
 `daemon.started` (with the threads marked `interrupted`), `daemon.stopping`. Each has `seq`,
 `time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns

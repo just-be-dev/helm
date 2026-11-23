@@ -50,6 +50,10 @@ describe("crew module", () => {
 	});
 
 	it("report writes a file in the Drive's reports/ through helmd", async () => {
+		// helmd does not wake the captain for a report file; it lists the path in the next report.
+		const description = api.tools.get("report")?.description ?? "";
+		assert.match(description, /lists the file's path under the report your captain gets when your turn ends/);
+		assert.doesNotMatch(description, /is notified/);
 		const { text } = await runTool(api.tools, "report", { title: "Flake root cause", body: "The fixture races." });
 		const call = helm.calls.at(-1);
 		assert.equal(call?.method, "crew.report");

@@ -74,6 +74,11 @@ export interface CaptainReplyEvent extends EventBase {
 	inReplyToAll?: string[];
 	/** The captain's needs-you list changed during the turn. */
 	needsYouChanged: boolean;
+	/**
+	 * Set when the run ended with an error (a provider error after some text): `text` is what the
+	 * captain wrote before it failed, and the thread is now in `error`.
+	 */
+	error?: string;
 }
 
 export interface ThreadCreatedEvent extends EventBase {
@@ -83,6 +88,10 @@ export interface ThreadCreatedEvent extends EventBase {
 	thread: Thread;
 }
 
+/**
+ * A thread's state changed. Also published with `state` equal to `prev` ("error") when a thread
+ * already in `error` failed to start again, so a message that waited for it is not silent.
+ */
 export interface ThreadStateEvent extends EventBase {
 	type: "thread.state";
 	captainId: string;

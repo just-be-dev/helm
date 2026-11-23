@@ -18,9 +18,9 @@ function report(ctx: CrewToolContext) {
 	return defineHelmTool({
 		name: "report",
 		label: "Report",
-		description: `Save a write-up as a Markdown file in your captain's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. Your captain is notified that a report was filed.
+		description: `Save a write-up as a Markdown file in your captain's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. Your captain is not told when you save it: Helm only lists the file's path under the report your captain gets when your turn ends.
 
-This does not replace your final message: still end your turn with a short report, and mention the file's path there. Write the file for a reader who did not watch you work.`,
+So this does not replace your final message: still end your turn with a short report that says what the file holds and gives its path. Write the file for a reader who did not watch you work.`,
 		promptSnippet: "Save a long write-up (findings, research, logs) to the captain's Drive",
 		parameters: Type.Object({
 			title: Type.String({ description: 'Short title, e.g. "Flaky e2e test: root cause".' }),

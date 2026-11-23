@@ -90,6 +90,16 @@ type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">
 
 type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown";
 
+/** What an interrupted run hands to the run that replaces it. */
+interface RunCarry {
+	/** User message ids it was answering. */
+	userIds?: string[];
+	/** Captain runs: the digest when the interrupted run started (for `needsYouChanged`). */
+	digestBefore?: Digest;
+	/** Report files the interrupted run wrote. */
+	reportFiles?: string[];
+}
+
 /** Who asked for a stop, so a captain is not told about stops it made itself. */
 export type Actor = "user" | "captain" | "helm";
 
@@ -143,6 +153,11 @@ class ThreadRunner {
 	// report wake rate limit (captain threads)
 	reportWakes: number[] = [];
 	wakeRetryTimer: NodeJS.Timeout | undefined;
+	/**
+	 * Report files (crew.report) written while no run was tracked, or by an interrupted run whose
+	 * replacement could not start: listed in the thread's next report.
+	 */
+	reportFiles: string[] = [];
 
 	constructor(id: string, pending: PendingState) {
 		this.id = id;
@@ -492,7 +507,7 @@ export class Supervisor {
 	}
 
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
-	private async startRunLocked(r: ThreadRunner, deliveries: Delivery[], carriedUserIds: string[] = []): Promise<void> {
+	private async startRunLocked(r: ThreadRunner, deliveries: Delivery[], carry: RunCarry = {}): Promise<ActiveRun> {
 		const thread = this.thread(r.id);
 		const all = [...r.pending.deferred, ...deliveries];
 		r.pending.deferred = [];
@@ -516,8 +531,8 @@ export class Supervisor {
 			throw new HelmError(ErrorCode.PiError, `${r.id}: could not start Pi: ${errorMessage(error)}`);
 		}
 
-		const run = this.newRun(all, carriedUserIds);
-		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
+		const run = this.newRun(all, carry.userIds ?? []);
+		if (thread.role === "captain") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.captainId);
 		r.run = run;
 		this.updateThread(r.id, {
 			state: "running",
@@ -549,7 +564,11 @@ export class Supervisor {
 			this.slots.release(r.id);
 			this.updateThread(r.id, { state: "idle" });
 			this.armIdleTimer(r);
+			return run;
 		}
+		// The run is under way (its finishRun waits for our lock): give it the carried report files.
+		run.reportFiles.unshift(...r.reportFiles.splice(0), ...(carry.reportFiles ?? []));
+		return run;
 	}
 
 	/** A run could not start: keep the messages, release the slot, and set `error`. */
@@ -567,6 +586,18 @@ export class Supervisor {
 		if (!thread) return;
 		this.log.warn(`${r.id}: ${message}`);
 		const after = this.updateThread(r.id, { state: "error", error: message, queuedSince: undefined });
+		if (thread.state === "error") {
+			// Already in error: updateThread published nothing, but a message that waited for this
+			// start failed again, and whoever sent it should hear so.
+			this.ctx.publish({
+				type: "thread.state",
+				captainId: after.captainId,
+				threadId: after.id,
+				state: "error",
+				prev: "error",
+				error: message,
+			});
+		}
 		if (after.role === "crew") {
 			const item: ReportItem = {
 				threadId: after.id,
@@ -577,6 +608,7 @@ export class Supervisor {
 				note: "Its messages are kept and will be delivered with the next one.",
 				time: new Date().toISOString(),
 			};
+			if (r.reportFiles.length > 0) item.files = r.reportFiles.splice(0);
 			this.guardedReport(r, after, item, kept, true);
 		}
 	}
@@ -634,10 +666,15 @@ export class Supervisor {
 		// The slot is still ours: finishRun for the aborted run runs after us and sees the new run.
 		if (!this.slots.tryAcquire(r.id, this.thread(r.id).captainId))
 			this.slots.forceHold(r.id, this.thread(r.id).captainId);
+		// The replacement run answers the same user messages, compares needs-you with the digest
+		// from before the interrupted run, and lists the report files it wrote.
+		const carry: RunCarry = { userIds, reportFiles: run.reportFiles.splice(0) };
+		if (run.digestBefore) carry.digestBefore = run.digestBefore;
 		try {
-			await this.startRunLocked(r, [d], userIds);
+			await this.startRunLocked(r, [d], carry);
 		} catch (error) {
 			r.pending.deferred.push(...carried);
+			r.reportFiles.push(...(carry.reportFiles ?? []));
 			this.persist(r);
 			throw error;
 		}
@@ -995,6 +1032,7 @@ export class Supervisor {
 		if (!thread) return;
 		const run = this.newRun(r.attach.splice(0));
 		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
+		run.reportFiles.push(...r.reportFiles.splice(0));
 		r.run = run;
 		this.clearIdleTimer(r);
 		if (!this.slots.tryAcquire(r.id, thread.captainId)) this.slots.forceHold(r.id, thread.captainId);
@@ -1097,6 +1135,8 @@ export class Supervisor {
 		const newRun = r.run !== undefined;
 		if (run.abortReason === "interrupt") {
 			if (!newRun && !this.slots.isWaiting(r.id)) this.slots.release(r.id);
+			// Report files written after interruptLocked handed the others on go to the next report.
+			if (run.reportFiles.length > 0) (r.run?.reportFiles ?? r.reportFiles).push(...run.reportFiles.splice(0));
 			return; // the interrupting message runs next (or failed and set the state itself)
 		}
 		if (this.closing && aborted) return; // shutdown cut it short: stays `running` → interrupted on restart
@@ -1129,7 +1169,7 @@ export class Supervisor {
 				this.reportCrewRun(r, thread, run, settled, state, statePatch.error);
 			}
 		} else if (!aborted && !(settled?.errorMessage && !text)) {
-			this.publishCaptainReply(thread, run, text, stranded);
+			this.publishCaptainReply(thread, run, text, stranded, settled?.errorMessage);
 		}
 
 		if (r.restartAfterRun && !r.run) await this.stopChild(r);
@@ -1170,7 +1210,13 @@ export class Supervisor {
 		}
 	}
 
-	private publishCaptainReply(thread: Thread, run: ActiveRun, text: string, stranded: Delivery[]): void {
+	private publishCaptainReply(
+		thread: Thread,
+		run: ActiveRun,
+		text: string,
+		stranded: Delivery[],
+		error: string | undefined,
+	): void {
 		const userIds = [
 			...run.carriedUserIds,
 			...run.deliveries
@@ -1191,6 +1237,7 @@ export class Supervisor {
 		};
 		if (unique.length > 0) event.inReplyTo = unique[unique.length - 1];
 		if (unique.length > 1) event.inReplyToAll = unique;
+		if (error) event.error = error;
 		this.ctx.publish(event);
 	}
 
@@ -1268,8 +1315,9 @@ export class Supervisor {
 
 	/** crew.report wrote a file: list it in the thread's next report. */
 	noteReportFile(threadId: string, path: string): void {
-		const run = this.runners.get(threadId)?.run;
-		if (run) run.reportFiles.push(path);
+		const r = this.runners.get(threadId);
+		if (!r) return;
+		(r.run ?? r).reportFiles.push(path);
 	}
 
 	/** crew.ask: the thread waits on its captain. */
