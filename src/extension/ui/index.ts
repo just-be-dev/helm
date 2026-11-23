@@ -12,11 +12,13 @@
  * errors, so helmd being down, a dropped socket, or a `/reload` never breaks the bridge.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ThreadReadResult } from "../../protocol/methods.ts";
 import type { CaptainDigest, Thread } from "../../protocol/model.ts";
 import type { HelmExtension } from "../context.ts";
 import { HELM_MESSAGE, type HelmRoutedDetails, UI_COMMANDS, UI_KEYS } from "../shared/messages.ts";
+import { routerLink } from "../shared/router-link.ts";
 import { HelmDashboard, type DashboardActions } from "./dashboard.ts";
 import {
 	buildDashboardRows,
@@ -198,7 +200,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		description: "Open the Helm dashboard: captains, crew, transcripts; message, stop, archive",
 		handler: async (_args, ctx) => {
 			try {
-				await helmCommand(pi, startUi(ctx), ctx, show);
+				await helmCommand(pi, helm, startUi(ctx), ctx, show);
 			} catch (error) {
 				fail(ctx, error);
 			}
@@ -288,7 +290,47 @@ async function threadCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: st
 	if (chosen) await printThread(ui, ctx, chosen.id, show);
 }
 
-function dashboardActions(pi: ExtensionAPI, ui: BridgeUi, ctx: ExtensionContext, show: Show): DashboardActions {
+/**
+ * The user messages a captain from the dashboard. Through the bridge's router when the bridge
+ * module runs in this process (it always does in a bridge): one routed item in the thread (so the
+ * captain's reply there has its context), a `routing.log` decision (step "command"), and `/reroute`
+ * can move it. Without it, send and show the item here. Returns the dashboard's status text.
+ */
+export async function sendFromDashboard(
+	pi: Pick<ExtensionAPI, "appendEntry">,
+	helm: WeakKey,
+	client: Pick<SyncClient, "request">,
+	ctx: ExtensionContext,
+	captainId: string,
+	name: string,
+	text: string,
+): Promise<string> {
+	const link = routerLink(helm);
+	if (link) {
+		const result = await link.sendUserMessage(ctx, { captainId, text, note: "/helm dashboard" });
+		return `sent to ${name} (${result.kept ? "kept for its next run" : result.delivery})`;
+	}
+	const messageId = `m-${randomUUID()}`;
+	const result = await client.request("captain.send", { captainId, text, fromUser: true, messageId });
+	const details: HelmRoutedDetails = {
+		messageId: result.messageId,
+		text,
+		captainId,
+		captainName: name,
+		step: "command",
+		delivery: "queue",
+	};
+	pi.appendEntry(HELM_MESSAGE.routed, details);
+	return `sent to ${name} (${result.delivery})`;
+}
+
+function dashboardActions(
+	pi: ExtensionAPI,
+	helm: HelmExtension,
+	ui: BridgeUi,
+	ctx: ExtensionContext,
+	show: Show,
+): DashboardActions {
 	return {
 		snapshot: () => ui.sync.snapshot,
 		onChange: (listener) => ui.sync.onChange(() => listener()),
@@ -297,19 +339,8 @@ function dashboardActions(pi: ExtensionAPI, ui: BridgeUi, ctx: ExtensionContext,
 		send: async (row: DashboardRow, text: string) => {
 			const client = ui.client();
 			if (row.kind === "captain") {
-				const result = await client.request("captain.send", { captainId: row.captainId, text, fromUser: true });
 				const captain = ui.captains().find((c) => c.captainId === row.captainId);
-				// Show the question in the bridge, so the captain's reply there has its context.
-				const details: HelmRoutedDetails = {
-					messageId: result.messageId,
-					text,
-					captainId: row.captainId,
-					captainName: captain?.name ?? row.captainId,
-					step: "command",
-					delivery: "queue",
-				};
-				pi.appendEntry(HELM_MESSAGE.routed, details);
-				return `sent to ${captain?.name ?? row.captainId} (${result.delivery})`;
+				return sendFromDashboard(pi, helm, client, ctx, row.captainId, captain?.name ?? row.captainId, text);
 			}
 			const result = await client.request("thread.send", { threadId: row.threadId, text });
 			return `sent to ${row.threadId} (${result.delivery})`;
@@ -331,9 +362,15 @@ function dashboardActions(pi: ExtensionAPI, ui: BridgeUi, ctx: ExtensionContext,
 	};
 }
 
-async function helmCommand(pi: ExtensionAPI, ui: BridgeUi, ctx: ExtensionCommandContext, show: Show): Promise<void> {
+async function helmCommand(
+	pi: ExtensionAPI,
+	helm: HelmExtension,
+	ui: BridgeUi,
+	ctx: ExtensionCommandContext,
+	show: Show,
+): Promise<void> {
 	if (ctx.mode === "tui") {
-		const actions = dashboardActions(pi, ui, ctx, show);
+		const actions = dashboardActions(pi, helm, ui, ctx, show);
 		await ctx.ui.custom<string | undefined>(
 			(tui, theme, keybindings, done) => new HelmDashboard(tui, theme, keybindings, actions, done),
 			{ overlay: true, overlayOptions: { width: "92%", minWidth: 40, maxHeight: "90%", anchor: "center" } },

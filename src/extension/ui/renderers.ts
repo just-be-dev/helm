@@ -9,7 +9,7 @@
  */
 
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
+import { type Component, Container, Markdown, Text, visibleWidth } from "@earendil-works/pi-tui";
 import type { Thread, TranscriptItem } from "../../protocol/model.ts";
 import {
 	HELM_MESSAGE,
@@ -19,7 +19,7 @@ import {
 	type HelmRoutedDetails,
 } from "../shared/messages.ts";
 import { buildThreadDetail, clampLines } from "./dashboard-model.ts";
-import { oneLine, type Style, themeStyle } from "./text.ts";
+import { fit, oneLine, type Style, themeStyle } from "./text.ts";
 
 /** Entry types the ui module appends itself (TUI-only views that stay out of the model's context). */
 export const UI_ENTRY = {
@@ -94,6 +94,40 @@ function stamp(iso: string | undefined): string {
 
 // ------------------------------------------------------------------ shared message types
 
+/** At most this many columns of a message quoted on a routing line. */
+const QUOTE_MAX = 80;
+
+/** A routing line with an optional dim quote, kept to one terminal line: the quote is cut to fit. */
+class RoutingLine implements Component {
+	private readonly label: string;
+	private readonly quote: string;
+	private readonly pad: number;
+	private readonly s: Style;
+
+	constructor(label: string, quote: string, pad: number, s: Style) {
+		this.label = label;
+		this.quote = quote;
+		this.pad = pad;
+		this.s = s;
+	}
+
+	render(width: number): string[] {
+		const inner = Math.max(1, width - 2 * this.pad);
+		const room = Math.min(QUOTE_MAX, inner - visibleWidth(this.label) - 4);
+		const quote = this.quote && room >= 8 ? this.s.fg("dim", `  "${fit(this.quote, room)}"`) : "";
+		return [`${" ".repeat(this.pad)}${fit(`${this.label}${quote}`, inner)}`];
+	}
+
+	invalidate(): void {}
+}
+
+/**
+ * A routed user message. The text is drawn as a user message only when this item is its one copy
+ * in the thread (address, classifier, `/to`, dashboard: the router consumed the input). An
+ * escalated message is already in the thread as the user's own message, so only the routing line
+ * is drawn (with a quote of what was sent when the bridge model reworded it); `/reroute` moves a
+ * message shown before, so it gets the line and a short dim quote.
+ */
 export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const text = str(d?.text) || fallback;
@@ -105,9 +139,19 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 		how.push(`${str(d.classifier) || "classifier"}${conf}`);
 	} else if (d?.step === "address") how.push("addressed");
 	else if (d?.step === "escalation") how.push("bridge model");
-	if (d?.reroutedFrom) how.push(`rerouted from ${oneLine(d.reroutedFrom)}`);
+	if (d?.rerouted) how.push(d.reroutedFrom ? `moved from ${oneLine(d.reroutedFrom)}` : "moved");
+	else if (d?.reroutedFrom) how.push(`rerouted from ${oneLine(d.reroutedFrom)}`);
 	if (d?.delivery && d.delivery !== "queue") how.push(d.delivery);
 	if (opts.expanded && d?.messageId) how.push(`id ${d.messageId}`);
+	const label = `${s.fg("muted", "→")} ${s.bold(s.fg("accent", captain))}${how.length ? s.fg("dim", `  ${how.join(" · ")}`) : ""}`;
+	const lineOnly = d?.rerouted === true || d?.step === "escalation";
+	if (lineOnly) {
+		const quoted = d?.rerouted === true || d?.reworded === true;
+		const flat = quoted ? oneLine(text) : "";
+		// Expanded: the whole text (wrapped). Collapsed: one line, the quote cut to what fits.
+		if (opts.expanded) return new Text(`${label}${flat ? s.fg("dim", `  "${flat}"`) : ""}`, opts.pad, 0);
+		return new RoutingLine(label, flat, opts.pad, s);
+	}
 	const container = new Container();
 	container.addChild(
 		new Markdown(text, opts.pad, 1, getMarkdownTheme(), {
@@ -115,7 +159,6 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 			bgColor: (t) => theme.bg("userMessageBg", t),
 		}),
 	);
-	const label = `${s.fg("muted", "→")} ${s.bold(s.fg("accent", captain))}${how.length ? s.fg("dim", `  ${how.join(" · ")}`) : ""}`;
 	container.addChild(new Text(label, opts.pad, 0));
 	return container;
 };
@@ -132,15 +175,17 @@ export const renderReply: Renderer<HelmReplyDetails> = (d, opts, theme, fallback
 		if (typeof d?.seq === "number") tags.push(`seq ${d.seq}`);
 		if (d?.inReplyTo) tags.push(`re ${d.inReplyTo}`);
 	}
+	const failed = str(d?.error);
 	const container = new Container();
 	container.addChild(
 		new Text(
-			`${s.bold(s.fg("accent", captain))}${tags.length ? s.fg("dim", `  ${tags.join(" · ")}`) : ""}`,
+			`${s.bold(s.fg("accent", captain))}${failed ? `  ${s.fg("error", "✗ incomplete: the run failed")}` : ""}${tags.length ? s.fg("dim", `  ${tags.join(" · ")}`) : ""}`,
 			opts.pad,
 			0,
 		),
 	);
 	container.addChild(markdown(text || "_(empty reply)_", opts.pad, theme));
+	if (failed) container.addChild(new Text(s.fg("error", `  ${oneLine(failed)}`), opts.pad, 0));
 	return container;
 };
 
@@ -150,6 +195,7 @@ export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fa
 	if (!captain || !Array.isArray(d?.items)) return fallbackText(fallback, opts.pad, s, "needs you");
 	const items = d.items.filter((i) => isRecord(i) && typeof i.text === "string");
 	const added = new Set(Array.isArray(d.added) ? d.added : []);
+	const changed = new Set(Array.isArray(d.changed) ? d.changed : []);
 	if (items.length === 0) {
 		return new Text(
 			`${s.fg("success", "✓")} ${s.bold(captain)} ${s.fg("muted", "needs nothing from you now")}`,
@@ -160,9 +206,11 @@ export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fa
 	const lines = [`${s.fg("warning", "⚑")} ${s.bold(s.fg("warning", `${captain} needs you`))}`];
 	for (const item of items) {
 		const isNew = added.has(item.id);
+		const isChanged = !isNew && changed.has(item.id);
 		const refs = opts.expanded ? [item.threadId, item.link].filter(Boolean).join(" · ") : "";
+		const mark = isNew ? s.fg("warning", "  new") : isChanged ? s.fg("warning", "  updated") : "";
 		lines.push(
-			`  ${s.fg(isNew ? "warning" : "muted", "•")} ${oneLine(item.text)}${isNew ? s.fg("warning", "  new") : ""}${refs ? s.fg("dim", `  ${refs}`) : ""}`,
+			`  ${s.fg(isNew || isChanged ? "warning" : "muted", "•")} ${oneLine(item.text)}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`,
 		);
 	}
 	lines.push(s.fg("dim", `  reply here to answer, e.g. "@${str(d.captainId) || captain} …"`));

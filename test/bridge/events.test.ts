@@ -82,6 +82,35 @@ describe("bridge events", () => {
 		assert.deepEqual(shown[0]?.type === "needsYou" && shown[0].details.added, ["n1"]);
 	});
 
+	it("needs-you: a reworded item under the same id is a change, shown as updated", () => {
+		const s = stateWithBoard();
+		interpretEvent(digest("board", [["n1", "Merge PR #41?"]]), s);
+		const shown = interpretEvent(digest("board", [["n1", "Merge PR #41 or #42?"]]), s);
+		assert.equal(shown.length, 1);
+		const details = shown[0]?.type === "needsYou" ? shown[0].details : undefined;
+		assert.deepEqual(details?.added, []);
+		assert.deepEqual(details?.changed, ["n1"]);
+		assert.deepEqual(interpretEvent(digest("board", [["n1", "Merge PR #41 or #42?"]]), s), [], "same text: no change");
+	});
+
+	it("asked: a reply asks when its turn added a needs-you item, not when it only resolved one", () => {
+		const s = stateWithBoard();
+		interpretEvent(digest("board", [["n1", "Merge PR #41"]]), s);
+		interpretEvent(reply("board", "Tests are green", { inReplyTo: "m1", needsYouChanged: true }), s);
+		assert.equal(s.lastSpeaker?.asked, true, "the item was added during this turn");
+		interpretEvent(digest("board", []), s);
+		interpretEvent(reply("board", "Merged", { inReplyTo: "m2", needsYouChanged: true }), s);
+		assert.equal(s.lastSpeaker?.asked, false, "resolving an item is not asking");
+		assert.equal(s.recent.at(-1)?.asked, false);
+	});
+
+	it("a reply from a run that ended in an error carries the error", () => {
+		const s = stateWithBoard();
+		const event = { ...reply("board", "partial", { inReplyTo: "m1" }), error: "overloaded" } as HelmEvent;
+		const shown = interpretEvent(event, s);
+		assert.equal(shown[0]?.type === "reply" && shown[0].details.error, "overloaded");
+	});
+
 	it("reports a failed captain thread and interrupted threads after a helmd restart", () => {
 		const s = stateWithBoard();
 		const err = interpretEvent(
@@ -204,5 +233,34 @@ describe("bridge restore", () => {
 			],
 		);
 		assert.equal(restoreFromEntries([]).cursor, undefined);
+	});
+
+	it("reads items shown as entries while the model streamed, and their hidden copies once", () => {
+		const e = (x: Partial<SessionEntry> & Record<string, unknown>): SessionEntry =>
+			({ id: "x", parentId: null, timestamp: time, ...x }) as SessionEntry;
+		const reply = { captainId: "board", captainName: "Board", threadId: "board-captain", text: "ok", seq: 12 };
+		const routed = {
+			messageId: "m3",
+			text: "fix it",
+			captainId: "board",
+			captainName: "Board",
+			step: "address",
+			delivery: "steer",
+		};
+		const restored = restoreFromEntries([
+			e({ type: "custom", customType: CURSOR_ENTRY, data: { seq: 7 } }),
+			e({ type: "custom", customType: "helm-routed", data: routed }),
+			e({ type: "custom", customType: "helm-reply", data: reply }),
+			e({ type: "custom", customType: "helm-notice", data: { level: "warning", text: "Board failed", seq: 14 } }),
+			// The model's copies, appended by Pi when the turn ended.
+			e({ type: "custom_message", customType: "helm-routed", content: "", display: false, details: routed }),
+			e({ type: "custom_message", customType: "helm-reply", content: "", display: false, details: reply }),
+		]);
+		assert.equal(restored.cursor, 14);
+		assert.equal(restored.replies.length, 1);
+		assert.deepEqual(
+			restored.userMessages.map((m) => [m.messageId, m.routedTo, m.mode]),
+			[["m3", "board", "steer"]],
+		);
 	});
 });

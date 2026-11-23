@@ -52,25 +52,27 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 		}
 		case "digest.changed": {
 			const prev = state.captains.get(event.captainId);
-			const before = state.needsYouSeen.get(event.captainId) ?? new Set<string>();
+			const before = state.needsYouSeen.get(event.captainId) ?? new Map<string, string>();
 			const items = event.digest.needsYou;
 			state.upsertCaptain({ id: event.captainId, name: prev?.name ?? event.captainId, needsYou: items });
-			state.needsYouSeen.set(event.captainId, new Set(items.map((i) => i.id)));
+			state.needsYouSeen.set(event.captainId, new Map(items.map((i) => [i.id, i.text])));
 			if (!event.needsYouChanged) return [];
+			// New ids, and open items whose text changed (a captain may reword a question under the same id).
 			const added = items.filter((i) => !before.has(i.id)).map((i) => i.id);
-			if (added.length === 0 && items.length === before.size && items.every((i) => before.has(i.id))) return [];
-			return [
-				{
-					type: "needsYou",
-					details: {
-						captainId: event.captainId,
-						captainName: state.captainName(event.captainId),
-						items: items.map((i) => ({ ...i })),
-						added,
-						seq: event.seq,
-					},
-				},
-			];
+			const changed = items.filter((i) => before.has(i.id) && before.get(i.id) !== i.text).map((i) => i.id);
+			const removed = [...before.keys()].some((id) => !items.some((i) => i.id === id));
+			if (added.length === 0 && changed.length === 0 && !removed) return [];
+			// Only new or reworded items mean the captain is asking something (not an item it resolved).
+			if (added.length > 0 || changed.length > 0) state.askedSinceReply.add(event.captainId);
+			const details: HelmNeedsYouDetails = {
+				captainId: event.captainId,
+				captainName: state.captainName(event.captainId),
+				items: items.map((i) => ({ ...i })),
+				added,
+				seq: event.seq,
+			};
+			if (changed.length > 0) details.changed = changed;
+			return [{ type: "needsYou", details }];
 		}
 		case "captain.message": {
 			// Messages the user sent from elsewhere (`helm send`) still belong to the conversation.
@@ -82,7 +84,11 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 		case "captain.reply": {
 			if (!event.inReplyToUser && !event.needsYouChanged) return [];
 			const at = eventTime(event);
-			const asked = event.needsYouChanged || endsWithQuestion(event.text);
+			// Asked: the turn added (or reworded) a needs-you item, or the text ends with a question.
+			// A turn that only resolved items did not ask anything.
+			const addedItems = event.needsYouChanged && state.askedSinceReply.has(event.captainId);
+			state.askedSinceReply.delete(event.captainId);
+			const asked = addedItems || endsWithQuestion(event.text);
 			state.lastSpeaker = { captainId: event.captainId, at, text: event.text, asked };
 			state.addTurn({ from: event.captainId, text: event.text, at, asked });
 			const details: HelmReplyDetails = {
@@ -94,6 +100,9 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			};
 			if (event.inReplyTo) details.inReplyTo = event.inReplyTo;
 			if (catchUp) details.catchUp = true;
+			// `error` (helmd ≥ the WP7 protocol additions): the run that wrote this text ended in an error.
+			const failed = (event as typeof event & { error?: unknown }).error;
+			if (typeof failed === "string" && failed) details.error = failed;
 			return [{ type: "reply", details }];
 		}
 		case "thread.state": {
@@ -108,6 +117,7 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 						captainId: event.captainId,
 						threadId: event.threadId,
 						threadState: event.state,
+						seq: event.seq,
 					},
 				},
 			];
@@ -120,6 +130,7 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 					details: {
 						level: "warning",
 						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their captains have been told.`,
+						seq: event.seq,
 					},
 				},
 			];

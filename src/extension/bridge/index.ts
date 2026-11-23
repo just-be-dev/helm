@@ -17,6 +17,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HelmExtension } from "../context.ts";
+import { setRouterLink } from "../shared/router-link.ts";
 import { Bridge, type BridgeOptions } from "./bridge.ts";
 import { registerBridgeCommands } from "./commands.ts";
 import { BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION, WRITE_TOOLS } from "./prompt.ts";
@@ -30,6 +31,8 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 
 	registerBridgeTools(pi, bridge);
 	registerBridgeCommands(pi, bridge);
+	// The ui module's dashboard sends through the router (one routed item, logged, /reroute-able).
+	setRouterLink(helm, { sendUserMessage: (ctx, req) => bridge.sendUserMessage(ctx, req) });
 
 	pi.on("session_start", (_event, ctx) => {
 		bridge.bind(ctx);
@@ -61,7 +64,13 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 		if (selected.length !== options.selectedTools.length) options.selectedTools = selected;
 	});
 
-	helm.onShutdown(() => bridge.stop());
+	// Pi has appended everything it held during the run: a deferred cursor save can go now.
+	pi.on("agent_settled", (_event, ctx) => bridge.onSettled(ctx));
+
+	helm.onShutdown(() => {
+		setRouterLink(helm, undefined);
+		return bridge.stop();
+	});
 	return bridge;
 }
 

@@ -8,13 +8,16 @@
  * | --- | --- | --- |
  * | `helm-routed` | message | Short; the model needs it to answer "what did I tell Board?" or to move a message. |
  * | `helm-reply` | message, text capped at `REPLY_CONTEXT_MAX` | Answers the user; follow-ups ("do the second one") need it. The full text stays in `details`. |
- * | `helm-needs-you` with new items | message | The user's next short reply usually answers it. |
+ * | `helm-needs-you` with new or changed items | message | The user's next short reply usually answers it. |
  * | `helm-needs-you` with only removals | entry | Bookkeeping; the digest shows the current list. |
- * | `helm-notice` (errors, restarts) | entry + `ui.notify` | Not worth context; notify makes it visible without the ui renderer. |
+ * | `helm-notice` (errors, restarts) | entry (+ `ui.notify` for warnings outside the TUI) | Not worth context. |
  * | catch-up summary | message (`helm-notice`) | One bounded summary of what happened while the bridge was closed. |
  *
  * Messages are sent with `triggerTurn: false`: they never start a bridge model turn. While the
- * bridge model is streaming, Pi appends them after the current turn.
+ * bridge model is streaming, Pi 1.5.2 holds such messages until the current turn ends (and drops
+ * them if the bridge quits first). So while it streams, a message item is shown at once as an
+ * entry, and its copy for the model's context is sent hidden (`display: false`): Pi appends it
+ * when the turn ends. Shown once, persisted at once, and still in the model's context.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -37,33 +40,59 @@ export interface Notifier {
 	notify(message: string, type?: "info" | "warning" | "error"): void;
 }
 
+/** The parts of an ExtensionContext the emitter reads (the newest one the bridge was handed). */
+export interface EmitterContext {
+	readonly hasUI: boolean;
+	readonly mode?: string;
+	readonly ui: Notifier;
+	isIdle(): boolean;
+}
+
 function cap(text: string, max: number, more: string): string {
 	return text.length <= max ? text : `${text.slice(0, max).trimEnd()}… ${more}`;
 }
 
+function quote(text: string, max = 120): string {
+	const flat = text.replace(/\s+/gu, " ").trim();
+	return `"${flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`}"`;
+}
+
+/**
+ * The routed item's text. It never repeats a message that is already in the thread: an escalated
+ * message is there as the user's own message (only the route is added, or what was sent when the
+ * bridge model reworded it), and a `/reroute` moves a message shown before (a short quote).
+ */
 export function routedContent(d: HelmRoutedDetails): string {
+	const mode = d.delivery === "queue" ? "" : ` [${d.delivery}]`;
+	if (d.rerouted) {
+		const moved = d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : "";
+		return `→ ${d.captainName} (/reroute${moved})${mode}: ${quote(d.text)}`;
+	}
+	if (d.step === "escalation") {
+		return `→ ${d.captainName} (bridge model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}`;
+	}
 	const how =
 		d.step === "classifier" && d.confidence !== undefined
 			? ` (${d.classifier ?? "classifier"} ${d.confidence.toFixed(2)})`
-			: d.step === "escalation"
-				? " (bridge)"
-				: d.step === "command"
-					? " (/to)"
-					: "";
-	const mode = d.delivery === "queue" ? "" : ` [${d.delivery}]`;
+			: d.step === "command"
+				? " (/to)"
+				: "";
 	const moved = d.reroutedFrom ? ` (moved from ${d.reroutedFrom})` : "";
 	return `→ ${d.captainName}${how}${mode}${moved}: ${d.text}`;
 }
 
 export function replyContent(d: HelmReplyDetails): string {
-	const label = d.catchUp ? `${d.captainName} (while you were away)` : d.captainName;
+	const tags = [d.catchUp ? "while you were away" : "", d.error ? `run failed: ${d.error}; may be incomplete` : ""];
+	const label = `${d.captainName}${tags.some(Boolean) ? ` (${tags.filter(Boolean).join("; ")})` : ""}`;
 	return `${label}: ${cap(d.text, REPLY_CONTEXT_MAX, `(truncated; /thread ${d.threadId} shows all)`)}`;
 }
 
 export function needsYouContent(d: HelmNeedsYouDetails): string {
 	if (d.items.length === 0) return `${d.captainName}: nothing needs you any more.`;
 	const added = new Set(d.added);
-	const lines = d.items.map((item) => `- ${item.text}${added.has(item.id) ? " (new)" : ""}`);
+	const changed = new Set(d.changed ?? []);
+	const mark = (id: string): string => (added.has(id) ? " (new)" : changed.has(id) ? " (updated)" : "");
+	const lines = d.items.map((item) => `- ${item.text}${mark(item.id)}`);
 	return `${d.captainName} needs you:\n${lines.join("\n")}`;
 }
 
@@ -73,26 +102,48 @@ export function noticeContent(d: HelmNoticeDetails): string {
 
 export class ThreadEmitter {
 	private readonly sink: ThreadSink;
-	private notifier: Notifier | undefined;
+	private ctx: EmitterContext | undefined;
 
 	constructor(sink: ThreadSink) {
 		this.sink = sink;
 	}
 
-	/** The current context's UI (set on every session_start / handler; may be absent in print mode). */
-	setNotifier(notifier: Notifier | undefined): void {
-		this.notifier = notifier;
+	/** The current context (set on every session_start / handler). */
+	bind(ctx: EmitterContext | undefined): void {
+		this.ctx = ctx;
+	}
+
+	/** Whether the bridge model is mid-run (Pi would hold a `triggerTurn: false` message until the turn ends). */
+	busy(): boolean {
+		try {
+			return this.ctx ? !this.ctx.isIdle() : false;
+		} catch {
+			return false; // a stale context after a session replacement
+		}
+	}
+
+	/** Whether Pi's TUI draws the thread (it runs the ui module's renderers; `ui.notify` adds its own chat line). */
+	private tui(): boolean {
+		return this.ctx?.mode === "tui";
 	}
 
 	notify(message: string, type: "info" | "warning" | "error" = "info"): void {
 		try {
-			this.notifier?.notify(message, type);
+			if (this.ctx?.hasUI) this.ctx.ui.notify(message, type);
 		} catch {
 			// a stale context after a session replacement; nothing to show it on
 		}
 	}
 
 	private message<K extends keyof HelmMessageDetails>(customType: K, content: string, details: HelmMessageDetails[K]) {
+		if (this.busy()) {
+			// Shown now as an entry; the model's copy goes in hidden and Pi appends it after the turn.
+			this.sink.appendEntry(customType, details);
+			this.sink.sendMessage({ customType, content, display: false, details }, { triggerTurn: false });
+			// RPC hosts run no renderers for entries: give them the text too.
+			if (!this.tui()) this.notify(content, "info");
+			return;
+		}
 		this.sink.sendMessage({ customType, content, display: true, details }, { triggerTurn: false });
 	}
 
@@ -105,14 +156,19 @@ export class ThreadEmitter {
 	}
 
 	needsYou(details: HelmNeedsYouDetails): void {
-		if (details.added.length > 0) this.message(HELM_MESSAGE.needsYou, needsYouContent(details), details);
+		if (details.added.length > 0 || (details.changed?.length ?? 0) > 0)
+			this.message(HELM_MESSAGE.needsYou, needsYouContent(details), details);
 		else this.sink.appendEntry(HELM_MESSAGE.needsYou, details);
 	}
 
-	/** A notice kept out of the model's context: an entry, plus a transient notify for warnings and errors. */
+	/**
+	 * A notice kept out of the model's context: an entry. Outside the TUI (RPC hosts run no entry
+	 * renderers) warnings and errors also go to `ui.notify`; in the TUI the entry is the one
+	 * display (Pi's notify would add a second "Warning: …" line).
+	 */
 	notice(details: HelmNoticeDetails): void {
 		this.sink.appendEntry(HELM_MESSAGE.notice, details);
-		if (details.level !== "info") this.notify(noticeContent(details), details.level);
+		if (details.level !== "info" && !this.tui()) this.notify(noticeContent(details), details.level);
 	}
 
 	/** A notice the bridge model should see later (catch-up summaries). */

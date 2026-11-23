@@ -8,10 +8,10 @@ import { randomUUID } from "node:crypto";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
-import type { CaptainCreateParams } from "../../protocol/methods.ts";
+import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
-import { BRIDGE_COMMANDS } from "../shared/messages.ts";
-import type { Bridge } from "./bridge.ts";
+import { BRIDGE_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
+import type { Bridge, SendRequest } from "./bridge.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
 
 const [CAPTAIN, TO, REROUTE, DOCTOR] = BRIDGE_COMMANDS;
@@ -257,45 +257,71 @@ async function captainLifecycle(
 	say(ctx, `Deleted ${name}.`);
 }
 
+/** The delivery mode helmd used for a resend, if its `routing.correct` result says (WP7 protocol additions). */
+export function correctedMode(result: RoutingCorrectResult): DeliveryMode | undefined {
+	const r: RoutingCorrectResult & { mode?: unknown; send?: { mode?: unknown } } = result;
+	for (const value of [r.mode, r.send?.mode]) {
+		if (value === "queue" || value === "steer" || value === "interrupt") return value;
+	}
+	return undefined;
+}
+
 async function reroute(bridge: Bridge, ctx: ExtensionCommandContext, ref: string): Promise<void> {
 	const last = bridge.state.lastUserMessage;
 	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
 	const target = await bridge.resolveCaptain(ref);
 	if (!target.ok) return say(ctx, target.error, "warning");
 	const toId = target.captain.captain.id;
-	if (last.routedTo === toId) return say(ctx, `Your last message already went to ${target.captain.captain.name}.`);
+	const toName = target.captain.captain.name;
+	if (last.routedTo === toId) return say(ctx, `Your last message already went to ${toName}.`);
 	const client = await bridge.client();
 	const from = last.routedTo;
+	const fromName = from ? bridge.state.captainName(from) : undefined;
 	try {
 		const result = await client.request("routing.correct", {
 			messageId: last.messageId,
 			toCaptainId: toId,
 			resend: true,
 		});
-		bridge.state.markRouted(last.messageId, toId);
-		const details = {
-			messageId: result.send?.messageId ?? last.messageId,
+		// helmd resends with the mode the message was first sent with; show the one it used.
+		const mode = correctedMode(result) ?? last.mode ?? "queue";
+		const messageId = result.send?.messageId ?? last.messageId;
+		bridge.state.markRouted(last.messageId, toId, mode);
+		// The message is already in the thread: the item is a routing line with a short quote.
+		const details: HelmRoutedDetails = {
+			messageId,
 			text: last.text,
 			captainId: toId,
-			captainName: target.captain.captain.name,
-			step: "command" as const,
-			delivery: "queue" as const,
+			captainName: toName,
+			step: "command",
+			delivery: mode,
+			rerouted: true,
 		};
-		bridge.emitter.routed(from ? { ...details, reroutedFrom: bridge.state.captainName(from) } : details);
-		say(ctx, `Moved to ${target.captain.captain.name}; the correction is recorded for the router.`);
+		if (fromName) details.reroutedFrom = fromName;
+		if (bridge.state.noteRoutedShown(messageId, toId)) bridge.emitter.routed(details);
+		const outcome = result.send?.delivery ? ` (${result.send.delivery})` : "";
+		// helmd tells the original captain that the message moved (WP7 protocol additions).
+		const told = fromName && result.fromNotified ? `; ${fromName} was told to drop it.` : ".";
+		say(ctx, `Moved to ${toName}${outcome}${told} The correction is recorded for the router.`);
 	} catch (error) {
 		if (!isHelmError(error, ErrorCode.NotImplemented) && !isHelmError(error, ErrorCode.MethodNotFound)) throw error;
 		// helmd without routing.correct: resend ourselves; the correction cannot be recorded.
-		const req = {
+		const req: SendRequest = {
 			captainId: toId,
 			text: last.text,
-			mode: "queue" as const,
+			mode: last.mode ?? "queue",
 			messageId: last.messageId,
-			step: "command" as const,
+			step: "command",
 			note: `reroute${from ? ` from ${from}` : ""} (routing.correct unavailable)`,
+			rerouted: true,
 		};
-		await bridge.sendToCaptain(from ? { ...req, reroutedFrom: from } : req);
-		say(ctx, `Moved to ${target.captain.captain.name} (helmd could not record the correction).`, "warning");
+		if (from) req.reroutedFrom = from;
+		await bridge.sendToCaptain(req);
+		say(
+			ctx,
+			`Moved to ${toName} (helmd could not record the correction${fromName ? `, and ${fromName} was not told` : ""}).`,
+			"warning",
+		);
 	}
 }
 
