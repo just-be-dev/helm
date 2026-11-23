@@ -218,10 +218,10 @@ describe("helmd skeleton", () => {
 		const filtered: HelmEvent[] = [];
 		await client.subscribe({ types: ["captain.changed"] }, (e) => filtered.push(e));
 		ctx.publish({ type: "daemon.stopping", reason: "ignored" });
-		await sleep(30);
+		// Both subscriptions share the connection, so once the unfiltered one has seq 6 the
+		// filtered one would have it too.
+		await waitFor(() => seen.length === 4);
 		assert.equal(filtered.length, 0);
-
-		assert.equal(seen.length, 4); // the unfiltered subscription got seq 6
 		await sub.close();
 		ctx.publish({ type: "daemon.stopping", reason: "after close" });
 		await sleep(30);

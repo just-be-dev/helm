@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { type PiChildEvent, RpcPiChild, piArgs, readTranscript } from "../../src/pi-child/index.ts";
+import { type PiChildEvent, RpcPiChild, type SettledRun, piArgs, readTranscript } from "../../src/pi-child/index.ts";
 import { tempHome } from "../helpers.ts";
 
 const fakePi = fileURLToPath(new URL("../fixtures/fake-pi.ts", import.meta.url));
@@ -43,18 +43,40 @@ describe("piArgs", () => {
 describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 	let home: string;
 	let cleanup: () => void;
+	// Every child a test makes is stopped after it, also when the test fails: a fake pi left
+	// running keeps this test file's process alive forever.
+	const made: RpcPiChild[] = [];
 	before(() => {
 		({ home, cleanup } = tempHome());
 		chmodSync(fakePi, 0o755);
 	});
+	afterEach(async () => {
+		await Promise.all(made.splice(0).map((c) => c.stop({ timeoutMs: 2000 })));
+	});
 	after(() => cleanup());
 
-	const make = (dialog?: boolean): RpcPiChild =>
-		new RpcPiChild({
+	const make = (dialog?: boolean): RpcPiChild => {
+		const child = new RpcPiChild({
 			sessionFile: join(home, "s", "t.jsonl"),
 			cwd: home,
 			command: fakePi,
 			...(dialog ? { dialogHandler: () => ({ confirmed: true }) } : {}),
+		});
+		made.push(child);
+		return child;
+	};
+
+	/**
+	 * The next settled run. Listen before prompting: the fake answers an instant prompt with the
+	 * response and the whole run in one write, so the run can settle before `prompt()` resolves.
+	 */
+	const nextSettled = (child: RpcPiChild): Promise<SettledRun> =>
+		new Promise((resolve) => {
+			const off = child.on((e) => {
+				if (e.type !== "settled") return;
+				off();
+				resolve(e.run);
+			});
 		});
 
 	it("starts, prompts, settles with the final text and summed usage, and stops cleanly", async () => {
@@ -66,16 +88,15 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 		assert.equal(child.status, "ready");
 		assert.ok(child.pid);
 
-		const settled = new Promise<PiChildEvent>((resolve) => child.on((e) => e.type === "settled" && resolve(e)));
-		assert.equal(await child.prompt("hello"), "started");
-		assert.equal(child.busy, true);
-		const e = await settled;
-		assert.equal(e.type, "settled");
-		if (e.type !== "settled") return;
-		assert.equal(e.run.text, "echo: hello");
-		assert.equal(e.run.aborted, false);
-		assert.equal(e.run.assistantMessages, 2);
-		assert.deepEqual(e.run.usage, {
+		const settled = nextSettled(child);
+		const prompted = child.prompt("hello");
+		assert.equal(child.busy, true, "busy from the moment a prompt is sent");
+		assert.equal(await prompted, "started");
+		const run = await settled;
+		assert.equal(run.text, "echo: hello");
+		assert.equal(run.aborted, false);
+		assert.equal(run.assistantMessages, 2);
+		assert.deepEqual(run.usage, {
 			inputTokens: 20,
 			outputTokens: 10,
 			cacheReadTokens: 2,
@@ -96,12 +117,11 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 	it("rejects a prompt during a run without a behavior, and aborts", async () => {
 		const child = make();
 		await child.start();
+		const settled = nextSettled(child);
 		await child.prompt("slow");
 		await assert.rejects(child.prompt("again"), /already processing/);
-		const waiting = child.waitForSettled(2000);
 		await child.abort();
-		const run = await waiting;
-		assert.equal(run?.aborted, true);
+		assert.equal((await settled).aborted, true);
 		await child.stop();
 	});
 
@@ -110,27 +130,31 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 		const dialogs: PiChildEvent[] = [];
 		cancelled.on((e) => e.type === "dialog" && dialogs.push(e));
 		await cancelled.start();
+		let settled = nextSettled(cancelled);
 		await cancelled.prompt("ask");
-		assert.match((await cancelled.waitForSettled(2000))?.text ?? "", /"cancelled":true/);
+		assert.match((await settled).text, /"cancelled":true/);
 		assert.equal(dialogs.length, 1);
 		await cancelled.stop();
 
 		const confirming = make(true);
 		await confirming.start();
+		settled = nextSettled(confirming);
 		await confirming.prompt("ask");
-		assert.match((await confirming.waitForSettled(2000))?.text ?? "", /"confirmed":true/);
+		assert.match((await settled).text, /"confirmed":true/);
 		const errors: PiChildEvent[] = [];
 		confirming.on((e) => e.type === "error" && errors.push(e));
+		settled = nextSettled(confirming);
 		await confirming.prompt("fail");
-		const failed = await confirming.waitForSettled(2000);
-		assert.equal(failed?.stopReason, "error");
-		assert.equal(failed?.errorMessage, "overloaded");
+		const failed = await settled;
+		assert.equal(failed.stopReason, "error");
+		assert.equal(failed.errorMessage, "overloaded");
 		assert.equal(errors.length, 1);
 		await confirming.stop();
 	});
 
 	it("fails start() with a clear error when the command does not exist", async () => {
 		const child = new RpcPiChild({ sessionFile: join(home, "x.jsonl"), cwd: home, command: join(home, "no-such-pi") });
+		made.push(child);
 		await assert.rejects(child.start(), /not running|exited|ENOENT/);
 		assert.equal(child.status, "exited");
 	});

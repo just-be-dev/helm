@@ -463,7 +463,7 @@ describe("bridge catch-up", () => {
 		world.reply("board", "old reply", { inReplyTo: "m-old" });
 		world.setNeedsYou("board", ["Merge PR #41?"]);
 		const pi = await open([]);
-		await sleep(100);
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.notice).length > 0);
 		assert.equal(pi.messagesOf(HELM_MESSAGE.reply).length, 0);
 		assert.match(String(pi.messagesOf(HELM_MESSAGE.notice)[0]?.content), /Board needs you: Merge PR #41\?/u);
 		assert.ok(pi.rec.entries.some((e) => e.customType === CURSOR_ENTRY));

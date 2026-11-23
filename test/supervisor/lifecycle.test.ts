@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { deferred, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 
 async function rejects(promise: Promise<unknown>, code: number): Promise<void> {
@@ -68,7 +68,14 @@ describe("supervisor: captains, threads, reports", () => {
 	});
 
 	it("answers user messages with captain.reply, batching queued ones into one run", async () => {
-		const world = new FakePiWorld({ delayMs: 30 });
+		// "one" is held until "two" is queued behind it, so the batching does not depend on timing.
+		const hold = deferred();
+		const world = new FakePiWorld({
+			respond: async ({ text }) => {
+				if (text === "one") await hold.promise;
+				return `ok: ${text}`;
+			},
+		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
 		await h.event("captain.reply");
@@ -76,6 +83,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(first.delivery, "started");
 		const second = await h.client.request("captain.send", { captainId: "board", text: "two", messageId: "m2" });
 		assert.equal(second.delivery, "queued");
+		hold.resolve();
 		const reply = await h.event("captain.reply", (e) => e.inReplyToUser);
 		assert.equal(reply.inReplyTo, "m2");
 		assert.deepEqual(reply.inReplyToAll, ["m1", "m2"]);

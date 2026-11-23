@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { type FakePiChild, FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildOptions } from "../../src/pi-child/types.ts";
-import { sleep, tempHome, waitFor } from "../helpers.ts";
+import { deferred, sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 
 const FAST = {
@@ -89,7 +89,9 @@ describe("supervisor: failures and races", () => {
 				return { text: "never", delayMs: 60_000 };
 			},
 		});
-		const h = await captainWithCrew(world, {}, { turnTimeoutMs: 150 });
+		// The limit also applies to the captain's first (instant) run, so it leaves room for a
+		// loaded machine.
+		const h = await captainWithCrew(world, {}, { turnTimeoutMs: 1000 });
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "slow" });
 		const err = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
 		assert.match(err.error ?? "", /longer than/);
@@ -145,8 +147,22 @@ describe("supervisor: failures and races", () => {
 	it("messages that arrive while the child starts join its first run", async () => {
 		let openGate!: () => void;
 		const gate = new Promise<void>((r) => (openGate = r));
-		const world = new FakePiWorld({ delayMs: 20 });
+		// The first run's reply is held too, so "second" joins it however late it arrives.
+		const firstReply = deferred();
+		const world = new FakePiWorld({
+			respond: async ({ text }) => {
+				if (text === "first") await firstReply.promise;
+				return `ok: ${text}`;
+			},
+		});
 		const h0 = await captainWithCrew(world);
+		// Know when helmd has the message, instead of sleeping and hoping it arrived.
+		const delivering = deferred();
+		const deliver = h0.supervisor.deliver.bind(h0.supervisor);
+		h0.supervisor.deliver = (threadId, input) => {
+			if (input.text === "second") delivering.resolve();
+			return deliver(threadId, input);
+		};
 		// Slow down the start of children made from now on (world.factory calls world.spawn).
 		const original = world.spawn.bind(world);
 		world.spawn = (options) => {
@@ -161,9 +177,10 @@ describe("supervisor: failures and races", () => {
 		const startP = h0.client.request("thread.start", { captainId: "board", name: "A", task: "first" });
 		await waitFor(() => h0.ctx.store.getThread("board-1"));
 		const sendP = h0.client.request("thread.send", { threadId: "board-1", text: "second" });
-		await sleep(30);
+		await delivering.promise;
 		openGate();
 		const [started, sent] = await Promise.all([startP, sendP]);
+		firstReply.resolve();
 		assert.equal(started.delivery, "started");
 		assert.equal(sent.delivery, "queued");
 		await waitFor(() => h0.supervisor.thread("board-1").state === "idle");
@@ -175,8 +192,10 @@ describe("supervisor: failures and races", () => {
 	});
 
 	it("queue, steer, and interrupt on a running thread", async () => {
+		// "one" runs until the interrupt aborts it; "NOW" answers at once.
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: 100 } : "c"),
+			respond: ({ text, child }) =>
+				roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: text === "NOW" ? 0 : 60_000 } : "c",
 		});
 		const h = await captainWithCrew(world);
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "one" });
@@ -209,8 +228,14 @@ describe("supervisor: failures and races", () => {
 	});
 
 	it("two sends racing for the last slot: one starts, one waits, then it runs", async () => {
+		// Crew runs are held until both starts have answered, so the first cannot free the slot early.
+		const hold = deferred();
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: 80 } : "c"),
+			respond: async ({ text, child }) => {
+				if (roleOf(child) !== "crew") return "c";
+				await hold.promise;
+				return `r:${text}`;
+			},
 		});
 		const h = await captainWithCrew(world, { limits: { maxRunningThreads: 1, idleStopSeconds: 0 } });
 		// Create two crew threads without running them: start both while the captain runs.
@@ -224,6 +249,7 @@ describe("supervisor: failures and races", () => {
 		assert.ok(waiting.queuedSince, "queuedSince is set while waiting");
 		assert.equal((await h.client.request("status", {})).counts.waiting, 1);
 		assert.equal((await h.client.request("status", {})).counts.running, 1);
+		hold.resolve();
 		await waitFor(
 			() => h.supervisor.thread("board-1").state === "idle" && h.supervisor.thread("board-2").state === "idle",
 			5000,
@@ -307,8 +333,10 @@ describe("supervisor: failures and races", () => {
 	});
 
 	it("release holds messages until reclaim", async () => {
+		// "a" runs until the release aborts it; "later" answers at once.
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: 50 } : "c"),
+			respond: ({ text, child }) =>
+				roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: text === "a" ? 60_000 : 0 } : "c",
 		});
 		const h = await captainWithCrew(world);
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
