@@ -67,8 +67,12 @@ Three kinds of process, one package:
 3. **The `helm` launcher**, which opens the bridge: it starts Pi with `HELM_ROLE=bridge`,
    the bridge's working directory (`~/.helm/bridge`), and continues the bridge session, so
    there is always one thread. It also has subcommands for scripts (`helm status`,
-   `helm digest`, `helm send`, `helm captains`, `helm threads`, `helm daemon`, `helm doctor`,
-   `helm open <thread>`).
+   `helm digest`, `helm send`, `helm captains`, `helm captain set`, `helm threads`,
+   `helm worktrees`, `helm daemon`, `helm doctor`, `helm open <thread>`). *WP9:* the read
+   commands (`status`, `digest`, `captains`, `threads`, `worktrees`) never start helmd (that
+   resumes interrupted work, which costs money); they exit 3 with "helmd is not running" or
+   "helmd is stopped". `helm send` reads its options before or after the message, never inside
+   it, and refuses a dash word in the middle instead of taking it as an option.
 
    *Verified in WP5* against Pi 1.5.2: the launcher runs
    `pi --session-dir ~/.helm/bridge/sessions --continue --model <models.bridge> -e <extension>
@@ -109,10 +113,11 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
 ~/.helm/
   config.json               user configuration (see Configuration)
   DIGEST.md                 global digest, rendered by helmd
-  events.jsonl              append-only event log, each event has a monotonic seq
-  routing.jsonl             routing decisions and corrections
+  events.jsonl              append-only event log, each event has a monotonic seq (compacted, see below)
+  routing.jsonl             routing decisions and corrections (compacted)
+  events.1.jsonl, routing.1.jsonl   what the last compaction moved out (WP9)
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
-  run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log
+  run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   bridge/                   working directory of the bridge
   bridge/sessions/          session dir of the bridge (`pi --session-dir`)
@@ -145,10 +150,23 @@ names helmd's entry (`daemon/main`): a pid file left by a crash whose pid an unr
 reused after a reboot used to stop helmd from ever starting. A routing.jsonl with a torn last
 line gets the next record on a fresh line, as events.jsonl does.
 
+*WP9, size limits* (`src/store/rotate.ts`): `events.jsonl` past 32 MB is compacted to its newest
+whole lines of at most 8 MB, the older part written to `events.1.jsonl` (replacing it); also at
+start, for a file from before. Keeping the tail in place keeps the seq going and the newest events
+replayable. `EventLog.oldestSeq` is the first seq still in the file; `status` and
+`events.subscribe` return it (`oldestSeq`, optional). A bridge whose cursor is below `oldestSeq -
+1` starts at the head like a new session and says that history was compacted, with the open
+needs-you items. `routing.jsonl` is compacted the same way at 8 MB (keeps 2 MB, so recent
+corrections and the decisions `routing.correct` looks up stay). `run/helmd.log` is copied to
+`helmd.1.log` and truncated at 10 MB: copy-truncate, because helmd's stdout and stderr are an
+O_APPEND descriptor on that file (`ensureDaemon`), which a rename would point at the archive.
+
 Thread ids: crew threads are `<captain-slug>-<n>` (`board-12`); a captain's own thread is
 `<captain-slug>-captain`. The Drive's `AGENTS.md`, `CREW.md`, and `NOTES.md` are created from
-the templates in `src/extension/captain/templates/` (`{{name}}`, `{{purpose}}`, model
-placeholders) and never overwritten afterwards.
+the templates in `src/extension/captain/templates/` (`{{name}}`, `{{purpose}}`) and never
+overwritten afterwards. *WP9:* `AGENTS.md` no longer copies the crew model table: models are the
+captain's settings (`captain.json`, stated in its system prompt every run, changed with
+`captain.update`); a copy in a file that looks editable went stale and did nothing when edited.
 
 ## Data model
 
@@ -256,9 +274,12 @@ so its item is the routing line alone (`→ Board  bridge model`), with a quote 
 only when the model reworded it; `/reroute` adds a line with a short dim quote. The same holds
 for the plain-text `content` RPC hosts see. A user message is never shown twice: the item for a
 (message, captain) pair is shown once, even when helmd answers a resend as a duplicate. A reply
-appears in the bridge when it answers a message you sent, or when the captain's needs-you list
-changed. Other captain turns (reading crew reports, updating notes) stay out of the thread and
-only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
+appears in the bridge when it answers a message you sent, when the captain's needs-you list
+changed, or (*WP9*) when it asks something: a sentence ending in `?` (`asksQuestion`). WP8 saw a
+captain ask "Want me to start a fresh thread to retry?" after a crew crash, in prose only, and
+the user never saw it. The captain prompt also says that every question for the user goes into a
+needs-you item, so the digest stays the one place to look. Other captain turns (reading crew
+reports, updating notes) stay out of the thread and only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
 incomplete.
 
 What the bridge model sees later (WP3): routed messages, captain replies (text capped at 1500
@@ -321,7 +342,11 @@ credentials exist:
 
 Requests to Clef go through **Cloudflare AI Gateway** when `CLOUDFLARE_GATEWAY_ID` is set
 (environment, or the `env` of a stored `cloudflare-ai-gateway` credential), with
-`CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` as for Workers AI. *Decided in WP3:* no base
+`CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` as for Workers AI. *WP9:* for an authenticated
+gateway Helm also sends `cf-aig-authorization: Bearer <CLOUDFLARE_GATEWAY_TOKEN>`, or, without
+that variable, the `cf-aig-authorization` header Pi resolves for a stored `cloudflare-ai-gateway`
+credential (Pi's own gateway provider sends that credential's API key there). **Not verified
+live**, like the rest of this path. *Decided in WP3:* no base
 URL override and no direct client. Pi 1.5.2's Workers AI classifier transport posts
 `{ model, input }` to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`, which
 is AI Gateway's universal endpoint; Cloudflare routes a request through a gateway when it
@@ -396,13 +421,24 @@ start in scratch directories; and that replies to the user are a few sentences o
 (no headings or checkmark lists), because the digest carries status. A live Haiku captain wrote
 multi-section reports before that last rule.
 
+*WP9:* a captain's settings (its model and thinking, `crewModels`, `limits.maxCrew`) change after
+creation with `captain.update`, from the bridge (`/captain set <captain> --model … --thinking …
+--coding … --simple … --trivial … --max-crew n|default`, or `helm_captain_update`, which takes the
+same settings) and the CLI (`helm captain set`, same flags). Both parse with
+`src/protocol/captain-settings.ts` and check models first: the bridge with Pi's model registry
+(`find` and `hasConfiguredAuth`), the CLI with `pi --list-models`. helmd checks `maxCrew` is a
+whole number ≥ 1 (`limits: null` goes back to `limits.maxCrewPerCaptain`). A changed model or
+thinking restarts the captain's process before its next run; crew models apply to crew started
+afterwards. The captain cannot change its own settings (`captain.update` is USER only) and is
+told to point the user to `/captain set`.
+
 Captain tools (all call `helmd`):
 
 | Tool | Does |
 | --- | --- |
 | `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the working directory, `cwd` or else the project, is inside any git repository), `baseBranch`, `cwd`. |
 | `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
-| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). |
+| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
 | `crew_list` | The crew with states. |
 | `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. |
@@ -482,7 +518,21 @@ commits on its own branch without merging unless asked. `thread.archive` keeps t
 with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
 it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note that git
 deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
-removes without asking; only modified and untracked files make it refuse. A project that
+removes without asking; only modified and untracked files make it refuse.
+
+*WP9, cleaning up:* `worktree.list { captainId?, includeRemoved? }` describes each crew thread's
+git worktree (`CrewWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
+and a note naming the first changed paths), and `worktree.remove { threadId, deleteMergedBranch?
+}` removes a finished one: the thread is archived, or it is `idle`/`stopped`, not held or
+queued, its branch merged and its worktree clean (then it is archived as part of the removal).
+The worktree goes with `git worktree remove` (never `--force`); the branch with `git branch -D`
+only after `git merge-base --is-ancestor <branch> <base>` (or the repository's HEAD when the
+base was a commit). `helm worktrees [captain] [--remove] [--all]` is the CLI. Live, the user's
+pi-lens extension left an untracked `.pi-lens-probe-home/` in every worktree, which makes them
+dirty; Helm names such paths and leaves deleting them to the user. A fresh worktree has only
+tracked files: the crew prompt says so (set up inside the worktree, read but never change the
+original checkout), the captain prompt tells the captain to record project setup in `CREW.md`,
+and the `CREW.md` template has a "Setting up a fresh worktree" section for it. A project that
 is not a git repository runs crew in the project directory; a captain without a project gets
 a new, empty scratch directory per crew thread under `worktrees/<captain>/` (*WP8:* never an
 existing directory, which could be a deleted captain's worktree). A captain id is not reused
@@ -611,7 +661,8 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   A deliberate stop (`shutdown`, a signal) writes `run/stopped`, which helmd removes when it
   starts: clients then do not start helmd again on their own when they reconnect (an open
   bridge used to undo `helm daemon stop` within 300 ms and wake the interrupted captains), and
-  CLI commands other than `helm daemon start` and `helm` refuse instead of starting it. After a
+  CLI commands other than `helm daemon start` and `helm` refuse instead of starting it (and
+  the read commands never start it, WP9). After a
   crash there is no marker and the bridge brings helmd back as before. On shutdown it refuses new messages (`Unavailable`), saves
   what waits, and stops every child (stdin EOF, then signals); runs cut short stay `running`
   on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
@@ -620,8 +671,9 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
 - **Deleting a captain** stops and archives all its threads, removes worktrees only with
   `removeWorktrees` (*WP8:* without `--force`: worktrees with modified or untracked files are
   kept and listed in the result's `keptWorktrees`), and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
-  Archiving a captain stops its threads (`running` ones become `stopped`); messages and
-  reports for it wait until it is unarchived. `thread.archive` drops messages still waiting
+  Archiving a captain stops its threads (`running` ones become `stopped`); `captain.send` to an
+  archived captain is refused (`InvalidState`, "captain X is archived"; the user sees it at
+  once), while crew reports and Helm's own notes for it wait until it is unarchived. `thread.archive` drops messages still waiting
   for the thread (logged). `thread.release` keeps the messages queued behind an aborted run
   and sends them, with everything that arrived meanwhile, on `thread.reclaim`; a reclaimed
   captain also gets the crew reports held while it was released. *WP7:* only a release that
@@ -683,7 +735,9 @@ No model call is needed for the roll-up. In the bridge:
 *Verified in WP4* against Pi 1.5.2 (in the TUI under tmux, and with `pi --mode rpc`):
 
 - `ctx.ui.setWidget(key, factory)` gets the real width at render time; a `string[]` widget is
-  capped by Pi at 10 lines and padded one column. Under an RPC host (`ctx.mode === "rpc"`)
+  capped by Pi at 10 lines and padded one column. In the TUI the ui module uses a component
+  factory, so `digest.widgetLines` may go up to 20 there; under an RPC host (`string[]`) Pi's cap
+  of 10 applies. Under an RPC host (`ctx.mode === "rpc"`)
   component factories are ignored and `custom()` returns `undefined`, so the ui module sends
   the widget as plain `string[]` lines (laid out for 100 columns), and `/helm` prints a text
   dashboard instead of the overlay.
@@ -701,22 +755,42 @@ No model call is needed for the roll-up. In the bridge:
   themes and keybindings are the host's.
 - When helmd goes away, the bridge's client starts it again before reconnecting
   (`ensureDaemon` in `beforeReconnect`), unless it was stopped on purpose (`run/stopped`, WP8);
-  the widget shows the stale picture until then, and a `/reload` reconnects and redraws.
+  the widget shows the stale picture until then, and a `/reload` reconnects and redraws. *WP9:*
+  while `run/stopped` exists the widget and footer say `helmd stopped · … · helm daemon start`
+  instead of `reconnecting` (verified live with `helm daemon stop` and the bridge open).
 
 To answer a needs-you item, reply in the bridge ("merge #41"); the router sends it to the
 captain, which acts and drops the item.
 
 ## Bridge commands and tools
 
-Commands: `/captain new|list|show|archive|unarchive|delete`, `/to <captain> <message>`,
+Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
 `/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/helm-doctor`.
 
 Tools for the bridge model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
 `helm_thread_read`. The bridge model is told to route and manage, and not to do project work
-itself (a `helm_bridge` section in `systemPromptOptions.sections`). Its file tools are
-limited to reading: `bash`, `edit`, `write`, and `powershell` are removed from the active tools
-at `session_start` and from `selectedTools` in `before_agent_start`. `helm_route` routes each
+itself (a `helm_bridge` section in `systemPromptOptions.sections`).
+
+*WP9, tool allowlist* (was a denylist of `bash`, `edit`, `write`, `powershell`, which left a
+user's subagent manager, `ctx_execute`-style shell tools and MCP tools to the bridge model):
+`BRIDGE_ALLOWED_TOOLS` is Pi's `read`, `grep`, `find`, `ls` and the seven `helm_*` tools. How Pi
+1.5.2/1.6.0 exposes tools, and where each layer applies: `pi.setActiveTools(names)` at
+`session_start` (the allowlist ∩ `pi.getAllTools()`); but tools registered later are activated by
+Pi on registration (MCP servers connect after start-up; a direct tool is active unless
+`defaultActive: false`), so `before_agent_start` sets `systemPromptOptions.selectedTools` to the
+allowlist again on every run (Pi applies a changed selection to both the prompt and the provider
+tools); and a `tool_call` handler blocks any call outside the allowlist, for a tool another
+extension activates in the middle of a run (the MCP extension registers tools from its own
+`tool_call` handler) or one reached through another tool. *Verified live*
+(`test/live/bridge-tools.live.ts`, Pi 1.6.0): with a probe extension registering a tool at load
+and one 300 ms after start, the first provider request declared only the allowlist (Anthropic
+names `Read`, `Grep` for Pi's built-ins); after the probe forced `bash` and its late tool into
+the active set mid-run, the model called both and both were blocked with Helm's reason. In the
+WP9 end-to-end run with the tester's full setup (context-mode, pi-lens, web access, a todo
+extension, MCP servers for Linear and Sesh), the bridge model listed exactly the 11 allowed tools
+and could not create a file. Other extensions' prompt text still mentions their tools (the model
+noticed `ctx_execute` and `codemode` "mentioned but not callable"). `helm_route` routes each
 escalated message at most once (it reuses the message's id, so `routing.jsonl` gets a second
 decision with the same `messageId`) and ends the model's run (`terminate: true`), so a
 routed escalation costs one model call. Without `messageId` it routes the only open escalated
@@ -748,7 +822,9 @@ it was taken from, with a `steer` system message: `[helm] The user moved their m
 (`fromNotified` in the result). Moving a message to the captain that already has it delivers
 nothing (`send.duplicate`) and tells no one.
 `/captain new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
-TUI; `/captain delete` asks to confirm (or takes `--yes`).
+TUI (*WP9:* helmd expands a leading `~/` in `projectDir` and `cwd`); `/captain delete` asks to
+confirm (or takes `--yes`), saying the directory moves to `~/.helm/deleted/` and which worktrees
+go.
 
 The bridge module does not change the session's model. The launcher (`helm`) passes `--model`
 from `models.bridge`, and `--thinking` from the optional `models.bridgeThinking`, only when the
@@ -777,7 +853,8 @@ anything the user can. The table keeps honest models in their lane; it is not a 
 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,
-`thread.start|list|get|read|send|stop|archive|release|reclaim`, `crew.report|ask`, `digest.set|get|needsYou`,
+`thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
+bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`,
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`.
 
@@ -827,7 +904,11 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
 
 `models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking
 level; unset, the bridge keeps Pi's default or whatever was chosen in the session. Only the
-launcher reads it (see Bridge commands and tools). `maxRunningThreads` bounds cost: further
+launcher reads it (see Bridge commands and tools). *WP9:* it is part of the shared config type
+and parser, so an invalid value is a warning like any other; `limits.maxRunningThreads` and
+`limits.maxCrewPerCaptain` below 1 are refused with a warning (0 stopped all work silently);
+unknown keys are reported (`unknown key limits.maxCrew (ignored)`); and `helm` prints config
+warnings before it starts Pi. `maxRunningThreads` bounds cost: further
 turns wait in a queue. `turnTimeoutMinutes` and `stallMinutes` bound a single run (see
 Supervisor; they must be above 0). helmd reads `config.json` once, at start: change it and
 restart helmd (`helm daemon stop`). `router.maxCorrections`
@@ -867,6 +948,16 @@ in it blocked a child. Users who want lean threads set `pi.captainArgs` (captain
 and rarely need the user's coding extensions, e.g. `["--no-extensions", "--no-mcp"]`) or
 `pi.crewArgs`; `pi.extraArgs` also applies to the bridge. Explicit `-e` paths (Helm's own
 extension) still load with `--no-extensions`.
+
+*WP9, end-to-end with the tester's setup* (Pi 1.6.0; context-mode, pi-lens, web access, a todo
+extension, MCP servers): a captain and one crew thread on Opus 5.5 did a small task for about
+$0.53 (helm status); nothing in the setup blocked a child. pi-lens left an untracked
+`.pi-lens-probe-home/` folder in the crew worktree and in the project checkout (where the captain
+ran commands), so user extensions do write in the background. Decided to leave the default
+(children keep the user's setup) and say it in README.md ("Before you start") and the guide
+("What threads can do on your machine"), with `pi.captainArgs` and `pi.crewArgs` as the way to
+lean threads, together with what is not protected (no sandbox, the socket, orphaned commands of
+a child killed from outside).
 
 ## Technology
 

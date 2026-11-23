@@ -19,7 +19,8 @@ you ─► bridge (Pi) ─► router ─► captain ─► crew thread ─► cr
 ```
 
 Status: version 0.1.0, run end to end against Anthropic models only (Haiku 4.5, Sonnet 5.5,
-Opus 5.5), on macOS. Read [Limits](#limits-you-should-know-about) before you rely on it.
+Opus 5.5), on macOS, with Pi 1.5.2 and 1.6.0. Read [Before you start](#before-you-start-cost-and-trust)
+and [Limits](#limits-you-should-know-about) before you rely on it.
 
 ## Install
 
@@ -27,8 +28,9 @@ You need:
 
 - **Node 24 or later** on your `PATH` (`node --version`). Helm runs its TypeScript directly;
   there is no build step.
-- **Pi** (`pi --version`; Helm is developed against 1.5.2), logged in to the providers you will
-  use. The defaults are Anthropic models: `pi auth check --provider anthropic`.
+- **Pi** (`pi --version`; Helm is developed against 1.5.2 and was last run end to end on 1.6.0),
+  logged in to the providers you will use. The defaults are Anthropic models:
+  `pi auth check --provider anthropic`.
 - **git**, for crew worktrees.
 
 From a checkout of this repository:
@@ -38,8 +40,9 @@ mise run link
 ```
 
 (If mise has not installed this repository's tools yet, run `mise install` first; it also runs
-`npm install`, which only development needs.) That symlinks `bin/helm` into `~/.local/bin` (set `HELM_BIN_DIR` for another directory) and tells
-you if that directory is not on your `PATH`. Without mise, do the same by hand:
+`npm install`, which only development needs.) This writes one file outside the checkout: a
+symlink `~/.local/bin/helm` pointing at `bin/helm` (set `HELM_BIN_DIR` for another directory).
+It tells you if that directory is not on your `PATH`. Without mise, do the same by hand:
 
 ```sh
 ln -s "$PWD/bin/helm" ~/.local/bin/helm
@@ -58,7 +61,7 @@ Check the setup before the first run:
 $ helm doctor
 ✓ node (helm)             v26.12.1 at /Users/you/.local/share/mise/installs/node/26.12.1/bin/node
 ✓ node (helmd)            v26.12.1 from "/Users/you/.local/share/mise/installs/node/26.12.1/bin/node"
-✓ pi                      /Users/you/.local/bin/pi (from PATH), version 1.5.2
+✓ pi                      /Users/you/.local/bin/pi (from PATH), version 1.6.0
 ✓ helm                    0.1.0, extension /Users/you/code/helm/src/extension/index.ts
 ✓ config                  /Users/you/.helm/config.json (not present; defaults)
 ✓ socket                  /Users/you/.helm/run/helm.sock (not present)
@@ -69,7 +72,7 @@ $ helm doctor
 ✓ model crew simple       anthropic/claude-sonnet-5-5
 ✓ model crew trivial      anthropic/claude-haiku-5-5
 ! classifier credentials  none (cloudflare-workers-ai (not_ready), openrouter (not_ready), typesafe (not_ready)): every message escalates to the bridge model
-✓ cloudflare ai gateway   not configured (CLOUDFLARE_GATEWAY_ID unset, CLOUDFLARE_ACCOUNT_ID unset, CLOUDFLARE_API_KEY unset)
+✓ cloudflare ai gateway   not configured (CLOUDFLARE_GATEWAY_ID unset, CLOUDFLARE_GATEWAY_TOKEN unset, CLOUDFLARE_ACCOUNT_ID unset, CLOUDFLARE_API_KEY unset)
 ```
 
 (Paths differ on your machine.) A `✗` line is something to fix; `!` is a warning. The `!` on
@@ -77,6 +80,57 @@ classifier credentials is the normal state on a fresh install, and it is fine: w
 classifier, every message you do not address to a captain is routed by the bridge's own model,
 at the price of one model turn each. Setting up the classifier is optional; see
 [the guide](docs/guide.md#the-clef-classifier-through-cloudflare-ai-gateway).
+
+## Before you start: cost and trust
+
+Helm runs Pi sessions in the background, on your machine, as you, for as long as `helmd` runs.
+Four things follow from that.
+
+**The defaults are the expensive models.** The bridge runs on Sonnet 5.5, every captain on Opus
+5.5 (thinking medium), and `coding` crew threads on Opus 5.5; `simple` crew use Sonnet 5.5 and
+`trivial` crew Haiku 5.5. A captain wakes for every message you send it and every batch of crew
+reports. To spend less, put cheaper models in `~/.helm/config.json` **before** you create
+captains (it does not exist until you write it):
+
+```json
+{
+  "models": {
+    "captain": "anthropic/claude-sonnet-5-5",
+    "crew": { "coding": "anthropic/claude-sonnet-5-5" }
+  }
+}
+```
+
+A captain copies these when it is created. Change one later with `/captain set <captain>
+--model … --coding …` in the bridge, or `helm captain set <captain> --model …` from a shell.
+[Models and cost](docs/guide.md#models-and-cost) has the rest.
+
+**A subscription login is billed as extra usage.** When Pi is logged in to Anthropic with a
+Claude subscription, Pi warns: "Third-party harness usage draws from extra usage and is billed
+per token, not your Claude plan limits." That applies to every Helm thread, including the ones
+that run while you are away. Check your extra-usage settings at
+<https://claude.ai/settings/usage> before you leave captains working unattended.
+
+**Every thread loads your whole Pi setup.** Captains and crew are ordinary Pi sessions with your
+extensions, skills, prompt templates and MCP servers, as the bridge is. That is what lets crew
+use your tools; it also costs prompt tokens in every thread (about 18k more per thread on the
+machine Helm was measured on) and lets those tools act in the background (a code-intelligence
+extension, for example, wrote a cache folder into a crew worktree and into the project during
+the last test run). To make captains lean, add to `config.json`:
+
+```json
+{ "pi": { "captainArgs": ["--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates"] } }
+```
+
+`pi.crewArgs` does the same for crew threads; leave it out if your crew need your extensions.
+The bridge's own model is limited by Helm to reading files and Helm's tools, whatever your setup
+adds.
+
+**Threads are not sandboxed.** A captain or crew thread runs model-written shell commands as you,
+with your files, your git credentials and your network. Crew work in their own git worktrees and
+are told to stay there, but nothing enforces it. A thread can also reach Helm's own socket and do
+anything you can do with `helm` (stop helmd, delete a captain). Use Helm with repositories and
+credentials you would let a Pi session use unattended.
 
 ## First session
 
@@ -99,7 +153,9 @@ opens Pi as the bridge. With no captains the widget above the editor says so:
 ```
 
 The bridge is your normal Pi with the Helm extension added, so your own Pi extensions, skills
-and MCP servers load as usual. Only one bridge thread exists: running `helm` again continues it.
+and MCP servers load as usual, but the bridge's model may only read and search files and use
+Helm's own tools: it routes and manages, and leaves the work to captains. Only one bridge thread
+exists: running `helm` again continues it.
 
 **2. Create a captain for a project.** Either say it in plain words ("I'm working on the REST
 API in /Users/you/code/api; set up a captain for it") and the bridge model creates one, or use
@@ -109,7 +165,7 @@ the command:
 /captain new API: The REST API in /Users/you/code/api; endpoints, schema, releases --alias api --dir /Users/you/code/api
 ```
 
-`--dir` must be an **absolute** path (`~` is not expanded) and should be a git repository: crew
+`--dir` is an absolute path or one starting with `~/`, and should be a git repository: crew
 threads get their own worktree and branch of it. Without arguments, `/captain new` asks for the
 name, what it owns, and the directory. The command answers
 `Created captain API (id api, @api). Address it with @api.`
@@ -126,7 +182,16 @@ turn right away.
 Your message is drawn with a routing line under it (`→ API  addressed`). The captain, not you,
 decides how to do the work: typically it starts one or more crew threads, each in its own
 worktree (`~/.helm/worktrees/api/<thread>`) on a new branch (`helm/api/<thread>`) of your
-project, and goes quiet until they report. Your own checkout is left alone.
+project, and goes quiet until they report. Crew threads do not touch your checkout.
+
+**Where finished work shows up:** as commits on those `helm/api/…` branches in your repository
+(`git branch --list 'helm/*'`). By default the captain asks you before merging one into your
+main branch (step 5); merging changes your checkout's branch like any merge. After a merge,
+`helm worktrees` lists the leftover worktrees and `helm worktrees --remove` takes away the
+finished ones (it never removes uncommitted work and deletes a branch only once it is merged).
+A fresh worktree has only the files git tracks: no `node_modules`, no `.env`. Tell the captain how
+your project is set up ("crew run `npm ci` first and copy `.env` from the project") and it writes
+that into its `CREW.md` for every crew thread.
 
 Messages without an `@` are routed for you: by the classifier if you have set one up, else by
 the bridge model, which picks a captain or asks you. You can always force it with `@alias` or
@@ -156,12 +221,19 @@ the thread and the widget marks the captain. Reply in the bridge, plainly or add
 
 The captain merges, drops the item from its digest, and the `⚑` goes away. (Whether a short
 "yes, merge it" without `@api` reaches the right captain depends on the classifier or the bridge
-model; if two captains are waiting on you, address it.)
+model; if two captains are waiting on you, address it.) A captain's replies appear in the bridge
+when they answer you, change what it needs from you, or ask a question; its other turns only
+move the widget and the digest, so `/digest` is the place to look for what is done.
 
 **6. Close the bridge; the work continues.** Quit Pi as usual (Ctrl+D on an empty editor, or
 Ctrl+C twice). `helmd`, the captains and any running crew threads keep going. Run `helm status`
-from a shell to see them, `helm` to come back (the bridge shows what happened while you were
-away), and `helm daemon stop` when you want everything to stop. Details:
+from a shell to see them, and `helm` to come back (the bridge shows what happened while you were
+away).
+
+**7. Stop everything** with `helm daemon stop`, from any shell, bridge open or not. It stays
+stopped: an open bridge shows `helmd stopped` and does not start it again, and `helm status`
+says it is stopped instead of starting it. `helm daemon start` (or `helm`) starts it again, and
+it then resumes whatever was interrupted. After a reboot nothing runs until you do that. Details:
 [What keeps running](docs/guide.md#what-keeps-running-when-the-bridge-is-closed).
 
 ## Where to go next
@@ -184,7 +256,11 @@ away), and `helm daemon stop` when you want everything to stop. Details:
 - Only Anthropic models have been run end to end. Haiku 4.5 as a captain needed prompt changes
   to behave; the defaults (Opus 5.5 captains, Sonnet 5.5 bridge) are what was tested best.
 - Captains and crew spend money in the background, including while the bridge is closed
-  (scheduled tasks, reports). [Models and cost](docs/guide.md#models-and-cost) says what to expect
-  and how to make it cheaper.
+  (scheduled tasks, reports). A captain's schedules fire at most every 10 minutes and at most 20
+  per captain. [Models and cost](docs/guide.md#models-and-cost) says what to expect and how to
+  make it cheaper. One small task (a captain on Opus 5.5 setting up, one Opus crew thread adding a
+  function with a test, a merge) cost about $0.55 at API prices in the last test run.
+- A thread killed from outside (`kill -9`, the OOM killer) can leave commands its shell tool
+  started running; `helm daemon stop` and idle stops end threads cleanly and do not.
 - A few rough edges are listed in the guide's
   [Known limits](docs/guide.md#known-limits) so you do not meet them as surprises.

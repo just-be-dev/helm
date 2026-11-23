@@ -56,9 +56,9 @@ Usage:
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
-Read commands take --json and do not start helmd. Put options before the text of helm send,
-or "--" before text that starts with "-". Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN,
-HELM_NODE.
+Read commands take --json and do not start helmd. helm send takes its options before or after
+the message; put "--" before a message with words that start with "-".
+Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
 `;
 
 const OPTIONS = {
