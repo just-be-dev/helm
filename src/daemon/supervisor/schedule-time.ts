@@ -11,6 +11,9 @@ import type { ScheduleSpec, Weekday } from "../../protocol/model.ts";
 const WEEKDAYS: readonly Weekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const MINUTE = 60_000;
 
+/** Shortest interval a schedule may have: each fire is a paid captain turn. */
+export const MIN_INTERVAL_MINUTES = 10;
+
 /** Throws InvalidParams when the spec is malformed; returns a clean copy. */
 export function validateSpec(spec: unknown): ScheduleSpec {
 	if (!spec || typeof spec !== "object") throw invalidParams("spec is required");
@@ -18,8 +21,10 @@ export function validateSpec(spec: unknown): ScheduleSpec {
 	switch (s.kind) {
 		case "interval": {
 			const every = s.everyMinutes;
-			if (typeof every !== "number" || !Number.isFinite(every) || every < 1) {
-				throw invalidParams("interval spec needs everyMinutes >= 1");
+			if (typeof every !== "number" || !Number.isFinite(every) || every < MIN_INTERVAL_MINUTES) {
+				throw invalidParams(
+					`everyMinutes must be at least ${MIN_INTERVAL_MINUTES} (each run costs a captain turn); for something sooner, use a one-off \`at\` schedule`,
+				);
 			}
 			const out: ScheduleSpec = { kind: "interval", everyMinutes: every };
 			if (s.startAt !== undefined) {

@@ -65,7 +65,7 @@ The thread sees nothing of your conversation, so \`task\` must be a complete bri
 
 \`kind\` picks the model from your crew policy: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Use the cheapest kind that will do the job well.
 
-In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. Without a project, it gets an empty scratch directory unless you pass \`cwd\`. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
+In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. A \`cwd\` inside any git repository (another repository included) likewise gets its own worktree of that repository. Without a project or \`cwd\`, it gets an empty scratch directory. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
 		promptSnippet: "Start a crew thread for one piece of work (complete task brief, kind picks the model)",
 		parameters: Type.Object({
 			name: Type.String({ description: 'Short human name, e.g. "Fix login redirect".' }),
@@ -84,16 +84,18 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			worktree: Type.Optional(
 				Type.Boolean({
 					description:
-						"Work in a new git worktree on its own branch. Default true when the project is a git repository (and `cwd`, if given, is inside it). false makes the thread work directly in the user's checkout; use it only when the user asked for that.",
+						"Work in a new git worktree on its own branch. Default true when the working directory (`cwd`, else your project) is inside a git repository. false makes the thread work directly in the user's checkout; use it only when the user asked for that.",
 				}),
 			),
 			baseBranch: Type.Optional(
-				Type.String({ description: "Branch the worktree starts from. Default: the project's current branch." }),
+				Type.String({
+					description: "Branch or commit the worktree starts from. Default: that repository's current branch.",
+				}),
 			),
 			cwd: Type.Optional(
 				Type.String({
 					description:
-						"Absolute working directory. Inside the project: that place in the thread's own worktree. Outside it: used as is, without a worktree. Default: your project directory (in the thread's worktree), or a scratch directory when you have no project.",
+						"Absolute working directory. Inside a git repository (your project or another): that place in the thread's own worktree of it. Outside any repository: used as is, without a worktree. Default: your project directory (in the thread's worktree), or a scratch directory when you have no project.",
 				}),
 			),
 		}),
@@ -365,8 +367,9 @@ export function scheduleSpecFrom(params: {
 	).length;
 	if (given !== 1) throw new Error("give exactly one of `everyMinutes`, `dailyAt`, or `at`");
 	if (params.everyMinutes !== undefined) {
-		if (!Number.isFinite(params.everyMinutes) || params.everyMinutes < 1)
-			throw new Error("everyMinutes must be at least 1");
+		// helmd enforces the same floor (MIN_INTERVAL_MINUTES in src/daemon/supervisor/schedule-time.ts).
+		if (!Number.isFinite(params.everyMinutes) || params.everyMinutes < 10)
+			throw new Error("everyMinutes must be at least 10; for something sooner, use a one-off `at` schedule");
 		return { kind: "interval", everyMinutes: Math.round(params.everyMinutes) };
 	}
 	if (params.dailyAt !== undefined) {
@@ -391,12 +394,14 @@ function schedule(ctx: CaptainToolContext) {
 		label: "Schedule",
 		description: `Wake yourself later with a task: once (\`at\`), at an interval (\`everyMinutes\`), or daily (\`dailyAt\` "HH:MM" in the local time of the machine, optionally on certain \`days\`). When it fires, Helm sends you \`task\` as a message.
 
-Use it for follow-ups that depend on time (check a deploy, a nightly triage, a reminder to the user), not to wait for crew threads: their reports arrive on their own. Write \`task\` so that you will know what to do when you read it without context. \`list\` shows your schedules; \`cancel\` removes one; \`set\` with a \`scheduleId\` changes one.`,
+Use it for follow-ups that depend on time (check a deploy, a nightly triage, a reminder to the user), not to wait for crew threads: their reports arrive on their own. Every run costs a turn: \`everyMinutes\` must be at least 10, and you may have at most 20 enabled schedules. Write \`task\` so that you will know what to do when you read it without context. \`list\` shows your schedules; \`cancel\` removes one; \`set\` with a \`scheduleId\` changes one.`,
 		promptSnippet: "Wake yourself later or on a schedule with a task",
 		parameters: Type.Object({
 			action: stringEnum(["set", "list", "cancel"] as const),
 			task: Type.Optional(Type.String({ description: "For set: the message you will receive." })),
-			everyMinutes: Type.Optional(Type.Number({ description: "For set: interval in minutes." })),
+			everyMinutes: Type.Optional(
+				Type.Number({ minimum: 10, description: "For set: interval in minutes, at least 10." }),
+			),
 			dailyAt: Type.Optional(Type.String({ description: 'For set: daily time "HH:MM".' })),
 			days: Type.Optional(
 				Type.Array(Type.String(), { description: "With dailyAt: mon, tue, wed, thu, fri, sat, sun." }),

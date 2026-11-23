@@ -31,6 +31,12 @@ import { HELM_ROLES } from "../protocol/model.ts";
 import type { ConnectionInfo, DaemonContext } from "./context.ts";
 import type { HandlerContext } from "./registry.ts";
 
+/**
+ * Longest request line helmd accepts (the client keeps LineReader's larger default for responses
+ * such as `thread.read` transcripts). Requests carry text a person or a model wrote.
+ */
+export const MAX_REQUEST_LINE_BYTES = 8 * 1024 * 1024;
+
 interface Connection {
 	socket: Socket;
 	info: ConnectionInfo | undefined;
@@ -87,6 +93,16 @@ export class HelmServer {
 		rmSync(socketPath, { force: true });
 	}
 
+	/** Close the connections authenticated as this thread (its token was revoked). */
+	dropThread(threadId: string): void {
+		for (const conn of this.connections) {
+			if (conn.info?.threadId !== threadId) continue;
+			this.ctx.log.info(`closing connection ${conn.info.id}: the token of ${threadId} was revoked`);
+			this.closeConnection(conn);
+			conn.socket.destroy();
+		}
+	}
+
 	private accept(socket: Socket): void {
 		if (!this.accepting) {
 			socket.destroy();
@@ -94,7 +110,7 @@ export class HelmServer {
 		}
 		const conn: Connection = { socket, info: undefined, cleanups: [], closed: false };
 		this.connections.add(conn);
-		const reader = new LineReader((line) => this.handleLine(conn, line));
+		const reader = new LineReader((line) => this.handleLine(conn, line), { maxLineBytes: MAX_REQUEST_LINE_BYTES });
 		socket.on("data", (chunk) => {
 			try {
 				reader.push(chunk);

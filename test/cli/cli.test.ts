@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { extensionEntryPath } from "../../src/client/index.ts";
+import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { resolveCaptain } from "../../src/cli/commands.ts";
 import { classifierProviders, parseModelList } from "../../src/cli/doctor.ts";
 import type { CliIO } from "../../src/cli/io.ts";
@@ -329,6 +329,35 @@ describe("helm daemon", () => {
 			assert.match(io.out.join(""), /helmd stopped|not running/);
 			assert.equal(await socketAlive(paths.socket), false);
 			assert.match(readFileSync(paths.log, "utf8"), /shutting down \(forced\): shutdown requested by cli/);
+			cleanup();
+		}
+	});
+
+	it("stays stopped after helm daemon stop: an open bridge and helm status do not start it again", async () => {
+		// WP8 (reproduced live): with a bridge open, `helm daemon stop` was undone within 300 ms by the
+		// bridge's reconnect (ensureDaemon), and the new helmd woke every interrupted captain.
+		const { home, cleanup } = tempHome("helm-d-");
+		const env = testEnv(home);
+		const paths = helmPaths(home, env);
+		const bridge = await (async () => {
+			assert.equal(await runCli(["daemon", "start"], captureIO(env)), 0);
+			return connectHelm({ role: "bridge", home, env });
+		})();
+		try {
+			assert.equal(await runCli(["daemon", "stop"], captureIO(env)), 0);
+			await new Promise((resolve) => setTimeout(resolve, 1500));
+			assert.equal(await socketAlive(paths.socket), false, "the bridge did not start helmd again");
+			await assert.rejects(runCli(["status"], captureIO(env)), /helmd is stopped/);
+			assert.equal(await socketAlive(paths.socket), false, "helm status did not start it either");
+			// Started on purpose: the bridge reconnects by itself.
+			assert.equal(await runCli(["daemon", "start"], captureIO(env)), 0);
+			const deadline = Date.now() + 10_000;
+			while (bridge.status !== "connected" && Date.now() < deadline)
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			assert.equal(bridge.status, "connected");
+		} finally {
+			await bridge.close();
+			await runCli(["daemon", "stop", "--force"], captureIO(env));
 			cleanup();
 		}
 	});

@@ -53,12 +53,18 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 		io.stderr(`helm: ${thread.id} "${thread.name}" is held for this session; messages to it wait until you exit.\n`);
 		let code = 1;
 		try {
-			code = await runInteractive({
-				command: pi,
-				args,
-				cwd: existsSync(thread.cwd) ? thread.cwd : paths.home,
-				env,
-			});
+			// A closed terminal (SIGHUP) or a kill (SIGTERM) goes to Pi; we give the thread back once it
+			// has exited. (If this process dies anyway, helmd takes the thread back when the session file
+			// is free.)
+			code = await runInteractive(
+				{
+					command: pi,
+					args,
+					cwd: existsSync(thread.cwd) ? thread.cwd : paths.home,
+					env,
+				},
+				["SIGHUP", "SIGTERM"],
+			);
 		} finally {
 			try {
 				const reclaimed = await client.request("thread.reclaim", { threadId });

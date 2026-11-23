@@ -37,7 +37,8 @@ function totalUsage(daemon: DaemonContext): ThreadUsage {
 	return usage;
 }
 
-function status(daemon: DaemonContext, includeArchived: boolean): StatusResult {
+/** `onlyCaptainId`: a crew connection sees only its own captain's digest entry. */
+function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?: string): StatusResult {
 	const threads = daemon.store.listThreads();
 	const stats = daemon.runtimeStats();
 	const started = Date.parse(daemon.info.startedAt);
@@ -53,7 +54,9 @@ function status(daemon: DaemonContext, includeArchived: boolean): StatusResult {
 			processes: stats.processes,
 		},
 		usage: totalUsage(daemon),
-		captains: daemon.store.captainDigests({ includeArchived }),
+		captains: daemon.store
+			.captainDigests({ includeArchived })
+			.filter((c) => onlyCaptainId === undefined || c.captainId === onlyCaptainId),
 	};
 }
 
@@ -105,7 +108,9 @@ function subscribe(
 }
 
 export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonContext): void {
-	registry.register("status", (params) => status(daemon, params.includeArchived === true));
+	registry.register("status", (params, ctx) =>
+		status(daemon, params.includeArchived === true, ctx.conn.role === "crew" ? (ctx.conn.captainId ?? "") : undefined),
+	);
 
 	registry.register("config.get", () => ({
 		config: daemon.config(),

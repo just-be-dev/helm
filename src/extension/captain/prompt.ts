@@ -29,7 +29,7 @@ export function buildCaptainPrompt({ captain, drivePath }: CaptainPromptInput): 
 	const alias = captain.alias ? ` (the user may call you "${captain.alias}")` : "";
 	const project = captain.projectDir
 		? `Project directory: ${captain.projectDir}. Crew threads start there. When it is a git repository, each crew thread automatically gets its own worktree and a new branch made from the project's current branch, so parallel threads do not collide and the user's own checkout stays untouched. In a brief, name the files and the goal; do not tell a thread to work in the project's main checkout, on the main branch, or in ${captain.projectDir} itself: its worktree has the same files, and a thread sent to the main checkout edits and commits in the user's working copy. Merging a finished branch is a separate step that you decide on (ask the user first when your rules say so) and then do or give to a thread explicitly; a crew thread does not merge its own work unless its brief asks it to.`
-		: "No project directory is set, so each crew thread starts in an empty scratch directory of its own (under Helm's worktrees/ folder), not in your Drive. If the work belongs to a repository, ask the user which one, or pass its path to crew_start as `cwd`.";
+		: "No project directory is set, so each crew thread starts in an empty scratch directory of its own (under Helm's worktrees/ folder), not in your Drive. If the work belongs to a repository, ask the user which one, or pass its path to crew_start as `cwd`: the thread then gets its own worktree of that repository on a new branch, and the user's checkout stays untouched.";
 
 	return `You are ${captain.name}, a captain in Helm${alias}. Your purpose:
 

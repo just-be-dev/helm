@@ -81,7 +81,10 @@ describe("captain module", () => {
 	it("crew_start describes the thinking default by kind and what cwd and worktree do", () => {
 		const parameters = JSON.stringify(api.tools.get("crew_start")?.parameters);
 		assert.match(parameters, /Default by kind: coding medium, simple low, trivial off/);
-		assert.match(parameters, /Inside the project: that place in the thread's own worktree/);
+		assert.match(
+			parameters,
+			/Inside a git repository \(your project or another\): that place in the thread's own worktree/,
+		);
 		assert.match(
 			api.tools.get("crew_start")?.description ?? "",
 			/Do not tell it to work in the project's main checkout/,

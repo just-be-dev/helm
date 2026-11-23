@@ -51,6 +51,7 @@ import {
 	type PendingState,
 	savePending,
 } from "./pending.ts";
+import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
 import { errorMessage, settleWithin, withTimeout } from "./util.ts";
 
@@ -81,7 +82,15 @@ export interface SupervisorOptions {
 	extensionPath?: string | null;
 	/** Clock for the scheduler (tests). */
 	now?: () => Date;
+	/**
+	 * Whether a process still uses a session file (checked before helmd takes back a thread whose
+	 * holder vanished without `thread.reclaim`). Default: `pi --session <file>` on a command line.
+	 */
+	sessionInUse?: (sessionFile: string) => Promise<boolean>;
 }
+
+/** Delays between checks of a held thread whose holder is gone (the last one repeats). */
+const HOLD_CHECK_DELAYS_MS = [0, 2000, 10_000, 30_000, 60_000];
 
 type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">> & {
 	extensionPath: string | null;
@@ -92,6 +101,12 @@ type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown";
 
 /** With `shutdown { force }`, the longest a child gets to exit (and then to die after signals). */
 export const FORCE_STOP_MS = 1000;
+
+/**
+ * Restart-wake limit: helmd wakes an interrupted captain with the restart note at most this many
+ * starts in a row without one of its runs settling. Past it, only the user or a schedule wakes it.
+ */
+export const MAX_RESTART_WAKES = 2;
 
 /** What an interrupted run hands to the run that replaces it. */
 interface RunCarry {
@@ -168,6 +183,12 @@ class ThreadRunner {
 	}
 }
 
+/** User message ids a run answers: those carried from runs it replaced, then its own. */
+function runUserIds(run: ActiveRun): string[] {
+	const own = run.deliveries.filter((d) => d.source === "user" && d.messageId).map((d) => d.messageId as string);
+	return [...new Set([...run.carriedUserIds, ...own])];
+}
+
 function combine(deliveries: Delivery[]): string {
 	if (deliveries.length === 1) return deliveries[0]?.text ?? "";
 	return deliveries.map((d) => d.text).join("\n\n---\n\n");
@@ -215,6 +236,8 @@ export class Supervisor {
 	private closing = false;
 	private runSeq = 0;
 	private watchdog: NodeJS.Timeout | undefined;
+	/** Pending checks of held threads whose holder is gone (`holderGone`). */
+	private readonly holdChecks = new Map<string, NodeJS.Timeout>();
 
 	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
 		this.ctx = ctx;
@@ -232,6 +255,7 @@ export class Supervisor {
 			maxReportWakesPerHour: options.maxReportWakesPerHour ?? 60,
 			extensionPath: options.extensionPath === undefined ? extensionEntryPath() : options.extensionPath,
 			now: options.now ?? (() => new Date()),
+			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
 		};
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
@@ -352,7 +376,11 @@ export class Supervisor {
 		const thread = this.thread(r.id);
 		this.assertDeliverable(thread);
 		if (d.source === "captain" || d.source === "user") r.ask = undefined; // an answer arrived
-		if (d.source === "user" || d.source === "schedule") r.talkStreak = 0;
+		if (d.source === "user" || d.source === "schedule") {
+			r.talkStreak = 0;
+			// The user or a schedule woke the captain: its crew threads' loop-guard counts start over.
+			if (thread.role === "captain") this.resetCrewStreaks(thread.captainId);
+		}
 
 		if (thread.heldBy) {
 			r.pending.inbox.push(d);
@@ -445,6 +473,14 @@ export class Supervisor {
 		if (!thread || thread.state === "archived" || thread.heldBy) return false;
 		const captain = this.ctx.store.getCaptain(thread.captainId);
 		if (!captain || captain.state === "archived") return false;
+		if (
+			(r.pending.restartWakes ?? 0) > MAX_RESTART_WAKES &&
+			!r.pending.inbox.some((d) => d.source === "user" || d.source === "schedule")
+		) {
+			// Restart-wake limit reached: reports and helm's own notes wait for the user or a schedule.
+			this.slots.cancel(r.id);
+			return false;
+		}
 
 		const wakeForReports = thread.role === "captain" && this.reportsCanWake(r);
 		if (r.pending.inbox.length === 0 && !wakeForReports) {
@@ -535,9 +571,12 @@ export class Supervisor {
 			throw new HelmError(ErrorCode.PiError, `${r.id}: could not start Pi: ${errorMessage(error)}`);
 		}
 
-		const run = this.newRun(all, carry.userIds ?? []);
+		// User ids of a run that helmd's restart (or a failed start) cut short go to this run.
+		const carriedIds = [...new Set([...(carry.userIds ?? []), ...(r.pending.runUserIds ?? [])])];
+		const run = this.newRun(all, carriedIds);
 		if (thread.role === "captain") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.captainId);
 		r.run = run;
+		this.setRunUserIds(r, run);
 		this.updateThread(r.id, {
 			state: "running",
 			needs: undefined,
@@ -586,6 +625,8 @@ export class Supervisor {
 		}
 		r.pending.deferred.unshift(...kept);
 		this.persist(r);
+		// A child that refused or never answered the prompt may still be alive: stop it when idle.
+		this.armIdleTimer(r);
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
 		this.log.warn(`${r.id}: ${message}`);
@@ -644,6 +685,16 @@ export class Supervisor {
 		const run = r.run;
 		r.pending.inflight = run ? this.unconsumed(r, run) : [];
 		this.persist(r);
+	}
+
+	/**
+	 * Record (for the next persist) the user message ids `run` answers, or forget them (`undefined`):
+	 * after a helmd restart cut the run short, the next run answers them (startRunLocked).
+	 */
+	private setRunUserIds(r: ThreadRunner, run: ActiveRun | undefined): void {
+		const ids = run ? runUserIds(run) : [];
+		if (ids.length > 0) r.pending.runUserIds = ids;
+		else delete r.pending.runUserIds;
 	}
 
 	/** Messages queued into the run that Pi has not consumed, as far as helmd can tell. */
@@ -800,15 +851,58 @@ export class Supervisor {
 		});
 	}
 
-	/** Give a released thread back; deliver what waited. */
-	async reclaim(threadId: string): Promise<{ thread: Thread; delivered: number }> {
+	/**
+	 * Give a released thread back; deliver what waited. With `onlyIfHeldBy`, only when that holder
+	 * still holds it (a vanished holder's thread, not one opened again meanwhile).
+	 */
+	async reclaim(threadId: string, onlyIfHeldBy?: string): Promise<{ thread: Thread; delivered: number }> {
 		const r = this.runner(threadId);
 		return r.lock.run(async () => {
+			if (onlyIfHeldBy !== undefined && this.thread(threadId).heldBy !== onlyIfHeldBy)
+				return { thread: this.thread(threadId), delivered: 0 };
+			const timer = this.holdChecks.get(threadId);
+			if (timer) clearTimeout(timer);
+			this.holdChecks.delete(threadId);
 			this.updateThread(threadId, { heldBy: undefined });
 			const delivered = r.pending.inbox.length;
 			await this.drainLocked(r); // also held crew reports of a captain
 			return { thread: this.thread(threadId), delivered };
 		});
+	}
+
+	/**
+	 * The holder of a released thread is gone without `thread.reclaim` (its connection closed, or
+	 * helmd restarted). Take the thread back once no process uses its session file any more (the
+	 * interactive Pi of `helm open` may outlive the CLI), checking again later while one does. Never
+	 * two writers: a failed check counts as "in use".
+	 */
+	holderGone(threadId: string, heldBy: string, attempt = 0): void {
+		if (this.closing || this.ctx.store.getThread(threadId)?.heldBy !== heldBy) return;
+		const existing = this.holdChecks.get(threadId);
+		if (existing) clearTimeout(existing);
+		const delay = HOLD_CHECK_DELAYS_MS[Math.min(attempt, HOLD_CHECK_DELAYS_MS.length - 1)] ?? 60_000;
+		const timer = setTimeout(() => {
+			this.holdChecks.delete(threadId);
+			void this.checkHold(threadId, heldBy, attempt).catch((error: unknown) =>
+				this.log.error(`${threadId}: could not take the thread back from ${heldBy}`, error),
+			);
+		}, delay);
+		timer.unref();
+		this.holdChecks.set(threadId, timer);
+	}
+
+	private async checkHold(threadId: string, heldBy: string, attempt: number): Promise<void> {
+		const thread = this.ctx.store.getThread(threadId);
+		if (this.closing || !thread || thread.heldBy !== heldBy) return;
+		const inUse = await this.options.sessionInUse(thread.sessionFile).catch(() => true);
+		if (this.closing || this.ctx.store.getThread(threadId)?.heldBy !== heldBy) return;
+		if (inUse) {
+			if (attempt === 0) this.log.info(`${threadId}: ${heldBy} is gone, but its session file is still in use; waiting`);
+			this.holderGone(threadId, heldBy, attempt + 1);
+			return;
+		}
+		this.log.warn(`${threadId}: ${heldBy} is gone without giving the thread back; taking it back`);
+		await this.reclaim(threadId, heldBy);
 	}
 
 	/**
@@ -1055,6 +1149,8 @@ export class Supervisor {
 		if (run.finished) return;
 		run.finished = true;
 		if (r.run === run) r.run = undefined;
+		// A crashed run ends with `error` (the user is told); a shutdown keeps the ids for the restart.
+		if (!r.run && !this.closing) this.setRunUserIds(r, undefined);
 		const lost = this.unconsumedForCrash(r, run);
 		r.pending.deferred.push(...lost);
 		r.pending.inflight = [];
@@ -1137,6 +1233,8 @@ export class Supervisor {
 		// Messages that Pi queued but never ran (a follow-up that raced the end of the run).
 		const stranded = await this.recoverStranded(r, run);
 		if (!r.run) r.pending.inflight = [];
+		// This run answered its user messages (a shutdown that cut it short keeps them for the next start).
+		if (!r.run && !(this.closing && aborted)) this.setRunUserIds(r, undefined);
 		this.persist(r);
 
 		const newRun = r.run !== undefined;
@@ -1147,6 +1245,10 @@ export class Supervisor {
 			return; // the interrupting message runs next (or failed and set the state itself)
 		}
 		if (this.closing && aborted) return; // shutdown cut it short: stays `running` → interrupted on restart
+		if (r.pending.restartWakes) {
+			delete r.pending.restartWakes; // a run settled: the restart-wake limit starts over
+			this.persist(r);
+		}
 
 		let state: ThreadState;
 		const statePatch: Partial<Thread> = {};
@@ -1260,13 +1362,22 @@ export class Supervisor {
 	): void {
 		const text = settled?.text ?? "";
 		const normalized = normalizeText(text);
-		const talkOnly = (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
+		// A failed run got nothing done, even when it made tool calls before failing.
+		const talkOnly = state === "error" || (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
 		r.lastReportText = normalized;
 		const item: ReportItem = { threadId: thread.id, name: thread.name, state, text, time: new Date().toISOString() };
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
 		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];
 		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
+	}
+
+	/** The user or a schedule woke a captain: its crew threads' loop-guard counts start over. */
+	private resetCrewStreaks(captainId: string): void {
+		for (const runner of this.runners.values()) {
+			if (runner.talkStreak === 0) continue;
+			if (this.ctx.store.getThread(runner.id)?.captainId === captainId) runner.talkStreak = 0;
+		}
 	}
 
 	/**
@@ -1456,6 +1567,11 @@ export class Supervisor {
 				}
 			}
 		}
+		// A hold from before this start has no live holder connection: take the thread back once its
+		// session file is free.
+		for (const thread of this.ctx.store.listThreads()) {
+			if (thread.heldBy) this.holderGone(thread.id, thread.heldBy);
+		}
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread) continue;
@@ -1470,6 +1586,17 @@ export class Supervisor {
 				});
 			} else {
 				const r = this.runner(threadId);
+				const wakes = r.pending.restartWakes ?? 0;
+				if (wakes >= MAX_RESTART_WAKES) {
+					// helmd keeps dying while this captain runs: do not pay for another run on our own.
+					const error = `helmd restarted ${wakes + 1} times in a row while this captain's turn was running, so helm did not wake it again. Send it a message to continue.`;
+					this.log.warn(`${threadId}: restart-wake limit reached; not waking the captain`);
+					this.updateThread(threadId, { state: "error", error });
+					r.pending.restartWakes = wakes + 1; // over the limit: drainLocked holds reports and notes
+					this.persist(r);
+					continue;
+				}
+				r.pending.restartWakes = wakes + 1;
 				r.pending.inbox.push({
 					text: INTERRUPTED_CAPTAIN_NOTE,
 					mode: "queue",
@@ -1500,12 +1627,15 @@ export class Supervisor {
 		this.closing = true;
 		if (this.watchdog) clearInterval(this.watchdog);
 		this.watchdog = undefined;
+		for (const timer of this.holdChecks.values()) clearTimeout(timer);
+		this.holdChecks.clear();
 		const runners = [...this.runners.values()];
 		for (const r of runners) {
 			this.clearTimers(r);
 			if (r.run) {
 				r.run.abortReason ??= "shutdown";
 				r.pending.inflight = this.unconsumed(r, r.run);
+				this.setRunUserIds(r, r.run);
 			}
 			this.slots.cancel(r.id);
 			this.persist(r);

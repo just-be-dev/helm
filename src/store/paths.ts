@@ -16,6 +16,11 @@ export interface HelmPaths {
 	socket: string;
 	pid: string;
 	log: string;
+	/**
+	 * Present while helmd is stopped on purpose (`shutdown`, a signal): clients then do not start it
+	 * again on their own when they reconnect. helmd removes it when it starts.
+	 */
+	stopped: string;
 	bridgeDir: string;
 	/** Session directory of the bridge (`pi --session-dir`). */
 	bridgeSessions: string;
@@ -63,6 +68,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : join(runDir, "helm.sock"),
 		pid: join(runDir, "helmd.pid"),
 		log: join(runDir, "helmd.log"),
+		stopped: join(runDir, "stopped"),
 		bridgeDir: join(home, "bridge"),
 		bridgeSessions: join(home, "bridge", "sessions"),
 		captainsDir: join(home, "captains"),

@@ -111,8 +111,9 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   DIGEST.md                 global digest, rendered by helmd
   events.jsonl              append-only event log, each event has a monotonic seq
   routing.jsonl             routing decisions and corrections
-  run/helm.sock             JSON-RPC socket, mode 0600
+  run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log
+  run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   bridge/                   working directory of the bridge
   bridge/sessions/          session dir of the bridge (`pi --session-dir`)
   captains/<slug>/
@@ -136,6 +137,13 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
 Writes are atomic (write to a temp file, then rename). `helmd` rebuilds its in-memory
 registry from these files on start. A thread that was `running` when `helmd` stopped is
 marked `interrupted`, and its captain is told on the next start (see Supervisor).
+
+*WP8:* `helm` and helmd create HELM_HOME 0700 and helmd chmods an existing one to 0700 at
+start (it was 0755 when the `helm` launcher created it first, so every local user could read
+transcripts and events). The pid lock only blocks a start when its live holder's command line
+names helmd's entry (`daemon/main`): a pid file left by a crash whose pid an unrelated process
+reused after a reboot used to stop helmd from ever starting. A routing.jsonl with a torn last
+line gets the next record on a fresh line, as events.jsonl does.
 
 Thread ids: crew threads are `<captain-slug>-<n>` (`board-12`); a captain's own thread is
 `<captain-slug>-captain`. The Drive's `AGENTS.md`, `CREW.md`, and `NOTES.md` are created from
@@ -200,7 +208,9 @@ wins.
 2. **Explicit address.** `@board fix the flaky e2e test` or `captain=Board …` goes to that
    captain. Matching accepts the alias, the slug, the start of the name (two characters or
    more), or a whole word of it; more than one match asks you to pick. An `@word` that names no
-   captain is ordinary text (`@types/node`); an unknown `captain=Name` escalates. `!queue` or
+   captain is ordinary text, and so is one that does not end at whitespace, `,` `:` `;` `!` `?`
+   or the end of the text (*WP8:* `@types/node` was routed to a captain named "Types…"; `@board's`
+   is text too); an unknown `captain=Name` escalates. `!queue` or
    `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
@@ -209,7 +219,9 @@ wins.
    Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
    which captain spoke last and when, and recent corrections. The question is a `choice` whose
    labels are the captain ids plus `helm` (about Helm itself, status across captains, or
-   managing captains) and `unclear` (fits no captain, or could fit several). The message goes
+   managing captains) and `unclear` (fits no captain, or could fit several); a captain whose id
+   is `helm` or `unclear` is labelled `captain-<id>`, with a numeric suffix if that is another
+   captain's id. The message goes
    to the top captain when its probability is at least `router.minConfidence` (default 0.7)
    and leads the runner-up by at least `router.minMargin` (default 0.2). Then the handler
    returns `handled`: no bridge model turn runs.
@@ -275,6 +287,11 @@ cursor entries and the seqs of the items in the session (entries and messages). 
 missed items are shown one by one (marked `catchUp`); more become one summary per captain. A
 bridge session with no cursor yet (a new session) starts at the head of the log instead of
 replaying all history, and lists the open needs-you items.
+
+*WP8:* an escalated message whose route hint is not followed by any assistant message and that
+nothing routed (the bridge was closed or killed while its model decided) reached no captain,
+although the user's text is in the thread. On start the bridge says so with a warning notice
+(`unhandledMessageId`, shown once) asking the user to send it again or use `/to`.
 
 The bridge marks a message id as its own before `captain.send` (helmd publishes
 `captain.message` before it answers), so the classifier's history counts each routed message
@@ -383,7 +400,7 @@ Captain tools (all call `helmd`):
 
 | Tool | Does |
 | --- | --- |
-| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the project is a git repo and `cwd`, if given, is inside it), `baseBranch`, `cwd`. |
+| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the working directory, `cwd` or else the project, is inside any git repository), `baseBranch`, `cwd`. |
 | `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
 | `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). |
 | `crew_list` | The crew with states. |
@@ -443,22 +460,34 @@ message is a report for a reader who did not watch it work, when to use `ask_cap
 asking; helmd (WP2) must keep the thread `needs_input` when that run settles.
 
 For a git project, a crew thread works in its own worktree on branch
-`helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the project's current
-branch). *WP2:* the thread slug is the slugified name, with `-<n>` appended when that branch
-or directory already exists. When `projectDir` is a subdirectory of the repository, the
-thread's `cwd` is the same subdirectory of the worktree. *WP7:* a `cwd` passed to `thread.start`
-that lies inside the project's repository also gets a worktree by default, and the thread works
-in the same place of it; a `cwd` outside the repository is used as given (no worktree), and
-`worktree: true` with such a `cwd` is rejected. Only `worktree: false` puts a thread in the
-user's own checkout. The crew prompt tells a thread with a worktree to work only there: the
+`helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the current branch of the
+repository it works in). *WP2:* the thread slug is the slugified name, with `-<n>` appended when that branch
+or directory already exists (*WP8:* then `-<n>-2`, `-<n>-3`, … until both are free). When `projectDir` is a subdirectory of the repository, the
+thread's `cwd` is the same subdirectory of the worktree. *WP7, WP8:* a `cwd` passed to
+`thread.start` that lies inside **any** git repository (the project, another checkout of it,
+another repository, also for a captain without a project) gets a worktree of that repository by
+default, and the thread works in the same place of it; only a `cwd` outside every repository is
+used as given, and `worktree: true` with such a `cwd` is rejected. Only `worktree: false` puts a
+thread in the user's own checkout. (WP8 found that a captain without a project, which its prompt
+tells to pass a repository as `cwd`, put crew straight into the user's checkout.) `baseBranch`
+must resolve to a commit and must not start with `-` (it was passed to `git worktree add` where
+`--no-checkout` was read as an option); git gets `--` before paths. A bare repository or a
+directory inside `.git` is refused as `projectDir` or `cwd`. helmd's git calls and its Pi children
+do not inherit `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other variables that
+redirect git to another repository. The crew prompt tells a thread with a worktree to work only there: the
 original checkout (`worktree.repo`) belongs to the user, so it must not edit, commit, or switch
 branches there even when its task names that path (a live crew thread whose brief said
 "Repository: /tmp/proj on the main branch" committed on `main` in the user's checkout), and it
 commits on its own branch without merging unless asked. `thread.archive` keeps the worktree;
 with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
-it fail (InvalidState, thread left `stopped`); the branch is never deleted. A project that
+it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note that git
+deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
+removes without asking; only modified and untracked files make it refuse. A project that
 is not a git repository runs crew in the project directory; a captain without a project gets
-a scratch directory per crew thread under `worktrees/<captain>/`.
+a new, empty scratch directory per crew thread under `worktrees/<captain>/` (*WP8:* never an
+existing directory, which could be a deleted captain's worktree). A captain id is not reused
+while `captains/<id>` or `worktrees/<id>` exists, so a new captain with an old name gets
+`<name>-2`.
 
 Child Pi processes have no human at the keyboard. `helmd` answers extension UI dialogs from
 children itself: it cancels them and tells the thread to use `ask_captain` instead.
@@ -503,8 +532,11 @@ returns the original `captainId`, `messageId`, and `delivery` with `duplicate: t
 that failed with `PiError` kept the message for the next run, so it counts as accepted
 (`delivery: "waiting"`); other failures are forgotten and a retry delivers. helmd remembers the
 last 2000 ids and seeds them on start from the user `captain.message` events at the tail of
-`events.jsonl`, so retries across a restart are recognized. The key is (captain, message id):
-`routing.correct` resending the same id to another captain is a new delivery.
+`events.jsonl`, so retries across a restart are recognized (*WP8:* a `PiError` send also
+publishes `captain.message` with `delivery: "waiting"`, so it is seeded too). The key is
+(captain, message id): `routing.correct` resending the same id to another captain is a new
+delivery, and so is moving it back to a captain it was moved away from (A → B → A; WP8 found
+that this delivered nothing although A had been told to drop it).
 
 ## Supervisor
 
@@ -533,13 +565,16 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   `limits.stallMinutes` (default 10) gets a `get_state` probe and is killed if it does not
   answer within 30 s (*WP7:* config, read at start; supervisor options override them in
   tests). A child that cannot be started or refuses the prompt sets `error` and keeps the
-  message.
+  message; a process left alive by that is stopped after `idleStopSeconds` like an idle one.
 - **No message is lost silently.** Each thread's waiting messages, messages carried over
   after a stop or crash, and a captain's held reports are saved to
   `captains/<slug>/pending/<thread-id>.json`. Messages queued into a running Pi are saved as
   in flight until Pi's `queue_update` shows them consumed; after helmd dies they are sent
   again (with the fake child, which emits no `queue_update`, possibly twice). After a run
-  settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded.
+  settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded. The file
+  also holds the user message ids of a run in progress (`runUserIds`): after helmd stopped
+  mid-run, the next run lists them in `inReplyTo`, so its reply still reaches the bridge, and a
+  captain's restart-wake count (`restartWakes`, see Restart).
 - **Reports and replies.** A crew run that settles (`idle`, `needs_input`, `error`) reports to
   its captain; aborted runs do not, and a stop reports only when the user (not the captain)
   stopped it. A captain run that settles without error publishes `captain.reply` with the
@@ -555,10 +590,12 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   (captain archive or delete) sends no report.
 - **Report loop guard.** A crew report counts toward the guard when its run was triggered
   only by the captain and got nothing done: no tool calls (one assistant message), a repeat
-  of its last report, or a failure (error, crash, start failure). After 3 such reports in a
+  of its last report, or a failure (error, crash, start failure; *WP8:* also an error after
+  tool calls, which used to reset the count and let "retry → fail" run to the hourly cap). After 3 such reports in a
   row from one thread, further ones do not wake the captain; they wait (marked) until
-  something else wakes it. Any message from the user or a schedule, or a run that did work,
-  resets the count. A captain is woken by reports alone at most 60 times an hour.
+  something else wakes it. Any message from the user or a schedule to the captain resets the
+  counts of all its crew threads; a run that did work resets its own. A captain is woken by
+  reports alone at most 60 times an hour.
 - **Dialogs.** Children's dialogs are cancelled; the first in a run is followed by a steer
   telling the thread to use `ask_captain` (crew) or `needs_you` (captain).
 - **`[helm]`.** Every message helmd itself sends a thread starts with `[helm]` (a captain's
@@ -567,13 +604,22 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   captain (crew).
 - **Restart.** On `daemon.started` helmd sends a report for each interrupted crew thread,
   wakes each interrupted captain with a note to continue, re-sends in-flight messages, and
-  delivers everything that waited. On shutdown it refuses new messages (`Unavailable`), saves
+  delivers everything that waited. *WP8:* a captain is woken this way by at most 2 starts in a
+  row without one of its runs settling (`MAX_RESTART_WAKES`); on the next, its thread goes to
+  `error` saying so, and its reports and helm's notes wait for a message from the user or a
+  schedule, so a helmd that keeps dying does not buy a captain run per restart.
+  A deliberate stop (`shutdown`, a signal) writes `run/stopped`, which helmd removes when it
+  starts: clients then do not start helmd again on their own when they reconnect (an open
+  bridge used to undo `helm daemon stop` within 300 ms and wake the interrupted captains), and
+  CLI commands other than `helm daemon start` and `helm` refuse instead of starting it. After a
+  crash there is no marker and the bridge brings helmd back as before. On shutdown it refuses new messages (`Unavailable`), saves
   what waits, and stops every child (stdin EOF, then signals); runs cut short stay `running`
   on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
   before it is signalled; with `shutdown { force: true }` (`helm daemon stop --force`) 1 s, and
   each plugin disposer at most 5 s. Neither waits for running turns to finish.
 - **Deleting a captain** stops and archives all its threads, removes worktrees only with
-  `removeWorktrees`, and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
+  `removeWorktrees` (*WP8:* without `--force`: worktrees with modified or untracked files are
+  kept and listed in the result's `keptWorktrees`), and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
   Archiving a captain stops its threads (`running` ones become `stopped`); messages and
   reports for it wait until it is unarchived. `thread.archive` drops messages still waiting
   for the thread (logged). `thread.release` keeps the messages queued behind an aborted run
@@ -583,10 +629,19 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   (CLI connections only) the result carries the thread's `HELM_TOKEN`, and `helm open` runs
   the interactive Pi with `-e <extension>` and the thread's `HELM_ROLE`, `HELM_THREAD_ID`,
   `HELM_CAPTAIN_ID`, and token, so an opened captain keeps its crew and digest tools and its
-  prompt, and an opened crew thread its `report` and `ask_captain`.
+  prompt, and an opened crew thread its `report` and `ask_captain`. *WP8:* a hold lasts while
+  the holder's connection is open: when it closes without `thread.reclaim` (a killed `helm
+  open`), or helmd starts with a thread still held, helmd takes the thread back once no process
+  has the session file on its command line (`ps`; checked at once, after 2 s, 10 s, 30 s, then
+  every minute; a failed check counts as in use). `helm open` passes SIGHUP and SIGTERM to its
+  Pi and reclaims after Pi exits. Before, a thread held by a dead `helm open` stayed held
+  forever and every message to it waited.
 - **Schedules** fire through the captain's normal delivery (`source: "schedule"`). After
   downtime a missed schedule fires once and its next time is computed from now. A `once`
-  schedule in the past fires once, then is disabled.
+  schedule in the past fires once, then is disabled. *WP8 cost limits:* `everyMinutes` must be
+  at least 10 and a captain may have at most 20 enabled schedules (`MIN_INTERVAL_MINUTES`,
+  `MAX_ENABLED_SCHEDULES`; schedules saved before keep firing), and a fire is skipped while the
+  same schedule's previous message still waits for a slot or sits unconsumed in Pi's queue.
 
 ## Digest
 
@@ -645,8 +700,8 @@ No model call is needed for the roll-up. In the bridge:
   extension resolve to the host Pi's own copies (virtual modules in the compiled binary), so
   themes and keybindings are the host's.
 - When helmd goes away, the bridge's client starts it again before reconnecting
-  (`ensureDaemon` in `beforeReconnect`); the widget shows the stale picture until then, and a
-  `/reload` reconnects and redraws.
+  (`ensureDaemon` in `beforeReconnect`), unless it was stopped on purpose (`run/stopped`, WP8);
+  the widget shows the stale picture until then, and a `/reload` reconnects and redraws.
 
 To answer a needs-you item, reply in the bridge ("merge #41"); the router sends it to the
 captain, which acts and drops the item.
@@ -711,6 +766,14 @@ children, the `hello` result includes `self { thread, captain, drivePath }`. Eve
 a list of allowed roles (`METHOD_ROLES`), enforced before the handler runs; handlers also
 scope captain connections to their own captain and crew, and crew connections to their own
 thread (and to reading their own captain: `captain.get`, `digest.get`).
+
+*WP8:* `status` from a crew connection lists only its own captain. Revoking a thread's token
+(archive, captain delete) also closes the connections that signed in with it, so an old
+session cannot act as a new captain that later gets the same id. helmd drops a connection
+whose request line exceeds 8 MB (the line reader no longer rescans the buffer per chunk).
+Note what the role table does *not* protect: every child runs model-written shell commands as
+the same user with `HELM_HOME` in its environment, so it can connect as `cli` (no token) and do
+anything the user can. The table keeps honest models in their lane; it is not a sandbox.
 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,

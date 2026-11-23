@@ -6,12 +6,13 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
 	CaptainCreateResult,
+	CaptainDeleteResult,
 	CaptainInfo,
 	CaptainSendResult,
 	RoutingCorrectResult,
@@ -43,7 +44,15 @@ import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
-import { branchExists, createWorktree, GitError, removeWorktree, repoInfo } from "./worktrees.ts";
+import {
+	branchExists,
+	createWorktree,
+	GitError,
+	insideGitDir,
+	isCommit,
+	removeWorktree,
+	repoInfo,
+} from "./worktrees.ts";
 
 export interface SupervisorParts {
 	supervisor: Supervisor;
@@ -94,6 +103,16 @@ function checkDir(value: unknown, name: string): string {
 		ok = false;
 	}
 	if (!ok) throw invalidParams(`${name} ${dir} is not a directory`);
+	return dir;
+}
+
+/** A directory to work in (projectDir, cwd): not a bare repository or a place inside a `.git` directory. */
+async function checkWorkDir(value: unknown, name: string): Promise<string> {
+	const dir = checkDir(value, name);
+	if (await insideGitDir(dir))
+		throw invalidParams(
+			`${name} ${dir} is a bare git repository or inside a .git directory; give a checkout (working tree) of the repository`,
+		);
 	return dir;
 }
 
@@ -206,12 +225,23 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	reg.register("captain.create", async (params) => {
 		const name = requireString(params.name, "name");
 		const purpose = requireString(params.purpose, "purpose");
+		// Checked first: it awaits git, and nothing below may await before the captain is saved
+		// (two creates could get the same id).
+		const projectDir =
+			params.projectDir !== undefined && params.projectDir !== null
+				? await checkWorkDir(params.projectDir, "projectDir")
+				: undefined;
 		const config = ctx.config();
 		let id: string;
 		if (params.id !== undefined) {
 			id = slugify(requireString(params.id, "id"), 24);
-			if (store.getCaptain(id) || existsSync(store.captainPaths(id).dir))
-				throw new HelmError(ErrorCode.Conflict, `captain ${id} exists`);
+			if (store.captainIdTaken(id))
+				throw new HelmError(
+					ErrorCode.Conflict,
+					store.getCaptain(id)
+						? `captain ${id} exists`
+						: `captain id ${id} is taken (files of an earlier captain remain in ${ctx.paths.home})`,
+				);
 		} else id = store.allocateCaptainId(name);
 		if (aliasTaken(id)) throw new HelmError(ErrorCode.Conflict, `"${id}" is already another captain's alias`);
 		let alias: string | undefined;
@@ -233,8 +263,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			updatedAt: now,
 		};
 		if (alias) captain.alias = alias;
-		if (params.projectDir !== undefined && params.projectDir !== null)
-			captain.projectDir = checkDir(params.projectDir, "projectDir");
+		if (projectDir !== undefined) captain.projectDir = projectDir;
 		if (params.thinking !== undefined) captain.thinking = checkThinking(params.thinking, "thinking");
 		if (params.limits !== undefined) {
 			const maxCrew = params.limits?.maxCrew;
@@ -298,10 +327,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		};
 	});
 
-	reg.register("captain.update", (params, h) => {
-		const captain = writableCaptain(h, params.captainId);
+	reg.register("captain.update", async (params, h) => {
+		writableCaptain(h, params.captainId); // refuse before running git
 		const patch = params.patch;
 		if (!patch || typeof patch !== "object") throw invalidParams("patch is required");
+		// Awaited before the captain is read, so a concurrent update is not overwritten.
+		const projectDir =
+			patch.projectDir !== undefined && patch.projectDir !== null
+				? await checkWorkDir(patch.projectDir, "projectDir")
+				: undefined;
+		const captain = writableCaptain(h, params.captainId);
 		const next: Captain = { ...captain, updatedAt: new Date().toISOString() };
 		if (patch.name !== undefined) next.name = requireString(patch.name, "name");
 		if (patch.purpose !== undefined) next.purpose = requireString(patch.purpose, "purpose");
@@ -313,7 +348,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			next.alias = alias;
 		}
 		if (patch.projectDir === null) delete next.projectDir;
-		else if (patch.projectDir !== undefined) next.projectDir = checkDir(patch.projectDir, "projectDir");
+		else if (projectDir !== undefined) next.projectDir = projectDir;
 		if (patch.model !== undefined) next.model = checkModel(patch.model, "model");
 		if (patch.thinking !== undefined) next.thinking = checkThinking(patch.thinking, "thinking");
 		if (patch.crewModels !== undefined) next.crewModels = mergeCrewModels(captain.crewModels, patch.crewModels);
@@ -361,6 +396,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const captain = writableCaptain(h, params.captainId);
 		const now = new Date().toISOString();
 		const threads = store.listThreads({ captainId: captain.id, includeArchived: true });
+		const keptWorktrees: string[] = [];
 		for (const thread of threads) {
 			await sup.retire(thread.id, "helm");
 			if (thread.state !== "archived") {
@@ -368,12 +404,22 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				ctx.publish({ type: "thread.archived", captainId: captain.id, threadId: thread.id, thread: archived });
 			}
 			sup.forget(thread.id);
-			if (params.removeWorktrees && thread.worktree) {
+			// Without --force, like thread.archive: git keeps a worktree with uncommitted or
+			// untracked work, and the result lists it.
+			if (params.removeWorktrees && thread.worktree && existsSync(thread.worktree.path)) {
 				try {
-					await removeWorktree(thread.worktree.repo, thread.worktree.path, true);
+					await removeWorktree(thread.worktree.repo, thread.worktree.path);
 				} catch (error) {
-					ctx.log.warn(`could not remove worktree ${thread.worktree.path}: ${errorMessage(error)}`);
+					keptWorktrees.push(thread.worktree.path);
+					ctx.log.warn(`kept worktree ${thread.worktree.path}: ${errorMessage(error)}`);
 				}
+			}
+		}
+		if (params.removeWorktrees) {
+			try {
+				rmdirSync(store.captainPaths(captain.id).worktreesDir); // only when empty
+			} catch {
+				// kept worktrees or scratch directories remain (or there was none)
 			}
 		}
 		// Threads are archived, never deleted: the captain's directory (Drive, threads, sessions)
@@ -389,7 +435,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		store.deleteCaptain(captain.id);
 		publishCaptain(captain, "deleted");
 		ctx.log.info(`captain ${captain.id} deleted; its files are in ${target}`);
-		return { deleted: true };
+		const result: CaptainDeleteResult = { deleted: true };
+		if (keptWorktrees.length > 0) result.keptWorktrees = keptWorktrees;
+		return result;
 	});
 
 	/**
@@ -414,7 +462,21 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			// Checked here, not before the duplicate check: a retry of a message the captain
 			// already has is answered as a duplicate even if the captain was archived since.
 			if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
-			const delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
+			let delivery: CaptainSendResult["delivery"];
+			try {
+				delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
+			} catch (error) {
+				// PiError: helmd kept the message for the next run, so it was accepted. Publish it like
+				// any accepted message, so a retry after a restart is recognized (seeded from the log).
+				if (error instanceof HelmError && error.code === ErrorCode.PiError) {
+					sup.announceCaptainMessage(
+						captain.threadId,
+						{ text: options.shownText ?? text, mode, source, messageId },
+						"waiting",
+					);
+				}
+				throw error;
+			}
 			sup.announceCaptainMessage(
 				captain.threadId,
 				{ text: options.shownText ?? text, mode, source, messageId },
@@ -471,51 +533,78 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			const id = store.allocateThreadId(captain.id);
 			const number = id.slice(captain.id.length + 1);
 			const slug = slugify(name, 40);
+			// Worktree and scratch names: the slug, then `<slug>-<n>`, then `<slug>-<n>-2`, …
+			const slugCandidate = (i: number): string =>
+				i === 0 ? slug : i === 1 ? `${slug}-${number}` : `${slug}-${number}-${i}`;
+			const MAX_SLUG_TRIES = 100;
+			const captainWorktrees = join(ctx.paths.worktreesDir, captain.id);
 			const repo = captain.projectDir ? await repoInfo(captain.projectDir) : undefined;
-			// A cwd inside the project's repository names a place in the project. By default the
-			// thread still gets its own worktree and works in that place of it: the original
-			// checkout belongs to the user. A cwd elsewhere is used as given.
-			const askedCwd = params.cwd !== undefined ? checkDir(params.cwd, "cwd") : undefined;
-			const cwdRepo = askedCwd !== undefined && repo ? await repoInfo(askedCwd) : undefined;
-			const cwdInProject = cwdRepo !== undefined && cwdRepo.root === repo?.root;
-			const useWorktree = params.worktree ?? (repo !== undefined && (askedCwd === undefined || cwdInProject));
+			// The repository the thread works in: the one `cwd` lies in when given, else the
+			// project's. A thread in any git repository (the project, another checkout of it, another
+			// repository) gets its own worktree by default and works in the same place of it: every
+			// checkout belongs to the user. Only `worktree: false` uses the folder as given.
+			const askedCwd = params.cwd !== undefined ? await checkWorkDir(params.cwd, "cwd") : undefined;
+			const target = askedCwd !== undefined ? await repoInfo(askedCwd) : repo;
+			const useWorktree = params.worktree ?? target !== undefined;
 			let cwd: string;
 			let worktree: Thread["worktree"];
 			if (useWorktree) {
-				if (!repo) throw invalidParams("worktree needs a captain projectDir inside a git repository");
-				if (askedCwd !== undefined && !cwdInProject)
+				if (!target)
 					throw invalidParams(
-						`cwd ${askedCwd} is not inside the project's repository ${repo.root}; pass worktree: false`,
+						askedCwd !== undefined
+							? `cwd ${askedCwd} is not inside a git repository; pass worktree: false`
+							: "worktree needs a captain projectDir inside a git repository",
 					);
-				const base = params.baseBranch ?? repo.head;
-				if (!base) throw invalidState(`cannot tell the current branch of ${repo.root}; pass baseBranch`);
-				let threadSlug = slug;
-				let branch = `helm/${captain.id}/${threadSlug}`;
-				let path = worktreePath(ctx.paths, captain.id, threadSlug);
-				if (existsSync(path) || (await branchExists(repo.root, branch))) {
-					threadSlug = `${slug}-${number}`;
-					branch = `helm/${captain.id}/${threadSlug}`;
-					path = worktreePath(ctx.paths, captain.id, threadSlug);
+				let base: string;
+				if (params.baseBranch !== undefined) {
+					base = requireString(params.baseBranch, "baseBranch");
+					if (!(await isCommit(target.root, base)))
+						throw invalidParams(`baseBranch ${JSON.stringify(base)} is not a branch or commit of ${target.root}`);
+				} else {
+					base = target.head;
+					if (!base) throw invalidState(`cannot tell the current branch of ${target.root}; pass baseBranch`);
 				}
-				mkdirSync(join(ctx.paths.worktreesDir, captain.id), { recursive: true });
+				let threadSlug: string | undefined;
+				for (let i = 0; i < MAX_SLUG_TRIES && threadSlug === undefined; i++) {
+					const candidate = slugCandidate(i);
+					const taken =
+						existsSync(worktreePath(ctx.paths, captain.id, candidate)) ||
+						(await branchExists(target.root, `helm/${captain.id}/${candidate}`));
+					if (!taken) threadSlug = candidate;
+				}
+				if (threadSlug === undefined) throw invalidState(`no free worktree name for "${slug}"`);
+				const branch = `helm/${captain.id}/${threadSlug}`;
+				const path = worktreePath(ctx.paths, captain.id, threadSlug);
+				mkdirSync(captainWorktrees, { recursive: true });
 				try {
-					await createWorktree({ repo: repo.root, path, branch, base });
+					await createWorktree({ repo: target.root, path, branch, base });
 				} catch (error) {
 					const detail = error instanceof GitError ? error.message : errorMessage(error);
 					throw invalidState(`could not create a worktree: ${detail}`);
 				}
-				worktree = { path, branch, baseBranch: base, repo: repo.root };
-				const subdir = cwdInProject ? (cwdRepo?.subdir ?? "") : repo.subdir;
-				const sub = subdir ? join(path, subdir) : path;
+				worktree = { path, branch, baseBranch: base, repo: target.root };
+				const sub = target.subdir ? join(path, target.subdir) : path;
 				cwd = existsSync(sub) ? sub : path;
 			} else if (askedCwd !== undefined) {
 				cwd = askedCwd;
 			} else if (captain.projectDir) {
 				cwd = captain.projectDir;
 			} else {
-				// No project: a scratch directory of its own.
-				cwd = worktreePath(ctx.paths, captain.id, `${slug}-${number}`);
-				mkdirSync(cwd, { recursive: true });
+				// No project: a new, empty scratch directory of its own (never an existing one, which
+				// could be another thread's directory or a deleted captain's worktree).
+				mkdirSync(captainWorktrees, { recursive: true });
+				let scratch: string | undefined;
+				for (let i = 1; i < MAX_SLUG_TRIES && scratch === undefined; i++) {
+					const candidate = worktreePath(ctx.paths, captain.id, slugCandidate(i));
+					try {
+						mkdirSync(candidate);
+						scratch = candidate;
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+					}
+				}
+				if (scratch === undefined) throw invalidState(`no free scratch directory name for "${slug}"`);
+				cwd = scratch;
 			}
 			const now = new Date().toISOString();
 			const created: Thread = {
@@ -629,6 +718,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (thread.heldBy)
 			throw new HelmError(ErrorCode.Conflict, `thread ${thread.id} is already held by ${thread.heldBy}`);
 		const released = await sup.release(thread.id, heldBy, params.waitForTurn === true);
+		// The hold lives as long as the holder's connection: if it closes without `thread.reclaim`
+		// (`helm open` killed), helmd takes the thread back once the session file is free.
+		h.onClose(() => sup.holderGone(thread.id, heldBy));
 		const result: { thread: Thread; sessionFile: string; token?: string } = {
 			thread: released,
 			sessionFile: released.sessionFile,
@@ -735,6 +827,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		// Resend first: a resend that fails records no correction.
 		let send: CaptainSendResult | undefined;
 		if (params.resend !== false) {
+			// Moving it back to a captain it was moved away from (A → B → A): that captain was told to
+			// drop it, so it is a new delivery, not a duplicate of the first one.
+			const lastForTarget = corrections.findLast((c) => c.fromCaptainId === to.id || c.toCaptainId === to.id);
+			if (lastForTarget?.fromCaptainId === to.id && lastForTarget.toCaptainId !== to.id)
+				seen.forget(to.id, decision.messageId);
 			send = await sendToCaptain(to, decision.text, { mode, fromUser: true, messageId: decision.messageId });
 		}
 		const record: RoutingCorrectionRecord = {

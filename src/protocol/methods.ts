@@ -219,6 +219,11 @@ export interface CaptainDeleteParams {
 }
 export interface CaptainDeleteResult {
 	deleted: true;
+	/**
+	 * With `removeWorktrees`: worktrees that were kept because git refused to remove them
+	 * (uncommitted or untracked work; removal never uses --force). Omitted when none.
+	 */
+	keptWorktrees?: string[];
 }
 
 /** Routing metadata the bridge attaches to a routed user message. */
@@ -272,16 +277,17 @@ export interface ThreadStartParams {
 	model?: ModelRef;
 	thinking?: ThinkingLevel;
 	/**
-	 * Work in a new git worktree of the project. Default true when the captain's projectDir is in
-	 * a git repository and `cwd` is omitted or inside that repository.
+	 * Work in a new git worktree on its own branch. Default true when the working directory (`cwd`,
+	 * else the captain's projectDir) is inside a git repository, any repository. `false` uses the
+	 * directory itself (the user's checkout).
 	 */
 	worktree?: boolean;
-	/** Default: the project's current branch. */
+	/** A branch or commit of that repository (not starting with "-"). Default: its current branch. */
 	baseBranch?: string;
 	/**
-	 * Working directory. Inside the project's repository with a worktree: the same place in the
-	 * thread's worktree. Otherwise used as given. Default: the captain's projectDir (or its
-	 * place in the worktree; a scratch directory when the captain has no project).
+	 * Working directory. Inside a git repository (with a worktree): the same place in the
+	 * thread's worktree of that repository. Otherwise used as given. Default: the captain's
+	 * projectDir (or its place in the worktree; a scratch directory when the captain has no project).
 	 */
 	cwd?: string;
 }

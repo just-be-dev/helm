@@ -54,6 +54,15 @@ export class SeenMessages {
 		return this.done.has(key) || this.running.has(key);
 	}
 
+	/**
+	 * Forget an accepted (captain, message id), so the next send delivers it again. For
+	 * `routing.correct` moving a message back to a captain that was told to drop it. A delivery
+	 * still in progress is not affected.
+	 */
+	forget(captainId: string, messageId: string): void {
+		this.done.delete(keyOf(captainId, messageId));
+	}
+
 	remember(result: CaptainSendResult): void {
 		const key = keyOf(result.captainId, result.messageId);
 		const { duplicate: _ignored, ...stored } = result;
