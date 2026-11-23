@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
-import { type Display, interpretEvent, summarizeCatchUp } from "../../src/extension/bridge/events.ts";
+import { type Display, EMPTY_REPLY_TEXT, interpretEvent, summarizeCatchUp } from "../../src/extension/bridge/events.ts";
 import { BridgeState } from "../../src/extension/bridge/state.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
 import { makeCaptain } from "./helpers.ts";
@@ -109,6 +109,13 @@ describe("bridge events", () => {
 		const event = { ...reply("board", "partial", { inReplyTo: "m1" }), error: "overloaded" } as HelmEvent;
 		const shown = interpretEvent(event, s);
 		assert.equal(shown[0]?.type === "reply" && shown[0].details.error, "overloaded");
+	});
+
+	it("a reply without text (the turn ended after tool calls) says so instead of showing nothing", () => {
+		const s = stateWithBoard();
+		const shown = interpretEvent(reply("board", "  ", { inReplyTo: "m1" }), s);
+		assert.equal(shown[0]?.type === "reply" && shown[0].details.text, EMPTY_REPLY_TEXT);
+		assert.equal(s.lastSpeaker?.asked, false);
 	});
 
 	it("reports a failed captain thread and interrupted threads after a helmd restart", () => {

@@ -13,6 +13,9 @@ import type { HelmEvent } from "../../protocol/events.ts";
 import type { HelmNeedsYouDetails, HelmNoticeDetails, HelmReplyDetails } from "../shared/messages.ts";
 import type { BridgeState } from "./state.ts";
 
+/** Shown for a captain reply without text (the turn ended after tool calls only). */
+export const EMPTY_REPLY_TEXT = "(no reply text; the digest shows what it is doing)";
+
 export type Display =
 	| { type: "reply"; details: HelmReplyDetails }
 	| { type: "needsYou"; details: HelmNeedsYouDetails }
@@ -95,7 +98,9 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 				captainId: event.captainId,
 				captainName: state.captainName(event.captainId),
 				threadId: event.threadId,
-				text: event.text,
+				// Live (Haiku): a captain can end a turn with tool calls only. Say so instead of
+				// showing an empty reply under its name.
+				text: event.text.trim() ? event.text : EMPTY_REPLY_TEXT,
 				seq: event.seq,
 			};
 			if (event.inReplyTo) details.inReplyTo = event.inReplyTo;

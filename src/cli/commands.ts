@@ -10,6 +10,9 @@ import type { CaptainInfo } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
 import { CliError, type CliIO, connectCli, printJson } from "./io.ts";
 
+/** What `send --wait` prints when the captain ended its turn without any text. */
+export const NO_REPLY_TEXT = "(the captain ended its turn without a reply; `helm digest` shows its state)";
+
 async function withClient<T>(io: CliIO, fn: (client: HelmClient) => Promise<T>): Promise<T> {
 	const client = await connectCli(io);
 	try {
@@ -243,7 +246,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 					2,
 				);
 			if (opts.json) printJson(io, { send: sent, reply });
-			else io.stdout(`${reply.text.trimEnd()}\n`);
+			else io.stdout(`${reply.text.trim() ? reply.text.trimEnd() : NO_REPLY_TEXT}\n`);
 			return 0;
 		} finally {
 			await sub?.close();
