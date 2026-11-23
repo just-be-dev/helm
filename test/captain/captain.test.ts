@@ -225,6 +225,18 @@ describe("captain module", () => {
 		assert.match(text, /\[.+\] Ship on Friday\?/);
 
 		await assert.rejects(runTool(api.tools, "digest_set", { headline: "x".repeat(101) }), /limit is 100/);
+
+		// Live (Sonnet): a new headline without needsYou used to clear the open question.
+		await runTool(api.tools, "digest_set", { headline: "Header done", done: [{ text: "Header" }] });
+		const third = JSON.parse(readFileSync(digestPath, "utf8"));
+		assert.deepEqual(
+			third.needsYou.map((i: { text: string }) => i.text),
+			["Merge #41?", "Ship on Friday?"],
+			"a list left out keeps its items",
+		);
+		assert.equal(third.needsYou[0].id, id);
+		await runTool(api.tools, "digest_set", { headline: "Header done", needsYou: [] });
+		assert.deepEqual(JSON.parse(readFileSync(digestPath, "utf8")).needsYou, [], "an empty list clears it");
 	});
 
 	it("needs_you adds and resolves an item", async () => {

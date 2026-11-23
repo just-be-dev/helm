@@ -13,12 +13,12 @@ settled, and delete the file when it is empty.
   live runs; the classifier path is covered with a scripted classifier against the real
   supervisor and with Pi's real transport against a fake `fetch`.
 - **Captain models other than Opus 5.5.** Haiku 4.5 needed the WP7 prompt changes and was re-run
-  on one small task. Sonnet 5.5 as a captain answered one short question in WP9 (after `/captain
-  set`); a full task on it has not been run. A captain passing a crew question on to the user
-  (`ask_captain` → needs-you) was not run on Opus.
-- **`pi.captainArgs` with lean flags in a full run.** The live tests run children with
-  `--no-extensions --no-skills --no-context-files --no-mcp --no-prompt-templates`; a whole
-  captain-and-crew task with lean captains and full crew has not been run.
+  on one small task. In WP9 one small task ran on a lean Sonnet 5.5 captain (`pi.captainArgs`
+  from the README) with Sonnet crew: it delegated, asked before merging and merged, for $0.14.
+  It also called `needs_you` add, then `digest_set` without `needsYou`, then `needs_you` add
+  again, which showed the user the question twice; `digest_set` now keeps lists it is not given.
+  A captain passing a crew question on to the user (`ask_captain` → needs-you) was not run on
+  Opus.
 - **Pi versions.** Developed against Pi 1.5.2; the WP9 live tests and end-to-end run used Pi
   1.6.0 (the version on the machine's `PATH`). Nothing else was tried.
 

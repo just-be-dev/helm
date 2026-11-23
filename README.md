@@ -90,7 +90,7 @@ Four things follow from that.
 5.5 (thinking medium), and `coding` crew threads on Opus 5.5; `simple` crew use Sonnet 5.5 and
 `trivial` crew Haiku 5.5. A captain wakes for every message you send it and every batch of crew
 reports. To spend less, put cheaper models in `~/.helm/config.json` **before** you create
-captains (it does not exist until you write it):
+captains (create it: `mkdir -p ~/.helm`, then write the file):
 
 ```json
 {
@@ -103,6 +103,8 @@ captains (it does not exist until you write it):
 
 A captain copies these when it is created. Change one later with `/captain set <captain>
 --model … --coding …` in the bridge, or `helm captain set <captain> --model …` from a shell.
+For scale: the same small task (add a flag and a test to a toy CLI, then merge) cost about $0.55
+with the defaults and $0.14 with these two lines plus the lean captains below, at API prices.
 [Models and cost](docs/guide.md#models-and-cost) has the rest.
 
 **A subscription login is billed as extra usage.** When Pi is logged in to Anthropic with a
@@ -188,7 +190,9 @@ project, and goes quiet until they report. Crew threads do not touch your checko
 (`git branch --list 'helm/*'`). By default the captain asks you before merging one into your
 main branch (step 5); merging changes your checkout's branch like any merge. After a merge,
 `helm worktrees` lists the leftover worktrees and `helm worktrees --remove` takes away the
-finished ones (it never removes uncommitted work and deletes a branch only once it is merged).
+finished ones (it never removes uncommitted or untracked files, and deletes a branch only once
+it is merged; a cache folder one of your Pi extensions left in a worktree counts as untracked,
+and the listing names it so you can delete it).
 A fresh worktree has only the files git tracks: no `node_modules`, no `.env`. Tell the captain how
 your project is set up ("crew run `npm ci` first and copy `.env` from the project") and it writes
 that into its `CREW.md` for every crew thread.

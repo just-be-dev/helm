@@ -358,7 +358,7 @@ The captain's tools (all talk to `helmd`):
 | `crew_send` | Message a crew thread, `queue` / `steer` / `interrupt`. |
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). |
-| `digest_set`, `needs_you` | Update its digest; add or resolve one needs-you item. |
+| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
 
@@ -938,8 +938,11 @@ captain's five turns on Opus 5.5 (setting itself up, starting a crew thread, rea
 and asking to merge, merging; one more short answer after a switch to Sonnet) $0.41 together, one
 `coding` crew thread on Opus 5.5 adding a function and its test to a toy Python repository
 $0.12, and one bridge-model turn $0.03. Most of it was prompt cache writes and reads of the
-roughly 20k-token prompts your Pi setup adds. Real projects have bigger prompts and longer crew
-runs. Token counts from the build:
+roughly 20k-token prompts your Pi setup adds. The same kind of task (add a `--verbose` flag and a
+test to a toy CLI, then merge) with `models.captain` and `models.crew.coding` set to Sonnet 5.5
+and lean captains (`pi.captainArgs` as below) cost **$0.14** for captain and crew, plus $0.03 in
+the bridge; the Sonnet captain delegated, asked before merging and merged as the Opus one did.
+Real projects have bigger prompts and longer crew runs. Token counts from the build:
 
 - The prompt of a thread's first turn is about **7.8k tokens** for a captain started lean (no
   extensions, skills, MCP) and about **26k** (captain) and **22k** (crew) with the Pi setup of
@@ -979,9 +982,8 @@ In rough order of impact:
    Helm's own extension still loads (it is passed explicitly with `-e`). Do the same with
    `crewArgs` if your crew don't need your extensions; leave them out if they do. A bonus: a
    captain without a subagent-manager extension has no way to do work itself instead of
-   delegating. Pi flags are Pi's: see `pi --help`. The live tests run every child with these
-   flags (plus `--no-context-files`); a full captain-and-crew run with them only in
-   `captainArgs` has not been done.
+   delegating. Pi flags are Pi's: see `pi --help`. Checked end to end: a lean Sonnet captain
+   with full-setup crew did a small task and its merge (WP9).
 3. **Lower `limits.maxRunningThreads` and `limits.maxCrewPerCaptain`**: fewer parallel threads.
 4. **Make routing cost nothing**: address captains with `@alias`, or set up the classifier so the
    bridge model isn't called per message. Set `models.bridgeThinking` to `low` or `off` (the

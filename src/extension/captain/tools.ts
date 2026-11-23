@@ -267,7 +267,7 @@ function digestSet(ctx: CaptainToolContext) {
 	return defineHelmTool({
 		name: "digest_set",
 		label: "Set digest",
-		description: `Replace your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Send the whole digest each time; lists you leave out become empty.
+		description: `Replace your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Lists you leave out stay as they are (so updating the headline or \`done\` never drops an open needs-you item); pass an empty list to clear one.
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
 - \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in the bridge.
@@ -290,21 +290,25 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 				);
 			}
 			const captainId = await ctx.captainId();
-			let current: { needsYou: DigestItem[]; inProgress: DigestItem[]; done: DigestItem[] } = {
-				needsYou: [],
-				inProgress: [],
-				done: [],
-			};
+			let current: { needsYou: DigestItem[]; inProgress: DigestItem[]; done: DigestItem[] } | undefined;
 			try {
 				const got = await callHelm(ctx.client, "digest.get", { captainId });
-				current = got.captains.find((c) => c.captainId === captainId)?.digest ?? current;
+				current = got.captains.find((c) => c.captainId === captainId)?.digest;
 			} catch {
-				// keeping ids is best effort
+				// keeping ids and omitted lists is best effort
 			}
 			const digest: DigestInput = { headline };
-			const needsYou = keepItemIds(params.needsYou, current.needsYou);
-			const inProgress = keepItemIds(params.inProgress, current.inProgress);
-			const done = keepItemIds(params.done, current.done);
+			// Live (Sonnet captain): needs_you add, then digest_set with a new headline and no
+			// needsYou, then needs_you add again: the user saw the question, "needs nothing", and the
+			// question again. A list left out now keeps its items.
+			const keep = (
+				given: DigestItemInput[] | undefined,
+				now: DigestItem[] | undefined,
+			): DigestItemInput[] | undefined =>
+				given === undefined ? now?.map((i) => ({ ...i })) : keepItemIds(given, now ?? []);
+			const needsYou = keep(params.needsYou, current?.needsYou);
+			const inProgress = keep(params.inProgress, current?.inProgress);
+			const done = keep(params.done, current?.done);
 			if (needsYou) digest.needsYou = needsYou;
 			if (inProgress) digest.inProgress = inProgress;
 			if (done) digest.done = done;
