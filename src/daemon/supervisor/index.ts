@@ -1,0 +1,57 @@
+/**
+ * The supervisor (WP2) as a helmd plugin: everything the skeleton answers with "not
+ * implemented". See supervisor.ts for the runtime and handlers.ts for the protocol methods.
+ */
+
+import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { Digests } from "./digests.ts";
+import { registerSupervisorHandlers } from "./handlers.ts";
+import { Scheduler } from "./scheduler.ts";
+import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
+
+export type { Actor, SupervisorOptions } from "./supervisor.ts";
+export { Supervisor } from "./supervisor.ts";
+export { Scheduler } from "./scheduler.ts";
+export { Digests } from "./digests.ts";
+
+export interface SupervisorPluginOptions extends SupervisorOptions {
+	/** Receives the running parts (tests drive the scheduler and inspect runners). */
+	onReady?: (parts: { supervisor: Supervisor; scheduler: Scheduler; digests: Digests; ctx: DaemonContext }) => void;
+}
+
+export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonPlugin {
+	return (ctx) => {
+		const supervisor = new Supervisor(ctx, options);
+		const digests = new Digests(ctx);
+		const scheduler = new Scheduler(ctx, supervisor, {
+			now: supervisor.options.now,
+			tickMs: supervisor.options.schedulerTickMs,
+		});
+		registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
+		ctx.setRuntimeStats(() => supervisor.stats());
+
+		// Plugins run before helmd marks interrupted threads; `daemon.started` comes after that
+		// and lists them. Recovery and the scheduler start there.
+		const off = ctx.onEvent((event) => {
+			if (event.type !== "daemon.started") return;
+			try {
+				supervisor.recover(event.interrupted);
+			} catch (error) {
+				ctx.log.error("restart recovery failed", error);
+			}
+			digests.writeGlobal();
+			scheduler.start();
+		});
+
+		options.onReady?.({ supervisor, scheduler, digests, ctx });
+		return async () => {
+			off();
+			scheduler.stop();
+			await supervisor.dispose();
+			digests.dispose();
+		};
+	};
+}
+
+/** The default supervisor, as listed in `src/daemon/plugins.ts`. */
+export const defaultSupervisorPlugin: DaemonPlugin = (ctx) => supervisorPlugin()(ctx);

@@ -1,0 +1,103 @@
+/**
+ * The text helmd itself sends into threads: a captain's first message, crew reports, the notice
+ * after a cancelled dialog, and restart notes. Kept in one place so the wording is easy to tune.
+ */
+
+import type { Captain, Thread, ThreadState } from "../../protocol/model.ts";
+import { truncateText } from "../../store/store.ts";
+
+/** How much of a crew thread's last reply goes into a report; the rest is a `crew_read` away. */
+export const REPORT_REPLY_MAX_CHARS = 2000;
+
+export function firstCaptainMessage(captain: Captain, drivePath: string): string {
+	const lines = [
+		`You are the captain "${captain.name}" (id \`${captain.id}\`${captain.alias ? `, alias @${captain.alias}` : ""}).`,
+		"",
+		`Your purpose: ${captain.purpose}`,
+		"",
+		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, CREW.md the rules every crew thread reads, and NOTES.md your plan.`,
+	];
+	if (captain.projectDir) lines.push(`Crew threads start from the project at ${captain.projectDir}.`);
+	lines.push(
+		"",
+		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into CREW.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
+		"",
+		"Reply with two or three sentences on how you will run this area.",
+	);
+	return lines.join("\n");
+}
+
+export interface ReportItem {
+	threadId: string;
+	name: string;
+	state: ThreadState;
+	/** Final assistant text of the run. */
+	text: string;
+	needs?: string;
+	error?: string;
+	/** Report files the thread wrote during the run (crew.report). */
+	files?: string[];
+	/** Free-form note from helmd (restart, crash, loop guard). */
+	note?: string;
+	/** Set by the report loop guard: this report does not wake the captain by itself. */
+	quiet?: boolean;
+	time: string;
+}
+
+function stateLabel(item: ReportItem): string {
+	switch (item.state) {
+		case "idle":
+			return "finished its turn";
+		case "needs_input":
+			return "needs input";
+		case "error":
+			return "failed";
+		case "interrupted":
+			return "was interrupted";
+		case "stopped":
+			return "stopped";
+		default:
+			return item.state;
+	}
+}
+
+export function reportMessage(items: ReportItem[]): string {
+	const header =
+		items.length === 1 ? "[helm] Crew report" : `[helm] Crew reports (${items.length}, batched while you were busy)`;
+	const blocks = items.map((item) => {
+		const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
+		if (item.note) lines.push(`Note: ${item.note}`);
+		if (item.needs) lines.push(`Question: ${item.needs}`);
+		if (item.error) lines.push(`Error: ${item.error}`);
+		if (item.text) {
+			const text = truncateText(item.text, REPORT_REPLY_MAX_CHARS);
+			lines.push("", text);
+			if (text.length < item.text.length) {
+				lines.push("", `(Truncated: ${item.text.length} characters. Use crew_read on ${item.threadId} for the rest.)`);
+			}
+		} else if (item.state === "idle") {
+			lines.push("", "(No reply text.)");
+		}
+		if (item.files && item.files.length > 0) lines.push("", `Report files: ${item.files.join(", ")}`);
+		return lines.join("\n");
+	});
+	return [header, ...blocks].join("\n\n");
+}
+
+export function dialogNotice(thread: Thread, title: string): string {
+	const how =
+		thread.role === "crew"
+			? "If you need a decision, call the ask_captain tool with your question, and finish your turn."
+			: "If you need the user's decision, add it to your needs-you list (needs_you tool) and say so in your reply.";
+	return `[helm] An extension asked for a dialog ("${title}"), but no one is at this thread's keyboard, so helm cancelled it. ${how}`;
+}
+
+export const INTERRUPTED_CAPTAIN_NOTE =
+	"[helm] helmd restarted while your last turn was running, so that turn was cut short. Check your notes and crew (crew_list), then continue where you left off.";
+
+export const INTERRUPTED_CREW_NOTE =
+	"helmd restarted while this thread was running; its turn was cut short. Send it a message (crew_send) to resume it.";
+
+export function crashNote(code: number | null, signal: string | null): string {
+	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
+}
