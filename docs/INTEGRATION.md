@@ -18,8 +18,10 @@ and delete the file when it is empty.
   was theirs, wrote long report-style replies, and twice let a brief send a crew thread into
   the user's checkout. Opus 5.5 with the changed prompts delegated, wrote complete briefs, kept
   replies to a few sentences, kept the digest short, and its crew stayed in their worktrees.
-  The changed prompts were not re-run on Haiku. A captain asking the user through a crew
-  question (`ask_captain` → needs-you) was not run on Opus.
+  One small task re-run on Haiku with the changed prompts: it delegated, the crew thread stayed
+  in its worktree, and the reply was two sentences; it also once ended a turn with tool calls
+  only (no text), which the bridge now labels instead of showing an empty reply. A captain
+  passing a crew question on to the user (`ask_captain` → needs-you) was not run on Opus.
 
 ## Known limits
 
