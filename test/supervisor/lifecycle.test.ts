@@ -47,7 +47,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(msg.delivery, "started");
 		const reply = await h.event("captain.reply");
 		assert.equal(reply.inReplyToUser, false);
-		assert.match(reply.text, /^ok: You are the captain "Board"/);
+		assert.match(reply.text, /^ok: \[helm\] You are the new captain "Board"/);
 		const child = h.world.children[0];
 		assert.ok(child);
 		assert.equal(child.options.env?.HELM_ROLE, "captain");
@@ -84,12 +84,12 @@ describe("supervisor: captains, threads, reports", () => {
 		const second = await h.client.request("captain.send", { captainId: "board", text: "two", messageId: "m2" });
 		assert.equal(second.delivery, "queued");
 		hold.resolve();
-		const reply = await h.event("captain.reply", (e) => e.inReplyToUser);
-		assert.equal(reply.inReplyTo, "m2");
+		const reply = await h.event("captain.reply", (e) => e.inReplyTo === "m2");
 		assert.deepEqual(reply.inReplyToAll, ["m1", "m2"]);
 		assert.equal(reply.text, "ok: two");
-		assert.equal(h.eventsOf("captain.reply").filter((e) => e.inReplyToUser).length, 1);
-		const messages = h.eventsOf("captain.message").filter((e) => e.source === "user");
+		// One reply to the first message ("hello", a user message) and one to m1 + m2.
+		assert.equal(h.eventsOf("captain.reply").filter((e) => e.inReplyToUser).length, 2);
+		const messages = h.eventsOf("captain.message").filter((e) => e.source === "user" && e.text !== "hello");
 		assert.deepEqual(
 			messages.map((m) => [m.messageId, m.delivery]),
 			[

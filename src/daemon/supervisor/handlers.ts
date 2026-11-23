@@ -10,7 +10,12 @@ import { existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
-import type { CaptainInfo, CaptainSendResult, RoutingCorrectResult } from "../../protocol/methods.ts";
+import type {
+	CaptainCreateResult,
+	CaptainInfo,
+	CaptainSendResult,
+	RoutingCorrectResult,
+} from "../../protocol/methods.ts";
 import {
 	type Captain,
 	CREW_KINDS,
@@ -32,9 +37,10 @@ import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
-import { firstCaptainMessage } from "./messages.ts";
+import { firstCaptainMessage, movedMessageNote } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
+import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 import { branchExists, createWorktree, GitError, removeWorktree, repoInfo } from "./worktrees.ts";
@@ -110,6 +116,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	const reg = ctx.handlers;
 	/** Serializes thread creation per captain (id allocation, crew limit, worktree). */
 	const creating = new Map<string, Mutex>();
+	/** User message ids already delivered, per captain (captain.send is idempotent on messageId). */
+	const seen = new SeenMessages();
+	seen.seedFromLog(ctx.events);
 
 	// ---------------------------------------------------------- scoping
 
@@ -252,14 +261,28 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		publishCaptain(captain, "created");
 		ctx.publish({ type: "thread.created", captainId: id, threadId: thread.id, thread });
 
-		const text = params.firstMessage?.trim() || firstCaptainMessage(captain, drivePath);
+		// The first message: helm's setup note, and the user's first message when there is one
+		// (delivered as the user's, so the captain's answer shows in the bridge).
+		const userText = typeof params.firstMessage === "string" ? params.firstMessage.trim() : "";
+		const result: CaptainCreateResult = { captain, thread };
 		try {
-			const delivery = await sup.deliver(thread.id, { text, source: "system" });
-			sup.announceCaptainMessage(thread.id, { text, mode: "queue", source: "system" }, delivery);
+			if (userText) {
+				const sent = await sendToCaptain(captain, firstCaptainMessage(captain, drivePath, userText), {
+					fromUser: true,
+					messageId: params.messageId || randomUUID(),
+					shownText: userText,
+				});
+				result.messageId = sent.messageId;
+				result.delivery = sent.delivery;
+			} else {
+				const sent = await sendToCaptain(captain, firstCaptainMessage(captain, drivePath), { fromUser: false });
+				result.delivery = sent.delivery;
+			}
 		} catch (error) {
 			ctx.log.warn(`captain ${id}: first message not delivered: ${errorMessage(error)}`);
 		}
-		return { captain, thread: sup.thread(thread.id) };
+		result.thread = sup.thread(thread.id);
+		return result;
 	});
 
 	reg.register("captain.list", (params) => ({
@@ -369,18 +392,41 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { deleted: true };
 	});
 
+	/**
+	 * Deliver a message to a captain and publish `captain.message`. Idempotent on `messageId` per
+	 * captain (see seen-messages.ts). `shownText` is what `captain.message` carries when the
+	 * delivered text wraps the user's (the first message of a new captain).
+	 */
 	const sendToCaptain = async (
 		captain: Captain,
 		text: string,
-		options: { mode?: "queue" | "steer" | "interrupt"; fromUser: boolean; messageId?: string },
+		options: {
+			mode?: "queue" | "steer" | "interrupt";
+			fromUser: boolean;
+			messageId?: string;
+			shownText?: string;
+		},
 	): Promise<CaptainSendResult> => {
 		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
 		const messageId = options.messageId ?? randomUUID();
 		const mode = options.mode ?? "queue";
 		const source = options.fromUser ? "user" : "system";
-		const delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
-		sup.announceCaptainMessage(captain.threadId, { text, mode, source, messageId }, delivery);
-		return { captainId: captain.id, threadId: captain.threadId, messageId, delivery };
+		const send = async (): Promise<CaptainSendResult> => {
+			const delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
+			sup.announceCaptainMessage(
+				captain.threadId,
+				{ text: options.shownText ?? text, mode, source, messageId },
+				delivery,
+			);
+			return { captainId: captain.id, threadId: captain.threadId, messageId, delivery };
+		};
+		// Generated ids are unique; only ids a caller chose can repeat.
+		if (options.messageId === undefined) {
+			const result = await send();
+			if (options.fromUser) seen.remember(result);
+			return result;
+		}
+		return seen.once({ captainId: captain.id, threadId: captain.threadId, messageId }, send);
 	};
 
 	reg.register("captain.send", (params, h) => {
@@ -661,6 +707,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			decision = [...decisions].reverse().find(isCaptainTarget);
 			if (!decision) throw notFound("a routed message to correct");
 		}
+		// Where the message is now: the newest correction of it (a second /reroute), else the decision.
+		const routedId = decision.messageId;
+		const corrections = (ctx.routing.recent(5000, "correction") as RoutingCorrectionRecord[]).filter(
+			(c) => c.messageId === routedId,
+		);
+		const fromCaptainId = corrections.at(-1)?.toCaptainId ?? (isCaptainTarget(decision) ? decision.target : undefined);
+		const mode = decision.mode ?? "queue";
+		// Resend first: a resend that fails records no correction.
+		let send: CaptainSendResult | undefined;
+		if (params.resend !== false) {
+			send = await sendToCaptain(to, decision.text, { mode, fromUser: true, messageId: decision.messageId });
+		}
 		const record: RoutingCorrectionRecord = {
 			kind: "correction",
 			time: new Date().toISOString(),
@@ -668,15 +726,23 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			text: decision.text,
 			toCaptainId: to.id,
 		};
-		if (decision.target && isCaptainTarget(decision)) record.fromCaptainId = decision.target;
+		if (fromCaptainId) record.fromCaptainId = fromCaptainId;
 		ctx.routing.append(record);
 		const result: RoutingCorrectResult = { record };
-		if (params.resend !== false) {
-			result.send = await sendToCaptain(to, decision.text, {
-				mode: decision.mode ?? "queue",
-				fromUser: true,
-				messageId: decision.messageId,
-			});
+		if (send) {
+			result.send = send;
+			result.mode = mode;
+		}
+		// The captain it was taken from may already be working on it: tell it to drop that.
+		const from = fromCaptainId && fromCaptainId !== to.id ? store.getCaptain(fromCaptainId) : undefined;
+		if (from && from.state !== "archived") {
+			try {
+				await sendToCaptain(from, movedMessageNote(decision.text, to), { mode: "steer", fromUser: false });
+				result.fromNotified = true;
+			} catch (error) {
+				result.fromNotified = false;
+				ctx.log.warn(`routing.correct: could not tell ${from.id} about the moved message: ${errorMessage(error)}`);
+			}
 		}
 		return result;
 	});

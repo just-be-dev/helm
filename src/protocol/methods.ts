@@ -7,7 +7,8 @@
  * - A `captain` connection may only change its own captain and act on its own crew threads; a
  *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
  *   the role table in `METHOD_ROLES`. Exception: captains may READ every captain through
- *   `captain.list`, `captain.get`, and `digest.get` (the `captain_list`/`captain_digest` tools).
+ *   `captain.list`, `captain.get`, and `digest.get` (the `captain_list`/`captain_digest` tools);
+ *   crew may read its own captain with `captain.get` and `digest.get`.
  * - `events.subscribe` from a captain or crew connection is limited to its own captain's events
  *   (plus events without a captainId).
  * - Routing log ownership: the bridge (WP3) writes every routing decision with `routing.log`;
@@ -132,12 +133,22 @@ export interface CaptainCreateParams {
 	thinking?: ThinkingLevel;
 	crewModels?: Partial<CrewModelPolicy>;
 	limits?: CaptainLimits;
-	/** First user message to the captain. Default: a message built from `purpose`. */
+	/**
+	 * First user message to the captain. It is delivered as the user's message (source "user",
+	 * so the captain's answer is a `captain.reply` with `inReplyToUser`), after a `[helm]` setup
+	 * note built from `purpose`. Default: only the setup note, as a system message.
+	 */
 	firstMessage?: string;
+	/** Correlation id of `firstMessage`; generated when omitted. Ignored without `firstMessage`. */
+	messageId?: string;
 }
 export interface CaptainCreateResult {
 	captain: Captain;
 	thread: Thread;
+	/** Set when `firstMessage` was given: its id (echoed in `captain.message` and `captain.reply`). */
+	messageId?: string;
+	/** What happened to the first message (absent when it could not be delivered; helmd logs why). */
+	delivery?: DeliveryOutcome;
 }
 
 export interface CaptainListParams {
@@ -224,7 +235,10 @@ export interface CaptainSendParams {
 	 * `captain.reply.inReplyToUser`). Default true for `bridge` and `cli`.
 	 */
 	fromUser?: boolean;
-	/** Correlation id; generated when omitted. Echoed in `captain.message` and `captain.reply`. */
+	/**
+	 * Correlation id; generated when omitted. Echoed in `captain.message` and `captain.reply`.
+	 * helmd delivers a given id at most once per captain (see `CaptainSendResult.duplicate`).
+	 */
 	messageId?: string;
 	route?: RouteInfo;
 }
@@ -233,6 +247,13 @@ export interface CaptainSendResult {
 	threadId: string;
 	messageId: string;
 	delivery: DeliveryOutcome;
+	/**
+	 * True when helmd had already accepted this `messageId` for this captain (a retry, or the same
+	 * request twice at once): nothing was delivered again, and `delivery` is the original outcome
+	 * (`waiting` when the original send failed in Pi but the message was kept). Remembered across
+	 * helmd restarts for the most recent 2000 ids.
+	 */
+	duplicate?: boolean;
 }
 
 // ---------------------------------------------------------------- threads
@@ -483,6 +504,13 @@ export interface RoutingCorrectResult {
 	record: RoutingCorrectionRecord;
 	/** Set when the message was resent. */
 	send?: CaptainSendResult;
+	/** The delivery mode of the resend: the original decision's mode (default `queue`). Set with `send`. */
+	mode?: DeliveryMode;
+	/**
+	 * Set when the captain the message was taken from (`record.fromCaptainId`) was told, with a
+	 * `[helm]` steer, that the message was not for it. False when that could not be delivered.
+	 */
+	fromNotified?: boolean;
 }
 
 export interface RoutingRecentParams {
@@ -560,7 +588,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	"captain.create": USER,
 	"captain.list": USER_CAPTAIN,
-	"captain.get": USER_CAPTAIN,
+	// Crew may read only its own captain (the handler scopes it); the crew module reads it each run.
+	"captain.get": ALL,
 	"captain.update": USER,
 	"captain.archive": USER,
 	"captain.unarchive": USER,

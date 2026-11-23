@@ -314,8 +314,13 @@ A captain is a Pi session with the `captain` role. It gets a system prompt addit
 (what a captain is, its purpose, its Drive path, the model policy) and its Drive's `AGENTS.md`.
 *Decided in WP1:* the captain module of the extension adds these in `before_agent_start`
 (from `hello`'s `self`); helmd passes no prompt text, only the environment and
-`-e <extension entry>`. Its first user message says what it is for; it writes that into its rules and
-plan.
+`-e <extension entry>`. Its first message (from helmd, starting with `[helm]`) says what it is
+for and asks it to write its rules, plan, and digest. *WP7:* when `captain.create` has a
+`firstMessage`, that message follows the setup note in the same delivery ("The user's first
+message: …"), delivered as the user's message under `params.messageId` (or a generated id,
+returned as `messageId`), so the captain's answer is a `captain.reply` with `inReplyToUser` and
+shows in the bridge; `captain.message` carries only the user's text. Without `firstMessage`
+the setup note is a system message.
 
 *Built in WP5* (`src/extension/captain/`): on every run the module sets two Pi system prompt
 sections through `event.systemPromptOptions.sections`: `helm_captain` (what Helm and a captain
@@ -425,6 +430,16 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
   thread's next run instead.
 - A run's final text is only the last assistant message's text: when several messages are
   answered in one run, `captain.reply.text` answers the last one (`inReplyToAll` lists all).
+
+*WP7:* `captain.send` is idempotent on `messageId` per captain. A second send with an id
+helmd already accepted for that captain (a retry after a reconnect, an escalation that routes a
+message the router already sent, or the same request twice at once) delivers nothing and
+returns the original `captainId`, `messageId`, and `delivery` with `duplicate: true`. A send
+that failed with `PiError` kept the message for the next run, so it counts as accepted
+(`delivery: "waiting"`); other failures are forgotten and a retry delivers. helmd remembers the
+last 2000 ids and seeds them on start from the user `captain.message` events at the tail of
+`events.jsonl`, so retries across a restart are recognized. The key is (captain, message id):
+`routing.correct` resending the same id to another captain is a new delivery.
 
 ## Supervisor
 
@@ -568,6 +583,15 @@ routed escalation costs one model call.
 `/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
 `/reroute <captain>` calls `routing.correct` (resend) for your last message; when helmd lacks
 it, the bridge resends with `captain.send` and says the correction was not recorded.
+
+*WP7, `routing.correct` in helmd:* the message is taken from where it is now: the newest
+earlier correction of the same message (a second `/reroute`), else the decision's target
+(`record.fromCaptainId`). helmd resends it first, with the original decision's mode (returned as
+`mode`), and records the correction only when the resend succeeded. Then it tells the captain
+it was taken from, with a `steer` system message: `[helm] The user moved their message "<first
+200 characters>" to captain <Name>. It was not for you: stop any work you started for it …`
+(`fromNotified` in the result). Moving a message to the captain that already has it delivers
+nothing (`send.duplicate`) and tells no one.
 `/captain new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
 TUI; `/captain delete` asks to confirm (or takes `--yes`).
 
@@ -583,7 +607,7 @@ checks it with the thread id; the bridge and CLI need no token (the socket is mo
 children, the `hello` result includes `self { thread, captain, drivePath }`. Every method has
 a list of allowed roles (`METHOD_ROLES`), enforced before the handler runs; handlers also
 scope captain connections to their own captain and crew, and crew connections to their own
-thread.
+thread (and to reading their own captain: `captain.get`, `digest.get`).
 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,

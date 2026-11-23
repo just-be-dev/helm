@@ -9,9 +9,14 @@ import { truncateText } from "../../store/store.ts";
 /** How much of a crew thread's last reply goes into a report; the rest is a `crew_read` away. */
 export const REPORT_REPLY_MAX_CHARS = 2000;
 
-export function firstCaptainMessage(captain: Captain, drivePath: string): string {
+/**
+ * A new captain's first message: who it is and how to get set up. With `userText` (the user
+ * created the captain with a first message), that message follows, and the captain answers it;
+ * the whole text is delivered as the user's message so the answer reaches the bridge.
+ */
+export function firstCaptainMessage(captain: Captain, drivePath: string, userText?: string): string {
 	const lines = [
-		`You are the captain "${captain.name}" (id \`${captain.id}\`${captain.alias ? `, alias @${captain.alias}` : ""}).`,
+		`[helm] You are the new captain "${captain.name}" (id \`${captain.id}\`${captain.alias ? `, alias @${captain.alias}` : ""}). This is your first turn.`,
 		"",
 		`Your purpose: ${captain.purpose}`,
 		"",
@@ -22,9 +27,29 @@ export function firstCaptainMessage(captain: Captain, drivePath: string): string
 		"",
 		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into CREW.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
 		"",
-		"Reply with two or three sentences on how you will run this area.",
 	);
+	if (userText?.trim()) {
+		lines.push(
+			"Then answer the user's first message below; your reply is shown to them. Keep it to a few sentences.",
+			"",
+			"The user's first message:",
+			"",
+			userText.trim(),
+		);
+	} else {
+		lines.push("Reply with two or three sentences on how you will run this area.");
+	}
 	return lines.join("\n");
+}
+
+/** Longest quote of a moved message in the note to the captain it was taken from. */
+const MOVED_QUOTE_CHARS = 200;
+
+/** Told (as a steer) to the captain a message was rerouted away from (`routing.correct`). */
+export function movedMessageNote(text: string, to: Pick<Captain, "name">): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
+	return `[helm] The user moved their message "${quote}" to captain ${to.name}. It was not for you: stop any work you started for it (stop or archive crew threads you started for it) and do not reply about it.`;
 }
 
 export interface ReportItem {
@@ -95,6 +120,7 @@ export function dialogNotice(thread: Thread, title: string): string {
 export const INTERRUPTED_CAPTAIN_NOTE =
 	"[helm] helmd restarted while your last turn was running, so that turn was cut short. Check your notes and crew (crew_list), then continue where you left off.";
 
+/** Part of a report (inside the `[helm]` report message), not a message of its own. */
 export const INTERRUPTED_CREW_NOTE =
 	"helmd restarted while this thread was running; its turn was cut short. Send it a message (crew_send) to resume it.";
 
