@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
-import { register } from "../../src/extension/captain/index.ts";
+import { piHasContextFile, register } from "../../src/extension/captain/index.ts";
 import { notImplemented } from "../../src/protocol/errors.ts";
 import { CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
@@ -61,11 +61,32 @@ describe("captain module", () => {
 	});
 
 	it("does not inject AGENTS.md twice when Pi already loaded it as a context file", async () => {
-		const event = beforeAgentStart([{ path: join(drive, "AGENTS.md"), content: "x" }]);
+		const text = readFileSync(join(drive, "AGENTS.md"), "utf8");
+		const event = beforeAgentStart([{ path: join(drive, "AGENTS.md"), content: text }]);
 		event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] = "stale";
 		await api.fire("before_agent_start", event);
 		assert.equal(event.systemPromptOptions.sections[CAPTAIN_RULES_SECTION], undefined);
 		assert.ok(event.systemPromptOptions.sections[CAPTAIN_SECTION]);
+	});
+
+	it("matches Pi's context file by real path, and injects AGENTS.md again when Pi's copy is stale", async () => {
+		// Pi names context files by the physical cwd; HELM_HOME may be a symlink to it (or the reverse).
+		const link = join(helm.home, "drive-link");
+		symlinkSync(drive, link);
+		const viaLink = join(link, "AGENTS.md");
+		const text = readFileSync(join(drive, "AGENTS.md"), "utf8");
+		const same = beforeAgentStart([{ path: viaLink, content: text }]);
+		await api.fire("before_agent_start", same);
+		assert.equal(same.systemPromptOptions.sections[CAPTAIN_RULES_SECTION], undefined);
+
+		// The captain rewrote its rules after Pi read them at process start.
+		writeFileSync(join(drive, "AGENTS.md"), "# Board rules\n\n- Ask before merging.\n");
+		const stale = beforeAgentStart([{ path: viaLink, content: text }]);
+		await api.fire("before_agent_start", stale);
+		assert.match(stale.systemPromptOptions.sections[CAPTAIN_RULES_SECTION] ?? "", /Ask before merging/);
+
+		assert.equal(piHasContextFile([{ path: viaLink, content: "x" }], join(drive, "AGENTS.md"), "\uFEFFx"), true);
+		assert.equal(piHasContextFile([{ path: join(helm.home, "AGENTS.md"), content: "x" }], viaLink, "x"), false);
 	});
 
 	it("hands NOTES.md to the first run after a compaction, once", async () => {

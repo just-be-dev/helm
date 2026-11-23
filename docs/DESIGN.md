@@ -328,7 +328,12 @@ are, its purpose, delegation and complete task briefs, the crew model policy by 
 reports arrive and not to poll, the digest rules, answering the user briefly and ending turns
 that change nothing so captains and crew do not wake each other in a loop, the Drive files,
 the project directory) and `captain_rules` (the Drive's `AGENTS.md`, re-read each run, left out
-when Pi already loaded that file as a context file). *Verified:* Pi diffs sections between runs
+when Pi's context files already hold that file with the same text). *WP7:* the paths are
+compared by real path (Pi 1.5.2 names context files from `process.cwd()`, the physical path,
+while the Drive path comes from `HELM_HOME` as given, which may be a symlink such as macOS
+`/tmp`), and the text is compared too, because Pi reads context files once at process start: after
+the captain rewrites `AGENTS.md`, Pi's copy is stale until the process restarts, so the fresh
+file is injected. *Verified:* Pi diffs sections between runs
 and sends a patch only when one changed, so re-reading costs nothing while files stay the same;
 `before_agent_start` fires once per run (per prompt), not per model turn. The captain's info is
 refreshed with `captain.get`/`thread.get` each run, falling back to `hello`'s `self` and then to

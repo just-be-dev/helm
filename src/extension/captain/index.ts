@@ -10,7 +10,8 @@
  * Nothing here opens a socket during registration: the client connects on first use.
  */
 
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readText } from "../../store/fs.ts";
 import type { HelmExtension } from "../context.ts";
@@ -25,6 +26,31 @@ import { loadSelf } from "./self.ts";
 import { captainTools } from "./tools.ts";
 
 export const NOTES_REMINDER_TYPE = "helm-captain-notes";
+
+const realPath = (path: string): string => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+};
+
+/**
+ * Whether Pi's context files already hold `path` with exactly `text`. Paths are compared by
+ * real path: Pi builds them from `process.cwd()` (the physical path, e.g. /private/var/… on
+ * macOS) while the Drive path comes from HELM_HOME as given. The text is compared too: Pi reads
+ * context files once, at process start, so after the captain rewrites its AGENTS.md Pi's copy
+ * is stale and the fresh one must be injected (an idle captain process lives for minutes).
+ */
+export function piHasContextFile(
+	files: ReadonlyArray<{ path: string; content: string }>,
+	path: string,
+	text: string,
+): boolean {
+	const fresh = text.replace(/^\uFEFF/, ""); // Pi strips a BOM
+	const real = realPath(path);
+	return files.some((file) => file.content === fresh && realPath(file.path) === real);
+}
 
 export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	const captainId = async (): Promise<string> => {
@@ -51,11 +77,14 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		}
 		sections[CAPTAIN_SECTION] = buildCaptainPrompt({ captain: self.captain, drivePath: self.drivePath });
 
-		// The Drive's AGENTS.md, unless Pi already loaded it as a context file (captain cwd = Drive).
+		// The Drive's AGENTS.md, unless Pi already has the same text as a context file (a captain
+		// runs in its Drive, so Pi loads it at process start and keeps that copy).
 		const agentsPath = join(self.drivePath, "AGENTS.md");
-		const alreadyLoaded = event.systemPromptOptions.contextFiles.some((file) => file.path === agentsPath);
-		const agentsMd = alreadyLoaded ? undefined : readText(agentsPath);
-		if (agentsMd?.trim()) sections[CAPTAIN_RULES_SECTION] = buildCaptainRulesSection(agentsMd, agentsPath);
+		const agentsMd = readText(agentsPath);
+		const alreadyLoaded =
+			agentsMd !== undefined && piHasContextFile(event.systemPromptOptions.contextFiles, agentsPath, agentsMd);
+		if (agentsMd?.trim() && !alreadyLoaded)
+			sections[CAPTAIN_RULES_SECTION] = buildCaptainRulesSection(agentsMd, agentsPath);
 		else delete sections[CAPTAIN_RULES_SECTION];
 
 		if (!compacted) return undefined;
