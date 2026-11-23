@@ -223,6 +223,39 @@ describe("CLI against helmd", () => {
 		assert.deepEqual(got.env, { HELM_ROLE: "bridge", HELM_HOME: helm.home, HELM_TOKEN: null, HELM_PI_BIN: pi });
 	});
 
+	it("passes --model and --thinking only for a new bridge session or when config changed them", async () => {
+		writeFakePi(join(fakeDir, "bin"));
+		const paths = helmPaths(helm.home, env);
+		const config = (models: Record<string, string>) =>
+			writeFileSync(join(helm.home, "config.json"), JSON.stringify({ models }));
+		const launch = async (): Promise<string[]> => {
+			const io = captureIO({ ...env, PATH: `${join(fakeDir, "bin")}:${env.PATH}` });
+			assert.equal(await runCli([], io), 0);
+			return JSON.parse(readFileSync(env.FAKE_PI_OUT as string, "utf8")).argv;
+		};
+		const flags = (argv: string[]) =>
+			["--model", "--thinking"].flatMap((f) => (argv.includes(f) ? [f, argv[argv.indexOf(f) + 1]] : []));
+
+		config({ bridge: "anthropic/claude-haiku-4-5", bridgeThinking: "low" });
+		assert.deepEqual(flags(await launch()), ["--model", "anthropic/claude-haiku-4-5", "--thinking", "low"], "new");
+		assert.deepEqual(JSON.parse(readFileSync(join(paths.bridgeDir, "launch.json"), "utf8")), {
+			model: "anthropic/claude-haiku-4-5",
+			thinking: "low",
+		});
+		// Pi wrote the session; the user may have switched models with /model since.
+		mkdirSync(paths.bridgeSessions, { recursive: true });
+		writeFileSync(join(paths.bridgeSessions, "2026-01-01_x.jsonl"), "{}\n");
+		assert.deepEqual(flags(await launch()), [], "unchanged config: the session keeps its own model");
+		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "low" });
+		assert.deepEqual(flags(await launch()), ["--model", "anthropic/claude-sonnet-4-5"], "the model changed");
+		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "off" });
+		assert.deepEqual(flags(await launch()), ["--thinking", "off"], "the thinking level changed");
+		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "loud" });
+		assert.deepEqual(flags(await launch()), [], "not a thinking level: ignored");
+		config({ bridge: "anthropic/claude-sonnet-4-5" });
+		assert.deepEqual(flags(await launch()), [], "removing bridgeThinking leaves the session's level alone");
+	});
+
 	it("returns pi's exit code", async () => {
 		writeFakePi(join(fakeDir, "bin"));
 		const io = captureIO({ ...env, PATH: `${join(fakeDir, "bin")}:${env.PATH}`, FAKE_PI_EXIT: "7" });
