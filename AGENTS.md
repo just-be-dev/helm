@@ -56,6 +56,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/daemon/` | WP1 skeleton, WP2 | WP2 adds `src/daemon/supervisor/…` and lists its plugin in `src/daemon/plugins.ts`. |
 | `src/client/` | WP1 | `HelmClient`, `connectHelm`, `ensureDaemon`. |
 | `src/extension/index.ts`, `context.ts` | WP1 | Picks the role from `HELM_ROLE`; should not need edits. |
+| `src/extension/shared/` | orchestrator | Message types, command names and UI keys shared by the bridge and ui modules. WP3 emits, WP4 renders. |
 | `src/extension/bridge/` | WP3 | entry: `register(pi, helm)` in `index.ts` |
 | `src/extension/ui/` | WP4 | entry: `register(pi, helm)` in `index.ts` |
 | `src/extension/captain/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |

@@ -1,0 +1,97 @@
+/**
+ * The contract between the bridge module (WP3), which puts Helm items into the bridge thread,
+ * and the ui module (WP4), which draws them. Both import from here; neither edits it without
+ * saying so in its final report.
+ *
+ * The bridge module emits each item either with `pi.sendMessage({ customType, content, display:
+ * true, details })` (when the bridge model should see it on a later escalation) or with
+ * `pi.appendEntry(customType, details)` (when it should stay out of the model's context). The ui
+ * module registers a message renderer and an entry renderer for every type, so either works.
+ * `content`, when present, is a plain-text fallback that reads well without a renderer.
+ */
+
+import type { RoutingStep, ThreadState } from "../../protocol/model.ts";
+
+export const HELM_MESSAGE = {
+	/** A user message that the router sent to a captain without a bridge model turn. */
+	routed: "helm-routed",
+	/** A captain's reply shown in the bridge. */
+	reply: "helm-reply",
+	/** A change to a captain's needs-you list shown in the bridge. */
+	needsYou: "helm-needs-you",
+	/** Anything else Helm tells the user: errors, catch-up summaries, confirmations. */
+	notice: "helm-notice",
+} as const;
+
+export type HelmMessageType = (typeof HELM_MESSAGE)[keyof typeof HELM_MESSAGE];
+
+export interface HelmRoutedDetails {
+	/** Id of the user message, as passed to `captain.send` and written to the routing log. */
+	messageId: string;
+	text: string;
+	captainId: string;
+	captainName: string;
+	step: RoutingStep;
+	/** Label of the classifier that decided, e.g. "clef". Set when `step` is "classifier". */
+	classifier?: string;
+	/** Probability of the chosen captain. Set when `step` is "classifier". */
+	confidence?: number;
+	delivery: "queue" | "steer" | "interrupt";
+	/** Set when `/reroute` moved the message here from another captain. */
+	reroutedFrom?: string;
+}
+
+export interface HelmReplyDetails {
+	captainId: string;
+	captainName: string;
+	threadId: string;
+	text: string;
+	/** Id of the user message this answers, if it answers one. */
+	inReplyTo?: string;
+	/** Event seq of the `captain.reply` event. */
+	seq: number;
+	/** True when shown during catch-up after the bridge was closed. */
+	catchUp?: boolean;
+}
+
+export interface HelmNeedsYouDetails {
+	captainId: string;
+	captainName: string;
+	/** The captain's whole needs-you list after the change. */
+	items: Array<{ id: string; text: string; threadId?: string; link?: string }>;
+	/** Ids that are new in this change. */
+	added: string[];
+	seq: number;
+}
+
+export interface HelmNoticeDetails {
+	level: "info" | "warning" | "error";
+	text: string;
+	captainId?: string;
+	threadId?: string;
+	threadState?: ThreadState;
+}
+
+export interface HelmMessageDetails {
+	"helm-routed": HelmRoutedDetails;
+	"helm-reply": HelmReplyDetails;
+	"helm-needs-you": HelmNeedsYouDetails;
+	"helm-notice": HelmNoticeDetails;
+}
+
+/**
+ * Slash commands of the bridge role, split so two modules never register the same name.
+ * The bridge module owns the first list, the ui module the second.
+ */
+export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor"] as const;
+export const UI_COMMANDS = ["digest", "helm", "thread"] as const;
+
+/** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
+export const UI_KEYS = {
+	/** Footer: the router's last decision or state (bridge module). */
+	routerStatus: "helm-router",
+	/** Footer: counts across captains (ui module). */
+	digestStatus: "helm-digest",
+	/** Widget above the editor: the roll-up (ui module). */
+	digestWidget: "helm-digest",
+} as const;

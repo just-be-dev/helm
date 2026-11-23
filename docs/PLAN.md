@@ -20,6 +20,7 @@ src/client/              socket client used by the extension and the CLI (WP1)
 src/extension/index.ts   entry: picks the role from HELM_ROLE (WP1 stub)
 src/extension/bridge/    router, classifier, bridge tools and commands (WP3)
 src/extension/ui/        digest widget, /digest, /helm dashboard, renderers (WP4)
+src/extension/shared/    types both bridge modules import: message types, command and UI key names
 src/extension/captain/   captain tools, prompt, Drive templates (WP5)
 src/extension/crew/      crew rules injection, report and ask_captain tools (WP5)
 src/cli/                 helm subcommands, doctor (WP5)
@@ -46,7 +47,7 @@ WP2 to WP5 run in parallel after WP1 is merged to `main`.
 
 Kept by the orchestrating session.
 
-- [ ] WP1 Foundation
+- [x] WP1 Foundation (merged)
 - [ ] WP2 Supervisor
 - [ ] WP3 Bridge router
 - [ ] WP4 Bridge UI
