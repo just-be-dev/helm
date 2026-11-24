@@ -19,6 +19,28 @@
  * - Results are always objects so fields can be added later.
  */
 
+import type {
+	BridgeAbortParams,
+	BridgeAbortResult,
+	BridgeNewParams,
+	BridgeNewResult,
+	BridgeOpenParams,
+	BridgeOpenResult,
+	BridgeReadParams,
+	BridgeReadResult,
+	BridgeRespondParams,
+	BridgeRespondResult,
+	BridgeSendParams,
+	BridgeSendResult,
+	BridgeStateParams,
+	BridgeStateResult,
+	BridgeStopParams,
+	BridgeStopResult,
+	BridgeSubscribeParams,
+	BridgeSubscribeResult,
+	BridgeUnsubscribeParams,
+	BridgeUnsubscribeResult,
+} from "./bridge.ts";
 import type { HelmConfig } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
@@ -654,6 +676,17 @@ export interface HelmMethods {
 	"routing.log": { params: RoutingLogParams; result: RoutingLogResult };
 	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
 	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
+
+	"bridge.state": { params: BridgeStateParams; result: BridgeStateResult };
+	"bridge.open": { params: BridgeOpenParams; result: BridgeOpenResult };
+	"bridge.send": { params: BridgeSendParams; result: BridgeSendResult };
+	"bridge.read": { params: BridgeReadParams; result: BridgeReadResult };
+	"bridge.abort": { params: BridgeAbortParams; result: BridgeAbortResult };
+	"bridge.respond": { params: BridgeRespondParams; result: BridgeRespondResult };
+	"bridge.new": { params: BridgeNewParams; result: BridgeNewResult };
+	"bridge.stop": { params: BridgeStopParams; result: BridgeStopResult };
+	"bridge.subscribe": { params: BridgeSubscribeParams; result: BridgeSubscribeResult };
+	"bridge.unsubscribe": { params: BridgeUnsubscribeParams; result: BridgeUnsubscribeResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -713,6 +746,19 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"routing.log": ["bridge"],
 	"routing.correct": USER,
 	"routing.recent": USER,
+
+	// The bridge host (WP10): clients without a terminal (the Helm app) talk to the hosted bridge.
+	// Not the bridge role: the hosted bridge must not drive itself.
+	"bridge.state": ["cli"],
+	"bridge.open": ["cli"],
+	"bridge.send": ["cli"],
+	"bridge.read": ["cli"],
+	"bridge.abort": ["cli"],
+	"bridge.respond": ["cli"],
+	"bridge.new": ["cli"],
+	"bridge.stop": ["cli"],
+	"bridge.subscribe": ["cli"],
+	"bridge.unsubscribe": ["cli"],
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

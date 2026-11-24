@@ -405,3 +405,53 @@ export async function worktreesCommand(
 		{ ensure: false },
 	);
 }
+
+/** `helm bridge status|stop`: the bridge helmd hosts for the Helm app (WP10). */
+export async function bridgeCommand(io: CliIO, action: string | undefined, opts: { json: boolean }): Promise<number> {
+	if (action !== "status" && action !== "stop") throw new CliError("usage: helm bridge status|stop");
+	return withClient(
+		io,
+		async (client) => {
+			if (action === "stop") {
+				const { stopped } = await client.request("bridge.stop", {});
+				if (opts.json) printJson(io, { stopped });
+				else io.stdout(stopped ? "stopped the hosted bridge\n" : "the hosted bridge was not running\n");
+				return 0;
+			}
+			const { state } = await client.request("bridge.state", {});
+			if (opts.json) {
+				printJson(io, state);
+				return 0;
+			}
+			const lines = [`hosted bridge  ${state.status}${state.busy ? " (in a turn)" : ""}`];
+			if (state.pid !== undefined) lines.push(`pid            ${state.pid}`);
+			if (state.sessionFile) lines.push(`session        ${state.sessionFile}`);
+			lines.push(`app clients    ${state.subscribers}`);
+			if (state.dialogs.length > 0) lines.push(`dialogs        ${plural(state.dialogs.length, "open dialog")}`);
+			if (state.error) lines.push(`error          ${state.error}`);
+			io.stdout(`${lines.join("\n")}\n`);
+			return 0;
+		},
+		{ ensure: false },
+	);
+}
+
+/**
+ * Before the terminal bridge opens the bridge session: two Pi processes must not write it. A
+ * hosted bridge nobody watches is stopped; one the Helm app has open refuses the terminal.
+ */
+export async function claimBridgeFromHost(client: HelmClient): Promise<void> {
+	let state: Awaited<ReturnType<typeof client.request<"bridge.state">>>["state"];
+	try {
+		({ state } = await client.request("bridge.state", {}));
+	} catch {
+		return; // an older helmd without the bridge host
+	}
+	if (state.status !== "ready" && state.status !== "starting") return;
+	if (state.subscribers > 0 || state.busy || state.dialogs.length > 0) {
+		throw new CliError(
+			"the Helm app has the bridge open. Close the app (or run `helm bridge stop`) first, so two Pi processes do not write the same session.",
+		);
+	}
+	await client.request("bridge.stop", {});
+}

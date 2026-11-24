@@ -226,6 +226,11 @@ export class FakePiChild implements PiChild {
 		this.emit({ type: "exit", code: 0, signal: null, expected: true, stderrTail: "" });
 	}
 
+	/** Test helper: emit an event as if Pi had sent it (a `ui` notice, a `pi_event` stream update). */
+	inject(event: PiChildEvent): void {
+		this.emit(event);
+	}
+
 	/** Test helper: simulate the process dying unexpectedly. */
 	crash(code = 1): void {
 		if (this._status === "exited") return;

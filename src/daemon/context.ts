@@ -23,6 +23,10 @@ export interface ConnectionInfo {
 	/** For captain and crew connections. */
 	threadId?: string;
 	captainId?: string;
+	/** Process id the client gave in `hello` (`client.pid`), if any. */
+	pid?: number;
+	/** Client name the client gave in `hello` (`client.name`), if any. */
+	clientName?: string;
 }
 
 /** Child tokens: helmd issues one per thread and checks it in `hello`. */
@@ -59,6 +63,8 @@ export interface DaemonContext {
 	 */
 	runtimeStats(): RuntimeStats;
 	setRuntimeStats(provider: () => RuntimeStats): void;
+	/** The identified socket connections right now (WP10: the bridge host checks for a terminal bridge). */
+	connections(): ConnectionInfo[];
 	/** Begin a clean shutdown (same as the `shutdown` method). */
 	shutdown(reason: string, options?: ShutdownOptions): Promise<void>;
 }

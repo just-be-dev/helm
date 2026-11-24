@@ -170,6 +170,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 				return () => listeners.delete(listener);
 			},
 			runtimeStats: () => statsProvider(),
+			connections: () => server?.connectionInfos() ?? [],
 			setRuntimeStats: (provider) => {
 				statsProvider = provider;
 			},

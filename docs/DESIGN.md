@@ -882,6 +882,91 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
 `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `InvalidState`, `LimitReached`,
 `PiError`, `Unavailable`, `VersionMismatch`, plus the JSON-RPC standard codes).
 
+## The Helm app (WP10)
+
+A native desktop window for Helm, written in Rust with [Rune](https://github.com/anomalyco/rune)
+(`app/`). It replaces the terminal bridge as the place you talk to Helm. The terminal bridge
+(`helm`) still works; the two take turns on the same bridge session.
+
+```text
+ Helm app (Rust, Rune)            one window: captains · bridge chat · digest · threads
+  │ JSON-RPC, role cli            bridge.* (chat) + status/captain/thread/digest/events (state)
+┌─▼──────────────────────────── helmd ────────────────────────────────┐
+│ bridge host (src/daemon/bridge-host/)                               │
+│   one hosted bridge: pi --mode rpc, HELM_ROLE=bridge, same session  │
+│   streams its turn, forwards its dialogs and notices to the app     │
+│ supervisor, captains, crew … (unchanged)                            │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+**Routing lives in helmd.** The app is a thin client: it sends what you type with `bridge.send`
+and never decides where a message goes. helmd's *bridge host* runs the bridge itself as one more
+supervised Pi child (`pi --mode rpc --session <file>` in `$HELM_HOME/bridge`, `HELM_ROLE=bridge`,
+the Helm extension, `pi.extraArgs`), so the router, the classifier (which needs Pi's model
+registry and credentials), escalation to the bridge model, the bridge commands (`/captain`, `/to`,
+`/reroute`, `/digest`, …) and catch-up are the same code as in the terminal. The hosted bridge's
+session is the terminal bridge's session: the newest `*.jsonl` in `bridge/sessions/` (what
+`--continue` picks), or a new file there. The model follows the launcher's rule
+(`bridge/launch.json`: `models.bridge` and `models.bridgeThinking` are passed only for a new
+session or a changed config value).
+
+**One writer.** Two Pi processes must never append to the same session file. The host does not
+start its bridge while another `bridge` connection is signed in (a terminal bridge; the host knows
+its own child by pid), and `bridge.open` fails with `Conflict` saying so. The `helm` launcher calls
+`bridge.state` first and refuses while the host's bridge runs (`helm` tells you to close the app
+or run `helm bridge stop`).
+
+**Lifetime.** The host starts its bridge on `bridge.open` (the app calls it on start) and keeps it
+while any client is subscribed (`bridge.subscribe`), so captain replies appear as they happen.
+`limits.idleStopSeconds` after the last subscriber left and the bridge settled, it stops the
+process; the next `bridge.open` continues the session, and the bridge's catch-up shows what was
+missed. A crashed bridge is not restarted on its own: the next `bridge.open` or `bridge.send`
+starts it.
+
+**Methods** (role `cli`; the hosted bridge itself may not call them):
+
+| Method | Does |
+| --- | --- |
+| `bridge.state` | The host's state without starting anything: `status` (`stopped`, `starting`, `ready`, `error`), `busy`, session file, open dialogs, recent notices, status lines. |
+| `bridge.open` | Start the bridge if needed; returns the state. |
+| `bridge.send { text, behavior? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. Returns Pi's disposition (`handled` = the router consumed it). |
+| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user, assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
+| `bridge.abort` | Abort the bridge model's turn. |
+| `bridge.respond { dialogId, answer }` | Answer a dialog the bridge asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
+| `bridge.new` | Start a new bridge session (Pi's `new_session`; the bridge asks to confirm through a dialog). |
+| `bridge.stop` | Stop the hosted bridge process (`helm bridge stop`, to hand the session to the terminal). |
+| `bridge.subscribe` / `bridge.unsubscribe` | Stream `bridge.event` notifications to this connection. |
+
+`bridge.event` notifications are **not** written to `events.jsonl` (they are a live view of one
+process, and the transcript is in the session file): `state` (the host state changed), `changed`
+(the session file grew: read from your cursor), `stream` (the text of the assistant message being
+written so far, at most ~20 per second; `stream` with `done` when it ends), `tool` (a bridge tool
+started or ended), `notice` (`ui.notify`: the output of `/captain list`, `/helm-doctor`, warnings),
+`status` (`ui.setStatus` lines such as the router's last decision), `dialog` and `dialogClosed`.
+A dialog waits for the first `bridge.respond` from any subscriber, and is cancelled when no client
+is subscribed or nobody answers within 10 minutes.
+
+**The app** (`app/`, Cargo workspace, crate `helm-app`): a socket client (`HELM_SOCKET`, else
+`$HELM_HOME/run/helm.sock`; `hello` as `cli` with client name `helm-app`; a reader thread hands
+responses and notifications to the UI with `AppHandle::update`), and a Rune window built from
+rune-kit's shell with the OpenCode theme:
+
+- **Sidebar:** the bridge, then each captain with its state, headline, and needs-you count;
+  footer with helmd's state, running and waiting threads, and total cost.
+- **Bridge pane:** the transcript (user messages, the bridge model's answers as Markdown, routing
+  lines, captain replies as Markdown cards, needs-you lists, notices), the live stream of the
+  bridge model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
+- **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
+  with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
+  `/to <captain> …` through the bridge, so routing log and replies work as in the chat.
+- **Dialogs** the bridge asks are shown as modal sheets; **notices** inline in the chat.
+- It refreshes captains and digests from `events.subscribe` (from the head; history is the
+  bridge transcript's job) and re-reads the transcript on `changed`.
+- If helmd is not running and was not stopped on purpose, the app starts it with `helm daemon
+  start` (the `helm` next to the checkout it was built from, else on `PATH`; `HELM_BIN`
+  overrides). Every app build has Rune's headless tooling and scenes with sample data
+  (`mise run app:snap`) so its look is checked without helmd.
+
 ## Configuration
 
 `~/.helm/config.json`, all optional:

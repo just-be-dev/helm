@@ -13,14 +13,19 @@
  */
 
 import { spawn } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import { ensureDaemon, extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
+import {
+	type BridgeLaunchState,
+	hasBridgeSession,
+	readBridgeLaunchState,
+	writeBridgeLaunchState,
+} from "../store/bridge-session.ts";
 import { loadConfig } from "../store/config.ts";
-import { ensureDir, readJson, writeJsonAtomic } from "../store/fs.ts";
+import { ensureDir } from "../store/fs.ts";
 import type { HelmPaths } from "../store/paths.ts";
-import { CliError, type CliIO, cliHome, cliPaths } from "./io.ts";
+import { claimBridgeFromHost } from "./commands.ts";
+import { CliError, type CliIO, cliHome, cliPaths, connectCli } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
 
 /** A program to run with the terminal. */
@@ -38,39 +43,13 @@ export interface BridgeLaunch extends ChildLaunch {
 	warnings?: string[];
 }
 
-/** The model and thinking level the launcher last passed to the bridge. */
-export interface BridgeLaunchState {
-	model?: string;
-	thinking?: string;
-}
-
-export function bridgeLaunchStatePath(paths: HelmPaths): string {
-	return join(paths.bridgeDir, "launch.json");
-}
-
-export function readBridgeLaunchState(paths: HelmPaths): BridgeLaunchState {
-	const raw = readJson<unknown>(bridgeLaunchStatePath(paths));
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-	const r = raw as Record<string, unknown>;
-	const state: BridgeLaunchState = {};
-	if (typeof r.model === "string") state.model = r.model;
-	if (typeof r.thinking === "string") state.thinking = r.thinking;
-	return state;
-}
-
-export function writeBridgeLaunchState(paths: HelmPaths, state: BridgeLaunchState): void {
-	ensureDir(paths.bridgeDir);
-	writeJsonAtomic(bridgeLaunchStatePath(paths), state);
-}
-
-/** Whether the bridge session directory holds a session `--continue` would resume. */
-export function hasBridgeSession(paths: HelmPaths): boolean {
-	try {
-		return readdirSync(paths.bridgeSessions).some((name) => name.endsWith(".jsonl"));
-	} catch {
-		return false;
-	}
-}
+export {
+	type BridgeLaunchState,
+	bridgeLaunchStatePath,
+	hasBridgeSession,
+	readBridgeLaunchState,
+	writeBridgeLaunchState,
+} from "../store/bridge-session.ts";
 
 /** The command line that opens the bridge (exported for tests and `helm doctor`). Reads files; writes none. */
 export function bridgeLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = []): BridgeLaunch {
@@ -151,6 +130,13 @@ export async function openBridge(io: CliIO, extraArgs: string[]): Promise<number
 		await ensureDaemon({ home: cliHome(io), env: launch.env });
 	} catch (error) {
 		throw new CliError(`could not start helmd: ${(error as Error).message}`);
+	}
+	// WP10: the Helm app's bridge (hosted by helmd) uses the same session file.
+	const client = await connectCli(io, { ensure: false });
+	try {
+		await claimBridgeFromHost(client);
+	} finally {
+		await client.close();
 	}
 	// Recorded before Pi runs: Pi applies --model/--thinking at startup and keeps them in the session.
 	try {

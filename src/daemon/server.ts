@@ -93,6 +93,13 @@ export class HelmServer {
 		rmSync(socketPath, { force: true });
 	}
 
+	/** The identified connections (after `hello`). */
+	connectionInfos(): ConnectionInfo[] {
+		const infos: ConnectionInfo[] = [];
+		for (const conn of this.connections) if (conn.info && !conn.closed) infos.push(conn.info);
+		return infos;
+	}
+
 	/** Close the connections authenticated as this thread (its token was revoked). */
 	dropThread(threadId: string): void {
 		for (const conn of this.connections) {
@@ -213,6 +220,8 @@ export class HelmServer {
 		if (!HELM_ROLES.includes(params.role)) throw new HelmError(ErrorCode.InvalidParams, `unknown role ${params.role}`);
 
 		const info: ConnectionInfo = { id: randomUUID(), role: params.role };
+		if (typeof params.client?.pid === "number") info.pid = params.client.pid;
+		if (typeof params.client?.name === "string") info.clientName = params.client.name;
 		const result: HelloResult = {
 			protocolVersion: PROTOCOL_VERSION,
 			daemon: this.ctx.info,

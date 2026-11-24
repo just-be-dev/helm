@@ -3,6 +3,7 @@
  * JSON-RPC framing. Runtime code here uses only Node built-ins.
  */
 
+export * from "./bridge.ts";
 export * from "./config.ts";
 export * from "./env.ts";
 export * from "./errors.ts";

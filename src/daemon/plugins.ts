@@ -2,7 +2,8 @@
  * The plugins helmd's entry point loads, in order. Tests pass their own list to startDaemon().
  */
 
+import { defaultBridgeHostPlugin } from "./bridge-host/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 
-export const defaultPlugins: DaemonPlugin[] = [defaultSupervisorPlugin];
+export const defaultPlugins: DaemonPlugin[] = [defaultSupervisorPlugin, defaultBridgeHostPlugin];

@@ -26,6 +26,8 @@ src/extension/crew/      crew rules injection, report and ask_captain tools (WP5
 src/cli/                 helm subcommands, doctor (WP5)
 test/                    unit tests next to a fake Pi child and a fake classifier
 docs/                    DESIGN.md, PLAN.md, user docs (WP6)
+src/daemon/bridge-host/  helmd hosts the bridge as a Pi child for the app (WP10)
+app/                     the Helm app: Rust + Rune desktop client of helmd (WP10)
 ```
 
 ## Packages
@@ -40,6 +42,7 @@ docs/                    DESIGN.md, PLAN.md, user docs (WP6)
 | 6 | README and user docs | 2 to 5 | Sonnet 5.5 |
 | 7 | Integration: merge, end-to-end test against the real `pi`, fixes | 2 to 5 | Opus 5.5 |
 | 8 | Independent review of the merged result (correctness, failure handling, cost guardrails) | 7 | Opus 5.5, fresh context |
+| 10 | The Helm app: helmd bridge host (`src/daemon/bridge-host/`, `bridge.*` methods) and a native Rust + Rune client (`app/`) | 9 | Opus 5.5 |
 
 WP2 to WP5 run in parallel after WP1 is merged to `main`.
 
@@ -56,3 +59,4 @@ Kept by the orchestrating session.
 - [x] WP7 Integration (merged; open items in INTEGRATION.md)
 - [x] WP8 Review (merged)
 - [x] WP9 Fix pass after the review (merged)
+- [ ] WP10 The Helm app (bridge host in helmd, Rune client in `app/`)

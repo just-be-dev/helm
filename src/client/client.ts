@@ -101,6 +101,7 @@ export class HelmClient {
 	 */
 	private readonly orphanEvents = new Map<string, HelmEvent[]>();
 	private readonly statusListeners = new Set<StatusListener>();
+	private readonly notificationListeners = new Map<string, Set<(params: unknown) => void>>();
 	private connectedWaiters: Array<{ resolve: () => void; reject: (e: Error) => void }> = [];
 	private _hello: HelloResult | undefined;
 	private reconnectTimer: NodeJS.Timeout | undefined;
@@ -130,6 +131,20 @@ export class HelmClient {
 	onStatus(listener: StatusListener): () => void {
 		this.statusListeners.add(listener);
 		return () => this.statusListeners.delete(listener);
+	}
+
+	/**
+	 * Listen to server notifications other than events (WP10: `bridge.event`). Not re-subscribed
+	 * on reconnect: the caller subscribes again (watch `onStatus`).
+	 */
+	onNotification(method: string, listener: (params: unknown) => void): () => void {
+		let set = this.notificationListeners.get(method);
+		if (!set) {
+			set = new Set();
+			this.notificationListeners.set(method, set);
+		}
+		set.add(listener);
+		return () => set.delete(listener);
 	}
 
 	async request<M extends HelmMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
@@ -328,6 +343,16 @@ export class HelmClient {
 				const list = this.orphanEvents.get(params.subscriptionId) ?? [];
 				if (list.length < 100_000) list.push(params.event);
 				this.orphanEvents.set(params.subscriptionId, list);
+			}
+			return;
+		}
+		if (isNotification(message)) {
+			for (const listener of [...(this.notificationListeners.get(message.method) ?? [])]) {
+				try {
+					listener(message.params);
+				} catch {
+					// a listener's failure is its own
+				}
 			}
 		}
 	}
