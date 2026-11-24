@@ -1,0 +1,53 @@
+/**
+ * `helm app`: open the Helm app (WP10, `app/`). On macOS it opens `Helm.app` from
+ * `~/Applications` or `/Applications` (`mise run app:install` puts it there); elsewhere, or before
+ * it is installed, it starts the checkout's release build, `app/target/release/helm-app`.
+ */
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ENV } from "../protocol/env.ts";
+import { CliError, type CliIO } from "./io.ts";
+
+/** Where the app may be, in the order `helm app` tries them. */
+export function appCandidates(
+	env: NodeJS.ProcessEnv,
+	platform = process.platform,
+): { bundle: string[]; binary: string } {
+	const home = env.HOME && env.HOME.length > 0 ? env.HOME : homedir();
+	const bundle = platform === "darwin" ? [join(home, "Applications", "Helm.app"), "/Applications/Helm.app"] : [];
+	const binary = fileURLToPath(new URL("../../app/target/release/helm-app", import.meta.url));
+	return { bundle, binary };
+}
+
+export async function appCommand(io: CliIO): Promise<number> {
+	const { bundle, binary } = appCandidates(io.env);
+	// The app reads HELM_HOME and HELM_SOCKET; pass them on when they are set.
+	const passed = [ENV.home, ENV.socket].filter((name) => io.env[name]);
+	const installed = bundle.find((path) => existsSync(path));
+	if (installed) {
+		const args = [...passed.flatMap((name) => ["--env", `${name}=${io.env[name]}`]), installed];
+		const code = await new Promise<number>((resolve) => {
+			const child = spawn("open", args, { stdio: "inherit" });
+			child.once("error", () => resolve(127));
+			child.once("exit", (c) => resolve(c ?? 1));
+		});
+		if (code !== 0) throw new CliError(`could not open ${installed}`);
+		io.stdout(`opened ${installed}\n`);
+		return 0;
+	}
+	if (existsSync(binary)) {
+		const child = spawn(binary, [], { detached: true, stdio: "ignore", env: io.env });
+		child.unref();
+		io.stdout(`started ${binary}\n`);
+		return 0;
+	}
+	const how =
+		process.platform === "darwin"
+			? "`mise run app:install` in the Helm checkout builds it and installs ~/Applications/Helm.app"
+			: "`mise run app:build` in the Helm checkout builds it";
+	throw new CliError(`the Helm app is not built yet: ${how}`);
+}

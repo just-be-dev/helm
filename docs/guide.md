@@ -1106,9 +1106,12 @@ Caveats:
 
 ## The Helm app
 
-`mise run app:run` builds and opens a native window for Helm (`app/`, Rust with
-[Rune](https://github.com/anomalyco/rune), the OpenCode look from rune-kit). It is another client of
-helmd, like the bridge and the `helm` command.
+`mise run app:install` builds a native window for Helm and installs it as `~/Applications/Helm.app`
+(macOS; a development bundle signed ad hoc, so it shows in the Dock, Spotlight and Launchpad with
+its own icon); `helm app` opens it, and running the task again updates it. Elsewhere,
+`mise run app:build` builds `app/target/release/helm-app` and `helm app` starts that. The app
+(`app/`) is Rust with [Rune](https://github.com/anomalyco/rune) and the OpenCode look from
+rune-kit, and it is another client of helmd, like the bridge and the `helm` command.
 
 **Where routing happens.** The app never decides where a message goes. helmd's *bridge host* runs
 the bridge as one more Pi child (`pi --mode rpc`, `HELM_ROLE=bridge`, the Helm extension) on the
@@ -1128,7 +1131,8 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
-(the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides).
+(the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides),
+through your login shell, so an app opened from the Dock finds `node` and `pi` as a terminal does.
 After `helm daemon stop` it waits and says so, as the bridge does. The app's bridge keeps running
 while the app is open, so captain replies show up as they arrive; `limits.idleStopSeconds` after
 the app closes (and the bridge model is idle) helmd stops it. Its next start catches up like the

@@ -17,6 +17,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
 | `mise run app:check` | the Helm app (`app/`, Rust + Rune): `cargo fmt --check`, clippy with `-D warnings`, unit tests. Run it for changes under `app/` or to the protocol it reads. |
 | `mise run app:run` / `app:snap` | open the app / render its sample scenes headless to `app/target/snaps` |
+| `mise run app:install` / `app:icon` | macOS: install `~/Applications/Helm.app` (Rune's `scripts/mac-app`) / re-render `app/assets/Helm.icns` from the app's `icon` scene |
 
 ## Runtime: Node 24+, TypeScript run directly
 

@@ -7,12 +7,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
+import { autoCaptainParams } from "../protocol/auto-captain.ts";
 import {
 	type CaptainSettingsInput,
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../protocol/captain-settings.ts";
-import { autoCaptainParams } from "../protocol/auto-captain.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";

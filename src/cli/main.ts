@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import { helmVersion } from "../protocol/version.ts";
+import { appCommand } from "./app.ts";
 import { openBridge } from "./bridge.ts";
 import {
 	bridgeCommand,
@@ -57,6 +58,7 @@ Usage:
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm doctor                   check pi, node, helmd, models, and classifier credentials
+  helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm bridge status|stop       the bridge helmd hosts for the Helm app (stop hands it to the terminal)
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -99,6 +101,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	doctor: [],
 	worktrees: ["remove", "all"],
 	bridge: [],
+	app: [],
 };
 
 function checkOptions(command: string, values: Record<string, unknown>): void {
@@ -296,6 +299,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "daemon":
 			expectArgs(rest, 1, "helm daemon start|stop|status|logs");
 			return daemonCommand(io, rest[0], values, json);
+		case "app":
+			expectArgs(rest, 0, "helm app");
+			return appCommand(io);
 		case "bridge":
 			expectArgs(rest, 1, "helm bridge status|stop");
 			return bridgeCommand(io, rest[0], { json });

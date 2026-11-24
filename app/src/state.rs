@@ -67,6 +67,8 @@ pub struct App {
     pub inspector: PaneState,
     pub show_tools: bool,
     pub captains_collapsed: bool,
+    /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
+    pub icon_only: bool,
 }
 
 impl Default for App {
@@ -96,6 +98,7 @@ impl Default for App {
             inspector: PaneState::new(420.0).range(300.0, 720.0).collapsed(),
             show_tools: false,
             captains_collapsed: false,
+            icon_only: false,
         }
     }
 }

@@ -253,9 +253,13 @@ helmd runs the bridge itself (the same extension, the same session as `helm`) an
 sends what you type.
 
 ```sh
-mise run app:run      # build (first time: a few minutes) and open the app; it starts helmd if needed
+mise run app:install  # macOS: build (first time: a few minutes) and install ~/Applications/Helm.app
+helm app              # open it (or use the Dock, Spotlight, Launchpad); it starts helmd if needed
 mise run app:snap     # render its sample scenes headless to app/target/snaps, no helmd needed
 ```
+
+`helm` alone still opens the terminal bridge; the app is `helm app`. Run `mise run app:install`
+again after pulling changes to update the installed app.
 
 You need the Rust toolchain mise pins (`mise install`). The app and the terminal bridge take
 turns on the bridge session: `helm` stops the app's bridge when the app is closed, and refuses

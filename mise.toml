@@ -92,3 +92,32 @@ for scene in bridge stream captain dialog offline; do
 done
 ls target/snaps
 """
+
+[tasks."app:icon"]
+description = "Render the app icon (the app's icon scene) to app/assets/Helm.icns"
+dir = "app"
+run = """
+cargo build
+tmp=$(mktemp -d)
+./target/debug/helm-app --scene icon --size 1024x1024 --scale 1 --snap "$tmp/icon.png" >/dev/null
+mkdir "$tmp/Helm.iconset"
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$tmp/icon.png" --out "$tmp/Helm.iconset/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z $double $double "$tmp/icon.png" --out "$tmp/Helm.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$tmp/Helm.iconset" -o assets/Helm.icns
+rm -rf "$tmp"
+echo "wrote app/assets/Helm.icns"
+"""
+
+[tasks."app:install"]
+description = "macOS: build the app and install it as ~/Applications/Helm.app (Dock, Spotlight, Launchpad)"
+dir = "app"
+run = """
+cargo build --release
+# Rune's installer (scripts/mac-app) from the Rune checkout Cargo uses.
+rune_dir=$(cargo metadata --format-version 1 | python3 -c 'import json,sys,os; m=json.load(sys.stdin); print(next(os.path.dirname(os.path.dirname(os.path.dirname(p["manifest_path"]))) for p in m["packages"] if p["name"]=="rune"))')
+"$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns
+echo "installed ~/Applications/Helm.app (open it with: helm app)"
+"""

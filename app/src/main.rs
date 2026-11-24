@@ -36,8 +36,14 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
 
 type Scene = (&'static str, fn(&mut App));
 
-const SCENES: &[Scene] =
-    &[("bridge", sample::bridge), ("stream", sample::stream), ("captain", sample::captain), ("dialog", sample::dialog), ("offline", sample::offline)];
+const SCENES: &[Scene] = &[
+    ("bridge", sample::bridge),
+    ("stream", sample::stream),
+    ("captain", sample::captain),
+    ("dialog", sample::dialog),
+    ("offline", sample::offline),
+    ("icon", sample::icon),
+];
 
 fn main() {
     let spec = AppSpec {
@@ -49,7 +55,12 @@ fn main() {
         ..AppSpec::new("Helm", (1180.0, 760.0), App::default, view::view)
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    let app = rune::App::new(spec).chrome(chrome);
+    let mut app = rune::App::new(spec).chrome(chrome);
+    // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).
+    let args: Vec<String> = std::env::args().collect();
+    if args.windows(2).any(|w| w[0] == "--scene" && w[1] == "icon") {
+        app = app.window_options(rune::WindowOptions { transparent: true, ..Default::default() });
+    }
     let handle = app.handle();
     app.init(move || {
         let mut s = App::default();

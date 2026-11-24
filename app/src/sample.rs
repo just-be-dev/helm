@@ -124,3 +124,7 @@ pub fn offline(s: &mut App) {
     s.link = Link::Connecting { detail: "helmd is not answering (No such file or directory)".into() };
     s.bridge_error = Some("not connected to helmd".into());
 }
+
+pub fn icon(s: &mut App) {
+    s.icon_only = true;
+}

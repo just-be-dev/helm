@@ -40,7 +40,25 @@ static TOOLS: Icon = Icon {
     body: r#"<path d="M4 4H12M4 8H12M4 12H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
 };
 
+/// The app icon on Apple's 1024-point grid: an 824-point rounded square, the wheel in it.
+pub fn icon_view() -> El {
+    let top = rune::oklch(0.42, 0.09, 230.0);
+    let bottom = rune::oklch(0.24, 0.06, 250.0);
+    let tile = col()
+        .key("icon-tile")
+        .size(824.0, 824.0)
+        .radius(185.0)
+        .gradient(top, bottom)
+        .shadow(12.0, 28.0, rune::oklcha(0.0, 0.0, 0.0, 0.35))
+        .center()
+        .child(rune::icon(&WHEEL, 600.0).color(rune::oklch(0.97, 0.02, 85.0)));
+    col().key("icon").w_full().h_full().center().child(tile)
+}
+
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    if s.icon_only {
+        return icon_view();
+    }
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {

@@ -90,6 +90,35 @@ pub fn helm_bin() -> PathBuf {
     PathBuf::from("helm")
 }
 
+/// The user's login shell: `SHELL`, else the account's shell (`dscl`), else zsh.
+fn login_shell() -> PathBuf {
+    if let Some(shell) = std::env::var_os("SHELL").filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.exists()) {
+        return shell;
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    if let Ok(out) = Command::new("/usr/bin/dscl").args([".", "-read", &format!("/Users/{user}"), "UserShell"]).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(shell) = text.split_whitespace().nth(1).map(PathBuf::from).filter(|p| p.exists()) {
+            return shell;
+        }
+    }
+    PathBuf::from("/bin/zsh")
+}
+
+/// `helm daemon start`, run through the user's login shell. An app opened from Finder or the Dock
+/// gets launchd's bare PATH, without the `node` that runs `helm` and the `pi` helmd starts; the
+/// login shell sets up the same PATH (mise, Homebrew) a terminal has. The command string is valid
+/// in sh, bash, zsh and fish.
+fn daemon_start(bin: &std::path::Path) -> Command {
+    let quoted = format!("'{}'", bin.display().to_string().replace('\'', "'\\''"));
+    let mut cmd = Command::new(login_shell());
+    cmd.args(["-l", "-c", &format!("exec {quoted} daemon start")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.current_dir(home);
+    }
+    cmd
+}
+
 struct Inner<S: 'static> {
     dispatch: Dispatch<S>,
     on_link: fn(&mut S, &mut Tx, Link),
@@ -182,10 +211,10 @@ fn run<S: 'static>(inner: Arc<Inner<S>>, paths: HelmPaths) {
                     last_start = Some(Instant::now());
                     link(&inner, Link::Connecting { detail: "starting helmd…".into() });
                     let bin = helm_bin();
-                    let status =
-                        Command::new(&bin).args(["daemon", "start"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-                    if let Err(e) = status {
-                        link(&inner, Link::Connecting { detail: format!("could not run {} daemon start: {e}", bin.display()) });
+                    match daemon_start(&bin).status() {
+                        Ok(status) if status.success() => {}
+                        Ok(status) => link(&inner, Link::Connecting { detail: format!("{} daemon start failed ({status})", bin.display()) }),
+                        Err(e) => link(&inner, Link::Connecting { detail: format!("could not run {} daemon start: {e}", bin.display()) }),
                     }
                     continue;
                 } else {
