@@ -59,4 +59,4 @@ Kept by the orchestrating session.
 - [x] WP7 Integration (merged; open items in INTEGRATION.md)
 - [x] WP8 Review (merged)
 - [x] WP9 Fix pass after the review (merged)
-- [ ] WP10 The Helm app (bridge host in helmd, Rune client in `app/`)
+- [x] WP10 The Helm app (bridge host in helmd, Rune client in `app/`; open items in INTEGRATION.md)

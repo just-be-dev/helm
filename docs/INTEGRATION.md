@@ -22,7 +22,22 @@ settled, and delete the file when it is empty.
 - **Pi versions.** Developed against Pi 1.5.2; the WP9 live tests and end-to-end run used Pi
   1.6.0 (the version on the machine's `PATH`). Nothing else was tried.
 
+- **The Helm app (WP10) on platforms other than macOS.** Built and run on macOS (Apple
+  silicon, Rune's Metal backend) only. Verified there: helmd's bridge host with the real `pi` 1.6.0
+  (`test/live/bridge-host.live.ts`: a bridge command handled without a model turn, an escalation
+  to Haiku 4.5 streamed and read back from the session file), and the app itself against a real
+  helmd through Rune's `--realtime --script` (`HELM_APP_CONNECT=1`): a captain created through the
+  bridge model, an `@notes` message typed in the composer routed by address, the captain's reply
+  drawn as a card, the captain pane and a thread transcript, and `/captain delete`'s confirmation
+  relayed as a dialog. Not verified: a real window clicked by a person (the machine gave no
+  accessibility or screen-recording permission), Linux.
+
 ## Known limits (accepted for now)
+
+- **The app's bridge and the terminal bridge take turns.** Two Pi processes must not write one
+  session file, so `helm` refuses while the app is open and the host refuses while a terminal
+  bridge is connected (DESIGN.md "The Helm app"). The host recognises its own child by the pid in
+  `hello`; a `pi` started through a wrapper that does not exec would look like a terminal bridge.
 
 - **Children can act as the user.** Captain and crew children run model-written shell commands
   as the same user, with `HELM_HOME` in their environment; they can connect as `cli` (no token)
