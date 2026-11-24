@@ -417,6 +417,91 @@ describe("bridge module", () => {
 		assert.ok(pi.rec.notifications.some((n) => /could not record the correction/u.test(n.message)));
 	});
 
+	it("an @address to a captain that does not exist creates it, with the message as its first", async () => {
+		const result = await pi.input("@release-notes write the notes for 0.4");
+		assert.equal(result.action, "handled", "no bridge model turn");
+		assert.equal(classifier.inputs.length, 0);
+		assert.equal(pi.messagesOf(ROUTE_HINT).length, 0, "not escalated");
+		assert.equal(world.creates.length, 1);
+		const create = world.creates[0]!;
+		assert.equal(create.name, "release-notes");
+		assert.match(create.purpose, /^Created on demand .*"write the notes for 0\.4"/u);
+		assert.equal(create.firstMessage, "write the notes for 0.4");
+		assert.ok(create.messageId, "the reply comes back to this message");
+		assert.equal(world.captains.get("release-notes")?.captain.state, "active");
+		const routed = pi.messagesOf(HELM_MESSAGE.routed);
+		assert.equal(routed.length, 1);
+		assert.equal((routed[0]?.details as { captainId: string } | undefined)?.captainId, "release-notes");
+		assert.equal(bridge.state.lastUserMessage?.routedTo, "release-notes");
+		const logged = await waitFor(() => decisions().find((d) => d.messageId === create.messageId));
+		assert.equal(logged.step, "address");
+		assert.equal(logged.target, "release-notes");
+		assert.ok(
+			pi.rec.entries.some(
+				(e) => e.customType === HELM_MESSAGE.notice && /Helm created release-notes/u.test(JSON.stringify(e.data)),
+			),
+		);
+		// Its answer shows; the next message goes to the existing captain, not to a second one.
+		world.reply("release-notes", "On it.", { inReplyTo: create.messageId! });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+		await pi.input("@release-notes also 0.3");
+		assert.equal(world.creates.length, 1);
+		assert.equal(world.sends.at(-1)?.captainId, "release-notes");
+		// An existing captain is unaffected.
+		await pi.input("@board fix it");
+		assert.equal(world.creates.length, 1);
+		assert.equal(world.sends.at(-1)?.captainId, "board");
+	});
+
+	it("does not create a captain over an archived one, or for @types/node: the message escalates or classifies", async () => {
+		world.captains.get("docs")!.captain.state = "archived";
+		const result = await pi.input("@docs fix the changelog");
+		assert.equal(result.action, "continue", "escalated to the bridge model");
+		assert.equal(world.creates.length, 0);
+		const hint = pi.messagesOf(ROUTE_HINT).at(-1)?.details as { reason: string; note: string };
+		assert.equal(hint.reason, "unknown-captain");
+		assert.match(hint.note, /archived/u);
+		await pi.input("@types/node is outdated");
+		assert.equal(world.creates.length, 0);
+	});
+
+	it("/to and /reroute create a captain that does not exist; ambiguous references still ask", async () => {
+		await pi.commands.get("to")!.handler("notes !steer add a tag command", pi.ctx());
+		assert.equal(world.creates[0]?.name, "notes");
+		assert.equal(world.creates[0]?.firstMessage, "add a tag command");
+		assert.equal(world.sends.length, 0, "the first message goes with captain.create");
+		assert.equal(bridge.state.lastUserMessage?.routedTo, "notes");
+
+		await pi.input("@board update the changelog");
+		const messageId = world.sends.at(-1)!.messageId;
+		await pi.commands.get("reroute")!.handler("changelog", pi.ctx());
+		assert.equal(world.creates[1]?.name, "changelog");
+		assert.equal(world.creates[1]?.firstMessage, undefined, "the message moves by routing.correct");
+		assert.deepEqual(world.corrections.at(-1), { messageId, toCaptainId: "changelog", resend: true });
+
+		world.add("bonsai", "Bonsai", "Trees");
+		await pi.commands.get("to")!.handler("bo hi", pi.ctx());
+		assert.equal(world.creates.length, 2);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /matches board, bonsai/u);
+	});
+
+	it("reading, changing or removing a captain that does not exist still fails and creates nothing", async () => {
+		for (const args of ["show nobody", "set nobody --thinking low", "archive nobody", "delete nobody --yes"]) {
+			await pi.commands.get("captain")!.handler(args, pi.ctx());
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /no captain "nobody"/u, args);
+		}
+		for (const [tool, params] of [
+			["helm_captain_archive", { captain: "nobody" }],
+			["helm_digest", { captain: "nobody" }],
+			["helm_route", { captain: "nobody", message: "hi" }],
+		] as const) {
+			const result = (await pi.tools.get(tool)!.execute("t", params)) as { isError?: boolean };
+			assert.equal(result.isError, true, tool);
+		}
+		assert.equal(world.creates.length, 0);
+		assert.equal(world.captains.has("nobody"), false);
+	});
+
 	it("/to sends with a delivery mode; /captain new and list work from an empty state", async () => {
 		await pi.commands.get("to")!.handler("docs !steer stop and summarize", pi.ctx());
 		assert.equal(world.sends[0]?.mode, "steer");

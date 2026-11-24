@@ -46,7 +46,10 @@ export type AddressOutcome =
 	| { kind: "match"; captain: RouteCaptain; body: string; mode?: DeliveryMode; ref: string }
 	/** More than one captain fits the reference: ask the user to pick. */
 	| { kind: "ambiguous"; candidates: RouteCaptain[]; body: string; mode?: DeliveryMode; ref: string }
-	/** `captain=Name` named no captain (an unmatched `@word` is not an address; it may be a package or a handle). */
+	/**
+	 * The address (`@name` or `captain=Name`) names no active captain: the bridge creates one by
+	 * that name (`src/protocol/auto-captain.ts`). `@types/node` and `@board's` are not addresses.
+	 */
 	| { kind: "unknown"; body: string; mode?: DeliveryMode; ref: string };
 
 const TRAILING_PUNCTUATION = /[,:;.!?]+$/u;
@@ -99,7 +102,7 @@ export function parseAddress(text: string, captains: readonly RouteCaptain[]): A
 		const at = /^@([\p{L}\p{N}][\p{L}\p{N}_.-]*)(?=[\s,:;!?]|$)/u.exec(rest);
 		if (at) {
 			const candidate = at[1]!.replace(TRAILING_PUNCTUATION, "");
-			if (matchCaptains(candidate, captains).length === 0) break; // not an address
+			if (!candidate) break;
 			ref = candidate;
 			rest = rest.slice(at[0].length).replace(/^[\s,:]+/u, "");
 			continue;
@@ -119,7 +122,6 @@ export function parseAddress(text: string, captains: readonly RouteCaptain[]): A
 	const matches = matchCaptains(ref, captains);
 	if (matches.length === 1) return withMode({ kind: "match" as const, captain: matches[0]!, body, ref });
 	if (matches.length > 1) return withMode({ kind: "ambiguous" as const, candidates: matches, body, ref });
-	// Only `captain=` reaches here: an unmatched @word was left as plain text above.
 	return withMode({ kind: "unknown" as const, body, ref });
 }
 
@@ -152,7 +154,7 @@ export type EscalationReason =
 	| "unclear"
 	/** `@ref` or `captain=` fits several captains and the user did not pick one. */
 	| "ambiguous-address"
-	/** `captain=Name` named no captain. */
+	/** The address named no captain, and creating one failed (archived, invalid name, helmd refused). Set by the caller. */
 	| "unknown-captain"
 	/** The message has images, which `captain.send` cannot carry. */
 	| "images"
@@ -185,6 +187,11 @@ export type RouteDecision =
 			/** One line for the routing log and the model's hint. */
 			note: string;
 	  }
+	/**
+	 * The address names no captain: create one by that name (`ref`) with `text` as its first
+	 * message. The caller escalates ("unknown-captain") when creating fails.
+	 */
+	| { action: "create"; step: "address"; ref: string; text: string; mode: DeliveryMode }
 	/** Nothing to send (e.g. `@board` with no text). The caller tells the user; no model turn. */
 	| { action: "reject"; text: string; note: string };
 
@@ -264,13 +271,16 @@ export function decideRoute(input: DecideInput): RouteDecision {
 		};
 	}
 	if (address.kind === "unknown") {
-		return {
-			action: "escalate",
-			reason: "unknown-captain",
-			text,
-			...base,
-			note: `no captain named "${address.ref}"`,
-		};
+		if (!text) return { action: "reject", text, note: `nothing to send to "${address.ref}"` };
+		if (input.hasImages)
+			return {
+				action: "escalate",
+				reason: "images",
+				text,
+				...base,
+				note: `addressed to "${address.ref}", which is no captain yet, but images cannot be forwarded to a captain`,
+			};
+		return { action: "create", step: "address", ref: address.ref, text, mode: mode ?? "queue" };
 	}
 
 	if (!text) return { action: "reject", text, note: "empty message" };

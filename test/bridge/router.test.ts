@@ -71,12 +71,17 @@ describe("router: address", () => {
 		assert.equal(d.body, "rotate keys");
 	});
 
-	it("an @word that names no captain is plain text, but an unknown captain= is an error", () => {
+	it("an @name or captain= that names no captain is an unknown address; @types/node and @board's are text", () => {
 		const a = parseAddress("@types/node is broken again", captains);
 		assert.equal(a.kind, "none");
 		assert.equal(a.body, "@types/node is broken again");
+		assert.equal(parseAddress("@board's tests fail", captains).kind, "none");
 		const b = parseAddress("captain=Nobody do it", captains);
 		assert.equal(b.kind, "unknown");
+		const c = parseAddress("@release-notes, !steer write them", captains);
+		assert.equal(c.kind === "unknown" && c.ref, "release-notes");
+		assert.equal(c.body, "write them");
+		assert.equal(c.mode, "steer");
 	});
 
 	it("needsClassifier: only unaddressed text with captains and no images", () => {
@@ -174,12 +179,17 @@ describe("router: decision", () => {
 		assert.equal(d.action === "route" && d.captainId, "helm");
 	});
 
-	it("ambiguous and unknown addresses escalate with candidates", () => {
+	it("an ambiguous address escalates with candidates; an unknown one creates the captain", () => {
 		const bo: RouteCaptain = { id: "bonsai", name: "Bonsai", purpose: "Trees", needsYou: [] };
 		const d = decideRoute({ text: "@bo hi", captains: [board, bo], scores: undefined, config });
 		assert.equal(d.action === "escalate" && d.reason, "ambiguous-address");
 		assert.deepEqual(d.action === "escalate" && d.candidates, ["board", "bonsai"]);
 		const u = decideRoute({ text: "captain=Nobody hi", captains, scores: undefined, config });
-		assert.equal(u.action === "escalate" && u.reason, "unknown-captain");
+		assert.deepEqual(u, { action: "create", step: "address", ref: "Nobody", text: "hi", mode: "queue" });
+		const at = decideRoute({ text: "@notes !steer add a tag", captains: [], scores: undefined, config });
+		assert.deepEqual(at, { action: "create", step: "address", ref: "notes", text: "add a tag", mode: "steer" });
+		assert.equal(decideRoute({ text: "@notes", captains, scores: undefined, config }).action, "reject");
+		const img = decideRoute({ text: "@notes look", captains, scores: undefined, config, hasImages: true });
+		assert.equal(img.action === "escalate" && img.reason, "images");
 	});
 });

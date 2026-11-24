@@ -143,7 +143,8 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 	});
 
 	pi.registerCommand(TO, {
-		description: "Send a message to a captain: /to <captain> [!steer|!interrupt] <message>",
+		description:
+			"Send a message to a captain (created when none has that name): /to <captain> [!steer|!interrupt] <message>",
 		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : captainCompletions(bridge, prefix)),
 		async handler(args, ctx) {
 			bridge.bind(ctx);
@@ -152,15 +153,20 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 			if (!first || !text.trim()) return say(ctx, "Usage: /to <captain> [!steer|!interrupt] <message>", "warning");
 			try {
 				const target = await bridge.resolveCaptain(first);
-				if (!target.ok) return say(ctx, target.error, "warning");
-				await bridge.sendToCaptain({
-					captainId: target.captain.captain.id,
+				const message = {
 					text: text.trim(),
 					mode,
 					messageId: `m-${randomUUID()}`,
 					step: "command",
 					note: "/to",
-				});
+				} as const;
+				if (!target.ok) {
+					if (target.ambiguous) return say(ctx, target.error, "warning");
+					// No captain by that name: create it, with this message as its first.
+					await bridge.createCaptainFor(first, message);
+					return;
+				}
+				await bridge.sendToCaptain({ ...message, captainId: target.captain.captain.id });
 			} catch (error) {
 				say(ctx, `Not sent: ${errorText(error)}. Your message: ${text.trim()}`, "error");
 				ctx.ui.setEditorText(`/to ${args}`);
@@ -169,7 +175,8 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 	});
 
 	pi.registerCommand(REROUTE, {
-		description: "Move your last message to another captain and record the correction: /reroute <captain>",
+		description:
+			"Move your last message to another captain (created when none has that name) and record the correction: /reroute <captain>",
 		getArgumentCompletions: (prefix) => captainCompletions(bridge, prefix),
 		async handler(args, ctx) {
 			bridge.bind(ctx);
@@ -361,9 +368,11 @@ async function reroute(bridge: Bridge, ctx: ExtensionCommandContext, ref: string
 	const last = bridge.state.lastUserMessage;
 	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
 	const target = await bridge.resolveCaptain(ref);
-	if (!target.ok) return say(ctx, target.error, "warning");
-	const toId = target.captain.captain.id;
-	const toName = target.captain.captain.name;
+	if (!target.ok && target.ambiguous) return say(ctx, target.error, "warning");
+	// No captain by that name: create it (setup note only); the message moves to it below.
+	const to = target.ok ? target.captain.captain : await bridge.createCaptainFor(ref);
+	const toId = to.id;
+	const toName = to.name;
 	if (last.routedTo === toId) return say(ctx, `Your last message already went to ${toName}.`);
 	const client = await bridge.client();
 	const from = last.routedTo;

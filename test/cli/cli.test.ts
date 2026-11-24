@@ -7,11 +7,13 @@ import { classifierProviders, parseModelList } from "../../src/cli/doctor.ts";
 import type { CliIO } from "../../src/cli/io.ts";
 import { parseSendArgs, runCli } from "../../src/cli/main.ts";
 import { findPi, PiNotFoundError } from "../../src/cli/pi.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { socketAlive } from "../../src/daemon/lock.ts";
 import type { CaptainInfo } from "../../src/protocol/methods.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { startTestHelm, type TestHelm } from "../captain/harness.ts";
+import { boot, type Harness } from "../supervisor/harness.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 /** A CLI IO that records output. */
@@ -190,6 +192,21 @@ describe("CLI against helmd", () => {
 		assert.equal(io.out.join(""), "Board heard: from stdin\n");
 
 		await assert.rejects(runCli(["send", "board", "x", "--mode", "shout"], captureIO(env)), /--mode must be one of/);
+		assert.equal(
+			helm.calls.some((c) => c.method === "captain.create"),
+			false,
+			"an existing captain is sent to",
+		);
+	});
+
+	it("send to an ambiguous reference refuses; reading or changing a missing captain fails and creates nothing", async () => {
+		await assert.rejects(runCli(["digest", "nobody"], captureIO(env)), /no captain matches "nobody"/);
+		await assert.rejects(runCli(["threads", "nobody"], captureIO(env)), /no captain matches "nobody"/);
+		await assert.rejects(runCli(["worktrees", "nobody"], captureIO(env)), /no captain matches "nobody"/);
+		assert.equal(
+			helm.calls.some((c) => c.method === "captain.create"),
+			false,
+		);
 	});
 
 	it("send: options go before the message or after all of it; a dash word inside it is an error, never cut short", async () => {
@@ -470,5 +487,59 @@ describe("helm daemon", () => {
 			await runCli(["daemon", "stop", "--force"], captureIO(env));
 			cleanup();
 		}
+	});
+});
+
+describe("helm send to a captain that does not exist", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness | undefined;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-cli-auto-"));
+	});
+	afterEach(async () => {
+		await h?.close();
+		h = undefined;
+		cleanup();
+	});
+
+	it("creates it through helmd, delivers the message as its first, and --wait prints the reply", async () => {
+		const world = new FakePiWorld({
+			respond: ({ text }) => (text.endsWith("write the notes for 0.4") ? "Notes drafted." : "ok"),
+		});
+		h = await boot(home, { world });
+		await h.client.request("captain.create", { name: "Board", purpose: "The board app" });
+		const env = testEnv(home);
+		const io = captureIO(env);
+		assert.equal(
+			await runCli(["send", "Release Notes", "write the notes for 0.4", "--wait", "--timeout", "10"], io),
+			0,
+		);
+		assert.equal(io.out.join(""), "Notes drafted.\n");
+		assert.match(
+			io.err.join(""),
+			/no captain matched "Release Notes", so helm created Release Notes \(release-notes\)/u,
+		);
+		const created = h.ctx.store.getCaptain("release-notes");
+		assert.ok(created, "a real captain with its Drive and thread");
+		assert.equal(created.name, "Release Notes");
+		assert.match(created.purpose, /^Created on demand/u);
+		assert.ok(h.ctx.store.getThread("release-notes-captain"));
+		const message = await h.event("captain.message", (e) => e.captainId === "release-notes");
+		assert.equal(message.source, "user");
+		assert.equal(message.text, "write the notes for 0.4");
+
+		// The next send goes to it; the existing captain is untouched.
+		const again = captureIO(env);
+		assert.equal(await runCli(["send", "release", "and 0.3", "--json"], again), 0);
+		assert.equal(JSON.parse(again.out.join("")).captainId, "release-notes");
+		assert.equal(h.ctx.store.listCaptains().length, 2);
+
+		// Changing a captain that does not exist still fails.
+		await assert.rejects(
+			runCli(["captain", "set", "nobody", "--thinking", "low"], captureIO(env)),
+			/no captain matches/u,
+		);
+		assert.equal(h.ctx.store.getCaptain("nobody"), undefined);
 	});
 });

@@ -45,7 +45,8 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
-  helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin)
+  helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
+                                creates the captain when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:

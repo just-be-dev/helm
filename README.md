@@ -199,7 +199,9 @@ that into its `CREW.md` for every crew thread.
 
 Messages without an `@` are routed for you: by the classifier if you have set one up, else by
 the bridge model, which picks a captain or asks you. You can always force it with `@alias` or
-`/to <captain> …`, and undo a wrong guess with `/reroute <captain>`.
+`/to <captain> …`, and undo a wrong guess with `/reroute <captain>`. Addressing a captain that
+does not exist yet (`@release-notes write the notes for 0.4`) creates it, with your message as
+its first task; tell the bridge what it owns afterwards so the router knows.
 
 **4. Watch it, and read the digest.** The widget updates as things happen (the text is whatever your captain writes into its digest):
 

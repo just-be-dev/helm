@@ -72,7 +72,8 @@ Three kinds of process, one package:
    commands (`status`, `digest`, `captains`, `threads`, `worktrees`) never start helmd (that
    resumes interrupted work, which costs money); they exit 3 with "helmd is not running" or
    "helmd is stopped". `helm send` reads its options before or after the message, never inside
-   it, and refuses a dash word in the middle instead of taking it as an option.
+   it, and refuses a dash word in the middle instead of taking it as an option. `helm send` to a
+   name that matches no captain creates one (see "Captains created on demand").
 
    *Verified in WP5* against Pi 1.5.2: the launcher runs
    `pi --session-dir ~/.helm/bridge/sessions --continue --model <models.bridge> -e <extension>
@@ -225,10 +226,12 @@ wins.
 1. **Commands.** Pi runs `/…` extension commands before `input` fires.
 2. **Explicit address.** `@board fix the flaky e2e test` or `captain=Board …` goes to that
    captain. Matching accepts the alias, the slug, the start of the name (two characters or
-   more), or a whole word of it; more than one match asks you to pick. An `@word` that names no
-   captain is ordinary text, and so is one that does not end at whitespace, `,` `:` `;` `!` `?`
-   or the end of the text (*WP8:* `@types/node` was routed to a captain named "Types…"; `@board's`
-   is text too); an unknown `captain=Name` escalates. `!queue` or
+   more), or a whole word of it; more than one match asks you to pick. An `@word` that does not
+   end at whitespace, `,` `:` `;` `!` `?` or the end of the text is ordinary text (*WP8:*
+   `@types/node` was routed to a captain named "Types…"; `@board's` is text too). An `@name` or
+   `captain=Name` that names no captain **creates** one (see "Captains created on demand" below);
+   when that fails (the name matches an archived captain, helmd refuses) the message escalates
+   with reason `unknown-captain`. `!queue` or
    `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
@@ -808,6 +811,26 @@ message and the captain's answer shows in the bridge; the escalation counts as r
 captain (routing line and `routing.log` decision).
 
 `/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
+
+**Captains created on demand.** Sending to a captain that does not exist creates it rather than
+failing: an `@name …` or `captain=Name …` address, `/to <name> …`, `/reroute <name>`, and
+`helm send <name> …`. "Does not exist" means the reference matches no captain at all, archived
+ones included: an ambiguous reference still asks (or fails), and one that matches only an
+archived captain fails with "unarchive it" instead of creating a second one. The bridge
+(`Bridge.createCaptainFor`) and the CLI build the params with `src/protocol/auto-captain.ts`
+and call the ordinary `captain.create`, so the name rules, Drive, thread and setup note are the
+same as for any captain: the name is the reference as typed (without `@`), the id its slug, and
+the purpose a placeholder that says the captain was created on demand and quotes the first
+message (the router's only signal until someone sets a real purpose with `helm_captain_update`;
+the bridge prompt tells the model to). The message goes as `firstMessage` with the message id,
+so it is delivered as the user's and its answer shows in the bridge; the bridge shows the
+routing line, logs the decision (step `address` or `command`), and adds a notice saying it
+created the captain. `/reroute` creates the captain with only the setup note, then moves the
+message with `routing.correct`. Nothing else creates a captain: reading (`/captain show`,
+`helm digest`, `helm threads`, `helm_digest`), changing (`/captain set`, `helm captain set`,
+`helm_captain_update`), removing (`archive`, `unarchive`, `delete`), the bridge model's
+`helm_route` (it has `helm_captain_create`, with a real purpose), and helmd's own methods
+(`captain.send` with an unknown id is still `NotFound`) all fail on a missing captain as before.
 `/reroute <captain>` calls `routing.correct` (resend) for your last message and shows the
 delivery mode helmd used; helmd tells the original captain the message moved ("Moved to Docs;
 Board was told to drop it." when `fromNotified`). When helmd lacks it, the bridge resends with `captain.send` and

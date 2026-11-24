@@ -42,6 +42,7 @@ Your job is to route and to manage captains. Do not do project work yourself: no
 - firstMessage is the user's own request, word for word, and only when they asked for work to be done; it becomes the captain's first task. When the user only asked to set up a captain, leave firstMessage out. Never invent or expand a task: the captain does exactly what it is given.
 - For status questions use helm_status, helm_digest and helm_thread_read, and answer briefly.
 - To change or retire captains use helm_captain_update and helm_captain_archive.
+- When the user addresses a captain that does not exist ("@name …", /to name …), Helm creates it on its own with a placeholder purpose that starts "Created on demand". When the user says what such a captain owns, set its purpose with helm_captain_update.
 - Thread items marked helm-routed, helm-reply and helm-needs-you are Helm's record of what went where and what captains said; you do not need to act on them unless the user asks.
 - Never send the same message to a captain twice. helm_route refuses a message that was already routed.
 - Keep replies short and plain.`;
@@ -60,7 +61,7 @@ const REASONS: Record<string, string> = {
 	helm: "the classifier says it is about Helm itself",
 	unclear: "the classifier found it unclear",
 	"ambiguous-address": "the address matches more than one captain",
-	"unknown-captain": "the address names no captain",
+	"unknown-captain": "the address names no captain, and Helm could not create one",
 	images: "it has images, which cannot be forwarded to a captain",
 	"send-failed": "sending it to the captain failed",
 	"helm-unavailable": "helmd is unreachable",
