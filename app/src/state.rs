@@ -100,6 +100,18 @@ impl Default for App {
     }
 }
 
+/// What to tell the user when a `bridge.*` call fails.
+pub fn bridge_error_text(e: &crate::client::RpcError) -> String {
+    match e.code {
+        codes::OFFLINE => "not connected to helmd".into(),
+        // helmd from before the bridge host (WP10): it has no bridge.* methods.
+        codes::METHOD_NOT_FOUND => {
+            "this helmd is older than the app and cannot host the bridge: restart it from a checkout that has the bridge host (helm daemon stop, then helm daemon start)".into()
+        }
+        _ => e.message.clone(),
+    }
+}
+
 fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
     serde_json::from_value(value).unwrap_or_default()
 }
@@ -144,7 +156,7 @@ impl App {
                 }
                 s.read_bridge();
             }
-            Err(e) => s.bridge_error = Some(e.message),
+            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
         });
         s.refresh_status();
         s.read_bridge();
@@ -386,7 +398,7 @@ impl App {
                     if s.draft.text.is_empty() {
                         s.draft = TextEdit::new(draft);
                     }
-                    s.bridge_error = Some(if e.code == codes::OFFLINE { "not connected to helmd".into() } else { e.message });
+                    s.bridge_error = Some(bridge_error_text(&e));
                 }
             }
         });
@@ -405,7 +417,7 @@ impl App {
                 s.read_bridge();
             }
             Ok(_) => {}
-            Err(e) => s.bridge_error = Some(e.message),
+            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
         });
     }
 
@@ -418,7 +430,7 @@ impl App {
                 }
                 s.read_bridge();
             }
-            Err(e) => s.bridge_error = Some(e.message),
+            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
         });
     }
 
@@ -498,6 +510,12 @@ mod tests {
             true,
         );
         assert_eq!(s.items.len(), 1, "another session replaces the transcript");
+    }
+
+    #[test]
+    fn an_old_helmd_is_named_as_such() {
+        let e = crate::client::RpcError { code: codes::METHOD_NOT_FOUND, message: "unknown method bridge.open".into() };
+        assert!(bridge_error_text(&e).contains("older than the app"));
     }
 
     #[test]

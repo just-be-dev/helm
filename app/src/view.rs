@@ -539,7 +539,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .key("composer-field");
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
     if let Some(err) = &s.bridge_error {
-        actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).truncate().grow(1.0).shrink());
+        actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).wrap().grow(1.0).shrink());
         if s.connected() && s.bridge.status != "ready" {
             actions = actions.child(
                 Button::new("Retry")

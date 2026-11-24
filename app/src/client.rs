@@ -37,6 +37,7 @@ pub type Reply = Result<Value, RpcError>;
 
 /// Error codes from src/protocol/errors.ts the app reacts to.
 pub mod codes {
+    pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const OFFLINE: i64 = -1;
 }
 
