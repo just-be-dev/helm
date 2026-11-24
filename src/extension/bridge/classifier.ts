@@ -258,6 +258,41 @@ export function addClefSelector(payload: unknown): WorkersAiRunPayload | undefin
 	return { ...envelope, model: match[0], input: { model: match[1], ...input } };
 }
 
+/** How a provider's classifier models get credentials in Pi (Pi's docs/models.md, "Use classifier models"). */
+const CREDENTIAL_HINTS: Record<string, string> = {
+	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID",
+	openrouter: "OPENROUTER_API_KEY or /login openrouter",
+	typesafe: "TYPESAFE_API_KEY",
+	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
+	opencode: "OPENCODE_API_KEY",
+	openai: "OPENAI_API_KEY",
+	"github-copilot": "COPILOT_GITHUB_TOKEN or /login github-copilot",
+};
+
+/**
+ * Why no classifier could be used, per candidate, with what would make the skipped ones work:
+ * "no classifier available: a/x (no credentials), b/y (not in Pi's catalog); set ENV_A".
+ */
+export function unavailableReason(tried: ClassifierDescription["tried"]): string {
+	if (tried.length === 0) return "no classifier available (router.classifiers is empty)";
+	const label = {
+		"no-credentials": "no credentials",
+		"unknown-model": "not in Pi's catalog",
+		invalid: "not provider/id",
+	};
+	const parts = tried.map((t) => (t.status === "available" ? t.model : `${t.model} (${label[t.status]})`));
+	const hints = [
+		...new Set(
+			tried
+				.filter((t) => t.status === "no-credentials")
+				.map((t) => CREDENTIAL_HINTS[parseModelRef(t.model)?.provider ?? ""])
+				.filter((h): h is string => h !== undefined),
+		),
+	];
+	const fix = hints.length > 0 ? `; set ${hints.join(", or ")} in the bridge's environment` : "";
+	return `no classifier available: ${parts.join(", ")}${fix}`;
+}
+
 /** Short display label of a classifier model. */
 export function classifierLabelFor(modelId: string): string {
 	const id = modelId.toLowerCase();
@@ -405,7 +440,7 @@ export class PiRegistryClassifier implements RouteClassifier {
 				const resolved = await this.resolve();
 				const model = resolved.model;
 				if (!model) {
-					this.lastError = `no classifier available (tried ${this.options.candidates.join(", ") || "none"})`;
+					this.lastError = unavailableReason(resolved.description.tried);
 					return undefined;
 				}
 				const context = buildClassifierContext(input);
