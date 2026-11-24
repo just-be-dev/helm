@@ -1,0 +1,66 @@
+//! The Helm app: a native window for Helm, built with Rune (docs/DESIGN.md "The Helm app").
+//!
+//! It talks to helmd over its socket: the bridge chat through the bridge host (`bridge.*`), and
+//! captains, threads and digests through the ordinary methods. Routing stays in helmd.
+//!
+//! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
+//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, stream, captain, dialog, offline).
+//! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
+
+#![forbid(unsafe_code)]
+
+mod client;
+mod protocol;
+mod sample;
+mod state;
+mod view;
+
+use std::sync::Arc;
+
+use rune::{AppSpec, Chrome, KeyEvent, Tx};
+
+use crate::client::{Client, Dispatch, HelmPaths};
+use crate::state::App;
+
+fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if rune_kit::shell::is_sidebar_toggle(ev) {
+        s.sidebar.toggle();
+        return true;
+    }
+    if ev.is_command('.') {
+        s.abort();
+        return true;
+    }
+    false
+}
+
+type Scene = (&'static str, fn(&mut App));
+
+const SCENES: &[Scene] =
+    &[("bridge", sample::bridge), ("stream", sample::stream), ("captain", sample::captain), ("dialog", sample::dialog), ("offline", sample::offline)];
+
+fn main() {
+    let spec = AppSpec {
+        on_key: Some(on_key),
+        scenes: SCENES,
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        min_size: Some((720.0, 480.0)),
+        ..AppSpec::new("Helm", (1180.0, 760.0), App::default, view::view)
+    };
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    let app = rune::App::new(spec).chrome(chrome);
+    let handle = app.handle();
+    app.init(move || {
+        let mut s = App::default();
+        // Headless runs (snapshots, scripts) draw sample scenes and never touch helmd, unless
+        // HELM_APP_CONNECT=1 (with Rune's --realtime, a scripted run against a real helmd).
+        let connect = std::env::var("HELM_APP_CONNECT").is_ok_and(|v| v == "1");
+        if !rune::tooling::is_headless() || connect {
+            let dispatch: Dispatch<App> = Arc::new(move |job| handle.update(job));
+            s.client = Some(Client::start(HelmPaths::from_env(), dispatch, App::on_link, App::on_notification));
+        }
+        s
+    })
+    .run();
+}

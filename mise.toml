@@ -4,6 +4,8 @@ pin = true
 
 [tools]
 node = "24.18.1"
+# The Helm app (app/) builds with Rune, which pins this toolchain.
+rust = "1.99.1"
 
 [hooks]
 postinstall = "npm install"
@@ -59,3 +61,34 @@ depends = ["typecheck", "lint", "test", "format:check"]
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
 run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/templates dist/extension/captain/"
+
+# ---------------------------------------------------------------- the Helm app (app/, Rust + Rune)
+
+[tasks."app:build"]
+description = "Build the Helm app (release)"
+dir = "app"
+run = "cargo build --release"
+
+[tasks."app:run"]
+description = "Open the Helm app (starts helmd if needed)"
+dir = "app"
+run = "cargo run --release"
+
+[tasks."app:check"]
+description = "Format check, clippy, and unit tests of the Helm app"
+dir = "app"
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+
+[tasks."app:snap"]
+description = "Render the app's sample scenes headless to app/target/snaps (no helmd needed)"
+dir = "app"
+run = """
+cargo build --release
+mkdir -p target/snaps
+for scene in bridge stream captain dialog offline; do
+  for theme in dark light; do
+    ./target/release/helm-app --scene "$scene" --theme "$theme" --settle --snap "target/snaps/$scene-$theme.png" >/dev/null
+  done
+done
+ls target/snaps
+"""

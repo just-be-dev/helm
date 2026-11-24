@@ -15,6 +15,8 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `mise run test:live` | live end-to-end tests against the real `pi` (cheap Anthropic calls); not part of `check` |
 | `mise run format` | apply Biome formatting |
 | `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
+| `mise run app:check` | the Helm app (`app/`, Rust + Rune): `cargo fmt --check`, clippy with `-D warnings`, unit tests. Run it for changes under `app/` or to the protocol it reads. |
+| `mise run app:run` / `app:snap` | open the app / render its sample scenes headless to `app/target/snaps` |
 
 ## Runtime: Node 24+, TypeScript run directly
 
@@ -62,6 +64,8 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/extension/captain/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |
 | `src/extension/crew/` | WP5 | entry: `register(pi, helm)` |
 | `src/cli/`, `bin/helm` | WP5 | |
+| `src/daemon/bridge-host/`, `src/protocol/bridge.ts` | WP10 | helmd runs the bridge for the app; `bridge.*` methods and `bridge.event` notifications. |
+| `app/` | WP10 | The Helm app: Rust + Rune. Mirrors the protocol fields it reads in `app/src/protocol.rs`; add new optional fields there with `#[serde(default)]`. |
 | `test/<area>/` | the area's owner | |
 
 If you genuinely need a protocol change in WP2–WP5, prefer adding an optional field or a new
@@ -107,6 +111,17 @@ integration session can reconcile parallel branches.
   `session_shutdown`. Register your own cleanup with `helm.onShutdown()`.
 - **Events.** `client.subscribe({ sinceSeq }, onEvent)` replays then streams; it survives
   reconnects and never delivers a seq twice. The bridge persists the last shown seq itself.
+
+## The Helm app (`app/`)
+
+- Rust, edition 2024, the toolchain Rune pins (`rust` in `mise.toml`, `app/rust-toolchain.toml`).
+  Rune is a git dependency pinned to one rev of its `dev` branch; its `[patch.crates-io]` list in
+  `app/Cargo.toml` must stay at the same rev (copy Rune's list when bumping).
+- The app holds no Helm logic beyond display: routing is helmd's (the bridge host). It connects
+  as `cli` (client name `helm-app`); every reply and notification reaches the UI thread through
+  `AppHandle::update`, so state is only touched between frames.
+- Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
+  sample scenes live in `app/src/sample.rs`. Check visual changes with `mise run app:snap`.
 
 ## Testing
 

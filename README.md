@@ -240,6 +240,27 @@ says it is stopped instead of starting it. `helm daemon start` (or `helm`) start
 it then resumes whatever was interrupted. After a reboot nothing runs until you do that. Details:
 [What keeps running](docs/guide.md#what-keeps-running-when-the-bridge-is-closed).
 
+## The Helm app (optional)
+
+A native desktop window for the same bridge, written in Rust with
+[Rune](https://github.com/anomalyco/rune) (`app/`). The sidebar lists the captains with their
+state, headline and needs-you count; the main pane is the bridge chat (captain replies and
+needs-you lists inline, the bridge model's answer streaming); a captain's pane shows its digest
+and threads, and opens a thread's transcript beside it. Routing does not move into the app:
+helmd runs the bridge itself (the same extension, the same session as `helm`) and the app only
+sends what you type.
+
+```sh
+mise run app:run      # build (first time: a few minutes) and open the app; it starts helmd if needed
+mise run app:snap     # render its sample scenes headless to app/target/snaps, no helmd needed
+```
+
+You need the Rust toolchain mise pins (`mise install`). The app and the terminal bridge take
+turns on the bridge session: `helm` stops the app's bridge when the app is closed, and refuses
+while it is open (`helm bridge stop` hands it over). macOS is the tested platform; Linux should
+work; Windows is not supported (helmd's socket is a Unix socket). Details:
+[The Helm app](docs/guide.md#the-helm-app).
+
 ## Where to go next
 
 - **[docs/guide.md](docs/guide.md)**: the reference. Routing and how to steer it, captains and

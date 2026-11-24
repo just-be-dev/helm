@@ -37,6 +37,7 @@ Contents:
 | **Crew thread** | A full Pi session (`crew` role) a captain started for one piece of work, usually in its own git worktree. It has your normal Pi tools, skills and MCP servers. |
 | **Drive** | A captain's folder of rules, notes, digest and reports (`~/.helm/captains/<id>/drive/`). |
 | **Digest** | Per captain: a one-line headline, what needs you, what is in progress, what is done. The widget is the roll-up of all of them. |
+| **Helm app** | Optional native window (`app/`, Rust + Rune): the bridge chat, captains, digests and threads. helmd runs its bridge (see [The Helm app](#the-helm-app)). |
 | **`helmd`** | A background Node process that owns every thread and all state, and runs one `pi --mode rpc` child per thread that has work. The bridge and the `helm` command are its clients. |
 
 `helmd` is started on demand and keeps running when you close the bridge. That is what lets
@@ -1090,6 +1091,48 @@ Caveats:
   contain slashes). Unknown models show as `unknown-model` in `/helm-doctor`.
 - Tuning: if it escalates too much, lower `router.minConfidence` or `router.minMargin`; if it
   misroutes, raise them and use `/reroute`, which teaches it.
+
+## The Helm app
+
+`mise run app:run` builds and opens a native window for Helm (`app/`, Rust with
+[Rune](https://github.com/anomalyco/rune), the OpenCode look from rune-kit). It is another client of
+helmd, like the bridge and the `helm` command.
+
+**Where routing happens.** The app never decides where a message goes. helmd's *bridge host* runs
+the bridge as one more Pi child (`pi --mode rpc`, `HELM_ROLE=bridge`, the Helm extension) on the
+same session file the terminal bridge uses, and the app sends what you type to it. So the router,
+the classifier, the bridge model's escalation and every bridge command (`/captain …`, `/to`,
+`/reroute`, `/digest`, `/helm-doctor`) behave exactly as in the terminal; their text output appears
+in the chat as notices, and their questions (the fields of `/captain new`, the confirmation of
+`/captain delete`) as dialogs.
+
+**The window.**
+
+| Part | Shows |
+| --- | --- |
+| Sidebar | The bridge (with the router's last decision), each captain (state, headline, needs-you count), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
+| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists, notices. The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
+| Captain pane | Purpose, model, project, the digest (needs you, in progress, done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
+| Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
+
+**Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
+(the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides).
+After `helm daemon stop` it waits and says so, as the bridge does. The app's bridge keeps running
+while the app is open, so captain replies show up as they arrive; `limits.idleStopSeconds` after
+the app closes (and the bridge model is idle) helmd stops it. Its next start catches up like the
+terminal bridge.
+
+**The app and the terminal bridge.** Two Pi processes must not write the same session file, so
+they take turns. `helm` stops the app's bridge if the app is closed, and refuses while it is open:
+close the app or run `helm bridge stop`. The app's bridge does not start while a terminal bridge
+is connected (the app says so; Retry once you closed it). `helm bridge status` shows the app's
+bridge.
+
+**Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
+renders the sample scenes (`bridge`, `stream`, `captain`, `dialog`, `offline`, dark and light) to
+`app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
+drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
+Notes).
 
 ## What keeps running when the bridge is closed
 

@@ -1,0 +1,5 @@
+[
+	{ "t": 3.0, "type": "tap", "key": "composer-field" },
+	{ "t": 3.3, "type": "type", "text": "@notes idea: a weekly digest email of what every captain finished" },
+	{ "t": 9.0, "type": "key", "name": "Enter" }
+]

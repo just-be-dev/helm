@@ -1,0 +1,126 @@
+//! Sample data for the headless scenes (`--scene bridge`, `captain`, `dialog`, `stream`), so the
+//! window's look can be checked without helmd: `mise run app:snap`.
+
+use serde_json::json;
+
+use crate::client::Link;
+use crate::protocol::{BridgeHostState, BridgeItem, BridgeNotice, CaptainGetResult, DaemonInfo, StatusResult, ThreadReadResult};
+use crate::state::{App, OpenThread, Stream, View};
+
+fn status() -> StatusResult {
+    serde_json::from_value(json!({
+        "daemon": { "pid": 4242, "version": "0.1.0", "home": "/Users/you/.helm" },
+        "headSeq": 120,
+        "counts": { "captains": 3, "threads": 7, "running": 2, "needsInput": 1, "waiting": 0, "processes": 3 },
+        "usage": { "turns": 41, "inputTokens": 912000, "outputTokens": 40100, "costUsd": 3.87 },
+        "captains": [
+            { "captainId": "board", "name": "Board", "alias": "b", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "idle",
+              "digest": { "headline": "Flaky e2e test fixed on a branch; waiting on your merge call",
+                          "needsYou": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }],
+                          "inProgress": [{ "id": "p1", "text": "Upgrading the date picker", "threadId": "board-4" }],
+                          "done": [{ "id": "d1", "text": "Removed the unused feature flag" }], "updatedAt": "2026-11-24T17:40:00Z" } },
+            { "captainId": "docs", "name": "Docs", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "running",
+              "digest": { "headline": "Rewriting the install guide for 0.2", "needsYou": [], "inProgress": [{ "id": "p2", "text": "Install guide" }], "done": [], "updatedAt": "2026-11-24T17:41:00Z" } },
+            { "captainId": "ops", "name": "Ops", "state": "active", "running": 0, "needsInput": 0, "captainThreadState": "idle",
+              "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [], "updatedAt": "" } }
+        ]
+    }))
+    .unwrap()
+}
+
+fn items() -> Vec<BridgeItem> {
+    serde_json::from_value(json!([
+        { "entryId": "e1", "timestamp": "2026-11-24T17:30:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board (clef 0.93)",
+          "details": { "messageId": "m1", "text": "the checkout e2e test keeps failing on CI, can you look?", "captainId": "board", "captainName": "Board",
+                       "step": "classifier", "classifier": "clef", "confidence": 0.93, "delivery": "queue" } },
+        { "entryId": "e2", "timestamp": "2026-11-24T17:34:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 88,
+                       "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. Merge it?" } },
+        { "entryId": "e3", "timestamp": "2026-11-24T17:34:01Z", "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
+          "details": { "captainId": "board", "captainName": "Board", "seq": 89, "added": ["n1"],
+                       "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }] } },
+        { "entryId": "e4", "timestamp": "2026-11-24T17:36:00Z", "role": "user", "text": "what's everyone working on?" },
+        { "entryId": "e5", "timestamp": "2026-11-24T17:36:04Z", "role": "assistant", "text": "", "toolCalls": ["helm_status"] },
+        { "entryId": "e6", "timestamp": "2026-11-24T17:36:05Z", "role": "tool", "toolName": "helm_status", "text": "3 captains, 2 running" },
+        { "entryId": "e7", "timestamp": "2026-11-24T17:36:09Z", "role": "assistant",
+          "text": "Two captains are busy:\n\n| Captain | Doing |\n| --- | --- |\n| Board | upgrading the date picker (board-4) |\n| Docs | rewriting the install guide |\n\nOps is idle. **Board** is waiting on you to merge the e2e fix." },
+        { "entryId": "e8", "timestamp": "2026-11-24T17:38:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Docs",
+          "details": { "messageId": "m3", "text": "@docs mention the new mise tasks too", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } }
+    ]))
+    .unwrap()
+}
+
+fn connected(s: &mut App) {
+    s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into() } };
+    s.status = Some(status());
+    s.bridge = BridgeHostState { status: "ready".into(), ..Default::default() };
+    s.bridge.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
+}
+
+pub fn bridge(s: &mut App) {
+    connected(s);
+    s.items = items();
+    s.bridge.notices.push(BridgeNotice {
+        id: "n-1".into(),
+        level: "info".into(),
+        text: "Captains:\n  Board  (@b)  ~/code/shop   Flaky e2e test fixed on a branch\n  Docs         ~/code/site   Rewriting the install guide\n  Ops          —             no digest yet".into(),
+        time: "2026-11-24T17:37:00Z".into(),
+    });
+}
+
+pub fn stream(s: &mut App) {
+    bridge(s);
+    s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a captain for the billing service in ~/code/billing" })).unwrap());
+    s.bridge.busy = true;
+    s.stream = Some(Stream { text: "I'll create a **Billing** captain for `~/code/billing`. It will".into(), thinking: String::new(), done: false });
+}
+
+pub fn dialog(s: &mut App) {
+    bridge(s);
+    s.bridge.dialogs.push(
+        serde_json::from_value(json!({ "id": "d1", "method": "select", "title": "Archive which captain?", "options": ["Board", "Docs", "Ops"] }))
+            .unwrap(),
+    );
+}
+
+pub fn captain(s: &mut App) {
+    connected(s);
+    s.items = items();
+    let detail: CaptainGetResult = serde_json::from_value(json!({
+        "captain": { "id": "board", "name": "Board", "alias": "b", "purpose": "The shop's storefront: checkout, cart and the e2e suite.", "projectDir": "~/code/shop",
+                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "threadId": "board-captain", "state": "active" },
+        "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
+                    "state": "idle", "lastReply": "Found it: the test raced the payment iframe.", "usage": { "turns": 9, "costUsd": 1.12 } },
+        "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [] },
+        "crewThreads": [
+            { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "kind": "coding", "cwd": "",
+              "worktree": { "path": "~/.helm/worktrees/board/board-3", "branch": "helm/board-3" }, "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
+              "state": "idle", "lastReply": "Done: waits for the iframe's load event; CI green 3×.", "usage": { "turns": 6, "costUsd": 0.94 } },
+            { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "kind": "coding", "cwd": "",
+              "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" }, "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+              "state": "running", "task": "Upgrade react-day-picker to v9 and fix the breaking changes", "usage": { "turns": 3, "costUsd": 0.31 } }
+        ],
+        "drivePath": "~/.helm/captains/board/drive"
+    }))
+    .unwrap();
+    s.captains.insert("board".into(), detail);
+    s.view = View::Captain("board".into());
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "cwd": "", "state": "idle",
+                    "worktree": { "path": "~/.helm/worktrees/board/board-3", "branch": "helm/board-3" },
+                    "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 6, "costUsd": 0.94 } },
+        "transcript": { "items": [
+            { "entryId": "t1", "timestamp": "", "role": "user", "text": "The checkout e2e test fails about one run in five on CI. Find out why and fix it on this branch." },
+            { "entryId": "t2", "timestamp": "", "role": "tool", "toolName": "bash", "text": "$ npx playwright test checkout --repeat-each 20\n  4 failed, 16 passed" },
+            { "entryId": "t3", "timestamp": "", "role": "assistant", "text": "The submit click lands before the payment iframe has loaded. I made the test wait for its `load` event and retry the submit once; 20 of 20 runs pass now." }
+        ] }
+    }))
+    .unwrap();
+    s.thread = Some(OpenThread { id: "board-3".into(), read: Some(read), error: None });
+    s.inspector.set_open(true);
+}
+
+pub fn offline(s: &mut App) {
+    s.link = Link::Connecting { detail: "helmd is not answering (No such file or directory)".into() };
+    s.bridge_error = Some("not connected to helmd".into());
+}

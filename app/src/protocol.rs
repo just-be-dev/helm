@@ -1,0 +1,362 @@
+//! The parts of helmd's protocol (src/protocol/*.ts) the app reads. Field names follow the
+//! TypeScript types; every field the app does not need is left out, and optional fields default,
+//! so a newer helmd that adds fields still parses.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelRef {
+    pub provider: String,
+    pub id: String,
+}
+
+impl ModelRef {
+    pub fn short(&self) -> String {
+        if self.id.is_empty() { String::new() } else { self.id.clone() }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DaemonInfo {
+    pub pid: u32,
+    pub version: String,
+    pub home: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Usage {
+    pub turns: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DigestItem {
+    pub id: String,
+    pub text: String,
+    pub thread_id: Option<String>,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Digest {
+    pub headline: String,
+    pub needs_you: Vec<DigestItem>,
+    pub in_progress: Vec<DigestItem>,
+    pub done: Vec<DigestItem>,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainDigest {
+    pub captain_id: String,
+    pub name: String,
+    pub alias: Option<String>,
+    pub state: String,
+    pub digest: Digest,
+    pub running: u32,
+    pub needs_input: u32,
+    pub captain_thread_state: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Counts {
+    pub captains: u32,
+    pub threads: u32,
+    pub running: u32,
+    pub needs_input: u32,
+    pub waiting: u32,
+    pub processes: u32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatusResult {
+    pub daemon: DaemonInfo,
+    pub head_seq: u64,
+    pub counts: Counts,
+    pub usage: Usage,
+    pub captains: Vec<CaptainDigest>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Captain {
+    pub id: String,
+    pub name: String,
+    pub alias: Option<String>,
+    pub purpose: String,
+    pub project_dir: Option<String>,
+    pub model: ModelRef,
+    pub thread_id: String,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Thread {
+    pub id: String,
+    pub captain_id: String,
+    pub role: String,
+    pub name: String,
+    pub task: Option<String>,
+    pub kind: Option<String>,
+    pub cwd: String,
+    pub worktree: Option<WorktreeInfo>,
+    pub model: ModelRef,
+    pub state: String,
+    pub last_reply: Option<String>,
+    pub needs: Option<String>,
+    pub error: Option<String>,
+    pub queued_since: Option<String>,
+    pub held_by: Option<String>,
+    pub usage: Usage,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainGetResult {
+    pub captain: Captain,
+    pub thread: Thread,
+    pub digest: Digest,
+    pub crew_threads: Vec<Thread>,
+    pub drive_path: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranscriptItem {
+    pub entry_id: String,
+    pub timestamp: String,
+    pub role: String,
+    pub text: String,
+    pub tool_name: Option<String>,
+    pub is_error: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Transcript {
+    pub items: Vec<TranscriptItem>,
+    pub last_entry_id: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadReadResult {
+    pub thread: Thread,
+    pub transcript: Option<Transcript>,
+}
+
+// ---------------------------------------------------------------- bridge host (src/protocol/bridge.ts)
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BridgeDialog {
+    pub id: String,
+    pub method: String,
+    pub title: String,
+    pub message: Option<String>,
+    pub options: Option<Vec<String>>,
+    pub placeholder: Option<String>,
+    pub prefill: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BridgeNotice {
+    pub id: String,
+    pub level: String,
+    pub text: String,
+    pub time: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BridgeHostState {
+    pub status: String,
+    pub busy: bool,
+    pub session_file: Option<String>,
+    pub model: Option<ModelRef>,
+    pub thinking_level: Option<String>,
+    pub pid: Option<u32>,
+    pub error: Option<String>,
+    pub dialogs: Vec<BridgeDialog>,
+    pub notices: Vec<BridgeNotice>,
+    pub status_lines: std::collections::BTreeMap<String, String>,
+    pub subscribers: u32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BridgeItem {
+    pub entry_id: String,
+    pub timestamp: String,
+    pub role: String,
+    pub text: String,
+    pub tool_calls: Option<Vec<String>>,
+    pub tool_name: Option<String>,
+    pub is_error: bool,
+    pub stop_reason: Option<String>,
+    pub error_message: Option<String>,
+    pub custom_type: Option<String>,
+    pub details: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BridgeReadResult {
+    pub session_file: Option<String>,
+    pub items: Vec<BridgeItem>,
+    pub last_entry_id: Option<String>,
+    pub truncated: bool,
+    pub reset: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum BridgeEvent {
+    State {
+        state: BridgeHostState,
+    },
+    Changed {},
+    Stream {
+        text: String,
+        #[serde(default)]
+        thinking: Option<String>,
+        #[serde(default)]
+        done: bool,
+    },
+    Tool {
+        name: String,
+        phase: String,
+    },
+    Notice {
+        notice: BridgeNotice,
+    },
+    Status {
+        key: String,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    Dialog {
+        dialog: BridgeDialog,
+    },
+    DialogClosed {
+        id: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HelmEvent {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub seq: u64,
+    pub captain_id: Option<String>,
+    pub thread_id: Option<String>,
+}
+
+// ---------------------------------------------------------------- Helm items in the bridge thread
+// (src/extension/shared/messages.ts)
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoutedDetails {
+    pub message_id: String,
+    pub text: String,
+    pub captain_id: String,
+    pub captain_name: String,
+    pub step: String,
+    pub classifier: Option<String>,
+    pub confidence: Option<f64>,
+    pub delivery: String,
+    pub rerouted_from: Option<String>,
+    pub rerouted: bool,
+    pub reworded: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReplyDetails {
+    pub captain_id: String,
+    pub captain_name: String,
+    pub thread_id: String,
+    pub text: String,
+    pub catch_up: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouDetails {
+    pub captain_id: String,
+    pub captain_name: String,
+    pub items: Vec<DigestItem>,
+    pub added: Vec<String>,
+    pub changed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeDetails {
+    pub level: String,
+    pub text: String,
+    pub captain_id: Option<String>,
+    pub thread_id: Option<String>,
+}
+
+/// Parse an item's details into its type, if it has them.
+pub fn details<T: for<'de> Deserialize<'de>>(item: &BridgeItem) -> Option<T> {
+    item.details.clone().and_then(|v| serde_json::from_value(v).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_events_parse_and_unknown_types_do_not_fail() {
+        let e: BridgeEvent = serde_json::from_str(r#"{"type":"stream","text":"Hel"}"#).unwrap();
+        assert!(matches!(e, BridgeEvent::Stream { ref text, done: false, .. } if text == "Hel"));
+        let e: BridgeEvent = serde_json::from_str(r#"{"type":"dialogClosed","id":"d1"}"#).unwrap();
+        assert!(matches!(e, BridgeEvent::DialogClosed { ref id } if id == "d1"));
+        let e: BridgeEvent = serde_json::from_str(r#"{"type":"somethingNew","x":1}"#).unwrap();
+        assert!(matches!(e, BridgeEvent::Unknown));
+    }
+
+    #[test]
+    fn items_parse_with_details() {
+        let item: BridgeItem = serde_json::from_str(
+            r#"{"entryId":"e5","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed",
+                "details":{"messageId":"m","text":"fix it","captainId":"board","captainName":"Board","step":"classifier","classifier":"clef","confidence":0.93,"delivery":"queue"}}"#,
+        )
+        .unwrap();
+        let d: RoutedDetails = details(&item).unwrap();
+        assert_eq!(d.captain_name, "Board");
+        assert_eq!(d.confidence, Some(0.93));
+    }
+}

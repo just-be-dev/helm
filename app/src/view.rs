@@ -1,0 +1,925 @@
+//! The window: rune-kit's shell (sidebar, main pane, inspector) in the OpenCode theme.
+//!
+//! - Sidebar: the bridge, then each captain (state, headline, needs-you count); helmd's state below.
+//! - Main: the bridge transcript and composer, or a captain's digest and threads.
+//! - Inspector: a thread's transcript.
+
+use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
+use rune_kit::{
+    Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, Spinner, TextArea, TextInput,
+    glyphs,
+};
+use serde_json::json;
+
+use crate::client::Link;
+use crate::protocol::{
+    BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, Thread, details,
+};
+use crate::state::{App, Entry, View};
+
+static CHAT: Icon = Icon {
+    name: "helm-chat",
+    view: 16.0,
+    body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11H4.5C3.67 11 3 10.33 3 9.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+static WHEEL: Icon = Icon {
+    name: "helm-wheel",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+static PLUS: Icon = Icon {
+    name: "helm-plus",
+    view: 16.0,
+    body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+static STOP: Icon = Icon { name: "helm-stop", view: 16.0, body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/>"# };
+static TOOLS: Icon = Icon {
+    name: "helm-tools",
+    view: 16.0,
+    body: r#"<path d="M4 4H12M4 8H12M4 12H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
+pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    let k = rune_theme_opencode::kit(cx.system_dark());
+    let mut layer = Vec::new();
+    let main = match &s.view {
+        View::Bridge => bridge_pane(s, k),
+        View::Captain(id) => captain_pane(s, k, id),
+    };
+    let title = match &s.view {
+        View::Bridge => "Bridge".to_string(),
+        View::Captain(id) => captain_name(s, id),
+    };
+    let mut toolbar = Toolbar::new().title(title);
+    if s.view == View::Bridge {
+        if s.bridge.busy {
+            toolbar = toolbar.trailing(
+                IconButton::new(&STOP)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label("Stop the bridge model")
+                    .help("Stop")
+                    .on_press(|s: &mut App| s.abort())
+                    .build(k)
+                    .key("toolbar-stop"),
+            );
+        }
+        toolbar = toolbar
+            .trailing(
+                IconButton::new(&TOOLS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .expanded(s.show_tools)
+                    .label(if s.show_tools { "Hide tool output" } else { "Show tool output" })
+                    .help(if s.show_tools { "Hide tool output" } else { "Show tool output" })
+                    .on_press(|s: &mut App| s.show_tools = !s.show_tools)
+                    .build(k)
+                    .key("toolbar-tools"),
+            )
+            .trailing(
+                IconButton::new(&PLUS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label("New bridge session")
+                    .help("New bridge session")
+                    .on_press(|s: &mut App| s.new_session())
+                    .build(k)
+                    .key("toolbar-new"),
+            );
+    }
+    for dialog in s.bridge.dialogs.iter().take(1) {
+        dialog_sheet(s, k, dialog, &mut layer);
+    }
+    let shell = SplitView::new(main)
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k))
+        .toolbar(toolbar)
+        .titlebar_inset(cx.titlebar_inset())
+        .frame_inset(8.0)
+        .toolbar_in_panel()
+        .sidebar_padding(18.0, 10.0)
+        .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
+        .reduced_motion(cx.is_reduced_motion())
+        .build(k);
+    rune_kit::root(shell, layer)
+}
+
+fn captain_name(s: &App, id: &str) -> String {
+    s.status
+        .as_ref()
+        .and_then(|st| st.captains.iter().find(|c| c.captain_id == id))
+        .map(|c| c.name.clone())
+        .or_else(|| s.captains.get(id).map(|c| c.captain.name.clone()))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn state_color(k: &Kit, state: &str) -> Color {
+    match state {
+        "running" => k.c.text_accent,
+        "needs_input" | "interrupted" => k.c.warning.icon,
+        "error" => k.c.danger.icon,
+        "idle" => k.c.success.icon,
+        _ => k.c.text_faint,
+    }
+}
+
+fn dot(color: Color) -> El {
+    el().size(7.0, 7.0).radius(3.5).fill(color)
+}
+
+fn money(usd: f64) -> String {
+    if usd < 0.005 { "$0".into() } else { format!("${usd:.2}") }
+}
+
+// ---------------------------------------------------------------- sidebar
+
+fn sidebar(s: &App, k: &Kit) -> El {
+    let bridge_detail = if s.bridge.busy {
+        "thinking…".to_string()
+    } else if let Some(line) = s.bridge.status_lines.get("helm-router") {
+        line.clone()
+    } else {
+        match s.bridge.status.as_str() {
+            "ready" => "ready".into(),
+            "starting" => "starting…".into(),
+            "error" => "stopped with an error".into(),
+            _ => "not running".into(),
+        }
+    };
+    let mut bridge = SidebarRow::new("Bridge")
+        .icon(&CHAT)
+        .subtitle(bridge_detail)
+        .height(44.0)
+        .selected(s.view == View::Bridge)
+        .on_select(|s: &mut App, _| s.select(View::Bridge));
+    if s.bridge.busy {
+        bridge = bridge.status(RowStatus::Busy);
+    } else if !s.bridge.dialogs.is_empty() {
+        bridge = bridge.status(RowStatus::Attention);
+    }
+    let captains: Vec<&CaptainDigest> =
+        s.status.as_ref().map(|st| st.captains.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
+    let rows = captains.iter().map(|c| captain_row(s, k, c));
+    let section = SidebarSection::new("Captains")
+        .key("captains")
+        .count(captains.len())
+        .collapsed(s.captains_collapsed)
+        .on_toggle(|s: &mut App, _| s.captains_collapsed = !s.captains_collapsed)
+        .rows(rows);
+    Sidebar::new()
+        .label("Helm")
+        .inset(0.0)
+        .header_gap(4.0)
+        .header_padding(0.0, 12.0)
+        .row_gap(4.0)
+        .header(bridge.build(k).key("nav-bridge"))
+        .section(section)
+        .footer(footer(s, k))
+        .build(k)
+}
+
+fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
+    let id = c.captain_id.clone();
+    let headline = if c.digest.headline.is_empty() { "no digest yet".to_string() } else { c.digest.headline.clone() };
+    let mut r = SidebarRow::new(c.name.clone())
+        .avatar(avatar(&c.name, k))
+        .subtitle(headline)
+        .height(46.0)
+        .selected(s.view == View::Captain(id.clone()))
+        .on_select(move |s: &mut App, _| s.select(View::Captain(id.clone())));
+    let needs = c.digest.needs_you.len();
+    if needs > 0 {
+        r = r.badge(needs.to_string()).status(RowStatus::Attention);
+    } else if c.running > 0 {
+        r = r.status(RowStatus::Busy);
+    } else if c.captain_thread_state == "error" {
+        r = r.status(RowStatus::Unread);
+    }
+    r.build(k).key(format!("nav-{}", c.captain_id))
+}
+
+fn avatar(name: &str, k: &Kit) -> El {
+    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
+    row()
+        .size(18.0, 18.0)
+        .radius(5.0)
+        .center()
+        .fill(rune::oklch(0.62, 0.12, hue as f32))
+        .child(text(initial).font(k.ty.small_medium).color(Color::WHITE))
+}
+
+fn footer(s: &App, k: &Kit) -> El {
+    let (color, line) = match &s.link {
+        Link::Connected { daemon } => (k.c.success.icon, format!("helmd {}", daemon.version)),
+        Link::Connecting { detail } if detail.is_empty() => (k.c.warning.icon, "connecting to helmd…".to_string()),
+        Link::Connecting { detail } => (k.c.warning.icon, detail.clone()),
+        Link::Stopped => (k.c.text_faint, "helmd is stopped (helm daemon start)".to_string()),
+    };
+    let mut c = col()
+        .key("footer")
+        .w_full()
+        .gap(4.0)
+        .px(10.0)
+        .py(8.0)
+        .child(row().gap(6.0).center_y().child(dot(color)).child(text(line).font(k.ty.small).color(k.c.text_muted).truncate()));
+    if let Some(st) = &s.status {
+        let counts = &st.counts;
+        let mut parts = vec![format!("{} running", counts.running)];
+        if counts.waiting > 0 {
+            parts.push(format!("{} waiting", counts.waiting));
+        }
+        if counts.needs_input > 0 {
+            parts.push(format!("{} need input", counts.needs_input));
+        }
+        parts.push(money(st.usage.cost_usd));
+        c = c.child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
+    }
+    c
+}
+
+// ---------------------------------------------------------------- bridge pane
+
+fn bridge_pane(s: &App, k: &Kit) -> El {
+    let mut list = col().key("transcript-items").w_full().gap(14.0).px(28.0).py(20.0);
+    let timeline = s.timeline();
+    if timeline.is_empty() && s.stream.is_none() {
+        list = list.child(empty_bridge(s, k));
+    }
+    for entry in &timeline {
+        if let Some(e) = entry_view(s, k, entry) {
+            list = list.child(e);
+        }
+    }
+    if let Some(stream) = &s.stream {
+        list = list.child(stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref()));
+    } else if s.bridge.busy {
+        list = list.child(working(k, s.tool.as_deref()));
+    }
+    let transcript = col()
+        .key("transcript")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .scroll_edge_fade(12.0)
+        .child(col().w_full().items_center().child(list.max_w(820.0)));
+    col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript).child(composer(
+        s,
+        k,
+        "Message Helm — @captain to address one, / for commands",
+    ))
+}
+
+fn empty_bridge(s: &App, k: &Kit) -> El {
+    let lead = if s.status.as_ref().is_some_and(|st| !st.captains.is_empty()) {
+        "Say what you need. Helm sends it to the captain it belongs to, or asks."
+    } else {
+        "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"."
+    };
+    col()
+        .key("empty")
+        .w_full()
+        .py(64.0)
+        .gap(10.0)
+        .items_center()
+        .child(rune::icon(&WHEEL, 28.0).color(k.c.icon_faint))
+        .child(text("One thread for many agents").font(k.ty.body_medium).color(k.c.text_base))
+        .child(text(lead).font(k.ty.ui).color(k.c.text_muted).wrap().max_w(460.0))
+}
+
+fn entry_view(s: &App, k: &Kit, entry: &Entry<'_>) -> Option<El> {
+    match entry {
+        Entry::Notice(n) => Some(notice_view(k, n)),
+        Entry::Item(item) => item_view(s, k, item),
+    }
+}
+
+fn user_bubble(k: &Kit, key: String, body: &str) -> El {
+    row().key(key).w_full().justify_end().child(
+        col()
+            .max_w(560.0)
+            .px(14.0)
+            .py(9.0)
+            .radius(14.0)
+            .fill(k.c.surface_raised_base)
+            .border(1.0, k.c.border_weak)
+            .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).wrap().selectable(true)),
+    )
+}
+
+fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
+    let how = match d.step.as_str() {
+        "classifier" => match d.confidence {
+            Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
+            None => "classifier".into(),
+        },
+        "escalation" => "bridge model".into(),
+        "command" => "/to".into(),
+        "address" => "addressed".into(),
+        other => other.to_string(),
+    };
+    let mut parts = vec![format!("→ {}", d.captain_name), how];
+    if d.delivery != "queue" && !d.delivery.is_empty() {
+        parts.push(d.delivery.clone());
+    }
+    if let Some(from) = &d.rerouted_from {
+        parts.push(format!("moved from {from}"));
+    }
+    let mut line = col().key(key).w_full().gap(4.0).items_end().child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint));
+    if d.rerouted || (d.step == "escalation" && d.reworded) {
+        line = line.child(text(format!("\u{201c}{}\u{201d}", one_line(&d.text, 160))).font(k.ty.small).color(k.c.text_muted).max_w(560.0).wrap());
+    }
+    line
+}
+
+fn item_view(s: &App, k: &Kit, item: &BridgeItem) -> Option<El> {
+    let key = format!("item-{}", item.entry_id);
+    match item.role.as_str() {
+        "user" => Some(user_bubble(k, key, &item.text)),
+        "assistant" => assistant_view(s, k, key, item),
+        "tool" => {
+            if !s.show_tools {
+                return None;
+            }
+            let name = item.tool_name.clone().unwrap_or_else(|| "tool".into());
+            let ink = if item.is_error { k.c.danger.icon } else { k.c.text_faint };
+            Some(
+                col()
+                    .key(key)
+                    .w_full()
+                    .gap(4.0)
+                    .px(12.0)
+                    .py(8.0)
+                    .radius(8.0)
+                    .fill(k.c.surface_weak)
+                    .child(text(format!("↳ {name}")).font(k.ty.small_medium).color(ink))
+                    .child(text(clip(&item.text, 1200)).font(k.ty.small.mono()).color(k.c.text_muted).wrap_anywhere().selectable(true)),
+            )
+        }
+        "helm" => helm_item(k, key, item),
+        "summary" => Some(text("Earlier conversation was summarized.").key(key).font(k.ty.small.italic()).color(k.c.text_faint)),
+        "custom" => Some(text(item.text.clone()).key(key).font(k.ty.small).color(k.c.text_faint).wrap()),
+        _ => None,
+    }
+}
+
+fn assistant_view(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
+    let tools = item.tool_calls.clone().unwrap_or_default();
+    let failed = item.stop_reason.is_some();
+    if item.text.is_empty() && !failed && (!s.show_tools || tools.is_empty()) {
+        return None;
+    }
+    let mut c = col().key(key).w_full().gap(6.0).child(speaker(k, "Helm", None));
+    if !item.text.is_empty() {
+        c = c.child(Markdown::new(item.text.clone()).selectable(true).build(k));
+    }
+    if s.show_tools && !tools.is_empty() {
+        let mut chips = row().gap(6.0);
+        for t in tools {
+            chips = chips.child(Badge::new(t).variant(BadgeVariant::Subtle).build(k));
+        }
+        c = c.child(chips);
+    }
+    if failed {
+        let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
+        let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The bridge model failed: {why}") };
+        c = c.child(text(label).font(k.ty.small).color(k.c.danger.icon).wrap());
+    }
+    Some(c)
+}
+
+fn speaker(k: &Kit, name: &str, tag: Option<El>) -> El {
+    let mut r = row().gap(8.0).center_y().child(text(name.to_string()).font(k.ty.small_medium).color(k.c.text_muted));
+    if let Some(t) = tag {
+        r = r.child(t);
+    }
+    r
+}
+
+fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
+    match item.custom_type.as_deref()? {
+        "helm-routed" => {
+            let d: RoutedDetails = details(item).unwrap_or_default();
+            // A message the router consumed is only in this item: show it as the user's.
+            if d.step == "escalation" || d.rerouted {
+                Some(route_line(k, key, &d))
+            } else {
+                Some(col().key(key.clone()).w_full().gap(4.0).child(user_bubble(k, format!("{key}-msg"), &d.text)).child(route_line(
+                    k,
+                    format!("{key}-route"),
+                    &d,
+                )))
+            }
+        }
+        "helm-reply" => {
+            let d: ReplyDetails = details(item).unwrap_or_default();
+            let tag = if d.catch_up { Some(Badge::new("while you were away").variant(BadgeVariant::Subtle).build(k)) } else { None };
+            let mut card = col()
+                .key(key)
+                .w_full()
+                .gap(8.0)
+                .px(16.0)
+                .py(12.0)
+                .radius(12.0)
+                .fill(k.c.surface_raised_base)
+                .border(1.0, k.c.border_weak)
+                .child(row().gap(8.0).center_y().child(avatar(&d.captain_name, k)).child(speaker(k, &d.captain_name, tag)))
+                .child(Markdown::new(if d.text.is_empty() { item.text.clone() } else { d.text.clone() }).selectable(true).build(k));
+            if let Some(error) = &d.error {
+                card = card.child(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon).wrap());
+            }
+            Some(card)
+        }
+        "helm-needs-you" => {
+            let d: NeedsYouDetails = details(item).unwrap_or_default();
+            let title =
+                if d.items.is_empty() { format!("{} needs nothing from you now", d.captain_name) } else { format!("{} needs you", d.captain_name) };
+            let mut card = col()
+                .key(key)
+                .w_full()
+                .gap(6.0)
+                .px(16.0)
+                .py(12.0)
+                .radius(12.0)
+                .border(1.0, k.c.warning.icon.alpha(0.5))
+                .child(row().gap(8.0).center_y().child(dot(k.c.warning.icon)).child(text(title).font(k.ty.ui_medium).color(k.c.text_base)));
+            for need in &d.items {
+                let fresh = d.added.contains(&need.id) || d.changed.contains(&need.id);
+                let mut line = row()
+                    .gap(8.0)
+                    .child(text("•").font(k.ty.ui).color(k.c.text_faint))
+                    .child(text(need.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
+                if fresh {
+                    line = line.child(Badge::new("new").variant(BadgeVariant::Accent).build(k));
+                }
+                card = card.child(line);
+            }
+            Some(card)
+        }
+        "helm-notice" => {
+            let d: NoticeDetails = details(item).unwrap_or_default();
+            let ink = level_color(k, &d.level);
+            let body = if d.text.is_empty() { item.text.clone() } else { d.text };
+            Some(
+                row()
+                    .key(key)
+                    .w_full()
+                    .gap(8.0)
+                    .child(dot(ink).mt(6.0))
+                    .child(text(body).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn level_color(k: &Kit, level: &str) -> Color {
+    match level {
+        "error" => k.c.danger.icon,
+        "warning" => k.c.warning.icon,
+        _ => k.c.text_faint,
+    }
+}
+
+fn notice_view(k: &Kit, n: &BridgeNotice) -> El {
+    let ink = level_color(k, &n.level);
+    let multi = n.text.contains('\n');
+    let body = text(n.text.clone()).font(if multi { k.ty.small.mono() } else { k.ty.small }).color(k.c.text_muted).wrap().selectable(true);
+    row()
+        .key(format!("notice-{}", n.id))
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(k.c.surface_weak)
+        .child(dot(ink).mt(5.0))
+        .child(body.grow(1.0).shrink())
+}
+
+fn working(k: &Kit, tool: Option<&str>) -> El {
+    let label = match tool {
+        Some(t) => format!("running {t}…"),
+        None => "thinking…".to_string(),
+    };
+    row()
+        .key("working")
+        .gap(8.0)
+        .center_y()
+        .child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k))
+        .child(text(label).font(k.ty.small).color(k.c.text_faint))
+}
+
+fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
+    let mut c = col().key("stream").w_full().gap(6.0).child(speaker(k, "Helm", None));
+    if body.is_empty() {
+        let hint = if thinking.is_empty() { None } else { Some(one_line(thinking.lines().last().unwrap_or(""), 120)) };
+        c = c.child(working(k, tool));
+        if let Some(h) = hint {
+            c = c.child(text(h).font(k.ty.small.italic()).color(k.c.text_faint).truncate());
+        }
+    } else {
+        c = c.child(Markdown::new(body.to_string()).streaming(true).build(k));
+    }
+    c
+}
+
+fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
+    let disabled = !s.connected();
+    let field = TextArea::new(&s.draft)
+        .label("Message")
+        .placeholder(placeholder.to_string())
+        .plain()
+        .width(None)
+        .auto_grow(1, 8)
+        .scroll_bar(true)
+        .disabled(disabled)
+        .on_edit(|s: &mut App| &mut s.draft)
+        .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
+        .build(k)
+        .key("composer-field");
+    let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
+    if let Some(err) = &s.bridge_error {
+        actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).truncate().grow(1.0).shrink());
+        if s.bridge.status != "ready" {
+            actions = actions.child(
+                Button::new("Retry")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.retry_bridge())
+                    .build(k)
+                    .key("retry"),
+            );
+        }
+    } else {
+        let hint = match &s.view {
+            View::Captain(id) => format!("sends /to {id}"),
+            View::Bridge => s.bridge.status_lines.get("helm-router").cloned().unwrap_or_default(),
+        };
+        actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
+    }
+    if s.bridge.busy && s.view == View::Bridge {
+        actions = actions.child(
+            Button::new("Stop")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut App| s.abort())
+                .build(k)
+                .key("composer-stop"),
+        );
+    }
+    let empty = s.draft.text.trim().is_empty();
+    actions = actions.child(
+        Button::new(if s.sending { "Sending…" } else { "Send" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(empty || disabled || s.sending)
+            .on_press_tx(|s: &mut App, tx| s.submit(tx))
+            .build(k)
+            .key("composer-send"),
+    );
+    let boxed = col()
+        .key("composer")
+        .role("group")
+        .label("Composer")
+        .w_full()
+        .max_w(820.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, k.c.border_base)
+        .radius(k.radius.lg)
+        .child(field)
+        .child(actions);
+    col().w_full().items_center().px(20.0).pb(16.0).pt(8.0).child(boxed)
+}
+
+// ---------------------------------------------------------------- captain pane
+
+fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
+    let digest = s.status.as_ref().and_then(|st| st.captains.iter().find(|c| c.captain_id == id));
+    let detail = s.captains.get(id);
+    let mut body = col().key("captain-body").w_full().max_w(820.0).gap(20.0).px(28.0).py(20.0);
+
+    let name = captain_name(s, id);
+    let mut head = col().gap(6.0).child(
+        row().gap(10.0).center_y().child(avatar(&name, k)).child(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)).child(
+            match detail.and_then(|d| d.captain.alias.clone()) {
+                Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
+                None => el(),
+            },
+        ),
+    );
+    if let Some(d) = detail {
+        if !d.captain.purpose.is_empty() {
+            head = head.child(text(d.captain.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap());
+        }
+        let mut meta = vec![d.captain.model.short()];
+        if let Some(dir) = &d.captain.project_dir {
+            meta.push(dir.clone());
+        }
+        meta.push(format!("captain {}", d.thread.state.replace('_', " ")));
+        head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
+    }
+    body = body.child(head);
+
+    if let Some(c) = digest {
+        let dg = &c.digest;
+        if !dg.headline.is_empty() {
+            body = body.child(col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base).wrap()));
+        }
+        body = body.child(digest_list(k, "Needs you", &dg.needs_you, k.c.warning.icon, "Nothing waits on you."));
+        body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
+        if !dg.done.is_empty() {
+            body = body.child(digest_list(k, "Done", &dg.done, k.c.success.icon, ""));
+        }
+    } else if !s.connected() {
+        body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
+    }
+
+    let mut threads: Vec<&Thread> = Vec::new();
+    if let Some(d) = detail {
+        threads.push(&d.thread);
+        threads.extend(d.crew_threads.iter());
+    }
+    if !threads.is_empty() {
+        let mut list = col().key("threads").gap(6.0).child(label(k, &format!("Threads ({})", threads.len())));
+        for t in threads {
+            list = list.child(thread_row(s, k, t));
+        }
+        body = body.child(list);
+    }
+
+    let scroll = col()
+        .key("captain-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .child(col().w_full().items_center().child(body));
+    col().key("captain-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
+}
+
+fn label(k: &Kit, t: &str) -> El {
+    text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
+}
+
+fn digest_list(k: &Kit, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
+    let mut c = col().gap(6.0).child(label(k, title));
+    if items.is_empty() && !empty.is_empty() {
+        c = c.child(text(empty.to_string()).font(k.ty.ui).color(k.c.text_faint));
+    }
+    for item in items {
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .child(dot(color).mt(6.0))
+            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
+        if let Some(t) = &item.thread_id {
+            line = line.child(text(t.clone()).font(k.ty.small.mono()).color(k.c.text_faint));
+        }
+        c = c.child(line);
+    }
+    c
+}
+
+fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
+    let id = t.id.clone();
+    let selected = s.thread.as_ref().is_some_and(|o| o.id == t.id);
+    let mut title = row()
+        .gap(8.0)
+        .center_y()
+        .child(dot(state_color(k, &t.state)))
+        .child(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
+    if t.role == "captain" {
+        title = title.child(Badge::new("captain").variant(BadgeVariant::Subtle).build(k));
+    }
+    title = title
+        .child(el().grow(1.0))
+        .child(text(format!("{} · {}", t.state.replace('_', " "), money(t.usage.cost_usd))).font(k.ty.small).color(k.c.text_faint));
+    let sub = t.needs.clone().or_else(|| t.error.clone()).or_else(|| t.last_reply.clone()).or_else(|| t.task.clone()).unwrap_or_default();
+    let mut c = col()
+        .key(format!("thread-{}", t.id))
+        .role("button")
+        .label(format!("Open thread {}", t.name))
+        .focusable(true)
+        .w_full()
+        .gap(3.0)
+        .px(12.0)
+        .py(9.0)
+        .radius(10.0)
+        .fill(if selected { k.c.surface_raised_hover } else { k.c.surface_raised_base })
+        .hover_fill(k.c.surface_raised_hover)
+        .border(1.0, k.c.border_weak)
+        .on_press(move |s: &mut App| s.open_thread(&id))
+        .child(title);
+    if !sub.is_empty() {
+        c = c.child(text(one_line(&sub, 200)).font(k.ty.small).color(k.c.text_muted).truncate());
+    }
+    let mut meta = vec![t.id.clone(), t.model.short()];
+    if let Some(w) = &t.worktree {
+        meta.push(w.branch.clone());
+    }
+    if let Some(kind) = &t.kind {
+        meta.push(kind.clone());
+    }
+    c.child(text(meta.join(" · ")).font(k.ty.small.mono()).color(k.c.text_faint).truncate())
+}
+
+// ---------------------------------------------------------------- inspector
+
+fn inspector(s: &App, k: &Kit) -> El {
+    let Some(open) = &s.thread else {
+        return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a thread to read it.").font(k.ty.ui).color(k.c.text_faint));
+    };
+    let thread = open.read.as_ref().map(|r| &r.thread);
+    let title = thread.map_or(open.id.clone(), |t| t.name.clone());
+    let mut head = row().w_full().gap(8.0).center_y().child(text(title).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink());
+    if let Some(t) = thread
+        && t.state == "running"
+    {
+        let id = t.id.clone();
+        head = head.child(
+            Button::new("Stop")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.stop_thread(&id))
+                .build(k)
+                .key("thread-stop"),
+        );
+    }
+    head = head.child(
+        IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label("Close thread")
+            .on_press(|s: &mut App| s.close_thread())
+            .build(k)
+            .key("thread-close"),
+    );
+    let mut items = col().key("thread-items").w_full().gap(10.0).px(16.0).py(12.0);
+    if let Some(err) = &open.error {
+        items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
+    }
+    if let Some(t) = thread {
+        let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
+        items = items.child(text(state).font(k.ty.small).color(k.c.text_faint).wrap());
+        if let Some(w) = &t.worktree {
+            items = items.child(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint).wrap_anywhere());
+        }
+    }
+    match open.read.as_ref().and_then(|r| r.transcript.as_ref()) {
+        Some(tr) => {
+            if tr.truncated {
+                items = items.child(text("Older messages not shown.").font(k.ty.small.italic()).color(k.c.text_faint));
+            }
+            for item in &tr.items {
+                let key = format!("t-{}", item.entry_id);
+                let e = match item.role.as_str() {
+                    "user" => col()
+                        .key(key)
+                        .w_full()
+                        .gap(4.0)
+                        .child(label(k, "Message"))
+                        .child(text(clip(&item.text, 4000)).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true)),
+                    "assistant" => {
+                        // thread.read writes tool calls as "[tool: name]" lines.
+                        let (calls, prose): (Vec<&str>, Vec<&str>) = item.text.lines().partition(|l| l.starts_with("[tool: ") && l.ends_with(']'));
+                        let mut c = col().key(key).w_full().gap(4.0);
+                        let prose = prose.join("\n").trim().to_string();
+                        if !prose.is_empty() {
+                            c = c.child(label(k, "Reply")).child(Markdown::new(prose).selectable(true).build(k));
+                        }
+                        if !calls.is_empty() {
+                            let names: Vec<&str> = calls.iter().map(|l| &l[7..l.len() - 1]).collect();
+                            c = c.child(text(format!("calls {}", names.join(", "))).font(k.ty.small).color(k.c.text_faint));
+                        }
+                        c
+                    }
+                    "tool" => col()
+                        .key(key)
+                        .w_full()
+                        .gap(2.0)
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(6.0)
+                        .fill(k.c.surface_weak)
+                        .child(text(format!("↳ {}", item.tool_name.clone().unwrap_or_default())).font(k.ty.small_medium).color(if item.is_error {
+                            k.c.danger.icon
+                        } else {
+                            k.c.text_faint
+                        }))
+                        .child(text(clip(&item.text, 600)).font(k.ty.small.mono()).color(k.c.text_muted).wrap_anywhere()),
+                    _ => text(clip(&item.text, 600)).key(key).font(k.ty.small).color(k.c.text_faint).wrap(),
+                };
+                items = items.child(e);
+            }
+        }
+        None if open.error.is_none() => items = items.child(working(k, None)),
+        None => {}
+    }
+    col()
+        .key("inspector")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(head.px(12.0).py(8.0))
+        .child(col().key("thread-transcript").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(items))
+}
+
+// ---------------------------------------------------------------- dialogs
+
+fn dialog_sheet(s: &App, k: &Kit, d: &BridgeDialog, layer: &mut Vec<El>) {
+    let mut body = col().gap(8.0).w_full().px(16.0).pb(16.0);
+    match d.method.as_str() {
+        "select" => {
+            for (i, option) in d.options.clone().unwrap_or_default().into_iter().enumerate() {
+                let dialog = d.clone();
+                let value = option.clone();
+                body = body.child(
+                    Button::new(option)
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut App| s.answer(&dialog, json!({ "value": value })))
+                        .build(k)
+                        .key(format!("dialog-option-{i}")),
+                );
+            }
+        }
+        "confirm" => {
+            let (yes, no) = (d.clone(), d.clone());
+            body = body.child(
+                row()
+                    .gap(8.0)
+                    .justify_end()
+                    .child(
+                        Button::new("Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut App| s.answer(&no, json!({ "confirmed": false })))
+                            .build(k)
+                            .key("dialog-no"),
+                    )
+                    .child(
+                        Button::new("Confirm")
+                            .variant(ButtonVariant::Contrast)
+                            .on_press(move |s: &mut App| s.answer(&yes, json!({ "confirmed": true })))
+                            .build(k)
+                            .key("dialog-yes"),
+                    ),
+            );
+        }
+        _ => {
+            let ok = d.clone();
+            let submit = d.clone();
+            let field = if d.method == "editor" {
+                TextArea::new(&s.dialog_edit).label(d.title.clone()).width(None).auto_grow(3, 12).on_edit(|s: &mut App| &mut s.dialog_edit).build(k)
+            } else {
+                TextInput::new(&s.dialog_edit)
+                    .label(d.title.clone())
+                    .placeholder(d.placeholder.clone().unwrap_or_default())
+                    .width(None)
+                    .on_edit(|s: &mut App| &mut s.dialog_edit)
+                    .on_submit(move |s: &mut App, _: &mut Tx| {
+                        let value = s.dialog_edit.text.clone();
+                        s.answer(&submit, json!({ "value": value }));
+                    })
+                    .build(k)
+            };
+            body = body.child(field.key("dialog-field")).child(
+                row().gap(8.0).justify_end().child(
+                    Button::new("OK")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(move |s: &mut App| {
+                            let value = s.dialog_edit.text.clone();
+                            s.answer(&ok, json!({ "value": value }));
+                        })
+                        .build(k)
+                        .key("dialog-ok"),
+                ),
+            );
+        }
+    }
+    let cancel = d.clone();
+    let mut dialog = Dialog::new(format!("dialog-{}", d.id), d.title.clone())
+        .open(true)
+        .fit()
+        .width(420.0)
+        .child(body)
+        .on_close(move |s: &mut App| s.answer(&cancel, json!({ "cancelled": true })));
+    if let Some(message) = &d.message {
+        dialog = dialog.description(message.clone());
+    }
+    dialog.build(k, layer);
+}
+
+// ---------------------------------------------------------------- text helpers
+
+fn one_line(t: &str, max: usize) -> String {
+    let flat: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    clip(&flat, max)
+}
+
+fn clip(t: &str, max: usize) -> String {
+    if t.chars().count() <= max {
+        return t.to_string();
+    }
+    let mut s: String = t.chars().take(max.saturating_sub(1)).collect();
+    s.push('…');
+    s
+}
