@@ -183,6 +183,72 @@ describe("activity: the tracker", () => {
 	});
 });
 
+describe("activity: Helm's background compaction", () => {
+	const status = (text?: string): PiChildEvent => ({
+		type: "ui",
+		request: {
+			type: "extension_ui_request",
+			id: "u",
+			method: "setStatus",
+			statusKey: "helm-compaction",
+			statusText: text,
+		} as never,
+	});
+
+	it("shows the background summary as a step with its duration, without changing what the thread does", () => {
+		let now = 1000;
+		const tracker = new ActivityTracker(fakeStore([thread("board-3")]), { now: () => now });
+		tracker.onChildEvent("board-3", { type: "run_start" });
+		tracker.onChildEvent(
+			"board-3",
+			pi({ type: "tool_execution_start", toolCallId: "a", toolName: "bash", args: { command: "ls" } }),
+		);
+		tracker.onChildEvent("board-3", status("summarising context in the background"));
+		const during = tracker.get("board-3");
+		assert.equal(during?.doing, "running ls");
+		assert.equal(during?.recent.at(-1)?.text, "summarising context in the background");
+		now += 4000;
+		tracker.onChildEvent("board-3", status(undefined));
+		assert.equal(tracker.get("board-3")?.recent.at(-1)?.durationMs, 4000);
+		// Other extensions' statuses are not steps.
+		const before = tracker.get("board-3")?.recent.length;
+		tracker.onChildEvent("board-3", {
+			type: "ui",
+			request: {
+				type: "extension_ui_request",
+				id: "v",
+				method: "setStatus",
+				statusKey: "other",
+				statusText: "x",
+			} as never,
+		});
+		assert.equal(tracker.get("board-3")?.recent.length, before);
+	});
+
+	it("shows a compaction at a turn boundary and one while idle, without starting a run", () => {
+		const store = fakeStore([thread("board-3")]);
+		const tracker = new ActivityTracker(store);
+		tracker.onChildEvent("board-3", { type: "run_start" });
+		tracker.onChildEvent("board-3", pi({ type: "entry_appended", entry: { type: "compaction", id: "c1" } }));
+		assert.equal(tracker.get("board-3")?.recent.at(-1)?.text, "compacting its context");
+		tracker.onChildEvent("board-3", pi({ type: "entry_appended", entry: { type: "custom", id: "x" } }));
+		assert.equal(tracker.get("board-3")?.recent.length, 1);
+		tracker.onChildEvent("board-3", {
+			type: "settled",
+			run: { text: "ok", aborted: false, usage: {} as never, assistantMessages: 1 },
+		});
+		store.threads[0]!.state = "idle";
+		// Idle: Helm applies a summary that got ready after the run (ctx.compact()).
+		tracker.onChildEvent("board-3", pi({ type: "compaction_start", reason: "manual" }));
+		tracker.onChildEvent("board-3", pi({ type: "compaction_end", reason: "manual", result: {} }));
+		const last = tracker.get("board-3");
+		assert.equal(last?.doing, "finished", "the finished run stays finished");
+		assert.equal(last?.recent.filter((s) => s.text === "compacting its context").length, 2);
+		assert.equal(typeof last?.recent.at(-1)?.durationMs, "number");
+		assert.equal(tracker.snapshot().length, 0, "not shown as running");
+	});
+});
+
 describe("activity: throttle", () => {
 	it("runs the first call at once and coalesces the rest into one per window", () => {
 		let now = 0;

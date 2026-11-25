@@ -125,6 +125,21 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 		await child.stop();
 	});
 
+	it("sends a prompt again while Pi is compacting (an idle compaction raced it)", async () => {
+		const child = make();
+		await child.start();
+		const first = nextSettled(child);
+		await child.prompt("compact");
+		await first;
+		// Pi now rejects prompts for 600 ms; the child retries until it is accepted.
+		const started = Date.now();
+		const second = nextSettled(child);
+		assert.equal(await child.prompt("after"), "started");
+		assert.ok(Date.now() - started >= 300, "waited for the compaction");
+		assert.equal((await second).text, "echo: after");
+		await child.stop();
+	});
+
 	it("answers dialogs with the handler (default: cancel) and reports model errors", async () => {
 		const cancelled = make();
 		const dialogs: PiChildEvent[] = [];

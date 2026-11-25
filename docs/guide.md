@@ -20,12 +20,13 @@ Contents:
 7. [The `helm` command](#the-helm-command)
 8. [Configuration](#configuration)
 9. [Models and cost](#models-and-cost)
-10. [The Clef classifier through Cloudflare AI Gateway](#the-clef-classifier-through-cloudflare-ai-gateway)
-11. [What keeps running when the bridge is closed](#what-keeps-running-when-the-bridge-is-closed)
-12. [Resetting and uninstalling](#resetting-and-uninstalling)
-13. [State on disk](#state-on-disk)
-14. [Troubleshooting](#troubleshooting)
-15. [Known limits](#known-limits)
+10. [Compaction](#compaction)
+11. [The Clef classifier through Cloudflare AI Gateway](#the-clef-classifier-through-cloudflare-ai-gateway)
+12. [What keeps running when the bridge is closed](#what-keeps-running-when-the-bridge-is-closed)
+13. [Resetting and uninstalling](#resetting-and-uninstalling)
+14. [State on disk](#state-on-disk)
+15. [Troubleshooting](#troubleshooting)
+16. [Known limits](#known-limits)
 
 ## How the pieces fit
 
@@ -869,6 +870,9 @@ doing right now, and disappears when nothing runs:
   `messaging board-3`, `checking on board-3`, `starting crew "Fix login"`, `asking its captain`,
   `retrying after a provider error (2 of 3)`, `compacting its context`; between tool calls
   `thinking` or `writing` (drawn quieter); MCP tools read `using linear: create issue`.
+- Helm's [background compaction](#compaction) shows as steps, not as "doing" (the thread keeps
+  working meanwhile): `summarising context in the background` (with how long the summary took)
+  and `compacting its context`, also when the compaction happens after the run, while idle.
 - At most four lines; more become `… 3 more running · /activity`. Elapsed times tick once a
   second; nothing else moves unless a thread does something.
 
@@ -1059,6 +1063,16 @@ that `pi --list-models` doesn't list with `✗`.
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "compaction": {
+    "enabled": true,
+    "model": "anthropic/claude-haiku-5-5",
+    "keepRecentTokens": 25000,
+    "maxFailures": 2,
+    "waitSeconds": 60,
+    "captain": { "startTokens": 120000, "swapTokens": 160000 },
+    "crew": { "startTokens": 150000, "swapTokens": 200000 },
+    "bridge": { "startTokens": 120000, "swapTokens": 160000 }
+  },
   "dev": {
     "liveReload": true,
     "branch": "main",
@@ -1097,6 +1111,12 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: the bridge and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
 | `pi.crewArgs` | `[]` | Appended after `extraArgs`, crew children only. |
+| `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
+| `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
+| `compaction.keepRecentTokens` | `25000` | Newest conversation kept word for word after a compaction (about). At least 1. |
+| `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
+| `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
+| `compaction.captain` / `.crew` / `.bridge` | 120k/160k, 150k/200k, 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
 | `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
@@ -1224,10 +1244,108 @@ In rough order of impact:
    the changes one small task on Haiku behaved (it delegated, the thread stayed in its worktree,
    two-sentence reply) but once ended a turn with tool calls only, which the bridge now labels.
    Sonnet as a captain has not been tried. Opus 5.5 captains were the best tested.
-8. Everything else (a captain's `NOTES.md` growing, compaction) is Pi's: `/compact`, Pi's
-   settings.
+8. **Compact earlier.** Every turn re-reads the whole conversation. Helm compacts captains at
+   160k prompt tokens and crew at 200k by default ([Compaction](#compaction)); lower
+   `compaction.<role>.swapTokens` (and `startTokens`) to keep turns cheaper still.
 
 Everything above was only exercised against Anthropic models.
+
+## Compaction
+
+A long session gets slow, expensive (every turn sends the whole conversation) and worse at its
+job well before the model's context window is full. Pi compacts on its own only near the window
+(about 98% of 1M tokens for the Anthropic models), so Helm compacts its own sessions much
+earlier, the way opencode does: it writes the summary **in the background** while the thread
+keeps working, and swaps it in later, at a point between turns, with no model call at that
+moment.
+
+**How it works** (`src/extension/compaction/`, in every captain, crew and bridge session):
+
+1. **Background summary.** After a turn, once the prompt has reached `startTokens` (captains
+   120k, crew 150k), Helm summarises everything before a cut point that keeps about
+   `keepRecentTokens` (25k) of the newest conversation word for word. The cut is always at a
+   finished message (a user or assistant message, never a tool result), so nothing of the turn in
+   progress is summarised. The summary is written by `compaction.model` (default
+   `anthropic/claude-haiku-5-5`; the session's own model when that one is not available) through
+   the thread's own Pi credentials, with fixed sections: Objective, Requirements, Decisions, Work
+   State, Next Move, Relevant Files, Important Context. From the second compaction on it is an
+   *update*: the previous summary and the newer conversation are merged into one.
+2. **Held, not applied.** The summary is kept (and saved in the session file as a
+   `helm-compaction` entry, so a thread whose process was stopped while idle still has it). Using
+   it right away would throw away the prompt cache for every turn until compaction is due.
+3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 200k), Helm swaps the held
+   summary in at the next boundary between turns (Pi's `turn_end` or the end of the run, where Pi
+   itself compacts): the old conversation is replaced by the summary and the kept recent part. A
+   summary that is ready only after the run ended is applied while the thread is idle.
+4. **After the swap.** A captain's summary ends with a **Helm state block** read from `helmd` at
+   that moment, not written by the model: its crew threads that are not archived (id, name,
+   state, branch), its open needs-you items (with your answer if you gave one) and its
+   in-progress digest lines. Its next run starts with its `NOTES.md`, as before. A crew thread's
+   task and its `CREW.md` are part of its system prompt, which survives compaction.
+
+**Fallbacks.** Pi's own compaction stays on as the safety net, so the worst case is what Pi did
+before:
+
+- When Pi compacts on its own (its threshold, a context overflow, `/compact`), Helm hands it the
+  held summary if there is one, or waits up to `waitSeconds` (60) for one being written (not on an
+  overflow), or lets Pi write its own. After Pi's own summary a captain's next run also gets the
+  state block.
+- A held summary that no longer fits is dropped and a new one is started: when the session was
+  compacted or rewound since, or when the part kept word for word has grown past half of
+  `swapTokens`.
+- After `maxFailures` (2) failed summaries in a row (no credentials for the summary model, a
+  provider error, a reply that ignores the template twice), Helm stops trying and asks Pi for its
+  own compaction at the next idle point past `swapTokens`; the count starts again after any
+  compaction.
+- Pi refuses to compact a session shorter than its own `keepRecentTokens` (20k); only matters
+  with very low thresholds (the held summary then waits for the next turn boundary).
+
+**What a summary loses.** Detail: exact wording, tool output, reasoning, anything the model did
+not think worth keeping. Each compaction summarises the previous summary again, so for a captain
+that lives for weeks old detail fades with every cycle. That is why a captain keeps its plan,
+decisions and open questions in `NOTES.md` and its threads and questions are restated from
+`helmd`, and why crew report findings in files (`report`). The full conversation stays in the
+session file; only what the model is sent shrinks.
+
+**Cost.** One summary call per cycle on the summary model, reading the summarised part (with
+Haiku 5.5, cents). It is not a prompt-cache hit (Pi does not let an extension reuse the
+session's cached prefix), and a summary that is never used (a captain that goes quiet between
+`startTokens` and `swapTokens`) is paid for anyway.
+
+**Settings** (`compaction` in [config.json](#configuration); a role's section overrides the shared
+values for that role):
+
+```json
+{
+  "compaction": {
+    "enabled": true,
+    "model": "anthropic/claude-haiku-5-5",
+    "keepRecentTokens": 25000,
+    "maxFailures": 2,
+    "waitSeconds": 60,
+    "captain": { "startTokens": 120000, "swapTokens": 160000 },
+    "crew": { "startTokens": 150000, "swapTokens": 200000 },
+    "bridge": { "startTokens": 120000, "swapTokens": 160000 }
+  }
+}
+```
+
+`captain`, `crew` and `bridge` may also set `enabled`, `model` and `keepRecentTokens`. The values
+are absolute prompt tokens (the whole request: system prompt, tools and conversation), not a
+share of the context window. Captain and crew processes read them from `helmd` when they start
+and every five minutes after, so a change applies after `helm daemon stop` and the next start of
+`helmd`, like other settings. `"enabled": false` leaves only Pi's own compaction.
+
+**Watching it.** `/activity` and the app show `summarising context in the background` and
+`compacting its context` as steps. Captain and crew processes write one line per step to their
+stderr (`[helm] compaction: …`). In the session file a compaction is a `compaction` entry; Helm's
+have `details.helm` (`path`: `boundary` or `hook`) and the summary model's usage.
+
+**Verified live** (`test/live/compaction.live.ts`, Pi 1.6.0, Haiku 4.5, thresholds of 1 token):
+a held summary applied while idle through Pi's `session_before_compact` hook, one swapped in at a
+turn boundary inside a run with two tool calls, both with Helm's own `firstKeptEntryId`, and a
+code word from the first message recalled after both. **Not verified:** a real captain or crew
+thread at the default thresholds.
 
 ## The Clef classifier through Cloudflare AI Gateway
 

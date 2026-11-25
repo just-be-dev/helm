@@ -9,6 +9,8 @@ import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
 import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/captain/tools.ts";
 import { notImplemented } from "../../src/protocol/errors.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
+import { grow, sessionWithModel, templateSummary, tick } from "../compaction/helpers.ts";
+import { waitFor } from "../helpers.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "./harness.ts";
 
 describe("captain module", () => {
@@ -37,7 +39,15 @@ describe("captain module", () => {
 			assert.ok(tool.description.length > 80, `${tool.name} has a real description`);
 			assert.ok(tool.promptSnippet, `${tool.name} has a prompt snippet`);
 		}
-		assert.deepEqual(api.events().sort(), ["before_agent_start", "session_compact"]);
+		assert.deepEqual(api.events().sort(), [
+			"agent_before_settle",
+			"agent_settled",
+			"before_agent_start",
+			"session_before_compact",
+			"session_compact",
+			"session_start",
+			"turn_end",
+		]);
 	});
 
 	it("adds the captain prompt and the Drive's AGENTS.md, re-read on every run", async () => {
@@ -126,13 +136,48 @@ describe("captain module", () => {
 		writeFileSync(join(drive, "NOTES.md"), "# Plan\n\n- board-1 fixes the flake\n");
 		const [before] = await api.fire("before_agent_start", beforeAgentStart());
 		assert.equal(before, undefined);
-		await api.fire("session_compact", {});
+		// Pi compacted on its own (its summary has no Helm state block): NOTES.md and the state block.
+		await api.fire("session_compact", { fromExtension: false });
 		const [after] = (await api.fire("before_agent_start", beforeAgentStart())) as Array<{
 			message?: { content: string };
 		}>;
 		assert.match(after?.message?.content ?? "", /board-1 fixes the flake/);
+		assert.match(after?.message?.content ?? "", /### Crew threads \(not archived\)\n- board-1 "Fix flaky e2e": idle/);
 		const [again] = await api.fire("before_agent_start", beforeAgentStart());
 		assert.equal(again, undefined);
+	});
+
+	it("compacts in the background: summary at 120k, swap at 160k with the Helm state block, then NOTES.md", async () => {
+		writeFileSync(join(drive, "NOTES.md"), "# Plan\n\n- keep going\n");
+		await client.request("digest.needsYou", {
+			captainId: "board",
+			add: { text: "Merge helm/board/board-1?", threadId: "board-1" },
+		});
+		const s = sessionWithModel(() => templateSummary("captain history"));
+		await api.fire("session_start", {}, s);
+		grow(s, 125_000);
+		const [first] = await api.fire("turn_end", { entries: [] }, s);
+		assert.equal(first, undefined, "the summary runs in the background");
+		await waitFor(() => s.summaryCalls === 1);
+		await tick(20);
+		s.turn(10_000);
+		s.tokens = 165_000;
+		const [result] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Array<
+			{ entries: Array<{ type: string; summary?: string; firstKeptEntryId?: string }> } | undefined
+		>;
+		const compaction = result?.entries.find((e) => e.type === "compaction");
+		assert.ok(compaction, "the held summary is swapped in at the boundary");
+		assert.match(compaction.summary ?? "", /## Objective\n- captain history/);
+		assert.match(compaction.summary ?? "", /<helm-state>[\s\S]*- board-1 "Fix flaky e2e": idle[\s\S]*<\/helm-state>/);
+		assert.match(compaction.summary ?? "", /\[n1\] Merge helm\/board\/board-1\? \(thread board-1\)/);
+		assert.ok(s.entries.some((e) => e.sourceEntry.id === compaction.firstKeptEntryId));
+		assert.equal(s.summaryCalls, 1, "no model call at the swap");
+		// The next run starts with NOTES.md; the state block is in the summary already.
+		const [after] = (await api.fire("before_agent_start", beforeAgentStart())) as Array<{
+			message?: { content: string };
+		}>;
+		assert.match(after?.message?.content ?? "", /keep going/);
+		assert.doesNotMatch(after?.message?.content ?? "", /Crew threads/);
 	});
 
 	it("crew_start passes the brief, kind, and options to thread.start", async () => {

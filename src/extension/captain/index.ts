@@ -5,7 +5,10 @@
  *   thin call to helmd (`tools.ts`).
  * - The system prompt addition (`prompt.ts`): added in `before_agent_start` as Pi prompt
  *   sections, rebuilt on every run from helmd's view of the captain and the Drive's AGENTS.md.
- * - After Pi compacts the conversation, the next run starts with the captain's NOTES.md.
+ * - Background compaction (`../compaction/`): the summary ends with a Helm state block (open crew
+ *   threads, needs-you items, in-progress lines) read from helmd (`state-block.ts`).
+ * - After any compaction the next run starts with the captain's NOTES.md (and the state block when
+ *   Pi wrote the summary itself).
  *
  * Nothing here opens a socket during registration: the client connects on first use.
  */
@@ -14,6 +17,7 @@ import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readText } from "../../store/fs.ts";
+import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import {
 	buildCaptainPrompt,
@@ -23,6 +27,7 @@ import {
 	CAPTAIN_SECTION,
 } from "./prompt.ts";
 import { loadSelf } from "./self.ts";
+import { fetchStateBlock } from "./state-block.ts";
 import { captainTools } from "./tools.ts";
 
 export const NOTES_REMINDER_TYPE = "helm-captain-notes";
@@ -62,9 +67,15 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 
 	for (const tool of captainTools({ client: () => helm.client(), captainId })) pi.registerTool(tool);
 
-	let compacted = false;
-	pi.on("session_compact", () => {
-		compacted = true;
+	const stateBlock = async (): Promise<string> => fetchStateBlock(await helm.client(), await captainId());
+	/** Set by a compaction; the next run starts with NOTES.md. */
+	let compacted: { byHelm: boolean } | undefined;
+	registerCompaction(pi, helm, {
+		role: "captain",
+		stateBlock,
+		onCompacted: (info) => {
+			compacted = info;
+		},
 	});
 
 	pi.on("before_agent_start", async (event) => {
@@ -88,12 +99,19 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		else delete sections[CAPTAIN_RULES_SECTION];
 
 		if (!compacted) return undefined;
-		compacted = false;
+		const { byHelm } = compacted;
+		compacted = undefined;
 		const notesPath = join(self.drivePath, "NOTES.md");
+		let content = buildNotesReminder(readText(notesPath), notesPath);
+		// Pi's own summary has no state block: add it here.
+		if (!byHelm) {
+			const block = await stateBlock().catch(() => undefined);
+			if (block) content += `\n\n${block}`;
+		}
 		return {
 			message: {
 				customType: NOTES_REMINDER_TYPE,
-				content: buildNotesReminder(readText(notesPath), notesPath),
+				content,
 				display: false,
 			},
 		};
