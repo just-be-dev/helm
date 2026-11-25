@@ -13,12 +13,13 @@ use rune_kit::{
 use serde_json::json;
 
 use crate::activity;
+use crate::attach;
 use crate::client::Link;
 use crate::mention::{Address, RowKind};
 use crate::needs;
 use crate::protocol::{
-    AnswerDetails, BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, Thread,
-    details,
+    AnswerDetails, BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails,
+    Thread, details,
 };
 use crate::state::{App, Entry, View};
 
@@ -110,6 +111,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
     }
     mention_popup(s, k, &mut layer);
+    image_viewer(s, k, &mut layer);
     for dialog in s.bridge.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
@@ -597,17 +599,53 @@ fn entry_view(s: &App, k: &Kit, entry: &Entry<'_>) -> Option<El> {
     }
 }
 
-fn user_bubble(k: &Kit, key: String, body: &str) -> El {
-    row().key(key).w_full().justify_end().child(
-        col()
-            .max_w(560.0)
-            .px(14.0)
-            .py(9.0)
-            .radius(14.0)
-            .fill(k.c.surface_raised_base)
-            .border(1.0, k.c.border_weak)
-            .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).wrap().selectable(true)),
-    )
+fn user_bubble(s: &App, k: &Kit, key: String, body: &str, images: &[ImageRef]) -> El {
+    let mut c = col().items_end().gap(6.0).max_w(560.0);
+    if !images.is_empty() {
+        c = c.child(image_row(s, k, &format!("{key}-img"), images));
+    }
+    if !body.trim().is_empty() || images.is_empty() {
+        c = c.child(
+            col()
+                .px(14.0)
+                .py(9.0)
+                .radius(14.0)
+                .fill(k.c.surface_raised_base)
+                .border(1.0, k.c.border_weak)
+                .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).wrap().selectable(true)),
+        );
+    }
+    row().key(key).w_full().justify_end().child(c)
+}
+
+/// The images of a transcript message: thumbnails (up to 160 points high) that open larger.
+fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
+    const H: f32 = 120.0;
+    let mut r = row().key(key.to_string()).gap(6.0).flex_wrap().justify_end();
+    for (i, img) in images.iter().enumerate() {
+        let what = attach::describe(img.name.as_deref(), img.size());
+        let w = match img.size() {
+            Some((iw, ih)) if ih > 0 => (H * iw as f32 / ih as f32).clamp(48.0, 280.0),
+            _ => H,
+        };
+        let mut tile = el().key(format!("{key}-{i}")).size(w, H).radius(10.0).fill(k.c.surface_weak).border(1.0, k.c.border_weak).help(what.clone());
+        match s.media.pixels(img) {
+            Some(px) => {
+                let r = img.clone();
+                tile = tile
+                    .pixels_fit(&px, rune::SurfaceFit::Fill)
+                    .role("button")
+                    .label(format!("Open image {what}"))
+                    .focusable(true)
+                    .on_press(move |s: &mut App| s.view_image(&r));
+            }
+            None => {
+                tile = tile.center().child(text(format!("🖼 {what}")).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0));
+            }
+        }
+        r = r.child(tile);
+    }
+    r
 }
 
 fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
@@ -628,6 +666,9 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
     if let Some(from) = &d.rerouted_from {
         parts.push(format!("moved from {from}"));
     }
+    if !d.images.is_empty() {
+        parts.push(if d.images.len() == 1 { "🖼 1 image".into() } else { format!("🖼 {} images", d.images.len()) });
+    }
     let mut line = col().key(key).w_full().gap(4.0).items_end().child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint));
     if d.rerouted || (d.step == "escalation" && d.reworded) {
         line = line.child(text(format!("\u{201c}{}\u{201d}", one_line(&d.text, 160))).font(k.ty.small).color(k.c.text_muted).max_w(560.0).wrap());
@@ -638,7 +679,7 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
 fn item_view(s: &App, k: &Kit, item: &BridgeItem) -> Option<El> {
     let key = format!("item-{}", item.entry_id);
     match item.role.as_str() {
-        "user" => Some(user_bubble(k, key, &item.text)),
+        "user" => Some(user_bubble(s, k, key, &item.text, &item.images)),
         "assistant" => assistant_view(s, k, key, item),
         "tool" => {
             if !s.show_tools {
@@ -659,7 +700,7 @@ fn item_view(s: &App, k: &Kit, item: &BridgeItem) -> Option<El> {
                     .child(text(clip(&item.text, 1200)).font(k.ty.small.mono()).color(k.c.text_muted).wrap_anywhere().selectable(true)),
             )
         }
-        "helm" => helm_item(k, key, item),
+        "helm" => helm_item(s, k, key, item),
         "summary" => Some(text("Earlier conversation was summarized.").key(key).font(k.ty.small.italic()).color(k.c.text_faint)),
         "custom" => Some(text(item.text.clone()).key(key).font(k.ty.small).color(k.c.text_faint).wrap()),
         _ => None,
@@ -699,7 +740,7 @@ fn speaker(k: &Kit, name: &str, tag: Option<El>) -> El {
     r
 }
 
-fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
+fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
     match item.custom_type.as_deref()? {
         "helm-routed" => {
             let d: RoutedDetails = details(item).unwrap_or_default();
@@ -707,7 +748,7 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
             if d.step == "escalation" || d.rerouted {
                 Some(route_line(k, key, &d))
             } else {
-                Some(col().key(key.clone()).w_full().gap(4.0).child(user_bubble(k, format!("{key}-msg"), &d.text)).child(route_line(
+                Some(col().key(key.clone()).w_full().gap(4.0).child(user_bubble(s, k, format!("{key}-msg"), &d.text, &d.images)).child(route_line(
                     k,
                     format!("{key}-route"),
                     &d,
@@ -921,10 +962,13 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .on_edit(|s: &mut App| &mut s.draft)
         .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
         .on_key(|s: &mut App, ev, _| s.mention_key(ev))
+        .on_input_paste(|s: &mut App, content, _| s.paste(content))
         .build(k)
         .key("composer-field");
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
-    if let Some(err) = &s.bridge_error {
+    if let Some(err) = &s.attachments.error {
+        actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).wrap().grow(1.0).shrink());
+    } else if let Some(err) = &s.bridge_error {
         actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).wrap().grow(1.0).shrink());
         if s.connected() && s.bridge.status != "ready" {
             actions = actions.child(
@@ -963,7 +1007,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
                 .key("composer-stop"),
         );
     }
-    let empty = s.draft.text.trim().is_empty();
+    let empty = s.draft.text.trim().is_empty() && s.attachments.is_empty();
     actions = actions.child(
         Button::new(if s.sending { "Sending…" } else { "Send" })
             .variant(ButtonVariant::Submit)
@@ -973,18 +1017,104 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             .build(k)
             .key("composer-send"),
     );
-    let boxed = col()
+    let mut boxed = col()
         .key("composer")
         .role("group")
         .label("Composer")
         .w_full()
         .max_w(820.0)
         .fill(k.c.surface_raised_base)
-        .border(1.0, k.c.border_base)
-        .radius(k.radius.lg)
-        .child(field)
-        .child(actions);
-    col().w_full().items_center().px(20.0).pb(16.0).pt(8.0).child(boxed)
+        .border(1.0, if s.drop_over { k.c.border_focus } else { k.c.border_base })
+        .radius(k.radius.lg);
+    if let Some(chips) = attachment_chips(s, k) {
+        boxed = boxed.child(chips);
+    }
+    boxed = boxed.child(field).child(actions);
+    // Drop image files anywhere on the composer (Finder, a browser, a screenshot thumbnail).
+    col()
+        .key("composer-drop")
+        .w_full()
+        .items_center()
+        .px(20.0)
+        .pb(16.0)
+        .pt(8.0)
+        .child(boxed)
+        .on_drop_files(|s: &mut App, files, _| s.attach_files(files))
+        .accepts_extensions(attach::EXTENSIONS)
+        .on_drop_hover(|s: &mut App, over, _| s.drop_over = over)
+}
+
+/// The images waiting in the composer: thumbnails above the field, each with a remove button.
+fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
+    if s.attachments.is_empty() {
+        return None;
+    }
+    let mut r = row().key("composer-attachments").role("list").label("Attached images").w_full().gap(8.0).px(10.0).pt(10.0).flex_wrap();
+    for a in &s.attachments.items {
+        let key = a.key;
+        let what = attach::describe(Some(&a.name), a.pixel_size());
+        let thumb = el()
+            .key(format!("attachment-{key}-thumb"))
+            .size(attach::THUMB, attach::THUMB)
+            .radius(8.0)
+            .fill(k.c.surface_weak)
+            .border(1.0, k.c.border_weak)
+            .pixels_fit(&a.thumb, rune::SurfaceFit::Fill)
+            .role("button")
+            .label(format!("Open image {what}"))
+            .focusable(true)
+            .help(format!("{what} · {}", attach::size_label(a.bytes.len())))
+            .on_press(move |s: &mut App| s.view_attachment(key));
+        let remove = IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(format!("Remove {}", a.name))
+            .help("Remove")
+            .on_press(move |s: &mut App| s.remove_attachment(key))
+            .build(k)
+            .key(format!("attachment-{key}-remove"));
+        let chip = row()
+            .key(format!("attachment-{key}"))
+            .role("listitem")
+            .gap(6.0)
+            .padding(4.0)
+            .pr(2.0)
+            .radius(10.0)
+            .center_y()
+            .fill(k.c.surface_weak)
+            .border(1.0, k.c.border_weak)
+            .child(thumb)
+            .child(
+                col()
+                    .gap(2.0)
+                    .w(120.0)
+                    .child(text(a.name.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate())
+                    .child(text(attach::size_label(a.bytes.len())).font(k.ty.small).color(k.c.text_faint).truncate()),
+            )
+            .child(remove);
+        r = r.child(chip);
+    }
+    Some(r)
+}
+
+/// An image opened larger: fitted into a sheet; Esc, the close button or a click outside closes it.
+fn image_viewer(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(v) = &s.viewing else { return };
+    let (w, h) = match v.size {
+        Some((iw, ih)) if iw > 0 && ih > 0 => {
+            let scale = (880.0 / iw as f32).min(560.0 / ih as f32).min(1.0);
+            ((iw as f32 * scale).max(160.0), (ih as f32 * scale).max(120.0))
+        }
+        _ => (720.0, 480.0),
+    };
+    let picture = el().key("viewer-image").size(w, h).radius(8.0).pixels_fit(&v.pixels, rune::SurfaceFit::Fit);
+    Dialog::new("image-viewer", v.title.clone())
+        .open(true)
+        .fit()
+        .width(w + 32.0)
+        .child(col().w_full().items_center().px(16.0).pb(16.0).child(picture))
+        .on_close(|s: &mut App| s.viewing = None)
+        .build(k, layer);
 }
 
 /// The `@` popup above the bridge composer (see `mention.rs`). It takes no focus: the field keeps

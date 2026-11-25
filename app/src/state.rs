@@ -94,6 +94,14 @@ pub struct App {
     pub need: Option<crate::needs::Panel>,
     /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
     pub need_sent: Option<String>,
+    /// Images in the composer, sent with the next message (`attach.rs`).
+    pub attachments: crate::attach::Attachments,
+    /// Images of transcript messages, read from helmd's attachment store.
+    pub media: crate::attach::Media,
+    /// A file drag is over the composer.
+    pub drop_over: bool,
+    /// An image opened larger.
+    pub viewing: Option<crate::attach::Viewing>,
 }
 
 impl Default for App {
@@ -136,6 +144,10 @@ impl Default for App {
             reload: Default::default(),
             need: None,
             need_sent: None,
+            attachments: Default::default(),
+            media: Default::default(),
+            drop_over: false,
+            viewing: None,
         }
     }
 }
@@ -498,19 +510,25 @@ impl App {
 
     pub fn submit(&mut self, tx: &mut Tx) {
         let typed = self.draft.text.trim().to_string();
-        if typed.is_empty() {
+        if typed.is_empty() && self.attachments.is_empty() {
             return;
         }
         if self.client.is_none() || !self.connected() {
             self.bridge_error = Some("not connected to helmd".into());
             return;
         }
-        let text = self.outgoing(&typed);
+        // Images alone in a captain's pane still go to that captain.
+        let text = if typed.is_empty() { self.outgoing("").trim_end().to_string() } else { self.outgoing(&typed) };
         self.draft.clear();
         self.sending = true;
         self.bridge_error = None;
         let draft = typed.clone();
-        self.call("bridge.send", json!({ "text": text }), move |s, _, reply| {
+        let images = self.attachments.take();
+        let mut params = json!({ "text": text });
+        if !images.is_empty() {
+            params["images"] = Value::from(crate::attach::params(&images));
+        }
+        self.call("bridge.send", params, move |s, _, reply| {
             s.sending = false;
             match reply {
                 Ok(_) => s.read_bridge(),
@@ -518,11 +536,68 @@ impl App {
                     if s.draft.text.is_empty() {
                         s.draft = TextEdit::new(draft);
                     }
+                    s.attachments.restore(images);
                     s.bridge_error = Some(bridge_error_text(&e));
                 }
             }
         });
         tx.scroll_to_bottom("transcript");
+    }
+
+    // ------------------------------------------------------------------ images
+
+    /// A paste into the composer: an image (a screenshot, an image copied in a browser) or image
+    /// files copied in Finder become attachments. Returns whether it took the paste (text then
+    /// is not inserted); a paste of text goes to the field as usual.
+    pub fn paste(&mut self, content: &rune::ClipboardContent) -> bool {
+        let files: Vec<std::path::PathBuf> = content
+            .files()
+            .iter()
+            .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| crate::attach::EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())))
+            .cloned()
+            .collect();
+        if !files.is_empty() {
+            self.attach_files(&files);
+            return true;
+        }
+        if let Some(image) = content.image()
+            && content.text().trim().is_empty()
+        {
+            let n = self.attachments.len() + 1;
+            let name = if n == 1 { "pasted image.png".to_string() } else { format!("pasted image {n}.png") };
+            let _ = self.attachments.add(&name, std::sync::Arc::from(image.png()), Some(image.size()), self.media.cache.as_ref());
+            return true;
+        }
+        false
+    }
+
+    /// Files dropped on the composer (or pasted from Finder): the images among them.
+    pub fn attach_files(&mut self, files: &[std::path::PathBuf]) {
+        for f in files {
+            if self.attachments.add_file(f, self.media.cache.as_ref()).is_err() {
+                break;
+            }
+        }
+    }
+
+    pub fn remove_attachment(&mut self, key: u64) {
+        self.attachments.remove(key);
+    }
+
+    /// Open a transcript image larger.
+    pub fn view_image(&mut self, r: &crate::protocol::ImageRef) {
+        if let Some(pixels) = self.media.pixels(r) {
+            let title = crate::attach::describe(r.name.as_deref(), r.size());
+            self.viewing = Some(crate::attach::Viewing { title, pixels, size: r.size() });
+        }
+    }
+
+    /// Open a composer image larger.
+    pub fn view_attachment(&mut self, key: u64) {
+        if let Some(a) = self.attachments.items.iter().find(|a| a.key == key) {
+            let size = a.pixel_size();
+            self.viewing = Some(crate::attach::Viewing { title: crate::attach::describe(Some(&a.name), size), pixels: a.thumb.clone(), size });
+        }
     }
 
     // ------------------------------------------------------------------ @ mentions
@@ -789,6 +864,70 @@ mod tests {
 
     fn item(id: &str, t: &str) -> BridgeItem {
         BridgeItem { entry_id: id.into(), timestamp: t.into(), role: "user".into(), text: id.into(), ..Default::default() }
+    }
+
+    fn png() -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x03".to_vec();
+        v.extend([8, 6, 0, 0, 0]);
+        v
+    }
+
+    #[test]
+    fn a_pasted_image_or_image_files_become_attachments_text_pastes_as_usual() {
+        let mut s = App::default();
+        let image = rune::ClipboardImage::from_png(png()).expect("a PNG header");
+        assert!(s.paste(&rune::ClipboardContent::new("").with_image(image.clone())));
+        assert_eq!(s.attachments.len(), 1);
+        assert_eq!(s.attachments.items[0].name, "pasted image.png");
+        assert_eq!(s.attachments.items[0].size, Some((4, 3)));
+        assert!(s.paste(&rune::ClipboardContent::new("").with_image(image.clone())));
+        assert_eq!(s.attachments.items[1].name, "pasted image 2.png");
+        // Text (even with an image beside it, as browsers copy) goes to the field.
+        assert!(!s.paste(&rune::ClipboardContent::new("hello")));
+        assert!(!s.paste(&rune::ClipboardContent::new("caption").with_image(image)));
+        // Files copied in Finder: the images among them.
+        let dir = std::env::temp_dir().join(format!("helm-app-paste-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("Shot.PNG");
+        std::fs::write(&shot, png()).unwrap();
+        assert!(s.paste(&rune::ClipboardContent::new("").with_files([shot, dir.join("notes.txt")])));
+        assert_eq!(s.attachments.items.last().map(|a| a.name.as_str()), Some("Shot.PNG"));
+        assert!(!s.paste(&rune::ClipboardContent::new("").with_files([dir.join("notes.txt")])));
+        std::fs::remove_dir_all(&dir).ok();
+        let key = s.attachments.items[0].key;
+        s.remove_attachment(key);
+        assert_eq!(s.attachments.len(), 2);
+    }
+
+    #[test]
+    fn images_alone_can_be_sent_and_come_back_when_the_send_cannot_start() {
+        let mut s = App::default();
+        s.attachments.add("a.png", png().into(), None, None).unwrap();
+        let mut tx = rune::Tx::default();
+        s.submit(&mut tx);
+        assert_eq!(s.bridge_error.as_deref(), Some("not connected to helmd"));
+        assert_eq!(s.attachments.len(), 1, "nothing was taken");
+        // In a captain's pane, images alone still go there.
+        s.view = View::Captain("board".into());
+        assert_eq!(s.outgoing("").trim_end(), "/to board");
+    }
+
+    #[test]
+    fn transcript_images_open_larger() {
+        let mut s = App::default();
+        let r = crate::protocol::ImageRef {
+            id: "a".repeat(64),
+            mime_type: "image/png".into(),
+            name: Some("x.png".into()),
+            width: Some(10),
+            height: Some(5),
+            ..Default::default()
+        };
+        s.view_image(&r);
+        assert!(s.viewing.is_none(), "no store, no sample: nothing to show");
+        s.media.samples.insert(r.id.clone(), crate::attach::sample_pixels(4, 4, [0, 0, 0], [255, 255, 255]));
+        s.view_image(&r);
+        assert_eq!(s.viewing.as_ref().map(|v| v.title.as_str()), Some("x.png · 10×5"));
     }
 
     #[test]

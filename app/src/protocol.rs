@@ -260,6 +260,26 @@ pub struct BridgeItem {
     pub error_message: Option<String>,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
+    /// User messages: their images (references into helmd's attachment store).
+    pub images: Vec<ImageRef>,
+}
+
+/// A stored image (src/protocol/attachments.ts `ImageRef`): `<HELM_HOME>/attachments/<id>.<ext>`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageRef {
+    pub id: String,
+    pub mime_type: String,
+    pub bytes: u64,
+    pub name: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+impl ImageRef {
+    pub fn size(&self) -> Option<(u32, u32)> {
+        Some((self.width?, self.height?))
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -334,6 +354,8 @@ pub struct HelmEvent {
 #[serde(rename_all = "camelCase", default)]
 pub struct RoutedDetails {
     pub message_id: String,
+    /// Images that went with the message.
+    pub images: Vec<ImageRef>,
     pub text: String,
     pub captain_id: String,
     pub captain_name: String,
