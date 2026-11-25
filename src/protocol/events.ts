@@ -9,6 +9,7 @@ import type {
 	DeliveryMode,
 	DeliveryOutcome,
 	Digest,
+	NeedsYouRecord,
 	Schedule,
 	Thread,
 	ThreadState,
@@ -138,6 +139,11 @@ export interface DigestChangedEvent extends EventBase {
 	captainId: string;
 	digest: Digest;
 	needsYouChanged: boolean;
+	/**
+	 * Needs-you items this change took off the open list, as helmd recorded them (see
+	 * `NeedsYouRecord`). Absent when none left (and from a helmd before the record existed).
+	 */
+	resolved?: NeedsYouRecord[];
 }
 
 export interface ScheduleFiredEvent extends EventBase {

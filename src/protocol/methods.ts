@@ -66,6 +66,7 @@ import type {
 	DigestItemInput,
 	HelmRole,
 	ModelRef,
+	NeedsYouRecord,
 	RoutingCorrectionRecord,
 	RoutingDecisionRecord,
 	RoutingRecord,
@@ -614,6 +615,19 @@ export interface NeedsYouAnswerResult {
 	send: CaptainSendResult;
 }
 
+/**
+ * How needs-you items ended (`NeedsYouRecord`), so a card shown earlier can say "resolved" or
+ * "no longer needed". Open and answered items are in the digest; this has only items that left
+ * the open list. Oldest first.
+ */
+export interface NeedsYouHistoryParams {
+	/** One captain. Omit for every captain (bridge and CLI roles; a captain gets its own). */
+	captainId?: string;
+}
+export interface NeedsYouHistoryResult {
+	records: NeedsYouRecord[];
+}
+
 // ---------------------------------------------------------------- schedules
 
 export interface ScheduleSetParams {
@@ -753,6 +767,7 @@ export interface HelmMethods {
 	"digest.get": { params: DigestGetParams; result: DigestGetResult };
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
 	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
+	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
 
 	"schedule.set": { params: ScheduleSetParams; result: ScheduleSetResult };
 	"schedule.list": { params: ScheduleListParams; result: ScheduleListResult };
@@ -833,6 +848,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.needsYou": USER_CAPTAIN,
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,
+	"needsYou.history": USER_CAPTAIN,
 
 	"schedule.set": USER_CAPTAIN,
 	"schedule.list": USER_CAPTAIN,

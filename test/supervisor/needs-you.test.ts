@@ -8,7 +8,13 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { checkNeedsYouAnswer } from "../../src/daemon/supervisor/handlers.ts";
 import { needsYouAnswerMessage } from "../../src/daemon/supervisor/messages.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
+import {
+	ErrorCode,
+	type HelmError,
+	indexRecords,
+	type NeedsYouRecord,
+	needsYouItemState,
+} from "../../src/protocol/index.ts";
 import { answerSummary, normalizeDigest } from "../../src/store/digest.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
@@ -223,5 +229,78 @@ describe("needs-you answers: helmd", () => {
 		await waitFor(() => h.supervisor.thread("board-1").state !== "running");
 		const crew = await h.child("crew", "board-1");
 		await assert.rejects(crew.request("needsYou.answer", { itemId: "q", text: "yes" }), isCode(ErrorCode.Forbidden));
+	});
+	it("records resolved and dropped items, pushes them on digest.changed, serves needsYou.history, and keeps them across restarts", async () => {
+		const world = new FakePiWorld();
+		const { h, captain } = await bootBoard(world);
+		await captain.request("digest.needsYou", {
+			add: { id: "merge", text: "Merge #41?", options: [{ label: "Merge" }, { label: "Wait" }] },
+		});
+		await captain.request("digest.needsYou", { add: { id: "moot", text: "Rename the repo?" } });
+		await captain.request("digest.needsYou", { add: { id: "chat", text: "Which day works?" } });
+		await captain.request("digest.needsYou", { add: { id: "set", text: "Approve the outline?" } });
+		await captain.request("digest.needsYou", { add: { id: "gone", text: "Still want docs?" } });
+		await h.client.request("needsYou.answer", { captainId: "board", itemId: "merge", option: "Merge" });
+		await h.client.request("needsYou.answer", { captainId: "board", itemId: "set", text: "yes" });
+
+		// Resolved after an answer: the record keeps it.
+		await captain.request("digest.needsYou", { resolve: "merge" });
+		const merged = await h.event("digest.changed", (e) => e.resolved?.some((r) => r.itemId === "merge") === true);
+		assert.equal(merged.resolved?.length, 1, "only the item that left");
+		const m = merged.resolved?.[0];
+		assert.equal(m?.outcome, "resolved");
+		assert.equal(m?.via, "needsYou");
+		assert.equal(m?.text, "Merge #41?");
+		assert.equal(m?.answer?.option, "Merge");
+		assert.ok(m?.askedAt && m.resolvedAt);
+		// Dropped, and resolved without an answer (answered in chat).
+		await captain.request("digest.needsYou", { resolve: "moot", drop: true });
+		await captain.request("digest.needsYou", { resolve: "chat" });
+		// A digest_set that leaves items out: answered → resolved, unanswered and not done → dropped.
+		await captain.request("digest.set", { digest: { headline: "h", needsYou: [] } });
+		const set = await h.event("digest.changed", (e) => e.resolved?.some((r) => r.itemId === "set") === true);
+		assert.deepEqual(
+			set.resolved?.map((r) => [r.itemId, r.outcome, r.via]),
+			[
+				["set", "resolved", "digest"],
+				["gone", "dropped", "digest"],
+			],
+		);
+		// An answer alone and an add publish no `resolved`.
+		const plain = h.eventsOf("digest.changed").filter((e) => e.resolved === undefined);
+		assert.ok(plain.length >= 7);
+
+		const expected = [
+			["merge", "resolved", "Merge"],
+			["moot", "dropped", undefined],
+			["chat", "resolved", undefined],
+			["set", "resolved", undefined],
+			["gone", "dropped", undefined],
+		];
+		const summary = (records: NeedsYouRecord[]) => records.map((r) => [r.itemId, r.outcome, r.answer?.option]);
+		assert.deepEqual(summary((await h.client.request("needsYou.history", {})).records), expected);
+		assert.deepEqual(summary((await h.client.request("needsYou.history", { captainId: "board" })).records), expected);
+		assert.deepEqual(summary((await captain.request("needsYou.history", {})).records), expected, "a captain: its own");
+		await assert.rejects(h.client.request("needsYou.history", { captainId: "nope" }), isCode(ErrorCode.NotFound));
+
+		// The item state a card looks up, for each outcome.
+		const digest = (await h.client.request("digest.get", { captainId: "board" })).captains[0]?.digest;
+		const index = indexRecords((await h.client.request("needsYou.history", {})).records);
+		const state = (id: string) => needsYouItemState("board", id, digest, index);
+		assert.equal(state("merge").state, "resolved");
+		assert.equal(state("merge").answer?.option, "Merge");
+		assert.equal(state("moot").state, "dropped");
+		assert.equal(state("chat").state, "resolved");
+		assert.equal(state("chat").answer, undefined);
+		assert.equal(state("never").state, "closed");
+
+		// Across a restart.
+		await h.close();
+		const again = await boot(home, { world: new FakePiWorld() });
+		try {
+			assert.deepEqual(summary((await again.client.request("needsYou.history", {})).records), expected);
+		} finally {
+			await again.close();
+		}
 	});
 });

@@ -11,12 +11,13 @@ import type {
 	CaptainDigest,
 	Digest,
 	DigestInput,
+	NeedsYouRecord,
 	Schedule,
 	Thread,
 	ThreadState,
 	ThreadUsage,
 } from "../protocol/model.ts";
-import { LAST_REPLY_MAX_CHARS } from "../protocol/model.ts";
+import { LAST_REPLY_MAX_CHARS, NEEDS_YOU_HISTORY_MAX } from "../protocol/model.ts";
 import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import { type CaptainPaths, captainPaths, type HelmPaths, threadJsonPath, threadSessionPath } from "./paths.ts";
@@ -67,6 +68,8 @@ export class HelmStore {
 	private readonly captains = new Map<string, Captain>();
 	private readonly threads = new Map<string, Thread>();
 	private readonly digests = new Map<string, Digest>();
+	/** Per captain, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
+	private readonly needsHistory = new Map<string, NeedsYouRecord[]>();
 	/** Files that failed to parse during load (reported in the helmd log; never fatal). */
 	readonly loadIssues: StoreLoadIssue[] = [];
 
@@ -84,6 +87,7 @@ export class HelmStore {
 		this.captains.clear();
 		this.threads.clear();
 		this.digests.clear();
+		this.needsHistory.clear();
 		this.loadIssues.length = 0;
 		for (const id of listDir(this.paths.captainsDir)) {
 			const cp = captainPaths(this.paths, id);
@@ -91,6 +95,8 @@ export class HelmStore {
 			if (!captain) continue;
 			this.captains.set(captain.id, captain);
 			this.digests.set(captain.id, this.tryRead<Digest>(cp.digestJson) ?? emptyDigest(captain.createdAt));
+			const history = this.tryRead<{ records?: NeedsYouRecord[] }>(cp.needsYouHistory)?.records;
+			if (Array.isArray(history) && history.length > 0) this.needsHistory.set(captain.id, history);
 			for (const file of listDir(cp.threadsDir)) {
 				if (!file.endsWith(".json")) continue;
 				const thread = this.tryRead<Thread>(join(cp.threadsDir, file));
@@ -172,6 +178,7 @@ export class HelmStore {
 		rmSync(this.captainPaths(captainId).dir, { recursive: true, force: true });
 		this.captains.delete(captainId);
 		this.digests.delete(captainId);
+		this.needsHistory.delete(captainId);
 		for (const [id, thread] of this.threads) if (thread.captainId === captainId) this.threads.delete(id);
 	}
 
@@ -268,6 +275,27 @@ export class HelmStore {
 		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));
 		this.digests.set(captainId, digest);
 		return digest;
+	}
+
+	/** How a captain's needs-you items ended (`NeedsYouRecord`), oldest first. */
+	needsYouHistory(captainId: string): NeedsYouRecord[] {
+		return this.needsHistory.get(captainId) ?? [];
+	}
+
+	/**
+	 * Append records of items that left a captain's open list; a record for an item id already
+	 * there replaces it (an id re-asked and resolved again). Keeps the newest
+	 * `NEEDS_YOU_HISTORY_MAX`; writes `needs-you-history.json`.
+	 */
+	recordNeedsYou(captainId: string, records: NeedsYouRecord[]): NeedsYouRecord[] {
+		if (records.length === 0) return this.needsYouHistory(captainId);
+		const ids = new Set(records.map((r) => r.itemId));
+		const next = [...this.needsYouHistory(captainId).filter((r) => !ids.has(r.itemId)), ...records].slice(
+			-NEEDS_YOU_HISTORY_MAX,
+		);
+		writeJsonAtomic(this.captainPaths(captainId).needsYouHistory, { records: next });
+		this.needsHistory.set(captainId, next);
+		return next;
 	}
 
 	/** Roll-up entries for active captains (or all), needs-you first. */
