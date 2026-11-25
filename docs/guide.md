@@ -1056,9 +1056,11 @@ request's input.
 
 1. In Cloudflare, get an API token that may call Workers AI, and your **account id**.
 2. Optionally create an **AI Gateway** and note its **gateway id** (its name).
-3. Give Pi the credentials. Either store them (`pi auth login cloudflare-workers-ai --api-key`,
-   which writes `~/.pi/agent/auth.json`; the account id can go in that credential's `env` object)
-   or export them in the shell that starts `helm`:
+3. Give Pi the credentials. The easiest way is the Helm app's **Settings** (see
+   [Classifier credentials in the app](#classifier-credentials-in-the-app) below). Or store them
+   yourself (`pi auth login cloudflare-workers-ai --api-key`, which writes `~/.pi/agent/auth.json`;
+   the account id can go in that credential's `env` object), or export them in the shell that
+   starts `helm`:
 
    ```sh
    export CLOUDFLARE_API_KEY=...
@@ -1109,11 +1111,48 @@ Caveats:
 - The 3000 ms budget includes the network round trip; if your latency is higher, raise
   `router.timeoutMs`. A timeout is not an error: the message escalates, and `/helm-doctor` shows
   `last classifier error: classifier timed out after 3000 ms`.
-- The availability check is cached for about a minute; `/helm-doctor` refreshes it.
+- The availability check is cached for about a minute; `/helm-doctor` and saving in the app's
+  Settings refresh it.
 - To pin a model, or add others, set `router.classifiers` (`"provider/id"` strings; the id may
   contain slashes). Unknown models show as `unknown-model` in `/helm-doctor`.
 - Tuning: if it escalates too much, lower `router.minConfidence` or `router.minMargin`; if it
   misroutes, raise them and use `/reroute`, which teaches it.
+
+### Classifier credentials in the app
+
+The Helm app's **Settings** (the Settings button at the bottom of the sidebar, or ⌘,) takes the
+credentials of the default classifier candidates instead of environment variables: Cloudflare API
+key and account ID, optionally an AI Gateway ID and token, an OpenRouter API key, and a TypeSafe
+API key. Above the fields it lists each candidate of `router.classifiers` as "credentials set"
+or with what is missing, and **Test** sends `/helm-doctor --live` to the app's bridge and shows
+its answer (one real classifier call).
+
+- **Where they go.** helmd writes them to Pi's own `auth.json` (`$PI_CODING_AGENT_DIR/auth.json`,
+  else `~/.pi/agent/auth.json`) as API-key credentials, the format `pi auth login` writes:
+  `cloudflare-workers-ai` with `CLOUDFLARE_ACCOUNT_ID` in its `env`; with a gateway, also
+  `cloudflare-ai-gateway` with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` in its `env` and
+  the gateway token as its key (the Cloudflare API key when you give no separate token, as Pi's
+  own gateway provider does); `openrouter` and `typesafe` with their keys. Every Pi process reads
+  that file, so the bridge in a terminal uses them too, and so do your other Pi sessions (an
+  OpenRouter key also makes OpenRouter's chat models available in Pi). Other entries of the file
+  (your Anthropic login, say) are left alone. helmd takes Pi's lock on the file, replaces it
+  atomically and keeps it mode 0600.
+- **No restart.** Pi re-reads `auth.json` when it changes, and helmd tells the bridge
+  (`settings.changed`), which looks for a classifier again on the next message.
+- **Secrets stay put.** The app sends a key once; helmd never sends it back, logs it or puts it in
+  an error. Settings shows only "set" or "not set" (the account and gateway IDs, which are not
+  secret, are shown). Clear removes a stored value. A value starting with `!` is refused (Pi would
+  run it as a command; edit `auth.json` yourself for that).
+- **Environment variables.** Pi prefers a stored credential to the environment, field by field
+  for Cloudflare, so a key stored here wins over `CLOUDFLARE_API_KEY` and the others; a field you
+  leave empty still comes from the environment. Exception: `CLOUDFLARE_GATEWAY_ID` and
+  `CLOUDFLARE_GATEWAY_TOKEN` in the bridge's environment win over the stored gateway, as before.
+  Settings marks a variable "from helmd's environment" when helmd's own environment sets it (the
+  app's bridge inherits helmd's environment; a terminal bridge has the shell's).
+- **OpenRouter through `/login`.** If OpenRouter is signed in with `/login openrouter`, Settings
+  says so and does not touch it; `pi auth logout openrouter` first to use a key instead.
+- Settings can only judge the providers it manages; for other candidates (and for whether a call
+  really works) use Test or `/helm-doctor --live`.
 
 ## The Helm app
 
@@ -1141,6 +1180,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Captain pane | Purpose, model, project, the digest (needs you, in progress, done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
 | Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
+| Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
 (the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides),
@@ -1157,7 +1197,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `offline`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).

@@ -343,6 +343,45 @@ pub struct NoticeDetails {
     pub thread_id: Option<String>,
 }
 
+// ---------------------------------------------------------------- settings (src/protocol/settings.ts)
+
+/// One classifier credential: whether it is stored, never its value (ids excepted).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CredentialStatus {
+    pub field: String,
+    pub label: String,
+    pub env: String,
+    pub secret: bool,
+    pub stored: bool,
+    /// Non-secret fields only (account and gateway ids).
+    pub value: Option<String>,
+    /// helmd's environment sets `env`.
+    pub environment: bool,
+    /// "oauth": signed in with `/login`, not editable here.
+    pub stored_kind: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClassifierCandidateStatus {
+    pub model: String,
+    pub provider: Option<String>,
+    /// ready | no-credentials | unchecked | invalid
+    pub status: String,
+    pub missing: Vec<String>,
+    /// settings | environment | login
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsGetResult {
+    pub credentials: Vec<CredentialStatus>,
+    pub classifiers: Vec<ClassifierCandidateStatus>,
+    pub auth_file: String,
+}
+
 /// Parse an item's details into its type, if it has them.
 pub fn details<T: for<'de> Deserialize<'de>>(item: &BridgeItem) -> Option<T> {
     item.details.clone().and_then(|v| serde_json::from_value(v).ok())

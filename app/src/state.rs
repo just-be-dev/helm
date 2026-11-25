@@ -19,6 +19,8 @@ use crate::protocol::{
 pub enum View {
     Bridge,
     Captain(String),
+    /// Classifier credentials (`settings.rs`).
+    Settings,
 }
 
 /// The assistant message the bridge model is writing right now.
@@ -79,6 +81,8 @@ pub struct App {
     pub captains_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
+    /// The Settings view's state (`settings.rs`).
+    pub settings: crate::settings::Settings,
 }
 
 impl Default for App {
@@ -115,6 +119,7 @@ impl Default for App {
             show_tools: false,
             captains_collapsed: false,
             icon_only: false,
+            settings: Default::default(),
         }
     }
 }
@@ -183,6 +188,9 @@ impl App {
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
         }
+        if s.view == View::Settings {
+            s.load_settings();
+        }
         let _ = tx;
     }
 
@@ -207,6 +215,9 @@ impl App {
         self.refresh_status();
         if event.kind == "captain.changed" {
             self.refresh_roster();
+        }
+        if event.kind == "settings.changed" && self.view == View::Settings {
+            self.load_settings();
         }
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain

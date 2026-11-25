@@ -4,7 +4,7 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, captain, dialog, offline).
+//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, captain, dialog, offline, settings).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
@@ -13,6 +13,7 @@ mod client;
 mod mention;
 mod protocol;
 mod sample;
+mod settings;
 mod state;
 mod view;
 
@@ -26,6 +27,10 @@ use crate::state::App;
 fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
+        return true;
+    }
+    if ev.is_command(',') {
+        s.open_settings();
         return true;
     }
     if ev.is_command('.') {
@@ -44,6 +49,7 @@ const SCENES: &[Scene] = &[
     ("captain", sample::captain),
     ("dialog", sample::dialog),
     ("offline", sample::offline),
+    ("settings", sample::settings),
     ("icon", sample::icon),
 ];
 

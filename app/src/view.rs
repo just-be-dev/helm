@@ -65,10 +65,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let main = match &s.view {
         View::Bridge => bridge_pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
+        View::Settings => crate::settings::settings_pane(s, k),
     };
     let title = match &s.view {
         View::Bridge => "Bridge".to_string(),
         View::Captain(id) => captain_name(s, id),
+        View::Settings => "Settings".to_string(),
     };
     let mut toolbar = Toolbar::new().title(title);
     if s.view == View::Bridge {
@@ -234,13 +236,22 @@ fn footer(s: &App, k: &Kit) -> El {
         Link::Connecting { detail } => (k.c.warning.icon, detail.clone()),
         Link::Stopped => (k.c.text_faint, "helmd is stopped (helm daemon start)".to_string()),
     };
-    let mut c = col()
-        .key("footer")
-        .w_full()
-        .gap(4.0)
-        .px(10.0)
-        .py(8.0)
-        .child(row().gap(6.0).center_y().child(dot(color)).child(text(line).font(k.ty.small).color(k.c.text_muted).truncate()));
+    let mut c = col().key("footer").w_full().gap(4.0).px(10.0).py(8.0).child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(dot(color))
+            .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink())
+            .child(
+                Button::new("Settings")
+                    .variant(if s.view == View::Settings { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.open_settings())
+                    .build(k)
+                    .key("nav-settings"),
+            ),
+    );
     if let Some(st) = &s.status {
         let counts = &st.counts;
         let mut parts = vec![format!("{} running", counts.running)];
@@ -584,6 +595,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),
             View::Bridge => s.bridge.status_lines.get("helm-router").cloned().unwrap_or_default(),
+            View::Settings => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
     }
