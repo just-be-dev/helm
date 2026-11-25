@@ -7,6 +7,7 @@ import {
 	type Display,
 	EMPTY_REPLY_TEXT,
 	interpretEvent,
+	shortDuration,
 	summarizeCatchUp,
 } from "../../src/extension/bridge/events.ts";
 import { BridgeState } from "../../src/extension/bridge/state.ts";
@@ -168,7 +169,10 @@ describe("bridge events", () => {
 			},
 			s,
 		);
-		assert.deepEqual(crewErr, [], "crew errors go to the captain, not the user");
+		// Crew errors go to the captain; the user sees only a quiet lifecycle line, never a warning.
+		assert.equal(crewErr.length, 1);
+		assert.equal(crewErr[0]?.type === "notice" && crewErr[0].details.lifecycle, "failed");
+		assert.equal(crewErr[0]?.type === "notice" && crewErr[0].details.level, "info");
 		const restart = interpretEvent(
 			{ type: "daemon.started", seq: ++seq, time, pid: 1, version: "x", interrupted: ["board-3"] },
 			s,
@@ -215,6 +219,92 @@ describe("bridge events", () => {
 		const text = summary[0]?.details.text ?? "";
 		assert.match(text, /Board replied 5 times\. Latest: "reply 4"/u);
 		assert.match(text, /Docs needs you: Approve the outline\?/u);
+	});
+});
+
+describe("bridge events: crew lifecycle notices", () => {
+	const at = (sec: number) => new Date(Date.parse(time) + sec * 1000).toISOString();
+	const crewThread = { id: "board-3", captainId: "board", role: "crew", name: "Fix login" } as never;
+	const created = (): HelmEvent => ({
+		type: "thread.created",
+		seq: ++seq,
+		time,
+		captainId: "board",
+		threadId: "board-3",
+		thread: crewThread,
+	});
+	const st = (state: string, prev: string, sec: number, extra: object = {}): HelmEvent =>
+		({
+			type: "thread.state",
+			seq: ++seq,
+			time: at(sec),
+			captainId: "board",
+			threadId: "board-3",
+			state,
+			prev,
+			...extra,
+		}) as never;
+	const crewReply = (text: string, costUsd: number): HelmEvent => ({
+		type: "thread.reply",
+		seq: ++seq,
+		time,
+		captainId: "board",
+		threadId: "board-3",
+		role: "crew",
+		text,
+		aborted: false,
+		usage: { turns: 1, inputTokens: 1, outputTokens: 1, costUsd },
+	});
+	const texts = (ds: Display[]) =>
+		ds.map((d) => (d.type === "notice" ? `${d.details.lifecycle}|${d.details.text}` : d.type));
+
+	it("says when a crew thread starts, finishes (with time, cost and its reply), fails, or asks", () => {
+		const s = stateWithBoard();
+		assert.deepEqual(texts(interpretEvent(created(), s)), ['started|Board started board-3 "Fix login"']);
+		assert.deepEqual(interpretEvent(st("running", "idle", 0), s), []);
+		assert.deepEqual(interpretEvent(crewReply("Done: login redirect fixed.\nDetails…", 0.314), s), []);
+		const finished = interpretEvent(st("idle", "running", 250), s);
+		assert.deepEqual(texts(finished), [
+			'finished|board-3 "Fix login" finished (4m, $0.31): Done: login redirect fixed. Details…',
+		]);
+		assert.equal(finished[0]?.type === "notice" && finished[0].details.level, "info");
+
+		interpretEvent(st("running", "idle", 300), s);
+		assert.deepEqual(texts(interpretEvent(st("needs_input", "running", 310, { needs: "Which branch?" }), s)), [
+			'asking|board-3 "Fix login" is asking Board: Which branch?',
+		]);
+		interpretEvent(st("running", "needs_input", 320), s);
+		const failed = interpretEvent(st("error", "running", 330, { error: "provider overloaded" }), s);
+		assert.deepEqual(texts(failed), ['failed|board-3 "Fix login" failed: provider overloaded']);
+		assert.equal(failed[0]?.type === "notice" && failed[0].details.level, "info", "its captain handles it");
+	});
+
+	it("stays quiet for captain threads, archiving, and during catch-up", () => {
+		const s = stateWithBoard();
+		assert.deepEqual(interpretEvent(created(), s, true), [], "catch-up remembers but does not show");
+		assert.equal(s.crew.get("board-3")?.name, "Fix login");
+		assert.deepEqual(interpretEvent(st("archived", "idle", 0), s), []);
+		const captainIdle: HelmEvent = {
+			type: "thread.state",
+			seq: ++seq,
+			time,
+			captainId: "board",
+			threadId: "board-captain",
+			state: "idle",
+			prev: "running",
+		};
+		assert.deepEqual(interpretEvent(captainIdle, s), []);
+		// Unknown thread (created before the bridge started): named by id.
+		interpretEvent({ ...(st("running", "idle", 0) as object), threadId: "board-9" } as HelmEvent, s);
+		const done = interpretEvent({ ...(st("idle", "running", 5) as object), threadId: "board-9" } as HelmEvent, s);
+		assert.deepEqual(texts(done), ["finished|board-9 finished (5s)"]);
+	});
+
+	it("short durations", () => {
+		assert.equal(shortDuration(40_000), "40s");
+		assert.equal(shortDuration(4 * 60_000), "4m");
+		assert.equal(shortDuration(65 * 60_000), "1h 5m");
+		assert.equal(shortDuration(120 * 60_000), "2h");
 	});
 });
 

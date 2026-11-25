@@ -223,9 +223,22 @@ const NOTICE_LOOK = {
 	error: { icon: "✗", tone: "error" },
 } as const;
 
+/** Crew lifecycle notices: their own mark; the text already names the thread. */
+const LIFECYCLE_LOOK = {
+	started: { icon: "▸", tone: "accent" },
+	finished: { icon: "✓", tone: "success" },
+	failed: { icon: "✗", tone: "warning" },
+	asking: { icon: "?", tone: "warning" },
+} as const;
+
 export const renderNotice: Renderer<HelmNoticeDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const text = str(d?.text) || fallback;
+	const lifecycle = d?.lifecycle ? LIFECYCLE_LOOK[d.lifecycle] : undefined;
+	if (lifecycle) {
+		const body = d?.lifecycle === "failed" ? s.fg("warning", text) : s.fg("muted", text);
+		return new Text(`${s.fg(lifecycle.tone, lifecycle.icon)} ${body}`, opts.pad, 0);
+	}
 	const look = NOTICE_LOOK[d?.level ?? "info"] ?? NOTICE_LOOK.info;
 	const refs = [d?.captainId, d?.threadId, d?.threadState].filter(Boolean).join(" · ");
 	const body = d?.level === "info" || !d?.level ? s.fg("muted", text) : s.fg(look.tone, text);

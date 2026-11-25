@@ -242,6 +242,24 @@ export class Supervisor {
 	private readonly holdChecks = new Map<string, NodeJS.Timeout>();
 	/** Bumped when Helm's extension code changed (`recycle`); children of older generations stop at idle. */
 	private codeGeneration = 0;
+	/** Watchers of every current child's events (the activity tracker, `activity.ts`). */
+	private readonly childWatchers = new Set<(threadId: string, event: PiChildEvent) => void>();
+
+	private tellWatchers(threadId: string, event: PiChildEvent): void {
+		for (const watch of this.childWatchers) {
+			try {
+				watch(threadId, event);
+			} catch (error) {
+				this.log.warn(`${threadId}: child watcher failed`, errorMessage(error));
+			}
+		}
+	}
+
+	/** Watch every event of every current child; returns a function that stops watching. */
+	watchChildren(watcher: (threadId: string, event: PiChildEvent) => void): () => void {
+		this.childWatchers.add(watcher);
+		return () => this.childWatchers.delete(watcher);
+	}
 
 	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
 		this.ctx = ctx;
@@ -1099,6 +1117,7 @@ export class Supervisor {
 
 	private onChildEvent(r: ThreadRunner, child: PiChild, event: PiChildEvent): void {
 		if (r.child !== child) return; // a stale child
+		this.tellWatchers(r.id, event);
 		const run = r.run;
 		switch (event.type) {
 			case "pi_event":

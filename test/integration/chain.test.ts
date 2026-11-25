@@ -23,6 +23,7 @@ import { register as registerCrew } from "../../src/extension/crew/index.ts";
 import {
 	HELM_MESSAGE,
 	type HelmNeedsYouDetails,
+	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
 } from "../../src/extension/shared/messages.ts";
@@ -171,9 +172,9 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 	const needsYouShown = () => pi.messagesOf(HELM_MESSAGE.needsYou).map((m) => m.details as HelmNeedsYouDetails);
 	const needsYouEntries = () =>
 		pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.needsYou).map((e) => e.data as HelmNeedsYouDetails);
-	const notices = () => [
-		...pi.messagesOf(HELM_MESSAGE.notice).map((m) => m.details),
-		...pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice).map((e) => e.data),
+	const notices = (): HelmNoticeDetails[] => [
+		...pi.messagesOf(HELM_MESSAGE.notice).map((m) => m.details as HelmNoticeDetails),
+		...pi.rec.entries.filter((e) => e.customType === HELM_MESSAGE.notice).map((e) => e.data as HelmNoticeDetails),
 	];
 
 	beforeEach(async () => {
@@ -297,7 +298,12 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 			[["Merge the inspector overflow fix?", crewId]],
 		);
 		assert.equal(needsYouEntries().length, 0);
-		assert.deepEqual(notices(), []);
+		// The crew thread's lifecycle shows as quiet entries (never model context); nothing else.
+		assert.deepEqual(
+			notices().map((n) => n.lifecycle),
+			["started", "finished"],
+		);
+		assert.ok(pi.messagesOf(HELM_MESSAGE.notice).every((m) => !(m.details as HelmNoticeDetails).lifecycle));
 		assert.equal(bridge.state.lastSpeaker?.captainId, "board");
 		assert.equal(bridge.state.lastSpeaker?.asked, true);
 
@@ -362,7 +368,10 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		assert.equal(removals.length, 1);
 		assert.deepEqual(removals[0]?.items, []);
 		assert.deepEqual(removals[0]?.added, []);
-		assert.deepEqual(notices(), []);
+		assert.deepEqual(
+			notices().filter((n) => !n.lifecycle),
+			[],
+		);
 
 		const client = await helm.client();
 		const digest = (await client.request("digest.get", { captainId: "board" })).captains[0]?.digest;

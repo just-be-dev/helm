@@ -118,9 +118,13 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			if (typeof failed === "string" && failed) details.error = failed;
 			return [{ type: "reply", details }];
 		}
+		case "thread.created":
+		case "thread.reply":
+			return crewLifecycle(event, state, catchUp);
 		case "thread.state": {
 			const isCaptainThread = event.threadId === `${event.captainId}-captain`;
-			if (!isCaptainThread || event.state !== "error") return [];
+			if (!isCaptainThread) return crewLifecycle(event, state, catchUp);
+			if (event.state !== "error") return [];
 			return [
 				{
 					type: "notice",
@@ -156,6 +160,87 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 		}
 		default:
 			return [];
+	}
+}
+
+/** "40s", "4m", "1h 5m". */
+export function shortDuration(ms: number): string {
+	const s = Math.max(0, Math.round(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.round(s / 60);
+	if (m < 60) return `${m}m`;
+	return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+}
+
+function money(usd: number): string {
+	return usd >= 10 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
+}
+
+type CrewEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
+
+/**
+ * A crew thread's lifecycle as short notices (entries, never model context): started, finished,
+ * failed, asking its captain. Catch-up replays only update what the bridge knows: after a restart
+ * the activity of the time it was closed is not worth a line each.
+ */
+export function crewLifecycle(event: CrewEvent, state: BridgeState, catchUp = false): Display[] {
+	const known = state.crew.get(event.threadId) ?? {};
+	state.crew.set(event.threadId, known);
+	const label = (): string => (known.name ? `${event.threadId} "${known.name}"` : event.threadId);
+	const notice = (
+		level: HelmNoticeDetails["level"],
+		lifecycle: NonNullable<HelmNoticeDetails["lifecycle"]>,
+		text: string,
+	): Display[] => {
+		if (catchUp) return [];
+		const details: HelmNoticeDetails = {
+			level,
+			text,
+			captainId: event.captainId,
+			threadId: event.threadId,
+			seq: event.seq,
+			lifecycle,
+		};
+		if (event.type === "thread.state") details.threadState = event.state;
+		return [{ type: "notice", details }];
+	};
+	switch (event.type) {
+		case "thread.created": {
+			if (event.thread.role !== "crew") return [];
+			known.name = event.thread.name;
+			return notice("info", "started", `${state.captainName(event.captainId)} started ${label()}`);
+		}
+		case "thread.reply": {
+			if (event.role !== "crew") return [];
+			known.lastCostUsd = event.usage.costUsd;
+			known.lastReply = event.aborted ? undefined : event.text;
+			return [];
+		}
+		case "thread.state": {
+			const at = eventTime(event);
+			if (event.state === "running") {
+				known.runningSince = at;
+				return [];
+			}
+			if (event.prev !== "running") return [];
+			const since = known.runningSince;
+			known.runningSince = undefined;
+			if (event.state === "idle") {
+				const facts = [since ? shortDuration(at - since) : "", known.lastCostUsd ? money(known.lastCostUsd) : ""];
+				const how = facts.some(Boolean) ? ` (${facts.filter(Boolean).join(", ")})` : "";
+				const reply = known.lastReply?.trim() ? `: ${excerpt(known.lastReply, 140)}` : "";
+				return notice("info", "finished", `${label()} finished${how}${reply}`);
+			}
+			if (event.state === "error") {
+				// Its captain is told and handles it: a quiet line, not a warning (no ui.notify).
+				return notice("info", "failed", `${label()} failed${event.error ? `: ${excerpt(event.error, 200)}` : ""}`);
+			}
+			if (event.state === "needs_input") {
+				const what = event.needs ? `: ${excerpt(event.needs, 140)}` : "";
+				return notice("info", "asking", `${label()} is asking ${state.captainName(event.captainId)}${what}`);
+			}
+			return [];
+		}
 	}
 }
 

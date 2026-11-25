@@ -3,6 +3,7 @@
  * JSON-RPC framing. Runtime code here uses only Node built-ins.
  */
 
+export * from "./activity.ts";
 export * from "./auto-captain.ts";
 export * from "./bridge.ts";
 export * from "./config.ts";

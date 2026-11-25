@@ -1,0 +1,511 @@
+/**
+ * Live activity of running threads (`activity.*`, see `src/protocol/activity.ts`).
+ *
+ * `ActivityTracker` is fed every Pi child event the supervisor sees and keeps, per thread, what
+ * it is doing now in plain words (`describeTool`), when its run started, its cost so far, and its
+ * last steps. It holds no timers: it tells listeners that something changed, and subscribers
+ * throttle (`Throttle`). Nothing here is persisted; a helmd restart starts empty.
+ */
+
+import { homedir } from "node:os";
+import { isAbsolute, relative } from "node:path";
+import {
+	ACTIVITY_MAX_STEPS,
+	ACTIVITY_RECENT_STEPS,
+	type ActivityStep,
+	type ThreadActivity,
+} from "../../protocol/activity.ts";
+import type { Captain, Thread } from "../../protocol/model.ts";
+import type { PiChildEvent } from "../../pi-child/types.ts";
+
+/** Longest "doing" text. */
+export const DOING_MAX = 80;
+
+function clip(text: string, max = DOING_MAX): string {
+	const flat = text.replace(/\s+/gu, " ").trim();
+	return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
+function str(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** A path as the user would say it: relative to the thread's directory, else with `~` for home. */
+export function shortPath(path: string, cwd?: string, home = homedir()): string {
+	if (cwd && isAbsolute(path)) {
+		const rel = relative(cwd, path);
+		if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+		if (rel === "") return ".";
+	}
+	if (home && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
+	return path;
+}
+
+/** A shell command in plain words: "running mise run check", "committing", "merging helm/x". */
+export function describeCommand(command: string): string {
+	let cmd = command.split("\n").find((line) => line.trim() && !line.trim().startsWith("#")) ?? command;
+	cmd = cmd.trim();
+	// Leading `cd somewhere &&` / `cd somewhere;` says nothing about what runs.
+	for (;;) {
+		const m = /^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/u.exec(cmd);
+		if (!m) break;
+		cmd = cmd.slice(m[0].length);
+	}
+	const git = /^git\s+(?:-C\s+\S+\s+)?(\S+)(.*)$/u.exec(cmd);
+	if (git) {
+		const [, sub, rest = ""] = git;
+		const args = rest
+			.trim()
+			.split(/\s+/u)
+			.filter((a) => a && !a.startsWith("-"));
+		if (sub === "commit") return "committing";
+		if (sub === "merge" && args[0]) return clip(`merging ${args[0]}`);
+		if (sub === "rebase" && args[0]) return clip(`rebasing onto ${args[0]}`);
+		if (sub === "push") return "pushing";
+		if (sub === "worktree" && args[0] === "add") return "creating a worktree";
+	}
+	const sleep = /^sleep\s+(\d+(?:\.\d+)?)\s*$/u.exec(cmd);
+	if (sleep) return `waiting ${sleep[1]}s`;
+	return clip(`running ${cmd || command.trim()}`);
+}
+
+type Args = Record<string, unknown>;
+
+/** The thread id or name a captain tool call is about. */
+function target(args: Args): string {
+	return str(args.threadId) ?? str(args.thread) ?? str(args.captainId) ?? str(args.captain) ?? "";
+}
+
+/**
+ * A tool call in plain words, e.g. `bash {command: "mise run check"}` → "running mise run check",
+ * `edit {path: "/repo/src/x.ts"}` (cwd /repo) → "editing src/x.ts". Unknown tools: "using <name>".
+ */
+export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?: string): string {
+	const args: Args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Args) : {};
+	const path = str(args.path) ?? str(args.file_path) ?? str(args.filePath) ?? str(args.file);
+	const p = path ? shortPath(path, cwd, home) : undefined;
+	switch (name) {
+		case "bash": {
+			const command = str(args.command);
+			return command ? describeCommand(command) : "running a command";
+		}
+		case "read":
+			return clip(p ? `reading ${p}` : "reading a file");
+		case "edit":
+			return clip(p ? `editing ${p}` : "editing a file");
+		case "write":
+			return clip(p ? `writing ${p}` : "writing a file");
+		case "ls":
+			return clip(p ? `listing ${p}` : "listing files");
+		case "grep":
+		case "find":
+		case "glob": {
+			const pattern = str(args.pattern) ?? str(args.query);
+			return clip(pattern ? `searching for ${pattern}` : "searching files");
+		}
+		// Captain tools (src/extension/captain/tools.ts).
+		case "crew_start": {
+			const n = str(args.name);
+			return clip(n ? `starting crew "${n}"` : "starting a crew thread");
+		}
+		case "crew_send":
+			return clip(target(args) ? `messaging ${target(args)}` : "messaging a crew thread");
+		case "crew_read":
+			return clip(target(args) ? `checking on ${target(args)}` : "checking on crew");
+		case "crew_list":
+			return "checking its crew";
+		case "crew_stop":
+			return clip(target(args) ? `stopping ${target(args)}` : "stopping a crew thread");
+		case "crew_archive":
+			return clip(target(args) ? `archiving ${target(args)}` : "archiving a crew thread");
+		case "digest_set":
+			return "updating its digest";
+		case "needs_you":
+			return "updating what needs you";
+		case "schedule":
+			return "setting a schedule";
+		case "captain_list":
+		case "captain_digest":
+			return "looking at other captains";
+		// Crew tools (src/extension/crew/tools.ts).
+		case "report": {
+			const title = str(args.title);
+			return clip(title ? `writing a report: ${title}` : "writing a report");
+		}
+		case "ask_captain":
+			return "asking its captain";
+		// Common extras.
+		case "todo":
+			return "updating its task list";
+		case "codemode":
+			return "running a script";
+		case "web_search":
+		case "search": {
+			const q = str(args.query) ?? str(args.q);
+			return clip(q ? `searching the web for ${q}` : "searching the web");
+		}
+		case "fetch":
+		case "web_fetch": {
+			const url = str(args.url);
+			return clip(url ? `fetching ${url}` : "fetching a page");
+		}
+	}
+	const mcp = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/u.exec(name);
+	if (mcp) return clip(`using ${mcp[1]}: ${mcp[2]!.replace(/_/gu, " ")}`);
+	if (p) return clip(`${name.replace(/_/gu, " ")} ${p}`);
+	return clip(`using ${name.replace(/_/gu, " ")}`);
+}
+
+// ------------------------------------------------------------------ tracker
+
+interface ActiveTool {
+	id: string;
+	text: string;
+	step: ActivityStep;
+	startedMs: number;
+}
+
+interface Track {
+	threadId: string;
+	runStartedAt?: string;
+	runEndedAt?: string;
+	doing: string;
+	doingSince: string;
+	toolCalls: number;
+	costUsd: number;
+	steps: ActivityStep[];
+	tools: ActiveTool[];
+}
+
+/** What the tracker reads from the store. */
+export interface ActivityStore {
+	getThread(threadId: string): Thread | undefined;
+	listThreads(filter?: { captainId?: string }): Thread[];
+	getCaptain(captainId: string): Captain | undefined;
+}
+
+export interface ActivityTrackerOptions {
+	now?: () => number;
+	home?: string;
+}
+
+export class ActivityTracker {
+	private readonly store: ActivityStore;
+	private readonly tracks = new Map<string, Track>();
+	private readonly listeners = new Set<() => void>();
+	private readonly now: () => number;
+	private readonly home: string | undefined;
+
+	constructor(store: ActivityStore, options: ActivityTrackerOptions = {}) {
+		this.store = store;
+		this.now = options.now ?? Date.now;
+		this.home = options.home;
+	}
+
+	/** Called (synchronously) after every visible change. */
+	onChange(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	private changed(): void {
+		for (const listener of [...this.listeners]) {
+			try {
+				listener();
+			} catch {
+				// a subscriber's problem
+			}
+		}
+	}
+
+	private iso(): string {
+		return new Date(this.now()).toISOString();
+	}
+
+	private setDoing(t: Track, doing: string): boolean {
+		if (t.doing === doing) return false;
+		t.doing = doing;
+		t.doingSince = this.iso();
+		return true;
+	}
+
+	private addStep(t: Track, step: ActivityStep): void {
+		t.steps.push(step);
+		if (t.steps.length > ACTIVITY_MAX_STEPS) t.steps.splice(0, t.steps.length - ACTIVITY_MAX_STEPS);
+	}
+
+	private begin(threadId: string): Track {
+		const at = this.iso();
+		const t: Track = {
+			threadId,
+			runStartedAt: at,
+			doing: "thinking",
+			doingSince: at,
+			toolCalls: 0,
+			costUsd: 0,
+			steps: [],
+			tools: [],
+		};
+		this.tracks.set(threadId, t);
+		return t;
+	}
+
+	/** The run in progress, starting one if Pi is working and we missed `run_start`. */
+	private running(threadId: string): Track {
+		const t = this.tracks.get(threadId);
+		return t && !t.runEndedAt ? t : this.begin(threadId);
+	}
+
+	/** Feed one child event (the supervisor calls this for every event of a current child). */
+	onChildEvent(threadId: string, event: PiChildEvent): void {
+		switch (event.type) {
+			case "run_start":
+				this.begin(threadId);
+				this.changed();
+				return;
+			case "settled":
+			case "exit": {
+				const t = this.tracks.get(threadId);
+				if (!t || t.runEndedAt) return;
+				t.runEndedAt = this.iso();
+				const failed = event.type === "exit" || event.run.stopReason === "error";
+				const aborted = event.type === "settled" && event.run.aborted;
+				for (const tool of t.tools.splice(0)) tool.step.durationMs = this.now() - tool.startedMs;
+				this.setDoing(t, failed ? "stopped with an error" : aborted ? "stopped" : "finished");
+				this.changed();
+				return;
+			}
+			case "pi_event":
+				if (this.onPiEvent(threadId, piEventLike(event.event))) this.changed();
+				return;
+			default:
+				return;
+		}
+	}
+
+	/** Returns whether anything visible changed. */
+	private onPiEvent(threadId: string, e: PiEventLike): boolean {
+		switch (e.type) {
+			case "tool_execution_start": {
+				const t = this.running(threadId);
+				const thread = this.store.getThread(threadId);
+				const text = describeTool(String(e.toolName ?? "tool"), e.args, thread?.cwd, this.home);
+				const step: ActivityStep = { at: this.iso(), text, tool: String(e.toolName ?? "tool") };
+				this.addStep(t, step);
+				t.tools.push({ id: String(e.toolCallId ?? ""), text, step, startedMs: this.now() });
+				t.toolCalls++;
+				this.setDoing(t, text);
+				return true;
+			}
+			case "tool_execution_end": {
+				const t = this.tracks.get(threadId);
+				if (!t) return false;
+				const index = t.tools.findIndex((tool) => tool.id === String(e.toolCallId ?? ""));
+				if (index < 0) return false;
+				const [tool] = t.tools.splice(index, 1);
+				tool!.step.durationMs = typeof e.durationMs === "number" ? e.durationMs : this.now() - tool!.startedMs;
+				if (e.isError === true) tool!.step.error = true;
+				const still = t.tools[t.tools.length - 1];
+				this.setDoing(t, still ? still.text : "thinking");
+				return true;
+			}
+			case "message_update": {
+				const t = this.tracks.get(threadId);
+				if (!t || t.runEndedAt || t.tools.length > 0) return false;
+				const kind = e.assistantMessageEvent?.type ?? "";
+				if (kind.startsWith("thinking")) return this.setDoing(t, "thinking");
+				if (kind.startsWith("text")) return this.setDoing(t, "writing");
+				return false;
+			}
+			case "message_end": {
+				const t = this.tracks.get(threadId);
+				const m = e.message;
+				if (!t || m?.role !== "assistant") return false;
+				const cost = m.usage?.cost?.total;
+				if (typeof cost !== "number" || !Number.isFinite(cost) || cost === 0) return false;
+				t.costUsd += cost;
+				return true;
+			}
+			case "auto_retry_start": {
+				const t = this.running(threadId);
+				const n = typeof e.attempt === "number" ? e.attempt : undefined;
+				const of = typeof e.maxAttempts === "number" ? e.maxAttempts : undefined;
+				const text = n && of ? `retrying after a provider error (${n} of ${of})` : "retrying after a provider error";
+				this.addStep(t, { at: this.iso(), text });
+				this.setDoing(t, text);
+				return true;
+			}
+			case "compaction_start": {
+				const t = this.running(threadId);
+				this.addStep(t, { at: this.iso(), text: "compacting its context" });
+				this.setDoing(t, "compacting its context");
+				return true;
+			}
+			case "auto_retry_end":
+			case "compaction_end": {
+				const t = this.tracks.get(threadId);
+				if (!t || t.runEndedAt) return false;
+				return this.setDoing(t, t.tools[t.tools.length - 1]?.text ?? "thinking");
+			}
+			default:
+				return false;
+		}
+	}
+
+	/** The thread changed state (a `thread.state` event): show it, drop it when archived. */
+	onThreadState(threadId: string, state: string): void {
+		if (state === "archived") this.tracks.delete(threadId);
+		this.changed();
+	}
+
+	/** Something the picture reads from the store changed (a captain's name). */
+	refresh(): void {
+		this.changed();
+	}
+
+	/** Forget a thread (archived or deleted). */
+	forget(threadId: string): void {
+		if (this.tracks.delete(threadId)) this.changed();
+	}
+
+	private view(thread: Thread, t: Track | undefined, steps: number): ThreadActivity {
+		const name =
+			thread.role === "captain" ? (this.store.getCaptain(thread.captainId)?.name ?? thread.name) : thread.name;
+		const out: ThreadActivity = {
+			threadId: thread.id,
+			captainId: thread.captainId,
+			role: thread.role,
+			name,
+			state: thread.state,
+			doing: "",
+			doingSince: thread.updatedAt,
+			toolCalls: t?.toolCalls ?? 0,
+			costUsd: t ? Math.round(t.costUsd * 1e6) / 1e6 : 0,
+			recent: t ? t.steps.slice(-steps).map((s) => ({ ...s })) : [],
+		};
+		const live = t && !t.runEndedAt && thread.state === "running";
+		if (t?.runStartedAt) out.runStartedAt = t.runStartedAt;
+		if (t?.runEndedAt) out.runEndedAt = t.runEndedAt;
+		if (live) {
+			out.doing = t.doing;
+			out.doingSince = t.doingSince;
+		} else if (thread.queuedSince) {
+			out.doing = "waiting for a free slot";
+			out.doingSince = thread.queuedSince;
+			delete out.runStartedAt;
+			delete out.runEndedAt;
+		} else if (t?.runEndedAt) {
+			out.doing = t.doing;
+			out.doingSince = t.doingSince;
+		} else if (thread.state === "running") {
+			out.doing = "starting";
+		} else {
+			// Never seen running, or its run ended without a settle we saw (stopped, killed).
+			out.doing = thread.state;
+		}
+		return out;
+	}
+
+	/** Threads that run or wait for a slot now, captains first, then by when they started. */
+	snapshot(filter: { captainId?: string } = {}): ThreadActivity[] {
+		const threads = this.store
+			.listThreads(filter.captainId ? { captainId: filter.captainId } : {})
+			.filter((thread) => thread.state === "running" || thread.queuedSince !== undefined);
+		return threads
+			.map((thread) => this.view(thread, this.tracks.get(thread.id), ACTIVITY_RECENT_STEPS))
+			.sort(
+				(a, b) =>
+					(a.role === "captain" ? 0 : 1) - (b.role === "captain" ? 0 : 1) ||
+					(a.runStartedAt ?? a.doingSince).localeCompare(b.runStartedAt ?? b.doingSince),
+			);
+	}
+
+	/** One thread with all kept steps (its last run when it is not running), or undefined. */
+	get(threadId: string): ThreadActivity | undefined {
+		const thread = this.store.getThread(threadId);
+		if (!thread) return undefined;
+		return this.view(thread, this.tracks.get(threadId), ACTIVITY_MAX_STEPS);
+	}
+}
+
+/** A Pi session event read through `PiEventLike`; every field is checked before use. */
+function piEventLike(event: { type: string }): PiEventLike {
+	return event;
+}
+
+/** The fields of Pi session events the tracker reads. */
+interface PiEventLike {
+	type: string;
+	toolCallId?: unknown;
+	toolName?: unknown;
+	args?: unknown;
+	isError?: unknown;
+	durationMs?: unknown;
+	attempt?: unknown;
+	maxAttempts?: unknown;
+	assistantMessageEvent?: { type?: string };
+	message?: { role?: string; usage?: { cost?: { total?: number } } };
+}
+
+// ------------------------------------------------------------------ throttling
+
+/** Cancels a timer started by `ThrottleTimers.setTimeout`. */
+export type CancelTimer = () => void;
+
+export interface ThrottleTimers {
+	setTimeout(fn: () => void, ms: number): CancelTimer;
+	now(): number;
+}
+
+const REAL_TIMERS: ThrottleTimers = {
+	setTimeout: (fn, ms) => {
+		const handle = setTimeout(fn, ms);
+		handle.unref?.();
+		return () => clearTimeout(handle);
+	},
+	now: () => Date.now(),
+};
+
+/**
+ * Calls `fn` at most once per `ms`: the first call runs at once, later calls within the window
+ * coalesce into one call at its end (so the last state always gets out).
+ */
+export class Throttle {
+	private readonly fn: () => void;
+	private readonly ms: number;
+	private readonly timers: ThrottleTimers;
+	private last = Number.NEGATIVE_INFINITY;
+	private timer: CancelTimer | undefined;
+	private disposed = false;
+
+	constructor(fn: () => void, ms: number, timers: ThrottleTimers = REAL_TIMERS) {
+		this.fn = fn;
+		this.ms = ms;
+		this.timers = timers;
+	}
+
+	trigger(): void {
+		if (this.disposed || this.timer !== undefined) return;
+		const wait = this.last + this.ms - this.timers.now();
+		if (wait <= 0) {
+			this.run();
+			return;
+		}
+		this.timer = this.timers.setTimeout(() => {
+			this.timer = undefined;
+			this.run();
+		}, wait);
+	}
+
+	private run(): void {
+		if (this.disposed) return;
+		this.last = this.timers.now();
+		this.fn();
+	}
+
+	dispose(): void {
+		this.disposed = true;
+		this.timer?.();
+		this.timer = undefined;
+	}
+}

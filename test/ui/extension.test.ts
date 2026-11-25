@@ -14,6 +14,7 @@ import { HELM_MESSAGE, UI_COMMANDS, UI_KEYS } from "../../src/extension/shared/m
 import { setRouterLink } from "../../src/extension/shared/router-link.ts";
 import { register, sendFromDashboard } from "../../src/extension/ui/index.ts";
 import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
+import type { ThreadActivity } from "../../src/protocol/activity.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
@@ -135,9 +136,9 @@ describe("ui module in a bridge", () => {
 		};
 	}
 
-	async function setup(mode: "tui" | "rpc", withDaemon = true) {
+	async function setup(mode: "tui" | "rpc", withDaemon = true, world: FixtureWorld = w()) {
 		if (withDaemon) {
-			fx = fixtureDaemon(w());
+			fx = fixtureDaemon(world);
 			daemon = await startDaemon({ home, env: testEnv(home), plugins: [fx.plugin], logger: createMemoryLogger() });
 		}
 		const pi = fakePi();
@@ -195,6 +196,40 @@ describe("ui module in a bridge", () => {
 		assert.ok(view);
 		assert.match((view.data.lines as string[]).join("\n"), /board-1 e2e flake — running/);
 		assert.match(c.notes.at(-1)!.text, /Board @board/);
+	});
+
+	it("activity: the TUI gets a component widget for it", async () => {
+		const { c } = await setup("tui", true, { ...w(), activity: [] });
+		assert.equal(typeof c.widgets.get(UI_KEYS.activityWidget), "function");
+	});
+
+	it("activity: plain lines under RPC while something runs, and /activity as text", async () => {
+		const running: ThreadActivity = {
+			threadId: "board-1",
+			captainId: "board",
+			role: "crew",
+			name: "e2e flake",
+			state: "running",
+			runStartedAt: new Date(Date.now() - 125_000).toISOString(),
+			doing: "running npx playwright test",
+			doingSince: new Date().toISOString(),
+			toolCalls: 4,
+			costUsd: 0.5,
+			recent: [{ at: new Date().toISOString(), text: "running npx playwright test", tool: "bash" }],
+		};
+		const { pi, c } = await setup("rpc", true, { ...w(), activity: [] });
+		assert.equal(c.widgets.get(UI_KEYS.activityWidget), undefined, "nothing while nothing runs");
+		fx.setActivity([running]);
+		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.activityWidget)));
+		const lines = c.widgets.get(UI_KEYS.activityWidget) as string[];
+		assert.match(lines[0]!, /^● board-1 e2e flake {2}running npx playwright test +2m · \$0\.50$/);
+		fx.setActivity([]);
+		await waitFor(() => c.widgets.get(UI_KEYS.activityWidget) === undefined);
+
+		fx.setActivity([running]);
+		await pi.commands.get("activity")!.handler("", c.ctx);
+		assert.equal(c.customCalls(), 0);
+		assert.match(c.notes.at(-1)!.text, /now: running npx playwright test · 4 tool calls/);
 	});
 
 	it("/digest and /thread put views into the thread", async () => {

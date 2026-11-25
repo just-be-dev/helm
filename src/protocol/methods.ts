@@ -41,6 +41,14 @@ import type {
 	BridgeUnsubscribeParams,
 	BridgeUnsubscribeResult,
 } from "./bridge.ts";
+import type {
+	ActivityGetParams,
+	ActivityGetResult,
+	ActivitySubscribeParams,
+	ActivitySubscribeResult,
+	ActivityUnsubscribeParams,
+	ActivityUnsubscribeResult,
+} from "./activity.ts";
 import type { HelmConfig } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
@@ -726,6 +734,9 @@ export interface HelmMethods {
 	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
 
 	"daemon.restart": { params: DaemonRestartParams; result: DaemonRestartResult };
+	"activity.get": { params: ActivityGetParams; result: ActivityGetResult };
+	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
+	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -806,6 +817,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
+	// Live activity of running threads (the bridge's activity widget, the app's strip). The user's
+	// views only: captains read their crew with crew_read.
+	"activity.get": USER,
+	"activity.subscribe": USER,
+	"activity.unsubscribe": USER,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

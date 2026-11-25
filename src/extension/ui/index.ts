@@ -20,6 +20,9 @@ import type { CaptainDigest, Thread } from "../../protocol/model.ts";
 import type { HelmExtension } from "../context.ts";
 import { HELM_MESSAGE, type HelmRoutedDetails, UI_COMMANDS, UI_KEYS } from "../shared/messages.ts";
 import { routerLink } from "../shared/router-link.ts";
+import { activityText, formatActivityWidget } from "./activity-model.ts";
+import { ActivitySync } from "./activity-sync.ts";
+import { ActivityView, ActivityWidget } from "./activity-widget.ts";
 import { type DashboardActions, HelmDashboard } from "./dashboard.ts";
 import {
 	buildDashboardRows,
@@ -52,16 +55,20 @@ class OfflineError extends Error {}
 /** Everything that lives for one session runtime. */
 class BridgeUi {
 	readonly sync: UiSync;
+	readonly activity: ActivitySync;
 	private readonly ctx: ExtensionContext;
 	private offSync: (() => void) | undefined;
 	private rpcTimer: NodeJS.Timeout | undefined;
 	private lastRpcLines = "";
+	private lastRpcActivity = "";
+	private offActivity: (() => void) | undefined;
 	private lastStatus = "";
 	private stopped = false;
 
 	constructor(helm: HelmExtension, ctx: ExtensionContext) {
 		this.ctx = ctx;
 		this.sync = new UiSync({ client: () => helm.client(), stoppedOnPurpose: () => existsSync(helm.paths.stopped) });
+		this.activity = new ActivitySync(() => helm.client());
 	}
 
 	start(): void {
@@ -71,11 +78,27 @@ class BridgeUi {
 				this.safe(() =>
 					ctx.ui.setWidget(UI_KEYS.digestWidget, (tui, theme) => new DigestWidget(tui, theme, this.sync)),
 				);
+				this.safe(() =>
+					ctx.ui.setWidget(UI_KEYS.activityWidget, (tui, theme) => new ActivityWidget(tui, theme, this.activity)),
+				);
+			} else {
+				this.offActivity = this.activity.onChange(() => this.publishActivity());
 			}
 			this.offSync = this.sync.onChange(() => this.publish());
 			this.publish();
 		}
 		this.sync.start();
+		this.activity.start();
+	}
+
+	/** Under an RPC host: the activity lines as a plain string widget (helmd already throttles). */
+	private publishActivity(): void {
+		if (this.stopped) return;
+		const lines = formatActivityWidget(this.activity.threads, RPC_WIDTH, Date.now());
+		const key = lines.join("\n");
+		if (key === this.lastRpcActivity) return;
+		this.lastRpcActivity = key;
+		this.safe(() => this.ctx.ui.setWidget(UI_KEYS.activityWidget, lines.length ? lines : undefined));
 	}
 
 	async stop(): Promise<void> {
@@ -83,7 +106,8 @@ class BridgeUi {
 		this.stopped = true;
 		if (this.rpcTimer) clearTimeout(this.rpcTimer);
 		this.offSync?.();
-		await this.sync.stop();
+		this.offActivity?.();
+		await Promise.all([this.sync.stop(), this.activity.stop()]);
 	}
 
 	/** Push the footer status (both modes) and, under RPC, the plain widget lines. */
@@ -181,7 +205,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		if (ctx.hasUI) ctx.ui.notify(text, error instanceof OfflineError ? "warning" : "error");
 	};
 
-	const [digestCmd, helmCmd, threadCmd] = UI_COMMANDS;
+	const [digestCmd, helmCmd, threadCmd, activityCmd] = UI_COMMANDS;
 
 	pi.registerCommand(digestCmd, {
 		description: "Show the Helm digest: all captains, or one (/digest <captain>)",
@@ -209,6 +233,21 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		},
 	});
 
+	pi.registerCommand(activityCmd, {
+		description: "Show what running captains and crew are doing now (/activity [thread] for one thread's steps)",
+		getArgumentCompletions: (prefix) => {
+			const items = threadCompletions(ui?.sync.snapshot.threads ?? [], prefix);
+			return items.length ? items : null;
+		},
+		handler: async (args, ctx) => {
+			try {
+				await activityCommand(startUi(ctx), ctx, args.trim());
+			} catch (error) {
+				fail(ctx, error);
+			}
+		},
+	});
+
 	pi.registerCommand(threadCmd, {
 		description: "Show a thread's recent transcript (/thread <id>)",
 		getArgumentCompletions: (prefix) => {
@@ -223,6 +262,35 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 			}
 		},
 	});
+}
+
+/**
+ * `/activity [thread]`: what running threads are doing. In the TUI a live overlay (Enter shows a
+ * thread's steps); elsewhere the same as text through `ui.notify` (nothing goes into the thread).
+ */
+async function activityCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: string): Promise<void> {
+	ui.client(); // fail fast when offline
+	if (ui.activity.unsupported)
+		throw new Error("This helmd has no activity yet; restart it (helm daemon stop, then start).");
+	let threadId: string | undefined;
+	if (arg) {
+		const matches = matchThreads(await ui.threads(), ui.captains(), arg);
+		threadId = matches.length === 1 ? matches[0]?.id : matches.length === 0 ? arg : undefined;
+		if (!threadId) {
+			const chosen = await pick(ctx, "Which thread?", matches, (t) => `${t.id} · ${t.name} · ${t.state}`);
+			if (!chosen) return;
+			threadId = chosen.id;
+		}
+	}
+	if (ctx.mode === "tui") {
+		await ctx.ui.custom<void>(
+			(tui, theme, keybindings, done) => new ActivityView(tui, theme, keybindings, ui.activity, () => done(), threadId),
+			{ overlay: true, overlayOptions: { width: "88%", minWidth: 40, maxHeight: "85%", anchor: "center" } },
+		);
+		return;
+	}
+	const threads = threadId ? await ui.activity.get(threadId) : await ui.activity.get();
+	if (ctx.hasUI) ctx.ui.notify(activityText(threads, Date.now(), threadId !== undefined).join("\n"), "info");
 }
 
 /** Data of one of our view entries (`UI_ENTRY`). */

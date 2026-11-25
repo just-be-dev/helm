@@ -89,7 +89,12 @@ export interface HelmNoticeDetails {
 	seq?: number;
 	/** The escalated message this notice says was never handled (so a restart does not say it again). */
 	unhandledMessageId?: string;
+	/** Set on a crew thread's lifecycle notice (started, finished, failed, asking its captain). */
+	lifecycle?: CrewLifecycle;
 }
+
+/** What happened to a crew thread, for its lifecycle notice in the bridge. */
+export type CrewLifecycle = "started" | "finished" | "failed" | "asking";
 
 export interface HelmMessageDetails {
 	"helm-routed": HelmRoutedDetails;
@@ -103,7 +108,7 @@ export interface HelmMessageDetails {
  * The bridge module owns the first list, the ui module the second.
  */
 export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor"] as const;
-export const UI_COMMANDS = ["digest", "helm", "thread"] as const;
+export const UI_COMMANDS = ["digest", "helm", "thread", "activity"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
 export const UI_KEYS = {
@@ -113,4 +118,6 @@ export const UI_KEYS = {
 	digestStatus: "helm-digest",
 	/** Widget above the editor: the roll-up (ui module). */
 	digestWidget: "helm-digest",
+	/** Widget above the editor, below the roll-up: what running threads do now (ui module). */
+	activityWidget: "helm-activity",
 } as const;

@@ -30,8 +30,20 @@ export interface UserMessageRecord {
 /** Keep this many conversation turns for the classifier. */
 const MAX_RECENT = 12;
 
+/** What the bridge knows about a crew thread, for its lifecycle notices. */
+export interface KnownCrew {
+	name?: string;
+	/** When its current run started (ms), from the `thread.state` event that set it running. */
+	runningSince?: number;
+	/** Cost and reply of its last settled run (`thread.reply`, which comes before the state change). */
+	lastCostUsd?: number;
+	lastReply?: string;
+}
+
 export class BridgeState {
 	readonly captains = new Map<string, KnownCaptain>();
+	/** Crew threads seen in events since the bridge started (names, run start, last run). */
+	readonly crew = new Map<string, KnownCrew>();
 	/**
 	 * Needs-you items per captain (id → text) as of the last event the bridge handled. Only events
 	 * update it (not `captain.list`, which can already include a change whose event is still on its
