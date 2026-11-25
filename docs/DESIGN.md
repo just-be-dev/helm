@@ -429,8 +429,9 @@ fresh file is injected. *Verified:* Pi diffs sections between runs and sends a p
 one changed, so re-reading costs nothing while files stay the same;
 `before_agent_start` fires once per run (per prompt), not per model turn. The captain's info is
 refreshed with `captain.get`/`thread.get` each run, falling back to `hello`'s `self` and then to
-the files on disk. After Pi compacts the conversation (`session_compact`), the next run starts
-with the Drive's `NOTES.md` as a hidden custom message, since the plan lives there.
+the files on disk. After any compaction (Helm's own, see Compaction, or Pi's `session_compact`),
+the next run starts with the Drive's `NOTES.md` as a hidden custom message, since the plan lives
+there; after a compaction Pi summarised itself, that message also carries the Helm state block.
 
 *WP7:* `helm_captain` also says that every message from Helm starts with `[helm]`
 (reports, scheduled tasks, the restart note, dialog and moved-message notices) and anything
@@ -649,6 +650,61 @@ terminal bridge or the Helm app, a file dragged onto either.
   to draw thumbnails.
 - **Not yet:** captains cannot pass images to crew (`thread.send`, `crew_send`), and the
   classifier does not look at images.
+
+## Compaction
+
+*Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and bridge
+modules with their role). Pi compacts by itself only at `contextWindow - reserveTokens` (about
+98% of a 1M window); no Helm session had ever got there (the largest reached 410k). Helm compacts
+earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
+
+- **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
+  role: captain 120k start / 160k swap, crew 150k / 200k, bridge 120k / 160k; ~25k kept verbatim.
+- **Background summary** (`controller.ts`): at `turn_end`, `agent_before_settle` or
+  `agent_settled` past `startTokens`, with no summary held or in flight and fewer than
+  `maxFailures` failures, `planSummary` (`plan.ts`) walks Pi's session projection back from the
+  end until `keepRecentTokens` and on to the nearest valid cut (a user, assistant, bash-execution
+  or custom message, never a tool result). The model-visible messages before the cut (after the
+  last compaction; system messages left out) go to `summarizeWithModel` (`summarize.ts`):
+  `serializeConversation(convertToLlm(...))`, the newest part if too long for the model,
+  `ctx.modelRegistry.complete` on `compaction.model` (else the session's model), one nudge if the
+  reply misses a template heading. `prompt.ts` holds the template (Objective, Requirements,
+  Decisions, Work State, Next Move, Relevant Files, Important Context) and the update variant
+  (previous summary plus newer history). Never awaited by Pi; aborted on `session_shutdown` and
+  when any compaction lands. Status `helm-compaction` while it runs.
+- **Held**: `{ summary, cutEntryId, baseId (the compaction it builds on), model, usage,
+  stateBlock }`, saved as a `helm-compaction` custom entry (a boundary draft, or `appendEntry`
+  when idle) and restored on `session_start` if `baseId` still matches.
+- **Swap.** Past `swapTokens` at `turn_end`/`agent_before_settle` (outcome `completed`), a held
+  summary that still fits (`checkHeld`: same base, cut still projected, verbatim part at most
+  `max(2 × keepRecentTokens, swapTokens / 2)`) is returned as a `compaction` boundary draft with
+  `firstKeptEntryId` = the cut. No model call; Pi fires no `session_compact` for drafts, so the
+  controller resets and re-injects itself. A summary that is ready only while idle is applied
+  with `ctx.compact()`; `session_before_compact` returns it (Pi's `compact()` first runs its own
+  `prepareCompaction`, which fails for sessions under Pi's `keepRecentTokens`; the summary then
+  waits for the next boundary). Swapping at boundaries rather than with `ctx.compact()` from
+  `agent_settled` is deliberate: `compact()` aborts the agent first and Pi rejects a `prompt`
+  while it runs, so helmd's next message could race it (`RpcPiChild.prompt` retries "while
+  compaction is in progress" for up to five minutes for the idle cases), and a crew thread's run
+  is often one long run that never settles before the threshold.
+- **Pi-initiated** (`threshold`, `overflow`, `manual`): `session_before_compact` returns the held
+  summary if it fits, waits up to `waitSeconds` for one in flight (not on `overflow`, honouring
+  `event.signal`), else returns nothing and Pi summarises. A stale summary is dropped and redone
+  at the next boundary. After `maxFailures` failures in a cycle, `ctx.compact()` once at the next
+  `agent_settled` past `swapTokens` (Pi's own summary). Any compaction resets the cycle.
+- **`firstKeptEntryId`** (checked in Pi 1.6.0's bundled source and live): Pi does not validate it.
+  `appendCompaction` stores it as given (and a boundary draft's `tokensBefore` is recomputed);
+  `buildContextEntries` keeps path entries from that id on and keeps none when it is not on the
+  path. So any entry id works mechanically; Helm cuts only where Pi's `findCutPoint` would, since
+  a kept part starting at a tool result would orphan it from its call.
+- **Captain state block** (`captain/state-block.ts`): `thread.list { role: "crew" }` and
+  `digest.get`, formatted as open crew threads (id, name, state, needs/error, branch), open
+  needs-you items (with answers) and in-progress lines, in `<helm-state>` markers appended to the
+  summary at swap time (from summary time if helmd does not answer within 3 s) and stripped
+  before an update summary, so the model never carries it. After Pi's own summary it goes into
+  the NOTES.md reminder. Crew need nothing extra: `crew_task` and `crew_rules` are system prompt
+  sections, which Pi keeps through a compaction (the compaction entry stores the system message).
+- **Activity**: see Supervisor (Live activity).
 
 ## Supervisor
 
@@ -997,7 +1053,10 @@ recyclers there. docs/guide.md "Live reload" has the details.
 only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
 (`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`
 (thinking/writing transitions only), assistant `message_end` (cost), `auto_retry_*`,
-`compaction_*`, `settled`/`exit`. Per thread it keeps a plain-language `doing` line
+`compaction_*`, `entry_appended` compaction entries (Helm's swap at a turn boundary has no
+`compaction_start`), the extension's `helm-compaction` UI status (the background summary, shown as
+a step with its duration, not as "doing"), `settled`/`exit`; a compaction while idle is noted on
+the last run without starting one. Per thread it keeps a plain-language `doing` line
 (`describeTool`: "running mise run check", "editing src/x.ts", "messaging board-3"), when the
 run and the current step started, tool calls and cost so far, and the last 40 steps. The picture
 lists threads that are `running` or wait for a slot (`queuedSince`), captains first. It is not
@@ -1165,9 +1224,18 @@ rune-kit's shell with the OpenCode theme:
               "turnTimeoutMinutes": 180, "stallMinutes": 10 },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] }
+  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
+                  "maxFailures": 2, "waitSeconds": 60,
+                  "captain": { "startTokens": 120000, "swapTokens": 160000 },
+                  "crew": { "startTokens": 150000, "swapTokens": 200000 },
+                  "bridge": { "startTokens": 120000, "swapTokens": 160000 } }
 }
 ```
+
+`compaction` (see Compaction) is read by the extension through `config.get`, per role with
+`compactionSettings(config, role)`: a role section overrides `enabled`, `model` and
+`keepRecentTokens`; `startTokens` above `swapTokens` is lowered with a warning.
 
 `models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking
 level; unset, the bridge keeps Pi's default or whatever was chosen in the session. Only the
