@@ -1,5 +1,5 @@
 /**
- * Bridge slash commands (`BRIDGE_COMMANDS`): /captain, /to, /reroute, /helm-doctor. Output goes
+ * Bridge slash commands (`BRIDGE_COMMANDS`): /captain, /to, /reroute, /helm-doctor, /costs. Output goes
  * to `ctx.ui.notify` (shown in the chat, not persisted, not in the model's context): it answers a
  * question the user just asked. Routed messages still go into the thread as `helm-routed`.
  */
@@ -17,12 +17,13 @@ import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
+import { formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
 import { BRIDGE_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
 import type { Bridge, SendRequest } from "./bridge.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
 import { extractImagePaths } from "./images.ts";
 
-const [CAPTAIN, TO, REROUTE, DOCTOR] = BRIDGE_COMMANDS;
+const [CAPTAIN, TO, REROUTE, DOCTOR, COSTS] = BRIDGE_COMMANDS;
 const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
 
 function say(ctx: ExtensionCommandContext, text: string, level: "info" | "warning" | "error" = "info"): void {
@@ -202,6 +203,26 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 		async handler(args, ctx) {
 			bridge.bind(ctx);
 			say(ctx, await doctorReport(bridge, ctx, args.includes("--live")));
+		},
+	});
+
+	pi.registerCommand(COSTS, {
+		description: "What the spend went to: by role, model, captain and thread (today | 7d | 30d | all; default 7d)",
+		getArgumentCompletions(prefix) {
+			const items = USAGE_RANGES.filter((r) => r.startsWith(prefix.trim())).map((r) => ({ value: r, label: r }));
+			return items.length > 0 ? items : null;
+		},
+		async handler(args, ctx) {
+			bridge.bind(ctx);
+			const range = args.trim() || "7d";
+			if (!isUsageRange(range)) return say(ctx, `Usage: /costs [${USAGE_RANGES.join(" | ")}]`, "warning");
+			try {
+				const client = await bridge.client();
+				const summary = await client.request("usage.summary", { range, topThreads: 5 });
+				say(ctx, formatUsageSummary(summary, { captains: 3, threads: 5, trend: false }).trimEnd());
+			} catch (error) {
+				say(ctx, `/costs failed: ${errorText(error)}`, "error");
+			}
 		},
 	});
 }

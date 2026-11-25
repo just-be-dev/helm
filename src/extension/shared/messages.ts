@@ -134,7 +134,7 @@ export interface HelmMessageDetails {
  * Slash commands of the bridge role, split so two modules never register the same name.
  * The bridge module owns the first list, the ui module the second.
  */
-export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor"] as const;
+export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs"] as const;
 export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */

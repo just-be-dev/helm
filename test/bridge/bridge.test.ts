@@ -5,8 +5,11 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import type { Bridge } from "../../src/extension/bridge/bridge.ts";
 import { CURSOR_ENTRY, restoreFromEntries } from "../../src/extension/bridge/bridge.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
@@ -79,7 +82,7 @@ describe("bridge module", () => {
 		daemon = await startDaemon({
 			home,
 			env: testEnv(home),
-			plugins: [world.plugin],
+			plugins: [world.plugin, usagePlugin({ intervalMs: 0 })],
 			logger: createMemoryLogger(),
 			piChildFactory: new FakePiWorld().factory,
 		});
@@ -871,6 +874,29 @@ describe("bridge module", () => {
 		const report = pi.rec.notifications.at(-1)?.message ?? "";
 		assert.match(report, /connection: connected/u);
 		assert.match(report, /classifier: cloudflare-workers-ai\/@cf\/cloudflare\/clef-flash via test/u);
+	});
+
+	it("/costs prints a compact breakdown from usage.summary and refuses an unknown range", async () => {
+		const sessions = join(home, "bridge", "sessions");
+		mkdirSync(sessions, { recursive: true });
+		const turn = {
+			type: "message",
+			timestamp: new Date().toISOString(),
+			message: {
+				role: "assistant",
+				provider: "anthropic",
+				model: "claude-sonnet-5-5",
+				usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: { total: 0.12 } },
+			},
+		};
+		writeFileSync(join(sessions, "s.jsonl"), `${JSON.stringify(turn)}\n`);
+		await pi.commands.get("costs")!.handler("today", pi.ctx());
+		const report = pi.rec.notifications.at(-1)?.message ?? "";
+		assert.match(report, /^Costs, today .*: \$0\.12 · 1 model call/u);
+		assert.match(report, /bridge +\$0\.12 +100%/u);
+		assert.doesNotMatch(report, /By day/u);
+		await pi.commands.get("costs")!.handler("forever", pi.ctx());
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/costs \[today \| 7d \| 30d \| all\]/u);
 	});
 });
 

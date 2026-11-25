@@ -8,6 +8,8 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { HandlerContext } from "../../src/daemon/registry.ts";
+import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
+import { summarize } from "../../src/daemon/usage/summary.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEnv } from "../../src/protocol/env.ts";
@@ -195,6 +197,14 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 					state: "running",
 				});
 				return { thread: t, delivery: "started" };
+			}),
+		);
+		const ledger = new UsageLedger(ctx.paths, { threadRole: (_c, t) => ctx.store.getThread(t)?.role });
+		h.register(
+			"usage.summary",
+			record("usage.summary", (p) => {
+				ledger.scan();
+				return summarize(ledger.rows(), ctx.store, p);
 			}),
 		);
 		h.register(
