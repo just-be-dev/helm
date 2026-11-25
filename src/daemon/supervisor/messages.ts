@@ -6,7 +6,7 @@
  * too (scheduler.ts).
  */
 
-import type { Captain, Thread, ThreadState } from "../../protocol/model.ts";
+import type { Captain, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
 /** How much of a crew thread's last reply goes into a report; the rest is a `crew_read` away. */
@@ -42,6 +42,33 @@ export function firstCaptainMessage(captain: Captain, drivePath: string, userTex
 	} else {
 		lines.push("Reply with two or three sentences on how you will run this area.");
 	}
+	return lines.join("\n");
+}
+
+/**
+ * The user's answer to a needs-you item (`needsYou.answer`), delivered to the captain as the
+ * user's message. Quotes the item and the answer and says what to do next.
+ */
+export function needsYouAnswerMessage(
+	item: Pick<DigestItem, "id" | "text" | "options">,
+	answer: { option?: string; text?: string },
+): string {
+	const quote = (text: string): string =>
+		text
+			.trim()
+			.split("\n")
+			.map((line) => `> ${line}`)
+			.join("\n");
+	const lines = [`[helm] The user answered your needs-you item \`${item.id}\`: "${item.text}"`, ""];
+	if (answer.option) lines.push(`They picked: **${answer.option}**`);
+	if (answer.text?.trim()) {
+		if (answer.option) lines.push("");
+		lines.push(answer.option ? "And wrote:" : "Their answer:", "", quote(answer.text));
+	}
+	lines.push(
+		"",
+		`Act on it, then resolve the item (needs_you resolve, itemId \`${item.id}\`). Until you do, the user sees it as answered and waiting for you. If the answer raises a new question, add a new item instead of leaving this one open.`,
+	);
 	return lines.join("\n");
 }
 

@@ -14,7 +14,8 @@
  * drop the counts column to a short form, then drop it, before cutting the text).
  */
 
-import type { CaptainDigest } from "../../protocol/model.ts";
+import type { CaptainDigest, DigestItem } from "../../protocol/model.ts";
+import { NEEDS_SHORTCUT } from "./needs-model.ts";
 import { DEFAULT_WIDGET_LINES, type Totals, totals, type UiSnapshot } from "./state.ts";
 import { ago, fit, oneLine, PLAIN, padLeft, padRight, plural, type Style, type Tone, visibleWidth } from "./text.ts";
 
@@ -97,38 +98,50 @@ function headline(c: CaptainDigest): { text: string; tone: Tone } {
 	return h ? { text: h, tone: "text" } : { text: "no headline yet", tone: "dim" };
 }
 
+/** A captain's needs-you items, the ones still waiting on the user first. */
+function sortedNeeds(c: CaptainDigest): DigestItem[] {
+	const items = c.digest.needsYou ?? [];
+	return [...items.filter((i) => !i.answer), ...items.filter((i) => i.answer)];
+}
+
+/** Marker and tones of a needs-you item: ⚑ while it waits on the user, ✓ once answered. */
+function itemLook(item: DigestItem | undefined): Pick<WidgetRow, "marker" | "markerTone" | "textTone"> {
+	return item?.answer
+		? { marker: "✓", markerTone: "success", textTone: "muted" }
+		: { marker: "⚑", markerTone: "warning", textTone: "text" };
+}
+
 function needsRow(c: CaptainDigest): WidgetRow {
-	const items = c.digest.needsYou;
+	const items = sortedNeeds(c);
 	const counts = countsInfo(c);
 	const more = items.length > 1 ? `+${items.length - 1} more` : "";
+	const answered = items[0]?.answer ? "answered" : "";
 	return {
 		kind: "needs",
 		captainId: c.captainId,
-		...STATUS_MARKER.needs,
-		markerTone: "warning",
+		...itemLook(items[0]),
 		name: displayName(c),
 		text: oneLine(items[0]?.text) || "needs you",
-		textTone: "text",
-		info: [more, counts.info].filter(Boolean).join(" · "),
-		infoShort: [more, counts.infoShort].filter(Boolean).join(" · "),
-		infoTone: "muted",
+		info: [answered, more, counts.info].filter(Boolean).join(" · "),
+		infoShort: [answered ? "ans." : "", more, counts.infoShort].filter(Boolean).join(" · "),
+		infoTone: answered ? "success" : "muted",
 		items: items.length,
 	};
 }
 
 function needsMoreRows(c: CaptainDigest): WidgetRow[] {
-	return c.digest.needsYou.slice(1).map((item) => ({
-		kind: "needs-more" as const,
-		captainId: c.captainId,
-		marker: "⚑",
-		markerTone: "warning" as const,
-		name: "",
-		text: oneLine(item.text) || "needs you",
-		textTone: "text" as const,
-		info: "",
-		infoShort: "",
-		infoTone: "muted" as const,
-	}));
+	return sortedNeeds(c)
+		.slice(1)
+		.map((item) => ({
+			kind: "needs-more" as const,
+			captainId: c.captainId,
+			...itemLook(item),
+			name: "",
+			text: oneLine(item.text) || "needs you",
+			info: item.answer ? "answered" : "",
+			infoShort: item.answer ? "ans." : "",
+			infoTone: "success" as const,
+		}));
 }
 
 function plainRow(c: CaptainDigest, kind: "trouble" | "running" | "idle"): WidgetRow {
@@ -190,9 +203,12 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 		if (t.needsYou > 0)
 			segments.push({ text: `${t.needsYou} need${t.needsYou === 1 ? "s" : ""} you`, tone: "warning", bold: true });
 		segments.push({ text: `${t.running} running`, tone: t.running > 0 ? "accent" : "muted" });
+		if (t.answered > 0) segments.push({ text: `${t.answered} answered`, tone: "success" });
 		if (t.waiting > 0) segments.push({ text: `${t.waiting} waiting`, tone: "muted" });
 		if (t.queued > 0) segments.push({ text: `${t.queued} queued`, tone: "muted" });
 		segments.push({ text: plural(t.captains, "captain"), tone: "muted" });
+		// The way to answer, last: narrow widths drop it first.
+		if (t.needsYou > 0) segments.push({ text: `/needs or ${NEEDS_SHORTCUT} to answer`, tone: "dim" });
 	}
 	if (snap.connection !== "live") {
 		state = "stale";

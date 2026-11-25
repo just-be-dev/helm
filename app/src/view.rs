@@ -12,10 +12,13 @@ use rune_kit::{
 };
 use serde_json::json;
 
+use crate::activity;
 use crate::client::Link;
 use crate::mention::{Address, RowKind};
+use crate::needs;
 use crate::protocol::{
-    BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, Thread, details,
+    AnswerDetails, BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, Thread,
+    details,
 };
 use crate::state::{App, Entry, View};
 
@@ -110,6 +113,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     for dialog in s.bridge.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
+    if s.bridge.dialogs.is_empty() {
+        need_sheet(s, k, &mut layer);
+    }
     let shell = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
         .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k))
@@ -172,9 +178,13 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .height(44.0)
         .selected(s.view == View::Bridge)
         .on_select(|s: &mut App, _| s.select(View::Bridge));
+    let open_needs = needs::open_count(s.captain_digests());
+    if open_needs > 0 {
+        bridge = bridge.badge(format!("⚑ {open_needs}"));
+    }
     if s.bridge.busy {
         bridge = bridge.status(RowStatus::Busy);
-    } else if !s.bridge.dialogs.is_empty() {
+    } else if !s.bridge.dialogs.is_empty() || open_needs > 0 {
         bridge = bridge.status(RowStatus::Attention);
     }
     let captains: Vec<&CaptainDigest> =
@@ -207,9 +217,9 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
         .height(46.0)
         .selected(s.view == View::Captain(id.clone()))
         .on_select(move |s: &mut App, _| s.select(View::Captain(id.clone())));
-    let needs = c.digest.needs_you.len();
-    if needs > 0 {
-        r = r.badge(needs.to_string()).status(RowStatus::Attention);
+    let open = c.digest.needs_you.iter().filter(|i| i.answer.is_none()).count();
+    if open > 0 {
+        r = r.badge(open.to_string()).status(RowStatus::Attention);
     } else if c.running > 0 {
         r = r.status(RowStatus::Busy);
     } else if c.captain_thread_state == "error" {
@@ -264,6 +274,16 @@ fn footer(s: &App, k: &Kit) -> El {
         parts.push(money(st.usage.cost_usd));
         c = c.child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
     }
+    if s.reload.ready {
+        let why = s.reload.waiting.unwrap_or("relaunching");
+        c = c.child(
+            text(format!("New build installed; relaunches when idle ({why})"))
+                .key("reload-pending")
+                .font(k.ty.small)
+                .color(k.c.warning.icon)
+                .truncate(),
+        );
+    }
     c
 }
 
@@ -293,11 +313,260 @@ fn bridge_pane(s: &App, k: &Kit) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
-    col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript).child(composer(
-        s,
-        k,
-        "Message Helm — @captain to address one, / for commands",
-    ))
+    let mut pane = col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript);
+    if let Some(strip) = needs_strip(s, k) {
+        pane = pane.child(strip);
+    }
+    if let Some(strip) = activity_strip(s, k) {
+        pane = pane.child(strip);
+    }
+    pane.child(composer(s, k, "Message Helm — @captain to address one, / for commands"))
+}
+
+/// What running threads do now, above the composer: one row each (who, doing now, elapsed and
+/// cost); a row opens its thread in the inspector. Absent when nothing runs.
+fn activity_strip(s: &App, k: &Kit) -> Option<El> {
+    if s.activity.is_empty() {
+        return None;
+    }
+    let now = activity::now_ms();
+    // The spinner keeps frames coming, so elapsed times stay current while something runs.
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
+        .child(text(activity::strip_title(&s.activity)).font(k.ty.small_medium).color(k.c.text_muted));
+    let mut list = col().key("activity").role("group").label("Activity").w_full().gap(2.0).px(12.0).py(8.0).child(head);
+    const MAX_ROWS: usize = 5;
+    for a in s.activity.iter().take(MAX_ROWS) {
+        let id = a.thread_id.clone();
+        let selected = s.thread.as_ref().is_some_and(|o| o.id == a.thread_id);
+        let doing_color = if a.quiet() { k.c.text_faint } else { k.c.text_base };
+        let r = row()
+            .key(format!("activity-{}", a.thread_id))
+            .role("button")
+            .label(format!("Open thread {}", a.label()))
+            .focusable(true)
+            .w_full()
+            .gap(10.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
+            .center_y()
+            .fill(if selected { k.c.surface_raised_hover } else { Color::TRANSPARENT })
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_thread(&id))
+            .child(dot(if a.queued() { k.c.text_faint } else { k.c.text_accent }))
+            .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink())
+            .child(text(a.doing.clone()).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
+            .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint));
+        list = list.child(r);
+    }
+    if s.activity.len() > MAX_ROWS {
+        list = list.child(text(format!("{} more running", s.activity.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
+    }
+    let boxed = list.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, k.c.border_weak);
+    Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
+}
+
+/// What captains need from the user, above the composer: one row per item (⚑ open, ✓ answered
+/// and waiting for its captain); a row opens the answer panel. Absent when nothing is asked.
+fn needs_strip(s: &App, k: &Kit) -> Option<El> {
+    let list = needs::entries(s.captain_digests());
+    if list.is_empty() && s.need_sent.is_none() {
+        return None;
+    }
+    let now = needs::now();
+    let open = list.iter().filter(|n| !n.answered()).count();
+    let answered = list.len() - open;
+    let mut title = Vec::new();
+    if open > 0 {
+        title.push(format!("{open} need{} you", if open == 1 { "s" } else { "" }));
+    }
+    if answered > 0 {
+        title.push(format!("{answered} answered, waiting for the captain"));
+    }
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(text("⚑").font(k.ty.small_medium).color(if open > 0 { k.c.warning.icon } else { k.c.success.icon }))
+        .child(text(if title.is_empty() { "Nothing needs you".to_string() } else { title.join(" · ") }).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(el().grow(1.0))
+        .child(text(if open > 0 { "click one to answer" } else { "" }).font(k.ty.small).color(k.c.text_faint));
+    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0).child(head);
+    const MAX_ROWS: usize = 4;
+    for n in list.iter().take(MAX_ROWS) {
+        let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
+        let selected = s.need.as_ref().is_some_and(|p| p.captain_id == n.captain_id && p.item_id == n.item.id);
+        let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };
+        let right = if n.answered() { format!("answered: {}", needs::answer_text(n.item)) } else { n.state_label(now) };
+        let r = row()
+            .key(format!("need-{}-{}", n.captain_id, n.item.id))
+            .role("button")
+            .label(format!("Answer {}: {}", n.captain_name, n.item.text))
+            .focusable(true)
+            .w_full()
+            .gap(10.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
+            .center_y()
+            .fill(if selected { k.c.surface_raised_hover } else { Color::TRANSPARENT })
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_need(&cid, &iid))
+            .child(text(mark).font(k.ty.small_medium).color(ink))
+            .child(text(n.captain_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(110.0).shrink())
+            .child(
+                text(n.item.text.clone())
+                    .font(k.ty.small)
+                    .color(if n.answered() { k.c.text_faint } else { k.c.text_base })
+                    .truncate()
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(text(one_line(&right, 48)).font(k.ty.small).color(if n.answered() { k.c.success.icon } else { k.c.text_faint }));
+        c = c.child(r);
+    }
+    if list.len() > MAX_ROWS {
+        c = c.child(text(format!("{} more", list.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
+    }
+    if let Some(sent) = &s.need_sent {
+        c = c.child(text(sent.clone()).key("need-sent").font(k.ty.small).color(k.c.success.icon).px(6.0).truncate());
+    }
+    let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
+    let boxed = c.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, tint);
+    Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
+}
+
+/// The answer panel (opened by clicking an item): the item in context, its options, a reply
+/// field, Send, and links to the captain and the thread. Esc or Close leaves it.
+fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(panel) = &s.need else { return };
+    let Some(item) = s.need_item(&panel.captain_id, &panel.item_id) else {
+        // Resolved while open: say so instead of a stale question.
+        Dialog::new("need-panel", "Resolved")
+            .open(true)
+            .fit()
+            .width(440.0)
+            .description("The captain resolved this item meanwhile.")
+            .on_close(|s: &mut App| s.close_need())
+            .build(k, layer);
+        return;
+    };
+    let name = captain_name(s, &panel.captain_id);
+    let now = needs::now();
+    let asked = match activity::elapsed(item.asked_at.as_deref(), now).as_str() {
+        "" => String::new(),
+        "now" => " · asked just now".into(),
+        a => format!(" · asked {a} ago"),
+    };
+    let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0);
+    body = body.child(text(item.text.clone()).font(k.ty.body_medium).color(k.c.text_strong).wrap().selectable(true));
+    let mut refs = Vec::new();
+    if let Some(t) = &item.thread_id {
+        refs.push(format!("thread {t}"));
+    }
+    if let Some(l) = &item.link {
+        refs.push(l.clone());
+    }
+    if !refs.is_empty() {
+        body = body.child(text(refs.join(" · ")).font(k.ty.small.mono()).color(k.c.text_faint).wrap_anywhere().selectable(true));
+    }
+    if item.answer.is_some() {
+        body = body.child(
+            text(format!("You answered: {}. Waiting for {name} to resolve it; you can answer again.", needs::answer_text(item)))
+                .key("need-answered")
+                .font(k.ty.small)
+                .color(k.c.success.icon)
+                .wrap(),
+        );
+    }
+    for (i, o) in item.options.iter().enumerate() {
+        let picked = panel.option.as_deref() == Some(o.label.as_str());
+        let label = o.label.clone();
+        let mut choice = row()
+            .key(format!("need-option-{i}"))
+            .role("button")
+            .label(format!("Pick {}", o.label))
+            .focusable(true)
+            .w_full()
+            .gap(10.0)
+            .px(12.0)
+            .py(8.0)
+            .radius(8.0)
+            .border(1.0, if picked { k.c.text_accent } else { k.c.border_weak })
+            .fill(if picked { k.c.surface_raised_hover } else { k.c.surface_raised_base })
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| {
+                if let Some(p) = s.need.as_mut() {
+                    p.toggle(&label);
+                }
+            })
+            .child(text(if picked { "●" } else { "○" }).font(k.ty.ui).color(if picked { k.c.text_accent } else { k.c.text_faint }));
+        let mut words = col().gap(2.0).grow(1.0).shrink().child(text(o.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+        if let Some(d) = &o.description {
+            words = words.child(text(d.clone()).font(k.ty.small).color(k.c.text_muted).wrap());
+        }
+        choice = choice.child(words);
+        body = body.child(choice);
+    }
+    if needs::allows_text(item) {
+        let placeholder = if item.options.is_empty() { "Your answer" } else { "Add a note, or answer in your own words" };
+        body = body.child(
+            TextArea::new(&panel.text)
+                .label("Answer")
+                .placeholder(placeholder)
+                .width(None)
+                .auto_grow(2, 8)
+                .on_edit(|s: &mut App| &mut s.need.as_mut().expect("panel open while editing").text)
+                .on_submit(|s: &mut App, _: &mut Tx| s.send_need())
+                .build(k)
+                .key("need-text"),
+        );
+    }
+    if let Some(err) = &panel.error {
+        body = body.child(text(err.clone()).key("need-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+    }
+    let (cid, tid) = (panel.captain_id.clone(), item.thread_id.clone());
+    let (cid2, tid2) = (cid.clone(), tid.clone());
+    let mut actions = row().w_full().gap(8.0).center_y().child(
+        Button::new(format!("Go to {name}"))
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut App| s.go_to_need(&cid, None))
+            .build(k)
+            .key("need-go-captain"),
+    );
+    if let Some(t) = tid {
+        actions = actions.child(
+            Button::new(format!("Open {t}"))
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.go_to_need(&cid2, tid2.as_deref()))
+                .build(k)
+                .key("need-go-thread"),
+        );
+    }
+    actions = actions.child(el().grow(1.0)).child(
+        Button::new(if panel.sending { "Sending…" } else { "Send answer" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(!panel.ready(item) || !s.connected())
+            .on_press(|s: &mut App| s.send_need())
+            .build(k)
+            .key("need-send"),
+    );
+    body = body.child(actions);
+    Dialog::new("need-panel", format!("⚑ {name} needs you"))
+        .open(true)
+        .fit()
+        .width(520.0)
+        .description(format!("{}{asked}", item.id))
+        .child(body)
+        .on_close(|s: &mut App| s.close_need())
+        .build(k, layer);
 }
 
 fn empty_bridge(s: &App, k: &Kit) -> El {
@@ -462,10 +731,16 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
         }
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
-            let title =
-                if d.items.is_empty() { format!("{} needs nothing from you now", d.captain_name) } else { format!("{} needs you", d.captain_name) };
+            let open = d.items.iter().filter(|i| i.answer.is_none()).count();
+            let title = if d.items.is_empty() {
+                format!("{} needs nothing from you now", d.captain_name)
+            } else if open == 0 {
+                format!("{}: answered, waiting for the captain", d.captain_name)
+            } else {
+                format!("{} needs you", d.captain_name)
+            };
             let mut card = col()
-                .key(key)
+                .key(key.clone())
                 .w_full()
                 .gap(6.0)
                 .px(16.0)
@@ -475,21 +750,85 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
                 .child(row().gap(8.0).center_y().child(dot(k.c.warning.icon)).child(text(title).font(k.ty.ui_medium).color(k.c.text_base)));
             for need in &d.items {
                 let fresh = d.added.contains(&need.id) || d.changed.contains(&need.id);
+                let (cid, iid) = (d.captain_id.clone(), need.id.clone());
+                let answered = need.answer.is_some();
                 let mut line = row()
+                    .key(format!("{key}-{}", need.id))
+                    .role("button")
+                    .label(format!("Answer: {}", need.text))
+                    .w_full()
                     .gap(8.0)
-                    .child(text("•").font(k.ty.ui).color(k.c.text_faint))
-                    .child(text(need.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
-                if fresh {
+                    .px(6.0)
+                    .py(3.0)
+                    .radius(6.0)
+                    .hover_fill(k.c.surface_raised_hover)
+                    .on_press(move |s: &mut App| s.open_need(&cid, &iid))
+                    .child(text(if answered { "✓" } else { "•" }).font(k.ty.ui).color(if answered { k.c.success.icon } else { k.c.text_faint }))
+                    .child(
+                        text(need.text.clone()).font(k.ty.ui).color(if answered { k.c.text_muted } else { k.c.text_base }).wrap().grow(1.0).shrink(),
+                    );
+                if answered {
+                    line = line.child(Badge::new("answered").variant(BadgeVariant::Subtle).build(k));
+                } else if fresh {
                     line = line.child(Badge::new("new").variant(BadgeVariant::Accent).build(k));
+                }
+                if !answered {
+                    let label = if need.options.is_empty() { "Answer".to_string() } else { format!("{} options", need.options.len()) };
+                    line = line.child(text(label).font(k.ty.small_medium).color(k.c.text_accent));
                 }
                 card = card.child(line);
             }
             Some(card)
         }
+        "helm-answer" => {
+            let d: AnswerDetails = details(item).unwrap_or_default();
+            let said = [d.option.clone().unwrap_or_default(), d.text.clone().unwrap_or_default()]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" — ");
+            let r#where = match d.by.as_deref() {
+                Some("helm-bridge") => " in the terminal",
+                Some("helm-cli") => " with helm answer",
+                _ => "",
+            };
+            Some(
+                col()
+                    .key(key)
+                    .w_full()
+                    .gap(2.0)
+                    .child(
+                        row().gap(8.0).child(text("↩").font(k.ty.small_medium).color(k.c.success.icon)).child(
+                            text(format!("You answered {}{} · ⚑ {}", d.captain_name, r#where, one_line(&d.item_text, 80)))
+                                .font(k.ty.small)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .grow(1.0)
+                                .shrink(),
+                        ),
+                    )
+                    .child(text(said).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true).pl(18.0)),
+            )
+        }
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
-            let ink = level_color(k, &d.level);
             let body = if d.text.is_empty() { item.text.clone() } else { d.text };
+            // A crew thread's lifecycle: its own mark, quiet text; clicking opens the thread.
+            if let (Some(lifecycle), Some(thread)) = (d.lifecycle.as_deref(), d.thread_id.clone()) {
+                let (mark, ink) = lifecycle_mark(k, lifecycle);
+                return Some(
+                    row()
+                        .key(key)
+                        .role("button")
+                        .label(format!("Open thread {thread}"))
+                        .w_full()
+                        .gap(8.0)
+                        .on_press(move |s: &mut App| s.open_thread(&thread))
+                        .child(text(mark).font(k.ty.small_medium).color(ink))
+                        .child(text(body).font(k.ty.small).color(k.c.text_faint).wrap().grow(1.0).shrink()),
+                );
+            }
+            let ink = level_color(k, &d.level);
             Some(
                 row()
                     .key(key)
@@ -500,6 +839,17 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
             )
         }
         _ => None,
+    }
+}
+
+/// The mark of a crew lifecycle notice (the bridge's renderer uses the same).
+fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
+    match lifecycle {
+        "started" => ("▸", k.c.text_accent),
+        "finished" => ("✓", k.c.success.icon),
+        "failed" => ("✗", k.c.warning.icon),
+        "asking" => ("?", k.c.warning.icon),
+        _ => ("·", k.c.text_faint),
     }
 }
 
@@ -695,7 +1045,7 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         if !dg.headline.is_empty() {
             body = body.child(col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base).wrap()));
         }
-        body = body.child(digest_list(k, "Needs you", &dg.needs_you, k.c.warning.icon, "Nothing waits on you."));
+        body = body.child(needs_list(k, id, &dg.needs_you));
         body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
         if !dg.done.is_empty() {
             body = body.child(digest_list(k, "Done", &dg.done, k.c.success.icon, ""));
@@ -726,6 +1076,39 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(body));
     col().key("captain-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
+}
+
+/// A captain's needs-you items; each opens the answer panel.
+fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
+    let mut c = col().gap(6.0).child(label(k, "Needs you"));
+    if items.is_empty() {
+        c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
+    }
+    for item in items {
+        let (cid, iid) = (captain_id.to_string(), item.id.clone());
+        let answered = item.answer.is_some();
+        let mut line = row()
+            .key(format!("captain-need-{}", item.id))
+            .role("button")
+            .label(format!("Answer: {}", item.text))
+            .focusable(true)
+            .w_full()
+            .gap(8.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_need(&cid, &iid))
+            .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
+            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
+        if answered {
+            line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
+        } else {
+            line = line.child(text("Answer").font(k.ty.small_medium).color(k.c.text_accent));
+        }
+        c = c.child(line);
+    }
+    c
 }
 
 fn label(k: &Kit, t: &str) -> El {
@@ -828,6 +1211,9 @@ fn inspector(s: &App, k: &Kit) -> El {
     if let Some(err) = &open.error {
         items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
     }
+    if let Some(a) = s.activity_of(&open.id) {
+        items = items.child(now_block(k, a));
+    }
     if let Some(t) = thread {
         let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
         items = items.child(text(state).font(k.ty.small).color(k.c.text_faint).wrap());
@@ -892,6 +1278,26 @@ fn inspector(s: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(head.px(12.0).py(8.0))
         .child(col().key("thread-transcript").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(items))
+}
+
+/// The inspector's "Now" block for a running thread: what it does, and its newest steps.
+fn now_block(k: &Kit, a: &activity::ThreadActivity) -> El {
+    let now = activity::now_ms();
+    let mut c = col().key("thread-now").w_full().gap(4.0).px(10.0).py(8.0).radius(8.0).fill(k.c.surface_weak).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
+            .child(text(a.doing.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate().grow(1.0).shrink())
+            .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint)),
+    );
+    // The step in flight is the header already.
+    for step in a.recent.iter().rev().filter(|st| !(st.duration_ms.is_none() && st.text == a.doing)) {
+        let ink = if step.error { k.c.warning.icon } else { k.c.text_faint };
+        c = c.child(text(activity::step_line(step, now)).font(k.ty.small).color(ink).truncate());
+    }
+    c
 }
 
 // ---------------------------------------------------------------- dialogs

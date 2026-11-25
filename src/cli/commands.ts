@@ -162,6 +162,71 @@ export async function digestCommand(io: CliIO, ref: string | undefined, opts: { 
 	return 0;
 }
 
+// ------------------------------------------------------------------ needs you
+
+/** "3m", "2h", "4d" since `iso`. */
+function since(iso: string | undefined, now = Date.now()): string {
+	const t = iso ? Date.parse(iso) : Number.NaN;
+	if (!Number.isFinite(t)) return "";
+	const m = Math.max(0, Math.round((now - t) / 60_000));
+	if (m < 60) return `${m}m`;
+	if (m < 48 * 60) return `${Math.round(m / 60)}h`;
+	return `${Math.round(m / 1440)}d`;
+}
+
+/** `helm needs`: every open needs-you item with its id, options and answer state. */
+export async function needsCommand(io: CliIO, opts: { json: boolean }): Promise<number> {
+	const result = await withClient(io, (client) => client.request("digest.get", {}), { ensure: false });
+	const open = result.captains.flatMap((c) => c.digest.needsYou.map((item) => ({ captain: c, item })));
+	if (opts.json) {
+		printJson(io, { items: open.map(({ captain, item }) => ({ captainId: captain.captainId, ...item })) });
+		return 0;
+	}
+	if (open.length === 0) {
+		io.stdout("Nothing needs you.\n");
+		return 0;
+	}
+	const lines: string[] = [];
+	for (const { captain, item } of open) {
+		const age = since(item.askedAt);
+		const state = item.answer ? "answered, waiting for the captain" : "open";
+		lines.push(`⚑ ${item.id}  ${captain.name}${age ? ` · ${age} ago` : ""} · ${state}`);
+		lines.push(`  ${item.text}`);
+		for (const o of item.options ?? []) lines.push(`    - ${o.label}${o.description ? `: ${o.description}` : ""}`);
+		if (item.options?.length && item.allowText === false) lines.push("    (pick one)");
+		const refs = [item.threadId, item.link].filter(Boolean).join(" · ");
+		if (refs) lines.push(`  ${refs}`);
+		if (item.answer) lines.push(`  your answer: ${[item.answer.option, item.answer.text].filter(Boolean).join(" — ")}`);
+		lines.push("");
+	}
+	lines.push('Answer with: helm answer <id> [--option "<label>"] [text…|-]');
+	io.stdout(`${lines.join("\n")}\n`);
+	return 0;
+}
+
+/** `helm answer <item> [--option label] [text…]`: answer a needs-you item (`needsYou.answer`). */
+export async function answerCommand(
+	io: CliIO,
+	itemId: string,
+	text: string,
+	opts: { json: boolean; option?: string | undefined },
+): Promise<number> {
+	const result = await withClient(io, (client) => {
+		const params: { itemId: string; option?: string; text?: string } = { itemId };
+		if (opts.option) params.option = opts.option;
+		if (text.trim()) params.text = text;
+		return client.request("needsYou.answer", params);
+	});
+	if (opts.json) printJson(io, result);
+	else {
+		const name = result.captainId;
+		io.stdout(
+			`Answered ${itemId} for ${name} (${result.send.delivery}). It shows as answered until the captain resolves it.\n`,
+		);
+	}
+	return 0;
+}
+
 // ------------------------------------------------------------------ captains
 
 export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {

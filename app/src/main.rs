@@ -4,14 +4,17 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, captain, dialog, offline, settings).
+//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, activity, needs, captain, dialog, offline, settings).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
 
+mod activity;
 mod client;
 mod mention;
+mod needs;
 mod protocol;
+mod reload;
 mod sample;
 mod settings;
 mod state;
@@ -46,6 +49,8 @@ const SCENES: &[Scene] = &[
     ("bridge", sample::bridge),
     ("mention", sample::mention),
     ("stream", sample::stream),
+    ("activity", sample::activity),
+    ("needs", sample::needs),
     ("captain", sample::captain),
     ("dialog", sample::dialog),
     ("offline", sample::offline),
@@ -76,8 +81,20 @@ fn main() {
         // HELM_APP_CONNECT=1 (with Rune's --realtime, a scripted run against a real helmd).
         let connect = std::env::var("HELM_APP_CONNECT").is_ok_and(|v| v == "1");
         if !rune::tooling::is_headless() || connect {
+            let paths = HelmPaths::from_env();
+            // Relaunched on a new build: the view, the open thread and the draft as they were.
+            if let Some(restore) = reload::Restore::take(&paths.restore) {
+                restore.apply(&mut s);
+            }
             let dispatch: Dispatch<App> = Arc::new(move |job| handle.update(job));
-            s.client = Some(Client::start(HelmPaths::from_env(), dispatch, App::on_link, App::on_notification));
+            if !rune::tooling::is_headless()
+                && let Ok(exe) = std::env::current_exe()
+                && reload::enabled(&exe, std::env::var("HELM_APP_RELOAD").ok().as_deref())
+            {
+                s.reload.restore_path = Some(paths.restore.clone());
+                reload::watch(exe, dispatch.clone());
+            }
+            s.client = Some(Client::start(paths, dispatch, App::on_link, App::on_notification));
         }
         s
     })

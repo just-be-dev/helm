@@ -42,6 +42,23 @@ export interface HelmConfigFile {
 		/** Arguments for crew children only, after `extraArgs`. */
 		crewArgs?: string[];
 	};
+	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
+	dev?: {
+		/** Watch the checkout and pick up new commits on `branch`. Default true; no effect from an npm install. */
+		liveReload?: boolean;
+		/** The branch to follow. Default "main". Nothing happens while the checkout is on another branch. */
+		branch?: string;
+		/** A new commit must stay put this long (no further commits, no merge in progress) before it applies. Default 5. */
+		settleSeconds?: number;
+		/** helmd restarts after nothing has run for this long. Default 10. */
+		quietSeconds?: number;
+		/** Rebuild and install the Helm app when app/ changed (only when it is installed). Default true. */
+		appInstall?: boolean;
+		/** Shell command that builds and installs the app, run in the checkout. Default "mise run app:install". */
+		appInstallCommand?: string;
+		/** Shell command run when package.json or package-lock.json changed. Default "npm install --no-save --no-audit --no-fund". */
+		installCommand?: string;
+	};
 }
 
 /** The resolved config: defaults applied. */
@@ -72,6 +89,15 @@ export interface HelmConfig {
 	 * (WP7) only to captain or crew children, after `extraArgs`.
 	 */
 	pi: { command: string; extraArgs: string[]; captainArgs: string[]; crewArgs: string[] };
+	dev: {
+		liveReload: boolean;
+		branch: string;
+		settleSeconds: number;
+		quietSeconds: number;
+		appInstall: boolean;
+		appInstallCommand: string;
+		installCommand: string;
+	};
 }
 
 export const DEFAULT_CONFIG: HelmConfig = {
@@ -105,6 +131,17 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	digest: { widgetLines: 6 },
 	pi: { command: "pi", extraArgs: [], captainArgs: [], crewArgs: [] },
+	dev: {
+		liveReload: true,
+		branch: "main",
+		settleSeconds: 5,
+		quietSeconds: 10,
+		appInstall: true,
+		appInstallCommand: "mise run app:install",
+		// --no-save: install what package.json and the lock file say without rewriting either (the
+		// user's checkout may hold an uncommitted package-lock.json).
+		installCommand: "npm install --no-save --no-audit --no-fund",
+	},
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -243,6 +280,32 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		});
 		take("pi.crewArgs", pi.crewArgs, isStringArray, (v) => {
 			config.pi.crewArgs = v;
+		});
+	}
+
+	const dev = section("dev");
+	if (dev) {
+		const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
+		take("dev.liveReload", dev.liveReload, isBoolean, (v) => {
+			config.dev.liveReload = v;
+		});
+		take("dev.branch", dev.branch, isString, (v) => {
+			config.dev.branch = v;
+		});
+		take("dev.settleSeconds", dev.settleSeconds, isNumber, (v) => {
+			config.dev.settleSeconds = v;
+		});
+		take("dev.quietSeconds", dev.quietSeconds, isNumber, (v) => {
+			config.dev.quietSeconds = v;
+		});
+		take("dev.appInstall", dev.appInstall, isBoolean, (v) => {
+			config.dev.appInstall = v;
+		});
+		take("dev.appInstallCommand", dev.appInstallCommand, isString, (v) => {
+			config.dev.appInstallCommand = v;
+		});
+		take("dev.installCommand", dev.installCommand, isString, (v) => {
+			config.dev.installCommand = v;
 		});
 	}
 

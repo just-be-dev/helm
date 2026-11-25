@@ -7,7 +7,17 @@
 import { invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { DigestGetResult } from "../../protocol/methods.ts";
-import type { Digest, DigestInput, DigestItemInput } from "../../protocol/model.ts";
+import {
+	type Digest,
+	type DigestInput,
+	type DigestItem,
+	type DigestItemInput,
+	NEEDS_YOU_DESCRIPTION_MAX,
+	NEEDS_YOU_LABEL_MAX,
+	NEEDS_YOU_OPTIONS_MAX,
+	type NeedsYouAnswer,
+	type NeedsYouOption,
+} from "../../protocol/model.ts";
 import { needsYouChanged, newDigestItemId, renderGlobalDigest } from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
 
@@ -20,15 +30,57 @@ const ROLLUP_EVENTS = new Set<HelmEvent["type"]>([
 	"captain.changed",
 ]);
 
-function checkItem(item: unknown, where: string): DigestItemInput {
+function checkItem(item: unknown, where: string, needsYou = false): DigestItemInput {
 	if (!item || typeof item !== "object") throw invalidParams(`${where} must be an object`);
 	const i = item as Record<string, unknown>;
 	if (typeof i.text !== "string" || i.text.trim().length === 0) throw invalidParams(`${where}.text is required`);
 	for (const key of ["id", "threadId", "link"] as const) {
 		if (i[key] !== undefined && typeof i[key] !== "string") throw invalidParams(`${where}.${key} must be a string`);
 	}
-	// SAFETY: text is a non-empty string and id, threadId, link are strings or absent (checked above).
-	return i as unknown as DigestItemInput;
+	const out: DigestItemInput = { text: i.text };
+	if (typeof i.id === "string") out.id = i.id;
+	if (typeof i.threadId === "string") out.threadId = i.threadId;
+	if (typeof i.link === "string") out.link = i.link;
+	if (needsYou) {
+		if (i.options !== undefined) {
+			const options = checkOptions(i.options, `${where}.options`);
+			if (options.length > 0) out.options = options;
+		}
+		if (i.allowText !== undefined) {
+			if (typeof i.allowText !== "boolean") throw invalidParams(`${where}.allowText must be a boolean`);
+			if (!i.allowText && !out.options) throw invalidParams(`${where}.allowText: false needs options to pick from`);
+			if (!i.allowText) out.allowText = false;
+		}
+	}
+	return out;
+}
+
+/** Needs-you options: objects with a short unique label and an optional description. */
+export function checkOptions(value: unknown, where: string): NeedsYouOption[] {
+	if (!Array.isArray(value)) throw invalidParams(`${where} must be an array`);
+	if (value.length > NEEDS_YOU_OPTIONS_MAX) throw invalidParams(`${where}: at most ${NEEDS_YOU_OPTIONS_MAX} options`);
+	const seen = new Set<string>();
+	return value.map((raw, n) => {
+		const at = `${where}[${n}]`;
+		if (!raw || typeof raw !== "object") throw invalidParams(`${at} must be an object with a label`);
+		const o = raw as Record<string, unknown>;
+		const label = typeof o.label === "string" ? o.label.replace(/\s+/g, " ").trim() : "";
+		if (!label) throw invalidParams(`${at}.label is required`);
+		if (label.length > NEEDS_YOU_LABEL_MAX)
+			throw invalidParams(`${at}.label is longer than ${NEEDS_YOU_LABEL_MAX} characters`);
+		const key = label.toLowerCase();
+		if (seen.has(key)) throw invalidParams(`${at}.label "${label}" is used twice`);
+		seen.add(key);
+		const option: NeedsYouOption = { label };
+		if (o.description !== undefined) {
+			if (typeof o.description !== "string") throw invalidParams(`${at}.description must be a string`);
+			const description = o.description.replace(/\s+/g, " ").trim();
+			if (description.length > NEEDS_YOU_DESCRIPTION_MAX)
+				throw invalidParams(`${at}.description is longer than ${NEEDS_YOU_DESCRIPTION_MAX} characters`);
+			if (description) option.description = description;
+		}
+		return option;
+	});
 }
 
 export function validateDigestInput(input: unknown): DigestInput {
@@ -40,7 +92,7 @@ export function validateDigestInput(input: unknown): DigestInput {
 		const list = d[key];
 		if (list === undefined) continue;
 		if (!Array.isArray(list)) throw invalidParams(`digest.${key} must be an array`);
-		out[key] = list.map((item, i) => checkItem(item, `digest.${key}[${i}]`));
+		out[key] = list.map((item, i) => checkItem(item, `digest.${key}[${i}]`, key === "needsYou"));
 	}
 	return out;
 }
@@ -57,10 +109,13 @@ export class Digests {
 		});
 	}
 
-	/** Replace a captain's digest and publish `digest.changed`. */
-	set(captainId: string, input: DigestInput | Digest): Digest {
+	/**
+	 * Replace a captain's digest and publish `digest.changed`. `fromCaptain` (default true): the
+	 * input is the captain's, so needs-you items keep `askedAt` and `answer` from the stored digest.
+	 */
+	set(captainId: string, input: DigestInput | Digest, fromCaptain = true): Digest {
 		const before = this.ctx.store.getDigest(captainId);
-		const digest = this.ctx.store.setDigest(captainId, input);
+		const digest = this.ctx.store.setDigest(captainId, input, { fromCaptain });
 		this.ctx.publish({
 			type: "digest.changed",
 			captainId,
@@ -90,13 +145,32 @@ export class Digests {
 			if (item && !change.drop) next.done.push(item);
 		}
 		if (change.add) {
-			const add = checkItem(change.add, "add");
+			const add = checkItem(change.add, "add", true);
 			itemId = add.id && add.id.length > 0 ? add.id : newDigestItemId();
 			next.needsYou = next.needsYou.filter((item) => item.id !== itemId);
 			next.needsYou.push({ ...add, id: itemId, text: add.text.trim() });
 		}
+		// Owned fields of the other items come from the stored digest (fromCaptain).
 		const digest = this.set(captainId, next);
 		return itemId ? { digest, itemId } : { digest };
+	}
+
+	/**
+	 * Record the user's answer on an open needs-you item (after it was delivered). Returns undefined
+	 * when the item is gone (the captain resolved it meanwhile): nothing to mark.
+	 */
+	markAnswered(
+		captainId: string,
+		itemId: string,
+		answer: NeedsYouAnswer,
+	): { digest: Digest; item: DigestItem } | undefined {
+		const current = this.ctx.store.getDigest(captainId);
+		const index = current.needsYou.findIndex((item) => item.id === itemId);
+		if (index === -1) return undefined;
+		const item: DigestItem = { ...current.needsYou[index]!, answer };
+		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
+		const digest = this.set(captainId, { ...current, needsYou }, false);
+		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
 	}
 
 	get(captainId: string | undefined): DigestGetResult {

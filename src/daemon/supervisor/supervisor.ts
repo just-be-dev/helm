@@ -163,6 +163,8 @@ class ThreadRunner {
 	/** Why helmd killed the child, for the error message. */
 	killNote: string | undefined;
 	restartAfterRun = false;
+	/** `Supervisor.codeGeneration` when the child started: an older one runs old extension code. */
+	childGeneration = 0;
 	/** Being archived or deleted: refuse deliveries and start nothing. */
 	retired = false;
 	// report loop guard (crew threads)
@@ -238,6 +240,26 @@ export class Supervisor {
 	private watchdog: NodeJS.Timeout | undefined;
 	/** Pending checks of held threads whose holder is gone (`holderGone`). */
 	private readonly holdChecks = new Map<string, NodeJS.Timeout>();
+	/** Bumped when Helm's extension code changed (`recycle`); children of older generations stop at idle. */
+	private codeGeneration = 0;
+	/** Watchers of every current child's events (the activity tracker, `activity.ts`). */
+	private readonly childWatchers = new Set<(threadId: string, event: PiChildEvent) => void>();
+
+	private tellWatchers(threadId: string, event: PiChildEvent): void {
+		for (const watch of this.childWatchers) {
+			try {
+				watch(threadId, event);
+			} catch (error) {
+				this.log.warn(`${threadId}: child watcher failed`, errorMessage(error));
+			}
+		}
+	}
+
+	/** Watch every event of every current child; returns a function that stops watching. */
+	watchChildren(watcher: (threadId: string, event: PiChildEvent) => void): () => void {
+		this.childWatchers.add(watcher);
+		return () => this.childWatchers.delete(watcher);
+	}
 
 	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
 		this.ctx = ctx;
@@ -272,6 +294,34 @@ export class Supervisor {
 		let processes = 0;
 		for (const r of this.runners.values()) if (r.child && r.child.status !== "exited") processes++;
 		return { waiting: this.slots.waiting, processes };
+	}
+
+	/**
+	 * Threads that are doing something now: a run in progress, a turn waiting for a slot, or an
+	 * operation holding the thread's lock (starting, delivering, stopping). helmd restarts only
+	 * when this is empty (`ctx.lifecycle`).
+	 */
+	busyThreads(): string[] {
+		const out: string[] = [];
+		for (const r of this.runners.values()) {
+			if ((r.run && !r.run.finished) || r.lock.busy || this.slots.isWaiting(r.id)) out.push(r.id);
+		}
+		return out;
+	}
+
+	/**
+	 * Helm's extension code changed: stop the Pi processes with nothing to do now (they start on
+	 * the new code with their next message, as after an idle stop), and let busy ones stop as soon
+	 * as they go idle instead of after `limits.idleStopSeconds`.
+	 */
+	recycle(reason: string): void {
+		if (this.closing) return;
+		this.codeGeneration++;
+		for (const r of this.runners.values()) {
+			if (!r.child || r.run || r.lock.busy) continue;
+			this.armIdleTimer(r);
+		}
+		this.log.info(`new extension code (${reason}): idle Pi processes stop now, busy ones when they go idle`);
 	}
 
 	/** True while the thread has a live Pi process (tests and status displays). */
@@ -1011,6 +1061,7 @@ export class Supervisor {
 			dialogHandler: cancelDialog,
 		});
 		r.child = child;
+		r.childGeneration = this.codeGeneration;
 		r.lastQueue = undefined;
 		r.killNote = undefined;
 		r.childOff = child.on((event) => {
@@ -1066,6 +1117,7 @@ export class Supervisor {
 
 	private onChildEvent(r: ThreadRunner, child: PiChild, event: PiChildEvent): void {
 		if (r.child !== child) return; // a stale child
+		this.tellWatchers(r.id, event);
 		const run = r.run;
 		switch (event.type) {
 			case "pi_event":
@@ -1468,7 +1520,8 @@ export class Supervisor {
 	private armIdleTimer(r: ThreadRunner): void {
 		this.clearIdleTimer(r);
 		if (!r.child || r.run || this.closing) return;
-		const seconds = this.ctx.config().limits.idleStopSeconds;
+		// A child on old extension code (`recycle`) stops as soon as it is idle.
+		const seconds = r.childGeneration < this.codeGeneration ? 0 : this.ctx.config().limits.idleStopSeconds;
 		r.idleTimer = setTimeout(
 			() => {
 				r.idleTimer = undefined;

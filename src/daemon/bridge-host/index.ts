@@ -40,7 +40,13 @@ export function bridgeHostPlugin(options: BridgeHostOptions = {}): DaemonPlugin 
 		h.register("bridge.unsubscribe", (params, hctx) => ({
 			unsubscribed: host.unsubscribe(params.subscriptionId, hctx.conn.id),
 		}));
-		return (shutdown) => host.dispose(shutdown.force === true);
+		const offBusy = ctx.lifecycle.addBusyCheck("bridge host", () => (host.isBusy() ? ["bridge"] : []));
+		const offRecycle = ctx.lifecycle.addRecycler(() => host.recycle());
+		return (shutdown) => {
+			offBusy();
+			offRecycle();
+			return host.dispose(shutdown.force === true);
+		};
 	};
 }
 

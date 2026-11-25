@@ -211,7 +211,14 @@ interface Digest {        // per captain
   done: DigestItem[];     // recent; helmd trims to the last 10
   updatedAt: string;
 }
-interface DigestItem { id: string; text: string; threadId?: string; link?: string }
+interface DigestItem {
+  id: string; text: string; threadId?: string; link?: string;
+  // needs-you items only (all optional; see "Answering needs-you items"):
+  options?: { label: string; description?: string }[]; // at most 6, labels unique
+  allowText?: boolean;    // false: the user must pick an option
+  askedAt?: string;       // set by helmd when the item first appears
+  answer?: { option?: string; text?: string; answeredAt: string; messageId: string; by?: string }; // set by helmd
+}
 
 interface ModelRef { provider: string; id: string }
 interface CrewModelPolicy { coding: ModelRef; simple: ModelRef; trivial: ModelRef }
@@ -720,7 +727,7 @@ No model call is needed for the roll-up. In the bridge:
 - A **widget** above the editor shows the roll-up in a few lines and updates on events:
 
   ```text
-  helm  1 needs you · 5 running · 3 captains
+  helm  1 needs you · 5 running · 3 captains · /needs or alt+n to answer
   ⚑ Board       merge #41?                                       2 running
   ● Warp agent  Codemode behind a flag; tests green              3 running
   ○ Gatekeeper  Design doc done                                       idle
@@ -772,12 +779,56 @@ No model call is needed for the roll-up. In the bridge:
   instead of `reconnecting` (verified live with `helm daemon stop` and the bridge open).
 
 To answer a needs-you item, reply in the bridge ("merge #41"); the router sends it to the
-captain, which acts and drops the item.
+captain, which acts and drops the item. Or answer it in place (below).
+
+### Answering needs-you items
+
+Needs-you items are the user's queue, so they get their own presence and can be answered where
+they are shown, without taking over the screen: nothing opens unless the user opens it.
+
+- **Captain side.** `needs_you add` takes optional `options` (`{ label, description? }`, at most
+  6, labels at most 60 characters and unique case-insensitively) and `allowText: false` (pick one
+  of the options). helmd validates them (`checkOptions`, `digest.needsYou` and `digest.set`),
+  stamps `askedAt`, and keeps `askedAt`, `options` and `answer` across a captain's `digest_set`
+  (a captain cannot set or forge `answer`; rewording an item's text is a new question and drops
+  its answer).
+- **`needsYou.answer { captainId?, itemId, option?, text?, messageId?, mode? }`** (bridge and
+  CLI roles only: captains and crew cannot answer for the user). The option must name one of the
+  item's options (case-insensitive; the item's own label is recorded), text is refused when
+  `allowText` is false, one of the two is required. helmd delivers to the captain as the user's
+  message (`fromUser`, so its reply shows in the bridge as an answer) the text
+  `[helm] The user answered your needs-you item <id>: "<item text>"` (the id in backticks),
+  then `They picked: **<label>**` and/or the user's words as a quote, and the instruction to act and then resolve
+  the item. `captain.message` carries the short form `Answer to ⚑ <id> "<text>": <answer>`. After
+  delivery helmd records `answer` on the item (if the captain has not resolved it meanwhile) and
+  publishes `digest.changed` (`needsYouChanged` stays false: no new question). Answering again
+  replaces the answer and delivers again. States: *open* (no `answer`) → *answered, waiting for
+  the captain* (`answer` set, item still in `needsYou`) → *resolved* (the captain's
+  `needs_you resolve` moves it to `done`, answer kept).
+- **Bridge (TUI).** The widget marks open items `⚑` and answered ones `✓` (`answered` on the
+  right); the header counts only open items (`2 need you`, then `1 answered`) and ends with
+  `/needs or alt+n to answer`. `/needs` (and the `alt+n` shortcut) opens an overlay
+  (`src/extension/ui/needs-view.ts`): a list (open first, oldest first; answered after), Enter
+  opens an item in context (captain, age, id, thread/link, answer so far) with its choices:
+  options (Enter or 1–9 sends; Tab adds a note), "Write an answer…", show the linked thread or the
+  captain's thread. Esc goes back, then closes. `/needs <id> <words>` answers without the overlay
+  (an option when the words match its label). The `⚑ <captain> needs you` block lists each
+  item's options and answered state; every `digest.changed` carrying an answer the bridge has not
+  seen becomes a `helm-answer` entry (`↩ You answered <captain> ⚑ "<item>"`), whichever client
+  answered. Answers already on items when the bridge starts are not shown again.
+- **App.** A needs-you strip above the composer (above the activity strip), a `⚑ N` badge on the
+  sidebar's bridge row, and clickable items in the strip, the transcript's needs-you cards and
+  the captain pane; a click opens the answer panel (a sheet): the item, its options as choices
+  with descriptions, a note field (absent for pick-one items), Send answer, and Go to the captain
+  or Open the linked thread (captain pane plus inspector). It calls `needsYou.answer` directly.
+- **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
+  <label>] [text…|-]` answers one.
 
 ## Bridge commands and tools
 
 Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
-`/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/helm-doctor`.
+`/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/activity [thread]`,
+`/needs [item] [answer]`, `/helm-doctor`.
 
 Tools for the bridge model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
@@ -886,9 +937,35 @@ anything the user can. The table keeps honest models in their lane; it is not a 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
-bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`,
+bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (bridge and
+CLI),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
-`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`.
+`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
+`daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`.
+
+*Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
+new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
+bridge `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
+restarts helmd through `ctx.lifecycle` once no turn runs. Plugins register busy checks and
+recyclers there. docs/guide.md "Live reload" has the details.
+
+*Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): bridge and CLI
+only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
+(`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`
+(thinking/writing transitions only), assistant `message_end` (cost), `auto_retry_*`,
+`compaction_*`, `settled`/`exit`. Per thread it keeps a plain-language `doing` line
+(`describeTool`: "running mise run check", "editing src/x.ts", "messaging board-3"), when the
+run and the current step started, tool calls and cost so far, and the last 40 steps. The picture
+lists threads that are `running` or wait for a slot (`queuedSince`), captains first. It is not
+an event: nothing is written to `events.jsonl` (tool calls would swamp it) and it is lost on a
+restart. `activity.subscribe` returns the picture and then pushes
+`{"method":"activity","params":{"subscriptionId","threads"}}` with the whole picture, at most once
+per second per subscriber (leading call, then one trailing call per window) and only when it
+changed; elapsed times are computed by the client. `activity.get { threadId }` returns one thread
+with all kept steps, its last run when it no longer runs. The bridge draws it in its activity
+widget and `/activity`, the app in its activity strip and thread panel. The bridge also turns
+crew `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
+model context, skipped during catch-up).
 
 *Settings:* `settings.get` (bridge and CLI) and `settings.setCredentials { set?, clear? }` (CLI
 only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,
@@ -979,7 +1056,7 @@ starts it.
 | `bridge.state` | The host's state without starting anything: `status` (`stopped`, `starting`, `ready`, `error`), `busy`, session file, open dialogs, recent notices, status lines. |
 | `bridge.open` | Start the bridge if needed; returns the state. |
 | `bridge.send { text, behavior? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. Returns Pi's disposition (`handled` = the router consumed it). |
-| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user, assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
+| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user, assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
 | `bridge.abort` | Abort the bridge model's turn. |
 | `bridge.respond { dialogId, answer }` | Answer a dialog the bridge asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
 | `bridge.new` | Start a new bridge session (Pi's `new_session`; the bridge asks to confirm through a dialog). |
@@ -1000,10 +1077,12 @@ is subscribed or nobody answers within 10 minutes.
 responses and notifications to the UI with `AppHandle::update`), and a Rune window built from
 rune-kit's shell with the OpenCode theme:
 
-- **Sidebar:** the bridge, then each captain with its state, headline, and needs-you count;
+- **Sidebar:** the bridge (with `⚑ N` while N needs-you items wait), then each captain with its
+  state, headline, and count of unanswered needs-you items;
   footer with helmd's state, running and waiting threads, and total cost.
 - **Bridge pane:** the transcript (user messages, the bridge model's answers as Markdown, routing
-  lines, captain replies as Markdown cards, needs-you lists, notices), the live stream of the
+  lines, captain replies as Markdown cards, needs-you lists, answers, notices), the needs-you
+  strip and the answer panel (see "Answering needs-you items"), the live stream of the
   bridge model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
 - **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
   with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends

@@ -30,14 +30,31 @@ export interface UserMessageRecord {
 /** Keep this many conversation turns for the classifier. */
 const MAX_RECENT = 12;
 
+/** What the bridge knows about a crew thread, for its lifecycle notices. */
+export interface KnownCrew {
+	name?: string;
+	/** When its current run started (ms), from the `thread.state` event that set it running. */
+	runningSince?: number;
+	/** Cost and reply of its last settled run (`thread.reply`, which comes before the state change). */
+	lastCostUsd?: number;
+	lastReply?: string;
+}
+
 export class BridgeState {
 	readonly captains = new Map<string, KnownCaptain>();
+	/** Crew threads seen in events since the bridge started (names, run start, last run). */
+	readonly crew = new Map<string, KnownCrew>();
 	/**
 	 * Needs-you items per captain (id → text) as of the last event the bridge handled. Only events
 	 * update it (not `captain.list`, which can already include a change whose event is still on its
 	 * way), so a `digest.changed` is always compared with what the bridge last showed.
 	 */
 	readonly needsYouSeen = new Map<string, Map<string, string>>();
+	/**
+	 * `messageId`s of needs-you answers the bridge knows about (shown, or already there when it
+	 * started), so an answer appears once however many digest changes carry it.
+	 */
+	readonly answersSeen = new Set<string>();
 	/** Captains that added (or reworded) a needs-you item since their last reply: that reply asked something. */
 	readonly askedSinceReply = new Set<string>();
 	readonly recent: ConversationTurn[] = [];

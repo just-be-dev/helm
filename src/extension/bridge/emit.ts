@@ -23,6 +23,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	HELM_MESSAGE,
+	type HelmAnswerDetails,
 	type HelmMessageDetails,
 	type HelmNeedsYouDetails,
 	type HelmNoticeDetails,
@@ -159,6 +160,11 @@ export class ThreadEmitter {
 		if (details.added.length > 0 || (details.changed?.length ?? 0) > 0)
 			this.message(HELM_MESSAGE.needsYou, needsYouContent(details), details);
 		else this.sink.appendEntry(HELM_MESSAGE.needsYou, details);
+	}
+
+	/** The user answered a needs-you item: an entry (the captain's reply follows as a reply). */
+	answer(details: HelmAnswerDetails): void {
+		this.sink.appendEntry(HELM_MESSAGE.answer, details);
 	}
 
 	/**

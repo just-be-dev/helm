@@ -11,7 +11,7 @@ import type { ModelRef } from "./model.ts";
  * Custom types of the Helm items the bridge extension puts into its thread. Mirrors `HELM_MESSAGE`
  * in src/extension/shared/messages.ts (a test keeps them equal); helmd may not import extension code.
  */
-export const BRIDGE_ITEM_TYPES = ["helm-routed", "helm-reply", "helm-needs-you", "helm-notice"] as const;
+export const BRIDGE_ITEM_TYPES = ["helm-routed", "helm-reply", "helm-needs-you", "helm-answer", "helm-notice"] as const;
 
 export type BridgeHostStatus = "stopped" | "starting" | "ready" | "error";
 

@@ -17,9 +17,9 @@ import { readHelmEnv } from "../../src/protocol/env.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type {
 	CaptainCreateParams,
-	CaptainUpdateParams,
 	CaptainInfo,
 	CaptainSendParams,
+	CaptainUpdateParams,
 	RoutingCorrectParams,
 } from "../../src/protocol/methods.ts";
 import type { Captain, DigestItem, Thread } from "../../src/protocol/model.ts";

@@ -8,6 +8,7 @@ use rune_kit::shell::PaneState;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
 use crate::mention::{self, MentionCaptain, MentionRow};
 use crate::protocol::{
@@ -69,6 +70,10 @@ pub struct App {
     /// The draft text the popup was dismissed (Esc) for; it reopens once the text changes.
     mention_closed: Option<String>,
 
+    /// What running threads are doing now (`activity.subscribe` and its notifications).
+    pub activity: Vec<ThreadActivity>,
+    activity_sub: Option<String>,
+
     // Captains and threads.
     pub captains: HashMap<String, CaptainGetResult>,
     pub thread: Option<OpenThread>,
@@ -83,6 +88,12 @@ pub struct App {
     pub icon_only: bool,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
+    /// Relaunching on a new build (`reload.rs`).
+    pub reload: crate::reload::Reload,
+    /// The needs-you answer panel, while the user has one open (`needs.rs`).
+    pub need: Option<crate::needs::Panel>,
+    /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
+    pub need_sent: Option<String>,
 }
 
 impl Default for App {
@@ -110,6 +121,8 @@ impl Default for App {
             mention_active: 0,
             mention_for: String::new(),
             mention_closed: None,
+            activity: Vec::new(),
+            activity_sub: None,
             captains: HashMap::new(),
             thread: None,
             status_loading: false,
@@ -120,6 +133,9 @@ impl Default for App {
             captains_collapsed: false,
             icon_only: false,
             settings: Default::default(),
+            reload: Default::default(),
+            need: None,
+            need_sent: None,
         }
     }
 }
@@ -161,11 +177,21 @@ impl App {
             s.stream = None;
             s.tool = None;
             s.bridge.dialogs.clear();
+            s.activity.clear();
+            s.activity_sub = None;
             return;
         }
         s.bridge_error = None;
         // Live helmd events (history is the bridge transcript's job), then the hosted bridge.
         s.call("events.subscribe", json!({}), |_, _, _| {});
+        // What running threads do now. A helmd older than `activity.*` answers with an error: no strip.
+        s.call("activity.subscribe", json!({}), |s, _, reply| {
+            if let Ok(v) = reply {
+                let picture: ActivityPicture = parse(v);
+                s.activity_sub = Some(picture.subscription_id);
+                s.activity = picture.threads;
+            }
+        });
         s.call("bridge.subscribe", json!({}), |s, _, reply| {
             if let Ok(v) = reply
                 && let Some(state) = v.get("state")
@@ -188,6 +214,9 @@ impl App {
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
         }
+        if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
+            s.load_thread(&id);
+        }
         if s.view == View::Settings {
             s.load_settings();
         }
@@ -200,6 +229,10 @@ impl App {
                 let event: HelmEvent = params.get("event").cloned().map(parse).unwrap_or_default();
                 s.on_helm_event(&event);
             }
+            "activity" => {
+                let picture: ActivityPicture = parse(params);
+                s.apply_activity(picture);
+            }
             "bridge.event" => {
                 let Some(raw) = params.get("event").cloned() else { return };
                 if let Ok(event) = serde_json::from_value::<BridgeEvent>(raw) {
@@ -210,6 +243,18 @@ impl App {
         }
     }
 
+    /// A pushed activity picture replaces the last one (pushes of an old subscription are ignored).
+    pub fn apply_activity(&mut self, picture: ActivityPicture) {
+        if self.activity_sub.as_deref() == Some(picture.subscription_id.as_str()) {
+            self.activity = picture.threads;
+        }
+    }
+
+    /// The activity of one thread, while it runs.
+    pub fn activity_of(&self, thread_id: &str) -> Option<&ThreadActivity> {
+        self.activity.iter().find(|a| a.thread_id == thread_id)
+    }
+
     fn on_helm_event(&mut self, event: &HelmEvent) {
         // Counts, headlines and needs-you lists come from `status`; one refresh covers a burst.
         self.refresh_status();
@@ -218,6 +263,9 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+        }
+        if event.kind == "dev.reload" {
+            self.on_dev_reload(event);
         }
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
@@ -284,6 +332,25 @@ impl App {
             }
             BridgeEvent::DialogClosed { id } => self.bridge.dialogs.retain(|d| d.id != id),
             BridgeEvent::Unknown => {}
+        }
+    }
+
+    /// Live reload in helmd: show what failed (and the app rebuild starting) above the composer's
+    /// transcript, as a host notice. The relaunch itself is `reload.rs`'s.
+    fn on_dev_reload(&mut self, event: &HelmEvent) {
+        let level = match event.phase.as_deref() {
+            Some("app_failed") | Some("deps_failed") => "warning",
+            Some("app_building") | Some("app_installed") => "info",
+            _ => return,
+        };
+        let mut text = event.text.clone().unwrap_or_default();
+        if let Some(error) = event.error.as_deref().filter(|e| !e.is_empty() && level == "warning") {
+            let tail: String = error.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
+            text = format!("{text}\n{tail}");
+        }
+        let id = format!("dev-reload-{}", event.seq);
+        if !self.bridge.notices.iter().any(|n| n.id == id) {
+            self.bridge.notices.push(BridgeNotice { id, level: level.into(), text, time: event.time.clone() });
         }
     }
 
@@ -472,7 +539,7 @@ impl App {
                     name: d.name.clone(),
                     alias: d.alias.clone(),
                     about: d.digest.headline.clone(),
-                    needs_you: d.digest.needs_you.len(),
+                    needs_you: d.digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
                     archived: d.state == "archived",
                 })
                 .collect();
@@ -488,7 +555,7 @@ impl App {
                     name: c.name.clone(),
                     alias: c.alias.clone(),
                     about,
-                    needs_you: digest.needs_you.len(),
+                    needs_you: digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
                     archived: c.state == "archived",
                 }
             })
@@ -598,6 +665,88 @@ impl App {
         let id = dialog.id.clone();
         self.bridge.dialogs.retain(|d| d.id != id);
         self.call("bridge.respond", json!({ "dialogId": id, "answer": answer }), |_, _, _| {});
+    }
+
+    // ------------------------------------------------------------------ needs you
+
+    /// The captains of the last `status` (needs-you lists come from there).
+    pub fn captain_digests(&self) -> &[crate::protocol::CaptainDigest] {
+        self.status.as_ref().map(|st| st.captains.as_slice()).unwrap_or_default()
+    }
+
+    /// A needs-you item by captain and id, if it is still open.
+    pub fn need_item(&self, captain_id: &str, item_id: &str) -> Option<&crate::protocol::DigestItem> {
+        self.captain_digests().iter().find(|c| c.captain_id == captain_id)?.digest.needs_you.iter().find(|i| i.id == item_id)
+    }
+
+    /// Open the answer panel on one item (the user clicked it).
+    pub fn open_need(&mut self, captain_id: &str, item_id: &str) {
+        self.need = Some(crate::needs::Panel::new(captain_id, item_id));
+        self.need_sent = None;
+    }
+
+    pub fn close_need(&mut self) {
+        self.need = None;
+    }
+
+    /// Send the panel's answer (`needsYou.answer`). The panel closes when helmd took it; the item
+    /// then shows as answered (from the `digest.changed` that follows) until the captain resolves it.
+    pub fn send_need(&mut self) {
+        let Some(panel) = self.need.as_ref() else { return };
+        let Some(item) = self.need_item(&panel.captain_id, &panel.item_id) else {
+            self.need = None;
+            self.need_sent = Some("That item was resolved by its captain.".into());
+            return;
+        };
+        let Some(params) = panel.params(item) else { return };
+        if !self.connected() {
+            if let Some(p) = self.need.as_mut() {
+                p.error = Some("not connected to helmd".into());
+            }
+            return;
+        }
+        let name = self
+            .captain_digests()
+            .iter()
+            .find(|c| c.captain_id == panel.captain_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| panel.captain_id.clone());
+        let (captain_id, item_id) = (panel.captain_id.clone(), panel.item_id.clone());
+        if let Some(p) = self.need.as_mut() {
+            p.sending = true;
+            p.error = None;
+        }
+        self.call("needsYou.answer", params, move |s, _, reply| {
+            let same = s.need.as_ref().is_some_and(|p| p.captain_id == captain_id && p.item_id == item_id);
+            match reply {
+                Ok(v) => {
+                    let kept = v.pointer("/send/delivery").and_then(Value::as_str) == Some("waiting");
+                    s.need_sent = Some(format!(
+                        "Sent to {name}{}. It shows as answered until {name} resolves it.",
+                        if kept { " (kept for its next run)" } else { "" }
+                    ));
+                    if same {
+                        s.need = None;
+                    }
+                    s.refresh_status();
+                    s.read_bridge();
+                }
+                Err(e) => {
+                    if let Some(p) = s.need.as_mut().filter(|_| same) {
+                        p.sending = false;
+                        p.error = Some(bridge_error_text(&e));
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Go to": the captain's pane, with the linked thread (or the captain's own) in the inspector.
+    pub fn go_to_need(&mut self, captain_id: &str, thread_id: Option<&str>) {
+        self.need = None;
+        self.select(View::Captain(captain_id.to_string()));
+        let thread = thread_id.map(str::to_string).unwrap_or_else(|| format!("{captain_id}-captain"));
+        self.open_thread(&thread);
     }
 
     pub fn stop_thread(&mut self, id: &str) {
@@ -748,6 +897,47 @@ mod tests {
 
         s.view = View::Captain("board".into());
         assert!(s.mention().is_none(), "a captain pane is already addressed");
+    }
+
+    #[test]
+    fn activity_pushes_replace_the_picture_of_the_current_subscription_only() {
+        use crate::activity::{ActivityPicture, ThreadActivity};
+        let mut s = App { activity_sub: Some("act-1".into()), ..App::default() };
+        let one = |id: &str| ThreadActivity { thread_id: id.into(), doing: "thinking".into(), ..Default::default() };
+        s.apply_activity(ActivityPicture { subscription_id: "act-1".into(), threads: vec![one("board-3")] });
+        assert_eq!(s.activity.len(), 1);
+        assert!(s.activity_of("board-3").is_some());
+        s.apply_activity(ActivityPicture { subscription_id: "act-0".into(), threads: vec![] });
+        assert_eq!(s.activity.len(), 1, "an old subscription's push is ignored");
+        s.apply_activity(ActivityPicture { subscription_id: "act-1".into(), threads: vec![] });
+        assert!(s.activity.is_empty());
+    }
+
+    #[test]
+    fn the_needs_panel_opens_on_click_only_and_closes_when_its_item_is_gone() {
+        let mut s = App::default();
+        assert!(s.need.is_none(), "nothing opens by itself");
+        s.status = Some(
+            serde_json::from_value(json!({ "captains": [
+            { "captainId": "board", "name": "Board", "state": "active",
+              "digest": { "needsYou": [{ "id": "db", "text": "Which migration?", "options": [{ "label": "Blue/green" }] }] } }
+        ] }))
+            .unwrap(),
+        );
+        s.open_need("board", "db");
+        assert!(s.need_item("board", "db").is_some());
+        s.need.as_mut().unwrap().toggle("Blue/green");
+        // Not connected: the panel stays open and says why.
+        s.send_need();
+        assert_eq!(s.need.as_ref().and_then(|p| p.error.as_deref()), Some("not connected to helmd"));
+        // The captain resolved it meanwhile: sending closes the panel and says so.
+        s.status = Some(serde_json::from_value(json!({ "captains": [{ "captainId": "board", "name": "Board", "state": "active" }] })).unwrap());
+        s.send_need();
+        assert!(s.need.is_none());
+        assert_eq!(s.need_sent.as_deref(), Some("That item was resolved by its captain."));
+        s.go_to_need("board", Some("board-3"));
+        assert_eq!(s.view, View::Captain("board".into()));
+        assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
     }
 
     #[test]

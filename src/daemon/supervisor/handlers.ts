@@ -18,8 +18,9 @@ import type {
 	CaptainDeleteResult,
 	CaptainInfo,
 	CaptainSendResult,
-	RoutingCorrectResult,
 	CrewWorktree,
+	NeedsYouAnswerResult,
+	RoutingCorrectResult,
 	ThreadReadResult,
 } from "../../protocol/methods.ts";
 import {
@@ -28,7 +29,9 @@ import {
 	CREW_KINDS,
 	type CrewKind,
 	type CrewModelPolicy,
+	type DigestItem,
 	type ModelRef,
+	type NeedsYouAnswer,
 	ROUTE_HELM,
 	ROUTE_UNCLEAR,
 	type RoutingCorrectionRecord,
@@ -38,13 +41,14 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../../protocol/model.ts";
+import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
-import { firstCaptainMessage, movedMessageNote } from "./messages.ts";
+import { firstCaptainMessage, movedMessageNote, needsYouAnswerMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
@@ -918,6 +922,41 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return digests.needsYou(captain.id, change);
 	});
 
+	reg.register("needsYou.answer", async (params, h) => {
+		const itemId = requireString(params.itemId, "itemId");
+		let captain: Captain;
+		if (params.captainId !== undefined) captain = writableCaptain(h, params.captainId);
+		else {
+			const owners = store
+				.listCaptains()
+				.filter((c) => store.getDigest(c.id).needsYou.some((item) => item.id === itemId));
+			if (owners.length === 0) throw notFound(`needs-you item ${itemId}`);
+			if (owners.length > 1)
+				throw invalidParams(`needs-you item ${itemId} is open for several captains; pass captainId`);
+			captain = owners[0]!;
+		}
+		const item = store.getDigest(captain.id).needsYou.find((i) => i.id === itemId);
+		if (!item) throw notFound(`needs-you item ${itemId} of captain ${captain.id}`);
+		const answer = checkNeedsYouAnswer(item, params.option, params.text);
+		const messageId = params.messageId || `a-${randomUUID()}`;
+		const options: { mode?: "queue" | "steer" | "interrupt"; fromUser: boolean; messageId: string; shownText: string } =
+			{
+				fromUser: true,
+				messageId,
+				shownText: `Answer to ⚑ ${item.id} "${item.text}": ${answerSummary(answer)}`,
+			};
+		if (params.mode !== undefined) options.mode = checkMode(params.mode);
+		const send = await sendToCaptain(captain, needsYouAnswerMessage(item, answer), options);
+		const recorded: NeedsYouAnswer = { ...answer, answeredAt: new Date().toISOString(), messageId: send.messageId };
+		if (h.conn.clientName) recorded.by = h.conn.clientName;
+		const marked = digests.markAnswered(captain.id, item.id, recorded);
+		// Resolved meanwhile (the captain was quick, or a retry): report the item as it was, answered.
+		const result: NeedsYouAnswerResult = marked
+			? { captainId: captain.id, item: marked.item, digest: marked.digest, send }
+			: { captainId: captain.id, item: { ...item, answer: recorded }, digest: store.getDigest(captain.id), send };
+		return result;
+	});
+
 	// ---------------------------------------------------------- schedules
 
 	reg.register("schedule.set", (params, h) => {
@@ -1003,6 +1042,49 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		}
 		return result;
 	});
+}
+
+/** Longest answer text `needsYou.answer` accepts. */
+export const NEEDS_YOU_ANSWER_MAX_CHARS = 8000;
+
+/**
+ * Check an answer against the item: `option` must name one of its options (case-insensitive; the
+ * item's own label is returned), `text` is refused when the item has `allowText: false`, and one
+ * of the two is required.
+ */
+export function checkNeedsYouAnswer(
+	item: Pick<DigestItem, "id" | "options" | "allowText">,
+	option: unknown,
+	text: unknown,
+): { option?: string; text?: string } {
+	const out: { option?: string; text?: string } = {};
+	if (option !== undefined && option !== null && option !== "") {
+		if (typeof option !== "string") throw invalidParams("option must be a string");
+		const options = item.options ?? [];
+		if (options.length === 0) throw invalidParams(`needs-you item ${item.id} has no options; answer with text`);
+		const key = option.replace(/\s+/g, " ").trim().toLowerCase();
+		const match = options.find((o) => o.label.toLowerCase() === key);
+		if (!match)
+			throw invalidParams(`option "${option}" is not one of: ${options.map((o) => `"${o.label}"`).join(", ")}`);
+		out.option = match.label;
+	}
+	if (text !== undefined && text !== null) {
+		if (typeof text !== "string") throw invalidParams("text must be a string");
+		const trimmed = text.trim();
+		if (trimmed) {
+			if (item.allowText === false)
+				throw invalidParams(`needs-you item ${item.id} takes one of its options, not free text`);
+			if (trimmed.length > NEEDS_YOU_ANSWER_MAX_CHARS)
+				throw invalidParams(`text is longer than ${NEEDS_YOU_ANSWER_MAX_CHARS} characters`);
+			out.text = trimmed;
+		}
+	}
+	if (!out.option && !out.text) {
+		throw invalidParams(
+			item.allowText === false || (item.options?.length ?? 0) > 0 ? "pass option (or text)" : "text is required",
+		);
+	}
+	return out;
 }
 
 function checkMode(mode: unknown): "queue" | "steer" | "interrupt" {

@@ -191,8 +191,10 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 export interface Totals {
 	captains: number;
 	running: number;
-	/** Needs-you items across captains (what the user must act on). */
+	/** Needs-you items across captains the user has not answered yet (what the user must act on). */
 	needsYou: number;
+	/** Needs-you items the user answered that their captain has not resolved yet. */
+	answered: number;
 	/** Captains with at least one needs-you item. */
 	captainsNeedingYou: number;
 	/** Threads waiting on their captain (`needs_input`). */
@@ -203,14 +205,25 @@ export interface Totals {
 export function totals(snap: UiSnapshot): Totals {
 	let running = 0;
 	let needsYou = 0;
+	let answered = 0;
 	let captainsNeedingYou = 0;
 	let waiting = 0;
 	for (const c of snap.captains) {
 		running += c.running;
 		waiting += c.needsInput;
-		const n = c.digest?.needsYou?.length ?? 0;
-		needsYou += n;
-		if (n > 0) captainsNeedingYou++;
+		const items = c.digest?.needsYou ?? [];
+		const done = items.filter((i) => i.answer).length;
+		needsYou += items.length - done;
+		answered += done;
+		if (items.length - done > 0) captainsNeedingYou++;
 	}
-	return { captains: snap.captains.length, running, needsYou, captainsNeedingYou, waiting, queued: snap.queued };
+	return {
+		captains: snap.captains.length,
+		running,
+		needsYou,
+		answered,
+		captainsNeedingYou,
+		waiting,
+		queued: snap.queued,
+	};
 }

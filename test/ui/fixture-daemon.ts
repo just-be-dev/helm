@@ -5,6 +5,7 @@
  */
 
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/context.ts";
+import { ACTIVITY_NOTIFICATION, type ThreadActivity } from "../../src/protocol/activity.ts";
 import { notFound } from "../../src/protocol/errors.ts";
 import type { HelmEventInput } from "../../src/protocol/events.ts";
 import type { StatusResult } from "../../src/protocol/methods.ts";
@@ -18,6 +19,8 @@ export interface FixtureWorld {
 	/** Requests the handlers received, newest last ("method:json"). */
 	calls: string[];
 	headSeqBump?: number;
+	/** Served by `activity.*` when set (otherwise the methods stay "not implemented", like an old helmd). */
+	activity?: ThreadActivity[];
 }
 
 export interface FixtureDaemon {
@@ -26,6 +29,8 @@ export interface FixtureDaemon {
 	/** Publish an event through the running daemon (after it started). */
 	publish(event: HelmEventInput): void;
 	ctx(): DaemonContext;
+	/** Replace the activity picture and push it to subscribers. */
+	setActivity(threads: ThreadActivity[]): void;
 }
 
 function recount(world: FixtureWorld): void {
@@ -40,6 +45,7 @@ function recount(world: FixtureWorld): void {
 
 export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 	let daemon: DaemonContext | undefined;
+	const activitySubs = new Map<string, (threads: ThreadActivity[]) => void>();
 	const plugin: DaemonPlugin = (ctx) => {
 		daemon = ctx;
 		const h = ctx.handlers;
@@ -119,6 +125,29 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 				delivery: "started",
 			};
 		});
+		h.register("needsYou.answer", (params) => {
+			log("needsYou.answer", params);
+			const c = world.captains.find((x) => x.captainId === params.captainId);
+			const item = c?.digest.needsYou.find((i) => i.id === params.itemId);
+			if (!c || !item) throw notFound(`needs-you item ${params.itemId}`);
+			const answer: NonNullable<typeof item.answer> = { answeredAt: new Date().toISOString(), messageId: "a-1" };
+			if (params.option) answer.option = params.option;
+			if (params.text) answer.text = params.text;
+			item.answer = answer;
+			ctx.publish({
+				type: "digest.changed",
+				captainId: c.captainId,
+				digest: structuredClone(c.digest),
+				needsYouChanged: false,
+			});
+			const send = {
+				captainId: c.captainId,
+				threadId: `${c.captainId}-captain`,
+				messageId: "a-1",
+				delivery: "started" as const,
+			};
+			return { captainId: c.captainId, item: structuredClone(item), digest: structuredClone(c.digest), send };
+		});
 		h.register("thread.send", (params) => {
 			log("thread.send", params);
 			findThread(params.threadId);
@@ -139,11 +168,31 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			ctx.publish({ type: "thread.archived", captainId: t.captainId, threadId: t.id, thread: structuredClone(t) });
 			return { thread: structuredClone(t) };
 		});
+		if (world.activity) {
+			h.register("activity.get", (params) => ({
+				threads: structuredClone(
+					(world.activity ?? []).filter((a) => !params.threadId || a.threadId === params.threadId),
+				),
+			}));
+			h.register("activity.subscribe", (_params, hctx) => {
+				const subscriptionId = `act-${activitySubs.size + 1}`;
+				activitySubs.set(subscriptionId, (threads) =>
+					hctx.notify(ACTIVITY_NOTIFICATION, { subscriptionId, threads: structuredClone(threads) }),
+				);
+				hctx.onClose(() => activitySubs.delete(subscriptionId));
+				return { subscriptionId, threads: structuredClone(world.activity ?? []) };
+			});
+			h.register("activity.unsubscribe", (params) => ({ unsubscribed: activitySubs.delete(params.subscriptionId) }));
+		}
 		return undefined;
 	};
 	return {
 		plugin,
 		world,
+		setActivity(threads) {
+			world.activity = threads;
+			for (const send of activitySubs.values()) send(threads);
+		},
 		publish(event) {
 			if (!daemon) throw new Error("daemon not started");
 			daemon.publish(event);

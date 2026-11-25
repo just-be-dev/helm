@@ -255,6 +255,19 @@ describe("captain module", () => {
 		await assert.rejects(runTool(api.tools, "needs_you", { action: "add" }), /needs `text`/);
 	});
 
+	it("needs_you passes options and allowText through, and refuses allowText false without options", async () => {
+		const options = [{ label: "Blue/green", description: "no downtime" }, { label: "In place" }];
+		await runTool(api.tools, "needs_you", { action: "add", text: "Which migration?", options, allowText: false });
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			add: { text: "Which migration?", options, allowText: false },
+		});
+		await assert.rejects(
+			runTool(api.tools, "needs_you", { action: "add", text: "x", allowText: false }),
+			/allowText: false needs `options`/,
+		);
+	});
+
 	it("schedule sets, lists, and cancels", async () => {
 		const set = await runTool(api.tools, "schedule", {
 			action: "set",

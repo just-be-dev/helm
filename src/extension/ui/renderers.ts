@@ -13,12 +13,14 @@ import { type Component, Container, Markdown, Text, visibleWidth } from "@earend
 import type { Thread, TranscriptItem } from "../../protocol/model.ts";
 import {
 	HELM_MESSAGE,
+	type HelmAnswerDetails,
 	type HelmNeedsYouDetails,
 	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
 } from "../shared/messages.ts";
 import { buildThreadDetail, clampLines } from "./dashboard-model.ts";
+import { NEEDS_SHORTCUT } from "./needs-model.ts";
 import { fit, oneLine, type Style, themeStyle } from "./text.ts";
 
 /** Entry types the ui module appends itself (TUI-only views that stay out of the model's context). */
@@ -203,18 +205,54 @@ export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fa
 			0,
 		);
 	}
-	const lines = [`${s.fg("warning", "⚑")} ${s.bold(s.fg("warning", `${captain} needs you`))}`];
+	const open = items.filter((i) => !isRecord(i.answer)).length;
+	const title = open > 0 ? `${captain} needs you` : `${captain}: answered, waiting for the captain`;
+	const lines = [
+		`${s.fg(open > 0 ? "warning" : "success", open > 0 ? "⚑" : "✓")} ${s.bold(s.fg(open > 0 ? "warning" : "success", title))}`,
+	];
 	for (const item of items) {
 		const isNew = added.has(item.id);
 		const isChanged = !isNew && changed.has(item.id);
-		const refs = opts.expanded ? [item.threadId, item.link].filter(Boolean).join(" · ") : "";
+		const refs = opts.expanded ? [item.threadId, item.link, item.id].filter(Boolean).join(" · ") : "";
 		const mark = isNew ? s.fg("warning", "  new") : isChanged ? s.fg("warning", "  updated") : "";
+		const answer = isRecord(item.answer) ? item.answer : undefined;
+		const bullet = answer ? s.fg("success", "✓") : s.fg(isNew || isChanged ? "warning" : "muted", "•");
 		lines.push(
-			`  ${s.fg(isNew || isChanged ? "warning" : "muted", "•")} ${oneLine(item.text)}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`,
+			`  ${bullet} ${answer ? s.fg("muted", oneLine(item.text)) : oneLine(item.text)}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`,
 		);
+		if (answer) {
+			const said = [str(answer.option), oneLine(str(answer.text))].filter(Boolean).join(" — ");
+			lines.push(s.fg("success", `      answered: ${said}`));
+		} else if (Array.isArray(item.options) && item.options.length > 0) {
+			const labels = item.options
+				.filter((o) => isRecord(o) && typeof o.label === "string")
+				.map((o, n) => `${n + 1}. ${o.label}`)
+				.join("   ");
+			lines.push(s.fg("muted", `      ${labels}`));
+		}
 	}
-	lines.push(s.fg("dim", `  reply here to answer, e.g. "@${str(d.captainId) || captain} …"`));
+	if (open > 0)
+		lines.push(
+			s.fg("dim", `  /needs or ${NEEDS_SHORTCUT} to answer here, or reply "@${str(d.captainId) || captain} …"`),
+		);
 	return new Text(lines.join("\n"), opts.pad, 0);
+};
+
+/** The user answered a needs-you item: one quiet line, then what they said. */
+export const renderAnswer: Renderer<HelmAnswerDetails> = (d, opts, theme, fallback) => {
+	const s = themeStyle(theme);
+	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
+	if (!captain) return fallbackText(fallback, opts.pad, s, "answer");
+	const where = str(d?.by) === "helm-app" ? " in the Helm app" : str(d?.by) === "helm-cli" ? " with helm answer" : "";
+	const question = oneLine(str(d?.itemText));
+	const head = `${s.fg("success", "↩")} ${s.fg("muted", `You answered${where}`)} ${s.bold(s.fg("accent", captain))}${question ? s.fg("dim", `  ⚑ "${question.length > 70 ? `${question.slice(0, 69)}…` : question}"`) : ""}`;
+	const option = str(d?.option);
+	const text = str(d?.text);
+	const body = [option ? s.bold(option) : "", text ? (opts.expanded ? text : oneLine(text)) : ""]
+		.filter(Boolean)
+		.join(s.fg("dim", " — "));
+	const tail = opts.expanded && d?.itemId ? s.fg("dim", `  ${d.itemId}`) : "";
+	return new Text(`${head}${body ? `\n  ${body}` : ""}${tail}`, opts.pad, 0);
 };
 
 const NOTICE_LOOK = {
@@ -223,9 +261,22 @@ const NOTICE_LOOK = {
 	error: { icon: "✗", tone: "error" },
 } as const;
 
+/** Crew lifecycle notices: their own mark; the text already names the thread. */
+const LIFECYCLE_LOOK = {
+	started: { icon: "▸", tone: "accent" },
+	finished: { icon: "✓", tone: "success" },
+	failed: { icon: "✗", tone: "warning" },
+	asking: { icon: "?", tone: "warning" },
+} as const;
+
 export const renderNotice: Renderer<HelmNoticeDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const text = str(d?.text) || fallback;
+	const lifecycle = d?.lifecycle ? LIFECYCLE_LOOK[d.lifecycle] : undefined;
+	if (lifecycle) {
+		const body = d?.lifecycle === "failed" ? s.fg("warning", text) : s.fg("muted", text);
+		return new Text(`${s.fg(lifecycle.tone, lifecycle.icon)} ${body}`, opts.pad, 0);
+	}
 	const look = NOTICE_LOOK[d?.level ?? "info"] ?? NOTICE_LOOK.info;
 	const refs = [d?.captainId, d?.threadId, d?.threadState].filter(Boolean).join(" · ");
 	const body = d?.level === "info" || !d?.level ? s.fg("muted", text) : s.fg(look.tone, text);
@@ -292,6 +343,7 @@ const RENDERERS: Record<string, Renderer<never>> = {
 	[HELM_MESSAGE.routed]: renderRouted,
 	[HELM_MESSAGE.reply]: renderReply,
 	[HELM_MESSAGE.needsYou]: renderNeedsYou,
+	[HELM_MESSAGE.answer]: renderAnswer,
 	[HELM_MESSAGE.notice]: renderNotice,
 	[UI_ENTRY.digest]: renderDigestView,
 	[UI_ENTRY.thread]: renderThreadView,

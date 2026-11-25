@@ -100,7 +100,16 @@ function formatItems(items: DigestItem[]): string {
 	return items
 		.map((item) => {
 			const refs = [item.threadId, item.link].filter(Boolean).join(", ");
-			return `  - [${item.id}] ${item.text}${refs ? ` (${refs})` : ""}`;
+			const extra: string[] = [];
+			if (item.options?.length) {
+				const labels = item.options.map((o) => o.label).join(" | ");
+				extra.push(`options: ${labels}${item.allowText === false ? " (pick one)" : ""}`);
+			}
+			if (item.answer) {
+				const what = [item.answer.option, item.answer.text].filter(Boolean).join(" — ");
+				extra.push(`ANSWERED by the user: ${what}; act on it, then resolve this item`);
+			}
+			return `  - [${item.id}] ${item.text}${refs ? ` (${refs})` : ""}${extra.map((e) => `\n      ${e}`).join("")}`;
 		})
 		.join("\n");
 }

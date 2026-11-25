@@ -16,6 +16,7 @@ import type {
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
+import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
@@ -40,6 +41,7 @@ import {
 import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
+import { BridgeReloader } from "./reload.ts";
 import {
 	decideRoute,
 	type EscalationReason,
@@ -223,6 +225,10 @@ export class Bridge {
 	private cursorTimer: NodeJS.Timeout | undefined;
 	private lastCursorSave = 0;
 	private stopped = false;
+	/** Live reload: `/reload` when helmd says the extension code changed (reload.ts). */
+	readonly reloader: BridgeReloader;
+	/** The bridge helmd hosts for the Helm app (the app shows live-reload notices itself). */
+	readonly hosted: boolean;
 	/** Resolves when the event stream is running (or failed to start). For tests. */
 	eventsReady: Promise<void> = Promise.resolve();
 
@@ -231,6 +237,8 @@ export class Bridge {
 		this.helm = helm;
 		this.options = options;
 		this.emitter = new ThreadEmitter(pi);
+		this.hosted = process.env[ENV.bridgeHosted] === "1";
+		this.reloader = new BridgeReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
 	}
 
 	now(): number {
@@ -246,6 +254,7 @@ export class Bridge {
 	/** The bridge model's run settled: Pi has appended every message it held; save a deferred cursor. */
 	onSettled(ctx: ExtensionContext): void {
 		this.bind(ctx);
+		this.reloader.tryReload();
 		if (!this.cursorDeferred || this.stopped) return;
 		this.cursorDeferred = false;
 		this.saveCursor(true);
@@ -866,6 +875,11 @@ export class Bridge {
 			for (const info of infos)
 				this.state.needsYouSeen.set(info.captain.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
 		}
+		// Answers already on the items when the bridge starts are not news. Replayed digests carry
+		// every answer given so far, so even a catch-up cannot tell which are new: it shows none (the
+		// captains' replies to them still show).
+		for (const info of infos)
+			for (const item of info.digest.needsYou) if (item.answer) this.state.answersSeen.add(item.answer.messageId);
 
 		if (!hadCursor) {
 			// A new bridge session: start at the head instead of replaying all history, and say what is open.
@@ -903,8 +917,10 @@ export class Bridge {
 			// Stored classifier credentials changed (the Helm app's Settings): Pi re-reads auth.json
 			// itself; drop the cached classifier choice so the next message looks again.
 			if (event.type === "settings.changed") this.resetClassifier();
+			this.reloader.onEvent(event);
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
-			const displays = interpretEvent(event, this.state, isCatchUp);
+			let displays = interpretEvent(event, this.state, isCatchUp);
+			if (this.hosted && event.type === "dev.reload") displays = [];
 			if (isCatchUp) {
 				pending.push(...displays);
 				if (event.seq >= catchUpHead) flush();
@@ -924,6 +940,7 @@ export class Bridge {
 			try {
 				if (d.type === "reply") this.emitter.reply(d.details);
 				else if (d.type === "needsYou") this.emitter.needsYou(d.details);
+				else if (d.type === "answer") this.emitter.answer(d.details);
 				else if (d.type === "notice") this.emitter.notice(d.details);
 				else this.emitter.noticeMessage(d.details);
 			} catch {
@@ -973,6 +990,7 @@ export class Bridge {
 		if (this.stopped) return;
 		if (this.state.cursor > this.savedCursor) this.saveCursor(true);
 		this.stopped = true;
+		this.reloader.stop();
 		this.aborter.abort();
 		if (this.cursorTimer) clearTimeout(this.cursorTimer);
 		await this.subscription?.close().catch(() => undefined);

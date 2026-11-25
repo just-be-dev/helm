@@ -67,6 +67,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/cli/`, `bin/helm` | WP5 | |
 | `src/daemon/bridge-host/`, `src/protocol/bridge.ts` | WP10 | helmd runs the bridge for the app; `bridge.*` methods and `bridge.event` notifications. |
 | `src/daemon/settings/`, `src/protocol/settings.ts` | Settings | `settings.*`: the classifier credentials in Pi's auth.json, for the app's Settings view (`app/src/settings.rs`). |
+| `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
 | `app/` | WP10 | The Helm app: Rust + Rune. Mirrors the protocol fields it reads in `app/src/protocol.rs`; add new optional fields there with `#[serde(default)]`. |
 | `test/<area>/` | the area's owner | |
 

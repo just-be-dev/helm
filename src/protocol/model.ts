@@ -158,7 +158,47 @@ export interface DigestItem {
 	text: string;
 	threadId?: string;
 	link?: string;
+	/**
+	 * Needs-you items only: choices the captain offers (the user picks one, like a question dialog).
+	 * At most `NEEDS_YOU_OPTIONS_MAX`, labels unique (case-insensitive).
+	 */
+	options?: NeedsYouOption[];
+	/**
+	 * Needs-you items only: whether the user may answer in their own words. Default true; false
+	 * needs `options` (the user must pick one).
+	 */
+	allowText?: boolean;
+	/** Needs-you items only: when the item was first added (set by helmd). */
+	askedAt?: string;
+	/**
+	 * Needs-you items only: the user's answer (`needsYou.answer`), set by helmd. The item stays open
+	 * ("answered, waiting for the captain") until the captain resolves it. Cleared when the captain
+	 * rewords the item (a new question).
+	 */
+	answer?: NeedsYouAnswer;
 }
+
+export interface NeedsYouOption {
+	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
+	label: string;
+	description?: string;
+}
+
+export interface NeedsYouAnswer {
+	/** Label of the option the user picked. */
+	option?: string;
+	/** What the user wrote (with or without an option). */
+	text?: string;
+	answeredAt: string;
+	/** The `messageId` the answer was delivered to the captain with. */
+	messageId: string;
+	/** Who answered: the connection's client name (e.g. "helm-bridge", "helm-app", "helm-cli"). */
+	by?: string;
+}
+
+export const NEEDS_YOU_OPTIONS_MAX = 6;
+export const NEEDS_YOU_LABEL_MAX = 60;
+export const NEEDS_YOU_DESCRIPTION_MAX = 200;
 
 /** Per-captain structured digest; the source of truth for DIGEST.md. */
 export interface Digest {
@@ -187,6 +227,9 @@ export interface DigestItemInput {
 	text: string;
 	threadId?: string;
 	link?: string;
+	/** Needs-you items only (see `DigestItem.options`). Kept from the open item with the same id when omitted. */
+	options?: NeedsYouOption[];
+	allowText?: boolean;
 }
 
 /** One captain's line in the global roll-up. */

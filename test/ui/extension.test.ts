@@ -14,6 +14,7 @@ import { HELM_MESSAGE, UI_COMMANDS, UI_KEYS } from "../../src/extension/shared/m
 import { setRouterLink } from "../../src/extension/shared/router-link.ts";
 import { register, sendFromDashboard } from "../../src/extension/ui/index.ts";
 import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
+import type { ThreadActivity } from "../../src/protocol/activity.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
@@ -26,6 +27,7 @@ type Handler = (...args: unknown[]) => unknown;
 function fakePi() {
 	const commands = new Map<string, { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }>();
 	const handlers = new Map<string, Handler[]>();
+	const shortcuts = new Map<string, { handler: (ctx: unknown) => Promise<void> }>();
 	const messageRenderers = new Set<string>();
 	const entryRenderers = new Set<string>();
 	const entries: Array<{ type: string; data: Record<string, unknown> }> = [];
@@ -34,6 +36,8 @@ function fakePi() {
 			name: string,
 			options: { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> },
 		) => commands.set(name, options),
+		registerShortcut: (key: string, options: { handler: (ctx: unknown) => Promise<void> }) =>
+			shortcuts.set(key, options),
 		registerMessageRenderer: (type: string) => messageRenderers.add(type),
 		registerEntryRenderer: (type: string) => entryRenderers.add(type),
 		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
@@ -45,6 +49,7 @@ function fakePi() {
 		pi: api as unknown as ExtensionAPI,
 		commands,
 		handlers,
+		shortcuts,
 		messageRenderers,
 		entryRenderers,
 		entries,
@@ -135,9 +140,9 @@ describe("ui module in a bridge", () => {
 		};
 	}
 
-	async function setup(mode: "tui" | "rpc", withDaemon = true) {
+	async function setup(mode: "tui" | "rpc", withDaemon = true, world: FixtureWorld = w()) {
 		if (withDaemon) {
-			fx = fixtureDaemon(w());
+			fx = fixtureDaemon(world);
 			daemon = await startDaemon({ home, env: testEnv(home), plugins: [fx.plugin], logger: createMemoryLogger() });
 		}
 		const pi = fakePi();
@@ -195,6 +200,66 @@ describe("ui module in a bridge", () => {
 		assert.ok(view);
 		assert.match((view.data.lines as string[]).join("\n"), /board-1 e2e flake — running/);
 		assert.match(c.notes.at(-1)!.text, /Board @board/);
+	});
+
+	it("/needs: lists items as text under RPC, answers one by option label or text, and has a TUI shortcut", async () => {
+		const world = w();
+		world.captains[0]!.digest.needsYou[0]!.options = [
+			{ label: "Merge", description: "CI is green" },
+			{ label: "Wait" },
+		];
+		const { pi, c } = await setup("rpc", true, world);
+		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.digestWidget)));
+		assert.ok(pi.shortcuts.has("alt+n"));
+		await pi.commands.get("needs")!.handler("", c.ctx);
+		const listed = c.notes.at(-1)!.text;
+		assert.match(listed, /⚑ Board \(@board\) needs you[\s\S]*merge #41\?[\s\S]*- Merge: CI is green\n {2}- Wait/);
+		await pi.commands.get("needs")!.handler("n0 merge", c.ctx);
+		assert.match(world.calls.at(-1)!, /^needsYou.answer:\{"captainId":"board","itemId":"n0","option":"Merge"\}$/);
+		assert.match(c.notes.at(-1)!.text, /Sent to Board\. It shows as answered until Board resolves it\./);
+		await pi.commands.get("needs")!.handler("n0 after the release", c.ctx);
+		assert.match(world.calls.at(-1)!, /"text":"after the release"/);
+		await pi.commands.get("needs")!.handler("nope yes", c.ctx);
+		assert.match(c.notes.at(-1)!.text, /No open needs-you item "nope"/);
+		// The answered item shows in the widget once the digest event arrives.
+		await waitFor(() => (c.widgets.get(UI_KEYS.digestWidget) as string[]).some((l) => l.startsWith("✓ Board")));
+		const tui = fakeCtx("tui");
+		await pi.commands.get("needs")!.handler("", tui.ctx);
+		assert.equal(tui.customCalls(), 1, "the TUI opens the overlay");
+	});
+
+	it("activity: the TUI gets a component widget for it", async () => {
+		const { c } = await setup("tui", true, { ...w(), activity: [] });
+		assert.equal(typeof c.widgets.get(UI_KEYS.activityWidget), "function");
+	});
+
+	it("activity: plain lines under RPC while something runs, and /activity as text", async () => {
+		const running: ThreadActivity = {
+			threadId: "board-1",
+			captainId: "board",
+			role: "crew",
+			name: "e2e flake",
+			state: "running",
+			runStartedAt: new Date(Date.now() - 125_000).toISOString(),
+			doing: "running npx playwright test",
+			doingSince: new Date().toISOString(),
+			toolCalls: 4,
+			costUsd: 0.5,
+			recent: [{ at: new Date().toISOString(), text: "running npx playwright test", tool: "bash" }],
+		};
+		const { pi, c } = await setup("rpc", true, { ...w(), activity: [] });
+		assert.equal(c.widgets.get(UI_KEYS.activityWidget), undefined, "nothing while nothing runs");
+		fx.setActivity([running]);
+		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.activityWidget)));
+		const lines = c.widgets.get(UI_KEYS.activityWidget) as string[];
+		assert.match(lines[0]!, /^● board-1 e2e flake {2}running npx playwright test +2m · \$0\.50$/);
+		fx.setActivity([]);
+		await waitFor(() => c.widgets.get(UI_KEYS.activityWidget) === undefined);
+
+		fx.setActivity([running]);
+		await pi.commands.get("activity")!.handler("", c.ctx);
+		assert.equal(c.customCalls(), 0);
+		assert.match(c.notes.at(-1)!.text, /now: running npx playwright test · 4 tool calls/);
 	});
 
 	it("/digest and /thread put views into the thread", async () => {

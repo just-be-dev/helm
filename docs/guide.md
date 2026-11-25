@@ -80,7 +80,7 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
   model may say a tool is "mentioned but not callable"); they just cannot be used by its model.
   It only gets a turn when the router could not decide (see [Routing](#routing)) or when the
   message is about Helm itself ("what's going on?", "rename the API captain").
-- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/helm-doctor`.
+- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/needs`, `/helm-doctor`.
   Each is described below. They run without a model turn, and their output is not added to the
   bridge model's context.
 - **Missed events.** The bridge remembers the last event it showed. When you open it again it
@@ -92,10 +92,17 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
 - **What appears in the thread.** Messages the router sent (with a routing line), a captain's
   reply when it answers something you sent, when its needs-you list changed, or when it asks a
   question (a sentence ending in `?`, for example "Want me to start a fresh thread to retry?"
-  after a crew thread crashed), `⚑ <captain> needs you` blocks, and notices (a captain stopped
-  with an error, helmd restarted and interrupted some threads, a send failed). Other captain
-  activity (reading crew reports, updating notes) stays out of the thread and only moves the
-  digest. Captains are told to put every question for you into a needs-you item as well, so the
+  after a crew thread crashed), `⚑ <captain> needs you` blocks (with each item's options, and
+  `✓ answered: …` once you answered it), `↩ You answered <captain>` lines (an answer you gave in
+  `/needs`, the Helm app or with `helm answer`), and notices (a captain stopped
+  with an error, helmd restarted and interrupted some threads, a send failed), and one short
+  line per crew thread event: `▸ Board started board-4 "Upgrade the date picker"`,
+  `✓ board-4 "Upgrade the date picker" finished (12m, $1.84): <start of its report>`,
+  `✗ … failed: <error>`, `? … is asking Board: <question>`. These lines are entries: they never
+  reach the bridge model's context, never start a turn, and are not replayed after the bridge was
+  closed. Other captain activity (reading crew reports, updating notes) stays out of the thread;
+  what a running thread is doing right now shows in the [activity widget](#live-activity-the-activity-widget-and-activity),
+  not in the thread. Captains are told to put every question for you into a needs-you item as well, so the
   widget and `/digest` stay the one place to look.
 
 ## Routing
@@ -236,9 +243,12 @@ with `@alias` is free. See [Models and cost](#models-and-cost).
   `/to` and `/reroute` create a captain that does not exist yet. Reading, changing, archiving or
   deleting one (`/captain show|set|archive|delete`, `helm digest`, `helm captain set`) never
   creates: those still say "no captain".
-- **Answering a needs-you item**: reply in the bridge. With a classifier, or with the bridge
-  model (which sees every captain's open items in its hint), a short "yes" normally reaches the
-  captain that asked. If two captains are waiting on you, say which: `@api yes, merge it`.
+- **Answering a needs-you item**: open it with `/needs` (or `alt+n`) and answer it there: the
+  answer goes to the captain that asked, tied to the item (see
+  [Needs you: answering in place](#needs-you-answering-in-place)). Replying in the bridge still
+  works: with a classifier, or with the bridge model (which sees every captain's open items in
+  its hint), a short "yes" normally reaches the captain that asked. If two captains are waiting
+  on you, say which: `@api yes, merge it`.
 - **The routing log** is `~/.helm/routing.jsonl`, one JSON record per decision (time, message id,
   your text, step: `command` / `address` / `classifier` / `escalation`, target, scores,
   classifier) and per correction. It contains your messages. `tail -n 3 ~/.helm/routing.jsonl`
@@ -379,7 +389,7 @@ The captain's tools (all talk to `helmd`):
 | `crew_send` | Message a crew thread, `queue` / `steer` / `interrupt`. |
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). |
-| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. |
+| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
 
@@ -634,7 +644,7 @@ The widget sits above the editor and follows events live. This is a capture from
 daemon used to test the UI (sample data, not a real session):
 
 ```text
- helm  1 needs you · 6 running · 3 captains
+ helm  1 needs you · 6 running · 3 captains · /needs or alt+n to answer
  ⚑ Board       merge #41?                                                                           2 running
  ● Warp agent  Codemode behind a flag; tests green                                                  4 running
  ○ Gatekeeper  Design doc done                                                                           idle
@@ -642,9 +652,13 @@ daemon used to test the UI (sample data, not a real session):
 
 - Header: counts across captains. It says `reconnecting · as of 3m ago` when the picture is stale
   and `offline` when `helmd` is unreachable, and for a fresh install `no captains yet`.
-- `⚑` a captain with needs-you items (its first item replaces the headline; `+N more` at the
-  right), `✗` a captain whose own thread is in `error` or `interrupted`, `●` a captain with
+- `⚑` a captain with needs-you items (its first open item replaces the headline; `+N more` at the
+  right), `✓` the same for an item you answered and its captain has not resolved yet (`answered`
+  at the right), `✗` a captain whose own thread is in `error` or `interrupted`, `●` a captain with
   running threads, `○` idle.
+- The header counts only items still waiting on you (`2 need you`); answered ones are counted
+  separately (`1 answered`). While something waits, the header ends with how to answer
+  (`/needs or alt+n to answer`; narrow terminals drop it first).
 - Row order: needs you, trouble, running, further needs-you items, idle captains (folded into
   `○ 3 idle: …` when space is short). If everything doesn't fit, the last line reads
   `… +5 busy · +6 idle  /helm for all`.
@@ -652,6 +666,64 @@ daemon used to test the UI (sample data, not a real session):
   terminals first shorten the right-hand column, then drop it, then trim header segments.
 - The footer status shows the counts (`helm ⚑ 1 needs you · ● 6 running`) and, after it, the last
   routing decision.
+
+### Needs you: answering in place
+
+A captain adds a needs-you item when it needs your decision. It shows in the widget (`⚑`), in
+the thread as a `⚑ <captain> needs you` block, and in the Helm app's attention strip, and it stays
+there until the captain resolves it. Nothing pops up: you open it when you want to.
+
+`/needs` (or `alt+n`, where the terminal sends Alt as Meta) opens an overlay with every item,
+open ones first (oldest first), then the ones you answered:
+
+```text
+╭─ ⚑ Needs you  2 need you · 1 answered ────────────────────────────────────────╮
+│ ▶ ⚑ Board  Which migration strategy?                               10m ago    │
+│   ⚑ Docs   Publish the 0.4 notes?                                   5m ago    │
+│   ✓ Board  Approve the retry policy?                       answered: yes      │
+├────────────────────────────────────────────────────────────────────────────────┤
+│ ↑↓ select  enter open  esc close                                              │
+╰────────────────────────────────────────────────────────────────────────────────╯
+```
+
+Enter opens an item in context: who asks, when, the item id, the linked thread or PR, your
+answer so far, and its choices:
+
+```text
+╭─ ⚑ Needs you  2 need you · 1 answered ────────────────────────────────────────╮
+│ ⚑ Board (@b) needs you · asked 10m ago · n0                                   │
+│                                                                                │
+│ Which migration strategy?                                                      │
+│ thread board-3                                                                 │
+│                                                                                │
+│ ▶ 1. Blue/green  no downtime, 2x cost for an hour                             │
+│   2. In place                                                                  │
+│   ✎ Write something else…                                                      │
+│                                                                                │
+│   → Show thread board-3                                                        │
+│   → Show Board's thread                                                        │
+├────────────────────────────────────────────────────────────────────────────────┤
+│ ↑↓ select  enter choose  1-9 pick  tab pick + note  esc back                  │
+╰────────────────────────────────────────────────────────────────────────────────╯
+```
+
+- **Pick an option** (Enter, or its number) and the answer goes to the captain at once. **Tab**
+  on an option picks it and adds a note first. **Write…** answers in your own words (captains can
+  turn this off for a pick-one question). **Show thread** prints the linked thread (or the
+  captain's own) into the bridge, like `/thread`. Esc goes back, then closes.
+- `/needs <id> <answer>` answers without the overlay: the words pick the option whose label they
+  match, else they are sent as text (`/needs n0 in place`). Under an RPC host `/needs` prints the
+  list as text.
+- From a shell: `helm needs` lists the items with their ids and options; `helm answer <id>
+  [--option "<label>"] [text…|-]` answers one.
+
+What happens: `helmd` delivers your answer to the captain as your message, starting
+`[helm] The user answered your needs-you item n0: "Which migration strategy?"` with what you
+picked and wrote, and marks the item **answered**. The thread shows
+`↩ You answered Board  ⚑ "Which migration strategy?"` and then the captain's reply, as for any
+message you send. The item stays (as `✓ … answered`) until the captain acts on it and resolves it;
+captains are told to resolve it then. You can answer again while it is open; the new answer
+replaces the old one and is delivered too.
 
 ### `/digest`
 
@@ -715,6 +787,42 @@ goes straight to it.
 bridge model's context). Without an argument it offers a list; it also matches names and
 captain ids.
 
+### Live activity: the activity widget and `/activity`
+
+While captains and crew threads work, a second widget under the digest shows what each one is
+doing right now, and disappears when nothing runs:
+
+```text
+ ● Board                     checking on board-4                                   1m · $0.21
+ ● board-4 Upgrade the date… running npm test -- date-picker                      12m · $1.84
+ ● Docs                      writing                                                41s · $0.07
+ ◌ docs-2 Changelog for 0.2  waiting for a free slot                                 queued 1m
+```
+
+- One line per running thread, captains first: the captain's name or the crew thread's id and
+  name, what it is doing in plain words, how long its current run has taken, and what the run
+  has cost so far. `◌` is a thread waiting for a slot under `limits.maxRunningThreads`.
+- "Doing" comes from the thread's own tool calls: `running mise run check`, `editing src/x.ts`
+  (paths relative to the thread's directory), `committing`, `merging helm/board/fix-login`,
+  `messaging board-3`, `checking on board-3`, `starting crew "Fix login"`, `asking its captain`,
+  `retrying after a provider error (2 of 3)`, `compacting its context`; between tool calls
+  `thinking` or `writing` (drawn quieter); MCP tools read `using linear: create issue`.
+- At most four lines; more become `… 3 more running · /activity`. Elapsed times tick once a
+  second; nothing else moves unless a thread does something.
+
+`/activity` opens a live overlay with every running thread and its last three steps; `↑`/`↓`
+select, Enter shows the selected thread's steps in full (the last 40, each with how long it took,
+`✗` for a failed tool call), `Esc` goes back or closes. `/activity <thread>` opens one thread
+directly (it also shows the last run of a thread that has finished). Under an RPC host it prints
+the same as text. Nothing of it goes into the bridge thread.
+
+Where it comes from: helmd watches every Pi child's event stream (tool calls, streaming,
+retries, compaction, the cost of each assistant message) and keeps this picture in memory. It is
+not written to `events.jsonl` and is lost when helmd restarts. Clients subscribe with
+`activity.subscribe`; helmd pushes the whole picture at most once a second, and only when it
+changed. A helmd older than this feature has no activity: the widget stays empty and
+`/activity` says to restart helmd.
+
 ## The `helm` command
 
 All commands honor `HELM_HOME`. Read commands take `--json` (the raw `helmd` result). Captain
@@ -732,6 +840,9 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
+  helm needs                    what captains need from you (open needs-you items, with ids)
+  helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
+       [--option <label>]       pick one of the item's options (with or without text)
   helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
                                 creates the captain when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
@@ -743,6 +854,9 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
+  helm daemon restart [--when-idle] [--cancel]
+                                restart helmd on the code on disk; --when-idle waits until no
+                                thread runs instead of interrupting running turns
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -758,6 +872,8 @@ model calls), so replies and costs are placeholders.
 | `helm` | Opens the bridge (see [The bridge](#the-bridge)). Starts `helmd` first, and prints any `config.json` warnings before Pi takes the terminal. |
 | `helm status [--all]` | `helmd` version, pid, uptime, home; counts; token and cost totals; one line per captain. `--all` includes archived captains. |
 | `helm digest [captain]` | The global digest as Markdown, or one captain's. |
+| `helm needs` | Every open needs-you item: id, captain, age, text, options, and your answer when you gave one. `--json` for scripts. |
+| `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the captain gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
 | `helm captains [--all]` | Each captain: id and alias, purpose, headline, crew counts, and its settings (model and thinking, crew models, max crew). |
 | `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. |
 | `helm threads [captain] [--state s,…] [--all]` | Threads, captain threads included. States: `idle`, `running`, `needs_input`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes a captain, not a thread id. |
@@ -879,7 +995,16 @@ that `pi --list-models` doesn't list with `✗`.
     "stallMinutes": 10
   },
   "digest": { "widgetLines": 6 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] }
+  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "dev": {
+    "liveReload": true,
+    "branch": "main",
+    "settleSeconds": 5,
+    "quietSeconds": 10,
+    "appInstall": true,
+    "appInstallCommand": "mise run app:install",
+    "installCommand": "npm install --no-save --no-audit --no-fund"
+  }
 }
 ```
 
@@ -906,6 +1031,13 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: the bridge and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
 | `pi.crewArgs` | `[]` | Appended after `extraArgs`, crew children only. |
+| `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
+| `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
+| `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
+| `dev.quietSeconds` | `10` | A pending `helmd` restart waits until nothing has run for this long. |
+| `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
+| `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
+| `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
 
 Numeric values must be numbers ≥ 0; `turnTimeoutMinutes` and `stallMinutes` must be above 0, and
 `maxRunningThreads` and `maxCrewPerCaptain` at least 1 (0 would stop all work without saying
@@ -1175,11 +1307,14 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | The bridge (with the router's last decision), each captain (state, headline, needs-you count), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
-| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists, notices. The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
-| Captain pane | Purpose, model, project, the digest (needs you, in progress, done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
+| Sidebar | The bridge (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
+| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists (click an item to answer it), `↩ You answered …` lines, notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
+| Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
+| Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
+| Answer panel | Opens only when you click a needs-you item (strip, transcript card, captain pane): the item with its id and age, the linked thread or PR, the captain's options as choices with their descriptions, a field for a note or your own words (absent for pick-one items), Send answer, and **Go to <captain>** / **Open <thread>** to look first. Esc or ✕ closes it. After sending, the item shows as answered until the captain resolves it. |
+| Captain pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
 | Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. |
-| Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
+| Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
@@ -1197,10 +1332,76 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
+
+## Live reload
+
+When Helm runs from a git checkout (`bin/helm` linked with `mise run link`, which is how `helm
+doctor` shows `extension …/src/extension/index.ts`), a new commit on `main` of that checkout is
+picked up by everything that is running, with no steps of yours: a merge of a crew branch, your
+own commit, a `git pull`. You turn it on once:
+
+1. Restart `helmd` on code that has live reload: `helm daemon restart --when-idle`. (A `helmd`
+   from before it has no restart method; the command then waits in your terminal until no thread
+   runs, and stops and starts it.)
+2. Install the app once more so it can relaunch itself: `mise run app:install`.
+3. Quit and reopen the terminal bridge (`helm`), or run `/reload` in it.
+
+From then on it is on by default; `"dev": { "liveReload": false }` in `config.json` turns it off
+(read again at each change, no restart needed). An npm install (no `.git`) never live-reloads.
+
+**How a change is noticed.** `helmd` reads the checkout's `.git/HEAD` and the branch's ref every
+2 seconds (files only, no `git` process). A change applies when `HEAD` is on `dev.branch`, points
+at a commit other than the one `helmd` started from, no merge, rebase, cherry-pick or revert is in
+progress (`MERGE_HEAD`, `rebase-merge`, … or a locked index), and all of that held for
+`dev.settleSeconds`. So a conflicted merge is waited out until you commit or abort it, a burst of
+commits applies once, commits on other branches and in crew worktrees (which share the repository
+but have their own `HEAD`) are ignored, and switching the checkout back to `main` counts as a
+change. `helmd` itself watches, rather than git hooks or a launchd agent: it is the one process
+that is always there while Helm runs, it knows which threads are busy, and it needs no setup.
+
+**What reloads.** `git diff --name-only` between the two commits says what changed; helmd's code
+and the extension's code are the import graphs from `src/daemon/main.ts` and
+`src/extension/index.ts`, so `src/protocol/` is both, `src/cli/` neither (every `helm` command is a
+fresh process), and docs nothing. In order:
+
+| Changed | What happens |
+| --- | --- |
+| `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); the bridge and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
+| extension code | The terminal bridge runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Captain and crew Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. The bridge `helmd` hosts for the app does the same. |
+| `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and the bridge show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
+| helmd's code | `helmd` restarts **when idle**: once no thread has a turn running or waiting for a slot, the hosted bridge is not busy, and that has lasted `dev.quietSeconds` (the gap between a crew thread's report and the captain turn it wakes). It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; the bridge, the app and `helm` commands reconnect by themselves. Busy threads are never cut short, so the thread whose merge triggered the reload finishes its turn first. `helm daemon status` shows `restart pending … waiting for …`. |
+
+The same restart is a command: `helm daemon restart` restarts now (running turns are interrupted,
+as with stop and start, and their captains are told), `--when-idle` waits as above, `--cancel`
+drops a pending one.
+
+**The app.** A running Helm.app looks at its own executable every 3 seconds. When it changed (a
+live-reload build or your own `mise run app:install`), it relaunches as soon as nothing would be
+lost: no message being sent, no dialog open, no unsaved Settings field, and no draft you are
+typing. A draft nobody touched for a minute is carried over. The new process opens the same view
+(bridge, captain pane or Settings), the open thread, and the draft. Meanwhile the sidebar footer
+says `New build installed; relaunches when idle (…)`. On only when the app runs from an app bundle;
+`HELM_APP_RELOAD=1` turns it on for a `cargo run` build, `HELM_APP_RELOAD=0` off.
+
+**Edge cases.**
+
+- A failed `npm install` or app build: the old code (or app) keeps running, a warning appears in
+  the bridge and the app, and the next commit tries again.
+- A thread that never goes idle holds a `helmd` restart back; `helm daemon status` names it, and
+  `helm daemon restart` (without `--when-idle`) forces it.
+- A turn that starts in the instant between the idle check and the shutdown is interrupted like any
+  restart, and its captain is told.
+- Uncommitted edits in the checkout are not watched; the code on disk is what loads at the next
+  restart anyway.
+- History rewritten under `helmd` (a reset, a force-pull): when the diff cannot be computed,
+  everything counts as changed.
+- `mise run app:install` needs `mise` and `cargo` on `helmd`'s `PATH` (a `helmd` started from a
+  terminal or by the app has your login `PATH`); otherwise set `dev.appInstallCommand` to full
+  paths.
 
 ## What keeps running when the bridge is closed
 
@@ -1210,9 +1411,9 @@ classifier. **`helmd` and everything it started keep running.** In particular:
 - Captains and crew threads that are mid-turn finish their turns and report. A captain reacts to
   reports, so a chain of work can continue for a long time with no bridge open.
 - Scheduled wake-ups fire (while `helmd` runs).
-- Needs-you items wait for you. Nothing notifies you outside the bridge; `helm status` or
-  `helm digest` from a shell shows them, and the bridge shows what you missed on your next
-  `helm`.
+- Needs-you items wait for you. Nothing notifies you outside the bridge; `helm needs` from a
+  shell lists them (and `helm answer` answers one), and the bridge shows what you missed on your
+  next `helm`.
 - Idle threads' processes stop after `limits.idleStopSeconds`; `helmd` itself stays up idle.
 
 `helmd` is not a system service: nothing starts it at login, and there are no desktop

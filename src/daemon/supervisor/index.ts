@@ -4,11 +4,14 @@
  */
 
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { ActivityTracker } from "./activity.ts";
+import { registerActivityHandlers } from "./activity-handlers.ts";
 import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers } from "./handlers.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
 
+export { ActivityTracker, describeTool } from "./activity.ts";
 export { Digests } from "./digests.ts";
 export { Scheduler } from "./scheduler.ts";
 export type { Actor, SupervisorOptions } from "./supervisor.ts";
@@ -16,7 +19,13 @@ export { Supervisor } from "./supervisor.ts";
 
 export interface SupervisorPluginOptions extends SupervisorOptions {
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */
-	onReady?: (parts: { supervisor: Supervisor; scheduler: Scheduler; digests: Digests; ctx: DaemonContext }) => void;
+	onReady?: (parts: {
+		supervisor: Supervisor;
+		scheduler: Scheduler;
+		digests: Digests;
+		activity: ActivityTracker;
+		ctx: DaemonContext;
+	}) => void;
 }
 
 export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonPlugin {
@@ -28,7 +37,12 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			tickMs: supervisor.options.schedulerTickMs,
 		});
 		registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
+		const activity = new ActivityTracker(ctx.store);
+		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
+		const offActivity = registerActivityHandlers(ctx, activity);
 		ctx.setRuntimeStats(() => supervisor.stats());
+		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
+		const offRecycle = ctx.lifecycle.addRecycler((reason) => supervisor.recycle(reason));
 
 		// Plugins run before helmd marks interrupted threads; `daemon.started` comes after that
 		// and lists them. Recovery and the scheduler start there.
@@ -43,9 +57,13 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			scheduler.start();
 		});
 
-		options.onReady?.({ supervisor, scheduler, digests, ctx });
+		options.onReady?.({ supervisor, scheduler, digests, activity, ctx });
 		return async (shutdown) => {
 			off();
+			offBusy();
+			offRecycle();
+			offChildren();
+			offActivity();
 			scheduler.stop();
 			await supervisor.dispose(shutdown);
 			digests.dispose();

@@ -48,6 +48,7 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 
 	registerBridgeTools(pi, bridge);
 	registerBridgeCommands(pi, bridge);
+	bridge.reloader.register();
 	// The ui module's dashboard sends through the router (one routed item, logged, /reroute-able).
 	setRouterLink(helm, { sendUserMessage: (ctx, req) => bridge.sendUserMessage(ctx, req) });
 

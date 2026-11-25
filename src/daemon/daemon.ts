@@ -19,6 +19,7 @@ import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
+import { Lifecycle } from "./lifecycle.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, socketAlive } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { HandlerRegistry } from "./registry.ts";
@@ -45,6 +46,11 @@ export interface RunningDaemon {
 	readonly paths: HelmPaths;
 	/** Resolves when the daemon has shut down. */
 	readonly closed: Promise<void>;
+	/**
+	 * Set when helmd shut down to restart (`daemon.restart`, live reload): the entry point starts
+	 * the successor once the socket and the pid lock are free.
+	 */
+	readonly restartRequested: boolean;
 	shutdown(reason?: string, options?: ShutdownOptions): Promise<void>;
 }
 
@@ -136,6 +142,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			resolveClosed = resolve;
 		});
 		const disposers: Disposer[] = [];
+		let restartRequested = false;
+		const lifecycle = new Lifecycle({
+			quietMs: () => loaded.config.dev.quietSeconds * 1000,
+			log,
+			restartNow: (reason) => {
+				void ctx.shutdown(`restart: ${reason}`, { restart: true });
+			},
+		});
 
 		const ctx: DaemonContext = {
 			info,
@@ -174,16 +188,22 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			setRuntimeStats: (provider) => {
 				statsProvider = provider;
 			},
+			lifecycle,
 			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
 					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);
+					lifecycle.dispose();
+					if (shutdownOptions.restart) restartRequested = true;
 					// Stopped on purpose: connected bridges must not start helmd again on their own (that
 					// would wake every interrupted captain right after `helm daemon stop`). A crash leaves
-					// no marker, so clients still bring helmd back after one.
-					try {
-						writeFileAtomic(paths.stopped, `${JSON.stringify({ reason, time: new Date().toISOString() })}\n`);
-					} catch (error) {
-						log.error("could not write the stopped marker", error);
+					// no marker, so clients still bring helmd back after one. A restart leaves none
+					// either: the successor starts at once, and should it fail, clients start helmd.
+					if (!shutdownOptions.restart) {
+						try {
+							writeFileAtomic(paths.stopped, `${JSON.stringify({ reason, time: new Date().toISOString() })}\n`);
+						} catch (error) {
+							log.error("could not write the stopped marker", error);
+						}
 					}
 					try {
 						ctx.publish({ type: "daemon.stopping", reason });
@@ -256,6 +276,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			ctx,
 			paths,
 			closed,
+			get restartRequested() {
+				return restartRequested;
+			},
 			shutdown: (reason = "requested", shutdownOptions) => ctx.shutdown(reason, shutdownOptions),
 		};
 	} catch (error) {

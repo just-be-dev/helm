@@ -10,7 +10,12 @@
  */
 
 import type { HelmEvent } from "../../protocol/events.ts";
-import type { HelmNeedsYouDetails, HelmNoticeDetails, HelmReplyDetails } from "../shared/messages.ts";
+import type {
+	HelmAnswerDetails,
+	HelmNeedsYouDetails,
+	HelmNoticeDetails,
+	HelmReplyDetails,
+} from "../shared/messages.ts";
 import type { BridgeState } from "./state.ts";
 
 /** Shown for a captain reply without text (the turn ended after tool calls only). */
@@ -19,6 +24,8 @@ export const EMPTY_REPLY_TEXT = "(no reply text; the digest shows what it is doi
 export type Display =
 	| { type: "reply"; details: HelmReplyDetails }
 	| { type: "needsYou"; details: HelmNeedsYouDetails }
+	/** The user answered a needs-you item (from any client). */
+	| { type: "answer"; details: HelmAnswerDetails }
 	| { type: "notice"; details: HelmNoticeDetails }
 	/** A notice the model should see (catch-up summary). */
 	| { type: "summary"; details: HelmNoticeDetails };
@@ -66,12 +73,13 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			const items = event.digest.needsYou;
 			state.upsertCaptain({ id: event.captainId, name: prev?.name ?? event.captainId, needsYou: items });
 			state.needsYouSeen.set(event.captainId, new Map(items.map((i) => [i.id, i.text])));
-			if (!event.needsYouChanged) return [];
+			const answers = newAnswers(event, state);
+			if (!event.needsYouChanged) return answers;
 			// New ids, and open items whose text changed (a captain may reword a question under the same id).
 			const added = items.filter((i) => !before.has(i.id)).map((i) => i.id);
 			const changed = items.filter((i) => before.has(i.id) && before.get(i.id) !== i.text).map((i) => i.id);
 			const removed = [...before.keys()].some((id) => !items.some((i) => i.id === id));
-			if (added.length === 0 && changed.length === 0 && !removed) return [];
+			if (added.length === 0 && changed.length === 0 && !removed) return answers;
 			// Only new or reworded items mean the captain is asking something (not an item it resolved).
 			if (added.length > 0 || changed.length > 0) state.askedSinceReply.add(event.captainId);
 			const details: HelmNeedsYouDetails = {
@@ -82,7 +90,7 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 				seq: event.seq,
 			};
 			if (changed.length > 0) details.changed = changed;
-			return [{ type: "needsYou", details }];
+			return [...answers, { type: "needsYou", details }];
 		}
 		case "captain.message": {
 			// Messages the user sent from elsewhere (`helm send`) still belong to the conversation.
@@ -118,9 +126,13 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			if (typeof failed === "string" && failed) details.error = failed;
 			return [{ type: "reply", details }];
 		}
+		case "thread.created":
+		case "thread.reply":
+			return crewLifecycle(event, state, catchUp);
 		case "thread.state": {
 			const isCaptainThread = event.threadId === `${event.captainId}-captain`;
-			if (!isCaptainThread || event.state !== "error") return [];
+			if (!isCaptainThread) return crewLifecycle(event, state, catchUp);
+			if (event.state !== "error") return [];
 			return [
 				{
 					type: "notice",
@@ -148,8 +160,119 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 				},
 			];
 		}
+		case "dev.reload": {
+			// Live reload: say what failed; the rest happens quietly (reload.ts, helmd's log).
+			if (event.phase !== "deps_failed" && event.phase !== "app_failed") return [];
+			const detail = event.error ? `\n${excerpt(event.error, 600)}` : "";
+			return [{ type: "notice", details: { level: "warning", text: `${event.text}${detail}`, seq: event.seq } }];
+		}
 		default:
 			return [];
+	}
+}
+
+/** Answers on the items of a `digest.changed` the bridge has not shown yet. */
+function newAnswers(event: Extract<HelmEvent, { type: "digest.changed" }>, state: BridgeState): Display[] {
+	const out: Display[] = [];
+	for (const item of event.digest.needsYou) {
+		const a = item.answer;
+		if (!a?.messageId || state.answersSeen.has(a.messageId)) continue;
+		state.answersSeen.add(a.messageId);
+		const details: HelmAnswerDetails = {
+			captainId: event.captainId,
+			captainName: state.captainName(event.captainId),
+			itemId: item.id,
+			itemText: item.text,
+			answeredAt: a.answeredAt,
+			messageId: a.messageId,
+			seq: event.seq,
+		};
+		if (a.option) details.option = a.option;
+		if (a.text) details.text = a.text;
+		if (a.by) details.by = a.by;
+		out.push({ type: "answer", details });
+	}
+	return out;
+}
+
+/** "40s", "4m", "1h 5m". */
+export function shortDuration(ms: number): string {
+	const s = Math.max(0, Math.round(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.round(s / 60);
+	if (m < 60) return `${m}m`;
+	return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+}
+
+function money(usd: number): string {
+	return usd >= 10 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
+}
+
+type CrewEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
+
+/**
+ * A crew thread's lifecycle as short notices (entries, never model context): started, finished,
+ * failed, asking its captain. Catch-up replays only update what the bridge knows: after a restart
+ * the activity of the time it was closed is not worth a line each.
+ */
+export function crewLifecycle(event: CrewEvent, state: BridgeState, catchUp = false): Display[] {
+	const known = state.crew.get(event.threadId) ?? {};
+	state.crew.set(event.threadId, known);
+	const label = (): string => (known.name ? `${event.threadId} "${known.name}"` : event.threadId);
+	const notice = (
+		level: HelmNoticeDetails["level"],
+		lifecycle: NonNullable<HelmNoticeDetails["lifecycle"]>,
+		text: string,
+	): Display[] => {
+		if (catchUp) return [];
+		const details: HelmNoticeDetails = {
+			level,
+			text,
+			captainId: event.captainId,
+			threadId: event.threadId,
+			seq: event.seq,
+			lifecycle,
+		};
+		if (event.type === "thread.state") details.threadState = event.state;
+		return [{ type: "notice", details }];
+	};
+	switch (event.type) {
+		case "thread.created": {
+			if (event.thread.role !== "crew") return [];
+			known.name = event.thread.name;
+			return notice("info", "started", `${state.captainName(event.captainId)} started ${label()}`);
+		}
+		case "thread.reply": {
+			if (event.role !== "crew") return [];
+			known.lastCostUsd = event.usage.costUsd;
+			known.lastReply = event.aborted ? undefined : event.text;
+			return [];
+		}
+		case "thread.state": {
+			const at = eventTime(event);
+			if (event.state === "running") {
+				known.runningSince = at;
+				return [];
+			}
+			if (event.prev !== "running") return [];
+			const since = known.runningSince;
+			known.runningSince = undefined;
+			if (event.state === "idle") {
+				const facts = [since ? shortDuration(at - since) : "", known.lastCostUsd ? money(known.lastCostUsd) : ""];
+				const how = facts.some(Boolean) ? ` (${facts.filter(Boolean).join(", ")})` : "";
+				const reply = known.lastReply?.trim() ? `: ${excerpt(known.lastReply, 140)}` : "";
+				return notice("info", "finished", `${label()} finished${how}${reply}`);
+			}
+			if (event.state === "error") {
+				// Its captain is told and handles it: a quiet line, not a warning (no ui.notify).
+				return notice("info", "failed", `${label()} failed${event.error ? `: ${excerpt(event.error, 200)}` : ""}`);
+			}
+			if (event.state === "needs_input") {
+				const what = event.needs ? `: ${excerpt(event.needs, 140)}` : "";
+				return notice("info", "asking", `${label()} is asking ${state.captainName(event.captainId)}${what}`);
+			}
+			return [];
+		}
 	}
 }
 
@@ -175,6 +298,8 @@ export function summarizeCatchUp(items: Display[], state: BridgeState): Display[
 			replies.set(item.details.captainId, list);
 		} else if (item.type === "needsYou") {
 			needs.set(item.details.captainId, item.details); // the latest list wins
+		} else if (item.type === "answer") {
+			// The needs-you lines below say what is still open; answers need no line of their own.
 		} else if (item.details.level !== "info") {
 			warnings.push(item.details.text);
 		}

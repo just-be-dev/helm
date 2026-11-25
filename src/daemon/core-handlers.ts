@@ -42,8 +42,13 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?:
 	const threads = daemon.store.listThreads();
 	const stats = daemon.runtimeStats();
 	const started = Date.parse(daemon.info.startedAt);
+	const pendingRestart = daemon.lifecycle.pendingRestart();
 	return {
-		daemon: { ...daemon.info, uptimeSeconds: Math.round((Date.now() - started) / 1000) },
+		daemon: {
+			...daemon.info,
+			...(pendingRestart ? { pendingRestart } : {}),
+			uptimeSeconds: Math.round((Date.now() - started) / 1000),
+		},
 		headSeq: daemon.events.headSeq,
 		oldestSeq: daemon.events.oldestSeq,
 		counts: {
@@ -125,6 +130,20 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 			void daemon.shutdown(`shutdown requested by ${ctx.conn.role}`, { force });
 		});
 		return { ok: true };
+	});
+
+	registry.register("daemon.restart", (params, ctx) => {
+		if (params?.cancel === true) return { restarting: false, cancelled: daemon.lifecycle.cancelRestart() };
+		const reason =
+			typeof params?.reason === "string" && params.reason.trim()
+				? params.reason.trim()
+				: `requested by ${ctx.conn.role}`;
+		if (params?.whenIdle === true) return daemon.lifecycle.restart(reason, { whenIdle: true });
+		// Answer first, then go down.
+		ctx.afterResponse(() => {
+			daemon.lifecycle.restart(reason);
+		});
+		return { restarting: true };
 	});
 
 	const subscriptions = new Map<string, { connId: string; cancel: () => void }>();

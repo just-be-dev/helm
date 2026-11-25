@@ -44,6 +44,31 @@ pub struct DigestItem {
     pub text: String,
     pub thread_id: Option<String>,
     pub link: Option<String>,
+    /// Needs-you items: choices the captain offers.
+    pub options: Vec<NeedsYouOption>,
+    /// Needs-you items: false when the user must pick an option (absent means true).
+    pub allow_text: Option<bool>,
+    /// Needs-you items: when it was first asked.
+    pub asked_at: Option<String>,
+    /// Needs-you items: the user's answer; the item waits for its captain to resolve it.
+    pub answer: Option<NeedsYouAnswer>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouOption {
+    pub label: String,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouAnswer {
+    pub option: Option<String>,
+    pub text: Option<String>,
+    pub answered_at: String,
+    pub message_id: String,
+    pub by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -283,15 +308,23 @@ pub enum BridgeEvent {
     Unknown,
 }
 
-/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain.
+/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain, and at
+/// the live-reload fields of `dev.reload`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HelmEvent {
     #[serde(rename = "type")]
     pub kind: String,
     pub seq: u64,
+    pub time: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+    /// `dev.reload`: how far applying new code got.
+    pub phase: Option<String>,
+    /// `dev.reload`: one line for people.
+    pub text: Option<String>,
+    /// `dev.reload`: what failed (the end of the command's output).
+    pub error: Option<String>,
 }
 
 // ---------------------------------------------------------------- Helm items in the bridge thread
@@ -334,6 +367,19 @@ pub struct NeedsYouDetails {
     pub changed: Vec<String>,
 }
 
+/// `helm-answer`: the user answered a needs-you item (here, in the terminal bridge, or with `helm answer`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AnswerDetails {
+    pub captain_id: String,
+    pub captain_name: String,
+    pub item_id: String,
+    pub item_text: String,
+    pub option: Option<String>,
+    pub text: Option<String>,
+    pub by: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NoticeDetails {
@@ -341,6 +387,8 @@ pub struct NoticeDetails {
     pub text: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+    /// A crew thread's lifecycle notice: "started", "finished", "failed" or "asking".
+    pub lifecycle: Option<String>,
 }
 
 // ---------------------------------------------------------------- settings (src/protocol/settings.ts)
@@ -399,6 +447,22 @@ mod tests {
         assert!(matches!(e, BridgeEvent::DialogClosed { ref id } if id == "d1"));
         let e: BridgeEvent = serde_json::from_str(r#"{"type":"somethingNew","x":1}"#).unwrap();
         assert!(matches!(e, BridgeEvent::Unknown));
+    }
+
+    #[test]
+    fn needs_you_items_parse_options_and_answers() {
+        let item: DigestItem = serde_json::from_str(
+            r#"{"id":"db","text":"Which migration?","askedAt":"2026-01-01T00:00:00Z","allowText":false,
+                "options":[{"label":"Blue/green","description":"no downtime"},{"label":"In place"}],
+                "answer":{"option":"Blue/green","answeredAt":"2026-01-01T00:01:00Z","messageId":"a1","by":"helm-app"},"future":1}"#,
+        )
+        .unwrap();
+        assert_eq!(item.options.len(), 2);
+        assert_eq!(item.options[0].description.as_deref(), Some("no downtime"));
+        assert_eq!(item.allow_text, Some(false));
+        assert_eq!(item.answer.as_ref().and_then(|a| a.option.as_deref()), Some("Blue/green"));
+        let old: DigestItem = serde_json::from_str(r#"{"id":"x","text":"Approve?"}"#).unwrap();
+        assert!(old.options.is_empty() && old.answer.is_none() && old.allow_text.is_none());
     }
 
     #[test]

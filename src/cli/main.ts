@@ -6,13 +6,15 @@
  *   helm -- <pi args>            open the bridge with extra pi arguments
  *   helm status [--all] [--json]
  *   helm digest [captain] [--json]
+ *   helm needs [--json]
+ *   helm answer <item> [--option label] [text…|-] [--json]
  *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
- *   helm daemon start|stop|status|logs [-n N] [-f] [--json]
+ *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--when-idle] [--cancel] [--json]
  *   helm doctor [--json]
  */
 
@@ -25,16 +27,18 @@ import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { openBridge } from "./bridge.ts";
 import {
+	answerCommand,
 	bridgeCommand,
 	captainSetCommand,
 	captainsCommand,
 	digestCommand,
+	needsCommand,
 	sendCommand,
 	statusCommand,
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
-import { daemonLogs, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
+import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
@@ -46,6 +50,9 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
+  helm needs                    what captains need from you (open needs-you items, with ids)
+  helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
+       [--option <label>]       pick one of the item's options (with or without text)
   helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
                                 creates the captain when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
@@ -57,6 +64,9 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
+  helm daemon restart [--when-idle] [--cancel]
+                                restart helmd on the code on disk; --when-idle waits until no
+                                thread runs instead of interrupting running turns
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm bridge status|stop       the bridge helmd hosts for the Helm app (stop hands it to the terminal)
@@ -78,6 +88,8 @@ const OPTIONS = {
 	lines: { type: "string", short: "n" },
 	follow: { type: "boolean", short: "f" },
 	force: { type: "boolean" },
+	"when-idle": { type: "boolean" },
+	cancel: { type: "boolean" },
 	model: { type: "string" },
 	thinking: { type: "string" },
 	coding: { type: "string" },
@@ -85,6 +97,7 @@ const OPTIONS = {
 	trivial: { type: "string" },
 	"max-crew": { type: "string" },
 	remove: { type: "boolean" },
+	option: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -93,11 +106,13 @@ const COMMON: OptionName[] = ["json", "help", "version"];
 const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
+	needs: [],
+	answer: ["option"],
 	captains: ["all"],
 	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew"],
 	threads: ["state", "all"],
 	open: [],
-	daemon: ["timeout", "lines", "follow", "force"],
+	daemon: ["timeout", "lines", "follow", "force", "when-idle", "cancel"],
 	doctor: [],
 	worktrees: ["remove", "all"],
 	bridge: [],
@@ -213,10 +228,19 @@ function daemonCommand(
 		lines?: string | undefined;
 		follow?: boolean | undefined;
 		force?: boolean | undefined;
+		"when-idle"?: boolean | undefined;
+		cancel?: boolean | undefined;
 	},
 	json: boolean,
 ): Promise<number> {
 	if (action === "start") return daemonStart(io, { json });
+	if (action === "restart")
+		return daemonRestart(io, {
+			json,
+			whenIdle: values["when-idle"] === true,
+			cancel: values.cancel === true,
+			timeoutSeconds: positiveNumber(values.timeout, "--timeout", 60),
+		});
 	if (action === "stop")
 		return daemonStop(io, {
 			json,
@@ -227,7 +251,7 @@ function daemonCommand(
 	if (action === "logs") {
 		return daemonLogs(io, { lines: positiveNumber(values.lines, "--lines", 50), follow: values.follow === true });
 	}
-	throw new CliError("usage: helm daemon start|stop|status|logs");
+	throw new CliError("usage: helm daemon start|stop|restart|status|logs");
 }
 
 export async function runCli(argv: string[], io: CliIO): Promise<number> {
@@ -265,6 +289,16 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "digest":
 			expectArgs(rest, 1, "helm digest [captain] [--json]");
 			return digestCommand(io, rest[0], { json });
+		case "needs":
+			expectArgs(rest, 0, "helm needs [--json]");
+			return needsCommand(io, { json });
+		case "answer": {
+			const [itemId, ...words] = rest;
+			const usage = 'helm answer <item> [--option "<label>"] [text…|-]';
+			if (!itemId || (words.length === 0 && !values.option)) throw new CliError(`usage: ${usage}`);
+			const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
+			return answerCommand(io, itemId, text, { json, option: values.option });
+		}
 		case "captains":
 			expectArgs(rest, 0, "helm captains [--all] [--json]");
 			return captainsCommand(io, { json, all });
@@ -297,7 +331,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return openCommand(io, threadId);
 		}
 		case "daemon":
-			expectArgs(rest, 1, "helm daemon start|stop|status|logs");
+			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");
 			return daemonCommand(io, rest[0], values, json);
 		case "app":
 			expectArgs(rest, 0, "helm app");

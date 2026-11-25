@@ -85,7 +85,7 @@ dir = "app"
 run = """
 cargo build --release
 mkdir -p target/snaps
-for scene in bridge mention stream captain dialog offline settings; do
+for scene in bridge mention stream activity needs captain dialog offline settings; do
   for theme in dark light; do
     ./target/release/helm-app --scene "$scene" --theme "$theme" --settle --snap "target/snaps/$scene-$theme.png" >/dev/null
   done
