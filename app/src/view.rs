@@ -264,6 +264,16 @@ fn footer(s: &App, k: &Kit) -> El {
         parts.push(money(st.usage.cost_usd));
         c = c.child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
     }
+    if s.reload.ready {
+        let why = s.reload.waiting.unwrap_or("relaunching");
+        c = c.child(
+            text(format!("New build installed; relaunches when idle ({why})"))
+                .key("reload-pending")
+                .font(k.ty.small)
+                .color(k.c.warning.icon)
+                .truncate(),
+        );
+    }
     c
 }
 

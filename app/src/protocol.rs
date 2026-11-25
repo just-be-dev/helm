@@ -283,15 +283,23 @@ pub enum BridgeEvent {
     Unknown,
 }
 
-/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain.
+/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain, and at
+/// the live-reload fields of `dev.reload`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HelmEvent {
     #[serde(rename = "type")]
     pub kind: String,
     pub seq: u64,
+    pub time: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+    /// `dev.reload`: how far applying new code got.
+    pub phase: Option<String>,
+    /// `dev.reload`: one line for people.
+    pub text: Option<String>,
+    /// `dev.reload`: what failed (the end of the command's output).
+    pub error: Option<String>,
 }
 
 // ---------------------------------------------------------------- Helm items in the bridge thread

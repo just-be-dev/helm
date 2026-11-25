@@ -64,6 +64,8 @@ type Callback<S> = Box<dyn FnOnce(&mut S, &mut Tx, Reply) + Send>;
 pub struct HelmPaths {
     pub socket: PathBuf,
     pub stopped: PathBuf,
+    /// What a relaunch restores (`reload.rs`).
+    pub restore: PathBuf,
 }
 
 impl HelmPaths {
@@ -74,7 +76,7 @@ impl HelmPaths {
             .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".helm"));
         let run = home.join("run");
         let socket = std::env::var_os("HELM_SOCKET").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| run.join("helm.sock"));
-        HelmPaths { stopped: run.join("stopped"), socket }
+        HelmPaths { stopped: run.join("stopped"), restore: run.join("app-restore.json"), socket }
     }
 }
 

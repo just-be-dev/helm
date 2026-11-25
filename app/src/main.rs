@@ -12,6 +12,7 @@
 mod client;
 mod mention;
 mod protocol;
+mod reload;
 mod sample;
 mod settings;
 mod state;
@@ -76,8 +77,20 @@ fn main() {
         // HELM_APP_CONNECT=1 (with Rune's --realtime, a scripted run against a real helmd).
         let connect = std::env::var("HELM_APP_CONNECT").is_ok_and(|v| v == "1");
         if !rune::tooling::is_headless() || connect {
+            let paths = HelmPaths::from_env();
+            // Relaunched on a new build: the view, the open thread and the draft as they were.
+            if let Some(restore) = reload::Restore::take(&paths.restore) {
+                restore.apply(&mut s);
+            }
             let dispatch: Dispatch<App> = Arc::new(move |job| handle.update(job));
-            s.client = Some(Client::start(HelmPaths::from_env(), dispatch, App::on_link, App::on_notification));
+            if !rune::tooling::is_headless()
+                && let Ok(exe) = std::env::current_exe()
+                && reload::enabled(&exe, std::env::var("HELM_APP_RELOAD").ok().as_deref())
+            {
+                s.reload.restore_path = Some(paths.restore.clone());
+                reload::watch(exe, dispatch.clone());
+            }
+            s.client = Some(Client::start(paths, dispatch, App::on_link, App::on_notification));
         }
         s
     })

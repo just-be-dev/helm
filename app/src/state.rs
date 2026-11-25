@@ -83,6 +83,8 @@ pub struct App {
     pub icon_only: bool,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
+    /// Relaunching on a new build (`reload.rs`).
+    pub reload: crate::reload::Reload,
 }
 
 impl Default for App {
@@ -120,6 +122,7 @@ impl Default for App {
             captains_collapsed: false,
             icon_only: false,
             settings: Default::default(),
+            reload: Default::default(),
         }
     }
 }
@@ -188,6 +191,9 @@ impl App {
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
         }
+        if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
+            s.load_thread(&id);
+        }
         if s.view == View::Settings {
             s.load_settings();
         }
@@ -218,6 +224,9 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+        }
+        if event.kind == "dev.reload" {
+            self.on_dev_reload(event);
         }
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
@@ -284,6 +293,25 @@ impl App {
             }
             BridgeEvent::DialogClosed { id } => self.bridge.dialogs.retain(|d| d.id != id),
             BridgeEvent::Unknown => {}
+        }
+    }
+
+    /// Live reload in helmd: show what failed (and the app rebuild starting) above the composer's
+    /// transcript, as a host notice. The relaunch itself is `reload.rs`'s.
+    fn on_dev_reload(&mut self, event: &HelmEvent) {
+        let level = match event.phase.as_deref() {
+            Some("app_failed") | Some("deps_failed") => "warning",
+            Some("app_building") | Some("app_installed") => "info",
+            _ => return,
+        };
+        let mut text = event.text.clone().unwrap_or_default();
+        if let Some(error) = event.error.as_deref().filter(|e| !e.is_empty() && level == "warning") {
+            let tail: String = error.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
+            text = format!("{text}\n{tail}");
+        }
+        let id = format!("dev-reload-{}", event.seq);
+        if !self.bridge.notices.iter().any(|n| n.id == id) {
+            self.bridge.notices.push(BridgeNotice { id, level: level.into(), text, time: event.time.clone() });
         }
     }
 
