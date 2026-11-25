@@ -4,6 +4,7 @@
  */
 
 import { type AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
+import { ENV } from "./env.ts";
 import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 
 /** The config file as written by the user: every field optional, models as "provider/id" strings. */
@@ -51,6 +52,12 @@ export interface HelmConfigFile {
 		captainArgs?: string[];
 		/** Arguments for crew children only, after `extraArgs`. */
 		crewArgs?: string[];
+		/**
+		 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
+		 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
+		 * "default" leaves the variable alone. Defaults: captain and bridge "long", crew "default".
+		 */
+		cacheRetention?: { captain?: CacheRetention; crew?: CacheRetention; bridge?: CacheRetention };
 	};
 	/** Helm's background compaction of captain, crew and bridge sessions (docs/guide.md "Compaction"). */
 	compaction?: CompactionConfigFile;
@@ -73,6 +80,9 @@ export interface HelmConfigFile {
 	};
 }
 
+export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
+export type CacheRetention = (typeof CACHE_RETENTIONS)[number];
+
 /** What a `compaction.<role>` section may override. */
 export interface CompactionRoleFile {
 	enabled?: boolean;
@@ -82,6 +92,10 @@ export interface CompactionRoleFile {
 	/** Prompt tokens at which the held summary replaces the old history. */
 	swapTokens?: number;
 	keepRecentTokens?: number;
+	/** Captain only: compact after this many idle minutes (0 off). Under the cache TTL. */
+	idleCompactMinutes?: number;
+	/** Captain only: the idle compaction needs a context of at least this many tokens. */
+	idleCompactMinTokens?: number;
 }
 
 export interface CompactionConfigFile {
@@ -106,6 +120,8 @@ export interface CompactionRoleConfig {
 	startTokens: number;
 	swapTokens: number;
 	keepRecentTokens?: number;
+	idleCompactMinutes: number;
+	idleCompactMinTokens: number;
 }
 
 export interface CompactionConfig {
@@ -128,6 +144,10 @@ export interface CompactionSettings {
 	keepRecentTokens: number;
 	maxFailures: number;
 	waitMs: number;
+	/** Idle minutes before helmd compacts the thread's session (0: never). Captains only. */
+	idleCompactMinutes: number;
+	/** Context floor for the idle compaction. */
+	idleCompactMinTokens: number;
 }
 
 export const COMPACTION_ROLES = ["captain", "crew", "bridge"] as const;
@@ -161,7 +181,13 @@ export interface HelmConfig {
 	 * `extraArgs` go to every Pi helm starts (bridge and children); `captainArgs` and `crewArgs`
 	 * (WP7) only to captain or crew children, after `extraArgs`.
 	 */
-	pi: { command: string; extraArgs: string[]; captainArgs: string[]; crewArgs: string[] };
+	pi: {
+		command: string;
+		extraArgs: string[];
+		captainArgs: string[];
+		crewArgs: string[];
+		cacheRetention: Record<"captain" | "crew" | "bridge", CacheRetention>;
+	};
 	compaction: CompactionConfig;
 	dev: {
 		liveReload: boolean;
@@ -205,16 +231,22 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
-	pi: { command: "pi", extraArgs: [], captainArgs: [], crewArgs: [] },
+	pi: {
+		command: "pi",
+		extraArgs: [],
+		captainArgs: [],
+		crewArgs: [],
+		cacheRetention: { captain: "long", crew: "default", bridge: "long" },
+	},
 	compaction: {
 		enabled: true,
 		model: "anthropic/claude-haiku-5-5",
 		keepRecentTokens: 25_000,
 		maxFailures: 2,
 		waitSeconds: 60,
-		captain: { startTokens: 120_000, swapTokens: 160_000 },
-		crew: { startTokens: 150_000, swapTokens: 200_000 },
-		bridge: { startTokens: 120_000, swapTokens: 160_000 },
+		captain: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 50, idleCompactMinTokens: 60_000 },
+		crew: { startTokens: 70_000, swapTokens: 100_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
+		bridge: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
 	},
 	dev: {
 		liveReload: true,
@@ -379,6 +411,20 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		take("pi.crewArgs", pi.crewArgs, isStringArray, (v) => {
 			config.pi.crewArgs = v;
 		});
+		const retention = pi.cacheRetention;
+		if (isRecord(retention)) {
+			unknownKeys("pi.cacheRetention", retention, ["captain", "crew", "bridge"]);
+			for (const role of ["captain", "crew", "bridge"] as const) {
+				take(
+					`pi.cacheRetention.${role}`,
+					retention[role],
+					(v): v is CacheRetention => (CACHE_RETENTIONS as readonly unknown[]).includes(v),
+					(v) => {
+						config.pi.cacheRetention[role] = v;
+					},
+				);
+			}
+		} else if (retention !== undefined) warnings.push("config.json: ignoring pi.cacheRetention (expected an object)");
 	}
 
 	const compaction = section("compaction");
@@ -408,7 +454,15 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 				warnings.push(`config.json: ignoring ${where} (expected an object)`);
 				continue;
 			}
-			unknownKeys(where, value, ["enabled", "model", "startTokens", "swapTokens", "keepRecentTokens"]);
+			unknownKeys(where, value, [
+				"enabled",
+				"model",
+				"startTokens",
+				"swapTokens",
+				"keepRecentTokens",
+				"idleCompactMinutes",
+				"idleCompactMinTokens",
+			]);
 			const r = c[role];
 			take(`${where}.enabled`, value.enabled, isBoolean, (v) => {
 				r.enabled = v;
@@ -424,6 +478,12 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 			});
 			take(`${where}.keepRecentTokens`, value.keepRecentTokens, isAtLeastOne, (v) => {
 				r.keepRecentTokens = Math.floor(v);
+			});
+			take(`${where}.idleCompactMinutes`, value.idleCompactMinutes, isNumber, (v) => {
+				r.idleCompactMinutes = Math.max(0, v);
+			});
+			take(`${where}.idleCompactMinTokens`, value.idleCompactMinTokens, isAtLeastOne, (v) => {
+				r.idleCompactMinTokens = Math.floor(v);
 			});
 			if (r.startTokens > r.swapTokens) {
 				warnings.push(
@@ -498,7 +558,15 @@ export function compactionSettings(config: HelmConfig, role: CompactionRole): Co
 		keepRecentTokens,
 		maxFailures: c.maxFailures,
 		waitMs: c.waitSeconds * 1000,
+		idleCompactMinutes: r.idleCompactMinutes ?? DEFAULT_CONFIG.compaction[role].idleCompactMinutes,
+		idleCompactMinTokens: r.idleCompactMinTokens ?? DEFAULT_CONFIG.compaction[role].idleCompactMinTokens,
 	};
+}
+
+/** `PI_CACHE_RETENTION` for a role's Pi process (empty for "default": Pi's own choice stands). */
+export function cacheRetentionEnv(config: HelmConfig, role: "captain" | "crew" | "bridge"): Record<string, string> {
+	const value = config.pi.cacheRetention?.[role] ?? DEFAULT_CONFIG.pi.cacheRetention[role] ?? "default";
+	return value === "default" ? {} : { [ENV.cacheRetention]: value };
 }
 
 /** The crew model policy from config. */

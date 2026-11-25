@@ -22,6 +22,8 @@ export const ENV = {
 	piBin: "HELM_PI_BIN",
 	/** Node binary used to start helmd when the caller is not itself Node (the extension runs inside Pi). */
 	node: "HELM_NODE",
+	/** Pi's prompt-cache retention: "long" asks Anthropic for the 1-hour cache. Set by helmd per role (`pi.cacheRetention`). */
+	cacheRetention: "PI_CACHE_RETENTION",
 	/** "1" in the bridge helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
 	bridgeHosted: "HELM_BRIDGE_HOSTED",
 } as const;
