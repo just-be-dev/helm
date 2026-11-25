@@ -65,6 +65,9 @@ function customItem(
 ): BridgeItem | undefined {
 	if (!customType) return undefined;
 	if (HELM_TYPES.has(customType)) {
+		// A hidden Helm message is the model's copy of an item the bridge already appended as an
+		// entry while its model was running (see `ThreadEmitter`): showing it would repeat the item.
+		if (!display) return undefined;
 		const item: BridgeItem = { ...base, role: "helm", text, customType };
 		if (details !== undefined) item.details = details;
 		return item;

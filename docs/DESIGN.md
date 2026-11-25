@@ -316,9 +316,11 @@ hosts, which run no entry renderers, also get warnings with `ui.notify`. Command
 until the current turn ends (`_pendingCustomMessages`) and loses it if the bridge quits first.
 So a message item that arrives then (a message routed mid-turn, the routing line `helm_route`
 adds, a reply) is shown at once as a custom *entry* (persisted at once, drawn by the same
-renderer; RPC hosts also get its text with `ui.notify`), and its copy for the model's context is
-sent with `display: false`, which Pi appends when the turn ends. Shown once, at once, and still
-in the model's context; a quit mid-turn loses only the context copy.
+renderer; RPC hosts also get its text with `ui.notify`, except helmd's bridge host, which shows
+the entry from the session file), and its copy for the model's context is sent with
+`display: false`, which Pi appends when the turn ends. Shown once, at once, and still in the
+model's context; a quit mid-turn loses only the context copy. The bridge host's transcript skips
+hidden Helm messages, since each is the copy of an entry it already shows.
 
 The bridge keeps the last event `seq` it has shown (as a custom session entry,
 `helm-bridge-cursor`, written at once after anything is shown and otherwise at most every

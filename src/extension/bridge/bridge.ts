@@ -241,8 +241,8 @@ export class Bridge {
 		this.pi = pi;
 		this.helm = helm;
 		this.options = options;
-		this.emitter = new ThreadEmitter(pi);
 		this.hosted = process.env[ENV.bridgeHosted] === "1";
+		this.emitter = new ThreadEmitter(pi, { hostShowsEntries: this.hosted });
 		this.reloader = new BridgeReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
 	}
 
