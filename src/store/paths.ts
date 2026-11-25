@@ -12,6 +12,8 @@ export interface HelmPaths {
 	globalDigest: string;
 	events: string;
 	routing: string;
+	/** The usage ledger (`src/daemon/usage/`): hourly spend rows read from session files. */
+	usage: string;
 	runDir: string;
 	socket: string;
 	pid: string;
@@ -68,6 +70,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		globalDigest: join(home, "DIGEST.md"),
 		events: join(home, "events.jsonl"),
 		routing: join(home, "routing.jsonl"),
+		usage: join(home, "usage.jsonl"),
 		runDir,
 		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : join(runDir, "helm.sock"),
 		pid: join(runDir, "helmd.pid"),
