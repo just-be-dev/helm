@@ -80,7 +80,7 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
   model may say a tool is "mentioned but not callable"); they just cannot be used by its model.
   It only gets a turn when the router could not decide (see [Routing](#routing)) or when the
   message is about Helm itself ("what's going on?", "rename the API captain").
-- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/helm-doctor`.
+- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/helm-doctor`.
   Each is described below. They run without a model turn, and their output is not added to the
   bridge model's context.
 - **Missed events.** The bridge remembers the last event it showed. When you open it again it
@@ -93,9 +93,14 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
   reply when it answers something you sent, when its needs-you list changed, or when it asks a
   question (a sentence ending in `?`, for example "Want me to start a fresh thread to retry?"
   after a crew thread crashed), `⚑ <captain> needs you` blocks, and notices (a captain stopped
-  with an error, helmd restarted and interrupted some threads, a send failed). Other captain
-  activity (reading crew reports, updating notes) stays out of the thread and only moves the
-  digest. Captains are told to put every question for you into a needs-you item as well, so the
+  with an error, helmd restarted and interrupted some threads, a send failed), and one short
+  line per crew thread event: `▸ Board started board-4 "Upgrade the date picker"`,
+  `✓ board-4 "Upgrade the date picker" finished (12m, $1.84): <start of its report>`,
+  `✗ … failed: <error>`, `? … is asking Board: <question>`. These lines are entries: they never
+  reach the bridge model's context, never start a turn, and are not replayed after the bridge was
+  closed. Other captain activity (reading crew reports, updating notes) stays out of the thread;
+  what a running thread is doing right now shows in the [activity widget](#live-activity-the-activity-widget-and-activity),
+  not in the thread. Captains are told to put every question for you into a needs-you item as well, so the
   widget and `/digest` stay the one place to look.
 
 ## Routing
@@ -715,6 +720,42 @@ goes straight to it.
 bridge model's context). Without an argument it offers a list; it also matches names and
 captain ids.
 
+### Live activity: the activity widget and `/activity`
+
+While captains and crew threads work, a second widget under the digest shows what each one is
+doing right now, and disappears when nothing runs:
+
+```text
+ ● Board                     checking on board-4                                   1m · $0.21
+ ● board-4 Upgrade the date… running npm test -- date-picker                      12m · $1.84
+ ● Docs                      writing                                                41s · $0.07
+ ◌ docs-2 Changelog for 0.2  waiting for a free slot                                 queued 1m
+```
+
+- One line per running thread, captains first: the captain's name or the crew thread's id and
+  name, what it is doing in plain words, how long its current run has taken, and what the run
+  has cost so far. `◌` is a thread waiting for a slot under `limits.maxRunningThreads`.
+- "Doing" comes from the thread's own tool calls: `running mise run check`, `editing src/x.ts`
+  (paths relative to the thread's directory), `committing`, `merging helm/board/fix-login`,
+  `messaging board-3`, `checking on board-3`, `starting crew "Fix login"`, `asking its captain`,
+  `retrying after a provider error (2 of 3)`, `compacting its context`; between tool calls
+  `thinking` or `writing` (drawn quieter); MCP tools read `using linear: create issue`.
+- At most four lines; more become `… 3 more running · /activity`. Elapsed times tick once a
+  second; nothing else moves unless a thread does something.
+
+`/activity` opens a live overlay with every running thread and its last three steps; `↑`/`↓`
+select, Enter shows the selected thread's steps in full (the last 40, each with how long it took,
+`✗` for a failed tool call), `Esc` goes back or closes. `/activity <thread>` opens one thread
+directly (it also shows the last run of a thread that has finished). Under an RPC host it prints
+the same as text. Nothing of it goes into the bridge thread.
+
+Where it comes from: helmd watches every Pi child's event stream (tool calls, streaming,
+retries, compaction, the cost of each assistant message) and keeps this picture in memory. It is
+not written to `events.jsonl` and is lost when helmd restarts. Clients subscribe with
+`activity.subscribe`; helmd pushes the whole picture at most once a second, and only when it
+changed. A helmd older than this feature has no activity: the widget stays empty and
+`/activity` says to restart helmd.
+
 ## The `helm` command
 
 All commands honor `HELM_HOME`. Read commands take `--json` (the raw `helmd` result). Captain
@@ -1195,10 +1236,11 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Part | Shows |
 | --- | --- |
 | Sidebar | The bridge (with the router's last decision), each captain (state, headline, needs-you count), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
-| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists, notices. The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
+| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists, notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
+| Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Captain pane | Purpose, model, project, the digest (needs you, in progress, done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
 | Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. |
-| Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
+| Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
@@ -1216,7 +1258,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).

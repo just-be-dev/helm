@@ -889,13 +889,31 @@ Methods: `hello`, `status`, `config.get`, `shutdown`,
 bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`,
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
-`daemon.restart { whenIdle?, cancel? }` (bridge and CLI).
+`daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`.
 
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
 bridge `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
 restarts helmd through `ctx.lifecycle` once no turn runs. Plugins register busy checks and
 recyclers there. docs/guide.md "Live reload" has the details.
+
+*Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): bridge and CLI
+only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
+(`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`
+(thinking/writing transitions only), assistant `message_end` (cost), `auto_retry_*`,
+`compaction_*`, `settled`/`exit`. Per thread it keeps a plain-language `doing` line
+(`describeTool`: "running mise run check", "editing src/x.ts", "messaging board-3"), when the
+run and the current step started, tool calls and cost so far, and the last 40 steps. The picture
+lists threads that are `running` or wait for a slot (`queuedSince`), captains first. It is not
+an event: nothing is written to `events.jsonl` (tool calls would swamp it) and it is lost on a
+restart. `activity.subscribe` returns the picture and then pushes
+`{"method":"activity","params":{"subscriptionId","threads"}}` with the whole picture, at most once
+per second per subscriber (leading call, then one trailing call per window) and only when it
+changed; elapsed times are computed by the client. `activity.get { threadId }` returns one thread
+with all kept steps, its last run when it no longer runs. The bridge draws it in its activity
+widget and `/activity`, the app in its activity strip and thread panel. The bridge also turns
+crew `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
+model context, skipped during catch-up).
 
 *Settings:* `settings.get` (bridge and CLI) and `settings.setCredentials { set?, clear? }` (CLI
 only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,

@@ -12,6 +12,7 @@ use rune_kit::{
 };
 use serde_json::json;
 
+use crate::activity;
 use crate::client::Link;
 use crate::mention::{Address, RowKind};
 use crate::protocol::{
@@ -303,11 +304,58 @@ fn bridge_pane(s: &App, k: &Kit) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
-    col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript).child(composer(
-        s,
-        k,
-        "Message Helm — @captain to address one, / for commands",
-    ))
+    let mut pane = col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript);
+    if let Some(strip) = activity_strip(s, k) {
+        pane = pane.child(strip);
+    }
+    pane.child(composer(s, k, "Message Helm — @captain to address one, / for commands"))
+}
+
+/// What running threads do now, above the composer: one row each (who, doing now, elapsed and
+/// cost); a row opens its thread in the inspector. Absent when nothing runs.
+fn activity_strip(s: &App, k: &Kit) -> Option<El> {
+    if s.activity.is_empty() {
+        return None;
+    }
+    let now = activity::now_ms();
+    // The spinner keeps frames coming, so elapsed times stay current while something runs.
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
+        .child(text(activity::strip_title(&s.activity)).font(k.ty.small_medium).color(k.c.text_muted));
+    let mut list = col().key("activity").role("group").label("Activity").w_full().gap(2.0).px(12.0).py(8.0).child(head);
+    const MAX_ROWS: usize = 5;
+    for a in s.activity.iter().take(MAX_ROWS) {
+        let id = a.thread_id.clone();
+        let selected = s.thread.as_ref().is_some_and(|o| o.id == a.thread_id);
+        let doing_color = if a.quiet() { k.c.text_faint } else { k.c.text_base };
+        let r = row()
+            .key(format!("activity-{}", a.thread_id))
+            .role("button")
+            .label(format!("Open thread {}", a.label()))
+            .focusable(true)
+            .w_full()
+            .gap(10.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
+            .center_y()
+            .fill(if selected { k.c.surface_raised_hover } else { Color::TRANSPARENT })
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_thread(&id))
+            .child(dot(if a.queued() { k.c.text_faint } else { k.c.text_accent }))
+            .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink())
+            .child(text(a.doing.clone()).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
+            .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint));
+        list = list.child(r);
+    }
+    if s.activity.len() > MAX_ROWS {
+        list = list.child(text(format!("{} more running", s.activity.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
+    }
+    let boxed = list.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, k.c.border_weak);
+    Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
 }
 
 fn empty_bridge(s: &App, k: &Kit) -> El {
@@ -498,8 +546,23 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
         }
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
-            let ink = level_color(k, &d.level);
             let body = if d.text.is_empty() { item.text.clone() } else { d.text };
+            // A crew thread's lifecycle: its own mark, quiet text; clicking opens the thread.
+            if let (Some(lifecycle), Some(thread)) = (d.lifecycle.as_deref(), d.thread_id.clone()) {
+                let (mark, ink) = lifecycle_mark(k, lifecycle);
+                return Some(
+                    row()
+                        .key(key)
+                        .role("button")
+                        .label(format!("Open thread {thread}"))
+                        .w_full()
+                        .gap(8.0)
+                        .on_press(move |s: &mut App| s.open_thread(&thread))
+                        .child(text(mark).font(k.ty.small_medium).color(ink))
+                        .child(text(body).font(k.ty.small).color(k.c.text_faint).wrap().grow(1.0).shrink()),
+                );
+            }
+            let ink = level_color(k, &d.level);
             Some(
                 row()
                     .key(key)
@@ -510,6 +573,17 @@ fn helm_item(k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
             )
         }
         _ => None,
+    }
+}
+
+/// The mark of a crew lifecycle notice (the bridge's renderer uses the same).
+fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
+    match lifecycle {
+        "started" => ("▸", k.c.text_accent),
+        "finished" => ("✓", k.c.success.icon),
+        "failed" => ("✗", k.c.warning.icon),
+        "asking" => ("?", k.c.warning.icon),
+        _ => ("·", k.c.text_faint),
     }
 }
 
@@ -838,6 +912,9 @@ fn inspector(s: &App, k: &Kit) -> El {
     if let Some(err) = &open.error {
         items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
     }
+    if let Some(a) = s.activity_of(&open.id) {
+        items = items.child(now_block(k, a));
+    }
     if let Some(t) = thread {
         let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
         items = items.child(text(state).font(k.ty.small).color(k.c.text_faint).wrap());
@@ -902,6 +979,26 @@ fn inspector(s: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(head.px(12.0).py(8.0))
         .child(col().key("thread-transcript").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(items))
+}
+
+/// The inspector's "Now" block for a running thread: what it does, and its newest steps.
+fn now_block(k: &Kit, a: &activity::ThreadActivity) -> El {
+    let now = activity::now_ms();
+    let mut c = col().key("thread-now").w_full().gap(4.0).px(10.0).py(8.0).radius(8.0).fill(k.c.surface_weak).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
+            .child(text(a.doing.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate().grow(1.0).shrink())
+            .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint)),
+    );
+    // The step in flight is the header already.
+    for step in a.recent.iter().rev().filter(|st| !(st.duration_ms.is_none() && st.text == a.doing)) {
+        let ink = if step.error { k.c.warning.icon } else { k.c.text_faint };
+        c = c.child(text(activity::step_line(step, now)).font(k.ty.small).color(ink).truncate());
+    }
+    c
 }
 
 // ---------------------------------------------------------------- dialogs

@@ -349,6 +349,8 @@ pub struct NoticeDetails {
     pub text: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+    /// A crew thread's lifecycle notice: "started", "finished", "failed" or "asking".
+    pub lifecycle: Option<String>,
 }
 
 // ---------------------------------------------------------------- settings (src/protocol/settings.ts)

@@ -83,6 +83,57 @@ pub fn stream(s: &mut App) {
     s.stream = Some(Stream { text: "I'll create a **Billing** captain for `~/code/billing`. It will".into(), thinking: String::new(), done: false });
 }
 
+/// The activity strip: a captain and two crew threads at work, one waiting for a slot, and crew
+/// lifecycle notices in the transcript; the inspector shows one thread's steps.
+pub fn activity(s: &mut App) {
+    use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
+    bridge(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let picture = json!([
+        { "threadId": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "state": "running",
+          "runStartedAt": ago(95), "doing": "checking on board-4", "doingSince": ago(3), "toolCalls": 4, "costUsd": 0.21, "recent": [] },
+        { "threadId": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "state": "running",
+          "runStartedAt": ago(734), "doing": "running npm test -- date-picker", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84,
+          "recent": [
+            { "at": ago(160), "text": "reading src/components/DatePicker.tsx", "tool": "read", "durationMs": 14 },
+            { "at": ago(120), "text": "editing src/components/DatePicker.tsx", "tool": "edit", "durationMs": 31 },
+            { "at": ago(80), "text": "running npx tsc --noEmit", "tool": "bash", "durationMs": 9200, "error": true },
+            { "at": ago(50), "text": "editing src/components/DatePicker.tsx", "tool": "edit", "durationMs": 22 },
+            { "at": ago(21), "text": "running npm test -- date-picker", "tool": "bash" }
+          ] },
+        { "threadId": "docs-captain", "captainId": "docs", "role": "captain", "name": "Docs", "state": "running",
+          "runStartedAt": ago(41), "doing": "writing", "doingSince": ago(6), "toolCalls": 2, "costUsd": 0.07, "recent": [] },
+        { "threadId": "docs-2", "captainId": "docs", "role": "crew", "name": "Changelog for 0.2", "state": "idle",
+          "doing": "waiting for a free slot", "doingSince": ago(70), "toolCalls": 0, "costUsd": 0, "recent": [] }
+    ]);
+    s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
+    let notice = |id: &str, t: &str, lifecycle: &str, thread: &str, text: &str| -> BridgeItem {
+        serde_json::from_value(json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-notice", "text": text,
+            "details": { "level": "info", "text": text, "captainId": "board", "threadId": thread, "lifecycle": lifecycle } }))
+        .unwrap()
+    };
+    s.items.push(notice(
+        "l1",
+        "2026-11-24T17:38:30Z",
+        "finished",
+        "board-3",
+        "board-3 \"Fix flaky checkout test\" finished (14m, $0.94): Done: waits for the iframe's load event; CI green 3×.",
+    ));
+    s.items.push(notice("l2", "2026-11-24T17:39:00Z", "started", "board-4", "Board started board-4 \"Upgrade the date picker\""));
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "running",
+                    "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" },
+                    "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
+        "transcript": { "items": [
+            { "entryId": "t1", "timestamp": "", "role": "user", "text": "Upgrade react-day-picker to v9 and fix the breaking changes." }
+        ] }
+    }))
+    .unwrap();
+    s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), error: None });
+    s.inspector.set_open(true);
+}
+
 pub fn dialog(s: &mut App) {
     bridge(s);
     s.bridge.dialogs.push(

@@ -8,6 +8,7 @@ use rune_kit::shell::PaneState;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
 use crate::mention::{self, MentionCaptain, MentionRow};
 use crate::protocol::{
@@ -69,6 +70,10 @@ pub struct App {
     /// The draft text the popup was dismissed (Esc) for; it reopens once the text changes.
     mention_closed: Option<String>,
 
+    /// What running threads are doing now (`activity.subscribe` and its notifications).
+    pub activity: Vec<ThreadActivity>,
+    activity_sub: Option<String>,
+
     // Captains and threads.
     pub captains: HashMap<String, CaptainGetResult>,
     pub thread: Option<OpenThread>,
@@ -112,6 +117,8 @@ impl Default for App {
             mention_active: 0,
             mention_for: String::new(),
             mention_closed: None,
+            activity: Vec::new(),
+            activity_sub: None,
             captains: HashMap::new(),
             thread: None,
             status_loading: false,
@@ -164,11 +171,21 @@ impl App {
             s.stream = None;
             s.tool = None;
             s.bridge.dialogs.clear();
+            s.activity.clear();
+            s.activity_sub = None;
             return;
         }
         s.bridge_error = None;
         // Live helmd events (history is the bridge transcript's job), then the hosted bridge.
         s.call("events.subscribe", json!({}), |_, _, _| {});
+        // What running threads do now. A helmd older than `activity.*` answers with an error: no strip.
+        s.call("activity.subscribe", json!({}), |s, _, reply| {
+            if let Ok(v) = reply {
+                let picture: ActivityPicture = parse(v);
+                s.activity_sub = Some(picture.subscription_id);
+                s.activity = picture.threads;
+            }
+        });
         s.call("bridge.subscribe", json!({}), |s, _, reply| {
             if let Ok(v) = reply
                 && let Some(state) = v.get("state")
@@ -206,6 +223,10 @@ impl App {
                 let event: HelmEvent = params.get("event").cloned().map(parse).unwrap_or_default();
                 s.on_helm_event(&event);
             }
+            "activity" => {
+                let picture: ActivityPicture = parse(params);
+                s.apply_activity(picture);
+            }
             "bridge.event" => {
                 let Some(raw) = params.get("event").cloned() else { return };
                 if let Ok(event) = serde_json::from_value::<BridgeEvent>(raw) {
@@ -214,6 +235,18 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// A pushed activity picture replaces the last one (pushes of an old subscription are ignored).
+    pub fn apply_activity(&mut self, picture: ActivityPicture) {
+        if self.activity_sub.as_deref() == Some(picture.subscription_id.as_str()) {
+            self.activity = picture.threads;
+        }
+    }
+
+    /// The activity of one thread, while it runs.
+    pub fn activity_of(&self, thread_id: &str) -> Option<&ThreadActivity> {
+        self.activity.iter().find(|a| a.thread_id == thread_id)
     }
 
     fn on_helm_event(&mut self, event: &HelmEvent) {
@@ -776,6 +809,20 @@ mod tests {
 
         s.view = View::Captain("board".into());
         assert!(s.mention().is_none(), "a captain pane is already addressed");
+    }
+
+    #[test]
+    fn activity_pushes_replace_the_picture_of_the_current_subscription_only() {
+        use crate::activity::{ActivityPicture, ThreadActivity};
+        let mut s = App { activity_sub: Some("act-1".into()), ..App::default() };
+        let one = |id: &str| ThreadActivity { thread_id: id.into(), doing: "thinking".into(), ..Default::default() };
+        s.apply_activity(ActivityPicture { subscription_id: "act-1".into(), threads: vec![one("board-3")] });
+        assert_eq!(s.activity.len(), 1);
+        assert!(s.activity_of("board-3").is_some());
+        s.apply_activity(ActivityPicture { subscription_id: "act-0".into(), threads: vec![] });
+        assert_eq!(s.activity.len(), 1, "an old subscription's push is ignored");
+        s.apply_activity(ActivityPicture { subscription_id: "act-1".into(), threads: vec![] });
+        assert!(s.activity.is_empty());
     }
 
     #[test]
