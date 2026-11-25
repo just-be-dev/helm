@@ -125,6 +125,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   captains/<slug>/
     captain.json            id, name, alias, purpose, project dir, models, limits, state
     schedules.json          the captain's schedules (WP1 addition: the scheduler needs them on disk)
+    needs-you-history.json  how needs-you items ended (`NeedsYouRecord`, newest 200; see Answering needs-you items)
     drive/
       AGENTS.md             the captain's own rules (models to use, what needs approval)
       CREW.md               rules every crew thread reads on every turn
@@ -847,7 +848,44 @@ they are shown, without taking over the screen: nothing opens unless the user op
   publishes `digest.changed` (`needsYouChanged` stays false: no new question). Answering again
   replaces the answer and delivers again. States: *open* (no `answer`) → *answered, waiting for
   the captain* (`answer` set, item still in `needsYou`) → *resolved* (the captain's
-  `needs_you resolve` moves it to `done`, answer kept).
+  `needs_you resolve` moves it to `done`, answer kept) or *dropped* (`resolve` with `drop`).
+- **How items ended (the resolution record).** `done` keeps only 10 items and dropped ones not
+  at all, so helmd records every item that leaves a captain's open list as a `NeedsYouRecord`
+  (`captainId`, `itemId`, `text`, `outcome` `resolved|dropped`, `via` `needsYou|digest`,
+  `answer?`, `askedAt?`, `resolvedAt`) in `captains/<slug>/needs-you-history.json`: the newest
+  `NEEDS_YOU_HISTORY_MAX` (200) per captain, a re-recorded id replacing its old record, written
+  atomically, reloaded on start, removed with the captain. `Digests.set` derives the records from
+  the list before and after any change (`leftNeedsYou`): via `digest.needsYou` an item is
+  resolved unless `drop`; via a whole `digest.set` it is resolved when the new digest lists it as
+  done (by id or text) or the user had answered it, else dropped. The `digest.changed` of that
+  change carries them as `resolved` (optional; absent when none left), so open views update
+  live; `needsYou.history { captainId? }` (bridge, CLI, and a captain for its own) returns them,
+  oldest first, all active captains when `captainId` is omitted.
+- **Cards follow their items.** A `helm-needs-you` item is a snapshot of the list, but both UIs
+  draw each of its items as it stands now (`needsYouItemState` in `src/protocol/needs-you.ts`,
+  mirrored by `needs::item_state` in the app): open or answered from the captain's live digest,
+  else resolved/dropped from the record, else resolved from the digest's `done` list (items that
+  left before the record existed), else *closed* (unknown). The card's title follows
+  (`needsYouCardState`): `<captain> needs you` while any item is open, then `answered, waiting
+  for the captain`, `resolved`, `no longer needed` (or `closed`); options, `new`/`updated` and
+  the way to answer show only on open items; answered and ended items show the choice under them
+  (`You chose **Merge** — note · waiting for Board`, `✓ Resolved · you chose Merge`,
+  `✓ Resolved`, `No longer needed`). Without a live picture (helmd not reached yet, an RPC host,
+  an older helmd) a card shows its snapshot, answered items as answered.
+  *Terminal:* Pi's TUI keeps the component a renderer returns and renders every chat component
+  on each frame (Pi 1.6 `CustomEntryComponent`/`CustomMessageComponent`, pi-tui `Container`),
+  redrawing the whole screen when a changed line is above the viewport. So `renderNeedsYou`
+  returns a `LiveNeedsCard` that looks its items up in the ui module's `UiSync` picture on every
+  frame (`setNeedsLookup`; `needsYou.history` on each resync, `resolved` from each
+  `digest.changed`) and rebuilds its text only when the lines change; the digest widget's
+  `requestRender` on every picture change triggers the frame.
+  *The answer line.* The answer now shows inside its card, so a `helm-answer` (still emitted,
+  one per new answer, so the session records when it was given) is drawn as a one-line marker,
+  `↩ You answered Board: Merge  ⚑ above`, that keeps the transcript in order: the captain's
+  reply follows it. The app omits it when the card holding the item is the entry right above,
+  and a click on it scrolls to that card (`Tx::scroll_center_in`). Removing it altogether would
+  leave a captain's "Merged." reply with nothing before it when the card is far up the
+  transcript.
 - **Bridge (TUI).** The widget marks open items `⚑` and answered ones `✓` (`answered` on the
   right); the header counts only open items (`2 need you`, then `1 answered`) and ends with
   `/needs or alt+n to answer`. `/needs` (and the `alt+n` shortcut) opens an overlay
@@ -856,8 +894,9 @@ they are shown, without taking over the screen: nothing opens unless the user op
   options (Enter or 1–9 sends; Tab adds a note), "Write an answer…", show the linked thread or the
   captain's thread. Esc goes back, then closes. `/needs <id> <words>` answers without the overlay
   (an option when the words match its label). The `⚑ <captain> needs you` block lists each
-  item's options and answered state; every `digest.changed` carrying an answer the bridge has not
-  seen becomes a `helm-answer` entry (`↩ You answered <captain> ⚑ "<item>"`), whichever client
+  item's options and its state now (see "Cards follow their items" above); every
+  `digest.changed` carrying an answer the bridge has not seen becomes a `helm-answer` entry
+  (drawn as the marker `↩ You answered <captain>: <choice>  ⚑ above`), whichever client
   answered. Answers already on items when the bridge starts are not shown again.
 - **App.** A needs-you strip above the composer (above the activity strip), a `⚑ N` badge on the
   sidebar's bridge row, and clickable items in the strip, the transcript's needs-you cards and
@@ -982,7 +1021,7 @@ Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
 bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (bridge and
-CLI),
+CLI), `needsYou.history` (bridge, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
 `daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`.
@@ -1039,7 +1078,8 @@ transcript straight from the session file.
 
 Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `captain.reply`
 (with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, and `error` when the run failed after
-some text), `captain.message`, `digest.changed`,
+some text), `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
+items the change took off the open list),
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
 `daemon.started` (with the threads marked `interrupted`), `daemon.stopping`, `settings.changed`
 (the classifier credentials changed; field names only). Each has `seq`,
@@ -1125,8 +1165,10 @@ rune-kit's shell with the OpenCode theme:
   state, headline, and count of unanswered needs-you items;
   footer with helmd's state, running and waiting threads, and total cost.
 - **Bridge pane:** the transcript (user messages, the bridge model's answers as Markdown, routing
-  lines, captain replies as Markdown cards, needs-you lists, answers, notices), the needs-you
-  strip and the answer panel (see "Answering needs-you items"), the live stream of the
+  lines, captain replies as Markdown cards, needs-you cards with each item's state now from
+  `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`app/src/needs.rs`
+  `card`), answer markers, notices), the needs-you strip and the answer panel (see "Answering
+  needs-you items"), the live stream of the
   bridge model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
   Images pasted (⌘V: a screenshot, or image files copied in Finder) or dropped on the composer
   wait above the field as thumbnails with a remove button and go with the message
