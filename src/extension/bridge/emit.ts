@@ -163,7 +163,11 @@ export class ThreadEmitter {
 		else this.sink.appendEntry(HELM_MESSAGE.needsYou, details);
 	}
 
-	/** The user answered a needs-you item: an entry (the captain's reply follows as a reply). */
+	/**
+	 * The user answered a needs-you item: an entry (the captain's reply follows as a reply). The
+	 * answer itself shows inside the needs-you card, which follows its items; renderers draw this
+	 * as a one-line marker of when it was given.
+	 */
 	answer(details: HelmAnswerDetails): void {
 		this.sink.appendEntry(HELM_MESSAGE.answer, details);
 	}

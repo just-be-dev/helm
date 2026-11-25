@@ -17,6 +17,7 @@ import { existsSync } from "node:fs";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ThreadReadResult } from "../../protocol/methods.ts";
 import type { CaptainDigest, Thread } from "../../protocol/model.ts";
+import { indexRecords, type NeedsYouRecordIndex } from "../../protocol/needs-you.ts";
 import type { HelmExtension } from "../context.ts";
 import { HELM_MESSAGE, type HelmRoutedDetails, UI_COMMANDS, UI_KEYS } from "../shared/messages.ts";
 import { routerLink } from "../shared/router-link.ts";
@@ -32,6 +33,7 @@ import {
 	threadText,
 } from "./dashboard-model.ts";
 import { captainCompletions, matchCaptains, matchThreads, threadCompletions } from "./match.ts";
+import { setNeedsLookup } from "./needs-card.ts";
 import { NEEDS_SHORTCUT, type NeedEntry, needEntries, needsText } from "./needs-model.ts";
 import { type NeedsActions, NeedsView } from "./needs-view.ts";
 import {
@@ -83,6 +85,9 @@ class BridgeUi {
 				this.safe(() =>
 					ctx.ui.setWidget(UI_KEYS.activityWidget, (tui, theme) => new ActivityWidget(tui, theme, this.activity)),
 				);
+				// Needs-you cards in the thread follow their items; the digest widget's
+				// requestRender on every picture change redraws them.
+				setNeedsLookup(() => this.needsLookup());
 			} else {
 				this.offActivity = this.activity.onChange(() => this.publishActivity());
 			}
@@ -103,9 +108,24 @@ class BridgeUi {
 		this.safe(() => this.ctx.ui.setWidget(UI_KEYS.activityWidget, lines.length ? lines : undefined));
 	}
 
+	private recordIndex: { from: unknown; index: NeedsYouRecordIndex } | undefined;
+
+	/** What the needs-you cards look their items up in, once there is a picture. */
+	private needsLookup(): { captains: CaptainDigest[]; records: NeedsYouRecordIndex } | undefined {
+		const snap = this.sync.snapshot;
+		if (snap.syncedAt === undefined) return undefined;
+		let cached = this.recordIndex;
+		if (!cached || cached.from !== snap.needsHistory) {
+			cached = { from: snap.needsHistory, index: indexRecords(snap.needsHistory) };
+			this.recordIndex = cached;
+		}
+		return { captains: snap.captains, records: cached.index };
+	}
+
 	async stop(): Promise<void> {
 		if (this.stopped) return;
 		this.stopped = true;
+		setNeedsLookup(undefined);
 		if (this.rpcTimer) clearTimeout(this.rpcTimer);
 		this.offSync?.();
 		this.offActivity?.();
