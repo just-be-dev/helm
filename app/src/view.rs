@@ -777,13 +777,11 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             let open = d.items.iter().filter(|i| i.answer.is_none()).count();
-            let title = if d.items.is_empty() {
-                format!("{} needs nothing from you now", d.captain_name)
-            } else if open == 0 {
-                format!("{}: answered, waiting for the captain", d.captain_name)
-            } else {
-                format!("{} needs you", d.captain_name)
-            };
+            if d.items.is_empty() {
+                return None;
+            }
+            let title =
+                if open == 0 { format!("{}: answered, waiting for the captain", d.captain_name) } else { format!("{} needs you", d.captain_name) };
             let mut card = col()
                 .key(key.clone())
                 .w_full()
@@ -1543,5 +1541,18 @@ mod tests {
         let s = App::default();
         let k = rune_theme_opencode::kit(false);
         assert!(needs_strip(&s, k).is_none());
+    }
+
+    #[test]
+    fn emptied_needs_you_item_renders_nothing() {
+        let s = App::default();
+        let k = rune_theme_opencode::kit(false);
+        let item: BridgeItem = serde_json::from_value(serde_json::json!({
+            "entryId": "e1", "timestamp": "2026-11-24T17:34:01Z", "role": "helm", "customType": "helm-needs-you",
+            "text": "Board needs nothing from you now",
+            "details": { "captainId": "c1", "captainName": "Board", "items": [], "added": [], "changed": [] }
+        }))
+        .unwrap();
+        assert!(item_view(&s, k, &item).is_none());
     }
 }
