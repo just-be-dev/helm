@@ -17,7 +17,9 @@
  * bridge model is streaming, Pi 1.5.2 holds such messages until the current turn ends (and drops
  * them if the bridge quits first). So while it streams, a message item is shown at once as an
  * entry, and its copy for the model's context is sent hidden (`display: false`): Pi appends it
- * when the turn ends. Shown once, persisted at once, and still in the model's context.
+ * when the turn ends. Shown once, persisted at once, and still in the model's context. Readers of
+ * the session file (helmd's bridge host) skip hidden Helm messages for the same reason, and a
+ * hosted bridge sends no `ui.notify` copy of the entry (the host shows the entry itself).
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -105,9 +107,15 @@ export function noticeContent(d: HelmNoticeDetails): string {
 export class ThreadEmitter {
 	private readonly sink: ThreadSink;
 	private ctx: EmitterContext | undefined;
+	/**
+	 * The host shows the thread's entries itself (helmd's bridge host reads the session file for
+	 * the app), so an entry needs no `ui.notify` copy: that copy would be a second line.
+	 */
+	private readonly hostShowsEntries: boolean;
 
-	constructor(sink: ThreadSink) {
+	constructor(sink: ThreadSink, options: { hostShowsEntries?: boolean } = {}) {
 		this.sink = sink;
+		this.hostShowsEntries = options.hostShowsEntries ?? false;
 	}
 
 	/** The current context (set on every session_start / handler). */
@@ -142,8 +150,8 @@ export class ThreadEmitter {
 			// Shown now as an entry; the model's copy goes in hidden and Pi appends it after the turn.
 			this.sink.appendEntry(customType, details);
 			this.sink.sendMessage({ customType, content, display: false, details }, { triggerTurn: false });
-			// RPC hosts run no renderers for entries: give them the text too.
-			if (!this.tui()) this.notify(content, "info");
+			// RPC hosts run no renderers for entries: give them the text too (unless the host shows entries).
+			if (!this.tui() && !this.hostShowsEntries) this.notify(content, "info");
 			return;
 		}
 		this.sink.sendMessage({ customType, content, display: true, details }, { triggerTurn: false });

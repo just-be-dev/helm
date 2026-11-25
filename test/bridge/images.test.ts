@@ -8,10 +8,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { toBridgeItem } from "../../src/daemon/bridge-host/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { Bridge } from "../../src/extension/bridge/bridge.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
 import { extractImagePaths, isSlashCommand } from "../../src/extension/bridge/images.ts";
+import { ENV } from "../../src/protocol/env.ts";
 import { registerBridge } from "../../src/extension/bridge/index.ts";
 import { ROUTE_HINT } from "../../src/extension/bridge/prompt.ts";
 import type { RouteScores } from "../../src/extension/bridge/router.ts";
@@ -225,5 +227,91 @@ describe("bridge: routing messages with images", () => {
 		assert.equal(send.text, "[image: to.jpg] put this in the guide");
 		assert.equal(send.images?.[0]?.mimeType, "image/jpeg");
 		assert.equal(routedDetails()?.images?.[0]?.name, "to.jpg");
+	});
+});
+
+/**
+ * Helm.app regression: a message with pasted images escalated to the bridge model and routed by
+ * helm_route showed three times in the app's transcript: the routed entry (appended at once, the
+ * model being mid-turn), a `ui.notify` copy of it (a host notice), and the hidden model copy Pi
+ * appends after the turn. Each message must show once, whichever path routes it.
+ */
+describe("bridge: one routed item per message in the app's transcript", () => {
+	let home: string;
+	let cleanup: () => void;
+	let daemon: RunningDaemon | undefined;
+	let world: FakeCaptains;
+	let pi: FakePi;
+	let helm: ReturnType<typeof testHelm>;
+	let classifier: ScriptedClassifier;
+	const saved = process.env[ENV.bridgeHosted];
+
+	/** What helmd's bridge host serves the app: the session's entries as items, plus host notices. */
+	const routedItems = () =>
+		pi.entries.map((e) => toBridgeItem(e as never)).filter((i) => i?.customType === HELM_MESSAGE.routed);
+	const routedNotices = () => pi.rec.notifications.filter((n) => n.message.startsWith("→"));
+
+	beforeEach(async () => {
+		({ home, cleanup } = tempHome("helm-brone-"));
+		process.env[ENV.bridgeHosted] = "1";
+		world = new FakeCaptains();
+		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
+		world.add("helm", "Helm", "The Helm codebase");
+		daemon = await startDaemon({
+			home,
+			env: testEnv(home),
+			plugins: [world.plugin],
+			logger: createMemoryLogger(),
+			piChildFactory: new FakePiWorld().factory,
+		});
+		classifier = new ScriptedClassifier();
+		pi = new FakePi();
+		// helmd's bridge host runs Pi in RPC mode.
+		const rpc = pi.ctx({ mode: "rpc" });
+		pi.ctx = () => rpc;
+		helm = testHelm(home);
+		const bridge = registerBridge(pi.api, helm, { createClassifier: () => classifier, catchUpTimeoutMs: 300 });
+		await pi.emit("session_start", { type: "session_start", reason: "startup" });
+		await bridge.eventsReady;
+	});
+
+	afterEach(async () => {
+		if (saved === undefined) delete process.env[ENV.bridgeHosted];
+		else process.env[ENV.bridgeHosted] = saved;
+		await helm.dispose();
+		await daemon?.shutdown("test end");
+		daemon = undefined;
+		cleanup();
+	});
+
+	it("a held-image message forwarded by helm_route mid-turn: one routed item, no notice copy", async () => {
+		classifier.answer = () => scores({ board: 0.5, helm: 0.5 });
+		const images = [png(1576, 194, "a"), png(1584, 586, "b")].map((p) => ({
+			type: "image" as const,
+			mimeType: "image/png",
+			data: b64(p),
+		}));
+		const text = "When a historical card is resolved, it should collapse in the transcript";
+		assert.equal((await pi.input(text, { images, source: "rpc" })).action, "continue");
+		pi.streaming = true; // the bridge model's turn: helm_route runs inside it
+		await pi.tools.get("helm_route")!.execute("t1", { captain: "helm", message: `${text}, keeping its answer.` });
+		assert.equal(world.sends[0]?.images?.length, 2);
+		pi.streaming = false; // Pi now appends the hidden copy for the model's context
+		const items = routedItems();
+		assert.equal(items.length, 1, "shown once");
+		assert.equal((items[0]?.details as HelmRoutedDetails | undefined)?.images?.length, 2);
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 1, "the model still gets its copy");
+		assert.deepEqual(routedNotices(), [], "no ui.notify copy: the host shows the entry");
+	});
+
+	it("the classifier and @address paths still show one routed item each", async () => {
+		classifier.answer = () => scores({ board: 0.95, helm: 0.03, unclear: 0.02 });
+		assert.equal((await pi.input("the header overlaps the sidebar")).action, "handled");
+		assert.equal(routedItems().length, 1);
+		pi.streaming = true; // typed while the bridge model runs
+		assert.equal((await pi.input("@helm look at this", { source: "rpc" })).action, "handled");
+		pi.streaming = false;
+		assert.equal(routedItems().length, 2);
+		assert.deepEqual(routedNotices(), []);
 	});
 });
