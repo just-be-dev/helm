@@ -3,7 +3,13 @@
  * minimal ExtensionAPI that records what the bridge does, and an ExtensionContext.
  */
 
-import type { ExtensionAPI, ExtensionContext, InputEvent, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type {
+	AutocompleteProviderFactory,
+	ExtensionAPI,
+	ExtensionContext,
+	InputEvent,
+	SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import { HelmClient } from "../../src/client/index.ts";
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/index.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
@@ -245,6 +251,8 @@ export interface Recorded {
 	notifications: Array<{ message: string; type?: string }>;
 	status: Map<string, string | undefined>;
 	editorText: string[];
+	/** Factories passed to `ctx.ui.addAutocompleteProvider`, in order. */
+	autocomplete: AutocompleteProviderFactory[];
 }
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
@@ -254,7 +262,14 @@ export class FakePi {
 	readonly handlers = new Map<string, Handler[]>();
 	readonly tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
 	readonly commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
-	readonly rec: Recorded = { messages: [], entries: [], notifications: [], status: new Map(), editorText: [] };
+	readonly rec: Recorded = {
+		messages: [],
+		entries: [],
+		notifications: [],
+		status: new Map(),
+		editorText: [],
+		autocomplete: [],
+	};
 	activeTools = ["read", "bash", "edit", "write"];
 	/** Every registered tool: Pi's built-ins, then extension tools in registration order. */
 	readonly allTools = ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"];
@@ -333,6 +348,7 @@ export class FakePi {
 				confirm: async () => true,
 				input: async () => undefined,
 				setEditorText: (text: string) => rec.editorText.push(text),
+				addAutocompleteProvider: (factory: AutocompleteProviderFactory) => rec.autocomplete.push(factory),
 			},
 			sessionManager: { getBranch: () => [...this.entries], getEntries: () => [...this.entries] },
 			modelRegistry: {},

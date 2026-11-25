@@ -900,6 +900,9 @@ export class Bridge {
 
 		const onEvent = (event: HelmEvent): void => {
 			if (this.stopped) return;
+			// Stored classifier credentials changed (the Helm app's Settings): Pi re-reads auth.json
+			// itself; drop the cached classifier choice so the next message looks again.
+			if (event.type === "settings.changed") this.resetClassifier();
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
 			const displays = interpretEvent(event, this.state, isCatchUp);
 			if (isCatchUp) {

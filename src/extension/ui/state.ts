@@ -179,6 +179,7 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 		case "thread.report":
 		case "schedule.fired":
 		case "daemon.stopping":
+		case "settings.changed":
 			return { snapshot: next, resync: event.captainId !== undefined && captainIndex < 0, changed: false };
 		default:
 			// An event type newer than this build: be safe.

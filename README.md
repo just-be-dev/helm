@@ -78,7 +78,8 @@ $ helm doctor
 (Paths differ on your machine.) A `✗` line is something to fix; `!` is a warning. The `!` on
 classifier credentials is the normal state on a fresh install, and it is fine: without a
 classifier, every message you do not address to a captain is routed by the bridge's own model,
-at the price of one model turn each. Setting up the classifier is optional; see
+at the price of one model turn each. Setting up the classifier is optional: enter a provider key
+in the Helm app's Settings (⌘,), or see
 [the guide](docs/guide.md#the-clef-classifier-through-cloudflare-ai-gateway).
 
 ## Before you start: cost and trust

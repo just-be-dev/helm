@@ -1,0 +1,495 @@
+//! Settings: the provider credentials the bridge router's classifier needs, entered here instead
+//! of in environment variables. helmd stores them in Pi's auth.json (`settings.setCredentials`)
+//! and answers only whether each is set (`settings.get`); a secret typed here is sent once and
+//! then dropped from the field (Rune's secure `TextEdit` wipes its buffers).
+//!
+//! "Test" sends `/helm-doctor --live` to the bridge the app hosts and shows its answer.
+
+use std::collections::{HashMap, HashSet};
+
+use rune::{Color, El, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
+use serde_json::{Map, Value, json};
+
+use crate::client::{RpcError, codes};
+use crate::protocol::{ClassifierCandidateStatus, CredentialStatus, SettingsGetResult};
+use crate::state::{App, View};
+
+/// A group of fields saved together.
+pub struct Group {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub blurb: &'static str,
+    pub fields: &'static [&'static str],
+}
+
+pub const CLOUDFLARE: Group = Group {
+    key: "cloudflare",
+    title: "Cloudflare Workers AI",
+    blurb: "Clef and Clef Flash, the default classifiers. An API token that may run Workers AI, and your account ID.",
+    fields: &["cloudflareApiKey", "cloudflareAccountId"],
+};
+pub const GATEWAY: Group = Group {
+    key: "gateway",
+    title: "Cloudflare AI Gateway",
+    blurb: "Optional: send the Workers AI calls through a gateway. Without a token the Cloudflare API key authenticates to it.",
+    fields: &["cloudflareGatewayId", "cloudflareGatewayToken"],
+};
+pub const OPENROUTER: Group = Group { key: "openrouter", title: "OpenRouter", blurb: "Clef through OpenRouter.", fields: &["openrouterApiKey"] };
+pub const TYPESAFE: Group = Group { key: "typesafe", title: "TypeSafe", blurb: "Jev, TypeSafe's classifier.", fields: &["typesafeApiKey"] };
+
+const SECRET_FIELDS: &[&str] = &["cloudflareApiKey", "cloudflareGatewayToken", "openrouterApiKey", "typesafeApiKey"];
+const GATEWAY_FIELDS: &[&str] = &["cloudflareGatewayId", "cloudflareGatewayToken"];
+const TEST_COMMAND: &str = "/helm-doctor --live";
+
+fn blank(field: &str) -> rune::TextEdit {
+    let edit = rune::TextEdit::new("");
+    if SECRET_FIELDS.contains(&field) { edit.secure() } else { edit }
+}
+
+#[derive(Default)]
+pub struct Settings {
+    pub result: Option<SettingsGetResult>,
+    pub loading: bool,
+    pub edits: HashMap<&'static str, rune::TextEdit>,
+    pub show_gateway: bool,
+    pub saving: Option<&'static str>,
+    pub error: Option<String>,
+    pub saved: Option<String>,
+    /// Notice ids that existed when Test was pressed; the answer is the first new doctor notice.
+    pub test_before: Option<HashSet<String>>,
+    pub test_error: Option<String>,
+}
+
+impl Settings {
+    pub fn edit(&self, field: &str) -> Option<&rune::TextEdit> {
+        self.edits.get(field)
+    }
+
+    pub fn status(&self, field: &str) -> Option<&CredentialStatus> {
+        self.result.as_ref()?.credentials.iter().find(|c| c.field == field)
+    }
+
+    /// The `set` object for a group: the trimmed, non-empty values typed into its fields.
+    pub fn typed(&self, fields: &[&str]) -> Map<String, Value> {
+        let mut set = Map::new();
+        for field in fields {
+            if let Some(edit) = self.edits.get(field) {
+                let value = edit.text.trim();
+                if !value.is_empty() {
+                    set.insert((*field).to_string(), Value::String(value.to_string()));
+                }
+            }
+        }
+        set
+    }
+}
+
+fn settings_error(e: &RpcError) -> String {
+    match e.code {
+        codes::OFFLINE => "not connected to helmd".into(),
+        codes::METHOD_NOT_FOUND | NOT_IMPLEMENTED => {
+            "this helmd is older than the app and has no Settings: restart it (helm daemon stop, then helm daemon start)".into()
+        }
+        _ => e.message.clone(),
+    }
+}
+
+const NOT_IMPLEMENTED: i64 = -32000;
+
+fn edits_for(fields: &'static [&'static str]) -> impl Iterator<Item = (&'static str, rune::TextEdit)> {
+    fields.iter().map(|f| (*f, blank(f)))
+}
+
+/// The newest notice from `/helm-doctor` that arrived after Test was pressed.
+pub fn doctor_answer<'a>(notices: &'a [crate::protocol::BridgeNotice], before: &HashSet<String>) -> Option<&'a str> {
+    notices.iter().rev().find(|n| !before.contains(&n.id) && n.text.starts_with("Helm doctor")).map(|n| n.text.as_str())
+}
+
+impl App {
+    fn settings_call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, crate::client::Reply) + Send + 'static) {
+        if let Some(client) = &self.client {
+            client.call(method, params, done)
+        }
+    }
+
+    pub fn open_settings(&mut self) {
+        self.select(View::Settings);
+        self.load_settings();
+    }
+
+    pub fn load_settings(&mut self) {
+        if self.settings.edits.is_empty() {
+            for group in [&CLOUDFLARE, &GATEWAY, &OPENROUTER, &TYPESAFE] {
+                self.settings.edits.extend(edits_for(group.fields));
+            }
+        }
+        if self.settings.loading {
+            return;
+        }
+        self.settings.loading = true;
+        self.settings_call("settings.get", json!({}), |s, _, reply| {
+            s.settings.loading = false;
+            match reply {
+                Ok(v) => s.apply_settings(v),
+                Err(e) => s.settings.error = Some(settings_error(&e)),
+            }
+        });
+    }
+
+    fn apply_settings(&mut self, v: Value) {
+        let result: SettingsGetResult = serde_json::from_value(v).unwrap_or_default();
+        // Open the gateway section when one is configured.
+        if result.credentials.iter().any(|c| GATEWAY_FIELDS.contains(&c.field.as_str()) && (c.stored || c.environment)) {
+            self.settings.show_gateway = true;
+        }
+        self.settings.result = Some(result);
+    }
+
+    /// Store what was typed into a group's fields.
+    pub fn save_group(&mut self, group: &'static Group) {
+        let set = self.settings.typed(group.fields);
+        if set.is_empty() {
+            return;
+        }
+        self.store_credentials(group.key, json!({ "set": set }), group.fields);
+    }
+
+    pub fn clear_field(&mut self, field: &'static str) {
+        self.store_credentials(field, json!({ "clear": [field] }), &[]);
+    }
+
+    fn store_credentials(&mut self, what: &'static str, params: Value, typed: &'static [&'static str]) {
+        if !self.connected() {
+            self.settings.error = Some("not connected to helmd".into());
+            return;
+        }
+        self.settings.saving = Some(what);
+        self.settings.error = None;
+        self.settings.saved = None;
+        self.settings_call("settings.setCredentials", params, move |s, _, reply| {
+            s.settings.saving = None;
+            match reply {
+                Ok(v) => {
+                    // The secrets were sent; drop them from the fields.
+                    for field in typed {
+                        s.settings.edits.insert(field, blank(field));
+                    }
+                    let changed = v.get("changed").and_then(Value::as_array).map_or(0, Vec::len);
+                    s.settings.saved = Some(if changed == 0 {
+                        "Nothing changed.".into()
+                    } else {
+                        "Saved. The bridge uses it from the next message; no restart needed.".into()
+                    });
+                    s.apply_settings(v);
+                }
+                Err(e) => s.settings.error = Some(settings_error(&e)),
+            }
+        });
+    }
+
+    /// Ask the hosted bridge for `/helm-doctor --live`; its notice is the answer.
+    pub fn test_classifier(&mut self) {
+        self.settings.test_error = None;
+        self.settings.test_before = Some(self.bridge.notices.iter().map(|n| n.id.clone()).collect());
+        self.settings_call("bridge.send", json!({ "text": TEST_COMMAND }), |s, _, reply| {
+            if let Err(e) = reply {
+                s.settings.test_before = None;
+                s.settings.test_error = Some(crate::state::bridge_error_text(&e));
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------- view
+
+fn label(k: &Kit, t: &str) -> El {
+    text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
+}
+
+/// What to say about a field's stored state.
+pub fn field_state(c: &CredentialStatus) -> String {
+    if c.stored_kind.as_deref() == Some("oauth") {
+        return "signed in with /login (pi auth logout openrouter to use a key)".into();
+    }
+    let env_wins = GATEWAY_FIELDS.contains(&c.field.as_str());
+    match (c.stored, c.environment) {
+        (true, true) if env_wins => format!("set; helmd's environment ({}) wins for this one", c.env),
+        (true, true) => format!("set (overrides {} in helmd's environment)", c.env),
+        (true, false) => match &c.value {
+            Some(v) => format!("set: {v}"),
+            None => "set".into(),
+        },
+        (false, true) => format!("from helmd's environment ({})", c.env),
+        (false, false) => format!("not set ({})", c.env),
+    }
+}
+
+fn state_color(k: &Kit, c: &CredentialStatus) -> Color {
+    if c.stored || c.environment { k.c.success.icon } else { k.c.text_faint }
+}
+
+fn field_row(s: &App, k: &Kit, field: &'static str, group: &'static Group) -> El {
+    let status = s.settings.status(field);
+    let title = status.map_or(field.to_string(), |c| c.label.clone());
+    let mut head = row().w_full().gap(8.0).center_y().child(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base));
+    if let Some(c) = status {
+        head = head.child(text(field_state(c)).font(k.ty.small).color(state_color(k, c)).truncate().grow(1.0).shrink());
+        if c.stored && c.stored_kind.is_none() {
+            head = head.child(
+                Button::new("Clear")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .disabled(s.settings.saving.is_some())
+                    .on_press(move |s: &mut App| s.clear_field(field))
+                    .build(k)
+                    .key(format!("settings-clear-{field}")),
+            );
+        }
+    }
+    let secret = SECRET_FIELDS.contains(&field);
+    let stored = status.is_some_and(|c| c.stored);
+    let placeholder = match (secret, stored, field) {
+        (_, true, _) => "stored; type a new value to replace it",
+        (true, false, _) => "paste the key",
+        (false, false, "cloudflareAccountId") => "the account ID from the Cloudflare dashboard",
+        (false, false, _) => "the gateway's name",
+    };
+    let editable = status.is_none_or(|c| c.stored_kind.is_none());
+    let mut c = col().key(format!("settings-field-{field}")).w_full().gap(6.0).child(head);
+    if let Some(edit) = s.settings.edit(field) {
+        let mut input = TextInput::new(edit)
+            .label(title)
+            .placeholder(placeholder.to_string())
+            .width(None)
+            .disabled(!s.connected() || !editable)
+            .on_edit(move |s: &mut App| s.settings.edits.entry(field).or_insert_with(|| blank(field)))
+            .on_submit(move |s: &mut App, _: &mut Tx| s.save_group(group));
+        if secret {
+            input = input.secure();
+        }
+        c = c.child(input.build(k).key(format!("settings-input-{field}")));
+    }
+    c
+}
+
+fn group_view(s: &App, k: &Kit, group: &'static Group) -> El {
+    let mut c = col()
+        .key(format!("settings-group-{}", group.key))
+        .w_full()
+        .gap(10.0)
+        .px(16.0)
+        .py(14.0)
+        .radius(10.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, k.c.border_weak)
+        .child(text(group.title).font(k.ty.body_medium).color(k.c.text_strong))
+        .child(text(group.blurb).font(k.ty.small).color(k.c.text_muted).wrap());
+    for field in group.fields {
+        c = c.child(field_row(s, k, field, group));
+    }
+    let typed = !s.settings.typed(group.fields).is_empty();
+    let saving = s.settings.saving == Some(group.key);
+    c.child(
+        row().w_full().justify_end().child(
+            Button::new(if saving { "Saving…" } else { "Save" })
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Small)
+                .disabled(!typed || s.settings.saving.is_some() || !s.connected())
+                .on_press(move |s: &mut App| s.save_group(group))
+                .build(k)
+                .key(format!("settings-save-{}", group.key)),
+        ),
+    )
+}
+
+fn candidate_text(c: &ClassifierCandidateStatus) -> (String, bool) {
+    match c.status.as_str() {
+        "ready" => {
+            let from = match c.source.as_deref() {
+                Some("environment") => "helmd's environment",
+                Some("login") => "/login",
+                _ => "Settings",
+            };
+            (format!("credentials set ({from})"), true)
+        }
+        "no-credentials" if !c.missing.is_empty() => (format!("no credentials: {} missing", c.missing.join(", ")), false),
+        "no-credentials" => ("no credentials".into(), false),
+        "unchecked" => ("not managed here; /helm-doctor tells".into(), false),
+        "invalid" => ("not provider/id".into(), false),
+        other => (other.to_string(), false),
+    }
+}
+
+fn classifiers_view(s: &App, k: &Kit) -> El {
+    let mut c =
+        col().key("settings-classifiers").w_full().gap(8.0).child(label(k, "Classifier candidates (router.classifiers, first ready one is used)"));
+    let candidates = s.settings.result.as_ref().map(|r| r.classifiers.as_slice()).unwrap_or_default();
+    for (i, cand) in candidates.iter().enumerate() {
+        let (line, ok) = candidate_text(cand);
+        c = c.child(
+            row()
+                .key(format!("settings-candidate-{i}"))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(rune::el().size(7.0, 7.0).radius(3.5).fill(if ok { k.c.success.icon } else { k.c.warning.icon }))
+                .child(text(cand.model.clone()).font(k.ty.small.mono()).color(k.c.text_base).truncate().shrink())
+                .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink()),
+        );
+    }
+    let waiting = s.settings.test_before.is_some();
+    let answer = s.settings.test_before.as_ref().and_then(|before| doctor_answer(&s.bridge.notices, before));
+    c = c.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text("Test asks the bridge for /helm-doctor --live: one real classifier call.")
+                    .font(k.ty.small)
+                    .color(k.c.text_faint)
+                    .wrap()
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(
+                Button::new(if waiting && answer.is_none() { "Testing…" } else { "Test" })
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .disabled(!s.connected() || (waiting && answer.is_none()))
+                    .on_press(|s: &mut App| s.test_classifier())
+                    .build(k)
+                    .key("settings-test"),
+            ),
+    );
+    if let Some(err) = &s.settings.test_error {
+        c = c.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
+    }
+    if let Some(answer) = answer {
+        c = c.child(
+            text(answer.to_string())
+                .key("settings-test-answer")
+                .font(k.ty.small.mono())
+                .color(k.c.text_muted)
+                .wrap_anywhere()
+                .selectable(true)
+                .px(10.0)
+                .py(8.0)
+                .radius(6.0)
+                .fill(k.c.surface_weak),
+        );
+    }
+    c
+}
+
+pub fn settings_pane(s: &App, k: &Kit) -> El {
+    let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
+    let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
+    body = body.child(
+        col()
+            .gap(6.0)
+            .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
+            .child(
+                text(format!(
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where every Pi process finds them, the bridge in a terminal included. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable."
+                ))
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+            ),
+    );
+    if !s.connected() {
+        body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.warning.icon));
+    }
+    if let Some(err) = &s.settings.error {
+        body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+    } else if let Some(saved) = &s.settings.saved {
+        body = body.child(text(saved.clone()).key("settings-saved").font(k.ty.small).color(k.c.success.icon).wrap());
+    }
+    body = body.child(classifiers_view(s, k));
+    body = body.child(group_view(s, k, &CLOUDFLARE));
+    let toggle = Button::new(if s.settings.show_gateway { "Hide AI Gateway" } else { "Use Cloudflare AI Gateway…" })
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut App| s.settings.show_gateway = !s.settings.show_gateway)
+        .build(k)
+        .key("settings-gateway-toggle");
+    body = body.child(row().child(toggle));
+    if s.settings.show_gateway {
+        body = body.child(group_view(s, k, &GATEWAY));
+    }
+    body = body.child(group_view(s, k, &OPENROUTER)).child(group_view(s, k, &TYPESAFE));
+    let scroll = col()
+        .key("settings-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .child(col().w_full().items_center().child(body));
+    col().key("settings-pane").w_full().h_full().min_h(0.0).child(scroll)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::BridgeNotice;
+
+    fn status(field: &str, stored: bool, environment: bool) -> CredentialStatus {
+        CredentialStatus { field: field.into(), env: "ENV".into(), stored, environment, ..Default::default() }
+    }
+
+    #[test]
+    fn typed_values_are_trimmed_and_empty_ones_skipped() {
+        let mut s = Settings::default();
+        s.edits.insert("cloudflareApiKey", rune::TextEdit::new("  key-FAKE  ").secure());
+        s.edits.insert("cloudflareAccountId", rune::TextEdit::new("   "));
+        let set = s.typed(CLOUDFLARE.fields);
+        assert_eq!(Value::Object(set), json!({ "cloudflareApiKey": "key-FAKE" }));
+    }
+
+    #[test]
+    fn secret_fields_start_secure() {
+        assert!(blank("openrouterApiKey").is_secure());
+        assert!(blank("cloudflareGatewayToken").is_secure());
+        assert!(!blank("cloudflareAccountId").is_secure());
+    }
+
+    #[test]
+    fn field_states_say_where_a_value_comes_from() {
+        assert_eq!(field_state(&status("typesafeApiKey", false, false)), "not set (ENV)");
+        assert_eq!(field_state(&status("typesafeApiKey", false, true)), "from helmd's environment (ENV)");
+        assert_eq!(field_state(&status("typesafeApiKey", true, true)), "set (overrides ENV in helmd's environment)");
+        assert_eq!(field_state(&status("cloudflareGatewayId", true, true)), "set; helmd's environment (ENV) wins for this one");
+        let mut id = status("cloudflareAccountId", true, false);
+        id.value = Some("acc".into());
+        assert_eq!(field_state(&id), "set: acc");
+        let mut oauth = status("openrouterApiKey", true, false);
+        oauth.stored_kind = Some("oauth".into());
+        assert!(field_state(&oauth).contains("/login"));
+    }
+
+    #[test]
+    fn settings_parse_without_secret_values() {
+        let v = json!({
+            "credentials": [{ "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false }],
+            "classifiers": [{ "model": "typesafe/jev-latest", "provider": "typesafe", "status": "no-credentials", "missing": ["TypeSafe API key"] }],
+            "authFile": "/tmp/auth.json",
+            "changed": ["cloudflareApiKey"]
+        });
+        let r: SettingsGetResult = serde_json::from_value(v).unwrap();
+        assert!(r.credentials[0].stored && r.credentials[0].value.is_none());
+        assert_eq!(candidate_text(&r.classifiers[0]), ("no credentials: TypeSafe API key missing".to_string(), false));
+    }
+
+    #[test]
+    fn the_test_answer_is_the_first_new_doctor_notice() {
+        let n = |id: &str, text: &str| BridgeNotice { id: id.into(), text: text.into(), ..Default::default() };
+        let notices = vec![n("a", "Helm doctor\nold"), n("b", "something else"), n("c", "Helm doctor\nlive call: ok")];
+        let before: HashSet<String> = ["a".to_string()].into();
+        assert_eq!(doctor_answer(&notices, &before), Some("Helm doctor\nlive call: ok"));
+        let all: HashSet<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(doctor_answer(&notices, &all), None);
+    }
+}

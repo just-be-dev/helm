@@ -12,4 +12,5 @@ export * from "./events.ts";
 export * from "./jsonrpc.ts";
 export * from "./methods.ts";
 export * from "./model.ts";
+export * from "./settings.ts";
 export * from "./version.ts";

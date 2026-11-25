@@ -235,7 +235,16 @@ wins.
    `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
-   there (`@board !steer stop that`); RPC hosts can use either order.
+   there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
+   the start of a message opens a list of captains in the bridge's editor (an autocomplete
+   provider stacked on Pi's, `src/extension/bridge/mentions.ts`) and in the app's composer
+   (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
+   `@<alias or id> `; when the router would not resolve what was typed, the last row says that
+   sending creates the captain (or that the name is archived). Both lists accept everything
+   `matchCaptains` accepts, so the captain a send would reach is always listed. *Decided:* Pi's
+   own `@` completion attaches files, so in the TUI the captains come first and Pi's file matches
+   for the same prefix follow; `@` elsewhere in a message, or a path token (`@src/`), is left to
+   Pi alone.
 3. **Classifier.** One call to a classifier model (Cloudflare **Clef** by default, see
    Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
    which captain spoke last and when, and recent corrections. The question is a `choice` whose
@@ -879,7 +888,23 @@ Methods: `hello`, `status`, `config.get`, `shutdown`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
 bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`,
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
-`routing.log|correct|recent`.
+`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`.
+
+*Settings:* `settings.get` (bridge and CLI) and `settings.setCredentials { set?, clear? }` (CLI
+only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,
+helmd's `src/daemon/settings/`). They are stored in Pi's own `auth.json`
+(`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as `api_key` credentials with an `env` object
+(`cloudflare-workers-ai` + `CLOUDFLARE_ACCOUNT_ID`; `cloudflare-ai-gateway` +
+`CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_GATEWAY_ID` with the gateway token, else the API key, as
+key; `openrouter`; `typesafe`), because that is what every Pi process reads without
+environment variables, the terminal bridge included, and Pi re-reads it when the file changes.
+helmd takes Pi's proper-lockfile lock (`<realpath>.lock` directory), writes atomically with
+mode 0600, keeps every other entry, and refuses values starting with `!` (a Pi command). Results
+carry set/unset flags, the non-secret ids, whether helmd's environment sets each variable, and
+per-candidate credential status; secret values are never returned, logged, or put in errors.
+A change publishes `settings.changed { fields }` (names only); the bridge then drops its cached
+classifier choice. Stored values win over the environment (Pi's precedence), except the gateway
+id/token, where the bridge's environment wins (the classifier's existing order).
 
 WP1 additions to the original list: `config.get` (the bridge and UI need router thresholds and
 widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
@@ -895,7 +920,8 @@ Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `capt
 (with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, and `error` when the run failed after
 some text), `captain.message`, `digest.changed`,
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
-`daemon.started` (with the threads marked `interrupted`), `daemon.stopping`. Each has `seq`,
+`daemon.started` (with the threads marked `interrupted`), `daemon.stopping`, `settings.changed`
+(the classifier credentials changed; field names only). Each has `seq`,
 `time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns
 `{ subscriptionId, headSeq, replayCount }`, then pushes the replay and live events as
 notifications `{"method":"event","params":{"subscriptionId","event"}}`.
@@ -982,6 +1008,10 @@ rune-kit's shell with the OpenCode theme:
 - **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
   with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
   `/to <captain> …` through the bridge, so routing log and replies work as in the chat.
+- **Settings** (⌘, or the sidebar footer, `app/src/settings.rs`): the classifier credentials
+  through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
+  `TextEdit`, cleared after saving), each candidate's credential status, and Test, which sends
+  `/helm-doctor --live` through `bridge.send` and shows the doctor notice it answers with.
 - **Dialogs** the bridge asks are shown as modal sheets; **notices** inline in the chat.
 - It refreshes captains and digests from `events.subscribe` (from the head; history is the
   bridge transcript's job) and re-reads the transcript on `changed`.

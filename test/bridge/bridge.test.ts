@@ -116,6 +116,28 @@ describe("bridge module", () => {
 		assert.equal(pi.rec.status.get(UI_KEYS.routerStatus), "→ Board · started");
 	});
 
+	it("adds an @ mention provider: captains from helmd first, a create row for an unknown name", async () => {
+		assert.equal(pi.rec.autocomplete.length, 1);
+		const current = {
+			getSuggestions: async () => null,
+			applyCompletion: (lines: string[], cursorLine: number, cursorCol: number) => ({ lines, cursorLine, cursorCol }),
+		};
+		const provider = pi.rec.autocomplete[0]!(current);
+		const signal = new AbortController().signal;
+		const all = await provider.getSuggestions(["@"], 0, 1, { signal });
+		assert.deepEqual(
+			all?.items.map((i) => i.label),
+			["@b", "@docs"],
+		);
+		const unknown = await provider.getSuggestions(["@garden"], 0, 7, { signal });
+		assert.deepEqual(
+			unknown?.items.map((i) => i.label),
+			["Create captain “garden”"],
+		);
+		const applied = provider.applyCompletion(["@garden"], 0, 7, unknown!.items[0]!, unknown!.prefix);
+		assert.deepEqual(applied.lines, ["@garden "]);
+	});
+
 	it("routes on a confident classifier and logs its probabilities", async () => {
 		classifier.answer = () => scores({ board: 0.91, docs: 0.05, unclear: 0.04 });
 		assert.equal((await pi.input("the inspector panel overflows on mobile")).action, "handled");
@@ -154,6 +176,17 @@ describe("bridge module", () => {
 		const logged = await waitFor(() => decisions()[0]);
 		assert.equal(logged.classifier?.error, "clef: no credentials");
 		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /classifier is unavailable/u);
+	});
+
+	it("drops its cached classifier when helmd announces changed credentials (settings.changed)", async () => {
+		let resets = 0;
+		const reset = bridge.resetClassifier.bind(bridge);
+		bridge.resetClassifier = () => {
+			resets++;
+			reset();
+		};
+		daemon?.ctx.publish({ type: "settings.changed", fields: ["cloudflareApiKey"] });
+		await waitFor(() => resets === 1);
 	});
 
 	it("with no captains, a plain message escalates and the hint asks the model to offer one", async () => {

@@ -4,6 +4,7 @@
 
 import { defaultBridgeHostPlugin } from "./bridge-host/index.ts";
 import type { DaemonPlugin } from "./context.ts";
+import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 
-export const defaultPlugins: DaemonPlugin[] = [defaultSupervisorPlugin, defaultBridgeHostPlugin];
+export const defaultPlugins: DaemonPlugin[] = [defaultSupervisorPlugin, defaultBridgeHostPlugin, defaultSettingsPlugin];

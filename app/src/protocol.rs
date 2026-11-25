@@ -132,6 +132,20 @@ pub struct Thread {
     pub updated_at: String,
 }
 
+/// `captain.list`: each captain with its digest (the mention list's purposes and aliases).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainListResult {
+    pub captains: Vec<CaptainInfo>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainInfo {
+    pub captain: Captain,
+    pub digest: Digest,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CaptainGetResult {
@@ -327,6 +341,45 @@ pub struct NoticeDetails {
     pub text: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+}
+
+// ---------------------------------------------------------------- settings (src/protocol/settings.ts)
+
+/// One classifier credential: whether it is stored, never its value (ids excepted).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CredentialStatus {
+    pub field: String,
+    pub label: String,
+    pub env: String,
+    pub secret: bool,
+    pub stored: bool,
+    /// Non-secret fields only (account and gateway ids).
+    pub value: Option<String>,
+    /// helmd's environment sets `env`.
+    pub environment: bool,
+    /// "oauth": signed in with `/login`, not editable here.
+    pub stored_kind: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClassifierCandidateStatus {
+    pub model: String,
+    pub provider: Option<String>,
+    /// ready | no-credentials | unchecked | invalid
+    pub status: String,
+    pub missing: Vec<String>,
+    /// settings | environment | login
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsGetResult {
+    pub credentials: Vec<CredentialStatus>,
+    pub classifiers: Vec<ClassifierCandidateStatus>,
+    pub auth_file: String,
 }
 
 /// Parse an item's details into its type, if it has them.

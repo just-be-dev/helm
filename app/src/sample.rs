@@ -68,6 +68,14 @@ pub fn bridge(s: &mut App) {
     });
 }
 
+/// The `@` popup: "@o" lists Ops and Docs, then offers to create a captain "o".
+pub fn mention(s: &mut App) {
+    bridge(s);
+    s.draft = rune::TextEdit::new("@o");
+    s.draft.focused = true;
+    s.draft.set_caret(2);
+}
+
 pub fn stream(s: &mut App) {
     bridge(s);
     s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a captain for the billing service in ~/code/billing" })).unwrap());
@@ -127,4 +135,40 @@ pub fn offline(s: &mut App) {
 
 pub fn icon(s: &mut App) {
     s.icon_only = true;
+}
+
+/// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
+pub fn settings(s: &mut App) {
+    bridge(s);
+    let result = serde_json::from_value(json!({
+        "credentials": [
+            { "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false },
+            { "field": "cloudflareAccountId", "label": "Cloudflare account ID", "env": "CLOUDFLARE_ACCOUNT_ID", "secret": false, "stored": true, "value": "0123456789abcdef0123456789abcdef", "environment": false },
+            { "field": "cloudflareGatewayId", "label": "AI Gateway ID", "env": "CLOUDFLARE_GATEWAY_ID", "secret": false, "stored": false, "environment": true },
+            { "field": "cloudflareGatewayToken", "label": "AI Gateway token", "env": "CLOUDFLARE_GATEWAY_TOKEN", "secret": true, "stored": false, "environment": false },
+            { "field": "openrouterApiKey", "label": "OpenRouter API key", "env": "OPENROUTER_API_KEY", "secret": true, "stored": false, "environment": false },
+            { "field": "typesafeApiKey", "label": "TypeSafe API key", "env": "TYPESAFE_API_KEY", "secret": true, "stored": false, "environment": false }
+        ],
+        "classifiers": [
+            { "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" },
+            { "model": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" },
+            { "model": "openrouter/cloudflare/clef", "provider": "openrouter", "status": "no-credentials", "missing": ["OpenRouter API key"] },
+            { "model": "typesafe/jev-latest", "provider": "typesafe", "status": "no-credentials", "missing": ["TypeSafe API key"] }
+        ],
+        "authFile": "/Users/you/.pi/agent/auth.json"
+    }))
+    .unwrap();
+    s.view = View::Settings;
+    s.load_settings(); // no client: only fills the empty fields
+    s.settings.loading = false;
+    s.settings.result = Some(result);
+    s.settings.show_gateway = true;
+    s.settings.saved = Some("Saved. The bridge uses it from the next message; no restart needed.".into());
+    s.bridge.notices.push(BridgeNotice {
+        id: "doc".into(),
+        level: "info".into(),
+        text: "Helm doctor\nclassifier: cloudflare-workers-ai/@cf/cloudflare/clef-flash via Workers AI direct\nlive call: cloudflare-workers-ai/@cf/cloudflare/clef-flash answered in 412 ms: board 0.94, docs 0.03".into(),
+        time: "2026-11-24T17:45:00Z".into(),
+    });
+    s.settings.test_before = Some(Default::default());
 }
