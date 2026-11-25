@@ -5,6 +5,8 @@
  *   "ask"         → asks a confirm dialog, replies with the answer
  *   "fail"        → assistant message with stopReason "error"
  *   "slow"        → replies after 300 ms (abortable)
+ *   "compact"     → replies, then "compacts" for 600 ms after settling (prompts are rejected
+ *                   meanwhile, as Pi does while an extension's idle compaction runs)
  *   anything else → replies "echo: <text>"
  * Remembers prompts per --session file (in memory) and reports them in get_state.messageCount.
  */
@@ -18,6 +20,7 @@ let streaming = false;
 let abortCurrent: (() => void) | undefined;
 const dialogs = new Map<string, (answer: Record<string, unknown>) => void>();
 let dialogSeq = 0;
+let compactingUntil = 0;
 
 function out(record: unknown): void {
 	writeSync(1, `${JSON.stringify(record)}\n`);
@@ -66,6 +69,7 @@ async function run(text: string): Promise<void> {
 	streaming = false;
 	abortCurrent = undefined;
 	out({ type: "agent_settled", aborted });
+	if (text === "compact") compactingUntil = Date.now() + 600;
 }
 
 let buffer = "";
@@ -96,6 +100,13 @@ process.stdin.on("data", (chunk: string) => {
 			case "prompt":
 				if (streaming && !cmd.streamingBehavior) {
 					respond(undefined, "Agent is already processing");
+					break;
+				}
+				if (Date.now() < compactingUntil) {
+					respond(
+						undefined,
+						"Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
+					);
 					break;
 				}
 				respond({ disposition: streaming ? "queued" : "started" });

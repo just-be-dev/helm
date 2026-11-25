@@ -18,6 +18,14 @@ export const ACTIVITY_RECENT_STEPS = 5;
 /** Steps helmd keeps per thread (what `activity.get` with a `threadId` returns). */
 export const ACTIVITY_MAX_STEPS = 40;
 
+/**
+ * `ctx.ui.setStatus` key the Helm extension sets while it writes a background compaction summary
+ * (text: `ACTIVITY_SUMMARISING`), cleared when the summary is done. helmd shows it as a step.
+ */
+export const COMPACTION_STATUS_KEY = "helm-compaction";
+export const ACTIVITY_SUMMARISING = "summarising context in the background";
+export const ACTIVITY_COMPACTING = "compacting its context";
+
 /** One thing a thread did: a tool call, or a phase like "compacting its context". */
 export interface ActivityStep {
 	/** ISO time it started. */

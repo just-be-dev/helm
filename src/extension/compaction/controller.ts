@@ -1,0 +1,540 @@
+/**
+ * Helm's background ("async") compaction, opencode-style, for one Pi session.
+ *
+ * 1. Background summary. At a turn boundary (`turn_end`) or when the run settles, once the prompt
+ *    reaches `startTokens`, Helm summarises everything before a cut point that keeps about
+ *    `keepRecentTokens` of the newest history verbatim. The summary runs on a cheap model next to
+ *    the session (never awaited by it). The cut is at a completed message, so nothing of the turn
+ *    in progress is summarised. The summary is held (and saved in the session as a `helm-compaction`
+ *    custom entry, so a restarted process still has it) but not applied: applying it early would
+ *    throw away the prompt cache for every turn until compaction is due.
+ * 2. Swap. Once the prompt reaches `swapTokens`, at the next turn boundary (`turn_end` or
+ *    `agent_before_settle`, the points where Pi itself compacts, never inside a turn) Helm appends
+ *    a compaction entry made of the held summary, with the cut as `firstKeptEntryId`. No model call
+ *    is needed then. When the summary is only ready after the run settled, Helm calls
+ *    `ctx.compact()` while idle and its `session_before_compact` handler hands Pi the held summary.
+ * 3. Fallbacks. A summary that no longer fits (the history was compacted or rewound since, or the
+ *    verbatim part grew past half of `swapTokens`) is dropped and a new one starts. When Pi
+ *    compacts on its own (its threshold, an overflow, `/compact`), the handler uses the held summary,
+ *    waits up to `waitMs` for one in flight (not on overflow), or lets Pi summarise as usual. After
+ *    `maxFailures` failed summaries Helm stops trying until the next compaction and, once past
+ *    `swapTokens`, asks Pi for its own compaction at the next idle point. Pi's own threshold (near
+ *    the context window) stays on as the backstop.
+ *
+ * The controller holds no Pi imports: the summariser and the Helm-specific parts are injected, so
+ * tests drive it with a fake context.
+ */
+
+import { ACTIVITY_SUMMARISING, COMPACTION_STATUS_KEY } from "../../protocol/activity.ts";
+import type { CompactionRole, CompactionSettings } from "../../protocol/config.ts";
+import { type EntryLike, estimateEntriesTokens, planSummary, type ProjectedLike, checkHeld } from "./plan.ts";
+import { stripStateBlock, withStateBlock } from "./prompt.ts";
+
+/** Custom entry type of a held summary saved in the session. */
+export const HELD_ENTRY_TYPE = "helm-compaction";
+/** Status key and text while a background summary runs (helmd's activity view reads them). */
+export { COMPACTION_STATUS_KEY, ACTIVITY_SUMMARISING as STATUS_SUMMARISING };
+
+/** What a summary request carries. */
+export interface SummaryRequest {
+	role: CompactionRole;
+	model: string;
+	messages: unknown[];
+	previousSummary?: string;
+	signal: AbortSignal;
+}
+
+export interface SummaryResult {
+	summary: string;
+	/** "provider/id" of the model that wrote it. */
+	model: string;
+	usage?: unknown;
+}
+
+/** The subset of Pi's ExtensionContext the controller uses. */
+export interface CompactionContext {
+	getContextUsage(): { tokens: number | null } | undefined;
+	sessionManager: {
+		buildSessionProjection(): { entries: ProjectedLike[] };
+		getBranch(): EntryLike[];
+	};
+	isIdle(): boolean;
+	compact(options?: { onComplete?: (result: unknown) => void; onError?: (error: Error) => void }): void;
+	hasUI: boolean;
+	ui: { setStatus(key: string, text: string | undefined): void };
+}
+
+/** A boundary draft Pi appends (`turn_end` / `agent_before_settle` result entries). */
+export type BoundaryDraft =
+	| { type: "custom"; customType: string; data?: unknown }
+	| { type: "compaction"; summary: string; firstKeptEntryId: string | null; details?: unknown; usage?: unknown };
+
+export interface HeldSummary {
+	summary: string;
+	cutEntryId: string;
+	baseId: string | null;
+	model: string;
+	usage?: unknown;
+	createdAt: string;
+	/** The Helm state block at the time the summary was made (used if helmd is unreachable at swap). */
+	stateBlock?: string;
+}
+
+/** `details` of a compaction entry Helm wrote. */
+export interface HelmCompactionDetails {
+	helm: { model: string; summarisedAt: string; path: "boundary" | "hook" };
+}
+
+export interface CompactionDeps {
+	role: CompactionRole;
+	/** Current settings (the caller caches config). */
+	settings(): Promise<CompactionSettings>;
+	summarize(request: SummaryRequest, ctx: CompactionContext): Promise<SummaryResult>;
+	/** Persist a held summary while idle (`pi.appendEntry`). */
+	appendEntry(customType: string, data: unknown): void;
+	/** Captains: the deterministic block of open threads and needs-you items, from helmd. */
+	stateBlock?(): Promise<string | undefined>;
+	/** After any compaction of the session (Helm's or Pi's). */
+	onCompacted?(info: { byHelm: boolean }): void;
+	log?(message: string): void;
+	now?(): number;
+	/** Upper bound for helmd calls at swap time. Default 3000. */
+	stateBlockTimeoutMs?: number;
+}
+
+interface InFlight {
+	abort: AbortController;
+	promise: Promise<void>;
+	cutEntryId: string;
+	baseId: string | null;
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+	new Promise((resolve) => {
+		if (signal?.aborted) {
+			resolve();
+			return;
+		}
+		const timer = setTimeout(done, ms);
+		function done(): void {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", done);
+			resolve();
+		}
+		signal?.addEventListener("abort", done, { once: true });
+	});
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+	return Promise.race([promise, sleep(ms).then(() => undefined)]);
+}
+
+function isAbort(error: unknown, signal: AbortSignal): boolean {
+	return signal.aborted || (error instanceof Error && error.name === "AbortError");
+}
+
+export class CompactionController {
+	private readonly deps: CompactionDeps;
+	private held: HeldSummary | undefined;
+	private inflight: InFlight | undefined;
+	/** A held summary not yet written to the session. */
+	private unsaved = false;
+	private failures = 0;
+	/** Helm asked Pi for its own compaction in this cycle (after failures). */
+	private fallbackAsked = false;
+	/** Helm called ctx.compact() to apply the held summary. */
+	private swapAsked = false;
+	private lastCtx: CompactionContext | undefined;
+	private disposed = false;
+
+	constructor(deps: CompactionDeps) {
+		this.deps = deps;
+	}
+
+	private now(): number {
+		return this.deps.now?.() ?? Date.now();
+	}
+
+	private log(message: string): void {
+		this.deps.log?.(message);
+	}
+
+	/** For tests and the activity view. */
+	state(): { held?: HeldSummary; summarising: boolean; failures: number } {
+		const out: { held?: HeldSummary; summarising: boolean; failures: number } = {
+			summarising: this.inflight !== undefined,
+			failures: this.failures,
+		};
+		if (this.held) out.held = this.held;
+		return out;
+	}
+
+	/** Wait for the summary in flight, if any (tests). */
+	async idle(): Promise<void> {
+		while (this.inflight) await this.inflight.promise;
+	}
+
+	// ------------------------------------------------------------------ Pi events
+
+	/** `session_start`: pick up a summary a previous process held. */
+	onSessionStart(ctx: CompactionContext): void {
+		this.lastCtx = ctx;
+		this.held = undefined;
+		const branch = ctx.sessionManager.getBranch();
+		const projected = ctx.sessionManager.buildSessionProjection().entries;
+		const baseId = projected[0]?.sourceEntry.type === "compaction" ? projected[0].sourceEntry.id : null;
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i]!;
+			if (entry.type === "compaction") break;
+			if (entry.type !== "custom" || entry.customType !== HELD_ENTRY_TYPE) continue;
+			const data = entry.data as Partial<HeldSummary> | undefined;
+			if (data?.summary && data.cutEntryId && (data.baseId ?? null) === baseId) {
+				this.held = {
+					summary: data.summary,
+					cutEntryId: data.cutEntryId,
+					baseId,
+					model: data.model ?? "unknown",
+					createdAt: data.createdAt ?? new Date(this.now()).toISOString(),
+					...(data.usage === undefined ? {} : { usage: data.usage }),
+					...(data.stateBlock ? { stateBlock: data.stateBlock } : {}),
+				};
+			}
+			break;
+		}
+	}
+
+	/** `turn_end`: a boundary between turns of a run. Returns drafts for Pi to append. */
+	async onTurnEnd(ctx: CompactionContext): Promise<BoundaryDraft[]> {
+		return this.boundary(ctx);
+	}
+
+	/** `agent_before_settle`: the last boundary of a run. */
+	async onBeforeSettle(ctx: CompactionContext, outcome: string): Promise<BoundaryDraft[]> {
+		if (outcome !== "completed") return this.saveDraft();
+		return this.boundary(ctx);
+	}
+
+	/** `agent_settled`: idle. Apply a summary that got ready after the last boundary, or fall back. */
+	async onSettled(ctx: CompactionContext): Promise<void> {
+		this.lastCtx = ctx;
+		const s = await this.deps.settings();
+		this.saveNow();
+		if (!s.enabled) return;
+		const tokens = this.tokens(ctx);
+		if (tokens === undefined) return;
+		if (this.held && tokens >= s.swapTokens) {
+			const check = this.check(ctx, s);
+			if (check.ok) {
+				this.compactNow(ctx);
+				return;
+			}
+			this.log(`compaction: held summary dropped (${check.why}); summarising again`);
+			this.held = undefined;
+			this.unsaved = false;
+		}
+		if (tokens >= s.swapTokens) {
+			if (!this.held && !this.inflight && this.failures >= s.maxFailures && !this.fallbackAsked) {
+				this.fallbackAsked = true;
+				this.log(`compaction: ${this.failures} background summaries failed; asking Pi to compact`);
+				try {
+					ctx.compact({ onError: (error) => this.log(`compaction: Pi's compaction failed: ${error.message}`) });
+				} catch (error) {
+					this.log(`compaction: could not start Pi's compaction: ${String(error)}`);
+				}
+				return;
+			}
+		}
+		if (tokens >= s.startTokens) this.maybeStart(ctx, s);
+	}
+
+	/**
+	 * `session_before_compact` (Pi compacts: Helm's own `ctx.compact()`, Pi's threshold, an overflow,
+	 * `/compact`). Returns Pi's `{ compaction }` result with the held summary, or undefined for Pi's
+	 * own summary.
+	 */
+	async onBeforeCompact(
+		ctx: CompactionContext,
+		event: { reason?: string; signal?: AbortSignal; preparation?: { tokensBefore?: number } },
+	): Promise<
+		| {
+				compaction: {
+					summary: string;
+					firstKeptEntryId: string;
+					tokensBefore: number;
+					usage?: unknown;
+					details: HelmCompactionDetails;
+				};
+		  }
+		| undefined
+	> {
+		this.lastCtx = ctx;
+		const s = await this.deps.settings();
+		const ours = this.swapAsked;
+		this.swapAsked = false;
+		if (!s.enabled) return undefined;
+		if (!this.held && this.inflight && event.reason !== "overflow" && s.waitMs > 0) {
+			this.log(`compaction: Pi compacts (${event.reason ?? "?"}); waiting for the background summary`);
+			await Promise.race([this.inflight.promise, sleep(s.waitMs, event.signal)]);
+		}
+		if (event.signal?.aborted || !this.held) return undefined;
+		const check = this.check(ctx, s);
+		if (!check.ok) {
+			this.log(`compaction: held summary not used (${check.why}); Pi summarises`);
+			this.held = undefined;
+			return undefined;
+		}
+		const held = this.held;
+		const summary = await this.finalSummary(held);
+		this.log(`compaction: ${ours ? "applying" : `Pi compacts (${event.reason ?? "?"}); using`} the held summary`);
+		const compaction: {
+			summary: string;
+			firstKeptEntryId: string;
+			tokensBefore: number;
+			usage?: unknown;
+			details: HelmCompactionDetails;
+		} = {
+			summary,
+			firstKeptEntryId: held.cutEntryId,
+			tokensBefore: event.preparation?.tokensBefore ?? this.tokens(ctx) ?? 0,
+			details: { helm: { model: held.model, summarisedAt: held.createdAt, path: "hook" } },
+		};
+		if (held.usage !== undefined) compaction.usage = held.usage;
+		return { compaction };
+	}
+
+	/** `session_compact`: Pi appended a compaction (any source). */
+	onCompacted(event: { fromExtension?: boolean; compactionEntry?: { details?: unknown } }): void {
+		const details = event.compactionEntry?.details as Partial<HelmCompactionDetails> | undefined;
+		this.reset();
+		this.deps.onCompacted?.({ byHelm: event.fromExtension === true && details?.helm !== undefined });
+	}
+
+	/** `session_shutdown` (or a session switch): stop the summary in flight. */
+	dispose(): void {
+		this.disposed = true;
+		this.inflight?.abort.abort();
+		this.inflight = undefined;
+		this.clearStatus();
+	}
+
+	// ------------------------------------------------------------------ internals
+
+	private tokens(ctx: CompactionContext): number | undefined {
+		try {
+			const tokens = ctx.getContextUsage()?.tokens;
+			return typeof tokens === "number" ? tokens : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	private projection(ctx: CompactionContext): ProjectedLike[] {
+		return ctx.sessionManager.buildSessionProjection().entries;
+	}
+
+	private maxKept(s: CompactionSettings): number {
+		return Math.max(s.keepRecentTokens * 2, Math.floor(s.swapTokens / 2));
+	}
+
+	private check(ctx: CompactionContext, s: CompactionSettings) {
+		return checkHeld(this.projection(ctx), this.held!, this.maxKept(s));
+	}
+
+	private reset(): void {
+		this.held = undefined;
+		this.unsaved = false;
+		this.failures = 0;
+		this.fallbackAsked = false;
+		this.swapAsked = false;
+		if (this.inflight) {
+			this.inflight.abort.abort();
+			this.inflight = undefined;
+			this.clearStatus();
+		}
+	}
+
+	private async boundary(ctx: CompactionContext): Promise<BoundaryDraft[]> {
+		this.lastCtx = ctx;
+		const s = await this.deps.settings();
+		if (!s.enabled) return this.saveDraft();
+		const tokens = this.tokens(ctx);
+		if (tokens === undefined) return this.saveDraft();
+		if (tokens >= s.swapTokens && this.held) {
+			const check = this.check(ctx, s);
+			if (check.ok) {
+				const draft = await this.swapDraft(tokens);
+				return [draft];
+			}
+			this.log(`compaction: held summary dropped (${check.why}); summarising again`);
+			this.held = undefined;
+			this.unsaved = false;
+		}
+		if (tokens >= s.startTokens) this.maybeStart(ctx, s);
+		return this.saveDraft();
+	}
+
+	private async swapDraft(tokens: number): Promise<BoundaryDraft> {
+		const held = this.held!;
+		const summary = await this.finalSummary(held);
+		const details: HelmCompactionDetails = {
+			helm: { model: held.model, summarisedAt: held.createdAt, path: "boundary" },
+		};
+		const draft: BoundaryDraft = { type: "compaction", summary, firstKeptEntryId: held.cutEntryId, details };
+		if (held.usage !== undefined) draft.usage = held.usage;
+		this.log(`compaction: swapping in the held summary at ${tokens} tokens (kept from ${held.cutEntryId})`);
+		// Pi fires no session_compact for boundary drafts: reset and re-inject here.
+		this.reset();
+		this.deps.onCompacted?.({ byHelm: true });
+		return draft;
+	}
+
+	/** The held summary with a fresh Helm state block (the one from summary time if helmd is away). */
+	private async finalSummary(held: HeldSummary): Promise<string> {
+		let block = held.stateBlock;
+		if (this.deps.stateBlock) {
+			try {
+				const fresh = await withTimeout(this.deps.stateBlock(), this.deps.stateBlockTimeoutMs ?? 3000);
+				if (fresh !== undefined) block = fresh;
+			} catch {
+				// keep the one from summary time
+			}
+		}
+		return withStateBlock(held.summary, block);
+	}
+
+	private compactNow(ctx: CompactionContext): void {
+		this.swapAsked = true;
+		try {
+			ctx.compact({
+				onError: (error) => {
+					this.swapAsked = false;
+					this.log(`compaction: applying the held summary failed: ${error.message}`);
+				},
+			});
+		} catch (error) {
+			this.swapAsked = false;
+			this.log(`compaction: could not start compaction: ${String(error)}`);
+		}
+	}
+
+	/** Start a background summary unless one is held, running, or failed too often. */
+	private maybeStart(ctx: CompactionContext, s: CompactionSettings): void {
+		if (this.disposed || this.held || this.inflight || this.failures >= s.maxFailures) return;
+		const projected = this.projection(ctx);
+		const minimum = Math.min(10_000, Math.floor(s.startTokens / 4));
+		const plan = planSummary(projected, s.keepRecentTokens, minimum);
+		if (!plan) return;
+		const abort = new AbortController();
+		const request: SummaryRequest = {
+			role: this.deps.role,
+			model: s.model,
+			messages: plan.messages,
+			signal: abort.signal,
+		};
+		if (plan.previousSummary) request.previousSummary = stripStateBlock(plan.previousSummary);
+		this.log(
+			`compaction: background summary of ~${plan.summarisedTokens} tokens started (keeping ~${plan.keptTokens} from ${plan.cutEntryId})`,
+		);
+		this.setStatus(ctx, ACTIVITY_SUMMARISING);
+		const startedState = this.deps.stateBlock
+			? withTimeout(this.deps.stateBlock(), this.deps.stateBlockTimeoutMs ?? 3000).catch(() => undefined)
+			: Promise.resolve(undefined);
+		const flight: InFlight = {
+			abort,
+			cutEntryId: plan.cutEntryId,
+			baseId: plan.baseId,
+			promise: Promise.resolve(),
+		};
+		flight.promise = (async () => {
+			try {
+				const result = await this.deps.summarize(request, ctx);
+				if (abort.signal.aborted || this.inflight !== flight) return;
+				if (!result.summary.trim()) throw new Error("empty summary");
+				const stateBlock = await startedState;
+				this.held = {
+					summary: result.summary.trim(),
+					cutEntryId: plan.cutEntryId,
+					baseId: plan.baseId,
+					model: result.model,
+					createdAt: new Date(this.now()).toISOString(),
+					...(result.usage === undefined ? {} : { usage: result.usage }),
+					...(stateBlock ? { stateBlock } : {}),
+				};
+				this.unsaved = true;
+				this.log(`compaction: background summary ready (${result.model})`);
+			} catch (error) {
+				if (isAbort(error, abort.signal)) return;
+				if (this.inflight !== flight) return;
+				this.failures++;
+				this.log(
+					`compaction: background summary failed (${this.failures}/${s.maxFailures}): ${error instanceof Error ? error.message : String(error)}`,
+				);
+			} finally {
+				if (this.inflight === flight) {
+					this.inflight = undefined;
+					this.clearStatus();
+					void this.afterSummary();
+				}
+			}
+		})();
+		this.inflight = flight;
+	}
+
+	/** A summary finished: when idle, save it and apply it if due. */
+	private async afterSummary(): Promise<void> {
+		const ctx = this.lastCtx;
+		if (!ctx || this.disposed) return;
+		let idle = false;
+		try {
+			idle = ctx.isIdle();
+		} catch {
+			return; // stale context
+		}
+		if (!idle) return; // the next boundary saves and swaps
+		this.saveNow();
+		const s = await this.deps.settings();
+		const tokens = this.tokens(ctx);
+		if (!s.enabled || tokens === undefined || tokens < s.swapTokens || !this.held) return;
+		if (this.check(ctx, s).ok) this.compactNow(ctx);
+	}
+
+	private heldData(): HeldSummary | undefined {
+		return this.held ? { ...this.held } : undefined;
+	}
+
+	/** The held summary as a boundary draft, once. */
+	private saveDraft(): BoundaryDraft[] {
+		const data = this.unsaved ? this.heldData() : undefined;
+		if (!data) return [];
+		this.unsaved = false;
+		return [{ type: "custom", customType: HELD_ENTRY_TYPE, data }];
+	}
+
+	/** The held summary appended now (idle only). */
+	private saveNow(): void {
+		const data = this.unsaved ? this.heldData() : undefined;
+		if (!data) return;
+		this.unsaved = false;
+		try {
+			this.deps.appendEntry(HELD_ENTRY_TYPE, data);
+		} catch (error) {
+			this.log(`compaction: could not save the held summary: ${String(error)}`);
+		}
+	}
+
+	private setStatus(ctx: CompactionContext, text: string | undefined): void {
+		try {
+			if (ctx.hasUI) ctx.ui.setStatus(COMPACTION_STATUS_KEY, text);
+		} catch {
+			// stale context
+		}
+	}
+
+	private clearStatus(): void {
+		if (this.lastCtx) this.setStatus(this.lastCtx, undefined);
+	}
+}
+
+/** Estimated tokens of the projection (for logs and tests). */
+export function projectedTokens(ctx: CompactionContext): number {
+	return estimateEntriesTokens(ctx.sessionManager.buildSessionProjection().entries);
+}

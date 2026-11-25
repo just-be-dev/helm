@@ -16,6 +16,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import { setRouterLink } from "../shared/router-link.ts";
 import { Bridge, type BridgeOptions } from "./bridge.ts";
@@ -129,4 +130,6 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 
 export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	registerBridge(pi, helm);
+	// Helm's background compaction (docs/guide.md "Compaction"), with the bridge's thresholds.
+	registerCompaction(pi, helm, { role: "bridge" });
 }

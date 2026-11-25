@@ -11,9 +11,11 @@ import { homedir } from "node:os";
 import { isAbsolute, relative } from "node:path";
 import type { PiChildEvent } from "../../pi-child/types.ts";
 import {
+	ACTIVITY_COMPACTING,
 	ACTIVITY_MAX_STEPS,
 	ACTIVITY_RECENT_STEPS,
 	type ActivityStep,
+	COMPACTION_STATUS_KEY,
 	type ThreadActivity,
 } from "../../protocol/activity.ts";
 import type { Captain, Thread } from "../../protocol/model.ts";
@@ -175,6 +177,10 @@ interface Track {
 	costUsd: number;
 	steps: ActivityStep[];
 	tools: ActiveTool[];
+	/** The open "summarising context in the background" step (Helm's compaction status). */
+	summarising?: { step: ActivityStep; startedMs: number };
+	/** A compaction_start without its compaction_end yet. */
+	compacting?: { step: ActivityStep; startedMs: number };
 }
 
 /** What the tracker reads from the store. */
@@ -278,9 +284,40 @@ export class ActivityTracker {
 			case "pi_event":
 				if (this.onPiEvent(threadId, piEventLike(event.event))) this.changed();
 				return;
+			case "ui":
+				if (this.onUi(threadId, event.request)) this.changed();
+				return;
 			default:
 				return;
 		}
+	}
+
+	/**
+	 * The track to note a step on: the run in progress, else the last run (a step that happens
+	 * while the thread is idle, like a compaction after the run settled, must not start a run).
+	 */
+	private current(threadId: string): Track {
+		const t = this.tracks.get(threadId);
+		if (t) return t;
+		const fresh = this.begin(threadId);
+		fresh.runEndedAt = fresh.runStartedAt;
+		return fresh;
+	}
+
+	/** Helm's compaction status (`ctx.ui.setStatus`). Returns whether anything visible changed. */
+	private onUi(threadId: string, request: { method: string; statusKey?: unknown; statusText?: unknown }): boolean {
+		if (request.method !== "setStatus" || request.statusKey !== COMPACTION_STATUS_KEY) return false;
+		const text = str(request.statusText);
+		const t = this.current(threadId);
+		if (t.summarising) {
+			t.summarising.step.durationMs = this.now() - t.summarising.startedMs;
+			t.summarising = undefined;
+		}
+		if (!text) return true;
+		const step: ActivityStep = { at: this.iso(), text: clip(text) };
+		this.addStep(t, step);
+		t.summarising = { step, startedMs: this.now() };
+		return true;
 	}
 
 	/** Returns whether anything visible changed. */
@@ -336,13 +373,36 @@ export class ActivityTracker {
 				return true;
 			}
 			case "compaction_start": {
-				const t = this.running(threadId);
-				this.addStep(t, { at: this.iso(), text: "compacting its context" });
-				this.setDoing(t, "compacting its context");
+				// Pi compacts inside a run (threshold, overflow) or while idle (Helm's own swap, `/compact`).
+				const live = this.tracks.get(threadId);
+				const t = live && !live.runEndedAt ? live : this.current(threadId);
+				const step: ActivityStep = { at: this.iso(), text: ACTIVITY_COMPACTING };
+				this.addStep(t, step);
+				t.compacting = { step, startedMs: this.now() };
+				if (!t.runEndedAt) this.setDoing(t, ACTIVITY_COMPACTING);
 				return true;
 			}
-			case "auto_retry_end":
+			case "entry_appended": {
+				// Helm's compaction at a turn boundary appends the entry directly (no compaction_start).
+				const entry = e.entry;
+				if (entry?.type !== "compaction") return false;
+				const t = this.current(threadId);
+				if (t.compacting) return false; // compaction_start/end report it
+				this.addStep(t, { at: this.iso(), text: ACTIVITY_COMPACTING, durationMs: 0 });
+				return true;
+			}
 			case "compaction_end": {
+				const t = this.tracks.get(threadId);
+				if (!t) return false;
+				if (t.compacting) {
+					t.compacting.step.durationMs = this.now() - t.compacting.startedMs;
+					if (e.aborted === true || (e.result === undefined && e.errorMessage)) t.compacting.step.error = true;
+					t.compacting = undefined;
+				}
+				if (t.runEndedAt) return true;
+				return this.setDoing(t, t.tools[t.tools.length - 1]?.text ?? "thinking") || true;
+			}
+			case "auto_retry_end": {
 				const t = this.tracks.get(threadId);
 				if (!t || t.runEndedAt) return false;
 				return this.setDoing(t, t.tools[t.tools.length - 1]?.text ?? "thinking");
@@ -444,6 +504,10 @@ interface PiEventLike {
 	attempt?: unknown;
 	maxAttempts?: unknown;
 	assistantMessageEvent?: { type?: string };
+	entry?: { type?: string };
+	aborted?: unknown;
+	result?: unknown;
+	errorMessage?: unknown;
 	message?: { role?: string; usage?: { cost?: { total?: number } } };
 }
 

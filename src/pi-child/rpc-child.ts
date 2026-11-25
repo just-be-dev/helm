@@ -38,6 +38,15 @@ function toImageContent(image: PromptImage): PromptImage {
 }
 
 const STDERR_TAIL_BYTES = 8192;
+/**
+ * Pi rejects a prompt while a compaction runs ("Cannot submit a prompt while compaction is in
+ * progress"). The Helm extension compacts while idle (applying a background summary takes
+ * milliseconds; Pi's own fallback compaction a minute or two), so a prompt that races it waits and
+ * is sent again.
+ */
+const COMPACTING_ERROR = /while compaction is in progress/i;
+const COMPACTING_RETRY_MS = 500;
+const COMPACTING_MAX_WAIT_MS = 5 * 60_000;
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 
 interface Pending {
@@ -257,12 +266,31 @@ export class RpcPiChild implements PiChild {
 			const command: Record<string, unknown> = { type: "prompt", message: text };
 			if (behavior) command.streamingBehavior = behavior;
 			if (images && images.length > 0) command.images = images.map(toImageContent);
-			const data = await this.command<{ disposition: PromptDisposition }>(command as { type: string });
+			const data = await this.retryWhileCompacting(() =>
+				this.command<{ disposition: PromptDisposition }>(command as { type: string }),
+			);
 			if (!wasBusy && data.disposition !== "started") this.pendingStart = false;
 			return data.disposition;
 		} catch (error) {
 			if (!wasBusy) this.pendingStart = false;
 			throw error;
+		}
+	}
+
+	private async retryWhileCompacting<T>(send: () => Promise<T>): Promise<T> {
+		const deadline = Date.now() + COMPACTING_MAX_WAIT_MS;
+		for (;;) {
+			try {
+				return await send();
+			} catch (error) {
+				const retry =
+					error instanceof Error &&
+					COMPACTING_ERROR.test(error.message) &&
+					Date.now() < deadline &&
+					this.status === "ready";
+				if (!retry) throw error;
+				await new Promise((resolve) => setTimeout(resolve, COMPACTING_RETRY_MS));
+			}
 		}
 	}
 

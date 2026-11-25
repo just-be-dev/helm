@@ -52,6 +52,8 @@ export interface HelmConfigFile {
 		/** Arguments for crew children only, after `extraArgs`. */
 		crewArgs?: string[];
 	};
+	/** Helm's background compaction of captain, crew and bridge sessions (docs/guide.md "Compaction"). */
+	compaction?: CompactionConfigFile;
 	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
 	dev?: {
 		/** Watch the checkout and pick up new commits on `branch`. Default true; no effect from an npm install. */
@@ -70,6 +72,66 @@ export interface HelmConfigFile {
 		installCommand?: string;
 	};
 }
+
+/** What a `compaction.<role>` section may override. */
+export interface CompactionRoleFile {
+	enabled?: boolean;
+	model?: string;
+	/** Prompt tokens at which the background summary starts. */
+	startTokens?: number;
+	/** Prompt tokens at which the held summary replaces the old history. */
+	swapTokens?: number;
+	keepRecentTokens?: number;
+}
+
+export interface CompactionConfigFile {
+	/** Off: Helm never compacts; Pi's own compaction (near the model's context window) still does. */
+	enabled?: boolean;
+	/** Model of the background summary, "provider/id". The session's model when it cannot be found. */
+	model?: string;
+	/** Recent conversation kept verbatim after a compaction (about). */
+	keepRecentTokens?: number;
+	/** Failed background summaries after which Helm falls back to Pi's own compaction. */
+	maxFailures?: number;
+	/** How long a compaction Pi starts itself waits for a summary still being written. */
+	waitSeconds?: number;
+	captain?: CompactionRoleFile;
+	crew?: CompactionRoleFile;
+	bridge?: CompactionRoleFile;
+}
+
+export interface CompactionRoleConfig {
+	enabled?: boolean;
+	model?: string;
+	startTokens: number;
+	swapTokens: number;
+	keepRecentTokens?: number;
+}
+
+export interface CompactionConfig {
+	enabled: boolean;
+	model: string;
+	keepRecentTokens: number;
+	maxFailures: number;
+	waitSeconds: number;
+	captain: CompactionRoleConfig;
+	crew: CompactionRoleConfig;
+	bridge: CompactionRoleConfig;
+}
+
+/** The compaction settings of one role: the shared values with the role's overrides applied. */
+export interface CompactionSettings {
+	enabled: boolean;
+	model: string;
+	startTokens: number;
+	swapTokens: number;
+	keepRecentTokens: number;
+	maxFailures: number;
+	waitMs: number;
+}
+
+export const COMPACTION_ROLES = ["captain", "crew", "bridge"] as const;
+export type CompactionRole = (typeof COMPACTION_ROLES)[number];
 
 /** The resolved config: defaults applied. */
 export interface HelmConfig {
@@ -100,6 +162,7 @@ export interface HelmConfig {
 	 * (WP7) only to captain or crew children, after `extraArgs`.
 	 */
 	pi: { command: string; extraArgs: string[]; captainArgs: string[]; crewArgs: string[] };
+	compaction: CompactionConfig;
 	dev: {
 		liveReload: boolean;
 		branch: string;
@@ -143,6 +206,16 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
 	pi: { command: "pi", extraArgs: [], captainArgs: [], crewArgs: [] },
+	compaction: {
+		enabled: true,
+		model: "anthropic/claude-haiku-5-5",
+		keepRecentTokens: 25_000,
+		maxFailures: 2,
+		waitSeconds: 60,
+		captain: { startTokens: 120_000, swapTokens: 160_000 },
+		crew: { startTokens: 150_000, swapTokens: 200_000 },
+		bridge: { startTokens: 120_000, swapTokens: 160_000 },
+	},
 	dev: {
 		liveReload: true,
 		branch: "main",
@@ -308,6 +381,59 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		});
 	}
 
+	const compaction = section("compaction");
+	if (compaction) {
+		const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
+		const c = config.compaction;
+		take("compaction.enabled", compaction.enabled, isBoolean, (v) => {
+			c.enabled = v;
+		});
+		take("compaction.model", compaction.model, isModel, (v) => {
+			c.model = v;
+		});
+		take("compaction.keepRecentTokens", compaction.keepRecentTokens, isAtLeastOne, (v) => {
+			c.keepRecentTokens = Math.floor(v);
+		});
+		take("compaction.maxFailures", compaction.maxFailures, isAtLeastOne, (v) => {
+			c.maxFailures = Math.floor(v);
+		});
+		take("compaction.waitSeconds", compaction.waitSeconds, isNumber, (v) => {
+			c.waitSeconds = v;
+		});
+		for (const role of COMPACTION_ROLES) {
+			const value = compaction[role];
+			if (value === undefined) continue;
+			const where = `compaction.${role}`;
+			if (!isRecord(value)) {
+				warnings.push(`config.json: ignoring ${where} (expected an object)`);
+				continue;
+			}
+			unknownKeys(where, value, ["enabled", "model", "startTokens", "swapTokens", "keepRecentTokens"]);
+			const r = c[role];
+			take(`${where}.enabled`, value.enabled, isBoolean, (v) => {
+				r.enabled = v;
+			});
+			take(`${where}.model`, value.model, isModel, (v) => {
+				r.model = v;
+			});
+			take(`${where}.startTokens`, value.startTokens, isAtLeastOne, (v) => {
+				r.startTokens = Math.floor(v);
+			});
+			take(`${where}.swapTokens`, value.swapTokens, isAtLeastOne, (v) => {
+				r.swapTokens = Math.floor(v);
+			});
+			take(`${where}.keepRecentTokens`, value.keepRecentTokens, isAtLeastOne, (v) => {
+				r.keepRecentTokens = Math.floor(v);
+			});
+			if (r.startTokens > r.swapTokens) {
+				warnings.push(
+					`config.json: ${where}.startTokens (${r.startTokens}) is above swapTokens (${r.swapTokens}); starting at swapTokens`,
+				);
+				r.startTokens = r.swapTokens;
+			}
+		}
+	}
+
 	const dev = section("dev");
 	if (dev) {
 		const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
@@ -357,6 +483,22 @@ export function mustParseModelRef(value: string): ModelRef {
 	const ref = parseModelRef(value);
 	if (!ref) throw new Error(`Invalid model reference "${value}" (expected "provider/id")`);
 	return ref;
+}
+
+/** The compaction settings of one role (`compaction` with the role's section applied). */
+export function compactionSettings(config: HelmConfig, role: CompactionRole): CompactionSettings {
+	const c = config.compaction ?? DEFAULT_CONFIG.compaction;
+	const r = c[role] ?? DEFAULT_CONFIG.compaction[role];
+	const keepRecentTokens = r.keepRecentTokens ?? c.keepRecentTokens;
+	return {
+		enabled: r.enabled ?? c.enabled,
+		model: r.model ?? c.model,
+		startTokens: Math.min(r.startTokens, r.swapTokens),
+		swapTokens: r.swapTokens,
+		keepRecentTokens,
+		maxFailures: c.maxFailures,
+		waitMs: c.waitSeconds * 1000,
+	};
 }
 
 /** The crew model policy from config. */

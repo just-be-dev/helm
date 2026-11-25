@@ -405,18 +405,24 @@ export function fakeHelm(
 
 type AnyHandler = (event: unknown, ctx: unknown) => unknown;
 
-/** A minimal ExtensionAPI: keeps tools and event handlers. */
+/** A minimal ExtensionAPI: keeps tools, event handlers and appended entries. */
 export function fakePi(): {
 	pi: ExtensionAPI;
 	tools: Map<string, ToolDefinition>;
-	fire(event: string, payload?: unknown): Promise<unknown[]>;
+	/** Run the handlers of an event with `ctx` (default `{}`); returns their results. */
+	fire(event: string, payload?: unknown, ctx?: unknown): Promise<unknown[]>;
 	events(): string[];
+	appended: Array<{ customType: string; data: unknown }>;
 } {
 	const tools = new Map<string, ToolDefinition>();
 	const handlers = new Map<string, AnyHandler[]>();
+	const appended: Array<{ customType: string; data: unknown }> = [];
 	const api = {
 		registerTool(tool: ToolDefinition) {
 			tools.set(tool.name, tool);
+		},
+		appendEntry(customType: string, data: unknown) {
+			appended.push({ customType, data });
 		},
 		on(event: string, handler: AnyHandler) {
 			const list = handlers.get(event) ?? [];
@@ -426,15 +432,16 @@ export function fakePi(): {
 		},
 	};
 	return {
-		// SAFETY: the captain and crew modules only call registerTool and on during registration.
+		// SAFETY: the captain and crew modules only call registerTool, on and appendEntry.
 		pi: api as unknown as ExtensionAPI,
 		tools,
-		async fire(event, payload = {}) {
+		async fire(event, payload = {}, ctx = {}) {
 			const results: unknown[] = [];
-			for (const handler of handlers.get(event) ?? []) results.push(await handler(payload, {}));
+			for (const handler of handlers.get(event) ?? []) results.push(await handler(payload, ctx));
 			return results;
 		},
 		events: () => [...handlers.keys()],
+		appended,
 	};
 }
 

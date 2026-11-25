@@ -1,0 +1,564 @@
+/**
+ * Helm's background compaction: config, the planner, the controller (thresholds, never inside a
+ * turn, the swap at a boundary and through Pi's hook, fallbacks, persistence), the summary call
+ * and the prompt. No model calls: a fake session and a fake summariser.
+ */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { CompactionController, HELD_ENTRY_TYPE } from "../../src/extension/compaction/controller.ts";
+import { checkHeld, estimateMessageTokens, isCutPoint, planSummary } from "../../src/extension/compaction/plan.ts";
+import {
+	buildSummaryPrompt,
+	hasTemplate,
+	STATE_BLOCK_END,
+	STATE_BLOCK_START,
+	stripStateBlock,
+	withStateBlock,
+} from "../../src/extension/compaction/prompt.ts";
+import { fitTranscript, resolveSummaryModel, summarizeWithModel } from "../../src/extension/compaction/summarize.ts";
+import {
+	type CompactionSettings,
+	compactionSettings,
+	DEFAULT_CONFIG,
+	resolveConfig,
+} from "../../src/protocol/config.ts";
+import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } from "./helpers.ts";
+
+// ---------------------------------------------------------------- config
+
+describe("compaction config", () => {
+	it("has absolute per-role defaults: captain 120k/160k, crew 150k/200k, haiku, 25k kept", () => {
+		const captain = compactionSettings(DEFAULT_CONFIG, "captain");
+		assert.deepEqual(captain, {
+			enabled: true,
+			model: "anthropic/claude-haiku-5-5",
+			startTokens: 120_000,
+			swapTokens: 160_000,
+			keepRecentTokens: 25_000,
+			maxFailures: 2,
+			waitMs: 60_000,
+		});
+		const crew = compactionSettings(DEFAULT_CONFIG, "crew");
+		assert.equal(crew.startTokens, 150_000);
+		assert.equal(crew.swapTokens, 200_000);
+		assert.equal(compactionSettings(DEFAULT_CONFIG, "bridge").swapTokens, 160_000);
+	});
+
+	it("applies shared values and per-role overrides", () => {
+		const { config, warnings } = resolveConfig({
+			compaction: {
+				model: "openai/gpt-mini",
+				keepRecentTokens: 30_000,
+				waitSeconds: 10,
+				maxFailures: 3,
+				captain: { startTokens: 80_000, swapTokens: 100_000, model: "anthropic/claude-sonnet-5-5" },
+				crew: { enabled: false, keepRecentTokens: 40_000 },
+			},
+		});
+		assert.deepEqual(warnings, []);
+		const captain = compactionSettings(config, "captain");
+		assert.equal(captain.startTokens, 80_000);
+		assert.equal(captain.swapTokens, 100_000);
+		assert.equal(captain.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(captain.keepRecentTokens, 30_000);
+		assert.equal(captain.waitMs, 10_000);
+		assert.equal(captain.maxFailures, 3);
+		const crew = compactionSettings(config, "crew");
+		assert.equal(crew.enabled, false);
+		assert.equal(crew.keepRecentTokens, 40_000);
+		assert.equal(crew.model, "openai/gpt-mini");
+		assert.equal(crew.swapTokens, 200_000, "unset role values keep their defaults");
+	});
+
+	it("a role may turn itself on when compaction is off globally", () => {
+		const { config } = resolveConfig({ compaction: { enabled: false, captain: { enabled: true } } });
+		assert.equal(compactionSettings(config, "captain").enabled, true);
+		assert.equal(compactionSettings(config, "crew").enabled, false);
+	});
+
+	it("warns about wrong values and unknown keys, and keeps start at or below swap", () => {
+		const { config, warnings } = resolveConfig({
+			compaction: {
+				enabled: "yes",
+				model: "no-slash",
+				swapTokens: 5,
+				captain: { startTokens: 200_000, swapTokens: 150_000, keep: 1 },
+				crew: "big",
+			},
+		});
+		assert.ok(warnings.some((w) => w.includes("ignoring compaction.enabled")));
+		assert.ok(warnings.some((w) => w.includes("ignoring compaction.model")));
+		assert.ok(warnings.some((w) => w.includes("unknown key compaction.swapTokens")));
+		assert.ok(warnings.some((w) => w.includes("unknown key compaction.captain.keep")));
+		assert.ok(warnings.some((w) => w.includes("ignoring compaction.crew (expected an object)")));
+		assert.ok(warnings.some((w) => w.includes("startTokens (200000) is above swapTokens (150000)")));
+		assert.equal(config.compaction.enabled, true);
+		assert.equal(compactionSettings(config, "captain").startTokens, 150_000);
+	});
+});
+
+// ---------------------------------------------------------------- planner
+
+describe("compaction planner", () => {
+	it("cuts so that about keepRecentTokens stay verbatim, never at a tool result", () => {
+		const s = new FakeSession();
+		s.system();
+		for (let i = 0; i < 8; i++) s.turn(20_000);
+		const plan = planSummary(s.entries, 25_000);
+		assert.ok(plan);
+		const cutIndex = s.entries.findIndex((e) => e.sourceEntry.id === plan.cutEntryId);
+		const cut = s.entries[cutIndex]!;
+		assert.ok(isCutPoint(cut));
+		assert.notEqual(cut.sourceEntry.message?.role, "toolResult");
+		assert.ok(plan.keptTokens >= 25_000, `kept ${plan.keptTokens}`);
+		assert.ok(plan.keptTokens < 25_000 + 20_000, "not much more than one turn extra");
+		// Everything before the cut is summarised (system messages left out), nothing after it.
+		assert.equal(plan.messages.length, cutIndex - 1);
+		assert.ok(plan.messages.every((m) => (m as { role: string }).role !== "system"));
+		assert.equal(plan.baseId, null);
+		assert.equal(plan.previousSummary, undefined);
+	});
+
+	it("builds on the previous compaction and has nothing to do for a short session", () => {
+		const s = new FakeSession();
+		s.turn(10_000);
+		assert.equal(planSummary(s.entries, 25_000), undefined, "all of it is recent");
+		for (let i = 0; i < 4; i++) s.turn(20_000);
+		const first = planSummary(s.entries, 25_000)!;
+		s.applyCompaction("old summary", first.cutEntryId);
+		for (let i = 0; i < 4; i++) s.turn(20_000);
+		const next = planSummary(s.entries, 25_000)!;
+		assert.equal(next.baseId, s.entries[0]!.sourceEntry.id);
+		assert.equal(next.previousSummary, "old summary");
+		assert.ok(next.messages.every((m) => (m as { role: string }).role !== "compactionSummary"));
+		assert.equal(planSummary(s.entries, 25_000, 10_000_000), undefined, "below the minimum");
+	});
+
+	it("checks a held summary: compacted since, cut gone, verbatim part too big", () => {
+		const s = new FakeSession();
+		for (let i = 0; i < 6; i++) s.turn(20_000);
+		const plan = planSummary(s.entries, 25_000)!;
+		const held = { cutEntryId: plan.cutEntryId, baseId: plan.baseId };
+		assert.equal(checkHeld(s.entries, held, 60_000).ok, true);
+		s.turn(20_000);
+		s.turn(20_000);
+		assert.equal((checkHeld(s.entries, held, 60_000) as { why: string }).why, "stale");
+		assert.equal((checkHeld(s.entries, { ...held, cutEntryId: "nope" }, 1e9) as { why: string }).why, "gone");
+		s.applyCompaction("pi's", plan.cutEntryId);
+		assert.equal((checkHeld(s.entries, held, 1e9) as { why: string }).why, "compacted");
+	});
+
+	it("estimates tokens from text, skipping thinking and counting images", () => {
+		assert.equal(estimateMessageTokens({ role: "user", content: "abcd".repeat(10) }), 10);
+		assert.equal(
+			estimateMessageTokens({ role: "assistant", content: [{ type: "thinking", thinking: "x".repeat(400) }] }),
+			0,
+		);
+		assert.ok(estimateMessageTokens({ role: "user", content: [{ type: "image", data: "…" }] }) >= 1200);
+	});
+});
+
+// ---------------------------------------------------------------- controller
+
+interface Rig {
+	s: FakeSession;
+	sum: FakeSummarizer;
+	c: CompactionController;
+	compacted: Array<{ byHelm: boolean }>;
+	appended: Array<{ type: string; data: unknown }>;
+	settings: CompactionSettings;
+}
+
+function rig(patch: Partial<CompactionSettings> = {}, stateBlock?: () => Promise<string | undefined>): Rig {
+	const s = new FakeSession();
+	const sum = new FakeSummarizer();
+	const compacted: Array<{ byHelm: boolean }> = [];
+	const appended: Array<{ type: string; data: unknown }> = [];
+	const settings = { ...SETTINGS, ...patch };
+	const c = new CompactionController({
+		role: "captain",
+		settings: async () => settings,
+		summarize: sum.summarize,
+		appendEntry: (type, data) => {
+			appended.push({ type, data });
+			s.custom.push({ type: "custom", id: `x${appended.length}`, customType: type, data });
+		},
+		onCompacted: (info) => compacted.push(info),
+		...(stateBlock ? { stateBlock } : {}),
+	});
+	c.onSessionStart(s);
+	return { s, sum, c, compacted, appended, settings };
+}
+
+describe("compaction controller: the background summary", () => {
+	it("starts once at startTokens, at a turn boundary, and shows a status while it runs", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 100_000);
+		assert.deepEqual(await c.onTurnEnd(s), []);
+		assert.equal(sum.calls.length, 0, "below startTokens");
+		grow(s, 125_000);
+		assert.deepEqual(await c.onTurnEnd(s), [], "a boundary never blocks on the summary");
+		assert.equal(sum.calls.length, 1);
+		assert.deepEqual(s.statuses.at(-1), ["helm-compaction", "summarising context in the background"]);
+		s.turn(5_000);
+		s.tokens = 130_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 1, "one at a time");
+		const request = sum.last().request;
+		assert.equal(request.model, "anthropic/claude-haiku-5-5");
+		assert.equal(request.role, "captain");
+		sum.last().resolve();
+		await c.idle();
+		assert.deepEqual(s.statuses.at(-1), ["helm-compaction", undefined]);
+		assert.ok(c.state().held);
+		s.turn(5_000);
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 1, "none while one is held");
+	});
+
+	it("never summarises the turn in progress: the cut is a completed message and the newest entries stay verbatim", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		// The newest turn is still running: a tool call whose result is the last entry.
+		s.user(500, "current-question");
+		s.assistant(500, "current-call");
+		s.toolResult(500);
+		await c.onTurnEnd(s);
+		const { request } = sum.last();
+		const texts = request.messages.map((m) => JSON.stringify((m as { content: unknown }).content));
+		assert.ok(!texts.some((t) => t.includes("current-")), "the current turn is not in the summary");
+		const plan = planSummary(s.entries, SETTINGS.keepRecentTokens)!;
+		assert.ok(isCutPoint(s.entries.find((e) => e.sourceEntry.id === plan.cutEntryId)!));
+	});
+
+	it("does not start when off, and stops after maxFailures failed summaries", async () => {
+		const off = rig({ enabled: false });
+		grow(off.s, 170_000);
+		await off.c.onTurnEnd(off.s);
+		await off.c.onSettled(off.s);
+		assert.equal(off.sum.calls.length, 0);
+		assert.equal(off.s.compactCalls, 0);
+
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().reject(new Error("overloaded"));
+		await c.idle();
+		await c.onTurnEnd(s);
+		sum.last().reject(new Error("overloaded"));
+		await c.idle();
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "no third try");
+		assert.equal(c.state().failures, 2);
+	});
+});
+
+describe("compaction controller: the swap", () => {
+	it("swaps in the held summary at the next boundary past swapTokens, with the state block", async () => {
+		let block = "## Helm state\n- board-1 running";
+		const { s, sum, c, compacted } = rig({}, async () => block);
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve(templateSummary("captain work"));
+		await c.idle();
+		const cut = c.state().held!.cutEntryId;
+		s.turn(10_000);
+		s.tokens = 150_000;
+		const below = await c.onTurnEnd(s);
+		assert.equal(below.length, 1, "below swapTokens only the held summary is saved");
+		assert.equal(below[0]!.type, "custom");
+		s.commit(below);
+		block = "## Helm state\n- board-1 idle";
+		s.turn(10_000);
+		s.tokens = 165_000;
+		const drafts = await c.onBeforeSettle(s, "completed");
+		assert.equal(drafts.length, 1);
+		const draft = drafts[0]!;
+		assert.equal(draft.type, "compaction");
+		if (draft.type !== "compaction") return;
+		assert.equal(draft.firstKeptEntryId, cut);
+		assert.match(draft.summary, /## Objective\n- captain work/);
+		assert.ok(draft.summary.includes(`${STATE_BLOCK_START}\n## Helm state\n- board-1 idle\n${STATE_BLOCK_END}`));
+		assert.deepEqual(draft.usage, { input: 1, output: 2 });
+		assert.deepEqual((draft.details as { helm: { path: string } }).helm.path, "boundary");
+		assert.deepEqual(compacted, [{ byHelm: true }]);
+		assert.equal(sum.calls.length, 1, "no model call at swap time");
+		s.commit(drafts);
+		assert.equal(s.entries[1]!.sourceEntry.id, cut, "Pi keeps the history from the cut");
+		assert.equal(c.state().held, undefined);
+		assert.deepEqual(await c.onTurnEnd(s), [], "nothing more until the next cycle (tokens unknown)");
+	});
+
+	it("does not swap on an aborted or failed run", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		s.tokens = 170_000;
+		const drafts = await c.onBeforeSettle(s, "error");
+		assert.ok(drafts.every((d) => d.type !== "compaction"));
+	});
+
+	it("applies a summary that got ready while idle with ctx.compact(); the hook hands it to Pi", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 165_000);
+		await c.onTurnEnd(s);
+		s.idle = true;
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 0, "nothing to apply yet");
+		sum.last().resolve();
+		await c.idle();
+		await tick();
+		assert.equal(s.compactCalls, 1);
+		const result = await c.onBeforeCompact(s, { reason: "manual", preparation: { tokensBefore: 165_123 } });
+		assert.ok(result);
+		assert.equal(result.compaction.firstKeptEntryId, c.state().held?.cutEntryId);
+		assert.equal(result.compaction.tokensBefore, 165_123);
+		assert.equal(result.compaction.details.helm.path, "hook");
+	});
+});
+
+describe("compaction controller: fallbacks", () => {
+	it("drops a summary whose verbatim part grew too big and starts a new one", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		for (let i = 0; i < 5; i++) s.turn(20_000);
+		s.tokens = 230_000;
+		const drafts = await c.onTurnEnd(s);
+		assert.ok(
+			drafts.every((d) => d.type !== "compaction"),
+			"stale: not applied",
+		);
+		assert.equal(sum.calls.length, 2, "summarising again");
+		assert.equal(c.state().failures, 0, "not a failure");
+	});
+
+	it("drops a summary whose cut is no longer in the history (rewound)", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		const cut = c.state().held!.cutEntryId;
+		s.entries = s.entries.filter((e) => e.sourceEntry.id !== cut);
+		s.tokens = 165_000;
+		assert.equal(await c.onBeforeCompact(s, { reason: "threshold" }), undefined, "Pi summarises itself");
+	});
+
+	it("Pi compacting on its own waits for the summary in flight, then uses it", async () => {
+		const { s, sum, c } = rig({ waitMs: 5000 });
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		const pending = c.onBeforeCompact(s, { reason: "threshold", preparation: { tokensBefore: 1 } });
+		await tick(20);
+		sum.last().resolve(templateSummary("waited for"));
+		const result = await pending;
+		assert.ok(result);
+		assert.match(result.compaction.summary, /waited for/);
+	});
+
+	it("Pi compacting on its own falls back when the summary takes too long, on overflow, or on abort", async () => {
+		const slow = rig({ waitMs: 50 });
+		grow(slow.s, 125_000);
+		await slow.c.onTurnEnd(slow.s);
+		const started = Date.now();
+		assert.equal(await slow.c.onBeforeCompact(slow.s, { reason: "threshold" }), undefined);
+		assert.ok(Date.now() - started >= 40);
+
+		const overflow = rig({ waitMs: 60_000 });
+		grow(overflow.s, 125_000);
+		await overflow.c.onTurnEnd(overflow.s);
+		const t0 = Date.now();
+		assert.equal(await overflow.c.onBeforeCompact(overflow.s, { reason: "overflow" }), undefined);
+		assert.ok(Date.now() - t0 < 1000, "overflow does not wait");
+
+		const aborted = rig({ waitMs: 60_000 });
+		grow(aborted.s, 125_000);
+		await aborted.c.onTurnEnd(aborted.s);
+		const abort = new AbortController();
+		const pending = aborted.c.onBeforeCompact(aborted.s, { reason: "manual", signal: abort.signal });
+		abort.abort();
+		assert.equal(await pending, undefined);
+	});
+
+	it("a compaction by Pi cancels the summary in flight without counting a failure", async () => {
+		const { s, sum, c, compacted } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		const { request } = sum.last();
+		c.onCompacted({ fromExtension: false, compactionEntry: {} });
+		assert.equal(request.signal.aborted, true);
+		await c.idle();
+		assert.equal(c.state().failures, 0);
+		assert.equal(c.state().summarising, false);
+		assert.deepEqual(compacted, [{ byHelm: false }]);
+	});
+
+	it("after maxFailures, asks Pi for its own compaction at the next idle point past swapTokens, once", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		for (let i = 0; i < 2; i++) {
+			await c.onTurnEnd(s);
+			sum.last().reject(new Error("no credentials"));
+			await c.idle();
+		}
+		s.tokens = 165_000;
+		await c.onTurnEnd(s);
+		assert.equal(s.compactCalls, 0, "never inside a run");
+		s.idle = true;
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 1);
+		assert.equal(await c.onBeforeCompact(s, { reason: "manual" }), undefined, "Pi writes the summary");
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 1, "once per cycle");
+		c.onCompacted({ fromExtension: false });
+		assert.equal(c.state().failures, 0, "a compaction starts a new cycle");
+	});
+});
+
+describe("compaction controller: persistence", () => {
+	it("saves the held summary at a boundary or when idle, and a new process picks it up", async () => {
+		const { s, sum, c, appended } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		s.idle = true;
+		sum.last().resolve(templateSummary("saved"));
+		await c.idle();
+		await tick();
+		assert.equal(appended.length, 1, "saved while idle");
+		assert.equal(appended[0]!.type, HELD_ENTRY_TYPE);
+
+		const next = new CompactionController({
+			role: "captain",
+			settings: async () => SETTINGS,
+			summarize: new FakeSummarizer().summarize,
+			appendEntry: () => undefined,
+		});
+		next.onSessionStart(s);
+		assert.match(next.state().held?.summary ?? "", /saved/);
+		s.tokens = 165_000;
+		s.idle = false;
+		const drafts = await next.onTurnEnd(s);
+		assert.equal(drafts[0]?.type, "compaction");
+
+		// A summary made before another compaction is ignored.
+		const stale = new CompactionController({
+			role: "captain",
+			settings: async () => SETTINGS,
+			summarize: new FakeSummarizer().summarize,
+			appendEntry: () => undefined,
+		});
+		s.commit(drafts);
+		s.custom.push({ type: "custom", id: "old", customType: HELD_ENTRY_TYPE, data: appended[0]!.data });
+		stale.onSessionStart(s);
+		assert.equal(stale.state().held, undefined);
+	});
+});
+
+// ---------------------------------------------------------------- prompt and summariser
+
+describe("compaction prompt", () => {
+	it("has the opencode-style sections and an update mode that merges the previous summary", () => {
+		const fresh = buildSummaryPrompt({ role: "crew", conversation: "[User]: fix it" });
+		for (const h of [
+			"Objective",
+			"Requirements",
+			"Decisions",
+			"Work State",
+			"Next Move",
+			"Relevant Files",
+			"Important Context",
+		])
+			assert.match(fresh, new RegExp(`## ${h}`));
+		assert.match(fresh, /<conversation>\n\[User\]: fix it\n<\/conversation>/);
+		assert.doesNotMatch(fresh, /previous-checkpoint/);
+		const update = buildSummaryPrompt({
+			role: "captain",
+			conversation: "[User]: next",
+			previousSummary: withStateBlock("## Objective\n- old", "## Helm state\n- x"),
+		});
+		assert.match(update, /<previous-checkpoint>\n## Objective\n- old\n<\/previous-checkpoint>/);
+		assert.doesNotMatch(update, /helm-state/, "the state block is rebuilt, not fed back");
+		assert.match(update, /Newer history takes precedence/);
+		assert.match(update, /NOTES\.md/);
+	});
+
+	it("checks the template and replaces the state block", () => {
+		assert.equal(hasTemplate(templateSummary()), true);
+		assert.equal(hasTemplate("## Objective\n- x"), false);
+		const once = withStateBlock("summary", "A");
+		const twice = withStateBlock(once, "B");
+		assert.equal(twice, `summary\n\n${STATE_BLOCK_START}\nB\n${STATE_BLOCK_END}`);
+		assert.equal(stripStateBlock(twice), "summary");
+	});
+});
+
+describe("compaction summariser", () => {
+	const reply = (body: string, stopReason = "stop") => ({
+		role: "assistant",
+		content: [{ type: "text", text: body }],
+		stopReason,
+		usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: 0.01 } },
+	});
+	const model = (id: string, contextWindow = 200_000) => ({ provider: "anthropic", id, contextWindow }) as never;
+
+	function ctx(replies: Array<ReturnType<typeof reply>>, found = true) {
+		const calls: Array<{ model: { id: string }; messages: unknown[]; systemPrompt?: string }> = [];
+		return {
+			calls,
+			ctx: {
+				model: model("claude-opus-5-5"),
+				modelRegistry: {
+					find: (_p: string, id: string) => (found ? model(id) : undefined),
+					complete: async (m: { id: string }, context: { messages: unknown[]; systemPrompt?: string }) => {
+						calls.push({ model: m, ...context, messages: [...context.messages] });
+						const next = replies.shift();
+						if (!next) throw new Error("no reply");
+						return next as never;
+					},
+				},
+			},
+		};
+	}
+	const request = () => ({
+		role: "crew" as const,
+		model: "anthropic/claude-haiku-5-5",
+		messages: [
+			{ role: "user", content: "fix the flake", timestamp: 1 },
+			{ role: "assistant", content: [{ type: "text", text: "on it" }], timestamp: 2 },
+		],
+		signal: new AbortController().signal,
+	});
+
+	it("summarises with the configured model, nudging once when the template is missed", async () => {
+		const { ctx: c, calls } = ctx([reply("just prose"), reply(templateSummary("fixed"))]);
+		const result = await summarizeWithModel(c as never, request());
+		assert.equal(result.model, "anthropic/claude-haiku-5-5");
+		assert.match(result.summary, /## Next Move/);
+		assert.equal(calls.length, 2);
+		assert.match(JSON.stringify(calls[0]!.messages), /fix the flake/);
+		assert.match(JSON.stringify(calls[1]!.messages), /did not follow the template/);
+		assert.equal((result.usage as { input: number }).input, 20, "usage of both calls");
+	});
+
+	it("fails on a second miss or a model error, and falls back to the session's model", async () => {
+		await assert.rejects(summarizeWithModel(ctx([reply("a"), reply("b")]).ctx as never, request()), /template/);
+		await assert.rejects(summarizeWithModel(ctx([reply("", "error")]).ctx as never, request()), /failed|error/);
+		const { ctx: c } = ctx([], false);
+		assert.equal(resolveSummaryModel(c as never, "anthropic/claude-haiku-5-5")?.id, "claude-opus-5-5");
+	});
+
+	it("keeps the newest part of a transcript that is too long", () => {
+		const long = `${"old line\n".repeat(1000)}${"new line\n".repeat(10)}`;
+		const fitted = fitTranscript(long, 200);
+		assert.ok(fitted.length < 300);
+		assert.match(fitted, /earlier characters of the conversation omitted/);
+		assert.match(fitted, /new line\n$/);
+		assert.equal(fitTranscript("short", 200), "short");
+	});
+});

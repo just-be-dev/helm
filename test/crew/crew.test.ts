@@ -36,7 +36,24 @@ describe("crew module", () => {
 
 	it("registers report and ask_captain", () => {
 		assert.deepEqual([...api.tools.keys()], [...CREW_TOOL_NAMES]);
-		assert.deepEqual(api.events(), ["before_agent_start"]);
+		assert.deepEqual(api.events().sort(), [
+			"agent_before_settle",
+			"agent_settled",
+			"before_agent_start",
+			"session_before_compact",
+			"session_compact",
+			"session_start",
+			"turn_end",
+		]);
+	});
+
+	it("still has its task and CREW.md after a compaction", async () => {
+		await api.fire("session_compact", { fromExtension: true, compactionEntry: { details: { helm: {} } } });
+		const event = beforeAgentStart();
+		await api.fire("before_agent_start", event);
+		const sections = event.systemPromptOptions.sections;
+		assert.match(sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
+		assert.match(sections[CREW_RULES_SECTION] ?? "", /Crew rules for Board/);
 	});
 
 	it("says who the thread works for, repeats the task, and injects CREW.md re-read on every run", async () => {
