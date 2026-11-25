@@ -22,6 +22,8 @@ pub enum View {
     Captain(String),
     /// Classifier credentials (`settings.rs`).
     Settings,
+    /// What the spend went to (`costs.rs`), from the sidebar's cost counter.
+    Costs,
 }
 
 /// The assistant message the bridge model is writing right now.
@@ -88,6 +90,8 @@ pub struct App {
     pub icon_only: bool,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
+    /// The Costs view's state (`costs.rs`).
+    pub costs: crate::costs::Costs,
     /// Relaunching on a new build (`reload.rs`).
     pub reload: crate::reload::Reload,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
@@ -144,6 +148,7 @@ impl Default for App {
             captains_collapsed: false,
             icon_only: false,
             settings: Default::default(),
+            costs: Default::default(),
             reload: Default::default(),
             need: None,
             need_sent: None,
@@ -237,6 +242,9 @@ impl App {
         if s.view == View::Settings {
             s.load_settings();
         }
+        if s.view == View::Costs {
+            s.load_costs();
+        }
         let _ = tx;
     }
 
@@ -285,6 +293,10 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+        }
+        // A finished turn spent something: the open Costs view reads the ledger again.
+        if self.view == View::Costs && matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {
+            self.load_costs();
         }
         if event.kind == "dev.reload" {
             self.on_dev_reload(event);

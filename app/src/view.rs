@@ -70,11 +70,13 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Bridge => bridge_pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
+        View::Costs => crate::costs::costs_pane(s, k),
     };
     let title = match &s.view {
         View::Bridge => "Bridge".to_string(),
         View::Captain(id) => captain_name(s, id),
         View::Settings => "Settings".to_string(),
+        View::Costs => "Costs".to_string(),
     };
     let mut toolbar = Toolbar::new().title(title);
     if s.view == View::Bridge {
@@ -273,8 +275,14 @@ fn footer(s: &App, k: &Kit) -> El {
         if counts.needs_input > 0 {
             parts.push(format!("{} need input", counts.needs_input));
         }
-        parts.push(money(st.usage.cost_usd));
-        c = c.child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
+        c = c.child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .center_y()
+                .child(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+                .child(cost_counter(s, k, st.usage.cost_usd)),
+        );
     }
     if s.reload.ready {
         let why = s.reload.waiting.unwrap_or("relaunching");
@@ -287,6 +295,28 @@ fn footer(s: &App, k: &Kit) -> El {
         );
     }
     c
+}
+
+/// The spend so far; a click opens the Costs view.
+fn cost_counter(s: &App, k: &Kit, usd: f64) -> El {
+    let open = s.view == View::Costs;
+    row()
+        .key("nav-costs")
+        .role("button")
+        .label(format!("Cost analysis ({} spent)", money(usd)))
+        .help("Cost analysis: what the spend went to")
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .gap(4.0)
+        .center_y()
+        .px(5.0)
+        .py(1.0)
+        .radius(5.0)
+        .fill(if open { k.c.surface_raised_hover } else { Color::TRANSPARENT })
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(|s: &mut App| s.open_costs())
+        .child(text(money(usd)).font(k.ty.small_medium).color(if open { k.c.text_base } else { k.c.text_muted }))
+        .child(text("›").font(k.ty.small).color(k.c.text_faint))
 }
 
 // ---------------------------------------------------------------- bridge pane
@@ -1066,7 +1096,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),
             View::Bridge => s.bridge.status_lines.get("helm-router").cloned().unwrap_or_default(),
-            View::Settings => String::new(),
+            View::Settings | View::Costs => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
     }

@@ -366,3 +366,82 @@ pub fn cards(s: &mut App) {
     ]))
     .unwrap();
 }
+
+/// Costs: the last 7 days (numbers shaped like a real week of Helm), sorted by cost.
+pub fn costs(s: &mut App) {
+    connected(s);
+    let t = |calls: u64, input: u64, output: u64, read: u64, write: u64, cost: f64| json!({ "calls": calls, "inputTokens": input, "outputTokens": output, "cacheReadTokens": read, "cacheWriteTokens": write, "costUsd": cost });
+    let with = |mut row: serde_json::Value, totals: serde_json::Value| {
+        if let (Some(r), Some(t)) = (row.as_object_mut(), totals.as_object()) {
+            r.extend(t.clone());
+        }
+        row
+    };
+    let thread = |id: &str, captain: &str, role: &str, name: &str, kind: Option<&str>, model: &str, state: &str, totals: serde_json::Value| {
+        let mut row = json!({ "threadId": id, "captainId": captain, "role": role, "name": name, "model": model, "state": state,
+                              "archived": state == "archived", "compactionUsd": 0.0 });
+        if let Some(k) = kind {
+            row["kind"] = json!(k);
+        }
+        with(row, totals)
+    };
+    let opus = "anthropic/claude-opus-5-5";
+    let sonnet = "anthropic/claude-sonnet-5-5";
+    let haiku = "anthropic/claude-haiku-5-5";
+    let summary = json!({
+        "range": "7d", "since": "2026-11-19T05:00:00.000Z", "until": "2026-11-25T17:20:00.000Z",
+        "total": t(1480, 624_214, 1_091_456, 206_071_914, 6_254_463, 93.57),
+        "cacheReadShare": 0.968,
+        "byRole": [
+            with(json!({ "role": "bridge" }), t(19, 72, 5365, 87_819, 245_202, 0.68)),
+            with(json!({ "role": "captain" }), t(178, 621_246, 88_569, 19_555_431, 2_210_443, 19.22)),
+            with(json!({ "role": "crew" }), t(1264, 2884, 980_395, 186_402_595, 3_642_533, 73.57)),
+            with(json!({ "role": "compaction" }), t(2, 12, 17_127, 26_069, 156_285, 0.10)),
+            with(json!({ "role": "classifier" }), t(17, 0, 0, 0, 0, 0.0))
+        ],
+        "byModel": [
+            with(json!({ "model": opus }), t(1373, 623_956, 1_034_281, 204_126_042, 5_477_945, 91.40)),
+            with(json!({ "model": sonnet }), t(84, 236, 39_238, 1_852_292, 596_629, 2.07)),
+            with(json!({ "model": haiku }), t(6, 22, 17_937, 93_580, 179_889, 0.10)),
+            with(json!({ "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash" }), t(17, 0, 0, 0, 0, 0.0))
+        ],
+        "byCaptain": [
+            with(json!({ "captainId": "board", "name": "Board", "archived": false }), t(1102, 610_000, 790_000, 150_000_000, 4_300_000, 66.12)),
+            with(json!({ "captainId": "docs", "name": "Docs", "archived": false }), t(262, 9000, 210_000, 47_000_000, 1_400_000, 22.41)),
+            with(json!({ "captainId": "ops", "name": "Ops", "archived": false }), t(90, 192, 62_776, 8_889_791, 297_428, 4.36))
+        ],
+        "byThread": [
+            thread("board-captain", "board", "captain", "Board", None, opus, "idle", t(168, 621_222, 86_110, 19_270_877, 2_275_436, 18.83)),
+            thread("board-12", "board", "crew", "Images in the checkout flow", Some("coding"), opus, "archived", t(176, 354, 139_028, 41_320_204, 300_000, 13.09)),
+            thread("docs-4", "docs", "crew", "Rewrite the install guide for 0.2", Some("coding"), opus, "running", t(150, 300, 120_000, 30_000_000, 280_000, 10.39)),
+            thread("board-8", "board", "crew", "Live progress on the inspector", Some("coding"), opus, "archived", t(130, 250, 98_000, 26_000_000, 240_000, 8.55)),
+            thread("board-17", "board", "crew", "Async date picker", Some("coding"), opus, "idle", t(110, 230, 90_000, 23_000_000, 220_000, 7.50)),
+            thread("docs-7", "docs", "crew", "Changelog for 0.2", Some("simple"), sonnet, "archived", t(60, 120, 21_000, 1_200_000, 300_000, 1.30)),
+            thread("ops-1", "ops", "crew", "Rotate the staging keys", Some("coding"), opus, "needs_input", t(70, 160, 50_000, 7_000_000, 200_000, 3.74)),
+            thread("board-3", "board", "crew", "Fix the flaky checkout test", Some("coding"), opus, "archived", t(80, 170, 60_000, 9_000_000, 180_000, 3.76)),
+            thread("docs-captain", "docs", "captain", "Docs", None, sonnet, "idle", t(24, 116, 18_238, 652_292, 296_629, 0.77)),
+            thread("ops-2", "ops", "crew", "Label the nightly alerts", Some("trivial"), haiku, "archived", t(6, 22, 3_937, 93_580, 29_889, 0.04))
+        ],
+        "threadCount": 22,
+        "trendUnit": "day",
+        "trend": [
+            { "start": "2026-11-19", "costUsd": 0.0, "calls": 0 },
+            { "start": "2026-11-20", "costUsd": 1.92, "calls": 31 },
+            { "start": "2026-11-21", "costUsd": 0.0, "calls": 0 },
+            { "start": "2026-11-22", "costUsd": 4.11, "calls": 70 },
+            { "start": "2026-11-23", "costUsd": 7.97, "calls": 192 },
+            { "start": "2026-11-24", "costUsd": 56.92, "calls": 812 },
+            { "start": "2026-11-25", "costUsd": 22.65, "calls": 375 }
+        ],
+        "firstAt": "2026-11-20T14:00:00.000Z",
+        "notes": [
+            "The router classifier reports no cost: its 17 calls count as $0.",
+            "Background summaries discarded before they were saved (a session switch or stop mid-summary) are not counted."
+        ]
+    });
+    s.view = View::Costs;
+    s.costs.apply(serde_json::from_value(summary).unwrap());
+    if let Some(st) = s.status.as_mut() {
+        st.usage.cost_usd = 92.89;
+    }
+}

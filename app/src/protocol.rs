@@ -524,3 +524,90 @@ mod tests {
         assert_eq!(d.confidence, Some(0.93));
     }
 }
+
+// ---------------------------------------------------------------- usage.summary (src/protocol/usage.ts)
+
+/// Token counts and cost of a group of model calls. Each breakdown row flattens these in.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageTotals {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByRole {
+    pub role: String,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByModel {
+    pub model: String,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByCaptain {
+    pub captain_id: String,
+    pub name: Option<String>,
+    pub archived: bool,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByThread {
+    pub thread_id: String,
+    pub captain_id: String,
+    /// "captain" or "crew".
+    pub role: String,
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    /// "provider/id".
+    pub model: Option<String>,
+    pub state: Option<String>,
+    pub archived: bool,
+    pub compaction_usd: f64,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageTrendPoint {
+    /// "YYYY-MM-DD", or "YYYY-MM-DDTHH" for hours.
+    pub start: String,
+    pub cost_usd: f64,
+    pub calls: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageSummary {
+    pub range: String,
+    pub since: Option<String>,
+    pub until: String,
+    pub total: UsageTotals,
+    pub cache_read_share: f64,
+    pub by_role: Vec<UsageByRole>,
+    pub by_model: Vec<UsageByModel>,
+    pub by_captain: Vec<UsageByCaptain>,
+    pub by_thread: Vec<UsageByThread>,
+    pub thread_count: u64,
+    /// "hour" or "day".
+    pub trend_unit: String,
+    pub trend: Vec<UsageTrendPoint>,
+    pub first_at: Option<String>,
+    pub notes: Vec<String>,
+}

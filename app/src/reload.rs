@@ -125,6 +125,7 @@ impl Restore {
             View::Bridge => ("bridge", None),
             View::Captain(id) => ("captain", Some(id.clone())),
             View::Settings => ("settings", None),
+            View::Costs => ("costs", None),
         };
         Restore {
             view: view.into(),
@@ -141,6 +142,7 @@ impl Restore {
         s.view = match (self.view.as_str(), &self.captain) {
             ("captain", Some(id)) => View::Captain(id.clone()),
             ("settings", _) => View::Settings,
+            ("costs", _) => View::Costs,
             _ => View::Bridge,
         };
         if let Some(id) = &self.thread {
