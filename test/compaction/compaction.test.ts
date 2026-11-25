@@ -365,6 +365,18 @@ describe("compaction controller: fallbacks", () => {
 		assert.match(result.compaction.summary, /waited for/);
 	});
 
+	it("Pi compacting with nothing held summarises now with the compaction model, then uses it", async () => {
+		const { s, sum, c } = rig({ waitMs: 5000 });
+		grow(s, 125_000);
+		const pending = c.onBeforeCompact(s, { reason: "manual", preparation: { tokensBefore: 1 } });
+		await tick(20);
+		assert.equal(sum.calls.length, 1, "one summary started by the hook");
+		assert.equal(sum.last().request.model, SETTINGS.model);
+		sum.last().resolve(templateSummary("made on demand"));
+		const result = await pending;
+		assert.match(result?.compaction.summary ?? "", /made on demand/);
+	});
+
 	it("Pi compacting on its own falls back when the summary takes too long, on overflow, or on abort", async () => {
 		const slow = rig({ waitMs: 50 });
 		grow(slow.s, 125_000);

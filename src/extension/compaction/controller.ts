@@ -277,6 +277,9 @@ export class CompactionController {
 		const ours = this.swapAsked;
 		this.swapAsked = false;
 		if (!s.enabled) return undefined;
+		// Nothing held and nothing in flight (an idle captain compacted before its cache expires, or
+		// Pi's own threshold): write the summary now with the compaction model, not Pi's session model.
+		if (!this.held && !this.inflight && event.reason !== "overflow" && s.waitMs > 0) this.maybeStart(ctx, s);
 		if (!this.held && this.inflight && event.reason !== "overflow" && s.waitMs > 0) {
 			this.log(`compaction: Pi compacts (${event.reason ?? "?"}); waiting for the background summary`);
 			await Promise.race([this.inflight.promise, sleep(s.waitMs, event.signal)]);

@@ -1351,7 +1351,7 @@ arms a per-runner timer when a captain settles (`armIdleCompact`), cleared when 
 outlives the child, which stops after `limits.idleStopSeconds`. At the deadline, under the
 runner's lock and only if no run is tracked, it starts the child if needed, reads
 `get_session_stats.contextUsage.tokens`, and below the floor does nothing; otherwise sends Pi's
-`compact` command (the compaction hook applies the held summary or Pi summarises), then stops a
+`compact` command (the compaction hook applies the held summary, or with none held and none in flight starts one with `compaction.model` and waits for it, up to `waitSeconds`), then stops a
 child it started. Once per idle period; in memory only.
 
 `models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking

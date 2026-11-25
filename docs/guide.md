@@ -1373,7 +1373,7 @@ was such rewrites. Two settings cut that:
   Anthropic requests (direct API only). Crew keep Pi's default (5 minutes): they run turn after
   turn. **A 1-hour cache write costs 2x the base input price, against 1.25x for 5 minutes**; reads
   stay at 0.1x. It pays when the captain wakes within the hour (the common case) and loses a little
-  on a captain that is never woken again. Set `pi.cacheRetention.captain` to `short` to go back.
+  on a captain that is never woken again. Set `pi.cacheRetention.captain` to `short` to go back. Checked live with Haiku 4.5: with the variable a 17.9k-token prefix was a 1h write (`cacheWrite1h` 17905, $0.0358 = 2x), without it a 5-minute write ($0.0224 = 1.25x).
 - **Idle compaction** (`compaction.captain.idleCompactMinutes`, default 50; 0 turns it off). A
   short gap now hits the warm cache, so Helm does not compact on every idle. When a captain has
   been idle that long (its 1-hour cache is about to expire), helmd compacts its session so that the
@@ -1381,7 +1381,8 @@ was such rewrites. Two settings cut that:
   `idleCompactMinTokens` (default 60000). Because helmd stops idle Pi processes after
   `limits.idleStopSeconds` (5 minutes), the timer lives in helmd's supervisor, not in the Pi
   process: it starts a Pi process for the captain, sends Pi's `compact` command (the extension
-  hands Pi the held background summary, or Pi writes one), and stops the process again. It runs
+  hands Pi the held background summary; with none held it first writes one with
+  `compaction.model`, Haiku by default, not the session model), and stops the process again. It runs
   under the thread's lock: it never starts while a run is in progress, a new message starts the
   clock again, and a message that arrives during the compaction waits for it. The timer is in
   memory, so a helmd restart forgets it (a captain idle across a restart is not compacted). Keep
