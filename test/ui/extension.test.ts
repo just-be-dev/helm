@@ -470,9 +470,9 @@ describe("renderers", () => {
 		});
 		assert.match(needs, /⚑ Board needs you/);
 		assert.match(needs, /• approve retry policy {2}new/);
-		assert.match(
-			text(HELM_MESSAGE.needsYou, { captainId: "board", captainName: "Board", items: [], added: [], seq: 5 }),
-			/✓ Board needs nothing/,
+		assert.equal(
+			text(HELM_MESSAGE.needsYou, { captainId: "board", captainName: "Board", items: [], added: [], seq: 5 }).trim(),
+			"",
 		);
 		assert.match(text(HELM_MESSAGE.notice, { level: "error", text: "classifier down" }), /✗ classifier down/);
 		assert.match(

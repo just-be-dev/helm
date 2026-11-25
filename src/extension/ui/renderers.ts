@@ -198,13 +198,8 @@ export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fa
 	const items = d.items.filter((i) => isRecord(i) && typeof i.text === "string");
 	const added = new Set(Array.isArray(d.added) ? d.added : []);
 	const changed = new Set(Array.isArray(d.changed) ? d.changed : []);
-	if (items.length === 0) {
-		return new Text(
-			`${s.fg("success", "✓")} ${s.bold(captain)} ${s.fg("muted", "needs nothing from you now")}`,
-			opts.pad,
-			0,
-		);
-	}
+	// An emptied list shows nothing: the widget and digest already reflect it.
+	if (items.length === 0) return new Container();
 	const open = items.filter((i) => !isRecord(i.answer)).length;
 	const title = open > 0 ? `${captain} needs you` : `${captain}: answered, waiting for the captain`;
 	const lines = [

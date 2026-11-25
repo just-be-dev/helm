@@ -374,6 +374,7 @@ fn activity_strip(s: &App, k: &Kit) -> Option<El> {
 /// and waiting for its captain); a row opens the answer panel. Absent when nothing is asked.
 fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     let list = needs::entries(s.captain_digests());
+    // Nothing open or answered: no strip (only a leftover "sent" note keeps it, without a title).
     if list.is_empty() && s.need_sent.is_none() {
         return None;
     }
@@ -392,10 +393,13 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         .gap(8.0)
         .center_y()
         .child(text("⚑").font(k.ty.small_medium).color(if open > 0 { k.c.warning.icon } else { k.c.success.icon }))
-        .child(text(if title.is_empty() { "Nothing needs you".to_string() } else { title.join(" · ") }).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(title.join(" · ")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(el().grow(1.0))
         .child(text(if open > 0 { "click one to answer" } else { "" }).font(k.ty.small).color(k.c.text_faint));
-    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0).child(head);
+    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0);
+    if !title.is_empty() {
+        c = c.child(head);
+    }
     const MAX_ROWS: usize = 4;
     for n in list.iter().take(MAX_ROWS) {
         let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
@@ -1398,4 +1402,16 @@ fn clip(t: &str, max: usize) -> String {
     let mut s: String = t.chars().take(max.saturating_sub(1)).collect();
     s.push('…');
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needs_strip_is_absent_when_nothing_needs_the_user() {
+        let s = App::default();
+        let k = rune_theme_opencode::kit(false);
+        assert!(needs_strip(&s, k).is_none());
+    }
 }

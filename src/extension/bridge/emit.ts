@@ -89,7 +89,6 @@ export function replyContent(d: HelmReplyDetails): string {
 }
 
 export function needsYouContent(d: HelmNeedsYouDetails): string {
-	if (d.items.length === 0) return `${d.captainName}: nothing needs you any more.`;
 	const added = new Set(d.added);
 	const changed = new Set(d.changed ?? []);
 	const mark = (id: string): string => (added.has(id) ? " (new)" : changed.has(id) ? " (updated)" : "");
