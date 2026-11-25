@@ -178,6 +178,17 @@ describe("bridge module", () => {
 		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /classifier is unavailable/u);
 	});
 
+	it("drops its cached classifier when helmd announces changed credentials (settings.changed)", async () => {
+		let resets = 0;
+		const reset = bridge.resetClassifier.bind(bridge);
+		bridge.resetClassifier = () => {
+			resets++;
+			reset();
+		};
+		daemon?.ctx.publish({ type: "settings.changed", fields: ["cloudflareApiKey"] });
+		await waitFor(() => resets === 1);
+	});
+
 	it("with no captains, a plain message escalates and the hint asks the model to offer one", async () => {
 		world.captains.clear();
 		assert.equal((await pi.input("I want to build a CLI for my notes")).action, "continue");

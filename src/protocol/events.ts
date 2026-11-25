@@ -143,6 +143,15 @@ export interface ScheduleFiredEvent extends EventBase {
 	schedule: Schedule;
 }
 
+/**
+ * Stored classifier credentials changed (`settings.setCredentials`). Names the fields only, never
+ * values. The bridge drops its cached classifier choice so the change applies to the next message.
+ */
+export interface SettingsChangedEvent extends EventBase {
+	type: "settings.changed";
+	fields: string[];
+}
+
 export type HelmEvent =
 	| DaemonStartedEvent
 	| DaemonStoppingEvent
@@ -155,7 +164,8 @@ export type HelmEvent =
 	| ThreadReportEvent
 	| ThreadArchivedEvent
 	| DigestChangedEvent
-	| ScheduleFiredEvent;
+	| ScheduleFiredEvent
+	| SettingsChangedEvent;
 
 export type HelmEventType = HelmEvent["type"];
 
@@ -172,6 +182,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"thread.archived",
 	"digest.changed",
 	"schedule.fired",
+	"settings.changed",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

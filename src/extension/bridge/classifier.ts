@@ -289,7 +289,8 @@ export function unavailableReason(tried: ClassifierDescription["tried"]): string
 				.filter((h): h is string => h !== undefined),
 		),
 	];
-	const fix = hints.length > 0 ? `; set ${hints.join(", or ")} in the bridge's environment` : "";
+	const fix =
+		hints.length > 0 ? `; set ${hints.join(", or ")} in the bridge's environment or in the Helm app's Settings` : "";
 	return `no classifier available: ${parts.join(", ")}${fix}`;
 }
 

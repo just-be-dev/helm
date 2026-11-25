@@ -44,6 +44,12 @@ import type {
 import type { HelmConfig } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
+	SettingsGetParams,
+	SettingsGetResult,
+	SettingsSetCredentialsParams,
+	SettingsSetCredentialsResult,
+} from "./settings.ts";
+import type {
 	Captain,
 	CaptainDigest,
 	CaptainLimits,
@@ -687,6 +693,9 @@ export interface HelmMethods {
 	"bridge.stop": { params: BridgeStopParams; result: BridgeStopResult };
 	"bridge.subscribe": { params: BridgeSubscribeParams; result: BridgeSubscribeResult };
 	"bridge.unsubscribe": { params: BridgeUnsubscribeParams; result: BridgeUnsubscribeResult };
+
+	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
+	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -759,6 +768,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"bridge.stop": ["cli"],
 	"bridge.subscribe": ["cli"],
 	"bridge.unsubscribe": ["cli"],
+
+	// Classifier credentials (the Helm app's Settings). Never captains or crew: agents must not
+	// read or change the user's provider credentials. The bridge may read the set/unset flags.
+	"settings.get": USER,
+	"settings.setCredentials": ["cli"],
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];
