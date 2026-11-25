@@ -81,8 +81,8 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
   model may say a tool is "mentioned but not callable"); they just cannot be used by its model.
   It only gets a turn when the router could not decide (see [Routing](#routing)) or when the
   message is about Helm itself ("what's going on?", "rename the API captain").
-- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/needs`, `/helm-doctor`.
-  Each is described below. They run without a model turn, and their output is not added to the
+- **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/needs`, `/helm-doctor`,
+  `/costs`. Each is described below. They run without a model turn, and their output is not added to the
   bridge model's context.
 - **Missed events.** The bridge remembers the last event it showed. When you open it again it
   catches up from `~/.helm/events.jsonl`: up to four missed items are shown one by one, tagged
@@ -906,6 +906,8 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
+  helm costs [captain]          what the spend went to: by role, model, captain, thread, day
+       [--range today|7d|30d|all] (default 7d)
   helm needs                    what captains need from you (open needs-you items, with ids)
   helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
        [--option <label>]       pick one of the item's options (with or without text)
@@ -938,6 +940,7 @@ model calls), so replies and costs are placeholders.
 | `helm` | Opens the bridge (see [The bridge](#the-bridge)). Starts `helmd` first, and prints any `config.json` warnings before Pi takes the terminal. |
 | `helm status [--all]` | `helmd` version, pid, uptime, home; counts; token and cost totals; one line per captain. `--all` includes archived captains. |
 | `helm digest [captain]` | The global digest as Markdown, or one captain's. |
+| `helm costs [captain] [--range today\|7d\|30d\|all]` | What the spend went to: the total with tokens and the cache-read share, then by role, model, day (by hour for `today`), captain and the top ten threads. Default range `7d`; a captain narrows it to that captain. See [Watching spend](#watching-spend). |
 | `helm needs` | Every open needs-you item: id, captain, age, text, options, and your answer when you gave one. `--json` for scripts. |
 | `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the captain gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
 | `helm captains [--all]` | Each captain: id and alias, purpose, headline, crew counts, and its settings (model and thinking, crew models, max crew). |
@@ -1199,8 +1202,45 @@ Real projects have bigger prompts and longer crew runs. Token counts from the bu
 
 ### Watching spend
 
-- `helm status` and `/helm` show per-thread and total turns, tokens, cost (from Pi's per-message
-  cost; captains and crew only, not the bridge or the classifier).
+- **Where it went:** the app's **Costs** view (click the cost at the foot of the sidebar),
+  `helm costs [captain] [--range today|7d|30d|all] [--json]`, or `/costs [range]` in the bridge.
+  They show the same breakdown for today, the last 7 or 30 days, or all time: the total with
+  input, output, cache-read and cache-write tokens and the share of prompt tokens read from the
+  cache (caching is what keeps long threads affordable; a low share on a busy thread is worth a
+  look), then the spend by role, by model, by day, by captain, and the top threads (archived ones
+  included). Sample, from a real week of Helm:
+
+  ```text
+  Costs, all time (since 2026-11-23): $93.57 · 1,480 model calls · cache reads 97% of prompt tokens
+  tokens: 624k in · 1.1M out · 206.1M cache read · 6.3M cache write
+
+  By role
+    crew           $73.57   79%   1,264 calls
+    captain        $19.22   21%     178 calls
+    bridge          $0.68   <1%      19 calls
+    compaction      $0.10   <1%       2 calls
+    classifier          —            17 calls (no cost data)
+
+  Top threads (3 of 22)
+       $18.83  helm-captain           Helm                   captain · claude-opus-5-5 · idle
+       $13.09  helm-12                Images in bridge chat  coding · claude-opus-5-5 · archived
+       $10.39  helm-10                Answerable needs-you…  coding · claude-opus-5-5 · archived
+  ```
+
+  The roles: **bridge** is the bridge model (its sessions under `~/.helm/bridge/sessions/`);
+  **captain** a captain's own turns; **crew** crew threads' turns; **compaction** the summaries
+  that shrink a thread's context (Pi's own and Helm's [background ones](#compaction), whichever
+  thread they were for); **classifier** the router's classifier calls, which report no cost, so
+  they show as a count of calls at $0.
+- **How it is counted.** helmd reads the usage Pi writes into every session file (each assistant
+  message's tokens and cost by Pi's price table, each compaction summary's) into its usage
+  ledger, `~/.helm/usage.jsonl`, which keeps the numbers after a session file is gone or a log is
+  rotated. It reads new lines after each finished turn and every five minutes; the first start
+  with the ledger reads every existing session file once (the backfill). Not counted: a
+  [background summary](#compaction) discarded before it was saved (a session switch or stop in
+  the middle of summarising), and anything Pi did not record.
+- `helm status` and `/helm` show per-thread and total turns, tokens, cost (captains and crew
+  only, from the thread records; the costs breakdown above also has the bridge and compaction).
 - Pi's own footer in the bridge shows the bridge session's cost.
 - `~/.helm/captains/<id>/threads/<thread>.json` holds each thread's `usage`.
 
@@ -1491,7 +1531,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | The bridge (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
+| Sidebar | The bridge (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it. |
 | Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
@@ -1499,6 +1539,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Captain pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
 | Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
+| Costs | What the spend went to (click the cost at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top captains and threads (sortable by any column; click a thread to read it, a captain to open it). See [Watching spend](#watching-spend). |
 | Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
@@ -1516,7 +1557,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `captain`, `dialog`, `offline`, `settings`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
@@ -1657,6 +1698,7 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   events.1.jsonl            older events, moved out when events.jsonl was compacted
   routing.jsonl             routing decisions and /reroute corrections
   routing.1.jsonl           older routing records
+  usage.jsonl               the usage ledger: spend by source, hour, model and kind (helm costs, the app's Costs)
   run/helm.sock             the JSON-RPC socket, mode 0600
   run/helmd.pid             single-instance lock
   run/helmd.log             helmd's log (what `helm daemon logs` shows); helmd.1.log the previous part
@@ -1684,7 +1726,10 @@ Notes:
   previous one; `routing.jsonl` does the same at 8 MB, keeping 2 MB; `run/helmd.log` is copied to
   `helmd.1.log` and emptied at 10 MB. So each stays below about twice its limit. A bridge that was
   closed so long that the events it missed were compacted away says so and lists what is open
-  instead of replaying. The `.1` files are for you; Helm does not read them.
+  instead of replaying. The `.1` files are for you; Helm does not read them, except that the
+  usage ledger reads classifier calls out of `routing.1.jsonl` when `routing.jsonl` was compacted
+  before it got to them. `usage.jsonl` has no such limit: it rewrites itself to one line per
+  session file when it passes 4 MB.
 - `routing.jsonl` and the sessions contain your messages and your code's content; keep the
   directory private (the socket is created `0600`, and `run/` is `0700`).
 

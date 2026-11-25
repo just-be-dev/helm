@@ -117,6 +117,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   events.jsonl              append-only event log, each event has a monotonic seq (compacted, see below)
   routing.jsonl             routing decisions and corrections (compacted)
   events.1.jsonl, routing.1.jsonl   what the last compaction moved out (WP9)
+  usage.jsonl               the usage ledger: spend per source, hour, model and kind (see helmd API, Usage)
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
@@ -968,7 +969,8 @@ they are shown, without taking over the screen: nothing opens unless the user op
 
 Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
 `/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/activity [thread]`,
-`/needs [item] [answer]`, `/helm-doctor`.
+`/needs [item] [answer]`, `/helm-doctor`, `/costs [today|7d|30d|all]` (`usage.summary` as text,
+the same formatter as `helm costs`, without the trend).
 
 Tools for the bridge model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
@@ -1082,7 +1084,8 @@ bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer`
 CLI), `needsYou.history` (bridge, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
-`daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`.
+`daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`,
+`usage.summary` (bridge and CLI).
 
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
@@ -1126,6 +1129,55 @@ per-candidate credential status; secret values are never returned, logged, or pu
 A change publishes `settings.changed { fields }` (names only); the bridge then drops its cached
 classifier choice. Stored values win over the environment (Pi's precedence), except the gateway
 id/token, where the bridge's environment wins (the classifier's existing order).
+
+*Usage* (`src/protocol/usage.ts`, helmd's `src/daemon/usage/`): where the spend went, for the
+app's Costs view, `helm costs` and the bridge's `/costs`. `usage.summary { range?: "today" | "7d"
+| "30d" | "all", captainId?, topThreads? }` (bridge and CLI; children are refused) returns the
+total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
+(cache reads / all prompt tokens), then the same totals `byRole` (`bridge`, `captain`, `crew`,
+`compaction`, `classifier`, always all five), `byModel`, `byCaptain` (with its name and whether it
+is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
+archived and the compaction share; `threadCount` says how many there were), and `trend`: one
+point per local hour for `today`, per local day otherwise (every day of the range, zero ones
+included; `all` from the first recorded day). Ranges end now and start at local midnight
+(`today`), or 6 and 29 days before it. `notes` state what the numbers leave out.
+
+The numbers come from the usage ledger, `$HELM_HOME/usage.jsonl`, not from `events.jsonl` (which
+is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no bridge,
+no time, no model split). The ledger reads Pi's session files, which record every model call:
+each thread's (`captains/<id>/sessions/<thread>.jsonl`; role `captain` or `crew` from the thread
+record or the id) and the bridge's (`bridge/sessions/*.jsonl`, role `bridge`). Per entry:
+
+- an assistant `message` with `usage` is a `turn` row: its model, tokens and `usage.cost.total`
+  (Pi's price table);
+- a `compaction` (or `branch_summary`) entry with `usage` (Pi's own summary, or Helm's compaction module when it had to
+  summarise at the cut) is a `compaction` row on the model in `details.helm.model` or the
+  thread's last model;
+- a `helm-compaction` custom entry with `data.usage` (a [background summary](#compaction) the
+  extension saved when it finished) is a `compaction` row; the `compaction` entry that later
+  applies it (`details.helm.summarisedAt` set) carries the same usage and is skipped, so a
+  summary is counted once;
+- `routing.jsonl` decisions where the classifier answered (not an error), once per message, are
+  `classifier` rows with no tokens and no cost (the classifier reports none), so they count as
+  calls.
+
+Rows are summed per source, local hour, model and kind. helmd reads each source from the byte
+offset where it stopped (whole lines only) and appends one ledger line per source that grew,
+carrying the new offset, so a crash re-reads at most one read and never counts one twice. The
+first read of a source starts at 0: on the first start with the ledger that is a one-time
+backfill of every session file still on disk (all of Helm's history on a normal install: session
+files are never deleted; a captain deleted before then is not read, its directory having moved
+to `deleted/`). A source that shrank was rewritten
+(Pi migrating a session, `routing.jsonl` compacting, with its older part read from
+`routing.1.jsonl`): it is read again and only entries newer than the last one counted
+(`lt`) count. helmd reads after every `thread.reply` and
+`daemon.started` (after 3 s), every 5 minutes, and on each `usage.summary`. Rows outlive their
+sources. The ledger is rewritten (atomically) to one line per source when it passes 4 MB.
+
+Not counted: a background summary discarded before the extension saved it (a session switch or
+stop mid-summary), the classifier's cost (no provider reports it to the router), and anything Pi
+itself did not record. `status.usage` (the thread records' sums) stays as it was; the ledger's
+totals are higher because they include the bridge and compaction.
 
 WP1 additions to the original list: `config.get` (the bridge and UI need router thresholds and
 widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
@@ -1224,7 +1276,8 @@ rune-kit's shell with the OpenCode theme:
 
 - **Sidebar:** the bridge (with `⚑ N` while N needs-you items wait), then each captain with its
   state, headline, and count of unanswered needs-you items;
-  footer with helmd's state, running and waiting threads, and total cost.
+  footer with helmd's state, running and waiting threads, and total cost. The cost is a button
+  (hover fill, pointer, tooltip) that opens the Costs view.
 - **Bridge pane:** the transcript (user messages, the bridge model's answers as Markdown, routing
   lines, captain replies as Markdown cards, needs-you cards with each item's state now from
   `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`app/src/needs.rs`
@@ -1243,6 +1296,11 @@ rune-kit's shell with the OpenCode theme:
   through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
   `TextEdit`, cleared after saving), each candidate's credential status, and Test, which sends
   `/helm-doctor --live` through `bridge.send` and shows the doctor notice it answers with.
+- **Costs** (`app/src/costs.rs`): `usage.summary` for a range picked with a segmented control
+  (today, 7 days, 30 days, all time): the total with token counts and the cache-read share, a bar
+  per day or hour (tooltip per bar), by-role and by-model share bars, and rune-kit tables of the
+  top captains and threads, sorted by cost and sortable by any column; a thread row opens the
+  thread panel, a captain row its pane. It reloads on a finished turn while open.
 - **Dialogs** the bridge asks are shown as modal sheets; **notices** inline in the chat.
 - It refreshes captains and digests from `events.subscribe` (from the head; history is the
   bridge transcript's job) and re-reads the transcript on `changed`.
