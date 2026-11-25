@@ -154,8 +154,9 @@ captain="Warp agent" add a --verbose flag
   `@board's` are not addresses (the token must end at a space, `,` `:` `;` `!` `?` or the end).
 - `@api` with no text sends nothing: you get "Not sent: nothing to send to API" and your text
   back in the editor.
-- Archived captains are not routable. Messages with images always escalate (a captain can only
-  receive text).
+- Archived captains are not routable.
+- Images go with the message: `@board` plus a screenshot sends both to Board, and `@board` with
+  only an image sends just the image. See [Images](#images).
 
 ### Delivery modes: `!queue`, `!steer`, `!interrupt`
 
@@ -181,7 +182,7 @@ and only exists for symmetry.
 
 ### 2. The classifier
 
-For a message with no address, when at least one captain exists and there are no images, the
+For a message with no address, when at least one captain exists and it has text, the
 router asks the classifier to score a closed set of labels: each captain's id, plus `helm` (about
 Helm itself, status across captains, managing captains) and `unclear` (fits none, or several).
 It sees your message; each captain's name, alias, purpose, headline, open needs-you items and how
@@ -219,7 +220,7 @@ Reasons:
 | helm / unclear | The classifier said about Helm itself, or couldn't tell. |
 | ambiguous address | `@x` matches several captains and you did not pick (no UI). |
 | unknown captain | `captain=Name` names nobody. |
-| images | The message has images. |
+| images | Images with no text and no address: nothing to classify. The model sees them and `helm_route` sends them on. |
 | send failed | The router picked a captain but delivery failed (you get a warning too). |
 | helmd unavailable | Helm cannot reach `helmd`. |
 
@@ -230,6 +231,33 @@ of what was sent is added only if the model reworded it.
 
 Cost note: with no classifier, **every unaddressed message is one bridge-model turn**. Addressing
 with `@alias` is free. See [Models and cost](#models-and-cost).
+
+### Images
+
+You can send images to a captain from either bridge. They travel with your message wherever the
+router sends it (an `@address`, the classifier, `/to`, a captain created on demand, or the bridge
+model's `helm_route`), and the captain's model gets them as images in your message.
+
+- **Terminal (`helm`).** Paste a screenshot with **ctrl+v** (Pi saves the clipboard image to a
+  temporary file and puts its path in the editor), or drag an image file onto the terminal (it
+  inserts the path). Any path in your message that names a PNG, JPEG, GIF or WebP file is read
+  as an attachment: `@board the header overlaps /tmp/shot.png` sends Board "the header overlaps
+  [image: shot.png]" with the image. Quoted paths, `~/…`, backslash-escaped spaces and
+  `file://` URLs work; a path that is no readable image stays text. The routed line shows
+  `🖼 1 image · shot.png 1280×720`.
+- **Helm app.** Paste with **⌘V** (a screenshot, an image copied in a browser, or image files
+  copied in Finder) or drop image files on the composer. They wait above the field as thumbnails;
+  × removes one, a click opens it larger. Send with or without text. In the transcript your
+  messages show their images; click one to see it larger.
+- **Images alone**, with no text and no address, go to the bridge model, which sees them and asks
+  or routes. `@board` plus an image is enough to send it to Board.
+- **Limits** (`attachments` in config.json): at most 8 images per message, 10 MiB each and
+  24 MiB together, PNG, JPEG, GIF or WebP (checked by content). helmd refuses a message over a
+  limit and sends nothing; the app checks the same defaults before sending.
+- **Storage.** helmd keeps each image once in `~/.helm/attachments/<sha256>.<ext>`; events and the
+  routing log hold only references. Nothing deletes them yet; removing the folder while helmd is
+  stopped is safe (a message that still waited for an image says it is gone).
+- The classifier reads only your text, and captains cannot pass images on to crew threads yet.
 
 ### Steering after the fact
 
@@ -995,6 +1023,7 @@ that `pi --list-models` doesn't list with `✗`.
     "stallMinutes": 10
   },
   "digest": { "widgetLines": 6 },
+  "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
   "dev": {
     "liveReload": true,
@@ -1027,6 +1056,9 @@ that `pi --list-models` doesn't list with `✗`.
 | `limits.turnTimeoutMinutes` | `180` | Longest a single run may take (must be > 0). |
 | `limits.stallMinutes` | `10` | Silence after which a running child is probed (must be > 0). |
 | `digest.widgetLines` | `6` | Widget height including the header, 1–20. |
+| `attachments.maxImages` | `8` | Images per message (see [Images](#images)). At least 1. |
+| `attachments.maxImageBytes` | `10485760` (10 MiB) | Bytes of one image. |
+| `attachments.maxTotalBytes` | `25165824` (24 MiB) | Bytes of all images of one message. Keep it below 28 MiB: as base64 the request must fit helmd's 40 MiB line limit. |
 | `pi.command` | `pi` | Pi binary for `helmd`'s children, `helm open` and `helm doctor`. `HELM_PI_BIN` overrides it. |
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: the bridge and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
@@ -1313,7 +1345,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
 | Answer panel | Opens only when you click a needs-you item (strip, transcript card, captain pane): the item with its id and age, the linked thread or PR, the captain's options as choices with their descriptions, a field for a note or your own words (absent for pick-one items), Send answer, and **Go to <captain>** / **Open <thread>** to look first. Esc or ✕ closes it. After sending, the item shows as answered until the captain resolves it. |
 | Captain pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
-| Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. |
+| Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
@@ -1332,7 +1364,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `captain`, `dialog`, `offline`, `settings`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `needs`, `captain`, `dialog`, `offline`, `settings`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
