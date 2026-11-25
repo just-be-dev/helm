@@ -10,6 +10,7 @@
  * does a reference that matches more than one captain, or only an archived one.
  */
 
+import type { ImageAttachment } from "./attachments.ts";
 import type { CaptainCreateParams } from "./methods.ts";
 
 /** Longest first-message excerpt kept in the placeholder purpose. */
@@ -48,20 +49,23 @@ export function autoCaptainPurpose(name: string, firstMessage?: string): string 
 
 /**
  * `captain.create` params for a captain created on demand, with the user's message as its first
- * message (delivered as the user's, so the reply shows where they wrote it). Throws when the
- * reference holds no name.
+ * message (delivered as the user's, so the reply shows where they wrote it) and its images.
+ * Throws when the reference holds no name.
  */
 export function autoCaptainParams(
 	ref: string,
-	message?: { text: string; messageId?: string },
+	message?: { text: string; messageId?: string; images?: ImageAttachment[] },
 ): CaptainCreateParams & { name: string } {
 	const name = autoCaptainName(ref);
 	if (!name) throw new Error(`"${ref}" is not a captain name`);
 	const text = message?.text.trim() ?? "";
+	const images = message?.images ?? [];
 	const params: CaptainCreateParams = { name, purpose: autoCaptainPurpose(name, text) };
-	if (text) {
-		params.firstMessage = text;
+	// Images alone are a first message too (`@newname` with a screenshot).
+	if (text || images.length > 0) {
+		params.firstMessage = text || (images.length === 1 ? "(an image)" : `(${images.length} images)`);
 		if (message?.messageId) params.messageId = message.messageId;
+		if (images.length > 0) params.images = images;
 	}
 	return params;
 }

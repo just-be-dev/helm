@@ -28,6 +28,7 @@ import type {
 	PiDialogRequest,
 	PiSessionInfo,
 	PromptDisposition,
+	PromptImage,
 	RunUsage,
 	SettledRun,
 } from "./types.ts";
@@ -109,7 +110,7 @@ export class FakePiChild implements PiChild {
 	readonly options: Readonly<PiChildOptions>;
 	readonly world: FakePiWorld;
 	/** Every message this child received, with how it was delivered. */
-	readonly received: Array<{ text: string; via: "prompt" | "steer" | "followUp" }> = [];
+	readonly received: Array<{ text: string; via: "prompt" | "steer" | "followUp"; images?: PromptImage[] }> = [];
 	readonly events: PiChildEvent[] = [];
 	private _status: PiChildStatus = "new";
 	private readonly _pid: number;
@@ -173,31 +174,39 @@ export class FakePiChild implements PiChild {
 		return info;
 	}
 
-	async prompt(text: string, behavior?: "steer" | "followUp"): Promise<PromptDisposition> {
+	private record(text: string, via: "prompt" | "steer" | "followUp", images?: readonly PromptImage[]): void {
+		this.received.push(images && images.length > 0 ? { text, via, images: [...images] } : { text, via });
+	}
+
+	async prompt(
+		text: string,
+		behavior?: "steer" | "followUp",
+		images?: readonly PromptImage[],
+	): Promise<PromptDisposition> {
 		this.assertReady();
 		if (this.running) {
 			if (!behavior) throw new Error("pi prompt: Agent is already processing. Specify streamingBehavior.");
-			return behavior === "steer" ? this.steer(text) : this.followUp(text);
+			return behavior === "steer" ? this.steer(text, images) : this.followUp(text, images);
 		}
-		this.received.push({ text, via: "prompt" });
+		this.record(text, "prompt", images);
 		this.running = true;
 		this.aborted = false;
 		void this.runLoop(text);
 		return "started";
 	}
 
-	async steer(text: string): Promise<PromptDisposition> {
+	async steer(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition> {
 		this.assertReady();
-		this.received.push({ text, via: "steer" });
-		if (!this.running) return this.prompt(text);
+		this.record(text, "steer", images);
+		if (!this.running) return this.prompt(text, undefined, images);
 		this.queue.push(text);
 		return "queued";
 	}
 
-	async followUp(text: string): Promise<PromptDisposition> {
+	async followUp(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition> {
 		this.assertReady();
-		this.received.push({ text, via: "followUp" });
-		if (!this.running) return this.prompt(text);
+		this.record(text, "followUp", images);
+		if (!this.running) return this.prompt(text, undefined, images);
 		this.queue.push(text);
 		return "queued";
 	}

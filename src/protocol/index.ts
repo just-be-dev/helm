@@ -4,6 +4,7 @@
  */
 
 export * from "./activity.ts";
+export * from "./attachments.ts";
 export * from "./auto-captain.ts";
 export * from "./bridge.ts";
 export * from "./config.ts";

@@ -15,7 +15,9 @@ export function bridgeHostPlugin(options: BridgeHostOptions = {}): DaemonPlugin 
 		const h = ctx.handlers;
 		h.register("bridge.state", () => ({ state: host.state() }));
 		h.register("bridge.open", async () => ({ state: await host.open() }));
-		h.register("bridge.send", async (params) => ({ disposition: await host.send(params.text, params.behavior) }));
+		h.register("bridge.send", async (params) => ({
+			disposition: await host.send(params.text, params.behavior, params.images),
+		}));
 		h.register("bridge.read", (params) => host.read(params ?? {}));
 		h.register("bridge.abort", async () => ({ aborted: await host.abort() }));
 		h.register("bridge.respond", (params) => ({ ok: host.respond(params.dialogId, params.answer) }));

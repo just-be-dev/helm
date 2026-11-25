@@ -15,6 +15,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
+import type { ImageInput, ImageRef } from "../../protocol/attachments.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
@@ -39,6 +40,7 @@ import {
 	type RouteInput,
 } from "./classifier.ts";
 import { ThreadEmitter } from "./emit.ts";
+import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { BridgeReloader } from "./reload.ts";
@@ -47,6 +49,7 @@ import {
 	type EscalationReason,
 	matchCaptains,
 	needsClassifier,
+	parseAddress,
 	type RouteCaptain,
 	type RouteDecision,
 	type RouteScores,
@@ -83,6 +86,8 @@ export interface SendRequest {
 	reworded?: boolean;
 	/** `/reroute` moves a message already in the thread (shown as a routing line with a quote). */
 	rerouted?: boolean;
+	/** Images that go with the text (DESIGN.md "Images"). */
+	images?: AttachedImage[];
 }
 
 /** What `sendToCaptain` reports: helmd's result, plus how a repeat or a refused delivery went. */
@@ -376,7 +381,16 @@ export class Bridge {
 					: `"${name}" matches ${ids}`,
 			);
 		}
-		const params = autoCaptainParams(name, message ? { text: message.text, messageId: message.messageId } : undefined);
+		const params = autoCaptainParams(
+			name,
+			message
+				? {
+						text: message.text,
+						messageId: message.messageId,
+						...(message.images?.length ? { images: message.images.map((i) => i.input) } : {}),
+					}
+				: undefined,
+		);
 		const client = await this.client();
 		// helmd publishes the first message's captain.message before it answers: it must count as ours.
 		if (params.firstMessage) this.state.markOwn(message!.messageId);
@@ -391,7 +405,12 @@ export class Bridge {
 		if (message && params.firstMessage) {
 			const req: SendRequest = { ...message, captainId: captain.id };
 			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${captain.id} for it`;
-			this.recordRouted(req, { captainId: captain.id, messageId: created.messageId ?? message.messageId });
+			const routed: { captainId: string; messageId: string; images?: ImageRef[] } = {
+				captainId: captain.id,
+				messageId: created.messageId ?? message.messageId,
+			};
+			if (created.images?.length) routed.images = created.images;
+			this.recordRouted(req, routed);
 			this.setStatus(`→ ${captain.name} · created`);
 		}
 		this.emitter.notice({
@@ -426,6 +445,7 @@ export class Bridge {
 			fromUser: boolean;
 			messageId: string;
 			route: { step: RoutingStep; classifier?: string; probability?: number };
+			images?: ImageInput[];
 		} = {
 			captainId: req.captainId,
 			text: req.text,
@@ -436,6 +456,7 @@ export class Bridge {
 		};
 		if (req.scores) params.route.classifier = req.scores.label;
 		if (req.probability !== undefined) params.route.probability = req.probability;
+		if (req.images?.length) params.images = req.images.map((i) => i.input);
 		// helmd publishes captain.message before it answers: the echo must already count as ours.
 		this.state.markOwn(req.messageId);
 		let result: SendOutcome;
@@ -448,6 +469,7 @@ export class Bridge {
 				delivery: sent.delivery,
 			};
 			if (sent.duplicate === true) result.duplicate = true;
+			if (sent.images?.length) result.images = sent.images;
 		} catch (error) {
 			if (!isHelmError(error, ErrorCode.PiError)) throw error;
 			result = {
@@ -482,7 +504,9 @@ export class Bridge {
 	 * show the routed item once per message and captain, remember where it went, and log the
 	 * decision.
 	 */
-	recordRouted(req: SendRequest, result: { captainId: string; messageId: string }): void {
+	recordRouted(req: SendRequest, result: { captainId: string; messageId: string; images?: ImageRef[] }): void {
+		// helmd's references when it answered with them; the same ids computed here otherwise.
+		const images = result.images?.length ? result.images : (req.images ?? []).map((i) => i.ref);
 		const details: HelmRoutedDetails = {
 			messageId: result.messageId,
 			text: req.text,
@@ -496,6 +520,7 @@ export class Bridge {
 		if (req.step === "escalation" && req.reworded) details.reworded = true;
 		if (req.rerouted) details.rerouted = true;
 		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
+		if (images.length > 0) details.images = images;
 		const firstTime = this.state.noteRoutedShown(result.messageId, result.captainId);
 		if (firstTime) this.emitter.routed(details);
 
@@ -509,6 +534,7 @@ export class Bridge {
 				routedTo: result.captainId,
 				step: req.step,
 				mode: req.mode,
+				...(req.images?.length ? { images: req.images } : {}),
 			});
 		}
 
@@ -527,6 +553,7 @@ export class Bridge {
 			if (req.scores.latencyMs !== undefined) record.classifier.latencyMs = req.scores.latencyMs;
 		}
 		if (req.note) record.note = req.note;
+		if (images.length > 0) record.images = images;
 		this.logDecision(record);
 	}
 
@@ -569,7 +596,19 @@ export class Bridge {
 	private async route(event: InputEvent, ctx: ExtensionContext): Promise<InputEventResult> {
 		this.bind(ctx);
 		const messageId = `m-${randomUUID()}`;
-		const hasImages = (event.images?.length ?? 0) > 0;
+		// Images as content (RPC, the Helm app) and image files named in the text (pasted or dragged
+		// in the terminal): they go wherever the message goes. The router reads `[image: name]`
+		// where a path was.
+		const attached = collectImages(event.text, event.images, { cwd: ctx.cwd, limits: this.config.attachments });
+		const images = attached.images;
+		const hasImages = images.length > 0;
+		// A message that is only pasted images (and maybe an address) has no words to route by.
+		let text = attached.text;
+		if (attached.fromPaths.length > 0) {
+			const bare = stripImageMarkers(text);
+			if (!parseAddress(bare, []).body) text = bare;
+		}
+		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
 		let captains: RouteCaptain[];
 		try {
 			captains = (await this.listCaptains()).map((i) => toRouteCaptain(i));
@@ -578,24 +617,25 @@ export class Bridge {
 				{
 					action: "escalate",
 					reason: "helm-unavailable",
-					text: event.text.trim(),
+					text: input.text.trim(),
 					note: `helmd unavailable: ${errorText(error)}`,
 				},
 				messageId,
 				[],
 				event,
+				input,
 			);
 		}
 
 		let scores: RouteScores | "unavailable" | undefined;
 		let classifierError: string | undefined;
 		let classifierLabel: string | undefined;
-		if (needsClassifier(event.text, captains, hasImages)) {
+		if (needsClassifier(input.text, captains)) {
 			this.setStatus("routing…");
 			const classifier = this.classifier(ctx);
-			const input = await this.buildRouteInput(event.text, captains);
+			const routeInput = await this.buildRouteInput(input.text, captains);
 			const signal = AbortSignal.any([this.aborter.signal]);
-			const result = await classifier.classify(input, signal).catch((error: unknown) => {
+			const result = await classifier.classify(routeInput, signal).catch((error: unknown) => {
 				classifierError = errorText(error);
 				return undefined;
 			});
@@ -608,7 +648,7 @@ export class Bridge {
 		}
 
 		let decision: RouteDecision = decideRoute({
-			text: event.text,
+			text: input.text,
 			captains,
 			scores,
 			config: this.config.router,
@@ -648,6 +688,7 @@ export class Bridge {
 					mode: decision.mode,
 					messageId,
 					step: decision.step,
+					...(hasImages ? { images } : {}),
 				});
 				return { action: "handled" };
 			} catch (error) {
@@ -658,7 +699,7 @@ export class Bridge {
 					mode: decision.mode,
 					note: `no captain named "${decision.ref}", and creating one failed: ${errorText(error)}`,
 				};
-				return this.escalate(failed, messageId, captains, event, classifierError);
+				return this.escalate(failed, messageId, captains, event, input, classifierError);
 			}
 		}
 
@@ -671,6 +712,7 @@ export class Bridge {
 					messageId,
 					step: decision.step,
 				};
+				if (hasImages) req.images = images;
 				if (decision.scores) req.scores = decision.scores;
 				if (decision.probability !== undefined) req.probability = decision.probability;
 				await this.sendToCaptain(req);
@@ -690,12 +732,12 @@ export class Bridge {
 					text: `Could not send to ${this.state.captainName(decision.captainId)} (${errorText(error)}); asking the bridge model instead.`,
 					captainId: decision.captainId,
 				});
-				return this.escalate(failed, messageId, captains, event, classifierError);
+				return this.escalate(failed, messageId, captains, event, input, classifierError);
 			}
 		}
 
 		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
-		return this.escalate(decision, messageId, captains, event, error);
+		return this.escalate(decision, messageId, captains, event, input, error);
 	}
 
 	private async pickCaptain(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
@@ -716,16 +758,18 @@ export class Bridge {
 		messageId: string,
 		captains: readonly RouteCaptain[],
 		event: InputEvent,
+		input: RouteInputMessage,
 		classifierError?: string,
 	): InputEventResult {
 		const details = routeHintDetails(decision, messageId, captains, classifierError);
 		const userRecord: UserMessageRecord = {
 			messageId,
-			text: decision.text || event.text,
+			text: decision.text || input.text,
 			at: this.now(),
 			step: "escalation",
 		};
 		if (decision.mode) userRecord.mode = decision.mode;
+		if (input.images.length > 0) userRecord.images = input.images;
 		this.state.recordUserMessage(userRecord);
 		try {
 			const deliverAs =
@@ -743,11 +787,12 @@ export class Bridge {
 		}
 		const record: Omit<RoutingDecisionRecord, "kind" | "time"> = {
 			messageId,
-			text: decision.text || event.text,
+			text: decision.text || input.text,
 			step: "escalation",
 			note: details.note,
 		};
 		if (decision.mode) record.mode = decision.mode;
+		if (input.images.length > 0) record.images = input.images.map((i) => i.ref);
 		if (decision.scores) {
 			record.scores = decision.scores.probabilities;
 			record.classifier = { label: decision.scores.label };
@@ -758,6 +803,13 @@ export class Bridge {
 		}
 		if (decision.reason !== "helm-unavailable") this.logDecision(record);
 		this.setStatus(`→ bridge model (${shortReason(decision.reason)})`);
+		// Image files named in the text: attach them, so the bridge model sees them without reading.
+		if (input.fromPaths.length > 0)
+			return {
+				action: "transform",
+				text: event.text,
+				images: [...(event.images ?? []), ...toPiImages(input.fromPaths)],
+			};
 		return { action: "continue" };
 	}
 
@@ -996,6 +1048,14 @@ export class Bridge {
 		await this.subscription?.close().catch(() => undefined);
 		this.subscription = undefined;
 	}
+}
+
+/** A message as the router reads it: image paths replaced by `[image: name]`, and its images. */
+interface RouteInputMessage {
+	text: string;
+	images: AttachedImage[];
+	/** The images that came as file paths in the text (Pi's terminal paste or a dragged file). */
+	fromPaths: AttachedImage[];
 }
 
 function isTimeout(error: unknown): boolean {

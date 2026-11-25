@@ -10,6 +10,7 @@
  * `content`, when present, is a plain-text fallback that reads well without a renderer.
  */
 
+import type { ImageRef } from "../../protocol/attachments.ts";
 import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
@@ -52,6 +53,11 @@ export interface HelmRoutedDetails {
 	 * message, so the item never shows it again as a user message.)
 	 */
 	reworded?: boolean;
+	/**
+	 * Images that went with the message (references into `<HELM_HOME>/attachments/`; name and pixel
+	 * size for the transcript line "🖼 1 image · screenshot.png 1280×720").
+	 */
+	images?: ImageRef[];
 }
 
 export interface HelmReplyDetails {

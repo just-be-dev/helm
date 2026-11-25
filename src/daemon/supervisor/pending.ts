@@ -8,6 +8,7 @@
 
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { HelmStore } from "../../store/store.ts";
@@ -22,6 +23,8 @@ export interface Delivery {
 	source: DeliverySource;
 	/** Correlation id of a user message (captain.send). */
 	messageId?: string;
+	/** Images that go with the text (references into the attachment store; DESIGN.md "Images"). */
+	images?: ImageRef[];
 	time: string;
 }
 

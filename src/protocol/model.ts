@@ -6,6 +6,8 @@
  * existing ones without updating every consumer.
  */
 
+import type { ImageRef } from "./attachments.ts";
+
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -304,6 +306,8 @@ export interface RoutingDecisionRecord {
 	/** Classifier label and model, e.g. "clef" and "cloudflare-workers-ai/@cf/cloudflare/clef-flash". */
 	classifier?: { label: string; model?: string; latencyMs?: number; error?: string };
 	note?: string;
+	/** Images of the message (references), so `routing.correct` resends them too. */
+	images?: ImageRef[];
 }
 
 export interface RoutingCorrectionRecord {

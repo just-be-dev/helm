@@ -26,6 +26,8 @@ export interface HelmPaths {
 	bridgeSessions: string;
 	captainsDir: string;
 	worktreesDir: string;
+	/** Images of user messages, stored once by content (`<sha256>.<ext>`, DESIGN.md "Images"). */
+	attachments: string;
 }
 
 export interface CaptainPaths {
@@ -73,6 +75,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		bridgeSessions: join(home, "bridge", "sessions"),
 		captainsDir: join(home, "captains"),
 		worktreesDir: join(home, "worktrees"),
+		attachments: join(home, "attachments"),
 	};
 }
 

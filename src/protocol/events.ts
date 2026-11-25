@@ -3,6 +3,7 @@
  * helmd assigns `seq` (monotonic, starting at 1, never reused) and `time` when it appends.
  */
 
+import type { ImageRef } from "./attachments.ts";
 import type {
 	Captain,
 	DeliveryMode,
@@ -54,6 +55,8 @@ export interface CaptainMessageEvent extends EventBase {
 	source: "user" | "schedule" | "report" | "system";
 	mode: DeliveryMode;
 	delivery: DeliveryOutcome;
+	/** Images that went with the message: references only, the bytes are in `<HELM_HOME>/attachments/`. */
+	images?: ImageRef[];
 }
 
 /**

@@ -156,7 +156,10 @@ export type EscalationReason =
 	| "ambiguous-address"
 	/** The address named no captain, and creating one failed (archived, invalid name, helmd refused). Set by the caller. */
 	| "unknown-captain"
-	/** The message has images, which `captain.send` cannot carry. */
+	/**
+	 * The message is images without text: there is nothing for the classifier to read. (Images
+	 * with text, or addressed to a captain, go to the captain with the message.)
+	 */
 	| "images"
 	/** Sending to the captain failed (helmd down, captain archived, …). Set by the caller. */
 	| "send-failed"
@@ -204,12 +207,16 @@ export interface DecideInput {
 	 */
 	scores: RouteScores | "unavailable" | undefined;
 	config: RouterThresholds;
+	/** The message carries images. They go wherever the text goes; only images alone escalate. */
 	hasImages?: boolean;
 }
 
-/** Whether the classifier should be asked for this message. */
-export function needsClassifier(text: string, captains: readonly RouteCaptain[], hasImages = false): boolean {
-	if (hasImages || captains.length === 0) return false;
+/**
+ * Whether the classifier should be asked for this message. It reads the text only: images go along
+ * with whatever it decides, and images without text are left to the bridge model.
+ */
+export function needsClassifier(text: string, captains: readonly RouteCaptain[]): boolean {
+	if (captains.length === 0) return false;
 	const address = parseAddress(text, captains);
 	return address.kind === "none" && address.body.length > 0;
 }
@@ -247,17 +254,10 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	const mode = address.mode;
 	const base = mode ? { mode } : {};
 
+	// Images are a message too: `@board` with a screenshot and no words goes to Board.
+	const empty = !text && !input.hasImages;
 	if (address.kind === "match") {
-		if (!text) return { action: "reject", text, note: `nothing to send to ${address.captain.name}` };
-		if (input.hasImages)
-			return {
-				action: "escalate",
-				reason: "images",
-				text,
-				...base,
-				candidates: [address.captain.id],
-				note: `addressed to ${address.captain.id}, but images cannot be forwarded to a captain`,
-			};
+		if (empty) return { action: "reject", text, note: `nothing to send to ${address.captain.name}` };
 		return { action: "route", step: "address", captainId: address.captain.id, text, mode: mode ?? "queue" };
 	}
 	if (address.kind === "ambiguous") {
@@ -271,20 +271,12 @@ export function decideRoute(input: DecideInput): RouteDecision {
 		};
 	}
 	if (address.kind === "unknown") {
-		if (!text) return { action: "reject", text, note: `nothing to send to "${address.ref}"` };
-		if (input.hasImages)
-			return {
-				action: "escalate",
-				reason: "images",
-				text,
-				...base,
-				note: `addressed to "${address.ref}", which is no captain yet, but images cannot be forwarded to a captain`,
-			};
+		if (empty) return { action: "reject", text, note: `nothing to send to "${address.ref}"` };
 		return { action: "create", step: "address", ref: address.ref, text, mode: mode ?? "queue" };
 	}
 
-	if (!text) return { action: "reject", text, note: "empty message" };
-	if (input.hasImages) return { action: "escalate", reason: "images", text, ...base, note: "message has images" };
+	if (empty) return { action: "reject", text, note: "empty message" };
+	if (!text) return { action: "escalate", reason: "images", text, ...base, note: "images without text" };
 	if (captains.length === 0) return { action: "escalate", reason: "no-captains", text, ...base, note: "no captains" };
 
 	const scores = input.scores;

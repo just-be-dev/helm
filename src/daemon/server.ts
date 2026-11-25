@@ -33,9 +33,11 @@ import type { HandlerContext } from "./registry.ts";
 
 /**
  * Longest request line helmd accepts (the client keeps LineReader's larger default for responses
- * such as `thread.read` transcripts). Requests carry text a person or a model wrote.
+ * such as `thread.read` transcripts). Requests carry text a person or a model wrote, and images
+ * (base64) up to `attachments.maxTotalBytes` (24 MiB by default, 32 MiB as base64); a request
+ * over the limit closes the connection, so the limits in config.json should stay below it.
  */
-export const MAX_REQUEST_LINE_BYTES = 8 * 1024 * 1024;
+export const MAX_REQUEST_LINE_BYTES = 40 * 1024 * 1024;
 
 interface Connection {
 	socket: Socket;

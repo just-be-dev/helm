@@ -25,10 +25,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
-import type { PiChild, PiChildEvent, SettledRun } from "../../pi-child/types.ts";
+import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
+import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
+import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { truncateText } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -194,6 +196,20 @@ function runUserIds(run: ActiveRun): string[] {
 function combine(deliveries: Delivery[]): string {
 	if (deliveries.length === 1) return deliveries[0]?.text ?? "";
 	return deliveries.map((d) => d.text).join("\n\n---\n\n");
+}
+
+/**
+ * What Pi gets for deliveries: the combined text and the images of all of them, read from the
+ * attachment store. An image whose file is gone is named in a note instead.
+ */
+export function promptFor(attachmentsDir: string, deliveries: Delivery[]): { text: string; images: PromptImage[] } {
+	const text = combine(deliveries);
+	const refs: ImageRef[] = deliveries.flatMap((d) => d.images ?? []);
+	if (refs.length === 0) return { text, images: [] };
+	const { images, missing } = loadImages(attachmentsDir, refs);
+	if (missing.length === 0) return { text, images };
+	const note = `[helm] ${missing.length === 1 ? "An image" : `${missing.length} images`} the user attached could not be delivered (no longer stored): ${missing.map(describeImage).join(", ")}.`;
+	return { text: text ? `${text}\n\n${note}` : note, images };
 }
 
 function runUsage(run: SettledRun | undefined): ThreadUsage {
@@ -396,7 +412,7 @@ export class Supervisor {
 	 */
 	async deliver(
 		threadId: string,
-		input: { text: string; mode?: DeliveryMode; source: DeliverySource; messageId?: string },
+		input: { text: string; mode?: DeliveryMode; source: DeliverySource; messageId?: string; images?: ImageRef[] },
 	): Promise<DeliveryOutcome> {
 		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
 		const thread = this.thread(threadId);
@@ -408,6 +424,7 @@ export class Supervisor {
 			time: new Date().toISOString(),
 		};
 		if (input.messageId) delivery.messageId = input.messageId;
+		if (input.images && input.images.length > 0) delivery.images = input.images;
 		const r = this.runner(threadId);
 		const outcome = await r.lock.run(() => this.deliverLocked(r, delivery));
 		return outcome;
@@ -445,8 +462,9 @@ export class Supervisor {
 			const behavior = d.mode === "steer" ? "steer" : "followUp";
 			let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
 			try {
+				const prompt = promptFor(this.ctx.paths.attachments, [d]);
 				disposition = await withTimeout(
-					child.prompt(d.text, behavior),
+					child.prompt(prompt.text, behavior, prompt.images),
 					this.options.commandTimeoutMs,
 					"Pi did not accept the message in time",
 				);
@@ -587,6 +605,7 @@ export class Supervisor {
 			source: EVENT_SOURCE[d.source],
 			mode: d.mode,
 			delivery: outcome,
+			...(d.images?.length ? { images: d.images } : {}),
 		});
 	}
 
@@ -637,8 +656,9 @@ export class Supervisor {
 
 		let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
 		try {
+			const prompt = promptFor(this.ctx.paths.attachments, all);
 			disposition = await withTimeout(
-				child.prompt(combine(all), "followUp"),
+				child.prompt(prompt.text, "followUp", prompt.images),
 				this.options.commandTimeoutMs,
 				"Pi did not accept the prompt in time",
 			);
@@ -792,8 +812,9 @@ export class Supervisor {
 				continue;
 			}
 			try {
+				const prompt = promptFor(this.ctx.paths.attachments, [q]);
 				const disposition = await withTimeout(
-					child.prompt(q.text, "followUp"),
+					child.prompt(prompt.text, "followUp", prompt.images),
 					this.options.commandTimeoutMs,
 					"Pi did not accept a carried message in time",
 				);

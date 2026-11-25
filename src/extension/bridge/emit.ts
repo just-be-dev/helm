@@ -21,6 +21,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { describeImages } from "../../protocol/attachments.ts";
 import {
 	HELM_MESSAGE,
 	type HelmAnswerDetails,
@@ -64,13 +65,14 @@ function quote(text: string, max = 120): string {
  * bridge model reworded it), and a `/reroute` moves a message shown before (a short quote).
  */
 export function routedContent(d: HelmRoutedDetails): string {
+	const pics = d.images?.length ? ` (${describeImages(d.images)})` : "";
 	const mode = d.delivery === "queue" ? "" : ` [${d.delivery}]`;
 	if (d.rerouted) {
 		const moved = d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : "";
-		return `→ ${d.captainName} (/reroute${moved})${mode}: ${quote(d.text)}`;
+		return `→ ${d.captainName} (/reroute${moved})${mode}: ${quote(d.text)}${pics}`;
 	}
 	if (d.step === "escalation") {
-		return `→ ${d.captainName} (bridge model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}`;
+		return `→ ${d.captainName} (bridge model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}${pics}`;
 	}
 	const how =
 		d.step === "classifier" && d.confidence !== undefined
@@ -79,7 +81,7 @@ export function routedContent(d: HelmRoutedDetails): string {
 				? " (/to)"
 				: "";
 	const moved = d.reroutedFrom ? ` (moved from ${d.reroutedFrom})` : "";
-	return `→ ${d.captainName}${how}${mode}${moved}: ${d.text}`;
+	return `→ ${d.captainName}${how}${mode}${moved}: ${d.text}${pics}`;
 }
 
 export function replyContent(d: HelmReplyDetails): string {

@@ -18,7 +18,9 @@ import {
 	type BridgeEventNotificationParams,
 	ErrorCode,
 	type HelmError,
+	imageId,
 } from "../../src/protocol/index.ts";
+import { b64, png } from "../fixtures/images.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 function line(entry: unknown): string {
@@ -252,6 +254,85 @@ describe("bridge host: helmd", () => {
 		await assert.rejects(client.request("bridge.send", { text: "  " }), (e: HelmError) => {
 			return e.code === ErrorCode.InvalidParams;
 		});
+	});
+
+	it("sends images with a message as image content, and as stored file paths with a slash command", async () => {
+		const world = new FakePiWorld();
+		await boot(world);
+		const client = await connect();
+		const shot = png(640, 480, "app");
+		const sent = await client.request("bridge.send", {
+			text: "@board look",
+			images: [{ mimeType: "image/png", data: b64(shot), name: "shot.png" }],
+		});
+		assert.equal(sent.disposition, "started");
+		const child = world.children[0] as FakePiChild;
+		assert.deepEqual(child.received[0], {
+			text: "@board look",
+			via: "prompt",
+			images: [{ type: "image", mimeType: "image/png", data: b64(shot) }],
+		});
+		const stored = join(home, "attachments", `${imageId(shot)}.png`);
+		assert.ok(existsSync(stored));
+		await waitFor(() => !child.busy);
+
+		// Pi hands a command only its text: the images go as paths the bridge reads.
+		await client.request("bridge.send", {
+			text: "/to board look",
+			images: [{ mimeType: "image/png", data: b64(shot) }],
+		});
+		assert.deepEqual(child.received[1], { text: `/to board look ${stored}`, via: "prompt" });
+		await waitFor(() => !child.busy);
+
+		// Images alone are a message; too many are refused before anything is sent.
+		const only = await client.request("bridge.send", {
+			text: "",
+			images: [{ mimeType: "image/png", data: b64(shot) }],
+		});
+		assert.equal(only.disposition, "started");
+		const many = Array.from({ length: 9 }, (_, i) => ({ mimeType: "image/png", data: b64(png(1, 1, `x${i}`)) }));
+		await assert.rejects(
+			client.request("bridge.send", { text: "many", images: many }),
+			(e: HelmError) => e.code === ErrorCode.LimitReached,
+		);
+		assert.equal(child.received.filter((r) => r.text === "many").length, 0);
+	});
+
+	it("bridge.read returns the images of user messages as stored references", async () => {
+		const world = new FakePiWorld();
+		await boot(world);
+		const client = await connect();
+		const img = png(12, 8, "read");
+		writeSession(join(home, "bridge", "sessions", "s.jsonl"), [
+			{ type: "session", version: 3, id: "s0", timestamp: "t0", cwd: "/x" },
+			{
+				type: "message",
+				id: "u1",
+				timestamp: "t1",
+				message: {
+					role: "user",
+					content: [
+						{ type: "text", text: "what is this?" },
+						{ type: "image", mimeType: "image/png", data: b64(img) },
+					],
+				},
+			},
+			{
+				type: "message",
+				id: "u2",
+				timestamp: "t2",
+				message: { role: "user", content: [{ type: "image", mimeType: "image/png", data: b64(img) }] },
+			},
+		]);
+		const read = await client.request("bridge.read", {});
+		assert.equal(read.items.length, 2);
+		assert.equal(read.items[0]?.text, "what is this?");
+		assert.deepEqual(read.items[0]?.images, [
+			{ id: imageId(img), mimeType: "image/png", bytes: img.length, width: 12, height: 8 },
+		]);
+		assert.equal(read.items[1]?.text, "", "an image-only message is an item too");
+		assert.equal(read.items[1]?.images?.length, 1);
+		assert.ok(existsSync(join(home, "attachments", `${imageId(img)}.png`)));
 	});
 
 	it("streams the turn, relays notices and status lines", async () => {

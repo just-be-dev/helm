@@ -388,6 +388,31 @@ describe("renderers", () => {
 			}),
 			/fix the flaky e2e test[\s\S]*→ Board {2}clef 0\.93/,
 		);
+		// Images that went with it: a line under the message.
+		const img = { id: "a".repeat(64), mimeType: "image/png", bytes: 1000, name: "shot.png", width: 1280, height: 720 };
+		assert.match(
+			text(HELM_MESSAGE.routed, {
+				messageId: "m3",
+				text: "this is broken",
+				captainId: "board",
+				captainName: "Board",
+				step: "address",
+				delivery: "queue",
+				images: [img],
+			}),
+			/this is broken[\s\S]*🖼 1 image · shot\.png 1280×720[\s\S]*→ Board {2}addressed/,
+		);
+		const imageOnly = text(HELM_MESSAGE.routed, {
+			messageId: "m4",
+			text: "",
+			captainId: "board",
+			captainName: "Board",
+			step: "address",
+			delivery: "queue",
+			images: [img, { ...img, name: "two.png" }],
+		});
+		assert.doesNotMatch(imageOnly, /fallback/);
+		assert.match(imageOnly, /🖼 2 images · shot\.png 1280×720, two\.png 1280×720/);
 		// An escalated message is already in the thread as the user's message: only the routing line.
 		const escalated = text(HELM_MESSAGE.routed, {
 			messageId: "m2",
