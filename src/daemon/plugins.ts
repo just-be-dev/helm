@@ -7,10 +7,12 @@ import type { DaemonPlugin } from "./context.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
+import { defaultUsagePlugin } from "./usage/index.ts";
 
 export const defaultPlugins: DaemonPlugin[] = [
 	defaultSupervisorPlugin,
 	defaultBridgeHostPlugin,
 	defaultSettingsPlugin,
 	defaultLiveReloadPlugin,
+	defaultUsagePlugin,
 ];

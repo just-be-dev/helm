@@ -31,6 +31,7 @@ import {
 	bridgeCommand,
 	captainSetCommand,
 	captainsCommand,
+	costsCommand,
 	digestCommand,
 	needsCommand,
 	sendCommand,
@@ -50,6 +51,8 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
+  helm costs [captain]          what the spend went to: by role, model, captain, thread, day
+       [--range today|7d|30d|all] (default 7d)
   helm needs                    what captains need from you (open needs-you items, with ids)
   helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
        [--option <label>]       pick one of the item's options (with or without text)
@@ -98,6 +101,7 @@ const OPTIONS = {
 	"max-crew": { type: "string" },
 	remove: { type: "boolean" },
 	option: { type: "string" },
+	range: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -106,6 +110,7 @@ const COMMON: OptionName[] = ["json", "help", "version"];
 const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
+	costs: ["range"],
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
@@ -289,6 +294,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "digest":
 			expectArgs(rest, 1, "helm digest [captain] [--json]");
 			return digestCommand(io, rest[0], { json });
+		case "costs":
+			expectArgs(rest, 1, "helm costs [captain] [--range today|7d|30d|all] [--json]");
+			return costsCommand(io, rest[0], { json, range: values.range });
 		case "needs":
 			expectArgs(rest, 0, "helm needs [--json]");
 			return needsCommand(io, { json });

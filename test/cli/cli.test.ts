@@ -173,6 +173,45 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /Board/);
 	});
 
+	it("costs prints the breakdown, narrows to a captain, and takes --range and --json", async () => {
+		const now = new Date().toISOString();
+		const [provider, model] = ["anthropic", "claude-opus-5-5"];
+		const turn = (cost: number) => ({
+			type: "message",
+			timestamp: now,
+			message: {
+				role: "assistant",
+				provider,
+				model,
+				usage: { input: 5, output: 50, cacheRead: 900, cacheWrite: 45, cost: { total: cost } },
+			},
+		});
+		const sessions = join(helm.home, "captains", "board", "sessions");
+		mkdirSync(sessions, { recursive: true });
+		writeFileSync(join(sessions, "board-1.jsonl"), `${JSON.stringify(turn(1.5))}\n${JSON.stringify(turn(0.5))}\n`);
+		writeFileSync(join(sessions, "board-captain.jsonl"), `${JSON.stringify(turn(0.25))}\n`);
+
+		let io = captureIO(env);
+		assert.equal(await runCli(["costs"], io), 0);
+		const text = io.out.join("");
+		assert.match(
+			text,
+			/^Costs, last 7 days \(since [0-9-]+\): \$2\.25 · 3 model calls · cache reads 95% of prompt tokens/,
+		);
+		assert.match(text, /By role\n {2}crew +\$2\.00 +89% +2 calls\n {2}captain +\$0\.25/);
+		assert.match(text, /Top threads \(2 of 2\)\n +\$2\.00 +board-1 +Fix flaky e2e +coding · claude-haiku-4-5 · idle/);
+		assert.deepEqual(helm.calls.at(-1)?.params, { range: "7d", topThreads: 10 });
+
+		io = captureIO(env);
+		await runCli(["costs", "bd", "--range", "all", "--json"], io);
+		assert.equal(JSON.parse(io.out.join("")).total.costUsd, 2.25);
+		assert.deepEqual(helm.calls.at(-1)?.params, { range: "all", topThreads: 10, captainId: "board" });
+		await assert.rejects(
+			runCli(["costs", "--range", "1y"], captureIO(env)),
+			/--range must be one of today, 7d, 30d, all/,
+		);
+	});
+
 	it("send delivers as the user and --wait prints the matching reply", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["send", "board", "fix", "the", "flake"], io), 0);

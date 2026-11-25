@@ -16,6 +16,7 @@ import {
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
+import { formatUsageSummary, isUsageRange, USAGE_RANGES, type UsageSummaryParams } from "../protocol/usage.ts";
 import { loadConfig } from "../store/config.ts";
 import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
@@ -143,6 +144,29 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 		);
 	}
 	io.stdout(`${lines.join("\n")}\n`);
+	return 0;
+}
+
+// ------------------------------------------------------------------ costs
+
+export async function costsCommand(
+	io: CliIO,
+	ref: string | undefined,
+	opts: { json: boolean; range: string | undefined },
+): Promise<number> {
+	const range = opts.range ?? "7d";
+	if (!isUsageRange(range)) throw new CliError(`--range must be one of ${USAGE_RANGES.join(", ")}`);
+	const result = await withClient(
+		io,
+		async (client) => {
+			const params: UsageSummaryParams = { range, topThreads: 10 };
+			if (ref) params.captainId = (await findCaptain(client, ref)).captain.id;
+			return client.request("usage.summary", params);
+		},
+		{ ensure: false },
+	);
+	if (opts.json) printJson(io, result);
+	else io.stdout(formatUsageSummary(result));
 	return 0;
 }
 

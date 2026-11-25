@@ -84,6 +84,7 @@ import type {
 	SettingsSetCredentialsParams,
 	SettingsSetCredentialsResult,
 } from "./settings.ts";
+import type { UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 export const PROTOCOL_VERSION = 1;
@@ -798,6 +799,7 @@ export interface HelmMethods {
 	"activity.get": { params: ActivityGetParams; result: ActivityGetResult };
 	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
 	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
+	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -886,6 +888,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"activity.get": USER,
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
+	// Spend analysis (the app's Costs view, `helm costs`, the bridge's /costs). The user's views only.
+	"usage.summary": USER,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];
