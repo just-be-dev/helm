@@ -375,7 +375,7 @@ export class FakePi {
 		const event: InputEvent = { type: "input", text, source: "interactive", ...extra };
 		for (const handler of this.handlers.get("input") ?? []) {
 			const result = (await handler(event, this.ctx())) as { action: string } | undefined;
-			if (result?.action === "handled") return result;
+			if (result?.action === "handled" || result?.action === "transform") return result;
 		}
 		return { action: "continue" };
 	}

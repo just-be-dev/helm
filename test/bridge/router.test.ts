@@ -84,11 +84,11 @@ describe("router: address", () => {
 		assert.equal(c.mode, "steer");
 	});
 
-	it("needsClassifier: only unaddressed text with captains and no images", () => {
+	it("needsClassifier: only unaddressed text with captains", () => {
 		assert.equal(needsClassifier("fix the test", captains), true);
 		assert.equal(needsClassifier("@board fix the test", captains), false);
 		assert.equal(needsClassifier("fix the test", []), false);
-		assert.equal(needsClassifier("fix the test", captains, true), false);
+		assert.equal(needsClassifier("", captains), false);
 	});
 });
 
@@ -125,7 +125,7 @@ describe("router: decision", () => {
 		assert.equal(exact.action, "route", "exactly at both thresholds routes");
 	});
 
-	it("escalates on helm, unclear, no captains, images, and an unavailable classifier", () => {
+	it("escalates on helm, unclear, no captains, images without text, and an unavailable classifier", () => {
 		assert.equal(
 			(decideRoute({ text: "status?", captains, scores: scores({ helm: 0.95 }), config }) as { reason: string }).reason,
 			"helm",
@@ -144,7 +144,7 @@ describe("router: decision", () => {
 		);
 		assert.equal(
 			(
-				decideRoute({ text: "@board see this", captains, scores: undefined, config, hasImages: true }) as {
+				decideRoute({ text: "", captains, scores: undefined, config, hasImages: true }) as {
 					reason: string;
 				}
 			).reason,
@@ -190,6 +190,35 @@ describe("router: decision", () => {
 		assert.deepEqual(at, { action: "create", step: "address", ref: "notes", text: "add a tag", mode: "steer" });
 		assert.equal(decideRoute({ text: "@notes", captains, scores: undefined, config }).action, "reject");
 		const img = decideRoute({ text: "@notes look", captains, scores: undefined, config, hasImages: true });
-		assert.equal(img.action === "escalate" && img.reason, "images");
+		assert.deepEqual(img, { action: "create", step: "address", ref: "notes", text: "look", mode: "queue" });
+	});
+});
+
+describe("router: images", () => {
+	it("an addressed message with images routes to the captain, also with no text", () => {
+		const d = decideRoute({ text: "@board see this", captains, scores: undefined, config, hasImages: true });
+		assert.deepEqual(d, { action: "route", step: "address", captainId: "board", text: "see this", mode: "queue" });
+		const only = decideRoute({ text: "@board", captains, scores: undefined, config, hasImages: true });
+		assert.deepEqual(only, { action: "route", step: "address", captainId: "board", text: "", mode: "queue" });
+		const create = decideRoute({ text: "@designs", captains, scores: undefined, config, hasImages: true });
+		assert.deepEqual(create, { action: "create", step: "address", ref: "designs", text: "", mode: "queue" });
+	});
+
+	it("a classified message with images routes like one without", () => {
+		const d = decideRoute({
+			text: "this layout is broken",
+			captains,
+			scores: scores({ board: 0.9, unclear: 0.1 }),
+			config,
+			hasImages: true,
+		});
+		assert.equal(d.action === "route" && d.captainId, "board");
+		assert.equal(d.action === "route" && d.step, "classifier");
+	});
+
+	it("images with no text and no address go to the bridge model; an empty message is rejected", () => {
+		const d = decideRoute({ text: "", captains, scores: undefined, config, hasImages: true });
+		assert.equal(d.action === "escalate" && d.reason, "images");
+		assert.equal(decideRoute({ text: "", captains, scores: undefined, config }).action, "reject");
 	});
 });

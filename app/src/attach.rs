@@ -1,0 +1,408 @@
+//! Images in the bridge chat (docs/DESIGN.md "Images"): what the composer holds before sending
+//! (`Attachments`: pasted with ⌘V or dropped files, shown as removable thumbnails above the field)
+//! and the images of transcript messages (`Media`: read from helmd's attachment store, drawn as
+//! thumbnails that open larger).
+//!
+//! helmd checks the images again (type by content, `attachments` limits in config.json); the
+//! limits here are its defaults, so the composer refuses what helmd would.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rune::Pixels;
+use rune::image::{Image, ImageCache};
+use serde_json::{Value, json};
+
+use crate::protocol::ImageRef;
+
+/// Images per message (helmd's `attachments.maxImages` default).
+pub const MAX_IMAGES: usize = 8;
+/// Bytes of one image (`attachments.maxImageBytes`).
+pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+/// Bytes of all images of a message (`attachments.maxTotalBytes`).
+pub const MAX_TOTAL_BYTES: usize = 24 * 1024 * 1024;
+/// File extensions the composer takes.
+pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// Side of a composer thumbnail, in points.
+pub const THUMB: f32 = 56.0;
+
+/// The image type by its first bytes (PNG, JPEG, GIF, WebP), as helmd decides it.
+pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+/// The stored file's extension for a type (helmd's `IMAGE_EXTENSIONS`).
+pub fn extension(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "bin",
+    }
+}
+
+/// Standard base64 with padding (what helmd's `data` takes).
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { ABC[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ABC[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn megabytes(bytes: usize) -> String {
+    format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// "1.2 MB", "340 KB".
+pub fn size_label(bytes: usize) -> String {
+    if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0)) } else { format!("{} KB", bytes.div_ceil(1024)) }
+}
+
+/// One image waiting in the composer.
+pub struct Attachment {
+    /// Stable key for the view (thumbnails, the remove button).
+    pub key: u64,
+    pub name: String,
+    pub mime: &'static str,
+    pub bytes: Arc<[u8]>,
+    /// Pixel size, when known (a pasted image's header, or once decoded).
+    pub size: Option<(u32, u32)>,
+    /// What the thumbnail draws (filled when the image decodes).
+    pub thumb: Pixels,
+    /// Keeps the decoded thumbnail in the cache.
+    image: Option<Image>,
+}
+
+impl Attachment {
+    /// The pixel size: as given, else from the decoded thumbnail's source.
+    pub fn pixel_size(&self) -> Option<(u32, u32)> {
+        self.size.or_else(|| self.image.as_ref().and_then(|i| i.intrinsic_size()).map(|[w, h]| (w as u32, h as u32)))
+    }
+}
+
+/// The images the composer holds until they are sent.
+#[derive(Default)]
+pub struct Attachments {
+    pub items: Vec<Attachment>,
+    next: u64,
+    /// Why the last image was not added (too many, too large, not an image), shown above the field.
+    pub error: Option<String>,
+}
+
+impl Attachments {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn total_bytes(&self) -> usize {
+        self.items.iter().map(|a| a.bytes.len()).sum()
+    }
+
+    /// Add an image. Refused (with the reason in `error`, and returned) when it is no PNG, JPEG,
+    /// GIF or WebP, or it would pass a limit. `images` decodes the thumbnail (none in tests).
+    pub fn add(&mut self, name: &str, bytes: Arc<[u8]>, size: Option<(u32, u32)>, images: Option<&ImageCache>) -> Result<u64, String> {
+        let result = self.check(name, &bytes);
+        let mime = match result {
+            Ok(mime) => mime,
+            Err(e) => {
+                self.error = Some(e.clone());
+                return Err(e);
+            }
+        };
+        let (thumb, image) = match images {
+            Some(cache) => {
+                let image = cache.load_scaled(bytes.clone(), THUMB * 2.0, 2.0);
+                (image.pixels().clone(), Some(image))
+            }
+            None => (Pixels::new(), None),
+        };
+        self.next += 1;
+        let key = self.next;
+        self.items.push(Attachment { key, name: name.to_string(), mime, bytes, size, thumb, image });
+        self.error = None;
+        Ok(key)
+    }
+
+    fn check(&self, name: &str, bytes: &[u8]) -> Result<&'static str, String> {
+        let mime = sniff(bytes).ok_or_else(|| format!("{name} is not a PNG, JPEG, GIF or WebP image"))?;
+        if self.items.len() >= MAX_IMAGES {
+            return Err(format!("A message can carry {MAX_IMAGES} images at most"));
+        }
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(format!("{name} is {}; an image can have {} at most", size_label(bytes.len()), megabytes(MAX_IMAGE_BYTES)));
+        }
+        if self.total_bytes() + bytes.len() > MAX_TOTAL_BYTES {
+            return Err(format!("The images would pass {} together", megabytes(MAX_TOTAL_BYTES)));
+        }
+        Ok(mime)
+    }
+
+    /// Add an image file (a drop, or files pasted from Finder). Files that are no image are refused.
+    pub fn add_file(&mut self, path: &Path, images: Option<&ImageCache>) -> Result<u64, String> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !EXTENSIONS.contains(&ext.as_str()) {
+            let e = format!("{name} is not a PNG, JPEG, GIF or WebP image");
+            self.error = Some(e.clone());
+            return Err(e);
+        }
+        match std::fs::metadata(path) {
+            Ok(m) if m.len() as usize > MAX_IMAGE_BYTES => {
+                let e = format!("{name} is {}; an image can have {} at most", size_label(m.len() as usize), megabytes(MAX_IMAGE_BYTES));
+                self.error = Some(e.clone());
+                return Err(e);
+            }
+            Err(err) => {
+                let e = format!("Could not read {name}: {err}");
+                self.error = Some(e.clone());
+                return Err(e);
+            }
+            Ok(_) => {}
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => self.add(&name, bytes.into(), None, images),
+            Err(err) => {
+                let e = format!("Could not read {name}: {err}");
+                self.error = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: u64) {
+        self.items.retain(|a| a.key != key);
+        self.error = None;
+    }
+
+    /// Take the images for sending (the composer is empty after).
+    pub fn take(&mut self) -> Vec<Attachment> {
+        self.error = None;
+        std::mem::take(&mut self.items)
+    }
+
+    /// Put images back (a send failed), before any added meanwhile.
+    pub fn restore(&mut self, mut items: Vec<Attachment>) {
+        items.append(&mut self.items);
+        self.items = items;
+    }
+
+    /// A sample thumbnail (headless scenes).
+    pub fn push_sample(&mut self, name: &str, size: (u32, u32), bytes: usize, thumb: Pixels) {
+        self.next += 1;
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.resize(bytes.max(8), 0);
+        let bytes: Arc<[u8]> = data.into();
+        self.items.push(Attachment { key: self.next, name: name.into(), mime: "image/png", bytes, size: Some(size), thumb, image: None });
+    }
+}
+
+/// `bridge.send`'s `images`: `{ mimeType, data, name }` each.
+pub fn params(items: &[Attachment]) -> Vec<Value> {
+    items.iter().map(|a| json!({ "mimeType": a.mime, "data": base64(&a.bytes), "name": a.name })).collect()
+}
+
+/// The images of transcript messages: decoded from helmd's attachment store on first draw.
+#[derive(Default)]
+pub struct Media {
+    /// `<HELM_HOME>/attachments`.
+    pub dir: Option<PathBuf>,
+    pub cache: Option<ImageCache>,
+    loaded: RefCell<HashMap<String, Image>>,
+    /// Headless scenes: pixels by image id, instead of files.
+    pub samples: HashMap<String, Pixels>,
+}
+
+impl Media {
+    /// The stored file of an image.
+    pub fn path(&self, r: &ImageRef) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?;
+        // Only ids helmd gives (64 hex digits): never a path out of the store.
+        if r.id.len() != 64 || !r.id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(dir.join(format!("{}.{}", r.id, extension(&r.mime_type))))
+    }
+
+    /// What to draw for an image (empty until it decodes), or `None` when it cannot be shown.
+    pub fn pixels(&self, r: &ImageRef) -> Option<Pixels> {
+        if let Some(p) = self.samples.get(&r.id) {
+            return Some(p.clone());
+        }
+        let cache = self.cache.as_ref()?;
+        let mut loaded = self.loaded.borrow_mut();
+        if let Some(image) = loaded.get(&r.id) {
+            return (image.error().is_none()).then(|| image.pixels().clone());
+        }
+        let path = self.path(r)?;
+        let image = cache.file(path, 0.0, 2.0);
+        let pixels = image.pixels().clone();
+        loaded.insert(r.id.clone(), image);
+        Some(pixels)
+    }
+}
+
+/// An image opened larger (click on a thumbnail).
+#[derive(Clone)]
+pub struct Viewing {
+    pub title: String,
+    pub pixels: Pixels,
+    pub size: Option<(u32, u32)>,
+}
+
+/// One line about an image: "shot.png · 1280×720".
+pub fn describe(name: Option<&str>, size: Option<(u32, u32)>) -> String {
+    let mut parts = Vec::new();
+    if let Some(n) = name.filter(|n| !n.is_empty()) {
+        parts.push(n.to_string());
+    }
+    if let Some((w, h)) = size {
+        parts.push(format!("{w}×{h}"));
+    }
+    if parts.is_empty() { "image".into() } else { parts.join(" · ") }
+}
+
+/// A gradient swatch for the headless scenes.
+pub fn sample_pixels(w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> Pixels {
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (x + y) as f32 / (w + h) as f32;
+            let mix = |i: usize| (a[i] as f32 * (1.0 - t) + b[i] as f32 * t) as u8;
+            // A few lighter bars, so it reads as a screenshot.
+            let bar = (y % 24 < 6) && x > w / 8 && x < w - w / 4;
+            let lift = |c: u8| if bar { c.saturating_add(60) } else { c };
+            data.extend_from_slice(&[lift(mix(0)), lift(mix(1)), lift(mix(2)), 255]);
+        }
+    }
+    let p = Pixels::new();
+    p.set(w, h, data);
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(salt: u8, pad: usize) -> Arc<[u8]> {
+        let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03".to_vec();
+        v.push(salt);
+        v.extend(std::iter::repeat_n(0u8, pad));
+        v.into()
+    }
+
+    #[test]
+    fn sniffs_the_types_helmd_takes() {
+        assert_eq!(sniff(&png(0, 0)), Some("image/png"));
+        assert_eq!(sniff(b"GIF89a\x01\0\x01\0"), Some("image/gif"));
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8L"), Some("image/webp"));
+        assert_eq!(sniff(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(sniff(b"hello"), None);
+        assert_eq!(extension("image/jpeg"), "jpg");
+    }
+
+    #[test]
+    fn base64_matches_the_standard_alphabet_with_padding() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    #[test]
+    fn adds_removes_and_takes_images() {
+        let mut a = Attachments::default();
+        let k1 = a.add("one.png", png(1, 0), Some((2, 3)), None).unwrap();
+        let k2 = a.add("two.png", png(2, 0), None, None).unwrap();
+        assert_eq!(a.len(), 2);
+        a.remove(k1);
+        assert_eq!(a.items.iter().map(|i| i.key).collect::<Vec<_>>(), vec![k2]);
+        let p = params(&a.items);
+        assert_eq!(p[0]["mimeType"], "image/png");
+        assert_eq!(p[0]["name"], "two.png");
+        assert_eq!(p[0]["data"], base64(&png(2, 0)));
+        let taken = a.take();
+        assert!(a.is_empty());
+        a.add("three.png", png(3, 0), None, None).unwrap();
+        a.restore(taken);
+        assert_eq!(a.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), vec!["two.png", "three.png"]);
+    }
+
+    #[test]
+    fn refuses_what_helmd_would() {
+        let mut a = Attachments::default();
+        assert!(a.add("notes.txt", Arc::from(&b"plain text"[..]), None, None).is_err());
+        assert!(a.error.as_deref().is_some_and(|e| e.contains("not a PNG")));
+        for i in 0..MAX_IMAGES {
+            a.add("x.png", png(i as u8, 0), None, None).unwrap();
+        }
+        assert!(a.error.is_none());
+        let err = a.add("nine.png", png(99, 0), None, None).unwrap_err();
+        assert!(err.contains("at most"), "{err}");
+        assert_eq!(a.len(), MAX_IMAGES);
+
+        let mut b = Attachments::default();
+        let err = b.add("big.png", png(0, MAX_IMAGE_BYTES), None, None).unwrap_err();
+        assert!(err.contains("big.png is 10.0 MB"), "{err}");
+        b.add("a.png", png(1, MAX_IMAGE_BYTES - 64), None, None).unwrap();
+        b.add("b.png", png(2, MAX_IMAGE_BYTES - 64), None, None).unwrap();
+        let err = b.add("c.png", png(3, MAX_IMAGE_BYTES - 64), None, None).unwrap_err();
+        assert!(err.contains("together"), "{err}");
+    }
+
+    #[test]
+    fn add_file_checks_the_extension_and_reads_the_file() {
+        let dir = std::env::temp_dir().join(format!("helm-app-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("shot.png");
+        std::fs::write(&shot, &*png(7, 0)).unwrap();
+        let notes = dir.join("notes.md");
+        std::fs::write(&notes, "# hi").unwrap();
+        let mut a = Attachments::default();
+        a.add_file(&shot, None).unwrap();
+        assert_eq!(a.items[0].name, "shot.png");
+        assert!(a.add_file(&notes, None).is_err());
+        assert!(a.add_file(&dir.join("gone.png"), None).is_err());
+        assert_eq!(a.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn media_paths_stay_in_the_store() {
+        let media = Media { dir: Some(PathBuf::from("/h/attachments")), ..Default::default() };
+        let good = ImageRef { id: "a".repeat(64), mime_type: "image/jpeg".into(), ..Default::default() };
+        assert_eq!(media.path(&good), Some(PathBuf::from(format!("/h/attachments/{}.jpg", "a".repeat(64)))));
+        let bad = ImageRef { id: "../../etc/passwd".into(), mime_type: "image/png".into(), ..Default::default() };
+        assert_eq!(media.path(&bad), None);
+    }
+
+    #[test]
+    fn describes_an_image() {
+        assert_eq!(describe(Some("a.png"), Some((1280, 720))), "a.png · 1280×720");
+        assert_eq!(describe(None, None), "image");
+    }
+}

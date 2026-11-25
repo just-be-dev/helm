@@ -27,9 +27,15 @@ import type {
 	PiSessionInfo,
 	PiUiNotice,
 	PromptDisposition,
+	PromptImage,
 	RunUsage,
 	SettledRun,
 } from "./types.ts";
+
+/** Pi's `ImageContent`: only the fields Pi reads. */
+function toImageContent(image: PromptImage): PromptImage {
+	return { type: "image", mimeType: image.mimeType, data: image.data };
+}
 
 const STDERR_TAIL_BYTES = 8192;
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -240,12 +246,17 @@ export class RpcPiChild implements PiChild {
 		}
 	}
 
-	async prompt(text: string, behavior?: "steer" | "followUp"): Promise<PromptDisposition> {
+	async prompt(
+		text: string,
+		behavior?: "steer" | "followUp",
+		images?: readonly PromptImage[],
+	): Promise<PromptDisposition> {
 		const wasBusy = this.busy;
 		if (!wasBusy) this.pendingStart = true;
 		try {
 			const command: Record<string, unknown> = { type: "prompt", message: text };
 			if (behavior) command.streamingBehavior = behavior;
+			if (images && images.length > 0) command.images = images.map(toImageContent);
 			const data = await this.command<{ disposition: PromptDisposition }>(command as { type: string });
 			if (!wasBusy && data.disposition !== "started") this.pendingStart = false;
 			return data.disposition;
@@ -255,12 +266,18 @@ export class RpcPiChild implements PiChild {
 		}
 	}
 
-	async steer(text: string): Promise<PromptDisposition> {
-		return (await this.command<{ disposition: PromptDisposition }>({ type: "steer", message: text })).disposition;
+	async steer(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition> {
+		const command = { type: "steer", message: text, ...(images?.length ? { images: images.map(toImageContent) } : {}) };
+		return (await this.command<{ disposition: PromptDisposition }>(command)).disposition;
 	}
 
-	async followUp(text: string): Promise<PromptDisposition> {
-		return (await this.command<{ disposition: PromptDisposition }>({ type: "follow_up", message: text })).disposition;
+	async followUp(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition> {
+		const command = {
+			type: "follow_up",
+			message: text,
+			...(images?.length ? { images: images.map(toImageContent) } : {}),
+		};
+		return (await this.command<{ disposition: PromptDisposition }>(command)).disposition;
 	}
 
 	async abort(): Promise<void> {

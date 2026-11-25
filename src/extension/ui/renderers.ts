@@ -10,6 +10,7 @@
 
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text, visibleWidth } from "@earendil-works/pi-tui";
+import { describeImages } from "../../protocol/attachments.ts";
 import type { Thread, TranscriptItem } from "../../protocol/model.ts";
 import {
 	HELM_MESSAGE,
@@ -132,7 +133,10 @@ class RoutingLine implements Component {
  */
 export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
-	const text = str(d?.text) || fallback;
+	// "🖼 2 images · screenshot.png 1280×720, …" under the message (the images went with it).
+	const images = Array.isArray(d?.images) && d.images.length > 0 ? describeImages(d.images) : "";
+	// Images alone are a message: no text to draw then.
+	const text = str(d?.text) || (images ? "" : fallback);
 	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
 	if (!captain) return fallbackText(text, opts.pad, s, "routed");
 	const how: string[] = [];
@@ -151,16 +155,25 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 		const quoted = d?.rerouted === true || d?.reworded === true;
 		const flat = quoted ? oneLine(text) : "";
 		// Expanded: the whole text (wrapped). Collapsed: one line, the quote cut to what fits.
-		if (opts.expanded) return new Text(`${label}${flat ? s.fg("dim", `  "${flat}"`) : ""}`, opts.pad, 0);
-		return new RoutingLine(label, flat, opts.pad, s);
+		const line = opts.expanded
+			? new Text(`${label}${flat ? s.fg("dim", `  "${flat}"`) : ""}`, opts.pad, 0)
+			: new RoutingLine(label, flat, opts.pad, s);
+		if (!images) return line;
+		const both = new Container();
+		both.addChild(line);
+		both.addChild(new Text(s.fg("muted", images), opts.pad, 0));
+		return both;
 	}
 	const container = new Container();
-	container.addChild(
-		new Markdown(text, opts.pad, 1, getMarkdownTheme(), {
-			color: (t) => theme.fg("userMessageText", t),
-			bgColor: (t) => theme.bg("userMessageBg", t),
-		}),
-	);
+	if (text.trim()) {
+		container.addChild(
+			new Markdown(text, opts.pad, 1, getMarkdownTheme(), {
+				color: (t) => theme.fg("userMessageText", t),
+				bgColor: (t) => theme.bg("userMessageBg", t),
+			}),
+		);
+	}
+	if (images) container.addChild(new Text(s.fg("muted", images), opts.pad, 0));
 	container.addChild(new Text(label, opts.pad, 0));
 	return container;
 };

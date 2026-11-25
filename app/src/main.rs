@@ -4,12 +4,13 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, activity, needs, captain, dialog, offline, settings).
+//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, activity, needs, captain, dialog, offline, settings, images, viewer).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
 
 mod activity;
+mod attach;
 mod client;
 mod mention;
 mod needs;
@@ -55,6 +56,8 @@ const SCENES: &[Scene] = &[
     ("dialog", sample::dialog),
     ("offline", sample::offline),
     ("settings", sample::settings),
+    ("images", sample::images),
+    ("viewer", sample::viewer),
     ("icon", sample::icon),
 ];
 
@@ -75,6 +78,7 @@ fn main() {
         app = app.window_options(rune::WindowOptions { transparent: true, ..Default::default() });
     }
     let handle = app.handle();
+    let image_handle = handle.clone();
     app.init(move || {
         let mut s = App::default();
         // Headless runs (snapshots, scripts) draw sample scenes and never touch helmd, unless
@@ -82,6 +86,10 @@ fn main() {
         let connect = std::env::var("HELM_APP_CONNECT").is_ok_and(|v| v == "1");
         if !rune::tooling::is_headless() || connect {
             let paths = HelmPaths::from_env();
+            // Images decode on Rune's worker; a finished one asks for a frame.
+            let wake = image_handle.clone();
+            s.media.cache = Some(rune::image::ImageCache::new(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {}))));
+            s.media.dir = Some(paths.attachments.clone());
             // Relaunched on a new build: the view, the open thread and the draft as they were.
             if let Some(restore) = reload::Restore::take(&paths.restore) {
                 restore.apply(&mut s);

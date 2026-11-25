@@ -3,6 +3,7 @@
  * `src/store/config.ts`; this file has no I/O so the extension and the daemon share it.
  */
 
+import { type AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
 import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 
 /** The config file as written by the user: every field optional, models as "provider/id" strings. */
@@ -32,6 +33,15 @@ export interface HelmConfigFile {
 		stallMinutes?: number;
 	};
 	digest?: { widgetLines?: number };
+	/** Images a user message may carry to a captain (DESIGN.md "Images"). */
+	attachments?: {
+		/** Images per message. Default 8. */
+		maxImages?: number;
+		/** Bytes of one image. Default 10 MiB. */
+		maxImageBytes?: number;
+		/** Bytes of all images of one message. Default 24 MiB. */
+		maxTotalBytes?: number;
+	};
 	pi?: {
 		/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
 		command?: string;
@@ -84,6 +94,7 @@ export interface HelmConfig {
 		stallMinutes: number;
 	};
 	digest: { widgetLines: number };
+	attachments: AttachmentLimits;
 	/**
 	 * `extraArgs` go to every Pi helm starts (bridge and children); `captainArgs` and `crewArgs`
 	 * (WP7) only to captain or crew children, after `extraArgs`.
@@ -130,6 +141,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		stallMinutes: 10,
 	},
 	digest: { widgetLines: 6 },
+	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
 	pi: { command: "pi", extraArgs: [], captainArgs: [], crewArgs: [] },
 	dev: {
 		liveReload: true,
@@ -264,6 +276,19 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 	if (digest) {
 		take("digest.widgetLines", digest.widgetLines, isNumber, (v) => {
 			config.digest.widgetLines = v;
+		});
+	}
+
+	const attachments = section("attachments");
+	if (attachments) {
+		take("attachments.maxImages", attachments.maxImages, isAtLeastOne, (v) => {
+			config.attachments.maxImages = Math.floor(v);
+		});
+		take("attachments.maxImageBytes", attachments.maxImageBytes, isAtLeastOne, (v) => {
+			config.attachments.maxImageBytes = Math.floor(v);
+		});
+		take("attachments.maxTotalBytes", attachments.maxTotalBytes, isAtLeastOne, (v) => {
+			config.attachments.maxTotalBytes = Math.floor(v);
 		});
 	}
 

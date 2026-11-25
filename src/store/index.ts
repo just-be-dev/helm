@@ -1,3 +1,4 @@
+export * from "./attachments.ts";
 export * from "./config.ts";
 export * from "./digest.ts";
 export * from "./event-log.ts";

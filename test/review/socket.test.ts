@@ -17,6 +17,7 @@ import {
 	type RunningDaemon,
 	startDaemon,
 } from "../../src/daemon/index.ts";
+import { MAX_REQUEST_LINE_BYTES } from "../../src/daemon/server.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
 	ErrorCode,
@@ -437,7 +438,7 @@ describe("review: long lines", () => {
 		assert.throws(() => reader.push("678901"), /longer than 10/);
 	});
 
-	it("FIXED: helmd drops a connection whose request line exceeds 8 MB, and serves the next", async () => {
+	it("FIXED: helmd drops a connection whose request line exceeds MAX_REQUEST_LINE_BYTES, and serves the next", async () => {
 		const { home, cleanup } = tempHome("helm-rvl-");
 		const daemon = await startDaemon({
 			home,
@@ -451,7 +452,8 @@ describe("review: long lines", () => {
 			socket.on("error", () => undefined);
 			await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
 			const chunk = "a".repeat(1024 * 1024);
-			for (let i = 0; i < 9 && !socket.destroyed; i++) {
+			const chunks = Math.ceil(MAX_REQUEST_LINE_BYTES / chunk.length) + 1;
+			for (let i = 0; i < chunks && !socket.destroyed; i++) {
 				if (!socket.write(chunk)) await Promise.race([new Promise((r) => socket.once("drain", r)), closed]);
 			}
 			await closed;

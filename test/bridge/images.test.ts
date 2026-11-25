@@ -1,0 +1,229 @@
+/**
+ * Images through the bridge (DESIGN.md "Images"): image content (RPC, the Helm app) and image file
+ * paths in the text (Pi's terminal paste and dragged files) go with the message to the captain the
+ * router picks, the transcript says so, and the bridge model sees them when it takes the message.
+ */
+
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { Bridge } from "../../src/extension/bridge/bridge.ts";
+import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
+import { extractImagePaths, isSlashCommand } from "../../src/extension/bridge/images.ts";
+import { registerBridge } from "../../src/extension/bridge/index.ts";
+import { ROUTE_HINT } from "../../src/extension/bridge/prompt.ts";
+import type { RouteScores } from "../../src/extension/bridge/router.ts";
+import { HELM_MESSAGE, type HelmRoutedDetails } from "../../src/extension/shared/messages.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { imageId, type RoutingDecisionRecord } from "../../src/protocol/index.ts";
+import { b64, jpeg, png } from "../fixtures/images.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { FakeCaptains, FakePi, testHelm } from "./helpers.ts";
+
+class ScriptedClassifier implements RouteClassifier {
+	readonly label = "clef";
+	readonly inputs: RouteInput[] = [];
+	lastError: string | undefined;
+	answer: (input: RouteInput) => RouteScores | undefined = () => undefined;
+	async classify(input: RouteInput): Promise<RouteScores | undefined> {
+		this.inputs.push(input);
+		return this.answer(input);
+	}
+	async describe() {
+		return { model: "test", endpoint: "test", tried: [] };
+	}
+}
+
+const scores = (probabilities: Record<string, number>): RouteScores => ({ label: "clef", probabilities });
+
+describe("bridge: image paths in a message", () => {
+	it("reads absolute, ~/, quoted, escaped and file:// image paths; leaves other paths and text alone", () => {
+		const { home, cleanup } = tempHome("helm-imgp-");
+		try {
+			const dir = join(home, "My Shots");
+			mkdirSync(dir);
+			const a = join(dir, "a b.png");
+			writeFileSync(a, png(10, 20, "a"));
+			const c = join(home, "c.jpg");
+			writeFileSync(c, jpeg(30, 40, "c"));
+			writeFileSync(join(home, "notes.png"), "not an image");
+
+			const escaped = a.replace(/ /gu, "\\ ");
+			const r = extractImagePaths(`look at ${escaped} and '${c}', not ${join(home, "notes.png")} or /nope/x.png.`);
+			assert.equal(r.images.length, 2);
+			assert.equal(
+				r.text,
+				`look at [image: a b.png] and [image: c.jpg], not ${join(home, "notes.png")} or /nope/x.png.`,
+			);
+			assert.deepEqual(
+				r.images.map((i) => [i.ref.name, i.ref.width, i.ref.height, i.ref.mimeType]),
+				[
+					["a b.png", 10, 20, "image/png"],
+					["c.jpg", 30, 40, "image/jpeg"],
+				],
+			);
+			assert.equal(r.images[0]?.input.data, b64(png(10, 20, "a")));
+
+			const url = extractImagePaths(`file://${encodeURI(a)}`);
+			assert.equal(url.images.length, 1);
+			assert.equal(url.text, "[image: a b.png]");
+
+			// Pi's clipboard paste names the file pi-clipboard-<uuid>.png: shown as "pasted image".
+			const pasted = join(home, "pi-clipboard-0f8e2c1a-1111-4222-8333-123456789abc.png");
+			writeFileSync(pasted, png(1, 1, "p"));
+			assert.equal(extractImagePaths(`@board ${pasted}`).text, "@board [image: pasted image.png]");
+
+			// Limits: past maxImages the path stays as text.
+			const limited = extractImagePaths(`${escaped} ${c}`, {
+				limits: { maxImages: 1, maxImageBytes: 1000, maxTotalBytes: 1000 },
+			});
+			assert.equal(limited.images.length, 1);
+			assert.equal(limited.text, `[image: a b.png] ${c}`);
+
+			// A URL path is no file path.
+			assert.equal(extractImagePaths("see https://example.com/a.png").images.length, 0);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("a message that starts with a path is no slash command", () => {
+		assert.equal(isSlashCommand("/to board hi"), true);
+		assert.equal(isSlashCommand("/reroute"), true);
+		assert.equal(isSlashCommand("/var/folders/x/pi-clipboard-1.png"), false);
+		assert.equal(isSlashCommand("/tmp/a.png what is this"), false);
+	});
+});
+
+describe("bridge: routing messages with images", () => {
+	let home: string;
+	let cleanup: () => void;
+	let daemon: RunningDaemon | undefined;
+	let world: FakeCaptains;
+	let pi: FakePi;
+	let helm: ReturnType<typeof testHelm>;
+	let classifier: ScriptedClassifier;
+	let bridge: Bridge;
+
+	const decisions = (): RoutingDecisionRecord[] =>
+		daemon!.ctx.routing.recent(100, "decision") as RoutingDecisionRecord[];
+	const routedDetails = (i = 0) => pi.messagesOf(HELM_MESSAGE.routed)[i]?.details as HelmRoutedDetails | undefined;
+
+	beforeEach(async () => {
+		({ home, cleanup } = tempHome("helm-brimg-"));
+		world = new FakeCaptains();
+		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
+		world.add("docs", "Docs", "User documentation and the changelog");
+		daemon = await startDaemon({
+			home,
+			env: testEnv(home),
+			plugins: [world.plugin],
+			logger: createMemoryLogger(),
+			piChildFactory: new FakePiWorld().factory,
+		});
+		classifier = new ScriptedClassifier();
+		pi = new FakePi();
+		helm = testHelm(home);
+		bridge = registerBridge(pi.api, helm, { createClassifier: () => classifier, catchUpTimeoutMs: 300 });
+		await pi.emit("session_start", { type: "session_start", reason: "startup" });
+		await bridge.eventsReady;
+	});
+
+	afterEach(async () => {
+		await helm.dispose();
+		await daemon?.shutdown("test end");
+		daemon = undefined;
+		cleanup();
+	});
+
+	it("an addressed message with image content goes to the captain with its images; the item says so", async () => {
+		const shot = png(1280, 720, "s");
+		const result = await pi.input("@board this is broken", {
+			images: [{ type: "image", mimeType: "image/png", data: b64(shot) }],
+			source: "rpc",
+		});
+		assert.equal(result.action, "handled");
+		const send = world.sends[0]!;
+		assert.equal(send.text, "this is broken");
+		assert.deepEqual(send.images, [{ mimeType: "image/png", data: b64(shot) }]);
+		const details = routedDetails();
+		assert.equal(details?.images?.[0]?.id, imageId(shot));
+		assert.equal(details?.images?.[0]?.width, 1280);
+		assert.equal(pi.messagesOf(HELM_MESSAGE.routed)[0]?.content, "→ Board: this is broken (🖼 1 image · PNG 1280×720)");
+		const logged = await waitFor(() => decisions()[0]);
+		assert.equal(logged.images?.[0]?.id, imageId(shot), "the routing log keeps the references for /reroute");
+	});
+
+	it("a pasted image path routes with the classifier; the classifier reads [image: name] in its place", async () => {
+		const file = join(home, "shot.png");
+		writeFileSync(file, png(4, 4, "t"));
+		classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+		assert.equal((await pi.input(`the header overlaps ${file}`)).action, "handled");
+		assert.equal(classifier.inputs[0]?.message, "the header overlaps [image: shot.png]");
+		const send = world.sends[0]!;
+		assert.equal(send.captainId, "board");
+		assert.equal(send.text, "the header overlaps [image: shot.png]");
+		assert.equal(send.images?.[0]?.name, "shot.png");
+		assert.equal((send.images?.[0] as { data?: string } | undefined)?.data, b64(png(4, 4, "t")));
+	});
+
+	it("a message that is only an image path (a terminal paste) is routed, not taken for a command", async () => {
+		const file = join(home, "only.png");
+		writeFileSync(file, png(2, 2, "o"));
+		assert.equal((await pi.input(`@board ${file}`)).action, "handled");
+		assert.equal(world.sends[0]?.text, "", "only an image: no text to send");
+		assert.equal(world.sends[0]?.images?.length, 1);
+		// No address and no words: the bridge model takes it, and sees the image attached.
+		const alone = (await pi.input(file)) as { action: string; text?: string; images?: unknown[] };
+		assert.equal(alone.action, "transform");
+		assert.equal(alone.text, file, "the model keeps the path it can read");
+		assert.equal(alone.images?.length, 1);
+		assert.match(String(pi.messagesOf(ROUTE_HINT).at(-1)?.content), /images without text/u);
+	});
+
+	it("an unknown @name creates the captain with the images as its first message", async () => {
+		const img = png(6, 6, "c");
+		await pi.input("@designs", { images: [{ type: "image", mimeType: "image/png", data: b64(img) }], source: "rpc" });
+		const create = world.creates.at(-1);
+		assert.equal(create?.name, "designs");
+		assert.equal(create?.firstMessage, "(an image)");
+		assert.deepEqual(create?.images, [{ mimeType: "image/png", data: b64(img) }]);
+		assert.equal(routedDetails()?.images?.[0]?.id, imageId(img));
+	});
+
+	it("an escalated message keeps its images for helm_route and helm_captain_create", async () => {
+		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
+		const img = png(5, 5, "e");
+		assert.equal(
+			(await pi.input("which one is better?", { images: [{ type: "image", mimeType: "image/png", data: b64(img) }] }))
+				.action,
+			"continue",
+			"image content reaches the bridge model as it is",
+		);
+		await pi.tools.get("helm_route")!.execute("t1", { captain: "docs", message: "Which layout is better?" });
+		assert.deepEqual(world.sends[0]?.images, [{ mimeType: "image/png", data: b64(img) }]);
+		assert.equal(routedDetails()?.images?.length, 1);
+
+		const other = png(7, 7, "f");
+		await pi.input("set up a captain for the logo work", {
+			images: [{ type: "image", mimeType: "image/png", data: b64(other) }],
+		});
+		await pi.tools
+			.get("helm_captain_create")!
+			.execute("t2", { name: "Logo", purpose: "The logo", firstMessage: "set up a captain for the logo work" });
+		assert.deepEqual(world.creates.at(-1)?.images, [{ mimeType: "image/png", data: b64(other) }]);
+	});
+
+	it("/to reads image paths in its text", async () => {
+		const file = join(home, "to.jpg");
+		writeFileSync(file, jpeg(9, 9, "to"));
+		await pi.commands.get("to")!.handler(`docs ${file} put this in the guide`, pi.ctx());
+		const send = world.sends[0]!;
+		assert.equal(send.captainId, "docs");
+		assert.equal(send.text, "[image: to.jpg] put this in the guide");
+		assert.equal(send.images?.[0]?.mimeType, "image/jpeg");
+		assert.equal(routedDetails()?.images?.[0]?.name, "to.jpg");
+	});
+});

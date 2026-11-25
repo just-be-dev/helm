@@ -137,6 +137,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
     pending/<thread-id>.json   messages not yet inside a Pi process (WP2, see Supervisor)
   worktrees/<captain-slug>/<thread-slug>/   git worktrees of crew threads (scratch dirs
                             for crew of a captain without a project)
+  attachments/<sha256>.<ext>   images of user messages, stored once by content (see Images)
   deleted/<slug>-<time>/    a deleted captain's directory (threads are never deleted)
 ```
 
@@ -266,8 +267,9 @@ wins.
    the turn, with the classifier's probabilities attached as a hint. It has tools to route the
    message, create or change captains, read digests and threads, and ask you. This also
    covers: no captains yet, classifier unavailable or slower than `router.timeoutMs`
-   (default 3000), anything addressed to Helm itself, messages with images (`captain.send`
-   carries text only), a failed `captain.send` (except `PiError`: helmd kept the message and
+   (default 3000), anything addressed to Helm itself, images without any text to classify
+   (reason `images`; images with text go wherever the text goes, see Images), a failed
+   `captain.send` (except `PiError`: helmd kept the message and
    delivers it with the captain's next run, so the bridge counts it as sent and shows a warning),
    and helmd being unreachable. The hint is a
    hidden custom message (`helm-route-hint`, `display: false`) sent with `deliverAs:
@@ -607,6 +609,47 @@ publishes `captain.message` with `delivery: "waiting"`, so it is seeded too). Th
 delivery, and so is moving it back to a captain it was moved away from (A → B → A; WP8 found
 that this delivered nothing although A had been told to drop it).
 
+## Images
+
+A user message to a captain can carry images (PNG, JPEG, GIF, WebP): a screenshot pasted in the
+terminal bridge or the Helm app, a file dragged onto either.
+
+- **Protocol.** `captain.send`, `captain.create` (with `firstMessage`), `needsYou.answer` and
+  `bridge.send` take `images`: inline `{ mimeType, data (base64), name? }`, or `{ id, mimeType }`
+  of an image helmd stored before (`src/protocol/attachments.ts`). With images, `text` may be
+  empty. helmd checks the bytes (the type is read from the header, not the stated `mimeType`),
+  the count and the sizes against `attachments` in config.json (`maxImages` 8, `maxImageBytes`
+  10 MiB, `maxTotalBytes` 24 MiB by default; `InvalidParams` / `LimitReached`, nothing stored or
+  delivered), and helmd's request line limit is 40 MiB so the defaults fit as base64.
+- **Storage.** Each image is written once to `<HELM_HOME>/attachments/<sha256>.<ext>` (the id
+  is the SHA-256 of the bytes, so the bridge, the app and helmd name an image alike). Only
+  references (`ImageRef`: id, type, bytes, name, pixel size) go to `events.jsonl`
+  (`captain.message.images`), `routing.jsonl` (`RoutingDecisionRecord.images`, so
+  `routing.correct` resends them), the pending files and the results (`CaptainSendResult.images`,
+  `CaptainCreateResult.images`). Nothing deletes stored images yet; a reference whose file is
+  gone is delivered as a `[helm]` note naming it.
+- **Delivery.** The supervisor reads the files when it hands a delivery to Pi and sends them as
+  image content of the user message (`prompt`/`steer`/`follow_up` with `images`, Pi's
+  `ImageContent`); a run that starts with several deliveries gets all their images. Pi resizes
+  them for the model (`images.autoResize`).
+- **Router.** Images no longer escalate: an addressed (`@board`), classified, `/to`, or
+  auto-created message carries its images (the classifier reads only the text). Images with no
+  text and no address escalate (reason `images`), and the bridge model sees them; `helm_route`
+  and `helm_captain_create` forward an escalation's images with it.
+- **Terminal bridge.** Pi's TUI pastes a clipboard image (ctrl+v) as the path of a temporary file
+  (`pi-clipboard-<uuid>.png`), and terminals insert the path of a dragged file. The bridge reads
+  image file paths in a message (absolute, `~/`, quoted, backslash-escaped, `file://`) as
+  attachments and routes the text with `[image: name]` in their place; on escalation it attaches
+  them to the model's message too (`transform`). The routed item shows `🖼 1 image · name W×H`.
+- **Helm app.** Images are sent with `bridge.send { images }` and reach the hosted bridge as RPC
+  image content. Pi hands a slash command only its argument text, so for `/to …` (a captain's
+  pane) helmd stores the images and appends their file paths instead, which `/to` reads like a
+  pasted path. `bridge.read` returns the images of user messages (`BridgeItem.images`, stored
+  as it reads); routed items carry theirs in `details.images`. The app reads the stored files
+  to draw thumbnails.
+- **Not yet:** captains cannot pass images to crew (`thread.send`, `crew_send`), and the
+  classifier does not look at images.
+
 ## Supervisor
 
 WP2's part of helmd (`src/daemon/supervisor/`), as built:
@@ -929,7 +972,8 @@ thread (and to reading their own captain: `captain.get`, `digest.get`).
 *WP8:* `status` from a crew connection lists only its own captain. Revoking a thread's token
 (archive, captain delete) also closes the connections that signed in with it, so an old
 session cannot act as a new captain that later gets the same id. helmd drops a connection
-whose request line exceeds 8 MB (the line reader no longer rescans the buffer per chunk).
+whose request line exceeds 8 MB (the line reader no longer rescans the buffer per chunk; the
+limit is 40 MiB since requests carry images, see Images).
 Note what the role table does *not* protect: every child runs model-written shell commands as
 the same user with `HELM_HOME` in its environment, so it can connect as `cli` (no token) and do
 anything the user can. The table keeps honest models in their lane; it is not a sandbox.
@@ -1055,8 +1099,8 @@ starts it.
 | --- | --- |
 | `bridge.state` | The host's state without starting anything: `status` (`stopped`, `starting`, `ready`, `error`), `busy`, session file, open dialogs, recent notices, status lines. |
 | `bridge.open` | Start the bridge if needed; returns the state. |
-| `bridge.send { text, behavior? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. Returns Pi's disposition (`handled` = the router consumed it). |
-| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user, assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
+| `bridge.send { text, behavior?, images? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. `images` (base64, see Images) go as image content, or as stored file paths appended to a slash command; with images, `text` may be empty. Returns Pi's disposition (`handled` = the router consumed it). |
+| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user (with `images`, stored references), assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
 | `bridge.abort` | Abort the bridge model's turn. |
 | `bridge.respond { dialogId, answer }` | Answer a dialog the bridge asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
 | `bridge.new` | Start a new bridge session (Pi's `new_session`; the bridge asks to confirm through a dialog). |
@@ -1084,6 +1128,11 @@ rune-kit's shell with the OpenCode theme:
   lines, captain replies as Markdown cards, needs-you lists, answers, notices), the needs-you
   strip and the answer panel (see "Answering needs-you items"), the live stream of the
   bridge model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
+  Images pasted (⌘V: a screenshot, or image files copied in Finder) or dropped on the composer
+  wait above the field as thumbnails with a remove button and go with the message
+  (`bridge.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
+  messages the bridge model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
+  opens one larger.
 - **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
   with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
   `/to <captain> …` through the bridge, so routing log and replies work as in the chat.
@@ -1115,6 +1164,7 @@ rune-kit's shell with the OpenCode theme:
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
               "turnTimeoutMinutes": 180, "stallMinutes": 10 },
   "digest": { "widgetLines": 6 },
+  "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] }
 }
 ```
@@ -1133,7 +1183,9 @@ restart helmd (`helm daemon stop`). `router.maxCorrections`
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
 every Pi command line Helm starts (the bridge and children); `pi.captainArgs` and `pi.crewArgs`
 (WP7) are appended after them for captain or crew children only (see "The user's Pi setup in
-children"). A field of the wrong type is ignored with a warning in the log;
+children"). `attachments` limits the images of one message (see Images; keep `maxTotalBytes`
+below 28 MiB, or the base64 request passes helmd's 40 MiB line limit). A field of the wrong type
+is ignored with a warning in the log;
 helmd never refuses to start over config. *Verified:* the default models exist in Pi 1.5.2's
 catalog (`pi --list-models anthropic`).
 

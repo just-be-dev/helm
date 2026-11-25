@@ -20,6 +20,7 @@ import type {
 	BridgeReadParams,
 	BridgeReadResult,
 } from "../../protocol/bridge.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
@@ -30,6 +31,7 @@ import {
 	readBridgeLaunchState,
 	writeBridgeLaunchState,
 } from "../../store/bridge-session.ts";
+import { imagePath, loadImages, storeImages } from "../../store/attachments.ts";
 import { ensureDir } from "../../store/fs.ts";
 import type { DaemonContext } from "../context.ts";
 import { errorMessage, withTimeout } from "../supervisor/util.ts";
@@ -473,20 +475,32 @@ export class BridgeHost {
 			if (!Number.isInteger(params.limit) || params.limit < 1) throw invalidParams("limit must be a positive integer");
 			options.limit = params.limit;
 		}
+		options.attachmentsDir = this.ctx.paths.attachments;
 		return readBridgeTranscript(this.sessionFile ?? newestBridgeSession(this.ctx.paths), options);
 	}
 
 	// ------------------------------------------------------------------ actions
 
-	async send(text: string, behavior: "steer" | "followUp" | undefined): Promise<"started" | "queued" | "handled"> {
-		if (typeof text !== "string" || text.trim().length === 0) throw invalidParams("text must be a non-empty string");
+	async send(
+		text: string,
+		behavior: "steer" | "followUp" | undefined,
+		images?: unknown,
+	): Promise<"started" | "queued" | "handled"> {
+		// Checked and stored first: a refused image sends nothing.
+		const refs = storeImages(this.ctx.paths.attachments, images, this.ctx.config().attachments);
+		if (typeof text !== "string" || (text.trim().length === 0 && refs.length === 0))
+			throw invalidParams("text must be a non-empty string");
 		if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp")
 			throw invalidParams("behavior must be steer or followUp");
+		const message = withImagePaths(text, refs, this.ctx.paths.attachments);
+		const loaded = message.inline ? loadImages(this.ctx.paths.attachments, refs).images : [];
 		const child = await this.ensureChild();
 		this.clearIdle();
 		let disposition: "started" | "queued" | "handled";
 		try {
-			disposition = child.busy ? await child.prompt(text, behavior ?? "steer") : await child.prompt(text);
+			disposition = child.busy
+				? await child.prompt(message.text, behavior ?? "steer", loaded)
+				: await child.prompt(message.text, undefined, loaded);
 		} catch (error) {
 			throw new HelmError(ErrorCode.PiError, `the bridge did not take the message: ${errorMessage(error)}`);
 		}
@@ -634,6 +648,23 @@ export class BridgeHost {
 		if (this.stream.timer) clearTimeout(this.stream.timer);
 		this.subscribers.clear();
 	}
+}
+
+/**
+ * How images go to the bridge: as image content of the user message, except with a slash command.
+ * Pi hands an extension command only its argument text, so there the images' stored files are
+ * appended to the text as paths, which the bridge reads as attachments (like a path pasted in the
+ * terminal).
+ */
+export function withImagePaths(
+	text: string,
+	refs: readonly ImageRef[],
+	attachmentsDir: string,
+): { text: string; inline: boolean } {
+	const trimmed = text.trim();
+	if (refs.length === 0 || !trimmed.startsWith("/")) return { text: trimmed, inline: refs.length > 0 };
+	const paths = refs.map((ref) => imagePath(attachmentsDir, ref));
+	return { text: `${trimmed} ${paths.join(" ")}`, inline: false };
 }
 
 function isAnswer(value: unknown): value is BridgeDialogAnswer {

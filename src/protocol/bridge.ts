@@ -5,6 +5,7 @@
  * to events.jsonl; the transcript is the bridge's session file (`bridge.read`).
  */
 
+import type { ImageInput, ImageRef } from "./attachments.ts";
 import type { ModelRef } from "./model.ts";
 
 /**
@@ -81,6 +82,11 @@ export interface BridgeItem {
 	customType?: string;
 	/** `helm` items: the item's details (`HelmRoutedDetails`, … in src/extension/shared/messages.ts). */
 	details?: unknown;
+	/**
+	 * User messages: the images they carried (escalated messages the bridge model read). helmd
+	 * stores them under `<HELM_HOME>/attachments/` when it reads the transcript.
+	 */
+	images?: ImageRef[];
 }
 
 export type BridgeStateParams = Record<string, never>;
@@ -94,9 +100,18 @@ export interface BridgeOpenResult {
 }
 
 export interface BridgeSendParams {
+	/** May be empty when `images` are given. */
 	text: string;
 	/** While the bridge model runs a turn: `steer` (default) or `followUp`. */
 	behavior?: "steer" | "followUp";
+	/**
+	 * Images to send with the message (base64, checked against `attachments` in config.json). They
+	 * reach the bridge as image content of the user message, so the router forwards them to the
+	 * captain it picks, and the bridge model sees them when it takes the message. Pi hands a slash
+	 * command only its argument text, so for `/to …` helmd stores the images and appends their file
+	 * paths to the text instead (the bridge reads image paths in a message as attachments).
+	 */
+	images?: ImageInput[];
 }
 export interface BridgeSendResult {
 	/** Pi's disposition: `handled` means the router (or a command) consumed it without a model turn. */

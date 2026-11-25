@@ -66,6 +66,8 @@ pub struct HelmPaths {
     pub stopped: PathBuf,
     /// What a relaunch restores (`reload.rs`).
     pub restore: PathBuf,
+    /// helmd's image store (`<HELM_HOME>/attachments`), read for transcript thumbnails.
+    pub attachments: PathBuf,
 }
 
 impl HelmPaths {
@@ -76,7 +78,7 @@ impl HelmPaths {
             .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".helm"));
         let run = home.join("run");
         let socket = std::env::var_os("HELM_SOCKET").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| run.join("helm.sock"));
-        HelmPaths { stopped: run.join("stopped"), restore: run.join("app-restore.json"), socket }
+        HelmPaths { stopped: run.join("stopped"), restore: run.join("app-restore.json"), attachments: home.join("attachments"), socket }
     }
 }
 

@@ -20,6 +20,7 @@ import type { DeliveryMode } from "../../protocol/model.ts";
 import { BRIDGE_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
 import type { Bridge, SendRequest } from "./bridge.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
+import { extractImagePaths } from "./images.ts";
 
 const [CAPTAIN, TO, REROUTE, DOCTOR] = BRIDGE_COMMANDS;
 const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
@@ -149,8 +150,13 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 		async handler(args, ctx) {
 			bridge.bind(ctx);
 			const { first, rest } = splitFirst(args);
-			const { mode, text } = takeMode(rest);
-			if (!first || !text.trim()) return say(ctx, "Usage: /to <captain> [!steer|!interrupt] <message>", "warning");
+			const { mode, text: typed } = takeMode(rest);
+			// Pi hands a command only its text: images come as file paths in it (pasted or dragged in
+			// the terminal, or appended by helmd for the Helm app).
+			const attached = extractImagePaths(typed, { cwd: ctx.cwd, limits: bridge.helmConfig().attachments });
+			const text = attached.text;
+			if (!first || (!text.trim() && attached.images.length === 0))
+				return say(ctx, "Usage: /to <captain> [!steer|!interrupt] <message>", "warning");
 			try {
 				const target = await bridge.resolveCaptain(first);
 				const message = {
@@ -159,6 +165,7 @@ export function registerBridgeCommands(pi: ExtensionAPI, bridge: Bridge): void {
 					messageId: `m-${randomUUID()}`,
 					step: "command",
 					note: "/to",
+					...(attached.images.length > 0 ? { images: attached.images } : {}),
 				} as const;
 				if (!target.ok) {
 					if (target.ambiguous) return say(ctx, target.error, "warning");
@@ -398,6 +405,8 @@ async function reroute(bridge: Bridge, ctx: ExtensionCommandContext, ref: string
 			rerouted: true,
 		};
 		if (fromName) details.reroutedFrom = fromName;
+		const images = result.send?.images ?? last.images?.map((i) => i.ref);
+		if (images?.length) details.images = images;
 		if (bridge.state.noteRoutedShown(messageId, toId)) bridge.emitter.routed(details);
 		const outcome = result.send?.delivery ? ` (${result.send.delivery})` : "";
 		// helmd tells the original captain that the message moved (WP7 protocol additions).
@@ -415,6 +424,7 @@ async function reroute(bridge: Bridge, ctx: ExtensionCommandContext, ref: string
 			note: `reroute${from ? ` from ${from}` : ""} (routing.correct unavailable)`,
 			rerouted: true,
 		};
+		if (last.images?.length) req.images = last.images;
 		if (from) req.reroutedFrom = from;
 		await bridge.sendToCaptain(req);
 		say(

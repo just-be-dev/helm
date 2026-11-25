@@ -6,7 +6,9 @@
  */
 
 import { readFileSync } from "node:fs";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import { BRIDGE_ITEM_TYPES, type BridgeItem, type BridgeReadResult } from "../../protocol/bridge.ts";
+import { storePiImage } from "../../store/attachments.ts";
 
 interface Entry {
 	type?: string;
@@ -72,7 +74,17 @@ function customItem(
 	return { ...base, role: "custom", text, customType };
 }
 
-export function toBridgeItem(entry: Entry): BridgeItem | undefined {
+/** The images of a user message, stored (once) so clients can show them by reference. */
+function contentImages(content: unknown, attachmentsDir: string | undefined): ImageRef[] {
+	if (!attachmentsDir) return [];
+	return blocks(content).flatMap((b) => {
+		if (b.type !== "image") return [];
+		const ref = storePiImage(attachmentsDir, b);
+		return ref ? [ref] : [];
+	});
+}
+
+export function toBridgeItem(entry: Entry, attachmentsDir?: string): BridgeItem | undefined {
 	if (!entry.id) return undefined;
 	const base = { entryId: entry.id, timestamp: entry.timestamp ?? "" };
 	switch (entry.type) {
@@ -95,7 +107,10 @@ export function toBridgeItem(entry: Entry): BridgeItem | undefined {
 	switch (m.role) {
 		case "user": {
 			const text = contentText(m.content);
-			return text ? { ...base, role: "user", text } : undefined;
+			const hasImages = blocks(m.content).some((b) => b.type === "image");
+			if (!text && !hasImages) return undefined;
+			const images = hasImages ? contentImages(m.content, attachmentsDir) : [];
+			return images.length > 0 ? { ...base, role: "user", text, images } : { ...base, role: "user", text };
 		}
 		case "assistant": {
 			const text = contentText(m.content);
@@ -129,6 +144,8 @@ export interface ReadBridgeOptions {
 	limit?: number;
 	/** Truncate the text of tool results. Default 4000. */
 	maxToolChars?: number;
+	/** Store the images of user messages here and return them as references (`BridgeItem.images`). */
+	attachmentsDir?: string;
 }
 
 export function readBridgeTranscript(
@@ -160,14 +177,24 @@ export function readBridgeTranscript(
 	}
 	const maxTool = options.maxToolChars ?? 4000;
 	const items: BridgeItem[] = [];
+	const sources = new Map<BridgeItem, Entry>();
 	for (const entry of entries.slice(start)) {
 		const item = toBridgeItem(entry);
 		if (!item) continue;
 		if (item.role === "tool" && item.text.length > maxTool) item.text = `${item.text.slice(0, maxTool - 1)}…`;
 		items.push(item);
+		sources.set(item, entry);
 	}
 	const limit = options.limit ?? 200;
 	const kept = items.slice(-limit);
+	// Images only for the items returned: storing means decoding and hashing them.
+	if (options.attachmentsDir) {
+		for (const item of kept) {
+			if (item.role !== "user") continue;
+			const images = contentImages(sources.get(item)?.message?.content, options.attachmentsDir);
+			if (images.length > 0) item.images = images;
+		}
+	}
 	const result: BridgeReadResult = { sessionFile, items: kept };
 	const lastEntryId = [...entries].reverse().find((e) => e.id)?.id;
 	if (lastEntryId) result.lastEntryId = lastEntryId;

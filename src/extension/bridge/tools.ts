@@ -113,8 +113,8 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 				}
 				// `message` may rephrase the request; it still answers (and closes) the same escalation.
 				const given = params.message?.trim();
-				const text = given || escalation?.text;
-				if (!text) return fail("no message to send: pass `message`");
+				const text = given || escalation?.text || "";
+				if (!text && !escalation?.images?.length) return fail("no message to send: pass `message`");
 				const messageId = escalation?.messageId ?? `m-${crypto.randomUUID()}`;
 				const mode: DeliveryMode = params.mode ?? escalation?.mode ?? "queue";
 				const result = await bridge.sendToCaptain({
@@ -125,6 +125,8 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 					step: "escalation",
 					note: "routed by the bridge model",
 					reworded: given !== undefined && given !== "" && given !== escalation?.text.trim(),
+					// The user's images go with their message, reworded or not.
+					...(escalation?.images?.length ? { images: escalation.images } : {}),
 				});
 				const name = target.captain.captain.name;
 				const how = result.kept
@@ -193,6 +195,7 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 						// helmd (WP7 protocol additions) delivers firstMessage as a user message with this id,
 						// so the captain's answer comes back as a reply to it and shows in this thread.
 						create.messageId = escalation.messageId;
+						if (escalation.images?.length) create.images = escalation.images.map((i) => i.input);
 						bridge.state.markOwn(escalation.messageId);
 					}
 				}
@@ -216,8 +219,13 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 							step: "escalation",
 							note: "first message of a captain the bridge model created",
 							reworded: firstMessage !== escalation.text.trim(),
+							...(escalation.images?.length ? { images: escalation.images } : {}),
 						},
-						{ captainId: captain.id, messageId: created.messageId ?? escalation.messageId },
+						{
+							captainId: captain.id,
+							messageId: created.messageId ?? escalation.messageId,
+							...(created.images?.length ? { images: created.images } : {}),
+						},
 					);
 				}
 				return ok(

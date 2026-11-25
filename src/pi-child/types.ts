@@ -39,6 +39,13 @@ export interface PiChildOptions {
 	dialogHandler?: DialogHandler;
 }
 
+/** An image of a prompt: Pi's `ImageContent` (base64 data). */
+export interface PromptImage {
+	type: "image";
+	mimeType: string;
+	data: string;
+}
+
 /** Disposition of a prompt as Pi reports it (`started`, `queued`, or `handled` by an extension). */
 export type PromptDisposition = "started" | "queued" | "handled";
 
@@ -113,12 +120,13 @@ export interface PiChild {
 	/**
 	 * Send a prompt. When the child is busy, `behavior` decides how Pi queues it (Pi rejects a
 	 * prompt during a run without one). Resolves with Pi's disposition, not when the run ends.
+	 * `images` go with the text as image content of the user message.
 	 */
-	prompt(text: string, behavior?: "steer" | "followUp"): Promise<PromptDisposition>;
+	prompt(text: string, behavior?: "steer" | "followUp", images?: readonly PromptImage[]): Promise<PromptDisposition>;
 	/** Pi `steer`: delivered after the current assistant turn and its tool calls. */
-	steer(text: string): Promise<PromptDisposition>;
+	steer(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition>;
 	/** Pi `follow_up`: delivered when the current run has nothing else to do. */
-	followUp(text: string): Promise<PromptDisposition>;
+	followUp(text: string, images?: readonly PromptImage[]): Promise<PromptDisposition>;
 	/** Abort the current run; resolves once Pi is idle. */
 	abort(): Promise<void>;
 	/** Resolve when the current run settles (immediately when not busy). */

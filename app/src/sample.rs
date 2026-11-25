@@ -263,3 +263,44 @@ pub fn needs(s: &mut App) {
         p.text = rune::TextEdit::new("after the 3pm deploy");
     }
 }
+
+/// Images: two screenshots waiting in the composer, a routed message with two images, an
+/// escalated one with an image the bridge model looked at, and Board's reply.
+pub fn images(s: &mut App) {
+    use crate::attach::sample_pixels;
+    bridge(s);
+    let id = |c: char| c.to_string().repeat(64);
+    s.media.samples.insert(id('a'), sample_pixels(320, 200, [40, 70, 120], [180, 90, 140]));
+    s.media.samples.insert(id('b'), sample_pixels(240, 240, [30, 110, 90], [220, 200, 120]));
+    s.media.samples.insert(id('c'), sample_pixels(300, 180, [90, 60, 40], [60, 120, 200]));
+    let more: Vec<BridgeItem> = serde_json::from_value(json!([
+        { "entryId": "i1", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
+          "details": { "messageId": "m9", "text": "the cart drawer overlaps the header on mobile, see both", "captainId": "board", "captainName": "Board",
+                       "step": "address", "delivery": "queue",
+                       "images": [
+                         { "id": id('a'), "mimeType": "image/png", "bytes": 182000, "name": "cart-drawer.png", "width": 1280, "height": 800 },
+                         { "id": id('b'), "mimeType": "image/png", "bytes": 96000, "name": "header.png", "width": 900, "height": 900 }
+                       ] } },
+        { "entryId": "i2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 95,
+                       "text": "Got it: the drawer's `z-index` sits below the sticky header. Crew thread `board-5` is on it." } },
+        { "entryId": "i3", "timestamp": "2026-11-24T17:43:00Z", "role": "user", "text": "which of these logos reads better small?",
+          "images": [ { "id": id('c'), "mimeType": "image/jpeg", "bytes": 64000, "name": "logos.jpg", "width": 1500, "height": 900 } ] },
+        { "entryId": "i4", "timestamp": "2026-11-24T17:43:06Z", "role": "assistant",
+          "text": "The left one: its counters stay open at 16 px. Want me to send this to **Docs** for the favicon?" }
+    ]))
+    .unwrap();
+    s.items.extend(more);
+    s.attachments.push_sample("checkout-error.png", (1440, 900), 412_000, sample_pixels(144, 90, [150, 40, 50], [240, 160, 80]));
+    s.attachments.push_sample("pasted image.png", (800, 800), 96_000, sample_pixels(80, 80, [50, 50, 140], [120, 200, 230]));
+    s.draft = rune::TextEdit::new("@b the checkout shows this after the last deploy");
+}
+
+/// An image opened larger from the transcript.
+pub fn viewer(s: &mut App) {
+    images(s);
+    let r: crate::protocol::ImageRef =
+        serde_json::from_value(json!({ "id": "a".repeat(64), "mimeType": "image/png", "name": "cart-drawer.png", "width": 1280, "height": 800 }))
+            .unwrap();
+    s.view_image(&r);
+}

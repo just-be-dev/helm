@@ -7,6 +7,7 @@
 
 import type { DeliveryMode, DigestItem } from "../../protocol/model.ts";
 import type { ConversationTurn } from "./classifier.ts";
+import type { AttachedImage } from "./images.ts";
 
 export interface KnownCaptain {
 	id: string;
@@ -25,6 +26,8 @@ export interface UserMessageRecord {
 	step: "address" | "classifier" | "escalation" | "command";
 	/** Delivery mode it was sent (or asked to be sent) with. */
 	mode?: DeliveryMode;
+	/** Images that came with it (kept in memory, so helm_route can forward them with an escalation). */
+	images?: AttachedImage[];
 }
 
 /** Keep this many conversation turns for the classifier. */

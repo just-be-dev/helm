@@ -20,6 +20,7 @@ import type { HelmExtension } from "../context.ts";
 import { setRouterLink } from "../shared/router-link.ts";
 import { Bridge, type BridgeOptions } from "./bridge.ts";
 import { registerBridgeCommands } from "./commands.ts";
+import { isSlashCommand } from "./images.ts";
 import { cachedMentionSource, createMentionProvider, toMentionCaptain } from "./mentions.ts";
 import { BRIDGE_READ_TOOLS, BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION } from "./prompt.ts";
 import { BRIDGE_TOOLS, registerBridgeTools } from "./tools.ts";
@@ -77,8 +78,11 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 		// Messages other extensions inject with pi.sendUserMessage are theirs, not the user's.
 		if (event.source === "extension") return { action: "continue" };
 		const text = event.text.trim();
-		// Empty input, or a slash command no extension claimed (skills, prompt templates): Pi's.
-		if (!text || text.startsWith("/")) return { action: "continue" };
+		// Empty input, or a slash command no extension claimed (skills, prompt templates): Pi's. A
+		// message that starts with a file path (an image pasted in the terminal) is no command, and
+		// images without text are a message too.
+		if (!text && !event.images?.length) return { action: "continue" };
+		if (isSlashCommand(text)) return { action: "continue" };
 		return bridge.handleInput(event, ctx);
 	});
 

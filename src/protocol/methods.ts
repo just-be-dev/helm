@@ -27,6 +27,7 @@ import type {
 	ActivityUnsubscribeParams,
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
+import type { ImageAttachment, ImageRef } from "./attachments.ts";
 import type {
 	BridgeAbortParams,
 	BridgeAbortResult,
@@ -212,6 +213,8 @@ export interface CaptainCreateParams {
 	firstMessage?: string;
 	/** Correlation id of `firstMessage`; generated when omitted. Ignored without `firstMessage`. */
 	messageId?: string;
+	/** Images that go with `firstMessage` (as in `captain.send`). Refused without `firstMessage`. */
+	images?: ImageAttachment[];
 }
 export interface CaptainCreateResult {
 	captain: Captain;
@@ -220,6 +223,8 @@ export interface CaptainCreateResult {
 	messageId?: string;
 	/** What happened to the first message (absent when it could not be delivered; helmd logs why). */
 	delivery?: DeliveryOutcome;
+	/** The stored images of the first message, when it had any. */
+	images?: ImageRef[];
 }
 
 export interface CaptainListParams {
@@ -317,6 +322,13 @@ export interface CaptainSendParams {
 	 */
 	messageId?: string;
 	route?: RouteInfo;
+	/**
+	 * Images that go with the text (DESIGN.md "Images"): inline (`{ mimeType, data }`, base64) or
+	 * stored before (`{ id, mimeType }`). helmd checks them against `attachments` in config.json,
+	 * stores them once under `<HELM_HOME>/attachments/`, and delivers them to the captain's Pi as
+	 * image content of the user message. With images, `text` may be empty.
+	 */
+	images?: ImageAttachment[];
 }
 export interface CaptainSendResult {
 	captainId: string;
@@ -330,6 +342,8 @@ export interface CaptainSendResult {
 	 * helmd restarts for the most recent 2000 ids.
 	 */
 	duplicate?: boolean;
+	/** The stored images of the message, when it had any (also in `captain.message`). */
+	images?: ImageRef[];
 }
 
 // ---------------------------------------------------------------- threads
@@ -589,6 +603,8 @@ export interface NeedsYouAnswerParams {
 	messageId?: string;
 	/** Default `queue`. */
 	mode?: DeliveryMode;
+	/** Images that go with the answer (as in `captain.send`). They do not count as an answer by themselves. */
+	images?: ImageAttachment[];
 }
 export interface NeedsYouAnswerResult {
 	captainId: string;

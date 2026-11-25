@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs"
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
@@ -41,6 +42,7 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../../protocol/model.ts";
+import { loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
@@ -80,6 +82,14 @@ const ALIAS_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 
 function requireString(value: unknown, name: string): string {
 	if (typeof value !== "string" || value.trim().length === 0) throw invalidParams(`${name} is required`);
+	return value.trim();
+}
+
+/** A message text that may be empty when images carry the message. */
+function messageText(value: unknown, name: string, hasImages: boolean): string {
+	if (!hasImages) return requireString(value, name);
+	if (value === undefined || value === null) return "";
+	if (typeof value !== "string") throw invalidParams(`${name} must be a string`);
 	return value.trim();
 }
 
@@ -261,6 +271,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				? await checkWorkDir(params.projectDir, "projectDir")
 				: undefined;
 		const config = ctx.config();
+		const userText = typeof params.firstMessage === "string" ? params.firstMessage.trim() : "";
+		if (!userText && Array.isArray(params.images) && params.images.length > 0)
+			throw invalidParams("images go with firstMessage; pass firstMessage too");
+		// Checked and stored before the captain exists, so a refused image creates nothing.
+		const images = userText ? storeImages(ctx.paths.attachments, params.images, config.attachments) : [];
 		let id: string;
 		if (params.id !== undefined) {
 			id = slugify(requireString(params.id, "id"), 24);
@@ -318,7 +333,6 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 		// The first message: helm's setup note, and the user's first message when there is one
 		// (delivered as the user's, so the captain's answer shows in the bridge).
-		const userText = typeof params.firstMessage === "string" ? params.firstMessage.trim() : "";
 		const result: CaptainCreateResult = { captain, thread };
 		try {
 			if (userText) {
@@ -326,9 +340,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					fromUser: true,
 					messageId: params.messageId || randomUUID(),
 					shownText: userText,
+					images,
 				});
 				result.messageId = sent.messageId;
 				result.delivery = sent.delivery;
+				if (images.length > 0) result.images = images;
 			} else {
 				const sent = await sendToCaptain(captain, firstCaptainMessage(captain, drivePath), { fromUser: false });
 				result.delivery = sent.delivery;
@@ -479,25 +495,34 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			fromUser: boolean;
 			messageId?: string;
 			shownText?: string;
+			/** Stored images (`storeImages`) that go with the text. */
+			images?: ImageRef[];
 		},
 	): Promise<CaptainSendResult> => {
 		const messageId = options.messageId ?? randomUUID();
 		const mode = options.mode ?? "queue";
 		const source = options.fromUser ? "user" : "system";
+		const images = options.images?.length ? options.images : undefined;
 		const send = async (): Promise<CaptainSendResult> => {
 			// Checked here, not before the duplicate check: a retry of a message the captain
 			// already has is answered as a duplicate even if the captain was archived since.
 			if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
 			let delivery: CaptainSendResult["delivery"];
 			try {
-				delivery = await sup.deliver(captain.threadId, { text, mode, source, messageId });
+				delivery = await sup.deliver(captain.threadId, {
+					text,
+					mode,
+					source,
+					messageId,
+					...(images ? { images } : {}),
+				});
 			} catch (error) {
 				// PiError: helmd kept the message for the next run, so it was accepted. Publish it like
 				// any accepted message, so a retry after a restart is recognized (seeded from the log).
 				if (error instanceof HelmError && error.code === ErrorCode.PiError) {
 					sup.announceCaptainMessage(
 						captain.threadId,
-						{ text: options.shownText ?? text, mode, source, messageId },
+						{ text: options.shownText ?? text, mode, source, messageId, ...(images ? { images } : {}) },
 						"waiting",
 					);
 				}
@@ -505,10 +530,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			}
 			sup.announceCaptainMessage(
 				captain.threadId,
-				{ text: options.shownText ?? text, mode, source, messageId },
+				{ text: options.shownText ?? text, mode, source, messageId, ...(images ? { images } : {}) },
 				delivery,
 			);
-			return { captainId: captain.id, threadId: captain.threadId, messageId, delivery };
+			const result: CaptainSendResult = { captainId: captain.id, threadId: captain.threadId, messageId, delivery };
+			if (images) result.images = images;
+			return result;
 		};
 		// Generated ids are unique; only ids a caller chose can repeat.
 		if (options.messageId === undefined) {
@@ -521,12 +548,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("captain.send", (params, h) => {
 		const captain = writableCaptain(h, params.captainId);
-		const text = requireString(params.text, "text");
-		const options: { mode?: "queue" | "steer" | "interrupt"; fromUser: boolean; messageId?: string } = {
-			fromUser: params.fromUser ?? true,
-		};
+		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
+		const text = messageText(params.text, "text", images.length > 0);
+		const options: Parameters<typeof sendToCaptain>[2] = { fromUser: params.fromUser ?? true };
 		if (params.mode !== undefined) options.mode = checkMode(params.mode);
 		if (params.messageId) options.messageId = params.messageId;
+		if (images.length > 0) options.images = images;
 		return sendToCaptain(captain, text, options);
 	});
 
@@ -938,14 +965,15 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const item = store.getDigest(captain.id).needsYou.find((i) => i.id === itemId);
 		if (!item) throw notFound(`needs-you item ${itemId} of captain ${captain.id}`);
 		const answer = checkNeedsYouAnswer(item, params.option, params.text);
+		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		const messageId = params.messageId || `a-${randomUUID()}`;
-		const options: { mode?: "queue" | "steer" | "interrupt"; fromUser: boolean; messageId: string; shownText: string } =
-			{
-				fromUser: true,
-				messageId,
-				shownText: `Answer to ⚑ ${item.id} "${item.text}": ${answerSummary(answer)}`,
-			};
+		const options: Parameters<typeof sendToCaptain>[2] = {
+			fromUser: true,
+			messageId,
+			shownText: `Answer to ⚑ ${item.id} "${item.text}": ${answerSummary(answer)}`,
+		};
 		if (params.mode !== undefined) options.mode = checkMode(params.mode);
+		if (images.length > 0) options.images = images;
 		const send = await sendToCaptain(captain, needsYouAnswerMessage(item, answer), options);
 		const recorded: NeedsYouAnswer = { ...answer, answeredAt: new Date().toISOString(), messageId: send.messageId };
 		if (h.conn.clientName) recorded.by = h.conn.clientName;
@@ -1013,7 +1041,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			const lastForTarget = corrections.findLast((c) => c.fromCaptainId === to.id || c.toCaptainId === to.id);
 			if (lastForTarget?.fromCaptainId === to.id && lastForTarget.toCaptainId !== to.id)
 				seen.forget(to.id, decision.messageId);
-			send = await sendToCaptain(to, decision.text, { mode, fromUser: true, messageId: decision.messageId });
+			const images = (decision.images ?? []).flatMap((ref) => {
+				const stored = loadRef(ctx.paths.attachments, ref);
+				return stored ? [ref.name ? { ...stored, name: ref.name } : stored] : [];
+			});
+			send = await sendToCaptain(to, decision.text, {
+				mode,
+				fromUser: true,
+				messageId: decision.messageId,
+				...(images.length > 0 ? { images } : {}),
+			});
 		}
 		const record: RoutingCorrectionRecord = {
 			kind: "correction",

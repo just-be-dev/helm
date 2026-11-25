@@ -63,7 +63,7 @@ const REASONS: Record<string, string> = {
 	unclear: "the classifier found it unclear",
 	"ambiguous-address": "the address matches more than one captain",
 	"unknown-captain": "the address names no captain, and Helm could not create one",
-	images: "it has images, which cannot be forwarded to a captain",
+	images: "it is images without text, so there was nothing to classify (helm_route forwards the images with it)",
 	"send-failed": "sending it to the captain failed",
 	"helm-unavailable": "helmd is unreachable",
 };
