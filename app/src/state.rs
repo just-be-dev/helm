@@ -90,6 +90,10 @@ pub struct App {
     pub settings: crate::settings::Settings,
     /// Relaunching on a new build (`reload.rs`).
     pub reload: crate::reload::Reload,
+    /// The needs-you answer panel, while the user has one open (`needs.rs`).
+    pub need: Option<crate::needs::Panel>,
+    /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
+    pub need_sent: Option<String>,
 }
 
 impl Default for App {
@@ -130,6 +134,8 @@ impl Default for App {
             icon_only: false,
             settings: Default::default(),
             reload: Default::default(),
+            need: None,
+            need_sent: None,
         }
     }
 }
@@ -533,7 +539,7 @@ impl App {
                     name: d.name.clone(),
                     alias: d.alias.clone(),
                     about: d.digest.headline.clone(),
-                    needs_you: d.digest.needs_you.len(),
+                    needs_you: d.digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
                     archived: d.state == "archived",
                 })
                 .collect();
@@ -549,7 +555,7 @@ impl App {
                     name: c.name.clone(),
                     alias: c.alias.clone(),
                     about,
-                    needs_you: digest.needs_you.len(),
+                    needs_you: digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
                     archived: c.state == "archived",
                 }
             })
@@ -659,6 +665,88 @@ impl App {
         let id = dialog.id.clone();
         self.bridge.dialogs.retain(|d| d.id != id);
         self.call("bridge.respond", json!({ "dialogId": id, "answer": answer }), |_, _, _| {});
+    }
+
+    // ------------------------------------------------------------------ needs you
+
+    /// The captains of the last `status` (needs-you lists come from there).
+    pub fn captain_digests(&self) -> &[crate::protocol::CaptainDigest] {
+        self.status.as_ref().map(|st| st.captains.as_slice()).unwrap_or_default()
+    }
+
+    /// A needs-you item by captain and id, if it is still open.
+    pub fn need_item(&self, captain_id: &str, item_id: &str) -> Option<&crate::protocol::DigestItem> {
+        self.captain_digests().iter().find(|c| c.captain_id == captain_id)?.digest.needs_you.iter().find(|i| i.id == item_id)
+    }
+
+    /// Open the answer panel on one item (the user clicked it).
+    pub fn open_need(&mut self, captain_id: &str, item_id: &str) {
+        self.need = Some(crate::needs::Panel::new(captain_id, item_id));
+        self.need_sent = None;
+    }
+
+    pub fn close_need(&mut self) {
+        self.need = None;
+    }
+
+    /// Send the panel's answer (`needsYou.answer`). The panel closes when helmd took it; the item
+    /// then shows as answered (from the `digest.changed` that follows) until the captain resolves it.
+    pub fn send_need(&mut self) {
+        let Some(panel) = self.need.as_ref() else { return };
+        let Some(item) = self.need_item(&panel.captain_id, &panel.item_id) else {
+            self.need = None;
+            self.need_sent = Some("That item was resolved by its captain.".into());
+            return;
+        };
+        let Some(params) = panel.params(item) else { return };
+        if !self.connected() {
+            if let Some(p) = self.need.as_mut() {
+                p.error = Some("not connected to helmd".into());
+            }
+            return;
+        }
+        let name = self
+            .captain_digests()
+            .iter()
+            .find(|c| c.captain_id == panel.captain_id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| panel.captain_id.clone());
+        let (captain_id, item_id) = (panel.captain_id.clone(), panel.item_id.clone());
+        if let Some(p) = self.need.as_mut() {
+            p.sending = true;
+            p.error = None;
+        }
+        self.call("needsYou.answer", params, move |s, _, reply| {
+            let same = s.need.as_ref().is_some_and(|p| p.captain_id == captain_id && p.item_id == item_id);
+            match reply {
+                Ok(v) => {
+                    let kept = v.pointer("/send/delivery").and_then(Value::as_str) == Some("waiting");
+                    s.need_sent = Some(format!(
+                        "Sent to {name}{}. It shows as answered until {name} resolves it.",
+                        if kept { " (kept for its next run)" } else { "" }
+                    ));
+                    if same {
+                        s.need = None;
+                    }
+                    s.refresh_status();
+                    s.read_bridge();
+                }
+                Err(e) => {
+                    if let Some(p) = s.need.as_mut().filter(|_| same) {
+                        p.sending = false;
+                        p.error = Some(bridge_error_text(&e));
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Go to": the captain's pane, with the linked thread (or the captain's own) in the inspector.
+    pub fn go_to_need(&mut self, captain_id: &str, thread_id: Option<&str>) {
+        self.need = None;
+        self.select(View::Captain(captain_id.to_string()));
+        let thread = thread_id.map(str::to_string).unwrap_or_else(|| format!("{captain_id}-captain"));
+        self.open_thread(&thread);
     }
 
     pub fn stop_thread(&mut self, id: &str) {
@@ -823,6 +911,33 @@ mod tests {
         assert_eq!(s.activity.len(), 1, "an old subscription's push is ignored");
         s.apply_activity(ActivityPicture { subscription_id: "act-1".into(), threads: vec![] });
         assert!(s.activity.is_empty());
+    }
+
+    #[test]
+    fn the_needs_panel_opens_on_click_only_and_closes_when_its_item_is_gone() {
+        let mut s = App::default();
+        assert!(s.need.is_none(), "nothing opens by itself");
+        s.status = Some(
+            serde_json::from_value(json!({ "captains": [
+            { "captainId": "board", "name": "Board", "state": "active",
+              "digest": { "needsYou": [{ "id": "db", "text": "Which migration?", "options": [{ "label": "Blue/green" }] }] } }
+        ] }))
+            .unwrap(),
+        );
+        s.open_need("board", "db");
+        assert!(s.need_item("board", "db").is_some());
+        s.need.as_mut().unwrap().toggle("Blue/green");
+        // Not connected: the panel stays open and says why.
+        s.send_need();
+        assert_eq!(s.need.as_ref().and_then(|p| p.error.as_deref()), Some("not connected to helmd"));
+        // The captain resolved it meanwhile: sending closes the panel and says so.
+        s.status = Some(serde_json::from_value(json!({ "captains": [{ "captainId": "board", "name": "Board", "state": "active" }] })).unwrap());
+        s.send_need();
+        assert!(s.need.is_none());
+        assert_eq!(s.need_sent.as_deref(), Some("That item was resolved by its captain."));
+        s.go_to_need("board", Some("board-3"));
+        assert_eq!(s.view, View::Captain("board".into()));
+        assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
     }
 
     #[test]

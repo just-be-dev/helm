@@ -223,3 +223,43 @@ pub fn settings(s: &mut App) {
     });
     s.settings.test_before = Some(Default::default());
 }
+
+/// Needs you: two open items (one with options) and one answered, in the attention strip above
+/// the composer and the sidebar; the transcript has the ⚑ card and an answer line; the answer
+/// panel is open on the item with options, an option picked.
+pub fn needs(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    bridge(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let status = s.status.as_mut().expect("bridge() sets status");
+    let board = &mut status.captains[0];
+    board.digest.needs_you = serde_json::from_value(json!([
+        { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
+          "options": [
+            { "label": "Merge it", "description": "squash into main; board-3's worktree is archived" },
+            { "label": "Wait for the release", "description": "keep the branch; merge on Monday" },
+            { "label": "Close it", "description": "drop the branch; the flake stays quarantined" }
+          ] },
+        { "id": "n2", "text": "Approve $40 of CI minutes for the e2e matrix this week?", "askedAt": ago(3000),
+          "answer": { "text": "yes, but cap it at $40", "answeredAt": ago(240), "messageId": "a-1", "by": "helm-app" } }
+    ]))
+    .unwrap();
+    let docs = &mut status.captains[1];
+    docs.digest.needs_you = serde_json::from_value(json!([
+        { "id": "n3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "askedAt": ago(420) }
+    ]))
+    .unwrap();
+    s.items.push(
+        serde_json::from_value(json!({ "entryId": "e10", "timestamp": "2026-11-24T17:39:30Z", "role": "helm", "customType": "helm-answer",
+            "text": "yes, but cap it at $40",
+            "details": { "captainId": "board", "captainName": "Board", "itemId": "n2", "itemText": "Approve $40 of CI minutes for the e2e matrix this week?",
+                         "text": "yes, but cap it at $40", "answeredAt": "2026-11-24T17:39:30Z", "messageId": "a-1", "by": "helm-app" } }))
+        .unwrap(),
+    );
+    s.open_need("board", "n1");
+    if let Some(p) = s.need.as_mut() {
+        p.toggle("Merge it");
+        p.text = rune::TextEdit::new("after the 3pm deploy");
+    }
+}
