@@ -1,11 +1,13 @@
 /**
- * `helm daemon start|stop|status|logs`.
+ * `helm daemon start|stop|restart|status|logs`.
  */
 
 import { closeSync, openSync, readSync, statSync, unwatchFile, watchFile } from "node:fs";
 import { ensureDaemon } from "../client/index.ts";
 import { processAlive, readPid, socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";
+import { ErrorCode, HelmError } from "../protocol/errors.ts";
+import type { ResultOf, StatusResult } from "../protocol/methods.ts";
 import { loadConfig } from "../store/config.ts";
 import { readText } from "../store/fs.ts";
 import { CliError, type CliIO, cliHome, cliPaths, connectCli, printJson } from "./io.ts";
@@ -69,6 +71,121 @@ export async function daemonStop(
 	);
 }
 
+/** A helmd from before `daemon.restart`: the CLI restarts it with stop and start. */
+function isMissingMethod(error: unknown): boolean {
+	return (
+		error instanceof HelmError && (error.code === ErrorCode.MethodNotFound || error.code === ErrorCode.NotImplemented)
+	);
+}
+
+async function waitForSuccessor(
+	io: CliIO,
+	oldPid: number | undefined,
+	timeoutSeconds: number,
+): Promise<number | undefined> {
+	const paths = cliPaths(io);
+	const deadline = Date.now() + timeoutSeconds * 1000;
+	while (Date.now() < deadline) {
+		const pid = readPid(paths.pid);
+		if (pid !== undefined && pid !== oldPid && processAlive(pid) && (await socketAlive(paths.socket, 300))) return pid;
+		await sleep(150);
+	}
+	return undefined;
+}
+
+/**
+ * `helm daemon restart [--when-idle] [--cancel]`: restart helmd on the code now on disk. Without
+ * `--when-idle`, running turns are interrupted (as with stop and start); with it, helmd restarts
+ * itself once nothing has run for `dev.quietSeconds`, and this command returns at once.
+ */
+export async function daemonRestart(
+	io: CliIO,
+	opts: { json: boolean; whenIdle: boolean; cancel: boolean; timeoutSeconds: number },
+): Promise<number> {
+	const paths = cliPaths(io);
+	if (!(await socketAlive(paths.socket))) {
+		if (opts.cancel) {
+			if (opts.json) printJson(io, { cancelled: false, running: false });
+			else io.stdout("helmd is not running\n");
+			return 0;
+		}
+		return daemonStart(io, { json: opts.json });
+	}
+	const oldPid = readPid(paths.pid);
+	const client = await connectCli(io, { ensure: false });
+	let result: ResultOf<"daemon.restart"> | undefined;
+	try {
+		result = await client.request("daemon.restart", {
+			...(opts.whenIdle ? { whenIdle: true } : {}),
+			...(opts.cancel ? { cancel: true } : {}),
+			reason: "helm daemon restart",
+		});
+	} catch (error) {
+		if (!isMissingMethod(error)) throw error;
+	} finally {
+		await client.close();
+	}
+	if (!result) return legacyRestart(io, opts);
+	if (opts.cancel) {
+		if (opts.json) printJson(io, { cancelled: result.cancelled === true });
+		else io.stdout(result.cancelled ? "cancelled the pending restart\n" : "no restart was pending\n");
+		return 0;
+	}
+	if (result.pending) {
+		if (opts.json) printJson(io, { restarting: false, pending: result.pending });
+		else {
+			const waiting = result.pending.waitingFor;
+			io.stdout(
+				waiting.length > 0
+					? `helmd restarts once idle; waiting for ${waiting.join(", ")} (helm daemon status shows it; --cancel cancels)\n`
+					: "helmd restarts once it has been idle for a moment\n",
+			);
+		}
+		return 0;
+	}
+	const pid = await waitForSuccessor(io, oldPid, opts.timeoutSeconds);
+	if (pid === undefined) {
+		throw new CliError(`helmd did not come back within ${opts.timeoutSeconds}s; see \`helm daemon logs\``);
+	}
+	if (opts.json) printJson(io, { restarted: true, oldPid, pid });
+	else io.stdout(`helmd restarted (pid ${oldPid ?? "?"} → ${pid})\n`);
+	return 0;
+}
+
+/** Restart a helmd that has no `daemon.restart`: wait for idle if asked, then stop and start. */
+async function legacyRestart(
+	io: CliIO,
+	opts: { json: boolean; whenIdle: boolean; timeoutSeconds: number },
+): Promise<number> {
+	if (opts.whenIdle) {
+		const quietMs = loadConfig(cliPaths(io).config).config.dev.quietSeconds * 1000;
+		if (!opts.json) io.stdout("this helmd has no restart method; waiting here until no thread runs…\n");
+		let quietSince: number | undefined;
+		let last = "";
+		for (;;) {
+			const client = await connectCli(io, { ensure: false });
+			let status: StatusResult;
+			try {
+				status = await client.request("status", {});
+			} finally {
+				await client.close();
+			}
+			const busy = status.counts.running + status.counts.waiting;
+			const line = busy > 0 ? `${status.counts.running} running, ${status.counts.waiting} waiting` : "";
+			if (line && line !== last && !opts.json) io.stdout(`  ${line}\n`);
+			last = line;
+			if (busy > 0) quietSince = undefined;
+			else {
+				quietSince ??= Date.now();
+				if (Date.now() - quietSince >= quietMs) break;
+			}
+			await sleep(1000);
+		}
+	}
+	await daemonStop(io, { json: false, timeoutSeconds: opts.timeoutSeconds });
+	return daemonStart(io, { json: opts.json });
+}
+
 export async function daemonStatus(io: CliIO, opts: { json: boolean }): Promise<number> {
 	const paths = cliPaths(io);
 	const running = await socketAlive(paths.socket);
@@ -87,6 +204,16 @@ export async function daemonStatus(io: CliIO, opts: { json: boolean }): Promise<
 			io.stdout(
 				`helmd ${d.version} is running (pid ${d.pid}, up ${d.uptimeSeconds}s)\nsocket: ${d.socket}\nhome:   ${d.home}\nlog:    ${paths.log}\n`,
 			);
+			if (d.liveReload)
+				io.stdout(
+					`reload: following ${d.liveReload.branch} in ${d.liveReload.checkout}${d.liveReload.commit ? ` (at ${d.liveReload.commit.slice(0, 8)})` : ""}\n`,
+				);
+			if (d.pendingRestart) {
+				const waiting = d.pendingRestart.waitingFor;
+				io.stdout(
+					`restart pending since ${d.pendingRestart.since}: ${d.pendingRestart.reason}${waiting.length > 0 ? `; waiting for ${waiting.join(", ")}` : ""}\n`,
+				);
+			}
 		}
 		return 0;
 	} finally {

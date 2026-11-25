@@ -152,6 +152,43 @@ export interface SettingsChangedEvent extends EventBase {
 	fields: string[];
 }
 
+/** What a change to Helm's checkout touches (live reload, `dev.reload`). */
+export interface ReloadParts {
+	/** Code helmd runs (its import graph from src/daemon/main.ts): helmd restarts when idle. */
+	daemon: boolean;
+	/** Code the Pi extension runs: Pi processes reload or restart on it. */
+	extension: boolean;
+	/** app/: the Helm app is rebuilt and installed. */
+	app: boolean;
+	/** package.json or package-lock.json: dependencies are installed first. */
+	deps: boolean;
+}
+
+/**
+ * Live reload (docs/guide.md "Live reload"): helmd noticed new commits on the followed branch of
+ * the checkout it runs from, and says how far applying them got.
+ *
+ * - `ready`: the new code is on disk (dependencies installed when they changed). Pi processes
+ *   whose extension code changed reload now (the terminal bridge with `/reload` when idle).
+ * - `deps_failed`: installing dependencies failed; nothing else is applied.
+ * - `app_building`, `app_installed`, `app_failed`: the Helm app's rebuild. A failed build leaves
+ *   the installed app as it was.
+ * - `restart_pending`: helmd restarts once nothing runs (`waitingFor` says what still does).
+ * - `restarting`: helmd restarts now; clients reconnect.
+ */
+export interface DevReloadEvent extends EventBase {
+	type: "dev.reload";
+	phase: "ready" | "deps_failed" | "app_building" | "app_installed" | "app_failed" | "restart_pending" | "restarting";
+	/** Commits: what helmd ran before, and the new head of the branch. */
+	from: string;
+	to: string;
+	parts: ReloadParts;
+	/** One line for people. */
+	text: string;
+	error?: string;
+	waitingFor?: string[];
+}
+
 export type HelmEvent =
 	| DaemonStartedEvent
 	| DaemonStoppingEvent
@@ -165,7 +202,8 @@ export type HelmEvent =
 	| ThreadArchivedEvent
 	| DigestChangedEvent
 	| ScheduleFiredEvent
-	| SettingsChangedEvent;
+	| SettingsChangedEvent
+	| DevReloadEvent;
 
 export type HelmEventType = HelmEvent["type"];
 
@@ -183,6 +221,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"digest.changed",
 	"schedule.fired",
 	"settings.changed",
+	"dev.reload",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

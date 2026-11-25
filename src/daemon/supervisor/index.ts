@@ -29,6 +29,8 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		});
 		registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
 		ctx.setRuntimeStats(() => supervisor.stats());
+		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
+		const offRecycle = ctx.lifecycle.addRecycler((reason) => supervisor.recycle(reason));
 
 		// Plugins run before helmd marks interrupted threads; `daemon.started` comes after that
 		// and lists them. Recovery and the scheduler start there.
@@ -46,6 +48,8 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		options.onReady?.({ supervisor, scheduler, digests, ctx });
 		return async (shutdown) => {
 			off();
+			offBusy();
+			offRecycle();
 			scheduler.stop();
 			await supervisor.dispose(shutdown);
 			digests.dispose();

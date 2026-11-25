@@ -13,6 +13,7 @@ import type { EventLog } from "../store/event-log.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import type { RoutingLog } from "../store/routing-log.ts";
 import type { HelmStore } from "../store/store.ts";
+import type { Lifecycle } from "./lifecycle.ts";
 import type { Logger } from "./log.ts";
 import type { HandlerRegistry } from "./registry.ts";
 
@@ -67,6 +68,11 @@ export interface DaemonContext {
 	connections(): ConnectionInfo[];
 	/** Begin a clean shutdown (same as the `shutdown` method). */
 	shutdown(reason: string, options?: ShutdownOptions): Promise<void>;
+	/**
+	 * Busy checks, Pi-process recycling, and helmd restarts (now or when idle). The supervisor and
+	 * the bridge host register what they run; live reload and `daemon.restart` use it.
+	 */
+	readonly lifecycle: Lifecycle;
 }
 
 export interface RuntimeStats {
@@ -80,6 +86,11 @@ export interface RuntimeStats {
 export interface ShutdownOptions {
 	/** Do not wait for orderly child stops beyond a short deadline (`shutdown { force: true }`). */
 	force?: boolean;
+	/**
+	 * A restart: no stopped marker (clients wait for the successor instead of staying away), and
+	 * `RunningDaemon.restartRequested` tells the entry point to start the successor.
+	 */
+	restart?: boolean;
 }
 
 /** A unit of helmd functionality. Returns an optional disposer run on shutdown (in reverse order). */

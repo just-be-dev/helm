@@ -105,6 +105,34 @@ export interface DaemonInfo {
 	startedAt: string;
 	home: string;
 	socket: string;
+	/** A restart waiting for helmd to be idle (`daemon.restart { whenIdle }`, live reload). */
+	pendingRestart?: PendingRestart;
+	/** Live reload: the checkout and commit helmd follows, when it is on (docs/guide.md "Live reload"). */
+	liveReload?: { checkout: string; branch: string; commit?: string };
+}
+
+export interface PendingRestart {
+	reason: string;
+	/** ISO 8601: when the restart was asked for. */
+	since: string;
+	/** What runs right now (thread ids, "bridge"); empty when the quiet period is counting down. */
+	waitingFor: string[];
+}
+
+export interface DaemonRestartParams {
+	/** Wait until no thread turn runs (and nothing has for `dev.quietSeconds`). Default false: restart now, interrupting running turns. */
+	whenIdle?: boolean;
+	/** Cancel a pending restart instead. */
+	cancel?: boolean;
+	reason?: string;
+}
+export interface DaemonRestartResult {
+	/** helmd restarts now (it answers first). */
+	restarting: boolean;
+	/** A restart waits for idle (`pendingRestart` in `status.daemon`). */
+	pending?: PendingRestart;
+	/** `cancel`: whether a pending restart was cancelled. */
+	cancelled?: boolean;
 }
 
 export interface StatusParams {
@@ -696,6 +724,8 @@ export interface HelmMethods {
 
 	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
 	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
+
+	"daemon.restart": { params: DaemonRestartParams; result: DaemonRestartResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -773,6 +803,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// read or change the user's provider credentials. The bridge may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
+
+	// Restart helmd on new code (live reload, `helm daemon restart`).
+	"daemon.restart": USER,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import {
+	ChangeDetector,
+	type CommandRunner,
+	checkoutClosures,
+	classifyChanges,
+	importClosure,
+	liveReloadPlugin,
+	readCheckoutState,
+	relativeImports,
+} from "../../src/daemon/live-reload/index.ts";
+import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
+import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
+import type { DevReloadEvent, HelmEvent } from "../../src/protocol/events.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
+
+const gitEnv = {
+	...withoutGitRepoEnv(process.env),
+	GIT_AUTHOR_NAME: "t",
+	GIT_AUTHOR_EMAIL: "t@t",
+	GIT_COMMITTER_NAME: "t",
+	GIT_COMMITTER_EMAIL: "t@t",
+};
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env: gitEnv, encoding: "utf8" }).trim();
+}
+
+function write(root: string, file: string, text: string): void {
+	mkdirSync(dirname(join(root, file)), { recursive: true });
+	writeFileSync(join(root, file), text);
+}
+
+/** A tiny Helm-shaped checkout: helmd and the extension share a protocol module. */
+function makeCheckout(root: string): void {
+	git(root, "init", "-q", "-b", "main");
+	write(root, "src/daemon/main.ts", 'import { x } from "./server.ts";\nimport type { P } from "../protocol/p.ts";\n');
+	write(root, "src/daemon/server.ts", "export const x = 1;\n");
+	write(root, "src/protocol/p.ts", "export type P = 1;\n");
+	write(root, "src/extension/index.ts", 'import { u } from "./ui/u.ts";\nexport * from "../protocol/p.ts";\n');
+	write(root, "src/extension/ui/u.ts", "export const u = 1;\n");
+	write(root, "src/cli/main.ts", 'import "../protocol/p.ts";\n');
+	write(root, "app/src/main.rs", "fn main() {}\n");
+	write(root, "package.json", "{}\n");
+	git(root, "add", "-A");
+	git(root, "commit", "-q", "-m", "init");
+}
+
+function commit(root: string, files: Record<string, string>, message = "change"): string {
+	for (const [file, text] of Object.entries(files)) write(root, file, text);
+	git(root, "add", "-A");
+	git(root, "commit", "-q", "-m", message);
+	return git(root, "rev-parse", "HEAD");
+}
+
+describe("live reload: config", () => {
+	it("defaults on, follows main, and takes overrides; wrong types are warned about and ignored", () => {
+		assert.equal(DEFAULT_CONFIG.dev.liveReload, true);
+		assert.equal(DEFAULT_CONFIG.dev.branch, "main");
+		assert.match(DEFAULT_CONFIG.dev.installCommand, /--no-save/);
+		const { config, warnings } = resolveConfig({
+			dev: { liveReload: false, branch: "trunk", settleSeconds: 1, quietSeconds: "x", appInstall: false, bogus: 1 },
+		});
+		assert.equal(config.dev.liveReload, false);
+		assert.equal(config.dev.branch, "trunk");
+		assert.equal(config.dev.settleSeconds, 1);
+		assert.equal(config.dev.quietSeconds, DEFAULT_CONFIG.dev.quietSeconds);
+		assert.equal(config.dev.appInstall, false);
+		assert.ok(warnings.some((w) => w.includes("dev.quietSeconds")));
+		assert.ok(warnings.some((w) => w.includes("dev.bogus")));
+		assert.equal(resolveConfig({ dev: { liveReload: "no" } }).config.dev.liveReload, true);
+	});
+});
+
+describe("live reload: reading the checkout", () => {
+	let root: string;
+	let cleanup: () => void;
+	beforeEach(() => {
+		({ home: root, cleanup } = tempHome("helm-git-"));
+		makeCheckout(root);
+	});
+	afterEach(() => cleanup());
+
+	it("reads the branch and commit from loose and packed refs, and sees operations in progress", () => {
+		const head = git(root, "rev-parse", "HEAD");
+		assert.deepEqual(readCheckoutState(root), { branch: "main", commit: head });
+		git(root, "pack-refs", "--all");
+		assert.equal(existsSync(join(root, ".git/refs/heads/main")), false);
+		assert.deepEqual(readCheckoutState(root), { branch: "main", commit: head });
+		writeFileSync(join(root, ".git/MERGE_HEAD"), `${head}\n`);
+		assert.equal(readCheckoutState(root).operation, "merge");
+		git(root, "checkout", "-q", "--detach");
+		const detached = readCheckoutState(root);
+		assert.equal(detached.branch, undefined);
+		assert.equal(detached.commit, head);
+		assert.match(readCheckoutState(join(root, "src")).error ?? "", /not a git checkout/);
+	});
+
+	it("reads a linked worktree through its .git file", () => {
+		const wt = `${root}-wt`;
+		git(root, "worktree", "add", "-q", "-b", "feature", wt);
+		try {
+			const state = readCheckoutState(wt);
+			assert.equal(state.branch, "feature");
+			assert.equal(state.commit, git(root, "rev-parse", "HEAD"));
+			// A commit in the worktree moves only its branch, not main's checkout.
+			commit(wt, { "src/daemon/server.ts": "export const x = 2;\n" });
+			assert.equal(readCheckoutState(root).commit, git(root, "rev-parse", "main"));
+			assert.notEqual(readCheckoutState(wt).commit, readCheckoutState(root).commit);
+		} finally {
+			git(root, "worktree", "remove", "--force", wt);
+		}
+	});
+});
+
+describe("live reload: change detection", () => {
+	const options = { branch: () => "main", settleMs: () => 100 };
+	const on = (commit: string, extra: object = {}) => ({ branch: "main", commit, ...extra });
+
+	it("reports a new commit once it has settled, and coalesces a burst", () => {
+		const d = new ChangeDetector(options);
+		assert.equal(d.observe(on("a"), 0), undefined, "the first look sets the base");
+		assert.equal(d.base, "a");
+		assert.equal(d.observe(on("b"), 10), undefined);
+		assert.equal(d.holding, "settling");
+		assert.equal(d.observe(on("c"), 60), undefined, "moved again: the clock restarts");
+		assert.equal(d.observe(on("c"), 150), undefined);
+		assert.deepEqual(d.observe(on("c"), 160), { from: "a", to: "c" });
+		assert.equal(d.base, "c");
+		assert.equal(d.observe(on("c"), 1000), undefined, "reported once");
+	});
+
+	it("waits out a merge in progress and ignores other branches until it is back", () => {
+		const d = new ChangeDetector(options, "a");
+		assert.equal(d.observe(on("a", { operation: "merge" }), 0), undefined);
+		assert.equal(d.observe(on("b", { operation: "merge" }), 0), undefined);
+		assert.equal(d.observe(on("b", { operation: "merge" }), 500), undefined);
+		assert.equal(d.holding, "operation");
+		assert.equal(d.observe(on("b"), 600), undefined, "the settle clock starts when the merge is done");
+		assert.deepEqual(d.observe(on("b"), 700), { from: "a", to: "b" });
+
+		assert.equal(d.observe({ branch: "feature", commit: "f" }, 800), undefined);
+		assert.equal(d.observe({ branch: "feature", commit: "f" }, 5000), undefined);
+		assert.equal(d.holding, "other-branch");
+		assert.equal(d.observe({ commit: "g" }, 5000), undefined, "detached (a rebase) is not the branch");
+		// Back on main at a new commit: the working tree moved, so that is a change.
+		assert.equal(d.observe(on("c"), 6000), undefined);
+		assert.deepEqual(d.observe(on("c"), 6100), { from: "b", to: "c" });
+		// Back on main where it was: nothing to do.
+		assert.equal(d.observe({ branch: "feature", commit: "f" }, 7000), undefined);
+		assert.equal(d.observe(on("c"), 8000), undefined);
+		assert.equal(d.holding, undefined);
+	});
+
+	it("ignores unreadable states", () => {
+		const d = new ChangeDetector(options, "a");
+		assert.equal(d.observe({ error: "gone" }, 0), undefined);
+		assert.equal(d.base, "a");
+	});
+});
+
+describe("live reload: what a change touches", () => {
+	it("finds relative imports of every form", () => {
+		const src = `import a from "./a.ts";\nimport type { B } from "../b.ts";\nexport * from "./c.ts";\nimport "./d.ts";\nconst e = await import("./e.ts");\nimport x from "node:fs";\nimport y from "pkg";`;
+		assert.deepEqual(relativeImports(src), ["./a.ts", "../b.ts", "./c.ts", "./d.ts", "./e.ts"]);
+	});
+
+	it("classifies by helmd's and the extension's import graphs", () => {
+		const { home: root, cleanup } = tempHome("helm-cls-");
+		try {
+			makeCheckout(root);
+			const closures = checkoutClosures(root);
+			const c = (files: string[] | undefined) => classifyChanges(files, root, closures);
+			assert.deepEqual(c(["src/daemon/server.ts"]), { daemon: true, extension: false, app: false, deps: false });
+			assert.deepEqual(c(["src/extension/ui/u.ts"]), { daemon: false, extension: true, app: false, deps: false });
+			assert.deepEqual(c(["src/protocol/p.ts"]), { daemon: true, extension: true, app: false, deps: false });
+			assert.deepEqual(c(["src/cli/main.ts", "docs/guide.md", "README.md"]), {
+				daemon: false,
+				extension: false,
+				app: false,
+				deps: false,
+			});
+			assert.deepEqual(c(["app/src/main.rs"]), { daemon: false, extension: false, app: true, deps: false });
+			assert.deepEqual(c(["package-lock.json"]), { daemon: false, extension: true, app: false, deps: true });
+			assert.deepEqual(c(["src/extension/captain/templates/AGENTS.md"]), {
+				daemon: true,
+				extension: true,
+				app: false,
+				deps: false,
+			});
+			assert.deepEqual(c(undefined), { daemon: true, extension: true, app: true, deps: true });
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("matches the real checkout: the supervisor is helmd's, the ui module the extension's, the CLI neither's", () => {
+		const root = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+		const daemon = importClosure(join(root, "src/daemon/main.ts"));
+		const extension = importClosure(join(root, "src/extension/index.ts"));
+		assert.ok(daemon.has(join(root, "src/daemon/supervisor/supervisor.ts")));
+		assert.ok(daemon.has(join(root, "src/daemon/live-reload/index.ts")));
+		assert.ok(!daemon.has(join(root, "src/extension/ui/index.ts")));
+		assert.ok(extension.has(join(root, "src/extension/ui/index.ts")));
+		assert.ok(extension.has(join(root, "src/protocol/events.ts")) && daemon.has(join(root, "src/protocol/events.ts")));
+		assert.ok(!daemon.has(join(root, "src/cli/main.ts")) && !extension.has(join(root, "src/cli/main.ts")));
+	});
+});
+
+describe("live reload: applying changes in helmd", () => {
+	let home: string;
+	let root: string;
+	let cleanups: (() => void)[];
+	let daemon: RunningDaemon | undefined;
+	let commands: string[];
+	let failing: Set<string>;
+	let events: HelmEvent[];
+
+	const runner: CommandRunner = async (command) => {
+		commands.push(command);
+		return failing.has(command) ? { ok: false, tail: `${command}: boom` } : { ok: true, tail: "" };
+	};
+
+	async function boot(dev: Record<string, unknown> = {}): Promise<RunningDaemon> {
+		writeFileSync(
+			join(home, "config.json"),
+			JSON.stringify({
+				dev: {
+					settleSeconds: 0.05,
+					quietSeconds: 0,
+					installCommand: "install-deps",
+					appInstallCommand: "build-app",
+					...dev,
+				},
+			}),
+		);
+		const d = await startDaemon({
+			home,
+			env: testEnv(home),
+			logger: createMemoryLogger(),
+			plugins: [liveReloadPlugin({ root, pollMs: 20, run: runner, appInstalled: () => true })],
+		});
+		d.ctx.onEvent((e) => events.push(e));
+		daemon = d;
+		return d;
+	}
+
+	const reloads = (): DevReloadEvent[] => events.filter((e): e is DevReloadEvent => e.type === "dev.reload");
+
+	beforeEach(() => {
+		const h = tempHome("helm-lr-");
+		const r = tempHome("helm-lrc-");
+		home = h.home;
+		root = r.home;
+		cleanups = [h.cleanup, r.cleanup];
+		makeCheckout(root);
+		commands = [];
+		failing = new Set();
+		events = [];
+	});
+	afterEach(async () => {
+		await daemon?.shutdown("test");
+		daemon = undefined;
+		for (const c of cleanups) c();
+	});
+
+	it("installs dependencies, rebuilds the app, then restarts helmd once idle", async () => {
+		const d = await boot();
+		assert.equal(d.ctx.info.liveReload?.branch, "main");
+		let busy = ["board-captain"];
+		d.ctx.lifecycle.addBusyCheck("test", () => busy);
+		const to = commit(root, {
+			"package.json": '{ "x": 1 }\n',
+			"app/src/main.rs": "fn main() { }\n",
+			"src/daemon/server.ts": "export const x = 2;\n",
+		});
+		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
+		assert.deepEqual(commands, ["install-deps", "build-app"]);
+		assert.deepEqual(
+			reloads().map((e) => e.phase),
+			["ready", "app_building", "app_installed", "restart_pending"],
+		);
+		assert.equal(pending.to, to);
+		assert.deepEqual(pending.parts, { daemon: true, extension: true, app: true, deps: true });
+		assert.deepEqual(pending.waitingFor, ["board-captain"]);
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-captain");
+		assert.equal(d.restartRequested, false);
+		busy = [];
+		await d.closed;
+		assert.equal(d.restartRequested, true);
+		assert.equal(existsSync(d.paths.stopped), false, "a restart leaves no stopped marker");
+		assert.equal(d.ctx.info.liveReload?.commit, to);
+	});
+
+	it("only recycles Pi processes when only extension code changed, and skips the app when only it is untouched", async () => {
+		const d = await boot();
+		const recycled: string[] = [];
+		d.ctx.lifecycle.addRecycler((reason) => recycled.push(reason));
+		commit(root, { "src/extension/ui/u.ts": "export const u = 2;\n" });
+		await waitFor(() => reloads().find((e) => e.phase === "ready"));
+		await waitFor(() => recycled.length > 0);
+		assert.deepEqual(commands, []);
+		assert.equal(d.ctx.lifecycle.pendingRestart(), undefined);
+		assert.equal(d.restartRequested, false);
+	});
+
+	it("stops at a failed install; a failed app build keeps the old app and still restarts helmd", async () => {
+		failing.add("install-deps");
+		const d = await boot();
+		commit(root, { "package-lock.json": "{}\n", "src/daemon/server.ts": "export const x = 3;\n" });
+		const failed = await waitFor(() => reloads().find((e) => e.phase === "deps_failed"));
+		assert.match(failed.error ?? "", /boom/);
+		await new Promise((r) => setTimeout(r, 150));
+		assert.deepEqual(
+			reloads().map((e) => e.phase),
+			["deps_failed"],
+		);
+		assert.equal(d.ctx.lifecycle.pendingRestart(), undefined);
+
+		failing = new Set(["build-app"]);
+		commit(root, { "app/src/main.rs": "fn main() {  }\n", "src/daemon/server.ts": "export const x = 4;\n" });
+		await waitFor(() => reloads().find((e) => e.phase === "app_failed"));
+		await d.closed;
+		assert.equal(d.restartRequested, true);
+	});
+
+	it("does nothing while dev.liveReload is off (read at each change), during a merge, or on another branch", async () => {
+		const d = await boot({ liveReload: false });
+		commit(root, { "src/daemon/server.ts": "export const x = 5;\n" });
+		await waitFor(() => d.ctx.info.liveReload?.commit === git(root, "rev-parse", "HEAD"));
+		assert.deepEqual(reloads(), []);
+
+		// Switched on again without a restart.
+		writeFileSync(join(home, "config.json"), JSON.stringify({ dev: { settleSeconds: 0.05, quietSeconds: 60 } }));
+		git(root, "checkout", "-q", "-b", "feature");
+		commit(root, { "src/daemon/server.ts": "export const x = 6;\n" });
+		git(root, "checkout", "-q", "main");
+		writeFileSync(join(root, ".git/MERGE_HEAD"), "x\n");
+		await new Promise((r) => setTimeout(r, 200));
+		assert.deepEqual(reloads(), [], "on another branch, then mid-merge: nothing");
+		// The branch moves while MERGE_HEAD is there (git merge itself would clear it).
+		git(root, "update-ref", "refs/heads/main", "feature");
+		await new Promise((r) => setTimeout(r, 200));
+		assert.deepEqual(reloads(), [], "still mid-merge (MERGE_HEAD)");
+		const { rmSync } = await import("node:fs");
+		rmSync(join(root, ".git/MERGE_HEAD"));
+		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
+		assert.equal(pending.parts.daemon, true);
+		assert.ok(d.ctx.lifecycle.cancelRestart());
+	});
+
+	it("is off when helmd does not run from a checkout", async () => {
+		const logger = createMemoryLogger();
+		daemon = await startDaemon({ home, env: testEnv(home), logger, plugins: [liveReloadPlugin({ root: null })] });
+		assert.equal(daemon.ctx.info.liveReload, undefined);
+		assert.ok(logger.lines.some((l) => l.includes("live reload: off")));
+	});
+});

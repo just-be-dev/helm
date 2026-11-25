@@ -88,6 +88,8 @@ export class BridgeHost {
 	};
 	private lastStreamAt = 0;
 	private disposed = false;
+	/** New extension code is on disk: stop the bridge when it next goes idle (`recycle`). */
+	private recycleWhenIdle = false;
 
 	constructor(ctx: DaemonContext, options: BridgeHostOptions = {}) {
 		this.ctx = ctx;
@@ -218,6 +220,7 @@ export class BridgeHost {
 			[ENV.role]: "bridge",
 			[ENV.home]: paths.home,
 			[ENV.socket]: paths.socket,
+			[ENV.bridgeHosted]: "1",
 		};
 		const piBin = process.env[ENV.piBin];
 		this.sessionFile = sessionFile;
@@ -286,6 +289,7 @@ export class BridgeHost {
 				this.markChanged();
 				this.publishState();
 				this.scheduleIdle();
+				this.recycleIfIdle();
 				break;
 			case "exit": {
 				this.childOff?.();
@@ -508,6 +512,28 @@ export class BridgeHost {
 		this.markChanged();
 		this.publishState();
 		return this.sessionFile ? { switched: true, sessionFile: this.sessionFile } : { switched: true };
+	}
+
+	/** Running a turn, starting, or showing a dialog (helmd does not restart then). */
+	isBusy(): boolean {
+		return this.busy || this.dialogs.size > 0 || this.starting !== undefined || this.child?.busy === true;
+	}
+
+	/**
+	 * Helm's extension code changed: stop the hosted bridge when it is idle, so the next message
+	 * starts it on the new code; when busy, once it settles.
+	 */
+	recycle(): void {
+		if (!this.child || this.disposed) return;
+		this.recycleWhenIdle = true;
+		this.recycleIfIdle();
+	}
+
+	private recycleIfIdle(): void {
+		if (!this.recycleWhenIdle || !this.child || this.isBusy()) return;
+		this.recycleWhenIdle = false;
+		this.ctx.log.info("bridge host: stopping the bridge to load new extension code");
+		void this.stopChild().catch((error) => this.ctx.log.warn("bridge host: stop failed", errorMessage(error)));
 	}
 
 	async stop(): Promise<boolean> {

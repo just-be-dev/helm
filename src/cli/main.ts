@@ -12,7 +12,7 @@
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
- *   helm daemon start|stop|status|logs [-n N] [-f] [--json]
+ *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--when-idle] [--cancel] [--json]
  *   helm doctor [--json]
  */
 
@@ -34,7 +34,7 @@ import {
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
-import { daemonLogs, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
+import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
@@ -57,6 +57,9 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
+  helm daemon restart [--when-idle] [--cancel]
+                                restart helmd on the code on disk; --when-idle waits until no
+                                thread runs instead of interrupting running turns
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm bridge status|stop       the bridge helmd hosts for the Helm app (stop hands it to the terminal)
@@ -78,6 +81,8 @@ const OPTIONS = {
 	lines: { type: "string", short: "n" },
 	follow: { type: "boolean", short: "f" },
 	force: { type: "boolean" },
+	"when-idle": { type: "boolean" },
+	cancel: { type: "boolean" },
 	model: { type: "string" },
 	thinking: { type: "string" },
 	coding: { type: "string" },
@@ -97,7 +102,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew"],
 	threads: ["state", "all"],
 	open: [],
-	daemon: ["timeout", "lines", "follow", "force"],
+	daemon: ["timeout", "lines", "follow", "force", "when-idle", "cancel"],
 	doctor: [],
 	worktrees: ["remove", "all"],
 	bridge: [],
@@ -213,10 +218,19 @@ function daemonCommand(
 		lines?: string | undefined;
 		follow?: boolean | undefined;
 		force?: boolean | undefined;
+		"when-idle"?: boolean | undefined;
+		cancel?: boolean | undefined;
 	},
 	json: boolean,
 ): Promise<number> {
 	if (action === "start") return daemonStart(io, { json });
+	if (action === "restart")
+		return daemonRestart(io, {
+			json,
+			whenIdle: values["when-idle"] === true,
+			cancel: values.cancel === true,
+			timeoutSeconds: positiveNumber(values.timeout, "--timeout", 60),
+		});
 	if (action === "stop")
 		return daemonStop(io, {
 			json,
@@ -227,7 +241,7 @@ function daemonCommand(
 	if (action === "logs") {
 		return daemonLogs(io, { lines: positiveNumber(values.lines, "--lines", 50), follow: values.follow === true });
 	}
-	throw new CliError("usage: helm daemon start|stop|status|logs");
+	throw new CliError("usage: helm daemon start|stop|restart|status|logs");
 }
 
 export async function runCli(argv: string[], io: CliIO): Promise<number> {
@@ -297,7 +311,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return openCommand(io, threadId);
 		}
 		case "daemon":
-			expectArgs(rest, 1, "helm daemon start|stop|status|logs");
+			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");
 			return daemonCommand(io, rest[0], values, json);
 		case "app":
 			expectArgs(rest, 0, "helm app");
