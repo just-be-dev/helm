@@ -10,7 +10,12 @@
  */
 
 import type { HelmEvent } from "../../protocol/events.ts";
-import type { HelmNeedsYouDetails, HelmNoticeDetails, HelmReplyDetails } from "../shared/messages.ts";
+import type {
+	HelmAnswerDetails,
+	HelmNeedsYouDetails,
+	HelmNoticeDetails,
+	HelmReplyDetails,
+} from "../shared/messages.ts";
 import type { BridgeState } from "./state.ts";
 
 /** Shown for a captain reply without text (the turn ended after tool calls only). */
@@ -19,6 +24,8 @@ export const EMPTY_REPLY_TEXT = "(no reply text; the digest shows what it is doi
 export type Display =
 	| { type: "reply"; details: HelmReplyDetails }
 	| { type: "needsYou"; details: HelmNeedsYouDetails }
+	/** The user answered a needs-you item (from any client). */
+	| { type: "answer"; details: HelmAnswerDetails }
 	| { type: "notice"; details: HelmNoticeDetails }
 	/** A notice the model should see (catch-up summary). */
 	| { type: "summary"; details: HelmNoticeDetails };
@@ -66,12 +73,13 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 			const items = event.digest.needsYou;
 			state.upsertCaptain({ id: event.captainId, name: prev?.name ?? event.captainId, needsYou: items });
 			state.needsYouSeen.set(event.captainId, new Map(items.map((i) => [i.id, i.text])));
-			if (!event.needsYouChanged) return [];
+			const answers = newAnswers(event, state);
+			if (!event.needsYouChanged) return answers;
 			// New ids, and open items whose text changed (a captain may reword a question under the same id).
 			const added = items.filter((i) => !before.has(i.id)).map((i) => i.id);
 			const changed = items.filter((i) => before.has(i.id) && before.get(i.id) !== i.text).map((i) => i.id);
 			const removed = [...before.keys()].some((id) => !items.some((i) => i.id === id));
-			if (added.length === 0 && changed.length === 0 && !removed) return [];
+			if (added.length === 0 && changed.length === 0 && !removed) return answers;
 			// Only new or reworded items mean the captain is asking something (not an item it resolved).
 			if (added.length > 0 || changed.length > 0) state.askedSinceReply.add(event.captainId);
 			const details: HelmNeedsYouDetails = {
@@ -82,7 +90,7 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 				seq: event.seq,
 			};
 			if (changed.length > 0) details.changed = changed;
-			return [{ type: "needsYou", details }];
+			return [...answers, { type: "needsYou", details }];
 		}
 		case "captain.message": {
 			// Messages the user sent from elsewhere (`helm send`) still belong to the conversation.
@@ -161,6 +169,30 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 		default:
 			return [];
 	}
+}
+
+/** Answers on the items of a `digest.changed` the bridge has not shown yet. */
+function newAnswers(event: Extract<HelmEvent, { type: "digest.changed" }>, state: BridgeState): Display[] {
+	const out: Display[] = [];
+	for (const item of event.digest.needsYou) {
+		const a = item.answer;
+		if (!a?.messageId || state.answersSeen.has(a.messageId)) continue;
+		state.answersSeen.add(a.messageId);
+		const details: HelmAnswerDetails = {
+			captainId: event.captainId,
+			captainName: state.captainName(event.captainId),
+			itemId: item.id,
+			itemText: item.text,
+			answeredAt: a.answeredAt,
+			messageId: a.messageId,
+			seq: event.seq,
+		};
+		if (a.option) details.option = a.option;
+		if (a.text) details.text = a.text;
+		if (a.by) details.by = a.by;
+		out.push({ type: "answer", details });
+	}
+	return out;
 }
 
 /** "40s", "4m", "1h 5m". */
@@ -266,6 +298,8 @@ export function summarizeCatchUp(items: Display[], state: BridgeState): Display[
 			replies.set(item.details.captainId, list);
 		} else if (item.type === "needsYou") {
 			needs.set(item.details.captainId, item.details); // the latest list wins
+		} else if (item.type === "answer") {
+			// The needs-you lines below say what is still open; answers need no line of their own.
 		} else if (item.details.level !== "info") {
 			warnings.push(item.details.text);
 		}

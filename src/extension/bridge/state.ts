@@ -50,6 +50,11 @@ export class BridgeState {
 	 * way), so a `digest.changed` is always compared with what the bridge last showed.
 	 */
 	readonly needsYouSeen = new Map<string, Map<string, string>>();
+	/**
+	 * `messageId`s of needs-you answers the bridge knows about (shown, or already there when it
+	 * started), so an answer appears once however many digest changes carry it.
+	 */
+	readonly answersSeen = new Set<string>();
 	/** Captains that added (or reworded) a needs-you item since their last reply: that reply asked something. */
 	readonly askedSinceReply = new Set<string>();
 	readonly recent: ConversationTurn[] = [];

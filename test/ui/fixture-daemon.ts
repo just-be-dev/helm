@@ -125,6 +125,29 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 				delivery: "started",
 			};
 		});
+		h.register("needsYou.answer", (params) => {
+			log("needsYou.answer", params);
+			const c = world.captains.find((x) => x.captainId === params.captainId);
+			const item = c?.digest.needsYou.find((i) => i.id === params.itemId);
+			if (!c || !item) throw notFound(`needs-you item ${params.itemId}`);
+			const answer: NonNullable<typeof item.answer> = { answeredAt: new Date().toISOString(), messageId: "a-1" };
+			if (params.option) answer.option = params.option;
+			if (params.text) answer.text = params.text;
+			item.answer = answer;
+			ctx.publish({
+				type: "digest.changed",
+				captainId: c.captainId,
+				digest: structuredClone(c.digest),
+				needsYouChanged: false,
+			});
+			const send = {
+				captainId: c.captainId,
+				threadId: `${c.captainId}-captain`,
+				messageId: "a-1",
+				delivery: "started" as const,
+			};
+			return { captainId: c.captainId, item: structuredClone(item), digest: structuredClone(c.digest), send };
+		});
 		h.register("thread.send", (params) => {
 			log("thread.send", params);
 			findThread(params.threadId);

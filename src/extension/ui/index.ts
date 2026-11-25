@@ -32,6 +32,8 @@ import {
 	threadText,
 } from "./dashboard-model.ts";
 import { captainCompletions, matchCaptains, matchThreads, threadCompletions } from "./match.ts";
+import { NEEDS_SHORTCUT, type NeedEntry, needEntries, needsText } from "./needs-model.ts";
+import { type NeedsActions, NeedsView } from "./needs-view.ts";
 import {
 	type DashboardViewData,
 	type DigestViewData,
@@ -205,7 +207,36 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		if (ctx.hasUI) ctx.ui.notify(text, error instanceof OfflineError ? "warning" : "error");
 	};
 
-	const [digestCmd, helmCmd, threadCmd, activityCmd] = UI_COMMANDS;
+	const [digestCmd, helmCmd, threadCmd, activityCmd, needsCmd] = UI_COMMANDS;
+
+	pi.registerCommand(needsCmd, {
+		description: `Answer what captains need from you (/needs [item] [answer]; also ${NEEDS_SHORTCUT})`,
+		getArgumentCompletions: (prefix) => {
+			const items = needEntries(ui?.captains() ?? [])
+				.filter((e) => e.item.id.startsWith(prefix.trim()))
+				.map((e) => ({ value: e.item.id, label: e.item.id, description: `${e.captainName}: ${e.item.text}` }));
+			return items.length ? items : null;
+		},
+		handler: async (args, ctx) => {
+			try {
+				await needsCommand(startUi(ctx), ctx, args.trim(), show);
+			} catch (error) {
+				fail(ctx, error);
+			}
+		},
+	});
+
+	pi.registerShortcut(NEEDS_SHORTCUT, {
+		description: "Open what captains need from you (/needs)",
+		handler: async (ctx) => {
+			try {
+				if (ctx.mode !== "tui") return;
+				await needsCommand(startUi(ctx), ctx, "", show);
+			} catch (error) {
+				fail(ctx, error);
+			}
+		},
+	});
 
 	pi.registerCommand(digestCmd, {
 		description: "Show the Helm digest: all captains, or one (/digest <captain>)",
@@ -291,6 +322,59 @@ async function activityCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: 
 	}
 	const threads = threadId ? await ui.activity.get(threadId) : await ui.activity.get();
 	if (ctx.hasUI) ctx.ui.notify(activityText(threads, Date.now(), threadId !== undefined).join("\n"), "info");
+}
+
+/** Answer one item through helmd; the confirmation the overlay and the command show. */
+async function answerNeed(ui: BridgeUi, entry: NeedEntry, answer: { option?: string; text?: string }): Promise<string> {
+	const params: { captainId: string; itemId: string; option?: string; text?: string } = {
+		captainId: entry.captainId,
+		itemId: entry.item.id,
+	};
+	if (answer.option) params.option = answer.option;
+	if (answer.text) params.text = answer.text;
+	const result = await ui.client().request("needsYou.answer", params);
+	// The overlay and the widget update from the digest.changed event that follows.
+	const kept = result.send.delivery === "waiting" ? " (kept for its next run)" : "";
+	return `Sent to ${entry.captainName}${kept}. It shows as answered until ${entry.captainName} resolves it.`;
+}
+
+/**
+ * `/needs [item] [answer…]` and its shortcut. No argument: the overlay with every item (text
+ * through \`ui.notify\` outside the TUI). An item id: the overlay on that item. An id and words:
+ * answer at once, as the option whose label the words match, else as text.
+ */
+async function needsCommand(ui: BridgeUi, ctx: ExtensionContext, arg: string, show: Show): Promise<void> {
+	const [ref = "", ...words] = arg.split(/\s+/).filter(Boolean);
+	const entries = needEntries(ui.captains());
+	const entry = ref ? entries.find((e) => e.item.id === ref) : undefined;
+	if (ref && !entry) throw new Error(`No open needs-you item "${ref}". /needs lists them.`);
+	if (entry && words.length > 0) {
+		const said = words.join(" ");
+		const option = entry.item.options?.find((o) => o.label.toLowerCase() === said.toLowerCase());
+		const text = await answerNeed(ui, entry, option ? { option: option.label } : { text: said });
+		if (ctx.hasUI) ctx.ui.notify(text, "info");
+		return;
+	}
+	if (ctx.mode !== "tui") {
+		const lines = needsText(entry ? [entry] : entries, Date.now());
+		if (ctx.hasUI) ctx.ui.notify(lines.join("\n"), "info");
+		return;
+	}
+	const actions: NeedsActions = {
+		snapshot: () => ui.sync.snapshot,
+		onChange: (listener) => ui.sync.onChange(() => listener()),
+		answer: (e, answer) => answerNeed(ui, e, answer),
+		showThread: (threadId) => {
+			void printThread(ui, ctx, threadId, show).catch((error: unknown) => {
+				if (ctx.hasUI) ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+			});
+		},
+	};
+	await ctx.ui.custom<string | undefined>(
+		(tui, theme, keybindings, done) =>
+			new NeedsView(tui, theme, keybindings, actions, done, entry ? { itemId: entry.item.id } : {}),
+		{ overlay: true, overlayOptions: { width: "80%", minWidth: 40, maxHeight: "80%", anchor: "center" } },
+	);
 }
 
 /** Data of one of our view entries (`UI_ENTRY`). */

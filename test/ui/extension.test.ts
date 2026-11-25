@@ -27,6 +27,7 @@ type Handler = (...args: unknown[]) => unknown;
 function fakePi() {
 	const commands = new Map<string, { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> }>();
 	const handlers = new Map<string, Handler[]>();
+	const shortcuts = new Map<string, { handler: (ctx: unknown) => Promise<void> }>();
 	const messageRenderers = new Set<string>();
 	const entryRenderers = new Set<string>();
 	const entries: Array<{ type: string; data: Record<string, unknown> }> = [];
@@ -35,6 +36,8 @@ function fakePi() {
 			name: string,
 			options: { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> },
 		) => commands.set(name, options),
+		registerShortcut: (key: string, options: { handler: (ctx: unknown) => Promise<void> }) =>
+			shortcuts.set(key, options),
 		registerMessageRenderer: (type: string) => messageRenderers.add(type),
 		registerEntryRenderer: (type: string) => entryRenderers.add(type),
 		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
@@ -46,6 +49,7 @@ function fakePi() {
 		pi: api as unknown as ExtensionAPI,
 		commands,
 		handlers,
+		shortcuts,
 		messageRenderers,
 		entryRenderers,
 		entries,
@@ -196,6 +200,32 @@ describe("ui module in a bridge", () => {
 		assert.ok(view);
 		assert.match((view.data.lines as string[]).join("\n"), /board-1 e2e flake — running/);
 		assert.match(c.notes.at(-1)!.text, /Board @board/);
+	});
+
+	it("/needs: lists items as text under RPC, answers one by option label or text, and has a TUI shortcut", async () => {
+		const world = w();
+		world.captains[0]!.digest.needsYou[0]!.options = [
+			{ label: "Merge", description: "CI is green" },
+			{ label: "Wait" },
+		];
+		const { pi, c } = await setup("rpc", true, world);
+		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.digestWidget)));
+		assert.ok(pi.shortcuts.has("alt+n"));
+		await pi.commands.get("needs")!.handler("", c.ctx);
+		const listed = c.notes.at(-1)!.text;
+		assert.match(listed, /⚑ Board \(@board\) needs you[\s\S]*merge #41\?[\s\S]*- Merge: CI is green\n {2}- Wait/);
+		await pi.commands.get("needs")!.handler("n0 merge", c.ctx);
+		assert.match(world.calls.at(-1)!, /^needsYou.answer:\{"captainId":"board","itemId":"n0","option":"Merge"\}$/);
+		assert.match(c.notes.at(-1)!.text, /Sent to Board\. It shows as answered until Board resolves it\./);
+		await pi.commands.get("needs")!.handler("n0 after the release", c.ctx);
+		assert.match(world.calls.at(-1)!, /"text":"after the release"/);
+		await pi.commands.get("needs")!.handler("nope yes", c.ctx);
+		assert.match(c.notes.at(-1)!.text, /No open needs-you item "nope"/);
+		// The answered item shows in the widget once the digest event arrives.
+		await waitFor(() => (c.widgets.get(UI_KEYS.digestWidget) as string[]).some((l) => l.startsWith("✓ Board")));
+		const tui = fakeCtx("tui");
+		await pi.commands.get("needs")!.handler("", tui.ctx);
+		assert.equal(tui.customCalls(), 1, "the TUI opens the overlay");
 	});
 
 	it("activity: the TUI gets a component widget for it", async () => {

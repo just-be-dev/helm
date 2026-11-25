@@ -20,10 +20,25 @@ describe("digest widget", () => {
 	it("matches the DESIGN.md example: header with counts, needs-you first, then running, then idle", () => {
 		const out = lines(snap());
 		assert.equal(out.length, 4);
-		assert.match(out[0]!, /^helm {2}1 needs you · 5 running · 3 captains$/);
+		assert.match(out[0]!, /^helm {2}1 needs you · 5 running · 3 captains · \/needs or alt\+n to answer$/);
 		assert.match(out[1]!, /^⚑ Board {7}merge #41\? +2 running$/);
 		assert.match(out[2]!, /^● Warp agent {2}Codemode behind a flag; tests green +3 running$/);
 		assert.match(out[3]!, /^○ Gatekeeper {2}Design doc done +idle$/);
+	});
+
+	it("marks answered items until the captain resolves them, and counts only unanswered ones as needing you", () => {
+		const d = digest("Board work", ["merge #41?", "approve the e2e retry policy"]);
+		d.needsYou[0]!.answer = { option: "Merge", answeredAt: "2025-01-01T11:59:00Z", messageId: "a1" };
+		const out = lines(snap([captain("board", "Board", d, 2)]));
+		assert.match(out[0]!, /^helm {2}1 needs you · 2 running · 1 answered · 1 captain · \/needs or alt\+n to answer$/);
+		// The open item comes first; the answered one follows with a ✓.
+		assert.match(out[1]!, /^⚑ Board +approve the e2e retry policy +\+1 more · 2 running$/);
+		assert.match(out[2]!, /^✓ +merge #41\? +answered$/);
+		d.needsYou[1]!.answer = { text: "yes", answeredAt: "2025-01-01T11:59:30Z", messageId: "a2" };
+		const all = lines(snap([captain("board", "Board", d, 2)]));
+		assert.match(all[0]!, /^helm {2}2 running · 2 answered · 1 captain$/, "nothing waits on the user");
+		assert.match(all[1]!, /^✓ Board +merge #41\? +answered · \+1 more · 2 running$/);
+		assert.equal(footerStatus(snap([captain("board", "Board", d, 2)])), "helm ● 2 running");
 	});
 
 	it("stays one header and one hint line with zero captains", () => {

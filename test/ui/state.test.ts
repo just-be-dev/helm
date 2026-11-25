@@ -29,7 +29,15 @@ describe("ui state reducer", () => {
 		assert.equal(s.baseSeq, 10);
 		assert.equal(s.widgetLines, 4);
 		assert.equal(s.captains.length, 3);
-		assert.deepEqual(totals(s), { captains: 3, running: 5, needsYou: 1, captainsNeedingYou: 1, waiting: 0, queued: 0 });
+		assert.deepEqual(totals(s), {
+			captains: 3,
+			running: 5,
+			needsYou: 1,
+			answered: 0,
+			captainsNeedingYou: 1,
+			waiting: 0,
+			queued: 0,
+		});
 	});
 
 	it("ignores events already in the picture", () => {

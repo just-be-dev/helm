@@ -10,7 +10,7 @@
  * `content`, when present, is a plain-text fallback that reads well without a renderer.
  */
 
-import type { RoutingStep, ThreadState } from "../../protocol/model.ts";
+import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
 	/** A user message that the router sent to a captain without a bridge model turn. */
@@ -19,6 +19,8 @@ export const HELM_MESSAGE = {
 	reply: "helm-reply",
 	/** A change to a captain's needs-you list shown in the bridge. */
 	needsYou: "helm-needs-you",
+	/** The user answered a needs-you item (from any client: /needs, the Helm app, `helm answer`). */
+	answer: "helm-answer",
 	/** Anything else Helm tells the user: errors, catch-up summaries, confirmations. */
 	notice: "helm-notice",
 } as const;
@@ -70,12 +72,30 @@ export interface HelmReplyDetails {
 export interface HelmNeedsYouDetails {
 	captainId: string;
 	captainName: string;
-	/** The captain's whole needs-you list after the change. */
-	items: Array<{ id: string; text: string; threadId?: string; link?: string }>;
+	/** The captain's whole needs-you list after the change (with options and answers, from helmd). */
+	items: DigestItem[];
 	/** Ids that are new in this change. */
 	added: string[];
 	/** Ids that were already open but whose text changed. */
 	changed?: string[];
+	seq: number;
+}
+
+export interface HelmAnswerDetails {
+	captainId: string;
+	captainName: string;
+	itemId: string;
+	/** The item's text (the question). */
+	itemText: string;
+	/** The option the user picked. */
+	option?: string;
+	/** What the user wrote. */
+	text?: string;
+	answeredAt: string;
+	/** `messageId` the answer was delivered with. */
+	messageId: string;
+	/** Client that answered ("helm-bridge", "helm-app", "helm-cli"). */
+	by?: string;
 	seq: number;
 }
 
@@ -100,6 +120,7 @@ export interface HelmMessageDetails {
 	"helm-routed": HelmRoutedDetails;
 	"helm-reply": HelmReplyDetails;
 	"helm-needs-you": HelmNeedsYouDetails;
+	"helm-answer": HelmAnswerDetails;
 	"helm-notice": HelmNoticeDetails;
 }
 
@@ -108,7 +129,7 @@ export interface HelmMessageDetails {
  * The bridge module owns the first list, the ui module the second.
  */
 export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor"] as const;
-export const UI_COMMANDS = ["digest", "helm", "thread", "activity"] as const;
+export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
 export const UI_KEYS = {

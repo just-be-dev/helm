@@ -875,6 +875,11 @@ export class Bridge {
 			for (const info of infos)
 				this.state.needsYouSeen.set(info.captain.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
 		}
+		// Answers already on the items when the bridge starts are not news. Replayed digests carry
+		// every answer given so far, so even a catch-up cannot tell which are new: it shows none (the
+		// captains' replies to them still show).
+		for (const info of infos)
+			for (const item of info.digest.needsYou) if (item.answer) this.state.answersSeen.add(item.answer.messageId);
 
 		if (!hadCursor) {
 			// A new bridge session: start at the head instead of replaying all history, and say what is open.
@@ -935,6 +940,7 @@ export class Bridge {
 			try {
 				if (d.type === "reply") this.emitter.reply(d.details);
 				else if (d.type === "needsYou") this.emitter.needsYou(d.details);
+				else if (d.type === "answer") this.emitter.answer(d.details);
 				else if (d.type === "notice") this.emitter.notice(d.details);
 				else this.emitter.noticeMessage(d.details);
 			} catch {
