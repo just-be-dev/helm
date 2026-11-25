@@ -19,10 +19,10 @@ import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
+import { Lifecycle } from "./lifecycle.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, socketAlive } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { HandlerRegistry } from "./registry.ts";
-import { Lifecycle } from "./lifecycle.ts";
 import { HelmServer } from "./server.ts";
 
 export interface StartDaemonOptions {

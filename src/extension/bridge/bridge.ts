@@ -41,6 +41,7 @@ import {
 import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
+import { BridgeReloader } from "./reload.ts";
 import {
 	decideRoute,
 	type EscalationReason,
@@ -50,7 +51,6 @@ import {
 	type RouteDecision,
 	type RouteScores,
 } from "./router.ts";
-import { BridgeReloader } from "./reload.ts";
 import { BridgeState, type UserMessageRecord } from "./state.ts";
 
 /** Custom entry holding the last event seq the bridge has handled. */

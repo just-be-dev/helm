@@ -9,6 +9,7 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, relative } from "node:path";
+import type { PiChildEvent } from "../../pi-child/types.ts";
 import {
 	ACTIVITY_MAX_STEPS,
 	ACTIVITY_RECENT_STEPS,
@@ -16,7 +17,6 @@ import {
 	type ThreadActivity,
 } from "../../protocol/activity.ts";
 import type { Captain, Thread } from "../../protocol/model.ts";
-import type { PiChildEvent } from "../../pi-child/types.ts";
 
 /** Longest "doing" text. */
 export const DOING_MAX = 80;

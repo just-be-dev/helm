@@ -253,10 +253,16 @@ export class HelmStore {
 		return this.digests.get(captainId) ?? emptyDigest();
 	}
 
-	/** Normalize and store a captain's digest; writes digest.json and DIGEST.md. */
-	setDigest(captainId: string, input: DigestInput | Digest): Digest {
+	/**
+	 * Normalize and store a captain's digest; writes digest.json and DIGEST.md. `fromCaptain`: the
+	 * input is a captain's, so helmd-owned needs-you fields (`askedAt`, `answer`) come from the
+	 * stored digest, not the input (see `normalizeDigest`).
+	 */
+	setDigest(captainId: string, input: DigestInput | Digest, options: { fromCaptain?: boolean } = {}): Digest {
 		const captain = this.captains.get(captainId);
-		const digest = normalizeDigest(input);
+		const digest = options.fromCaptain
+			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId))
+			: normalizeDigest(input);
 		const cp = this.captainPaths(captainId);
 		writeJsonAtomic(cp.digestJson, digest);
 		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));

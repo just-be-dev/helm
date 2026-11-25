@@ -28,9 +28,9 @@ import { join } from "node:path";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import {
+	type ClassifierCandidateStatus,
 	CREDENTIAL_FIELD_NAMES,
 	CREDENTIAL_FIELDS,
-	type ClassifierCandidateStatus,
 	type CredentialField,
 	type CredentialStatus,
 	credentialValueProblem,

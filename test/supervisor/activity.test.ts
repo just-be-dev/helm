@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
-	ActivityTracker,
 	type ActivityStore,
+	ActivityTracker,
 	type CancelTimer,
 	describeCommand,
 	describeTool,

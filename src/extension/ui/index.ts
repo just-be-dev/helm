@@ -12,8 +12,8 @@
  * errors, so helmd being down, a dropped socket, or a `/reload` never breaks the bridge.
  */
 
-import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ThreadReadResult } from "../../protocol/methods.ts";
 import type { CaptainDigest, Thread } from "../../protocol/model.ts";

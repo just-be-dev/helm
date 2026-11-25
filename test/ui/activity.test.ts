@@ -13,9 +13,9 @@ import {
 	formatActivityWidget,
 } from "../../src/extension/ui/activity-model.ts";
 import { type ActivityClient, ActivitySync } from "../../src/extension/ui/activity-sync.ts";
+import { visibleWidth } from "../../src/extension/ui/text.ts";
 import type { ThreadActivity } from "../../src/protocol/activity.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
-import { visibleWidth } from "../../src/extension/ui/text.ts";
 
 const NOW = Date.parse("2026-03-01T12:00:00.000Z");
 const ago = (sec: number) => new Date(NOW - sec * 1000).toISOString();

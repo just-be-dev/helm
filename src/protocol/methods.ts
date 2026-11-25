@@ -20,6 +20,14 @@
  */
 
 import type {
+	ActivityGetParams,
+	ActivityGetResult,
+	ActivitySubscribeParams,
+	ActivitySubscribeResult,
+	ActivityUnsubscribeParams,
+	ActivityUnsubscribeResult,
+} from "./activity.ts";
+import type {
 	BridgeAbortParams,
 	BridgeAbortResult,
 	BridgeNewParams,
@@ -41,22 +49,8 @@ import type {
 	BridgeUnsubscribeParams,
 	BridgeUnsubscribeResult,
 } from "./bridge.ts";
-import type {
-	ActivityGetParams,
-	ActivityGetResult,
-	ActivitySubscribeParams,
-	ActivitySubscribeResult,
-	ActivityUnsubscribeParams,
-	ActivityUnsubscribeResult,
-} from "./activity.ts";
 import type { HelmConfig } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
-import type {
-	SettingsGetParams,
-	SettingsGetResult,
-	SettingsSetCredentialsParams,
-	SettingsSetCredentialsResult,
-} from "./settings.ts";
 import type {
 	Captain,
 	CaptainDigest,
@@ -67,6 +61,7 @@ import type {
 	DeliveryOutcome,
 	Digest,
 	DigestInput,
+	DigestItem,
 	DigestItemInput,
 	HelmRole,
 	ModelRef,
@@ -81,6 +76,12 @@ import type {
 	ThreadUsage,
 	TranscriptItem,
 } from "./model.ts";
+import type {
+	SettingsGetParams,
+	SettingsGetResult,
+	SettingsSetCredentialsParams,
+	SettingsSetCredentialsResult,
+} from "./settings.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 export const PROTOCOL_VERSION = 1;
@@ -569,6 +570,34 @@ export interface DigestNeedsYouResult {
 	itemId?: string;
 }
 
+/**
+ * The user answers one of a captain's needs-you items (the bridge's `/needs`, the app's answer
+ * panel, `helm answer`). helmd delivers a `[helm]` message to the captain quoting the answer and
+ * the item id (as the user's message, so the reply reaches the bridge), then records the answer
+ * on the item (`DigestItem.answer`) and publishes `digest.changed`. The item stays open until the
+ * captain resolves it. Answering again replaces the answer and delivers again.
+ */
+export interface NeedsYouAnswerParams {
+	/** The captain the item belongs to. Optional: helmd finds the item among active captains. */
+	captainId?: string;
+	itemId: string;
+	/** Label of one of the item's `options` (matched case-insensitively). */
+	option?: string;
+	/** The user's own words; required unless `option` is given. Refused when the item has `allowText: false`. */
+	text?: string;
+	/** Correlation id of the delivery (as in `captain.send`); generated when omitted. */
+	messageId?: string;
+	/** Default `queue`. */
+	mode?: DeliveryMode;
+}
+export interface NeedsYouAnswerResult {
+	captainId: string;
+	/** The item with its `answer`. */
+	item: DigestItem;
+	digest: Digest;
+	send: CaptainSendResult;
+}
+
 // ---------------------------------------------------------------- schedules
 
 export interface ScheduleSetParams {
@@ -707,6 +736,7 @@ export interface HelmMethods {
 	"digest.set": { params: DigestSetParams; result: DigestSetResult };
 	"digest.get": { params: DigestGetParams; result: DigestGetResult };
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
+	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
 
 	"schedule.set": { params: ScheduleSetParams; result: ScheduleSetResult };
 	"schedule.list": { params: ScheduleListParams; result: ScheduleListResult };
@@ -785,6 +815,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.set": USER_CAPTAIN,
 	"digest.get": ALL,
 	"digest.needsYou": USER_CAPTAIN,
+	// Only the user answers what a captain asked the user.
+	"needsYou.answer": USER,
 
 	"schedule.set": USER_CAPTAIN,
 	"schedule.list": USER_CAPTAIN,

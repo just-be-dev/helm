@@ -7,14 +7,14 @@ import { classifierProviders, parseModelList } from "../../src/cli/doctor.ts";
 import type { CliIO } from "../../src/cli/io.ts";
 import { parseSendArgs, runCli } from "../../src/cli/main.ts";
 import { findPi, PiNotFoundError } from "../../src/cli/pi.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { socketAlive } from "../../src/daemon/lock.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { CaptainInfo } from "../../src/protocol/methods.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { startTestHelm, type TestHelm } from "../captain/harness.ts";
-import { boot, type Harness } from "../supervisor/harness.ts";
 import { tempHome, testEnv } from "../helpers.ts";
+import { boot, type Harness } from "../supervisor/harness.ts";
 
 /** A CLI IO that records output. */
 function captureIO(env: NodeJS.ProcessEnv, stdin = ""): CliIO & { out: string[]; err: string[] } {

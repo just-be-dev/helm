@@ -12,6 +12,7 @@ import {
 	type DigestInput,
 	type DigestItem,
 	type DigestItemInput,
+	type NeedsYouAnswer,
 } from "../protocol/model.ts";
 
 export function emptyDigest(now = new Date().toISOString()): Digest {
@@ -22,7 +23,10 @@ export function newDigestItemId(): string {
 	return randomUUID().slice(0, 8);
 }
 
-function normalizeItems(items: DigestItemInput[] | undefined): DigestItem[] {
+/** Item fields helmd owns (`askedAt`, `answer`): only taken from a stored digest, never from a captain's input. */
+type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer">>;
+
+function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): DigestItem[] {
 	return (items ?? [])
 		.filter((item) => typeof item.text === "string" && item.text.trim().length > 0)
 		.map((item) => {
@@ -32,19 +36,58 @@ function normalizeItems(items: DigestItemInput[] | undefined): DigestItem[] {
 			};
 			if (item.threadId) out.threadId = item.threadId;
 			if (item.link) out.link = item.link;
+			if (Array.isArray(item.options) && item.options.length > 0) out.options = item.options.map((o) => ({ ...o }));
+			if (item.allowText === false && out.options) out.allowText = false;
+			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
+			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			return out;
 		});
 }
 
-/** Apply the digest rules: one-line headline of at most 100 chars, ids assigned, last 10 done. */
-export function normalizeDigest(input: DigestInput, now = new Date().toISOString()): Digest {
+/**
+ * Needs-you items keep what helmd knows about them across a digest replacement: when the item
+ * was asked, its options when the new input leaves them out, and the user's answer as long as the
+ * question is the same (a reworded item is a new question and drops the answer). New items are
+ * stamped with `now`.
+ */
+function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, now: string): DigestItem[] {
+	const before = new Map((previous ?? []).map((item) => [item.id, item]));
+	return items.map((item) => {
+		const prev = before.get(item.id);
+		const out: DigestItem = { ...item };
+		if (!prev) {
+			out.askedAt ??= now;
+			return out;
+		}
+		out.askedAt = prev.askedAt ?? item.askedAt ?? now;
+		if (!out.options && prev.options) out.options = prev.options.map((o) => ({ ...o }));
+		if (out.allowText === undefined && prev.allowText === false && out.options) out.allowText = false;
+		if (prev.answer && prev.text === item.text) out.answer = { ...prev.answer };
+		else delete out.answer;
+		return out;
+	});
+}
+
+/**
+ * Apply the digest rules: one-line headline of at most 100 chars, ids assigned, last 10 done.
+ * With `previous` (the stored digest), the input is a captain's and helmd-owned needs-you fields
+ * come from `previous` (see `carryNeedsYou`); without it, the input is a stored digest and is
+ * kept as it is.
+ */
+export function normalizeDigest(
+	input: DigestInput | Digest,
+	now = new Date().toISOString(),
+	previous?: Digest,
+): Digest {
 	let headline = (input.headline ?? "").replace(/\s+/g, " ").trim();
 	if (headline.length > DIGEST_HEADLINE_MAX) headline = `${headline.slice(0, DIGEST_HEADLINE_MAX - 1)}…`;
+	const fromStore = previous === undefined;
+	const needsYou = normalizeItems(input.needsYou, fromStore);
 	return {
 		headline,
-		needsYou: normalizeItems(input.needsYou),
-		inProgress: normalizeItems(input.inProgress),
-		done: normalizeItems(input.done).slice(-DIGEST_DONE_MAX),
+		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now),
+		inProgress: normalizeItems(input.inProgress, false),
+		done: normalizeItems(input.done, true).slice(-DIGEST_DONE_MAX),
 		updatedAt: now,
 	};
 }
@@ -55,9 +98,17 @@ export function needsYouChanged(a: Digest, b: Digest): boolean {
 	return a.needsYou.some((item, i) => item.id !== b.needsYou[i]?.id || item.text !== b.needsYou[i]?.text);
 }
 
+/** Short label of an answer: "Option — text", "Option", or the text. */
+export function answerSummary(answer: Pick<NeedsYouAnswer, "option" | "text">): string {
+	const text = answer.text?.replace(/\s+/g, " ").trim() ?? "";
+	if (answer.option && text) return `${answer.option} — ${text}`;
+	return answer.option ?? text;
+}
+
 function renderItem(item: DigestItem): string {
 	const refs = [item.threadId ? `\`${item.threadId}\`` : "", item.link ? `<${item.link}>` : ""].filter(Boolean);
-	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}`;
+	const answered = item.answer ? ` — answered: ${answerSummary(item.answer)}` : "";
+	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}${answered}`;
 }
 
 function renderSection(title: string, items: DigestItem[]): string[] {
