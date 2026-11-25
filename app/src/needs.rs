@@ -7,8 +7,10 @@
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+use std::collections::HashMap;
+
 use crate::activity::{elapsed, now_ms};
-use crate::protocol::{CaptainDigest, DigestItem};
+use crate::protocol::{CaptainDigest, DigestItem, NeedsYouAnswer, NeedsYouDetails, NeedsYouRecord};
 
 /// One needs-you item with its captain.
 #[derive(Clone, Debug)]
@@ -73,6 +75,194 @@ pub fn answer_text(item: &DigestItem) -> String {
         (Some(o), true) => o.to_string(),
         (None, _) => text,
     }
+}
+
+// ---------------------------------------------------------------- cards in the transcript
+
+/// How needs-you items ended, by captain id and item id (`needsYou.history` plus each
+/// `digest.changed`'s `resolved`; the newest record of an id wins).
+pub type History = HashMap<(String, String), NeedsYouRecord>;
+
+pub fn remember(history: &mut History, records: impl IntoIterator<Item = NeedsYouRecord>) {
+    for r in records {
+        history.insert((r.captain_id.clone(), r.item_id.clone()), r);
+    }
+}
+
+/// Where a needs-you item stands now (src/protocol/needs-you.ts, `NeedsYouItemState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemState {
+    /// On the list, not answered.
+    Open,
+    /// On the list with the user's answer, waiting for the captain.
+    Answered,
+    /// The captain dealt with it.
+    Resolved,
+    /// Taken off as no longer needed.
+    Dropped,
+    /// Not on the list and no record of how it ended.
+    Closed,
+}
+
+/// The state of an item a card shows, and the user's answer if any. `live`: the captains (from
+/// `status`) and the history, once both are loaded; without them the card's snapshot is all
+/// there is (answered when it carries an answer).
+pub fn item_state(live: Option<(&[CaptainDigest], &History)>, captain_id: &str, snapshot: &DigestItem) -> (ItemState, Option<NeedsYouAnswer>) {
+    let Some((captains, history)) = live else {
+        return match &snapshot.answer {
+            Some(a) => (ItemState::Answered, Some(a.clone())),
+            None => (ItemState::Open, None),
+        };
+    };
+    let digest = captains.iter().find(|c| c.captain_id == captain_id).map(|c| &c.digest);
+    if let Some(open) = digest.and_then(|d| d.needs_you.iter().find(|i| i.id == snapshot.id)) {
+        return match &open.answer {
+            Some(a) => (ItemState::Answered, Some(a.clone())),
+            None => (ItemState::Open, None),
+        };
+    }
+    // Gone from the list: an answer the snapshot had still counts when the record has none.
+    let fallback = || snapshot.answer.clone();
+    if let Some(r) = history.get(&(captain_id.to_string(), snapshot.id.clone())) {
+        let state = if r.outcome == "dropped" { ItemState::Dropped } else { ItemState::Resolved };
+        return (state, r.answer.clone().or_else(fallback));
+    }
+    if let Some(done) = digest.and_then(|d| d.done.iter().find(|i| i.id == snapshot.id)) {
+        return (ItemState::Resolved, done.answer.clone().or_else(fallback));
+    }
+    (ItemState::Closed, fallback())
+}
+
+/// The card's state from its items': open while any is open, answered while any waits for the
+/// captain, resolved once all ended and one was resolved, else dropped (or closed).
+pub fn card_state(states: &[ItemState]) -> ItemState {
+    for s in [ItemState::Open, ItemState::Answered, ItemState::Resolved, ItemState::Dropped] {
+        if states.contains(&s) {
+            return s;
+        }
+    }
+    ItemState::Closed
+}
+
+/// One item of a card as drawn.
+#[derive(Clone, Debug)]
+pub struct CardItem {
+    pub id: String,
+    pub text: String,
+    pub state: ItemState,
+    /// "new" / "updated" in this change, only while open.
+    pub fresh: Option<&'static str>,
+    /// Options to pick from, only while open.
+    pub options: usize,
+    /// The line under an item that is no longer open, split around the chosen option so it can be
+    /// bold: (before, option, after). `option` empty when there is none.
+    pub status: Option<(String, String, String)>,
+}
+
+impl CardItem {
+    /// The status line as one string.
+    #[cfg(test)]
+    pub fn status_text(&self) -> Option<String> {
+        self.status.as_ref().map(|(a, b, c)| format!("{a}{b}{c}"))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Card {
+    pub state: ItemState,
+    pub title: String,
+    pub items: Vec<CardItem>,
+}
+
+fn flat(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// "you chose " + option + " — note", or "you wrote "text"", split for the bold option.
+fn chose(answer: Option<&NeedsYouAnswer>) -> Option<(String, String, String)> {
+    let a = answer?;
+    let option = a.option.as_deref().map(flat).unwrap_or_default();
+    let text = a.text.as_deref().map(flat).unwrap_or_default();
+    if !option.is_empty() {
+        let note = if text.is_empty() { String::new() } else { format!(" — {text}") };
+        return Some(("you chose ".into(), option, note));
+    }
+    if text.is_empty() {
+        return None;
+    }
+    let mut quoted: String = text.chars().take(120).collect();
+    if text.chars().count() > 120 {
+        quoted.pop();
+        quoted.push('…');
+    }
+    Some((format!("you wrote \u{201c}{quoted}\u{201d}"), String::new(), String::new()))
+}
+
+/// "You chose Merge · waiting for Board", "✓ Resolved · you chose Merge", "No longer needed".
+pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, captain: &str) -> Option<(String, String, String)> {
+    let said = chose(answer);
+    let with = |lead: &str| match &said {
+        Some((a, b, c)) => (format!("{lead} · {a}"), b.clone(), c.clone()),
+        None => (lead.to_string(), String::new(), String::new()),
+    };
+    match state {
+        ItemState::Open => None,
+        ItemState::Answered => Some(match said {
+            Some((a, b, c)) => {
+                let mut cap = a.clone();
+                cap.replace_range(..1, "Y");
+                (cap, b, format!("{c} · waiting for {captain}"))
+            }
+            None => (format!("Answered · waiting for {captain}"), String::new(), String::new()),
+        }),
+        ItemState::Resolved => Some(with("✓ Resolved")),
+        ItemState::Dropped => Some(with("No longer needed")),
+        ItemState::Closed => Some(with("No longer open")),
+    }
+}
+
+pub fn card_title(state: ItemState, captain: &str) -> String {
+    match state {
+        ItemState::Open => format!("{captain} needs you"),
+        ItemState::Answered => format!("{captain}: answered, waiting for the captain"),
+        ItemState::Resolved => format!("{captain}: resolved"),
+        ItemState::Dropped => format!("{captain}: no longer needed"),
+        ItemState::Closed => format!("{captain}: closed"),
+    }
+}
+
+/// A `helm-needs-you` card with each item's state now; None for an emptied list.
+pub fn card(d: &NeedsYouDetails, live: Option<(&[CaptainDigest], &History)>) -> Option<Card> {
+    if d.items.is_empty() {
+        return None;
+    }
+    let items: Vec<CardItem> = d
+        .items
+        .iter()
+        .map(|item| {
+            let (state, answer) = item_state(live, &d.captain_id, item);
+            let open = state == ItemState::Open;
+            let fresh = if !open {
+                None
+            } else if d.added.contains(&item.id) {
+                Some("new")
+            } else if d.changed.contains(&item.id) {
+                Some("updated")
+            } else {
+                None
+            };
+            CardItem {
+                id: item.id.clone(),
+                text: item.text.clone(),
+                state,
+                fresh,
+                options: if open { item.options.len() } else { 0 },
+                status: status_line(state, answer.as_ref(), &d.captain_name),
+            }
+        })
+        .collect();
+    let state = card_state(&items.iter().map(|i| i.state).collect::<Vec<_>>());
+    Some(Card { state, title: card_title(state, &d.captain_name), items })
 }
 
 /// The answer panel: one item, the option picked so far, and what the user writes.
@@ -197,5 +387,92 @@ mod tests {
         assert_eq!(answer_text(&it), "Merge — after the release");
         it.answer = Some(NeedsYouAnswer { text: Some("no".into()), ..Default::default() });
         assert_eq!(answer_text(&it), "no");
+    }
+
+    fn details(items: serde_json::Value) -> NeedsYouDetails {
+        serde_json::from_value(json!({ "captainId": "helm", "captainName": "Helm", "items": items, "added": ["merge"] })).unwrap()
+    }
+
+    fn record(item: &str, outcome: &str, option: Option<&str>) -> NeedsYouRecord {
+        NeedsYouRecord {
+            captain_id: "helm".into(),
+            item_id: item.into(),
+            text: "Merge it?".into(),
+            outcome: outcome.into(),
+            via: "needsYou".into(),
+            answer: option.map(|o| NeedsYouAnswer { option: Some(o.into()), ..Default::default() }),
+            resolved_at: "2026-11-24T17:40:00Z".into(),
+        }
+    }
+
+    /// The card as text: title, then each item and its status line.
+    fn draw(card: &Card) -> String {
+        let mut out = vec![card.title.clone()];
+        for i in &card.items {
+            let badges = [i.fresh.unwrap_or_default().to_string(), if i.options > 0 { format!("{} options", i.options) } else { String::new() }]
+                .into_iter()
+                .filter(|b| !b.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push(format!("{:?} {}{}", i.state, i.text, if badges.is_empty() { String::new() } else { format!(" [{badges}]") }));
+            if let Some(t) = i.status_text() {
+                out.push(format!("  {t}"));
+            }
+        }
+        out.join("\n")
+    }
+
+    #[test]
+    fn cards_show_each_item_as_it_stands_now() {
+        let d = details(json!([{ "id": "merge", "text": "Merge it?", "options": [{ "label": "Merge" }, { "label": "Wait" }] }]));
+        let open = DigestItem { id: "merge".into(), text: "Merge it?".into(), ..Default::default() };
+        let mut answered = open.clone();
+        answered.answer = Some(NeedsYouAnswer { option: Some("Merge".into()), text: Some("squash\nit".into()), ..Default::default() });
+        let none = History::new();
+        let mut history = History::new();
+
+        // Open: as asked, with its badges.
+        let caps = vec![captain("helm", vec![open.clone()])];
+        assert_eq!(draw(&card(&d, Some((&caps, &none))).unwrap()), "Helm needs you\nOpen Merge it? [new 2 options]");
+        // Answered: the choice inside the card, the badges gone.
+        let caps = vec![captain("helm", vec![answered.clone()])];
+        assert_eq!(
+            draw(&card(&d, Some((&caps, &none))).unwrap()),
+            "Helm: answered, waiting for the captain\nAnswered Merge it?\n  You chose Merge — squash it · waiting for Helm"
+        );
+        let c = card(&d, Some((&caps, &none))).unwrap();
+        assert_eq!(c.items[0].status.as_ref().unwrap().1, "Merge", "the option apart, to draw it bold");
+        // Resolved, after an answer and without one.
+        let caps = vec![captain("helm", vec![])];
+        remember(&mut history, [record("merge", "resolved", Some("Merge"))]);
+        assert_eq!(draw(&card(&d, Some((&caps, &history))).unwrap()), "Helm: resolved\nResolved Merge it?\n  ✓ Resolved · you chose Merge");
+        remember(&mut history, [record("merge", "resolved", None)]);
+        assert_eq!(draw(&card(&d, Some((&caps, &history))).unwrap()), "Helm: resolved\nResolved Merge it?\n  ✓ Resolved");
+        // Dropped.
+        remember(&mut history, [record("merge", "dropped", None)]);
+        assert_eq!(draw(&card(&d, Some((&caps, &history))).unwrap()), "Helm: no longer needed\nDropped Merge it?\n  No longer needed");
+        // No record: the done list (resolved before the record existed), else closed.
+        let mut done = captain("helm", vec![]);
+        done.digest.done = vec![answered.clone()];
+        assert_eq!(item_state(Some((&[done], &none)), "helm", &open).0, ItemState::Resolved);
+        assert_eq!(draw(&card(&d, Some((&caps, &none))).unwrap()), "Helm: closed\nClosed Merge it?\n  No longer open");
+        // Not loaded yet: the snapshot.
+        assert_eq!(card(&d, None).unwrap().state, ItemState::Open);
+        // An emptied list draws nothing.
+        assert!(card(&details(json!([])), None).is_none());
+    }
+
+    #[test]
+    fn a_card_is_open_while_any_item_is_then_answered_then_resolved() {
+        use ItemState::*;
+        assert_eq!(card_state(&[Resolved, Open]), Open);
+        assert_eq!(card_state(&[Resolved, Answered, Dropped]), Answered);
+        assert_eq!(card_state(&[Dropped, Resolved]), Resolved);
+        assert_eq!(card_state(&[Closed, Dropped]), Dropped);
+        assert_eq!(card_state(&[Closed]), Closed);
+        // A written answer reads as words.
+        let a = NeedsYouAnswer { text: Some("not yet".into()), ..Default::default() };
+        assert_eq!(status_line(Resolved, Some(&a), "Helm").unwrap().0, "✓ Resolved · you wrote \u{201c}not yet\u{201d}");
+        assert_eq!(status_line(Answered, None, "Helm").unwrap().0, "Answered · waiting for Helm");
     }
 }

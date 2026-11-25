@@ -71,6 +71,29 @@ pub struct NeedsYouAnswer {
     pub by: Option<String>,
 }
 
+/// `NeedsYouRecord`: how a needs-you item that left the open list ended (`needsYou.history`,
+/// `digest.changed`'s `resolved`), so cards shown earlier keep their outcome.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouRecord {
+    pub captain_id: String,
+    pub item_id: String,
+    pub text: String,
+    /// "resolved" or "dropped".
+    pub outcome: String,
+    /// "needsYou" or "digest".
+    pub via: String,
+    pub answer: Option<NeedsYouAnswer>,
+    pub resolved_at: String,
+}
+
+/// `needsYou.history`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouHistoryResult {
+    pub records: Vec<NeedsYouRecord>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Digest {
@@ -345,6 +368,8 @@ pub struct HelmEvent {
     pub text: Option<String>,
     /// `dev.reload`: what failed (the end of the command's output).
     pub error: Option<String>,
+    /// `digest.changed`: needs-you items that left the open list, as helmd recorded them.
+    pub resolved: Vec<NeedsYouRecord>,
 }
 
 // ---------------------------------------------------------------- Helm items in the bridge thread
