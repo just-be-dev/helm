@@ -179,6 +179,12 @@ export class CompactionController {
 	onSessionStart(ctx: CompactionContext): void {
 		this.lastCtx = ctx;
 		this.held = undefined;
+		this.unsaved = false;
+		if (this.inflight) {
+			// A summary of another session (a session switch in the same process).
+			this.inflight.abort.abort();
+			this.inflight = undefined;
+		}
 		const branch = ctx.sessionManager.getBranch();
 		const projected = ctx.sessionManager.buildSessionProjection().entries;
 		const baseId = projected[0]?.sourceEntry.type === "compaction" ? projected[0].sourceEntry.id : null;
