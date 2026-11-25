@@ -148,6 +148,12 @@ export function interpretEvent(event: HelmEvent, state: BridgeState, catchUp = f
 				},
 			];
 		}
+		case "dev.reload": {
+			// Live reload: say what failed; the rest happens quietly (reload.ts, helmd's log).
+			if (event.phase !== "deps_failed" && event.phase !== "app_failed") return [];
+			const detail = event.error ? `\n${excerpt(event.error, 600)}` : "";
+			return [{ type: "notice", details: { level: "warning", text: `${event.text}${detail}`, seq: event.seq } }];
+		}
 		default:
 			return [];
 	}

@@ -16,6 +16,7 @@ import type {
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
+import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
@@ -49,6 +50,7 @@ import {
 	type RouteDecision,
 	type RouteScores,
 } from "./router.ts";
+import { BridgeReloader } from "./reload.ts";
 import { BridgeState, type UserMessageRecord } from "./state.ts";
 
 /** Custom entry holding the last event seq the bridge has handled. */
@@ -223,6 +225,10 @@ export class Bridge {
 	private cursorTimer: NodeJS.Timeout | undefined;
 	private lastCursorSave = 0;
 	private stopped = false;
+	/** Live reload: `/reload` when helmd says the extension code changed (reload.ts). */
+	readonly reloader: BridgeReloader;
+	/** The bridge helmd hosts for the Helm app (the app shows live-reload notices itself). */
+	readonly hosted: boolean;
 	/** Resolves when the event stream is running (or failed to start). For tests. */
 	eventsReady: Promise<void> = Promise.resolve();
 
@@ -231,6 +237,8 @@ export class Bridge {
 		this.helm = helm;
 		this.options = options;
 		this.emitter = new ThreadEmitter(pi);
+		this.hosted = process.env[ENV.bridgeHosted] === "1";
+		this.reloader = new BridgeReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
 	}
 
 	now(): number {
@@ -246,6 +254,7 @@ export class Bridge {
 	/** The bridge model's run settled: Pi has appended every message it held; save a deferred cursor. */
 	onSettled(ctx: ExtensionContext): void {
 		this.bind(ctx);
+		this.reloader.tryReload();
 		if (!this.cursorDeferred || this.stopped) return;
 		this.cursorDeferred = false;
 		this.saveCursor(true);
@@ -903,8 +912,10 @@ export class Bridge {
 			// Stored classifier credentials changed (the Helm app's Settings): Pi re-reads auth.json
 			// itself; drop the cached classifier choice so the next message looks again.
 			if (event.type === "settings.changed") this.resetClassifier();
+			this.reloader.onEvent(event);
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
-			const displays = interpretEvent(event, this.state, isCatchUp);
+			let displays = interpretEvent(event, this.state, isCatchUp);
+			if (this.hosted && event.type === "dev.reload") displays = [];
 			if (isCatchUp) {
 				pending.push(...displays);
 				if (event.seq >= catchUpHead) flush();
@@ -973,6 +984,7 @@ export class Bridge {
 		if (this.stopped) return;
 		if (this.state.cursor > this.savedCursor) this.saveCursor(true);
 		this.stopped = true;
+		this.reloader.stop();
 		this.aborter.abort();
 		if (this.cursorTimer) clearTimeout(this.cursorTimer);
 		await this.subscription?.close().catch(() => undefined);
