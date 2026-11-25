@@ -743,6 +743,9 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
+  helm daemon restart [--when-idle] [--cancel]
+                                restart helmd on the code on disk; --when-idle waits until no
+                                thread runs instead of interrupting running turns
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -879,7 +882,16 @@ that `pi --list-models` doesn't list with `✗`.
     "stallMinutes": 10
   },
   "digest": { "widgetLines": 6 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] }
+  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "dev": {
+    "liveReload": true,
+    "branch": "main",
+    "settleSeconds": 5,
+    "quietSeconds": 10,
+    "appInstall": true,
+    "appInstallCommand": "mise run app:install",
+    "installCommand": "npm install --no-save --no-audit --no-fund"
+  }
 }
 ```
 
@@ -906,6 +918,13 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: the bridge and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
 | `pi.crewArgs` | `[]` | Appended after `extraArgs`, crew children only. |
+| `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
+| `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
+| `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
+| `dev.quietSeconds` | `10` | A pending `helmd` restart waits until nothing has run for this long. |
+| `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
+| `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
+| `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
 
 Numeric values must be numbers ≥ 0; `turnTimeoutMinutes` and `stallMinutes` must be above 0, and
 `maxRunningThreads` and `maxCrewPerCaptain` at least 1 (0 would stop all work without saying
@@ -1201,6 +1220,72 @@ renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
+
+## Live reload
+
+When Helm runs from a git checkout (`bin/helm` linked with `mise run link`, which is how `helm
+doctor` shows `extension …/src/extension/index.ts`), a new commit on `main` of that checkout is
+picked up by everything that is running, with no steps of yours: a merge of a crew branch, your
+own commit, a `git pull`. You turn it on once:
+
+1. Restart `helmd` on code that has live reload: `helm daemon restart --when-idle`. (A `helmd`
+   from before it has no restart method; the command then waits in your terminal until no thread
+   runs, and stops and starts it.)
+2. Install the app once more so it can relaunch itself: `mise run app:install`.
+3. Quit and reopen the terminal bridge (`helm`), or run `/reload` in it.
+
+From then on it is on by default; `"dev": { "liveReload": false }` in `config.json` turns it off
+(read again at each change, no restart needed). An npm install (no `.git`) never live-reloads.
+
+**How a change is noticed.** `helmd` reads the checkout's `.git/HEAD` and the branch's ref every
+2 seconds (files only, no `git` process). A change applies when `HEAD` is on `dev.branch`, points
+at a commit other than the one `helmd` started from, no merge, rebase, cherry-pick or revert is in
+progress (`MERGE_HEAD`, `rebase-merge`, … or a locked index), and all of that held for
+`dev.settleSeconds`. So a conflicted merge is waited out until you commit or abort it, a burst of
+commits applies once, commits on other branches and in crew worktrees (which share the repository
+but have their own `HEAD`) are ignored, and switching the checkout back to `main` counts as a
+change. `helmd` itself watches, rather than git hooks or a launchd agent: it is the one process
+that is always there while Helm runs, it knows which threads are busy, and it needs no setup.
+
+**What reloads.** `git diff --name-only` between the two commits says what changed; helmd's code
+and the extension's code are the import graphs from `src/daemon/main.ts` and
+`src/extension/index.ts`, so `src/protocol/` is both, `src/cli/` neither (every `helm` command is a
+fresh process), and docs nothing. In order:
+
+| Changed | What happens |
+| --- | --- |
+| `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); the bridge and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
+| extension code | The terminal bridge runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Captain and crew Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. The bridge `helmd` hosts for the app does the same. |
+| `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and the bridge show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
+| helmd's code | `helmd` restarts **when idle**: once no thread has a turn running or waiting for a slot, the hosted bridge is not busy, and that has lasted `dev.quietSeconds` (the gap between a crew thread's report and the captain turn it wakes). It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; the bridge, the app and `helm` commands reconnect by themselves. Busy threads are never cut short, so the thread whose merge triggered the reload finishes its turn first. `helm daemon status` shows `restart pending … waiting for …`. |
+
+The same restart is a command: `helm daemon restart` restarts now (running turns are interrupted,
+as with stop and start, and their captains are told), `--when-idle` waits as above, `--cancel`
+drops a pending one.
+
+**The app.** A running Helm.app looks at its own executable every 3 seconds. When it changed (a
+live-reload build or your own `mise run app:install`), it relaunches as soon as nothing would be
+lost: no message being sent, no dialog open, no unsaved Settings field, and no draft you are
+typing. A draft nobody touched for a minute is carried over. The new process opens the same view
+(bridge, captain pane or Settings), the open thread, and the draft. Meanwhile the sidebar footer
+says `New build installed; relaunches when idle (…)`. On only when the app runs from an app bundle;
+`HELM_APP_RELOAD=1` turns it on for a `cargo run` build, `HELM_APP_RELOAD=0` off.
+
+**Edge cases.**
+
+- A failed `npm install` or app build: the old code (or app) keeps running, a warning appears in
+  the bridge and the app, and the next commit tries again.
+- A thread that never goes idle holds a `helmd` restart back; `helm daemon status` names it, and
+  `helm daemon restart` (without `--when-idle`) forces it.
+- A turn that starts in the instant between the idle check and the shutdown is interrupted like any
+  restart, and its captain is told.
+- Uncommitted edits in the checkout are not watched; the code on disk is what loads at the next
+  restart anyway.
+- History rewritten under `helmd` (a reset, a force-pull): when the diff cannot be computed,
+  everything counts as changed.
+- `mise run app:install` needs `mise` and `cargo` on `helmd`'s `PATH` (a `helmd` started from a
+  terminal or by the app has your login `PATH`); otherwise set `dev.appInstallCommand` to full
+  paths.
 
 ## What keeps running when the bridge is closed
 

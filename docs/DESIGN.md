@@ -888,7 +888,14 @@ Methods: `hello`, `status`, `config.get`, `shutdown`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
 bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`,
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
-`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`.
+`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
+`daemon.restart { whenIdle?, cancel? }` (bridge and CLI).
+
+*Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
+new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
+bridge `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
+restarts helmd through `ctx.lifecycle` once no turn runs. Plugins register busy checks and
+recyclers there. docs/guide.md "Live reload" has the details.
 
 *Settings:* `settings.get` (bridge and CLI) and `settings.setCredentials { set?, clear? }` (CLI
 only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,
