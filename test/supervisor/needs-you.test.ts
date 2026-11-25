@@ -13,7 +13,7 @@ import { answerSummary, normalizeDigest } from "../../src/store/digest.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
-const isCode = (code: string) => (e: HelmError) => e.code === code;
+const isCode = (code: number) => (e: HelmError) => e.code === code;
 
 describe("needs-you answers: pure parts", () => {
 	const item = {

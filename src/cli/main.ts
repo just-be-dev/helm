@@ -6,6 +6,8 @@
  *   helm -- <pi args>            open the bridge with extra pi arguments
  *   helm status [--all] [--json]
  *   helm digest [captain] [--json]
+ *   helm needs [--json]
+ *   helm answer <item> [--option label] [text…|-] [--json]
  *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
@@ -25,10 +27,12 @@ import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { openBridge } from "./bridge.ts";
 import {
+	answerCommand,
 	bridgeCommand,
 	captainSetCommand,
 	captainsCommand,
 	digestCommand,
+	needsCommand,
 	sendCommand,
 	statusCommand,
 	threadsCommand,
@@ -46,6 +50,9 @@ Usage:
   helm -- <pi args>             open the bridge with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
+  helm needs                    what captains need from you (open needs-you items, with ids)
+  helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
+       [--option <label>]       pick one of the item's options (with or without text)
   helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
                                 creates the captain when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
@@ -90,6 +97,7 @@ const OPTIONS = {
 	trivial: { type: "string" },
 	"max-crew": { type: "string" },
 	remove: { type: "boolean" },
+	option: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -98,6 +106,8 @@ const COMMON: OptionName[] = ["json", "help", "version"];
 const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
+	needs: [],
+	answer: ["option"],
 	captains: ["all"],
 	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew"],
 	threads: ["state", "all"],
@@ -279,6 +289,16 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "digest":
 			expectArgs(rest, 1, "helm digest [captain] [--json]");
 			return digestCommand(io, rest[0], { json });
+		case "needs":
+			expectArgs(rest, 0, "helm needs [--json]");
+			return needsCommand(io, { json });
+		case "answer": {
+			const [itemId, ...words] = rest;
+			const usage = 'helm answer <item> [--option "<label>"] [text…|-]';
+			if (!itemId || (words.length === 0 && !values.option)) throw new CliError(`usage: ${usage}`);
+			const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
+			return answerCommand(io, itemId, text, { json, option: values.option });
+		}
 		case "captains":
 			expectArgs(rest, 0, "helm captains [--all] [--json]");
 			return captainsCommand(io, { json, all });

@@ -13,7 +13,7 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { CaptainInfo } from "../../src/protocol/methods.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { startTestHelm, type TestHelm } from "../captain/harness.ts";
-import { tempHome, testEnv } from "../helpers.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 
 /** A CLI IO that records output. */
@@ -541,5 +541,51 @@ describe("helm send to a captain that does not exist", () => {
 			/no captain matches/u,
 		);
 		assert.equal(h.ctx.store.getCaptain("nobody"), undefined);
+	});
+});
+
+describe("helm needs and helm answer", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness | undefined;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-cli-needs-"));
+	});
+	afterEach(async () => {
+		await h?.close();
+		h = undefined;
+		cleanup();
+	});
+
+	it("lists open items with options and answers one, which the captain receives", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world });
+		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("digest.needsYou", {
+			captainId: "board",
+			add: { id: "db", text: "Which migration?", options: [{ label: "Blue/green", description: "no downtime" }] },
+		});
+		const env = testEnv(home);
+		let io = captureIO(env);
+		assert.equal(await runCli(["needs"], io), 0);
+		const listed = io.out.join("");
+		assert.match(listed, /⚑ db {2}Board · \d+m ago · open\n {2}Which migration\?\n {4}- Blue\/green: no downtime/u);
+		assert.match(listed, /helm answer <id>/u);
+
+		await assert.rejects(runCli(["answer", "db"], captureIO(env)), /usage: helm answer/u);
+		io = captureIO(env);
+		assert.equal(await runCli(["answer", "db", "--option", "blue/green", "go", "ahead"], io), 0);
+		assert.match(io.out.join(""), /Answered db for board/u);
+		const item = h.ctx.store.getDigest("board").needsYou[0];
+		assert.equal(item?.answer?.option, "Blue/green");
+		assert.equal(item?.answer?.text, "go ahead");
+		await waitFor(() => world.live().some((c) => c.received.some((r) => r.text.includes("needs-you item `db`"))));
+
+		io = captureIO(env);
+		await runCli(["needs", "--json"], io);
+		assert.equal(JSON.parse(io.out.join("")).items[0].answer.option, "Blue/green");
+		io = captureIO(env);
+		await runCli(["needs"], io);
+		assert.match(io.out.join(""), /answered, waiting for the captain[\s\S]*your answer: Blue\/green — go ahead/u);
 	});
 });

@@ -14,6 +14,8 @@ import {
 	type DigestInput,
 	type DigestItem,
 	type DigestItemInput,
+	NEEDS_YOU_LABEL_MAX,
+	NEEDS_YOU_OPTIONS_MAX,
 	type ScheduleSpec,
 	THINKING_LEVELS,
 	type Weekday,
@@ -326,14 +328,30 @@ function needsYou(ctx: CaptainToolContext) {
 		label: "Needs you",
 		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
 
-\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in the bridge.
-\`resolve\`: remove an item once the user answered or it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).`,
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in the bridge and can answer it there directly.
+  - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and an optional one-line \`description\` of what it means. The user picks one, like a question dialog.
+  - \`allowText\` (optional, default true): set false (with options) when the user must pick one of the options.
+\`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).
+
+When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you.`,
 		promptSnippet: "Add or resolve one needs-you item on your digest",
 		parameters: Type.Object({
 			action: stringEnum(["add", "resolve"] as const),
 			text: Type.Optional(Type.String({ description: "For add: the item, one line." })),
 			threadId: Type.Optional(Type.String({ description: "For add: the crew thread it is about." })),
 			link: Type.Optional(Type.String({ description: "For add: a URL, e.g. a pull request." })),
+			options: Type.Optional(
+				Type.Array(
+					Type.Object({
+						label: Type.String({ description: `Short choice, at most ${NEEDS_YOU_LABEL_MAX} characters.` }),
+						description: Type.Optional(Type.String({ description: "One line: what picking it means." })),
+					}),
+					{ description: `For add: up to ${NEEDS_YOU_OPTIONS_MAX} choices the user can pick from.` },
+				),
+			),
+			allowText: Type.Optional(
+				Type.Boolean({ description: "For add: false when the user must pick an option. Default true." }),
+			),
 			itemId: Type.Optional(Type.String({ description: "For resolve: the item id (see captain_digest)." })),
 			drop: Type.Optional(Type.Boolean({ description: "For resolve: remove without moving it to done." })),
 		}),
@@ -344,6 +362,11 @@ function needsYou(ctx: CaptainToolContext) {
 				const add: DigestItemInput = { text: params.text.trim() };
 				if (params.threadId) add.threadId = params.threadId;
 				if (params.link) add.link = params.link;
+				if (params.options?.length) add.options = params.options;
+				if (params.allowText === false) {
+					if (!params.options?.length) throw new Error("allowText: false needs `options` to pick from");
+					add.allowText = false;
+				}
 				const result = await callHelm(ctx.client, "digest.needsYou", { captainId, add });
 				return textResult(`Added needs-you item ${result.itemId ?? ""}.\n${formatDigest(result.digest)}`, result);
 			}
