@@ -9,9 +9,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::client::{Client, Link, Reply, codes};
+use crate::mention::{self, MentionCaptain, MentionRow};
 use crate::protocol::{
-    BridgeDialog, BridgeEvent, BridgeHostState, BridgeItem, BridgeNotice, BridgeReadResult, CaptainGetResult, HelmEvent, StatusResult,
-    ThreadReadResult,
+    BridgeDialog, BridgeEvent, BridgeHostState, BridgeItem, BridgeNotice, BridgeReadResult, CaptainGetResult, CaptainInfo, CaptainListResult,
+    HelmEvent, StatusResult, ThreadReadResult,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +57,15 @@ pub struct App {
     pub draft: TextEdit,
     pub sending: bool,
     pub dialog_edit: TextEdit,
+    /// Every captain with its purpose (`captain.list`, archived ones too), for the `@` popup.
+    pub roster: Vec<CaptainInfo>,
+    roster_loading: bool,
+    roster_again: bool,
+    /// The highlighted row of the `@` popup, for the query in `mention_for`.
+    pub mention_active: usize,
+    mention_for: String,
+    /// The draft text the popup was dismissed (Esc) for; it reopens once the text changes.
+    mention_closed: Option<String>,
 
     // Captains and threads.
     pub captains: HashMap<String, CaptainGetResult>,
@@ -90,6 +100,12 @@ impl Default for App {
             draft: TextEdit::new(""),
             sending: false,
             dialog_edit: TextEdit::new(""),
+            roster: Vec::new(),
+            roster_loading: false,
+            roster_again: false,
+            mention_active: 0,
+            mention_for: String::new(),
+            mention_closed: None,
             captains: HashMap::new(),
             thread: None,
             status_loading: false,
@@ -162,6 +178,7 @@ impl App {
             Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
         });
         s.refresh_status();
+        s.refresh_roster();
         s.read_bridge();
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
@@ -188,6 +205,9 @@ impl App {
     fn on_helm_event(&mut self, event: &HelmEvent) {
         // Counts, headlines and needs-you lists come from `status`; one refresh covers a burst.
         self.refresh_status();
+        if event.kind == "captain.changed" {
+            self.refresh_roster();
+        }
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
         {
@@ -271,6 +291,25 @@ impl App {
             }
             if std::mem::take(&mut s.status_again) {
                 s.refresh_status();
+            }
+        });
+    }
+
+    /// Reload the captains for the `@` popup (purposes, aliases, archived ones); headlines and
+    /// needs-you counts come from the fresher `status`.
+    pub fn refresh_roster(&mut self) {
+        if self.roster_loading {
+            self.roster_again = true;
+            return;
+        }
+        self.roster_loading = true;
+        self.call("captain.list", json!({ "includeArchived": true }), |s, _, reply| {
+            s.roster_loading = false;
+            if let Ok(v) = reply {
+                s.roster = parse::<CaptainListResult>(v).captains;
+            }
+            if std::mem::take(&mut s.roster_again) {
+                s.refresh_roster();
             }
         });
     }
@@ -408,6 +447,113 @@ impl App {
         tx.scroll_to_bottom("transcript");
     }
 
+    // ------------------------------------------------------------------ @ mentions
+
+    /// The captains the `@` popup lists: the roster, with headlines and needs-you counts from
+    /// `status`; only `status`'s captains (no purposes) until the roster has loaded.
+    pub fn mention_captains(&self) -> Vec<MentionCaptain> {
+        let digests = self.status.as_ref().map(|st| st.captains.as_slice()).unwrap_or_default();
+        if self.roster.is_empty() {
+            return digests
+                .iter()
+                .map(|d| MentionCaptain {
+                    id: d.captain_id.clone(),
+                    name: d.name.clone(),
+                    alias: d.alias.clone(),
+                    about: d.digest.headline.clone(),
+                    needs_you: d.digest.needs_you.len(),
+                    archived: d.state == "archived",
+                })
+                .collect();
+        }
+        self.roster
+            .iter()
+            .map(|info| {
+                let c = &info.captain;
+                let digest = digests.iter().find(|d| d.captain_id == c.id).map(|d| &d.digest).unwrap_or(&info.digest);
+                let about = if digest.headline.is_empty() { c.purpose.clone() } else { digest.headline.clone() };
+                MentionCaptain {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    alias: c.alias.clone(),
+                    about,
+                    needs_you: digest.needs_you.len(),
+                    archived: c.state == "archived",
+                }
+            })
+            .collect()
+    }
+
+    /// The open `@` popup: the query and its rows. Only in the bridge (a captain's pane already
+    /// addresses its captain), with a caret and no selection, unless dismissed for this text.
+    pub fn mention(&self) -> Option<(String, Vec<MentionRow>)> {
+        if self.view != View::Bridge || self.draft.anchor != self.draft.focus {
+            return None;
+        }
+        if self.mention_closed.as_deref() == Some(self.draft.text.as_str()) {
+            return None;
+        }
+        let query = mention::query(&self.draft.text, self.draft.focus)?;
+        let rows = mention::rows(query, &self.mention_captains());
+        (!rows.is_empty()).then(|| (query.to_string(), rows))
+    }
+
+    /// The highlighted row for the open popup (the first one for a new query).
+    pub fn mention_highlight(&self, query: &str, len: usize) -> usize {
+        if query == self.mention_for { self.mention_active.min(len.saturating_sub(1)) } else { 0 }
+    }
+
+    /// Keys for the open popup: ↑/↓ move, Tab or Enter insert, Esc closes. False when it is closed.
+    pub fn mention_key(&mut self, ev: &rune::KeyEvent) -> bool {
+        let Some((query, rows)) = self.mention() else { return false };
+        let active = self.mention_highlight(&query, rows.len());
+        let plain = !(ev.mods.shift || ev.mods.cmd || ev.mods.alt || ev.mods.ctrl);
+        match ev.key {
+            rune::Key::Down | rune::Key::Up => {
+                let n = rows.len();
+                self.mention_active = if ev.key == rune::Key::Down { (active + 1) % n } else { (active + n - 1) % n };
+                self.mention_for = query;
+                true
+            }
+            rune::Key::Tab | rune::Key::Enter if plain => {
+                self.choose_mention(active);
+                true
+            }
+            rune::Key::Escape => {
+                self.mention_closed = Some(self.draft.text.clone());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The pointer moved over row `index` of the open popup.
+    pub fn hover_mention(&mut self, index: usize) {
+        if let Some((query, _)) = self.mention() {
+            self.mention_active = index;
+            self.mention_for = query;
+        }
+    }
+
+    /// Insert row `index` of the open popup as `@handle `.
+    pub fn choose_mention(&mut self, index: usize) {
+        let Some((query, rows)) = self.mention() else { return };
+        let Some(row) = rows.get(index) else { return };
+        let (range, insert) = mention::completion(&self.draft.text, self.draft.focus, &query, &row.handle);
+        self.draft.set_selection(range.start, range.end);
+        self.draft.insert(&insert);
+        self.mention_active = 0;
+        self.mention_for.clear();
+    }
+
+    /// What a complete leading `@name` does when sent (the hint under the bridge composer).
+    pub fn mention_address(&self) -> Option<mention::Address> {
+        if self.view != View::Bridge {
+            return None;
+        }
+        mention::address(&self.draft.text, &self.mention_captains())
+    }
+
     pub fn abort(&mut self) {
         self.call("bridge.abort", json!({}), |_, _, _| {});
     }
@@ -528,6 +674,69 @@ mod tests {
         s.view = View::Captain("board".into());
         assert_eq!(s.outgoing("fix the test"), "/to board fix the test");
         assert_eq!(s.outgoing("/digest"), "/digest");
+    }
+
+    fn key(k: rune::Key) -> rune::KeyEvent {
+        rune::KeyEvent { key: k, mods: Default::default() }
+    }
+
+    fn with_captains() -> App {
+        let mut s = App::default();
+        let info = |id: &str, name: &str, alias: Option<&str>, state: &str| CaptainInfo {
+            captain: crate::protocol::Captain {
+                id: id.into(),
+                name: name.into(),
+                alias: alias.map(Into::into),
+                purpose: format!("{name} purpose"),
+                state: state.into(),
+                ..Default::default()
+            },
+            digest: Default::default(),
+        };
+        s.roster = vec![info("board", "Board", Some("brd"), "active"), info("docs", "Docs", None, "active"), info("old", "Oldie", None, "archived")];
+        s
+    }
+
+    fn type_text(s: &mut App, t: &str) {
+        s.draft = TextEdit::new(t);
+        s.draft.set_caret(t.len());
+    }
+
+    #[test]
+    fn at_opens_the_captain_popup_and_tab_inserts() {
+        let mut s = with_captains();
+        type_text(&mut s, "@");
+        let (q, rows) = s.mention().expect("popup");
+        assert_eq!(q, "");
+        assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["@brd", "@docs"]);
+        assert!(s.mention_key(&key(rune::Key::Down)));
+        assert_eq!(s.mention_highlight("", 2), 1);
+        assert!(s.mention_key(&key(rune::Key::Tab)));
+        assert_eq!(s.draft.text, "@docs ");
+        assert!(s.mention().is_none());
+        assert!(!s.mention_key(&key(rune::Key::Enter)), "Enter submits once the popup is closed");
+        type_text(&mut s, "@docs fix the typo");
+        assert_eq!(s.mention_address(), Some(mention::Address::Match("Docs".into())));
+    }
+
+    #[test]
+    fn an_unknown_name_offers_to_create_and_esc_dismisses() {
+        let mut s = with_captains();
+        type_text(&mut s, "@garden");
+        let (_, rows) = s.mention().expect("popup");
+        assert_eq!(rows.last().unwrap().label, "Create captain “garden”");
+        assert!(s.mention_key(&key(rune::Key::Enter)));
+        assert_eq!(s.draft.text, "@garden ");
+        assert_eq!(s.mention_address(), Some(mention::Address::Create("garden".into())));
+
+        type_text(&mut s, "@bo");
+        assert!(s.mention_key(&key(rune::Key::Escape)));
+        assert!(s.mention().is_none());
+        type_text(&mut s, "@boa");
+        assert!(s.mention().is_some(), "typing again reopens it");
+
+        s.view = View::Captain("board".into());
+        assert!(s.mention().is_none(), "a captain pane is already addressed");
     }
 
     #[test]

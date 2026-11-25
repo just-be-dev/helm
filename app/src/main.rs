@@ -4,12 +4,13 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, stream, captain, dialog, offline).
+//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, captain, dialog, offline).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
 
 mod client;
+mod mention;
 mod protocol;
 mod sample;
 mod state;
@@ -38,6 +39,7 @@ type Scene = (&'static str, fn(&mut App));
 
 const SCENES: &[Scene] = &[
     ("bridge", sample::bridge),
+    ("mention", sample::mention),
     ("stream", sample::stream),
     ("captain", sample::captain),
     ("dialog", sample::dialog),

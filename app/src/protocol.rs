@@ -132,6 +132,20 @@ pub struct Thread {
     pub updated_at: String,
 }
 
+/// `captain.list`: each captain with its digest (the mention list's purposes and aliases).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainListResult {
+    pub captains: Vec<CaptainInfo>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CaptainInfo {
+    pub captain: Captain,
+    pub digest: Digest,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CaptainGetResult {

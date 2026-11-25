@@ -20,6 +20,7 @@ import type { HelmExtension } from "../context.ts";
 import { setRouterLink } from "../shared/router-link.ts";
 import { Bridge, type BridgeOptions } from "./bridge.ts";
 import { registerBridgeCommands } from "./commands.ts";
+import { cachedMentionSource, createMentionProvider, toMentionCaptain } from "./mentions.ts";
 import { BRIDGE_READ_TOOLS, BRIDGE_SYSTEM_PROMPT, PROMPT_SECTION } from "./prompt.ts";
 import { BRIDGE_TOOLS, registerBridgeTools } from "./tools.ts";
 
@@ -60,6 +61,12 @@ export function registerBridge(pi: ExtensionAPI, helm: HelmExtension, options: B
 			pi.setActiveTools(allowedRegistered(pi, pi.getActiveTools()));
 		} catch {
 			// tool registry not ready; before_agent_start sets the tools again
+		}
+		// `@` at the start of a message lists the captains (then Pi's file matches); see mentions.ts.
+		// Pi drops the providers on reload and session switch, and this runs again.
+		if (ctx.hasUI && typeof ctx.ui.addAutocompleteProvider === "function") {
+			const source = cachedMentionSource(async () => (await bridge.listCaptains(true)).map(toMentionCaptain));
+			ctx.ui.addAutocompleteProvider((current) => createMentionProvider(current, source));
 		}
 		const restored = bridge.restore(ctx);
 		void bridge.startEvents(restored.cursor !== undefined);

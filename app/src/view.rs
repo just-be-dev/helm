@@ -4,15 +4,16 @@
 //! - Main: the bridge transcript and composer, or a captain's digest and threads.
 //! - Inspector: a thread's transcript.
 
-use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Color, Cx, El, Icon, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, Spinner, TextArea, TextInput,
-    glyphs,
+    Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, PopupItem, PopupList, Spinner,
+    TextArea, TextInput, glyphs,
 };
 use serde_json::json;
 
 use crate::client::Link;
+use crate::mention::{Address, RowKind};
 use crate::protocol::{
     BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, Thread, details,
 };
@@ -103,6 +104,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("toolbar-new"),
             );
     }
+    mention_popup(s, k, &mut layer);
     for dialog in s.bridge.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
@@ -553,6 +555,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .disabled(disabled)
         .on_edit(|s: &mut App| &mut s.draft)
         .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
+        .on_key(|s: &mut App, ev, _| s.mention_key(ev))
         .build(k)
         .key("composer-field");
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
@@ -568,6 +571,15 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
                     .key("retry"),
             );
         }
+    } else if let Some(address) = s.mention_address() {
+        // A complete leading `@name`: where it goes, or that sending creates a captain.
+        let (hint, color) = match address {
+            Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
+            Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
+            Address::Archived(name) => (format!("@{name} is archived: /captain unarchive it first"), k.c.danger.icon),
+            Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
+        };
+        actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
     } else {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),
@@ -607,6 +619,34 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .child(field)
         .child(actions);
     col().w_full().items_center().px(20.0).pb(16.0).pt(8.0).child(boxed)
+}
+
+/// The `@` popup above the bridge composer (see `mention.rs`). It takes no focus: the field keeps
+/// typing, and its `on_key` moves the highlight, inserts (Tab, Enter) and closes (Esc).
+fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((query, rows)) = s.mention() else { return };
+    let active = s.mention_highlight(&query, rows.len());
+    let items: Vec<PopupItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let item = PopupItem::new(i.to_string(), r.label.clone()).description(r.description.clone());
+            match r.kind {
+                RowKind::Captain { .. } => item,
+                RowKind::Create { .. } => item.leading(rune::icon(&PLUS, 14.0).color(k.c.warning.icon)),
+                RowKind::Archived { .. } => item.leading(dot(k.c.danger.icon)),
+            }
+        })
+        .collect();
+    PopupList::new("mentions", "composer")
+        .anchored("composer", Side::Top, Align::Start, 6.0)
+        .width(460.0)
+        .items(items)
+        .active(Some(active))
+        .label("Captains")
+        .on_active(|s: &mut App, i| s.hover_mention(i))
+        .on_choose(|s: &mut App, id, _| s.choose_mention(id.parse().unwrap_or(0)))
+        .build(k, layer);
 }
 
 // ---------------------------------------------------------------- captain pane

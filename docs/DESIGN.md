@@ -235,7 +235,16 @@ wins.
    `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
-   there (`@board !steer stop that`); RPC hosts can use either order.
+   there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
+   the start of a message opens a list of captains in the bridge's editor (an autocomplete
+   provider stacked on Pi's, `src/extension/bridge/mentions.ts`) and in the app's composer
+   (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
+   `@<alias or id> `; when the router would not resolve what was typed, the last row says that
+   sending creates the captain (or that the name is archived). Both lists accept everything
+   `matchCaptains` accepts, so the captain a send would reach is always listed. *Decided:* Pi's
+   own `@` completion attaches files, so in the TUI the captains come first and Pi's file matches
+   for the same prefix follow; `@` elsewhere in a message, or a path token (`@src/`), is left to
+   Pi alone.
 3. **Classifier.** One call to a classifier model (Cloudflare **Clef** by default, see
    Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
    which captain spoke last and when, and recent corrections. The question is a `choice` whose

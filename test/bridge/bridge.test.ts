@@ -116,6 +116,28 @@ describe("bridge module", () => {
 		assert.equal(pi.rec.status.get(UI_KEYS.routerStatus), "→ Board · started");
 	});
 
+	it("adds an @ mention provider: captains from helmd first, a create row for an unknown name", async () => {
+		assert.equal(pi.rec.autocomplete.length, 1);
+		const current = {
+			getSuggestions: async () => null,
+			applyCompletion: (lines: string[], cursorLine: number, cursorCol: number) => ({ lines, cursorLine, cursorCol }),
+		};
+		const provider = pi.rec.autocomplete[0]!(current);
+		const signal = new AbortController().signal;
+		const all = await provider.getSuggestions(["@"], 0, 1, { signal });
+		assert.deepEqual(
+			all?.items.map((i) => i.label),
+			["@b", "@docs"],
+		);
+		const unknown = await provider.getSuggestions(["@garden"], 0, 7, { signal });
+		assert.deepEqual(
+			unknown?.items.map((i) => i.label),
+			["Create captain “garden”"],
+		);
+		const applied = provider.applyCompletion(["@garden"], 0, 7, unknown!.items[0]!, unknown!.prefix);
+		assert.deepEqual(applied.lines, ["@garden "]);
+	});
+
 	it("routes on a confident classifier and logs its probabilities", async () => {
 		classifier.answer = () => scores({ board: 0.91, docs: 0.05, unclear: 0.04 });
 		assert.equal((await pi.input("the inspector panel overflows on mobile")).action, "handled");

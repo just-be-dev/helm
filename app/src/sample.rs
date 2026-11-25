@@ -68,6 +68,14 @@ pub fn bridge(s: &mut App) {
     });
 }
 
+/// The `@` popup: "@o" lists Ops and Docs, then offers to create a captain "o".
+pub fn mention(s: &mut App) {
+    bridge(s);
+    s.draft = rune::TextEdit::new("@o");
+    s.draft.focused = true;
+    s.draft.set_caret(2);
+}
+
 pub fn stream(s: &mut App) {
     bridge(s);
     s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a captain for the billing service in ~/code/billing" })).unwrap());

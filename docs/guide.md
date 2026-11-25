@@ -122,6 +122,17 @@ captain="Warp agent" add a --verbose flag
 ```
 
 - The address must be at the **start** of the message. `please ask @api` is not an address.
+- **Mentions popup.** Typing `@` at the start of a message (the terminal bridge's editor, and the
+  bridge pane of the [Helm app](#the-helm-app)) lists the active captains: `@handle`, name, and
+  headline or purpose. It filters as you type (start of the alias, id or name, a word of the
+  name, then looser matches) with the best match selected; Tab or Enter inserts `@handle `
+  (the alias, else the id, which always resolves exactly), ↑/↓ move, Esc closes it. When what
+  you typed names no captain, the last row reads `Create captain “name”`: sending creates it
+  (below). A name that belongs only to an archived captain shows `@name (archived)` instead.
+  In the terminal, Pi's `@file` completion still works: at the start of a message the captains
+  come first and the matching files follow them; anywhere else `@` completes files only, and a
+  path (`@src/…`) is never taken for a captain. The list comes from helmd (`captain.list`,
+  refreshed at most every 3 s while you type); without helmd only files are offered.
 - Matching is case-insensitive. An exact **alias**, **id** or full **name** wins outright;
   otherwise the **start of the name** (two characters or more) or a **whole word** of the name
   matches. So `@warp` finds "Warp agent".
@@ -1128,6 +1139,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Sidebar | The bridge (with the router's last decision), each captain (state, headline, needs-you count), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
 | Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists, notices. The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
 | Captain pane | Purpose, model, project, the digest (needs you, in progress, done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through the bridge; slash commands go as typed. |
+| Composer | In the bridge pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
@@ -1145,7 +1157,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `stream`, `captain`, `dialog`, `offline`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `captain`, `dialog`, `offline`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
