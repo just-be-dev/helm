@@ -13,6 +13,7 @@ import {
 	type DigestItem,
 	type DigestItemInput,
 	type NeedsYouAnswer,
+	type NeedsYouRecord,
 } from "../protocol/model.ts";
 
 export function emptyDigest(now = new Date().toISOString()): Digest {
@@ -96,6 +97,43 @@ export function normalizeDigest(
 export function needsYouChanged(a: Digest, b: Digest): boolean {
 	if (a.needsYou.length !== b.needsYou.length) return true;
 	return a.needsYou.some((item, i) => item.id !== b.needsYou[i]?.id || item.text !== b.needsYou[i]?.text);
+}
+
+/**
+ * Records of the needs-you items that `before` had open and `after` does not (see
+ * `NeedsYouRecord`). `via: "needsYou"`: the captain resolved one item, dropped when `dropped`
+ * names it. `via: "digest"`: a whole-digest replacement; an item it lists as done (by id or text)
+ * or that the user had answered counts as resolved, any other as dropped.
+ */
+export function leftNeedsYou(
+	captainId: string,
+	before: Digest,
+	after: Digest,
+	options: { via: NeedsYouRecord["via"]; dropped?: ReadonlySet<string>; now?: string },
+): NeedsYouRecord[] {
+	const still = new Set(after.needsYou.map((i) => i.id));
+	const doneIds = new Set(after.done.map((i) => i.id));
+	const doneTexts = new Set(after.done.map((i) => i.text));
+	const now = options.now ?? new Date().toISOString();
+	return before.needsYou
+		.filter((item) => !still.has(item.id))
+		.map((item) => {
+			const resolved =
+				options.via === "needsYou"
+					? !options.dropped?.has(item.id)
+					: doneIds.has(item.id) || doneTexts.has(item.text) || item.answer !== undefined;
+			const record: NeedsYouRecord = {
+				captainId,
+				itemId: item.id,
+				text: item.text,
+				outcome: resolved ? "resolved" : "dropped",
+				via: options.via,
+				resolvedAt: now,
+			};
+			if (item.answer) record.answer = { ...item.answer };
+			if (item.askedAt) record.askedAt = item.askedAt;
+			return record;
+		});
 }
 
 /** Short label of an answer: "Option — text", "Option", or the text. */

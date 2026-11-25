@@ -274,7 +274,7 @@ export class UiSync {
 			this.inFlight = undefined;
 			throw error;
 		}
-		const [threads, widgetLines] = await Promise.all([
+		const [threads, widgetLines, needsHistory] = await Promise.all([
 			client
 				.request("thread.list", {})
 				.then((r) => r.threads as Thread[] | undefined)
@@ -282,6 +282,11 @@ export class UiSync {
 			client
 				.request("config.get", {})
 				.then((r) => r.config?.digest?.widgetLines)
+				.catch(() => undefined),
+			// A helmd from before the record has no such method: cards then show snapshots and digests.
+			client
+				.request("needsYou.history", {})
+				.then((r) => (Array.isArray(r.records) ? r.records : undefined))
 				.catch(() => undefined),
 		]);
 		const raced = this.inFlight ?? [];
@@ -293,6 +298,7 @@ export class UiSync {
 			threads,
 			this.now(),
 			typeof widgetLines === "number" ? widgetLines : undefined,
+			needsHistory,
 		);
 		// An event published while helmd answered may have reached us first; the picture does not
 		// include events newer than its headSeq, so apply those again.

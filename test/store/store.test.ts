@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { Captain, Thread } from "../../src/protocol/index.ts";
+import { type Captain, NEEDS_YOU_HISTORY_MAX, type NeedsYouRecord, type Thread } from "../../src/protocol/index.ts";
 import {
 	captainThreadId,
 	EventLog,
@@ -144,6 +144,50 @@ describe("HelmStore", () => {
 		assert.ok(md.indexOf("## Zed") < md.indexOf("## Alpha"), md);
 		assert.match(md, /2 captains · 0 running · 1 needs you/);
 		assert.equal(readFileSync(store.paths.globalDigest, "utf8"), md);
+	});
+
+	it("records how needs-you items ended, bounded, replacing a re-recorded id, and reloads them", () => {
+		const store = new HelmStore(helmPaths(home, testEnv(home)));
+		store.createCaptain(makeCaptain("board"));
+		store.createCaptain(makeCaptain("docs"));
+		const rec = (itemId: string, outcome: "resolved" | "dropped" = "resolved"): NeedsYouRecord => ({
+			captainId: "board",
+			itemId,
+			text: `item ${itemId}`,
+			outcome,
+			via: "needsYou",
+			resolvedAt: now,
+		});
+		assert.deepEqual(store.needsYouHistory("board"), []);
+		store.recordNeedsYou("board", [rec("a"), rec("b", "dropped")]);
+		store.recordNeedsYou("board", [{ ...rec("a"), answer: { option: "Merge", answeredAt: now, messageId: "m" } }]);
+		assert.deepEqual(
+			store.needsYouHistory("board").map((r) => [r.itemId, r.outcome, r.answer?.option]),
+			[
+				["b", "dropped", undefined],
+				["a", "resolved", "Merge"],
+			],
+			"a re-recorded id moves to the end with its new outcome",
+		);
+		assert.deepEqual(store.needsYouHistory("docs"), [], "per captain");
+		assert.ok(existsSync(store.captainPaths("board").needsYouHistory));
+
+		// Bounded: the newest NEEDS_YOU_HISTORY_MAX stay.
+		store.recordNeedsYou(
+			"board",
+			Array.from({ length: NEEDS_YOU_HISTORY_MAX + 5 }, (_, i) => rec(`n${i}`)),
+		);
+		const kept = store.needsYouHistory("board");
+		assert.equal(kept.length, NEEDS_YOU_HISTORY_MAX);
+		assert.equal(kept[0]?.itemId, "n5");
+		assert.equal(kept.at(-1)?.itemId, `n${NEEDS_YOU_HISTORY_MAX + 4}`);
+
+		// It survives a restart (a new store reads the file).
+		const reloaded = new HelmStore(helmPaths(home, testEnv(home)));
+		assert.equal(reloaded.needsYouHistory("board").length, NEEDS_YOU_HISTORY_MAX);
+		assert.equal(reloaded.needsYouHistory("board").at(-1)?.itemId, `n${NEEDS_YOU_HISTORY_MAX + 4}`);
+		reloaded.deleteCaptain("board");
+		assert.deepEqual(reloaded.needsYouHistory("board"), []);
 	});
 
 	it("writes reports and schedules", () => {

@@ -198,6 +198,36 @@ export interface NeedsYouAnswer {
 	by?: string;
 }
 
+/**
+ * A needs-you item that left the captain's open list, kept by helmd (`needsYou.history`,
+ * `DigestChangedEvent.resolved`) so a card shown in the bridge earlier still knows how it ended,
+ * after the 10-item `done` list moved on and across restarts. helmd keeps the newest
+ * `NEEDS_YOU_HISTORY_MAX` per captain in `captains/<slug>/needs-you-history.json`.
+ */
+export interface NeedsYouRecord {
+	captainId: string;
+	itemId: string;
+	/** The item's text when it left the list. */
+	text: string;
+	/**
+	 * - `resolved`: the captain dealt with it (`needs_you resolve`, or a `digest_set` that moved it to
+	 *   `done` or left out an answered item).
+	 * - `dropped`: no longer needed (`needs_you resolve` with `drop`, or a `digest_set` that left out
+	 *   an unanswered item without listing it as done).
+	 */
+	outcome: NeedsYouOutcome;
+	/** How it left: the `needs_you` tool (`digest.needsYou`) or a whole-digest `digest_set`. */
+	via: "needsYou" | "digest";
+	/** The user's answer, when they had answered it. */
+	answer?: NeedsYouAnswer;
+	askedAt?: string;
+	resolvedAt: string;
+}
+
+export type NeedsYouOutcome = "resolved" | "dropped";
+
+export const NEEDS_YOU_HISTORY_MAX = 200;
+
 export const NEEDS_YOU_OPTIONS_MAX = 6;
 export const NEEDS_YOU_LABEL_MAX = 60;
 export const NEEDS_YOU_DESCRIPTION_MAX = 200;

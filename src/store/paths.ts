@@ -34,6 +34,8 @@ export interface CaptainPaths {
 	dir: string;
 	captainJson: string;
 	schedules: string;
+	/** Needs-you items that left the open list (`NeedsYouRecord`), newest last. */
+	needsYouHistory: string;
 	drive: string;
 	agentsMd: string;
 	crewMd: string;
@@ -86,6 +88,7 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 		dir,
 		captainJson: join(dir, "captain.json"),
 		schedules: join(dir, "schedules.json"),
+		needsYouHistory: join(dir, "needs-you-history.json"),
 		drive,
 		agentsMd: join(drive, "AGENTS.md"),
 		crewMd: join(drive, "CREW.md"),

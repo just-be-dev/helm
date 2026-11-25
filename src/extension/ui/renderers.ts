@@ -21,6 +21,14 @@ import {
 	type HelmRoutedDetails,
 } from "../shared/messages.ts";
 import { buildThreadDetail, clampLines } from "./dashboard-model.ts";
+import {
+	answerPhrase,
+	answerWords,
+	currentNeedsLookup,
+	itemStatusLine,
+	type NeedsCardModel,
+	needsCardModel,
+} from "./needs-card.ts";
 import { NEEDS_SHORTCUT } from "./needs-model.ts";
 import { fit, oneLine, type Style, themeStyle } from "./text.ts";
 
@@ -204,63 +212,127 @@ export const renderReply: Renderer<HelmReplyDetails> = (d, opts, theme, fallback
 	return container;
 };
 
+const CARD_LOOK = {
+	open: { icon: "⚑", tone: "warning" },
+	answered: { icon: "✓", tone: "muted" },
+	resolved: { icon: "✓", tone: "success" },
+	dropped: { icon: "–", tone: "dim" },
+	closed: { icon: "·", tone: "dim" },
+} as const;
+
+/** The card's lines for the current state of its items (see `needs-card.ts`). */
+export function needsCardLines(
+	model: NeedsCardModel,
+	d: Partial<HelmNeedsYouDetails>,
+	captain: string,
+	expanded: boolean,
+	s: Style,
+): string[] {
+	const look = CARD_LOOK[model.state];
+	const open = model.state === "open";
+	const lines = [
+		`${s.fg(look.tone, look.icon)} ${open ? s.bold(s.fg(look.tone, model.title)) : s.fg(look.tone, model.title)}`,
+	];
+	for (const item of model.items) {
+		const refs = expanded ? [item.threadId, item.link, item.id].filter(Boolean).join(" · ") : "";
+		const mark = item.fresh ? s.fg("warning", `  ${item.fresh}`) : "";
+		const itemLook = CARD_LOOK[item.state];
+		const bullet =
+			item.state === "open" ? s.fg(item.fresh ? "warning" : "muted", "•") : s.fg(itemLook.tone, itemLook.icon);
+		const text = item.state === "open" ? item.text : s.fg(item.state === "answered" ? "muted" : "dim", item.text);
+		lines.push(`  ${bullet} ${text}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`);
+		const status = itemStatusLine(item, captain);
+		if (status) {
+			// The option in bold: "You chose **Merge** · waiting for Board".
+			const chosen = item.answer?.verb === "chose" ? item.answer.main : "";
+			const at = chosen ? status.indexOf(`chose ${chosen}`) : -1;
+			const tone = item.state === "resolved" ? "success" : item.state === "answered" ? "text" : "dim";
+			const styled =
+				at >= 0
+					? `${s.fg(tone, status.slice(0, at + 6))}${s.bold(s.fg(tone, chosen))}${s.fg(tone, status.slice(at + 6 + chosen.length))}`
+					: s.fg(tone, status);
+			lines.push(`      ${styled}`);
+		} else if (item.options.length > 0) {
+			lines.push(s.fg("muted", `      ${item.options.map((label, n) => `${n + 1}. ${label}`).join("   ")}`));
+		}
+	}
+	if (open)
+		lines.push(
+			s.fg("dim", `  /needs or ${NEEDS_SHORTCUT} to answer here, or reply "@${str(d.captainId) || captain} …"`),
+		);
+	return lines;
+}
+
+/**
+ * A needs-you card that follows its items: each frame it looks them up again
+ * (`currentNeedsLookup`) and rebuilds its text only when the lines change.
+ */
+class LiveNeedsCard implements Component {
+	private readonly d: Partial<HelmNeedsYouDetails>;
+	private readonly captain: string;
+	private readonly opts: RenderOptions;
+	private readonly s: Style;
+	private key = "";
+	private text: Text | undefined;
+
+	constructor(d: Partial<HelmNeedsYouDetails>, captain: string, opts: RenderOptions, s: Style) {
+		this.d = d;
+		this.captain = captain;
+		this.opts = opts;
+		this.s = s;
+	}
+
+	lines(): string[] {
+		try {
+			const model = needsCardModel(this.d, this.captain, currentNeedsLookup());
+			return model ? needsCardLines(model, this.d, this.captain, this.opts.expanded, this.s) : [];
+		} catch {
+			// Never break a frame on odd data: the snapshot as it was sent.
+			return [`${this.captain} needs you`];
+		}
+	}
+
+	render(width: number): string[] {
+		const lines = this.lines();
+		// An emptied list shows nothing: the widget and digest already reflect it.
+		if (lines.length === 0) return [];
+		const key = lines.join("\n");
+		if (!this.text || key !== this.key) {
+			this.key = key;
+			this.text = new Text(key, this.opts.pad, 0);
+		}
+		return this.text.render(width);
+	}
+
+	invalidate(): void {
+		this.text?.invalidate();
+	}
+}
+
 export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
 	if (!captain || !Array.isArray(d?.items)) return fallbackText(fallback, opts.pad, s, "needs you");
-	const items = d.items.filter((i) => isRecord(i) && typeof i.text === "string");
-	const added = new Set(Array.isArray(d.added) ? d.added : []);
-	const changed = new Set(Array.isArray(d.changed) ? d.changed : []);
-	// An emptied list shows nothing: the widget and digest already reflect it.
-	if (items.length === 0) return new Container();
-	const open = items.filter((i) => !isRecord(i.answer)).length;
-	const title = open > 0 ? `${captain} needs you` : `${captain}: answered, waiting for the captain`;
-	const lines = [
-		`${s.fg(open > 0 ? "warning" : "success", open > 0 ? "⚑" : "✓")} ${s.bold(s.fg(open > 0 ? "warning" : "success", title))}`,
-	];
-	for (const item of items) {
-		const isNew = added.has(item.id);
-		const isChanged = !isNew && changed.has(item.id);
-		const refs = opts.expanded ? [item.threadId, item.link, item.id].filter(Boolean).join(" · ") : "";
-		const mark = isNew ? s.fg("warning", "  new") : isChanged ? s.fg("warning", "  updated") : "";
-		const answer = isRecord(item.answer) ? item.answer : undefined;
-		const bullet = answer ? s.fg("success", "✓") : s.fg(isNew || isChanged ? "warning" : "muted", "•");
-		lines.push(
-			`  ${bullet} ${answer ? s.fg("muted", oneLine(item.text)) : oneLine(item.text)}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`,
-		);
-		if (answer) {
-			const said = [str(answer.option), oneLine(str(answer.text))].filter(Boolean).join(" — ");
-			lines.push(s.fg("success", `      answered: ${said}`));
-		} else if (Array.isArray(item.options) && item.options.length > 0) {
-			const labels = item.options
-				.filter((o) => isRecord(o) && typeof o.label === "string")
-				.map((o, n) => `${n + 1}. ${o.label}`)
-				.join("   ");
-			lines.push(s.fg("muted", `      ${labels}`));
-		}
-	}
-	if (open > 0)
-		lines.push(
-			s.fg("dim", `  /needs or ${NEEDS_SHORTCUT} to answer here, or reply "@${str(d.captainId) || captain} …"`),
-		);
-	return new Text(lines.join("\n"), opts.pad, 0);
+	return new LiveNeedsCard(d, captain, opts, s);
 };
 
-/** The user answered a needs-you item: one quiet line, then what they said. */
+/**
+ * The user answered a needs-you item: the answer is shown inside the card (which updates), so
+ * this is only a quiet one-line marker of when, pointing up at the card, so the captain's reply
+ * that follows still reads in order. Expanded: the question and item id too.
+ */
 export const renderAnswer: Renderer<HelmAnswerDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
 	if (!captain) return fallbackText(fallback, opts.pad, s, "answer");
 	const where = str(d?.by) === "helm-app" ? " in the Helm app" : str(d?.by) === "helm-cli" ? " with helm answer" : "";
+	const words = answerWords({ option: str(d?.option), text: str(d?.text) });
+	const said = words ? `: ${answerPhrase(words).replace(/^you (chose|wrote) /u, "")}` : "";
+	const head = `${s.fg("success", "↩")} ${s.fg("muted", `You answered ${captain}${where}${said}`)}${s.fg("dim", "  ⚑ above")}`;
+	if (!opts.expanded) return new Text(head, opts.pad, 0);
 	const question = oneLine(str(d?.itemText));
-	const head = `${s.fg("success", "↩")} ${s.fg("muted", `You answered${where}`)} ${s.bold(s.fg("accent", captain))}${question ? s.fg("dim", `  ⚑ "${question.length > 70 ? `${question.slice(0, 69)}…` : question}"`) : ""}`;
-	const option = str(d?.option);
-	const text = str(d?.text);
-	const body = [option ? s.bold(option) : "", text ? (opts.expanded ? text : oneLine(text)) : ""]
-		.filter(Boolean)
-		.join(s.fg("dim", " — "));
-	const tail = opts.expanded && d?.itemId ? s.fg("dim", `  ${d.itemId}`) : "";
-	return new Text(`${head}${body ? `\n  ${body}` : ""}${tail}`, opts.pad, 0);
+	const tail = [question ? `"${question}"` : "", str(d?.itemId)].filter(Boolean).join(" · ");
+	return new Text(`${head}${tail ? `\n  ${s.fg("dim", tail)}` : ""}`, opts.pad, 0);
 };
 
 const NOTICE_LOOK = {

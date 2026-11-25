@@ -16,7 +16,7 @@ use crate::activity;
 use crate::attach;
 use crate::client::Link;
 use crate::mention::{Address, RowKind};
-use crate::needs;
+use crate::needs::{self, ItemState};
 use crate::protocol::{
     AnswerDetails, BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails,
     Thread, details,
@@ -297,8 +297,12 @@ fn bridge_pane(s: &App, k: &Kit) -> El {
     if timeline.is_empty() && s.stream.is_none() {
         list = list.child(empty_bridge(s, k));
     }
-    for entry in &timeline {
-        if let Some(e) = entry_view(s, k, entry) {
+    for (i, entry) in timeline.iter().enumerate() {
+        let view = match entry {
+            Entry::Item(item) if item.role == "helm" && item.custom_type.as_deref() == Some("helm-answer") => answer_entry(k, &timeline, i, item),
+            _ => entry_view(s, k, entry),
+        };
+        if let Some(e) = view {
             list = list.child(e);
         }
     }
@@ -776,82 +780,14 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
         }
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
-            let open = d.items.iter().filter(|i| i.answer.is_none()).count();
-            if d.items.is_empty() {
-                return None;
-            }
-            let title =
-                if open == 0 { format!("{}: answered, waiting for the captain", d.captain_name) } else { format!("{} needs you", d.captain_name) };
-            let mut card = col()
-                .key(key.clone())
-                .w_full()
-                .gap(6.0)
-                .px(16.0)
-                .py(12.0)
-                .radius(12.0)
-                .border(1.0, k.c.warning.icon.alpha(0.5))
-                .child(row().gap(8.0).center_y().child(dot(k.c.warning.icon)).child(text(title).font(k.ty.ui_medium).color(k.c.text_base)));
-            for need in &d.items {
-                let fresh = d.added.contains(&need.id) || d.changed.contains(&need.id);
-                let (cid, iid) = (d.captain_id.clone(), need.id.clone());
-                let answered = need.answer.is_some();
-                let mut line = row()
-                    .key(format!("{key}-{}", need.id))
-                    .role("button")
-                    .label(format!("Answer: {}", need.text))
-                    .w_full()
-                    .gap(8.0)
-                    .px(6.0)
-                    .py(3.0)
-                    .radius(6.0)
-                    .hover_fill(k.c.surface_raised_hover)
-                    .on_press(move |s: &mut App| s.open_need(&cid, &iid))
-                    .child(text(if answered { "✓" } else { "•" }).font(k.ty.ui).color(if answered { k.c.success.icon } else { k.c.text_faint }))
-                    .child(
-                        text(need.text.clone()).font(k.ty.ui).color(if answered { k.c.text_muted } else { k.c.text_base }).wrap().grow(1.0).shrink(),
-                    );
-                if answered {
-                    line = line.child(Badge::new("answered").variant(BadgeVariant::Subtle).build(k));
-                } else if fresh {
-                    line = line.child(Badge::new("new").variant(BadgeVariant::Accent).build(k));
-                }
-                if !answered {
-                    let label = if need.options.is_empty() { "Answer".to_string() } else { format!("{} options", need.options.len()) };
-                    line = line.child(text(label).font(k.ty.small_medium).color(k.c.text_accent));
-                }
-                card = card.child(line);
-            }
-            Some(card)
+            let card = needs::card(&d, s.needs_live())?;
+            Some(needs_card(k, key, &d, &card))
         }
         "helm-answer" => {
+            // The answer shows inside its card; this marks when (bridge_pane hides it right
+            // under the card) and scrolls back to the card.
             let d: AnswerDetails = details(item).unwrap_or_default();
-            let said = [d.option.clone().unwrap_or_default(), d.text.clone().unwrap_or_default()]
-                .into_iter()
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join(" — ");
-            let r#where = match d.by.as_deref() {
-                Some("helm-bridge") => " in the terminal",
-                Some("helm-cli") => " with helm answer",
-                _ => "",
-            };
-            Some(
-                col()
-                    .key(key)
-                    .w_full()
-                    .gap(2.0)
-                    .child(
-                        row().gap(8.0).child(text("↩").font(k.ty.small_medium).color(k.c.success.icon)).child(
-                            text(format!("You answered {}{} · ⚑ {}", d.captain_name, r#where, one_line(&d.item_text, 80)))
-                                .font(k.ty.small)
-                                .color(k.c.text_faint)
-                                .wrap()
-                                .grow(1.0)
-                                .shrink(),
-                        ),
-                    )
-                    .child(text(said).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true).pl(18.0)),
-            )
+            Some(answer_marker(k, key, &d, None))
         }
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
@@ -883,6 +819,145 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
         }
         _ => None,
     }
+}
+
+/// The mark and ink of an item (or card) state.
+fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
+    match state {
+        ItemState::Open => ("•", k.c.text_faint),
+        ItemState::Answered => ("✓", k.c.text_accent),
+        ItemState::Resolved => ("✓", k.c.success.icon),
+        ItemState::Dropped => ("–", k.c.text_faint),
+        ItemState::Closed => ("·", k.c.text_faint),
+    }
+}
+
+/// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
+/// something is open; quiet once nothing is.
+fn needs_card(k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
+    let open = card.state == ItemState::Open;
+    let (head_ink, border) = match card.state {
+        ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
+        ItemState::Resolved => (k.c.success.icon, k.c.border_weak),
+        ItemState::Answered => (k.c.text_accent, k.c.border_weak),
+        _ => (k.c.text_faint, k.c.border_weak),
+    };
+    let mut c = col().key(key.clone()).w_full().gap(6.0).px(16.0).py(12.0).radius(12.0).border(1.0, border).child(
+        row().gap(8.0).center_y().child(dot(head_ink)).child(text(card.title.clone()).font(k.ty.ui_medium).color(if open {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        })),
+    );
+    for item in &card.items {
+        let (mark, ink) = state_mark(k, item.state);
+        let waiting = matches!(item.state, ItemState::Open | ItemState::Answered);
+        let mut line =
+            row().key(format!("{key}-{}", item.id)).w_full().gap(8.0).px(6.0).py(3.0).radius(6.0).child(text(mark).font(k.ty.ui).color(ink)).child(
+                text(item.text.clone())
+                    .font(k.ty.ui)
+                    .color(match item.state {
+                        ItemState::Open => k.c.text_base,
+                        ItemState::Answered => k.c.text_muted,
+                        _ => k.c.text_faint,
+                    })
+                    .wrap()
+                    .grow(1.0)
+                    .shrink(),
+            );
+        // Open and answered items open the answer panel (to answer, or to change the answer).
+        if waiting {
+            let (cid, iid) = (d.captain_id.clone(), item.id.clone());
+            line = line
+                .role("button")
+                .label(format!("Answer: {}", item.text))
+                .hover_fill(k.c.surface_raised_hover)
+                .on_press(move |s: &mut App| s.open_need(&cid, &iid));
+        }
+        if let Some(fresh) = item.fresh {
+            line = line.child(Badge::new(fresh).variant(BadgeVariant::Accent).build(k));
+        }
+        if item.state == ItemState::Open {
+            let label = if item.options == 0 { "Answer".to_string() } else { format!("{} options", item.options) };
+            line = line.child(text(label).font(k.ty.small_medium).color(k.c.text_accent));
+        }
+        let mut block = col().w_full().gap(2.0).child(line);
+        if let Some((before, option, after)) = &item.status {
+            let tone = match item.state {
+                ItemState::Resolved => k.c.success.icon,
+                ItemState::Answered => k.c.text_muted,
+                _ => k.c.text_faint,
+            };
+            let mut status = row().key(format!("{key}-{}-state", item.id)).w_full().pl(28.0).pr(6.0).flex_wrap();
+            status = status.child(text(before.clone()).font(k.ty.small).color(tone));
+            if !option.is_empty() {
+                status = status.child(text(option.clone()).font(k.ty.small_medium).color(k.c.text_base).selectable(true));
+            }
+            if !after.is_empty() {
+                status = status.child(text(after.clone()).font(k.ty.small).color(tone).wrap().shrink());
+            }
+            block = block.child(status);
+        }
+        c = c.child(block);
+    }
+    c
+}
+
+/// The quiet line a `helm-answer` leaves in the transcript: when the user answered, pointing at
+/// the card (`card_key`) that holds the answer; a click scrolls there.
+fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<String>) -> El {
+    let said = [d.option.clone().unwrap_or_default(), d.text.as_deref().map(|t| one_line(t, 120)).unwrap_or_default()]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" — ");
+    let r#where = match d.by.as_deref() {
+        Some("helm-bridge") => " in the terminal",
+        Some("helm-cli") => " with helm answer",
+        _ => "",
+    };
+    let label = if said.is_empty() {
+        format!("You answered {}{}", d.captain_name, r#where)
+    } else {
+        format!("You answered {}{}: {said}", d.captain_name, r#where)
+    };
+    let mut line = row()
+        .key(key)
+        .w_full()
+        .gap(8.0)
+        .child(text("↩").font(k.ty.small_medium).color(k.c.success.icon))
+        .child(text(label).font(k.ty.small).color(k.c.text_faint).wrap().grow(1.0).shrink())
+        .help(format!("⚑ {}", one_line(&d.item_text, 120)));
+    if let Some(card) = card_key {
+        line = line
+            .child(text("⚑ above").font(k.ty.small).color(k.c.text_accent))
+            .role("button")
+            .label(format!("Show the question: {}", one_line(&d.item_text, 80)))
+            .on_press_tx(move |_: &mut App, tx| tx.scroll_center_in("transcript", card.clone()));
+    }
+    line
+}
+
+/// The marker of a `helm-answer` at `index` of the timeline: None when the card holding the
+/// answer is right above it (the card says it all), else the marker pointing at that card.
+fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &BridgeItem) -> Option<El> {
+    let d: AnswerDetails = details(item).unwrap_or_default();
+    let holds = |e: &Entry<'_>| match e {
+        Entry::Item(i) if i.custom_type.as_deref() == Some("helm-needs-you") => {
+            let c: NeedsYouDetails = details(i).unwrap_or_default();
+            c.captain_id == d.captain_id && c.items.iter().any(|n| n.id == d.item_id)
+        }
+        _ => false,
+    };
+    let card = timeline[..index].iter().rposition(holds);
+    if card.is_some() && card == index.checked_sub(1) {
+        return None;
+    }
+    let card_key = card.and_then(|i| match &timeline[i] {
+        Entry::Item(c) => Some(format!("item-{}", c.entry_id)),
+        Entry::Notice(_) => None,
+    });
+    Some(answer_marker(k, format!("item-{}", item.entry_id), &d, card_key))
 }
 
 /// The mark of a crew lifecycle notice (the bridge's renderer uses the same).
@@ -1554,5 +1629,55 @@ mod tests {
         }))
         .unwrap();
         assert!(item_view(&s, k, &item).is_none());
+    }
+
+    fn helm(id: &str, t: &str, kind: &str, details: serde_json::Value) -> BridgeItem {
+        serde_json::from_value(
+            serde_json::json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": kind, "text": "", "details": details }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn needs_cards_draw_in_every_state() {
+        let mut s = App::default();
+        crate::sample::cards(&mut s);
+        let k = rune_theme_opencode::kit(false);
+        for item in s.items.iter().filter(|i| i.custom_type.as_deref() == Some("helm-needs-you")) {
+            assert!(item_view(&s, k, item).is_some(), "{}", item.entry_id);
+        }
+        let live = s.needs_live();
+        let states: Vec<ItemState> = s
+            .items
+            .iter()
+            .filter(|i| i.custom_type.as_deref() == Some("helm-needs-you"))
+            .map(|i| needs::card(&details(i).unwrap_or_default(), live).unwrap().state)
+            .collect();
+        assert_eq!(states, [ItemState::Resolved, ItemState::Answered, ItemState::Dropped, ItemState::Open]);
+    }
+
+    #[test]
+    fn the_answer_line_hides_under_its_card_and_points_back_up_otherwise() {
+        let k = rune_theme_opencode::kit(false);
+        let card = helm(
+            "c",
+            "2026-11-24T17:30:00Z",
+            "helm-needs-you",
+            serde_json::json!({ "captainId": "helm", "captainName": "Helm", "items": [{ "id": "m", "text": "Merge?" }] }),
+        );
+        let answer = helm(
+            "a",
+            "2026-11-24T17:31:00Z",
+            "helm-answer",
+            serde_json::json!({ "captainId": "helm", "captainName": "Helm", "itemId": "m", "itemText": "Merge?", "option": "Merge" }),
+        );
+        let between: BridgeItem =
+            serde_json::from_value(serde_json::json!({ "entryId": "u", "timestamp": "2026-11-24T17:30:30Z", "role": "user", "text": "hi" })).unwrap();
+        let adjacent = [Entry::Item(&card), Entry::Item(&answer)];
+        assert!(answer_entry(k, &adjacent, 1, &answer).is_none(), "right under its card: the card says it");
+        let apart = [Entry::Item(&card), Entry::Item(&between), Entry::Item(&answer)];
+        assert!(answer_entry(k, &apart, 2, &answer).is_some(), "further down: a one-line marker");
+        let alone = [Entry::Item(&answer)];
+        assert!(answer_entry(k, &alone, 0, &answer).is_some(), "no card (scrolled out of the read): still marked");
     }
 }

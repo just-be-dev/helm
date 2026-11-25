@@ -10,12 +10,14 @@ import {
 } from "@earendil-works/pi-tui";
 import { interpretEvent } from "../../src/extension/bridge/events.ts";
 import { BridgeState } from "../../src/extension/bridge/state.ts";
-import { HELM_MESSAGE } from "../../src/extension/shared/messages.ts";
+import { HELM_MESSAGE, type HelmNeedsYouDetails } from "../../src/extension/shared/messages.ts";
+import { type NeedsLookup, needsCardModel, setNeedsLookup } from "../../src/extension/ui/needs-card.ts";
 import { needChoices, needContextLines, needEntries, needsText } from "../../src/extension/ui/needs-model.ts";
 import { type NeedsActions, NeedsView } from "../../src/extension/ui/needs-view.ts";
 import { renderHelmItem } from "../../src/extension/ui/renderers.ts";
-import { fromStatus, initialSnapshot, type UiSnapshot } from "../../src/extension/ui/state.ts";
-import type { CaptainDigest } from "../../src/protocol/model.ts";
+import { applyEvent, fromStatus, initialSnapshot, type UiSnapshot } from "../../src/extension/ui/state.ts";
+import type { CaptainDigest, DigestItem, NeedsYouAnswer, NeedsYouRecord } from "../../src/protocol/model.ts";
+import { indexRecords, needsYouCardState, needsYouItemState } from "../../src/protocol/needs-you.ts";
 import { captain, digest, status } from "./fixtures.ts";
 
 const NOW = Date.parse("2025-01-01T12:00:00Z");
@@ -237,7 +239,7 @@ describe("needs-you in the bridge thread", () => {
 			seq: 1,
 		});
 		assert.match(needs, /⚑ Board needs you\n {2}• Which migration\? {2}new\n {6}1\. Blue\/green {3}2\. In place/);
-		assert.match(needs, /✓ Approve\?\n {6}answered: yes/);
+		assert.match(needs, /✓ Approve\?\n {6}You wrote "yes" · waiting for Board/);
 		assert.match(needs, /\/needs or alt\+n to answer here/);
 		const answer = text(HELM_MESSAGE.answer, {
 			captainId: "board",
@@ -251,6 +253,146 @@ describe("needs-you in the bridge thread", () => {
 			by: "helm-app",
 			seq: 2,
 		});
-		assert.match(answer, /^↩ You answered in the Helm app Board {2}⚑ "Which migration\?"\n {2}Blue\/green — tonight$/);
+		// The answer is in the card; this is only a one-line marker of when.
+		assert.equal(answer, "↩ You answered Board in the Helm app: Blue/green — tonight  ⚑ above");
+	});
+});
+
+describe("needs-you cards follow their items", () => {
+	const plain = (lines: string[]) => lines.map((l) => stripTerminalSequences(l).trimEnd()).join("\n");
+	const answer = (option?: string, text?: string): NeedsYouAnswer => ({
+		...(option ? { option } : {}),
+		...(text ? { text } : {}),
+		answeredAt: "2025-01-01T12:00:00Z",
+		messageId: `m-${option ?? text}`,
+	});
+	const card: HelmNeedsYouDetails = {
+		captainId: "helm",
+		captainName: "Helm",
+		items: [{ id: "merge", text: "Merge the branch?", options: [{ label: "Merge" }, { label: "Wait" }] }],
+		added: ["merge"],
+		seq: 1,
+	};
+	const record = (itemId: string, outcome: "resolved" | "dropped", a?: NeedsYouAnswer): NeedsYouRecord => ({
+		captainId: "helm",
+		itemId,
+		text: "Merge the branch?",
+		outcome,
+		via: "needsYou",
+		resolvedAt: "2025-01-01T12:05:00Z",
+		...(a ? { answer: a } : {}),
+	});
+	const lookup = (needsYou: DigestItem[], records: NeedsYouRecord[] = [], done: DigestItem[] = []): NeedsLookup => {
+		const c = captain("helm", "Helm", digest("h"));
+		c.digest.needsYou = needsYou;
+		c.digest.done = done;
+		return { captains: [c], records: indexRecords(records) };
+	};
+	const render = (d: HelmNeedsYouDetails = card) =>
+		plain(renderHelmItem(HELM_MESSAGE.needsYou, d, { expanded: false, pad: 0 }, theme, "").render(100));
+
+	it("looks each item up: open, answered, resolved (with or without an answer), dropped, closed", () => {
+		const open = card.items[0]!;
+		assert.equal(needsYouItemState("helm", "merge", lookup([open]).captains[0]!.digest, new Map()).state, "open");
+		const answered = lookup([{ ...open, answer: answer("Merge") }]);
+		assert.deepEqual(
+			needsYouItemState("helm", "merge", answered.captains[0]!.digest, answered.records).answer?.option,
+			"Merge",
+		);
+		const cases: Array<[NeedsLookup, string, string | undefined]> = [
+			[lookup([open]), "open", undefined],
+			[lookup([{ ...open, answer: answer("Merge", "squash it") }]), "answered", "Merge"],
+			[lookup([], [record("merge", "resolved", answer("Merge"))]), "resolved", "Merge"],
+			[lookup([], [record("merge", "resolved")]), "resolved", undefined],
+			[lookup([], [record("merge", "dropped")]), "dropped", undefined],
+			// Before the record existed: the done list still knows; otherwise the end is unknown.
+			[lookup([], [], [{ id: "merge", text: "Merge the branch?", answer: answer("Wait") }]), "resolved", "Wait"],
+			[lookup([]), "closed", undefined],
+		];
+		for (const [l, state, option] of cases) {
+			const model = needsCardModel(card, "Helm", l);
+			assert.equal(model?.items[0]?.state, state);
+			assert.equal(model?.items[0]?.answer?.main, option);
+			assert.equal(model?.state, state);
+		}
+		// Without a live picture: the snapshot (answered when it carries an answer).
+		assert.equal(needsCardModel(card, "Helm", undefined)?.state, "open");
+		assert.equal(needsYouCardState(["resolved", "open"]), "open");
+		assert.equal(needsYouCardState(["resolved", "answered"]), "answered");
+		assert.equal(needsYouCardState(["dropped", "resolved"]), "resolved");
+		assert.equal(needsYouCardState(["closed", "dropped"]), "dropped");
+		assert.equal(needsYouCardState(["closed"]), "closed");
+	});
+
+	it("draws each state inside the card; badges and options go once an item is answered", () => {
+		let current: NeedsLookup | undefined = lookup([card.items[0]!]);
+		setNeedsLookup(() => current);
+		try {
+			const component = renderHelmItem(HELM_MESSAGE.needsYou, card, { expanded: false, pad: 0 }, theme, "");
+			const draw = () => plain(component.render(100));
+			assert.equal(
+				draw(),
+				[
+					"⚑ Helm needs you",
+					"  • Merge the branch?  new",
+					"      1. Merge   2. Wait",
+					'  /needs or alt+n to answer here, or reply "@helm …"',
+				].join("\n"),
+			);
+			// The same component, a later frame: the item was answered.
+			current = lookup([{ ...card.items[0]!, answer: answer("Merge", "squash it") }]);
+			assert.equal(
+				draw(),
+				[
+					"✓ Helm: answered, waiting for the captain",
+					"  ✓ Merge the branch?",
+					"      You chose Merge — squash it · waiting for Helm",
+				].join("\n"),
+			);
+			current = lookup([], [record("merge", "resolved", answer("Merge"))]);
+			assert.equal(
+				draw(),
+				["✓ Helm: resolved", "  ✓ Merge the branch?", "      ✓ Resolved · you chose Merge"].join("\n"),
+			);
+			current = lookup([], [record("merge", "resolved")]);
+			assert.match(draw(), /\n {6}✓ Resolved$/);
+			current = lookup([], [record("merge", "dropped")]);
+			assert.equal(draw(), ["– Helm: no longer needed", "  – Merge the branch?", "      No longer needed"].join("\n"));
+			current = lookup([]);
+			assert.equal(draw(), ["· Helm: closed", "  · Merge the branch?", "      No longer open"].join("\n"));
+			// A fresh render of an old card (a restart) shows the same.
+			assert.equal(render(), draw());
+			// An emptied list still shows nothing.
+			assert.equal(render({ ...card, items: [], added: [] }), "");
+		} finally {
+			setNeedsLookup(undefined);
+		}
+	});
+
+	it("keeps the records from needsYou.history and each digest.changed in the ui picture", () => {
+		const base = fromStatus(
+			initialSnapshot(),
+			status([captain("helm", "Helm", digest("h", ["Merge?"]))]),
+			undefined,
+			NOW,
+			6,
+			[record("old", "dropped")],
+		);
+		assert.equal(base.needsHistory?.length, 1);
+		const next = applyEvent(base, {
+			type: "digest.changed",
+			seq: base.baseSeq + 1,
+			time: "2025-01-01T12:05:00Z",
+			captainId: "helm",
+			digest: digest("h"),
+			needsYouChanged: true,
+			resolved: [record("n0", "resolved")],
+		}).snapshot;
+		assert.deepEqual(
+			next.needsHistory?.map((r) => r.itemId),
+			["old", "n0"],
+		);
+		// A resync without the method (an older helmd) keeps what was known.
+		assert.equal(fromStatus(next, status(next.captains), undefined, NOW).needsHistory?.length, 2);
 	});
 });

@@ -985,6 +985,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return result;
 	});
 
+	reg.register("needsYou.history", (params, h) => {
+		if (h.conn.role === "captain") return { records: digests.history(writableCaptain(h, params.captainId).id) };
+		if (params.captainId === undefined) return { records: digests.history(undefined) };
+		return { records: digests.history(captainOrThrow(params.captainId).id) };
+	});
+
 	// ---------------------------------------------------------- schedules
 
 	reg.register("schedule.set", (params, h) => {

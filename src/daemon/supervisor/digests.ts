@@ -17,8 +17,9 @@ import {
 	NEEDS_YOU_OPTIONS_MAX,
 	type NeedsYouAnswer,
 	type NeedsYouOption,
+	type NeedsYouRecord,
 } from "../../protocol/model.ts";
-import { needsYouChanged, newDigestItemId, renderGlobalDigest } from "../../store/digest.ts";
+import { leftNeedsYou, needsYouChanged, newDigestItemId, renderGlobalDigest } from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
 
 const GLOBAL_DEBOUNCE_MS = 100;
@@ -112,17 +113,44 @@ export class Digests {
 	/**
 	 * Replace a captain's digest and publish `digest.changed`. `fromCaptain` (default true): the
 	 * input is the captain's, so needs-you items keep `askedAt` and `answer` from the stored digest.
+	 * Needs-you items that left the open list are recorded (`NeedsYouRecord`) and listed in the
+	 * event's `resolved`; `how` says how they left (default: a whole-digest replacement).
 	 */
-	set(captainId: string, input: DigestInput | Digest, fromCaptain = true): Digest {
+	set(
+		captainId: string,
+		input: DigestInput | Digest,
+		fromCaptain = true,
+		how: { via: "needsYou" | "digest"; dropped?: ReadonlySet<string> } = { via: "digest" },
+	): Digest {
 		const before = this.ctx.store.getDigest(captainId);
 		const digest = this.ctx.store.setDigest(captainId, input, { fromCaptain });
+		const resolved = leftNeedsYou(captainId, before, digest, how);
+		if (resolved.length > 0) {
+			try {
+				this.ctx.store.recordNeedsYou(captainId, resolved);
+			} catch (error) {
+				// The digest is written; a lost record only makes an old card say "closed".
+				this.ctx.log.error("could not record resolved needs-you items", error);
+			}
+		}
 		this.ctx.publish({
 			type: "digest.changed",
 			captainId,
 			digest,
 			needsYouChanged: needsYouChanged(before, digest),
+			...(resolved.length > 0 ? { resolved } : {}),
 		});
 		return digest;
+	}
+
+	/** How a captain's needs-you items ended (or every active captain's), oldest first. */
+	history(captainId: string | undefined): NeedsYouRecord[] {
+		const store = this.ctx.store;
+		if (captainId) return store.needsYouHistory(captainId);
+		return store
+			.listCaptains()
+			.flatMap((c) => store.needsYouHistory(c.id))
+			.sort((a, b) => a.resolvedAt.localeCompare(b.resolvedAt));
 	}
 
 	/** Add or resolve one needs-you item. A resolved item moves to `done` unless `drop`. */
@@ -151,7 +179,8 @@ export class Digests {
 			next.needsYou.push({ ...add, id: itemId, text: add.text.trim() });
 		}
 		// Owned fields of the other items come from the stored digest (fromCaptain).
-		const digest = this.set(captainId, next);
+		const dropped = new Set(change.resolve && change.drop ? [change.resolve] : []);
+		const digest = this.set(captainId, next, true, { via: "needsYou", dropped });
 		return itemId ? { digest, itemId } : { digest };
 	}
 

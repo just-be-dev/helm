@@ -1,4 +1,4 @@
-//! Sample data for the headless scenes (`--scene bridge`, `captain`, `dialog`, `stream`), so the
+//! Sample data for the headless scenes (`--scene bridge`, `captain`, `dialog`, `stream`, `cards`, …), so the
 //! window's look can be checked without helmd: `mise run app:snap`.
 
 use serde_json::json;
@@ -53,6 +53,7 @@ fn items() -> Vec<BridgeItem> {
 fn connected(s: &mut App) {
     s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into() } };
     s.status = Some(status());
+    s.needs_history = Some(Default::default());
     s.bridge = BridgeHostState { status: "ready".into(), ..Default::default() };
     s.bridge.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
 }
@@ -303,4 +304,65 @@ pub fn viewer(s: &mut App) {
         serde_json::from_value(json!({ "id": "a".repeat(64), "mimeType": "image/png", "name": "cart-drawer.png", "width": 1280, "height": 800 }))
             .unwrap();
     s.view_image(&r);
+}
+
+/// Needs-you cards in each state, each item drawn as it stands now: a resolved card with one item
+/// resolved after an answer and one with nothing chosen (answered in chat; the answer marker right
+/// under the card is hidden), answered and waiting (its marker further down points back up), dropped, and open.
+pub fn cards(s: &mut App) {
+    connected(s);
+    let status = s.status.as_mut().expect("connected() sets status");
+    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "c5", "text": "Ship the date picker behind a flag?", "askedAt": "2026-11-24T17:44:00Z",
+          "options": [{ "label": "Behind a flag" }, { "label": "To everyone" }] }
+    ]))
+    .unwrap();
+    status.captains[1].digest.needs_you = serde_json::from_value(json!([
+        { "id": "c3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "askedAt": "2026-11-24T17:36:00Z",
+          "answer": { "option": "Reference", "text": "matches the API docs", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a-3", "by": "helm-app" } }
+    ]))
+    .unwrap();
+    let record = |captain: &str, item: &str, text: &str, outcome: &str, answer: serde_json::Value| -> crate::protocol::NeedsYouRecord {
+        serde_json::from_value(json!({ "captainId": captain, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
+            "answer": answer, "resolvedAt": "2026-11-24T17:40:00Z" }))
+        .unwrap()
+    };
+    let history = s.needs_history.get_or_insert_with(Default::default);
+    crate::needs::remember(
+        history,
+        [
+            record(
+                "board",
+                "c1",
+                "Merge board-3 (fix flaky checkout test)? CI is green.",
+                "resolved",
+                json!({ "option": "Merge it", "answeredAt": "2026-11-24T17:31:00Z", "messageId": "a-1", "by": "helm-app" }),
+            ),
+            record("board", "c2", "Rerun the nightly against staging?", "resolved", serde_json::Value::Null),
+            record("ops", "c4", "Rotate the staging keys now?", "dropped", serde_json::Value::Null),
+        ],
+    );
+    let card = |id: &str, t: &str, captain: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
+        json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-needs-you", "text": format!("{name} needs you"),
+            "details": { "captainId": captain, "captainName": name, "seq": 1, "added": added, "items": items } })
+    };
+    s.items = serde_json::from_value(json!([
+        card("k1", "2026-11-24T17:30:00Z", "board", "Board",
+            json!([{ "id": "c1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "options": [{ "label": "Merge it" }, { "label": "Wait" }] },
+                   { "id": "c2", "text": "Rerun the nightly against staging?" }]), json!(["c1", "c2"])),
+        { "entryId": "k1a", "timestamp": "2026-11-24T17:31:00Z", "role": "helm", "customType": "helm-answer", "text": "Merge it",
+          "details": { "captainId": "board", "captainName": "Board", "itemId": "c1", "itemText": "Merge board-3 (fix flaky checkout test)? CI is green.",
+                       "option": "Merge it", "answeredAt": "2026-11-24T17:31:00Z", "messageId": "a-1", "by": "helm-app" } },
+        { "entryId": "k1r", "timestamp": "2026-11-24T17:31:40Z", "role": "helm", "customType": "helm-reply", "text": "Board: merged",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 2, "text": "Merged board-3 into main and archived its worktree." } },
+        card("k3", "2026-11-24T17:36:00Z", "docs", "Docs",
+            json!([{ "id": "c3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "options": [{ "label": "Commands" }, { "label": "Reference" }] }]), json!(["c3"])),
+        card("k4", "2026-11-24T17:37:00Z", "ops", "Ops", json!([{ "id": "c4", "text": "Rotate the staging keys now?" }]), json!(["c4"])),
+        { "entryId": "k3a", "timestamp": "2026-11-24T17:39:00Z", "role": "helm", "customType": "helm-answer", "text": "Reference",
+          "details": { "captainId": "docs", "captainName": "Docs", "itemId": "c3", "itemText": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+                       "option": "Reference", "text": "matches the API docs", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a-3", "by": "helm-app" } },
+        card("k5", "2026-11-24T17:44:00Z", "board", "Board",
+            json!([{ "id": "c5", "text": "Ship the date picker behind a flag?", "options": [{ "label": "Behind a flag" }, { "label": "To everyone" }] }]), json!(["c5"]))
+    ]))
+    .unwrap();
 }

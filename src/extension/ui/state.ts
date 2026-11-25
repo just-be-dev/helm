@@ -11,7 +11,7 @@
 
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { StatusResult } from "../../protocol/methods.ts";
-import type { CaptainDigest, Thread } from "../../protocol/model.ts";
+import type { CaptainDigest, NeedsYouRecord, Thread } from "../../protocol/model.ts";
 import { captainThreadId } from "../../store/store.ts";
 
 /**
@@ -40,11 +40,18 @@ export interface UiSnapshot {
 	threads?: Thread[];
 	/** `config.digest.widgetLines`. */
 	widgetLines: number;
+	/**
+	 * How needs-you items ended (`needsYou.history`, then each `digest.changed`'s `resolved`), so
+	 * cards shown earlier say "resolved". Undefined: not loaded (a helmd before the record).
+	 */
+	needsHistory?: NeedsYouRecord[];
 	/** helmd was stopped on purpose (`helm daemon stop`): the bridge will not start it again. */
 	stoppedOnPurpose?: boolean;
 }
 
 export const DEFAULT_WIDGET_LINES = 6;
+/** Records kept between resyncs (each resync replaces them with helmd's bounded list). */
+const NEEDS_HISTORY_KEPT = 2000;
 
 export function initialSnapshot(): UiSnapshot {
 	return {
@@ -64,6 +71,7 @@ export function fromStatus(
 	threads: Thread[] | undefined,
 	nowMs: number,
 	widgetLines?: number,
+	needsHistory?: NeedsYouRecord[],
 ): UiSnapshot {
 	const next: UiSnapshot = {
 		connection: "live",
@@ -76,6 +84,8 @@ export function fromStatus(
 	};
 	const list = threads ?? prev.threads;
 	if (list) next.threads = list.filter((t) => t.state !== "archived");
+	const history = needsHistory ?? prev.needsHistory;
+	if (history) next.needsHistory = history;
 	return next;
 }
 
@@ -119,7 +129,10 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 	switch (event.type) {
 		case "digest.changed": {
 			if (captainIndex < 0) return { snapshot: next, resync: true, changed: false };
+			// (records of a captain not in the picture come with the resync's `needsYou.history`)
 			next = replaceCaptain(next, captainIndex, { ...next.captains[captainIndex]!, digest: event.digest });
+			if (Array.isArray(event.resolved) && event.resolved.length > 0)
+				next = { ...next, needsHistory: [...(next.needsHistory ?? []), ...event.resolved].slice(-NEEDS_HISTORY_KEPT) };
 			return { snapshot: next, resync: false, changed: true };
 		}
 		case "thread.state": {

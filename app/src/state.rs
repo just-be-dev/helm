@@ -94,6 +94,9 @@ pub struct App {
     pub need: Option<crate::needs::Panel>,
     /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
     pub need_sent: Option<String>,
+    /// How needs-you items ended (`needsYou.history`, then `digest.changed`), so the transcript's
+    /// cards show each item's state now. None until loaded.
+    pub needs_history: Option<crate::needs::History>,
     /// Images in the composer, sent with the next message (`attach.rs`).
     pub attachments: crate::attach::Attachments,
     /// Images of transcript messages, read from helmd's attachment store.
@@ -144,6 +147,7 @@ impl Default for App {
             reload: Default::default(),
             need: None,
             need_sent: None,
+            needs_history: None,
             attachments: Default::default(),
             media: Default::default(),
             drop_over: false,
@@ -222,6 +226,7 @@ impl App {
         });
         s.refresh_status();
         s.refresh_roster();
+        s.load_needs_history();
         s.read_bridge();
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
@@ -270,6 +275,11 @@ impl App {
     fn on_helm_event(&mut self, event: &HelmEvent) {
         // Counts, headlines and needs-you lists come from `status`; one refresh covers a burst.
         self.refresh_status();
+        if !event.resolved.is_empty()
+            && let Some(history) = &mut self.needs_history
+        {
+            crate::needs::remember(history, event.resolved.iter().cloned());
+        }
         if event.kind == "captain.changed" {
             self.refresh_roster();
         }
@@ -383,6 +393,24 @@ impl App {
                 s.refresh_status();
             }
         });
+    }
+
+    /// How needs-you items ended. A helmd from before `needsYou.history` answers with an error:
+    /// then only items still open or in a digest's done list have a known state.
+    pub fn load_needs_history(&mut self) {
+        self.call("needsYou.history", json!({}), |s, _, reply| {
+            let mut history = crate::needs::History::new();
+            if let Ok(v) = reply {
+                crate::needs::remember(&mut history, parse::<crate::protocol::NeedsYouHistoryResult>(v).records);
+            }
+            s.needs_history = Some(history);
+        });
+    }
+
+    /// What the transcript's needs-you cards look their items up in, once `status` and the
+    /// history are loaded.
+    pub fn needs_live(&self) -> Option<(&[crate::protocol::CaptainDigest], &crate::needs::History)> {
+        Some((self.status.as_ref()?.captains.as_slice(), self.needs_history.as_ref()?))
     }
 
     /// Reload the captains for the `@` popup (purposes, aliases, archived ones); headlines and
@@ -1093,5 +1121,25 @@ mod tests {
             })
             .collect();
         assert_eq!(order, ["a", "n", "b"]);
+    }
+
+    #[test]
+    fn resolved_needs_you_items_from_digest_changed_update_the_history_once_loaded() {
+        let mut s = App::default();
+        let event: HelmEvent = serde_json::from_value(json!({
+            "type": "digest.changed", "seq": 5, "time": "2026-11-24T17:40:00Z", "captainId": "board",
+            "resolved": [{ "captainId": "board", "itemId": "db", "text": "Which migration?", "outcome": "resolved", "via": "needsYou",
+                           "answer": { "option": "Blue/green", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a1" },
+                           "resolvedAt": "2026-11-24T17:40:00Z" }]
+        }))
+        .unwrap();
+        s.on_helm_event(&event);
+        assert!(s.needs_history.is_none(), "not loaded yet: needsYou.history brings it all");
+        s.needs_history = Some(Default::default());
+        s.on_helm_event(&event);
+        let r = &s.needs_history.as_ref().unwrap()[&("board".to_string(), "db".to_string())];
+        assert_eq!(r.outcome, "resolved");
+        assert_eq!(r.answer.as_ref().and_then(|a| a.option.as_deref()), Some("Blue/green"));
+        assert!(s.needs_live().is_none(), "no status yet");
     }
 }

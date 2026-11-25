@@ -92,9 +92,10 @@ with `HELM_ROLE=bridge` in the environment. Consequences:
 - **What appears in the thread.** Messages the router sent (with a routing line), a captain's
   reply when it answers something you sent, when its needs-you list changed, or when it asks a
   question (a sentence ending in `?`, for example "Want me to start a fresh thread to retry?"
-  after a crew thread crashed), `⚑ <captain> needs you` blocks (with each item's options, and
-  `✓ answered: …` once you answered it), `↩ You answered <captain>` lines (an answer you gave in
-  `/needs`, the Helm app or with `helm answer`), and notices (a captain stopped
+  after a crew thread crashed), `⚑ <captain> needs you` blocks (each item with its options while
+  it is open, and as it stands now once it is not: see [Needs you](#needs-you-answering-in-place)),
+  a quiet `↩ You answered <captain>: <choice>  ⚑ above` line when you answer (in `/needs`, the
+  Helm app or with `helm answer`), and notices (a captain stopped
   with an error, helmd restarted and interrupted some threads, a send failed), and one short
   line per crew thread event: `▸ Board started board-4 "Upgrade the date picker"`,
   `✓ board-4 "Upgrade the date picker" finished (12m, $1.84): <start of its report>`,
@@ -747,11 +748,44 @@ answer so far, and its choices:
 
 What happens: `helmd` delivers your answer to the captain as your message, starting
 `[helm] The user answered your needs-you item n0: "Which migration strategy?"` with what you
-picked and wrote, and marks the item **answered**. The thread shows
-`↩ You answered Board  ⚑ "Which migration strategy?"` and then the captain's reply, as for any
-message you send. The item stays (as `✓ … answered`) until the captain acts on it and resolves it;
-captains are told to resolve it then. You can answer again while it is open; the new answer
-replaces the old one and is delivered too.
+picked and wrote, and marks the item **answered**. The item stays (as `✓ … answered`) until the
+captain acts on it and resolves it; captains are told to resolve it then. You can answer again
+while it is open; the new answer replaces the old one and is delivered too.
+
+**The cards follow their items.** A `⚑ <captain> needs you` card in the thread is a snapshot of
+the list when it changed, but each item on it is drawn as it stands *now* (looked up by captain
+and item id), in the terminal and in the Helm app, also for cards from long ago and after
+restarts. The card's title follows: it says "needs you" only while an item is still open, and
+is quiet once nothing is.
+
+```text
+⚑ Board needs you                                  open: options, "new", how to answer
+  • Which migration strategy?  new
+      1. Blue/green   2. In place
+  /needs or alt+n to answer here, or reply "@board …"
+
+✓ Board: answered, waiting for the captain         you answered; the captain has not acted yet
+  ✓ Which migration strategy?
+      You chose Blue/green — tonight · waiting for Board
+
+✓ Board: resolved                                  the captain resolved it
+  ✓ Which migration strategy?
+      ✓ Resolved · you chose Blue/green — tonight
+  ✓ Approve the retry policy?
+      ✓ Resolved                                   resolved without an answer here (e.g. answered in chat)
+
+– Board: no longer needed                          the captain dropped it
+  – Rename the repo?
+      No longer needed
+```
+
+(`· Board: closed` / `No longer open`: an item that left the list before helmd kept a record of
+how items end.) Your answer lives in the card, so the separate line when you answer is only a
+marker of *when* you answered, so the captain's reply below it reads in order:
+`↩ You answered Board: Blue/green — tonight  ⚑ above`. The Helm app leaves it out when the card is
+right above it, and clicking it scrolls to the card. In the terminal a card changes in place: Pi
+redraws the whole screen when a changed line has scrolled above the window, so the terminal may
+flicker once when an old card changes.
 
 ### `/digest`
 
@@ -1340,7 +1374,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Part | Shows |
 | --- | --- |
 | Sidebar | The bridge (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost. ⇧⌘B hides it. |
-| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you lists (click an item to answer it), `↩ You answered …` lines, notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
+| Bridge pane | Your messages, routing lines (`→ Board · clef 0.93`), the bridge model's answers, captain replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The bridge model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new bridge session. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
 | Answer panel | Opens only when you click a needs-you item (strip, transcript card, captain pane): the item with its id and age, the linked thread or PR, the captain's options as choices with their descriptions, a field for a note or your own words (absent for pick-one items), Send answer, and **Go to <captain>** / **Open <thread>** to look first. Esc or ✕ closes it. After sending, the item shows as answered until the captain resolves it. |
@@ -1364,7 +1398,7 @@ is connected (the app says so; Retry once you closed it). `helm bridge status` s
 bridge.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `needs`, `captain`, `dialog`, `offline`, `settings`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`bridge`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `captain`, `dialog`, `offline`, `settings`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
@@ -1515,6 +1549,7 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   captains/<id>/
     captain.json            name, alias, purpose, project dir, model, crew models, limits, state
     schedules.json
+    needs-you-history.json  how the last 200 needs-you items ended (resolved or dropped, with your answer)
     drive/                  AGENTS.md  CREW.md  NOTES.md  DIGEST.md  digest.json  skills/  reports/  handoffs/
     threads/<thread>.json   per-thread metadata: state, model, worktree, usage, last reply
     sessions/<thread>.jsonl Pi session files of the captain (<id>-captain) and its crew (<id>-<n>)
