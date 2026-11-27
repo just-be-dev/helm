@@ -85,6 +85,12 @@ impl Settings {
     }
 }
 
+/// An error worth showing; being offline is not one (the view says "Connecting to helmd…" and the
+/// reconnect refetches).
+pub fn keep_error(e: &RpcError) -> Option<String> {
+    (e.code != codes::OFFLINE).then(|| settings_error(e))
+}
+
 fn settings_error(e: &RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
@@ -127,12 +133,18 @@ impl App {
         if self.settings.loading {
             return;
         }
+        if self.client.is_none() {
+            return;
+        }
         self.settings.loading = true;
         self.settings_call("settings.get", json!({}), |s, _, reply| {
             s.settings.loading = false;
             match reply {
-                Ok(v) => s.apply_settings(v),
-                Err(e) => s.settings.error = Some(settings_error(&e)),
+                Ok(v) => {
+                    s.settings.error = None;
+                    s.apply_settings(v)
+                }
+                Err(e) => s.settings.error = keep_error(&e),
             }
         });
     }
@@ -400,7 +412,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             ),
     );
     if !s.connected() {
-        body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.warning.icon));
+        body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     if let Some(err) = &s.settings.error {
         body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap());

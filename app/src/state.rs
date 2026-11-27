@@ -239,13 +239,23 @@ impl App {
         if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
             s.load_thread(&id);
         }
-        if s.view == View::Settings {
-            s.load_settings();
-        }
-        if s.view == View::Costs {
-            s.load_costs();
-        }
+        s.refetch_panels();
         let _ = tx;
+    }
+
+    /// The connection is (re)established: drop what the panels learned while offline (a sticky
+    /// "not connected" error, a load that never answered) and fetch again what is on screen.
+    pub fn refetch_panels(&mut self) {
+        self.settings.error = None;
+        self.settings.loading = false;
+        self.costs.error = None;
+        self.costs.loading = false;
+        if self.view == View::Settings {
+            self.load_settings();
+        }
+        if self.view == View::Costs {
+            self.load_costs();
+        }
     }
 
     pub fn on_notification(s: &mut App, tx: &mut Tx, method: &str, params: Value) {
@@ -1117,6 +1127,31 @@ mod tests {
         s.go_to_need("board", Some("board-3"));
         assert_eq!(s.view, View::Captain("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
+    }
+
+    #[test]
+    fn reconnecting_clears_offline_errors_and_loads() {
+        let mut s = App { view: View::Settings, ..Default::default() };
+        s.settings.error = Some("not connected to helmd".into());
+        s.settings.loading = true;
+        s.costs.error = Some("not connected to helmd".into());
+        s.costs.loading = true;
+        s.refetch_panels();
+        assert!(s.settings.error.is_none() && s.costs.error.is_none());
+        assert!(!s.costs.loading);
+        // No client here, so nothing is left "loading" forever.
+        assert!(!s.settings.loading);
+    }
+
+    #[test]
+    fn offline_failures_are_not_kept_as_errors() {
+        let mut s = App::default();
+        let offline = crate::client::RpcError { code: codes::OFFLINE, message: "x".into() };
+        s.settings.error = crate::settings::keep_error(&offline);
+        s.costs.error = crate::costs::keep_error(&offline);
+        assert!(s.settings.error.is_none() && s.costs.error.is_none());
+        let other = crate::client::RpcError { code: 5, message: "bad".into() };
+        assert_eq!(crate::settings::keep_error(&other).as_deref(), Some("bad"));
     }
 
     #[test]
