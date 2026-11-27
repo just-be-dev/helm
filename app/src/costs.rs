@@ -130,6 +130,11 @@ pub fn sort_captains(rows: &[UsageByCaptain], sort: Option<(&str, SortDir)>) -> 
     order
 }
 
+/// An error worth showing; being offline is not one (the view says "Connecting to helmd…").
+pub fn keep_error(e: &RpcError) -> Option<String> {
+    (e.code != codes::OFFLINE).then(|| costs_error(e))
+}
+
 fn costs_error(e: &RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
@@ -169,7 +174,7 @@ impl App {
             match reply {
                 Ok(v) if current => s.costs.apply(serde_json::from_value(v).unwrap_or_default()),
                 Ok(_) => {}
-                Err(e) => s.costs.error = Some(costs_error(&e)),
+                Err(e) => s.costs.error = keep_error(&e),
             }
             if std::mem::take(&mut s.costs.again) || !current {
                 s.load_costs();
@@ -603,6 +608,9 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
         }
         None if s.costs.error.is_none() && s.connected() => {
             body = body.child(text("Reading usage…").font(k.ty.ui).color(k.c.text_faint));
+        }
+        None if s.costs.error.is_none() => {
+            body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
         }
         None => {}
     }
