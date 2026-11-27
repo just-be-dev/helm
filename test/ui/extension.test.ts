@@ -84,7 +84,7 @@ function fakeCtx(mode: "tui" | "rpc") {
 	};
 }
 
-describe("ui module in a bridge", () => {
+describe("ui module in a Dispatch", () => {
 	let home: string;
 	let cleanup: () => void;
 	let daemon: RunningDaemon | undefined;
@@ -113,13 +113,13 @@ describe("ui module in a bridge", () => {
 		const cleanups: Array<() => void | Promise<void>> = [];
 		let client: Promise<HelmClient> | undefined;
 		return {
-			role: "bridge",
+			role: "dispatch",
 			env: readHelmEnv(env),
 			paths: helmPaths(home, env),
 			client() {
 				client ??= HelmClient.connect({
 					socketPath: helmPaths(home, env).socket,
-					hello: { role: "bridge" },
+					hello: { role: "dispatch" },
 					backoff: { initialMs: 20, maxMs: 100 },
 					requestTimeoutMs: 2000,
 				}).catch((error: unknown) => {
@@ -316,7 +316,7 @@ describe("ui module in a bridge", () => {
 describe("dashboard messages", () => {
 	const ctx = fakeCtx("tui").ctx;
 
-	it("go through the bridge's router when it runs: no second item, no direct send", async () => {
+	it("go through Dispatch's router when it runs: no second item, no direct send", async () => {
 		const helm = {};
 		const calls: unknown[] = [];
 		setRouterLink(helm, {
@@ -338,7 +338,7 @@ describe("dashboard messages", () => {
 		assert.deepEqual(pi.entries, [], "the router shows the routed item");
 	});
 
-	it("without the bridge module, send with an id and show the item once", async () => {
+	it("without the Dispatch module, send with an id and show the item once", async () => {
 		const pi = fakePi();
 		const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
 		const client = {
@@ -422,7 +422,7 @@ describe("renderers", () => {
 			step: "escalation",
 			delivery: "queue",
 		});
-		assert.equal(escalated.trim(), "→ Docs  bridge model");
+		assert.equal(escalated.trim(), "→ Docs  Dispatch model");
 		assert.doesNotMatch(escalated, /polish/);
 		assert.match(
 			text(HELM_MESSAGE.routed, {
@@ -434,7 +434,7 @@ describe("renderers", () => {
 				delivery: "queue",
 				reworded: true,
 			}).trim(),
-			/^→ Docs {2}bridge model {2}"Polish the notes\."$/,
+			/^→ Docs {2}Dispatch model {2}"Polish the notes\."$/,
 		);
 		// /reroute: the line and a short quote on one line, not the message again.
 		const moved = text(HELM_MESSAGE.routed, {

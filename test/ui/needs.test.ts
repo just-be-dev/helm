@@ -8,8 +8,8 @@ import {
 	TUI_KEYBINDINGS,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
-import { interpretEvent } from "../../src/extension/bridge/events.ts";
-import { BridgeState } from "../../src/extension/bridge/state.ts";
+import { interpretEvent } from "../../src/extension/dispatch/events.ts";
+import { DispatchState } from "../../src/extension/dispatch/state.ts";
 import { HELM_MESSAGE, type HelmNeedsYouDetails } from "../../src/extension/shared/messages.ts";
 import { type NeedsLookup, needsCardModel, setNeedsLookup } from "../../src/extension/ui/needs-card.ts";
 import { needChoices, needContextLines, needEntries, needsText } from "../../src/extension/ui/needs-model.ts";
@@ -188,9 +188,9 @@ describe("/needs overlay", () => {
 	});
 });
 
-describe("needs-you in the bridge thread", () => {
+describe("needs-you in the Dispatch thread", () => {
 	it("shows an answer once, from whichever client gave it", () => {
-		const s = new BridgeState();
+		const s = new DispatchState();
 		s.upsertCaptain({ id: "board", name: "Board", needsYou: [] });
 		const item = { id: "db", text: "Which migration?" };
 		const event = (seq: number, answered: boolean) => ({

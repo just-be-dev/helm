@@ -1,7 +1,7 @@
 /**
  * Creating a captain on demand: when the user sends a message to a captain that does not exist
  * (`@name …`, `captain=Name …`, `/to name …`, `/reroute name`, `helm send name …`), Helm creates
- * it instead of failing. The bridge and the CLI build the `captain.create` params here, so both
+ * it instead of failing. Dispatch and the CLI build the `captain.create` params here, so both
  * name it, describe it, and hand it the message the same way; helmd validates and creates it as it
  * does any other captain (Drive from the templates, its own thread, the setup note).
  *
@@ -33,7 +33,7 @@ export function autoCaptainName(ref: string): string | undefined {
 /**
  * The placeholder purpose of a captain created on demand. It says so, so the captain asks the user
  * what it owns, and quotes the first message: the router's best signal until the user sets a real
- * purpose (`helm_captain_update` from the bridge).
+ * purpose (`helm_captain_update` from Dispatch).
  */
 export function autoCaptainPurpose(name: string, firstMessage?: string): string {
 	const text = firstMessage?.replace(/\s+/gu, " ").trim() ?? "";

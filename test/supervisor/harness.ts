@@ -1,5 +1,5 @@
 /**
- * Test harness for the supervisor: helmd with the supervisor plugin on a FakePiWorld, a bridge
+ * Test harness for the supervisor: helmd with the supervisor plugin on a FakePiWorld, a Dispatch
  * client subscribed to every event, and helpers to connect as a captain or crew child.
  */
 
@@ -71,7 +71,7 @@ export async function boot(
 	const ready = parts;
 	const client = await HelmClient.connect({
 		socketPath: daemon.paths.socket,
-		hello: { role: "bridge" },
+		hello: { role: "dispatch" },
 		backoff: { initialMs: 20, maxMs: 100 },
 	});
 	const events: HelmEvent[] = [];

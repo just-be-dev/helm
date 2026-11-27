@@ -11,20 +11,20 @@ import { sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
 describe("pi.cacheRetention", () => {
-	it("defaults to long for captain and bridge, and leaves crew on Pi's default", () => {
+	it("defaults to long for captain and dispatch, and leaves crew on Pi's default", () => {
 		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "captain"), { PI_CACHE_RETENTION: "long" });
-		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "bridge"), { PI_CACHE_RETENTION: "long" });
+		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "dispatch"), { PI_CACHE_RETENTION: "long" });
 		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "crew"), {});
 	});
 
 	it("is configurable per role, and a bad value is ignored with a warning", () => {
 		const { config, warnings } = resolveConfig({
-			pi: { cacheRetention: { captain: "short", crew: "long", bridge: "forever" } },
+			pi: { cacheRetention: { captain: "short", crew: "long", dispatch: "forever" } },
 		});
 		assert.deepEqual(cacheRetentionEnv(config, "captain"), { PI_CACHE_RETENTION: "short" });
 		assert.deepEqual(cacheRetentionEnv(config, "crew"), { PI_CACHE_RETENTION: "long" });
-		assert.deepEqual(cacheRetentionEnv(config, "bridge"), { PI_CACHE_RETENTION: "long" });
-		assert.ok(warnings.some((w) => w.includes("pi.cacheRetention.bridge")));
+		assert.deepEqual(cacheRetentionEnv(config, "dispatch"), { PI_CACHE_RETENTION: "long" });
+		assert.ok(warnings.some((w) => w.includes("pi.cacheRetention.dispatch")));
 	});
 });
 

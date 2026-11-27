@@ -18,6 +18,8 @@ export interface HandlerContext {
 	onClose(cleanup: () => void): void;
 	/** Run after this request's response is written (e.g. to stream replayed events after the result). */
 	afterResponse(fn: () => void): void;
+	/** The method name as the client sent it: differs from the handler's name for a legacy alias (`bridge.subscribe`). */
+	calledAs?: string;
 }
 
 export type Handler<M extends HelmMethod> = (

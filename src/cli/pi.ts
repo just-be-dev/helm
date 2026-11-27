@@ -130,7 +130,7 @@ export async function piVersion(pi: string, env: NodeJS.ProcessEnv): Promise<str
 
 /**
  * The environment for a Pi process the CLI starts: the caller's, without the Helm variables
- * that identify a child (a stale HELM_TOKEN or HELM_ROLE must not leak into the bridge or into
+ * that identify a child (a stale HELM_TOKEN or HELM_ROLE must not leak into Dispatch or into
  * `helm open`), plus `extra`.
  */
 export function piEnv(env: NodeJS.ProcessEnv, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {

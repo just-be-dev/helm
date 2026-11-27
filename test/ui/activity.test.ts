@@ -1,5 +1,5 @@
 /**
- * The bridge's activity widget and `/activity` text (pure), and `ActivitySync` against a fake
+ * Dispatch's activity widget and `/activity` text (pure), and `ActivitySync` against a fake
  * client: subscribe, take pushes, re-subscribe after a reconnect, and an old helmd.
  */
 

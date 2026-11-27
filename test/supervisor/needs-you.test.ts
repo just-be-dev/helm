@@ -150,7 +150,7 @@ describe("needs-you answers: helmd", () => {
 		const delivered = child.received.find((r) => r.text.includes("needs-you item `db`"))?.text ?? "";
 		assert.match(delivered, /^\[helm\] The user answered/);
 		assert.match(delivered, /They picked: \*\*Blue\/green\*\*/);
-		// The captain's reply counts as an answer to the user (shown in the bridge).
+		// The captain's reply counts as an answer to the user (shown in Dispatch).
 		const reply = await h.event("captain.reply", (e) => e.inReplyTo === answered.send.messageId);
 		assert.equal(reply.inReplyToUser, true);
 

@@ -7,8 +7,8 @@
  * - `cloudflare-workers-ai`: `{ type: "api_key", key: <API key>, env: { CLOUDFLARE_ACCOUNT_ID } }`.
  * - `cloudflare-ai-gateway` (only while a gateway id is set): `{ type: "api_key", key: <gateway
  *   token, else the Cloudflare API key>, env: { CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID } }`.
- *   Pi's gateway provider sends that key as `cf-aig-authorization` and the bridge's classifier reads
- *   the gateway id and that header from it (see `src/extension/bridge/classifier.ts`). Without a
+ *   Pi's gateway provider sends that key as `cf-aig-authorization` and Dispatch's classifier reads
+ *   the gateway id and that header from it (see `src/extension/dispatch/classifier.ts`). Without a
  *   separate token the Cloudflare API key authenticates to the gateway, as with Pi's own gateway
  *   provider. A gateway key equal to the API key therefore reads back as "no separate token".
  * - `openrouter`, `typesafe`: `{ type: "api_key", key }`. An OAuth `openrouter` credential

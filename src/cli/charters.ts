@@ -11,7 +11,7 @@
 import type { HelmClient } from "../client/index.ts";
 import { type CharterInfo, findCharter } from "../protocol/charters.ts";
 import { loadConfig } from "../store/config.ts";
-import { runInteractive } from "./bridge.ts";
+import { runInteractive } from "./dispatch.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
 

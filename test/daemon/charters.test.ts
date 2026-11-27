@@ -75,7 +75,10 @@ describe("charters: helmd", () => {
 		cleanup();
 	});
 
-	async function connect(role: "cli" | "bridge" | "captain" | "crew" = "cli", threadId?: string): Promise<HelmClient> {
+	async function connect(
+		role: "cli" | "dispatch" | "captain" | "crew" = "cli",
+		threadId?: string,
+	): Promise<HelmClient> {
 		if (!daemon) throw new Error("boot first");
 		const client = await HelmClient.connect({
 			socketPath: daemon.paths.socket,
@@ -243,7 +246,7 @@ describe("charters: helmd", () => {
 		assert.deepEqual([main.env, main.args], [{}, ["auth", "login", "openai-codex"]]);
 	});
 
-	it("captains and crew cannot reach charters; the bridge may only list them", async () => {
+	it("captains and crew cannot reach charters; Dispatch may only list them", async () => {
 		for (const method of Object.keys(METHOD_ROLES).filter((m) => m.startsWith("charter."))) {
 			const roles = METHOD_ROLES[method as keyof typeof METHOD_ROLES];
 			assert.ok(!roles.includes("captain") && !roles.includes("crew"), `${method} is not for agents`);
@@ -267,10 +270,10 @@ describe("charters: helmd", () => {
 			asCaptain.request("captain.update", { captainId: "board", patch: { charter: "personal" } }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
-		const bridge = await connect("bridge");
-		assert.equal((await bridge.request("charter.list", {})).charters.length, 2);
+		const dispatch = await connect("dispatch");
+		assert.equal((await dispatch.request("charter.list", {})).charters.length, 2);
 		await assert.rejects(
-			bridge.request("charter.create", { name: "Sneaky" }),
+			dispatch.request("charter.create", { name: "Sneaky" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		await waitFor(() => daemon?.ctx.store.getThread(thread.id)?.state === "idle");

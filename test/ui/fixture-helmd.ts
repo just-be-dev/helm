@@ -1,9 +1,9 @@
 /**
  * Manual check helper: run a helmd that serves fixture captains, digests, threads and
- * transcripts, so the bridge UI can be looked at in the real `pi` TUI without a model call.
+ * transcripts, so the Dispatch UI can be looked at in the real `pi` TUI without a model call.
  *
  *   HELM_HOME=$(mktemp -d) node test/ui/fixture-helmd.ts [design|many|empty] [--tick]
- *   HELM_HOME=... HELM_ROLE=bridge pi -e ./src/extension/index.ts --no-extensions …
+ *   HELM_HOME=... HELM_ROLE=dispatch pi -e ./src/extension/index.ts --no-extensions …
  *
  * `--tick` changes a thread state and a digest every few seconds (to watch live updates).
  * Stops on SIGINT/SIGTERM. Never point HELM_HOME at the real ~/.helm.

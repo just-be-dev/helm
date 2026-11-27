@@ -128,7 +128,7 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
 		`${plural(n.captains, "captain")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
-		`usage (captains and crew; not the bridge or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · $${u.costUsd.toFixed(2)}`,
+		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · $${u.costUsd.toFixed(2)}`,
 	];
 	if (status.captains.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.captains.map((c) => c.name.length), 4));
@@ -264,7 +264,7 @@ export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boo
 		return 0;
 	}
 	if (result.captains.length === 0) {
-		io.stdout("No captains. Create one from the bridge (run `helm`).\n");
+		io.stdout("No captains. Create one from Dispatch (run `helm`).\n");
 		return 0;
 	}
 	const lines = result.captains.map(({ captain, digest, crew }) => {
@@ -438,7 +438,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from the bridge.${created.captain.charter ? ` It sails under the ${created.captain.charter} charter (${created.captain.charterChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --charter <id>.` : ""}\n`,
+						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from Dispatch.${created.captain.charter ? ` It sails under the ${created.captain.charter} charter (${created.captain.charterChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --charter <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);
@@ -547,29 +547,29 @@ export async function worktreesCommand(
 	);
 }
 
-/** `helm bridge status|stop`: the bridge helmd hosts for the Helm app (WP10). */
-export async function bridgeCommand(io: CliIO, action: string | undefined, opts: { json: boolean }): Promise<number> {
-	if (action !== "status" && action !== "stop") throw new CliError("usage: helm bridge status|stop");
+/** `helm dispatch status|stop`: the Dispatch that helmd hosts for the Helm app (WP10). */
+export async function dispatchCommand(io: CliIO, action: string | undefined, opts: { json: boolean }): Promise<number> {
+	if (action !== "status" && action !== "stop") throw new CliError("usage: helm dispatch status|stop");
 	return withClient(
 		io,
 		async (client) => {
 			if (action === "stop") {
-				const { stopped } = await client.request("bridge.stop", {});
+				const { stopped } = await client.request("dispatch.stop", {});
 				if (opts.json) printJson(io, { stopped });
-				else io.stdout(stopped ? "stopped the hosted bridge\n" : "the hosted bridge was not running\n");
+				else io.stdout(stopped ? "stopped the hosted Dispatch\n" : "the hosted Dispatch was not running\n");
 				return 0;
 			}
-			const { state } = await client.request("bridge.state", {});
+			const { state } = await client.request("dispatch.state", {});
 			if (opts.json) {
 				printJson(io, state);
 				return 0;
 			}
-			const lines = [`hosted bridge  ${state.status}${state.busy ? " (in a turn)" : ""}`];
-			if (state.pid !== undefined) lines.push(`pid            ${state.pid}`);
-			if (state.sessionFile) lines.push(`session        ${state.sessionFile}`);
-			lines.push(`app clients    ${state.subscribers}`);
-			if (state.dialogs.length > 0) lines.push(`dialogs        ${plural(state.dialogs.length, "open dialog")}`);
-			if (state.error) lines.push(`error          ${state.error}`);
+			const lines = [`hosted Dispatch  ${state.status}${state.busy ? " (in a turn)" : ""}`];
+			if (state.pid !== undefined) lines.push(`pid              ${state.pid}`);
+			if (state.sessionFile) lines.push(`session          ${state.sessionFile}`);
+			lines.push(`app clients      ${state.subscribers}`);
+			if (state.dialogs.length > 0) lines.push(`dialogs          ${plural(state.dialogs.length, "open dialog")}`);
+			if (state.error) lines.push(`error            ${state.error}`);
 			io.stdout(`${lines.join("\n")}\n`);
 			return 0;
 		},
@@ -578,21 +578,21 @@ export async function bridgeCommand(io: CliIO, action: string | undefined, opts:
 }
 
 /**
- * Before the terminal bridge opens the bridge session: two Pi processes must not write it. A
- * hosted bridge nobody watches is stopped; one the Helm app has open refuses the terminal.
+ * Before the terminal Dispatch opens the Dispatch session: two Pi processes must not write it. A
+ * hosted Dispatch nobody watches is stopped; one the Helm app has open refuses the terminal.
  */
-export async function claimBridgeFromHost(client: HelmClient): Promise<void> {
-	let state: Awaited<ReturnType<typeof client.request<"bridge.state">>>["state"];
+export async function claimDispatchFromHost(client: HelmClient): Promise<void> {
+	let state: Awaited<ReturnType<typeof client.request<"dispatch.state">>>["state"];
 	try {
-		({ state } = await client.request("bridge.state", {}));
+		({ state } = await client.request("dispatch.state", {}));
 	} catch {
-		return; // an older helmd without the bridge host
+		return; // an older helmd without the Dispatch host
 	}
 	if (state.status !== "ready" && state.status !== "starting") return;
 	if (state.subscribers > 0 || state.busy || state.dialogs.length > 0) {
 		throw new CliError(
-			"the Helm app has the bridge open. Close the app (or run `helm bridge stop`) first, so two Pi processes do not write the same session.",
+			"the Helm app has Dispatch open. Close the app (or run `helm dispatch stop`) first, so two Pi processes do not write the same session.",
 		);
 	}
-	await client.request("bridge.stop", {});
+	await client.request("dispatch.stop", {});
 }

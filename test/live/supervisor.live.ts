@@ -76,7 +76,7 @@ describe("supervisor against the real pi", () => {
 				}),
 			],
 		});
-		client = await HelmClient.connect({ socketPath: daemon.paths.socket, hello: { role: "bridge" } });
+		client = await HelmClient.connect({ socketPath: daemon.paths.socket, hello: { role: "dispatch" } });
 		const events: HelmEvent[] = [];
 		await client.subscribe({ sinceSeq: 0 }, (e) => events.push(e));
 		const find = <T extends HelmEvent["type"]>(type: T, pred: (e: Extract<HelmEvent, { type: T }>) => boolean) =>
@@ -99,7 +99,7 @@ describe("supervisor against the real pi", () => {
 		const first = await find("captain.reply", (e) => e.captainId === created.captain.id);
 		console.log("captain first reply:", first.text);
 		assert.match(first.text, /READY/);
-		// WP7: a firstMessage is delivered as the user's message, so its answer shows in the bridge.
+		// WP7: a firstMessage is delivered as the user's message, so its answer shows in Dispatch.
 		assert.equal(first.inReplyToUser, true);
 
 		const crew = await client.request("thread.start", {

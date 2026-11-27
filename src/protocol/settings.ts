@@ -1,10 +1,10 @@
 /**
- * Settings the Helm app edits through helmd: the provider credentials the bridge router's
+ * Settings the Helm app edits through helmd: the provider credentials the Dispatch router's
  * classifier needs (`settings.get`, `settings.setCredentials`).
  *
  * Storage (helmd's `src/daemon/settings/`): Pi's own `auth.json` (`$PI_CODING_AGENT_DIR`, default
  * `~/.pi/agent`), as API-key credentials with an `env` object, the format `/login` writes. Pi reads
- * it in every Pi process, the bridge started from a terminal included, and re-reads it when the
+ * it in every Pi process, Dispatch started from a terminal included, and re-reads it when the
  * file changes, so no restart is needed. Stored values win over environment variables (Pi's own
  * precedence); the Cloudflare account and gateway ids fall back to the environment per field.
  *
@@ -40,7 +40,7 @@ export interface CredentialStatus {
 	stored: boolean;
 	/** The stored value, for non-secret fields only (account and gateway ids). Never for secrets. */
 	value?: string;
-	/** helmd's own environment sets `env` (the bridge the app hosts inherits it). */
+	/** helmd's own environment sets `env` (Dispatch the app hosts inherits it). */
 	environment: boolean;
 	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth" (`/login openrouter`). */
 	storedKind?: "oauth";
@@ -49,7 +49,7 @@ export interface CredentialStatus {
 /**
  * A classifier candidate (`router.classifiers`) as far as helmd can tell from stored credentials
  * and its own environment. Only a Pi process can say whether Pi knows the model and whether a call
- * works: `/helm-doctor --live` in the bridge.
+ * works: `/helm-doctor --live` in Dispatch.
  */
 export interface ClassifierCandidateStatus {
 	/** "provider/id" as configured. */

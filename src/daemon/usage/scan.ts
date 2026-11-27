@@ -7,7 +7,7 @@
 /** What a ledger row counts. `classifier` rows carry calls only. */
 export type RowKind = "turn" | "compaction" | "classifier";
 /** Whose session a source is. */
-export type SessionRole = "bridge" | "captain" | "crew";
+export type SessionRole = "dispatch" | "captain" | "crew";
 
 /** Usage of one hour, model and kind: the unit the ledger stores. */
 export interface UsageRow {

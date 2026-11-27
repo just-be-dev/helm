@@ -162,7 +162,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		add(
 			"helmd",
 			"ok",
-			`not running${pid ? ` (stale pid file ${pid})` : ""}; the bridge or \`helm daemon start\` starts it`,
+			`not running${pid ? ` (stale pid file ${pid})` : ""}; Dispatch or \`helm daemon start\` starts it`,
 		);
 	}
 
@@ -172,7 +172,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		if (list.code === 0) {
 			const available = parseModelList(list.stdout);
 			const wanted: Array<[string, string]> = [
-				["bridge", config.models.bridge],
+				["dispatch", config.models.dispatch],
 				["captain", config.models.captain],
 				["crew coding", config.models.crew.coding],
 				["crew simple", config.models.crew.simple],
@@ -207,7 +207,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 			ready.length ? "ok" : "warn",
 			ready.length
 				? `ready: ${ready.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""}`
-				: `none (${missing.join(", ")}): every message escalates to the bridge model`,
+				: `none (${missing.join(", ")}): every message escalates to the Dispatch model`,
 		);
 	}
 	if (pi) checks.push(...(await charterChecks(io, pi, config)));

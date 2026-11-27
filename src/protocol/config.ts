@@ -10,11 +10,11 @@ import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLeve
 /** The config file as written by the user: every field optional, models as "provider/id" strings. */
 export interface HelmConfigFile {
 	models?: {
-		bridge?: string;
+		dispatch?: string;
 		captain?: string;
 		crew?: { coding?: string; simple?: string; trivial?: string };
-		/** The bridge's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
-		bridgeThinking?: string;
+		/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
+		dispatchThinking?: string;
 	};
 	router?: {
 		classifiers?: string[];
@@ -46,7 +46,7 @@ export interface HelmConfigFile {
 	pi?: {
 		/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
 		command?: string;
-		/** Extra arguments appended to the command line of every Pi helm starts (bridge and children). */
+		/** Extra arguments appended to the command line of every Pi helm starts (dispatch and children). */
 		extraArgs?: string[];
 		/** Arguments for captain children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
 		captainArgs?: string[];
@@ -55,11 +55,11 @@ export interface HelmConfigFile {
 		/**
 		 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
 		 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
-		 * "default" leaves the variable alone. Defaults: captain and bridge "long", crew "default".
+		 * "default" leaves the variable alone. Defaults: captain and dispatch "long", crew "default".
 		 */
-		cacheRetention?: { captain?: CacheRetention; crew?: CacheRetention; bridge?: CacheRetention };
+		cacheRetention?: { captain?: CacheRetention; crew?: CacheRetention; dispatch?: CacheRetention };
 	};
-	/** Helm's background compaction of captain, crew and bridge sessions (docs/guide.md "Compaction"). */
+	/** Helm's background compaction of captain, crew and Dispatch sessions (docs/guide.md "Compaction"). */
 	compaction?: CompactionConfigFile;
 	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
 	dev?: {
@@ -111,7 +111,7 @@ export interface CompactionConfigFile {
 	waitSeconds?: number;
 	captain?: CompactionRoleFile;
 	crew?: CompactionRoleFile;
-	bridge?: CompactionRoleFile;
+	dispatch?: CompactionRoleFile;
 }
 
 export interface CompactionRoleConfig {
@@ -132,7 +132,7 @@ export interface CompactionConfig {
 	waitSeconds: number;
 	captain: CompactionRoleConfig;
 	crew: CompactionRoleConfig;
-	bridge: CompactionRoleConfig;
+	dispatch: CompactionRoleConfig;
 }
 
 /** The compaction settings of one role: the shared values with the role's overrides applied. */
@@ -150,16 +150,16 @@ export interface CompactionSettings {
 	idleCompactMinTokens: number;
 }
 
-export const COMPACTION_ROLES = ["captain", "crew", "bridge"] as const;
+export const COMPACTION_ROLES = ["captain", "crew", "dispatch"] as const;
 export type CompactionRole = (typeof COMPACTION_ROLES)[number];
 
 /** The resolved config: defaults applied. */
 export interface HelmConfig {
 	models: {
-		bridge: string;
+		dispatch: string;
 		captain: string;
 		crew: { coding: string; simple: string; trivial: string };
-		bridgeThinking?: ThinkingLevel;
+		dispatchThinking?: ThinkingLevel;
 	};
 	router: {
 		classifiers: string[];
@@ -178,7 +178,7 @@ export interface HelmConfig {
 	digest: { widgetLines: number };
 	attachments: AttachmentLimits;
 	/**
-	 * `extraArgs` go to every Pi helm starts (bridge and children); `captainArgs` and `crewArgs`
+	 * `extraArgs` go to every Pi helm starts (dispatch and children); `captainArgs` and `crewArgs`
 	 * (WP7) only to captain or crew children, after `extraArgs`.
 	 */
 	pi: {
@@ -186,7 +186,7 @@ export interface HelmConfig {
 		extraArgs: string[];
 		captainArgs: string[];
 		crewArgs: string[];
-		cacheRetention: Record<"captain" | "crew" | "bridge", CacheRetention>;
+		cacheRetention: Record<"captain" | "crew" | "dispatch", CacheRetention>;
 	};
 	compaction: CompactionConfig;
 	dev: {
@@ -202,7 +202,7 @@ export interface HelmConfig {
 
 export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
-		bridge: "anthropic/claude-sonnet-5-5",
+		dispatch: "anthropic/claude-sonnet-5-5",
 		captain: "anthropic/claude-opus-5-5",
 		crew: {
 			coding: "anthropic/claude-opus-5-5",
@@ -236,7 +236,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		extraArgs: [],
 		captainArgs: [],
 		crewArgs: [],
-		cacheRetention: { captain: "long", crew: "default", bridge: "long" },
+		cacheRetention: { captain: "long", crew: "default", dispatch: "long" },
 	},
 	compaction: {
 		enabled: true,
@@ -246,7 +246,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		waitSeconds: 60,
 		captain: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 50, idleCompactMinTokens: 60_000 },
 		crew: { startTokens: 70_000, swapTokens: 100_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
-		bridge: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
+		dispatch: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
 	},
 	dev: {
 		liveReload: true,
@@ -266,17 +266,53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Config keys from before Dispatch was renamed (it was "the bridge"), as [section path, legacy key,
+ * current key]. `resolveConfig` reads a legacy key when the current one is absent; the file is
+ * never rewritten.
+ */
+export const LEGACY_CONFIG_KEYS: ReadonlyArray<readonly [section: readonly string[], legacy: string, current: string]> =
+	[
+		[["models"], "bridge", "dispatch"],
+		[["models"], "bridgeThinking", "dispatchThinking"],
+		[["pi", "cacheRetention"], "bridge", "dispatch"],
+		[["compaction"], "bridge", "dispatch"],
+	];
+
+/**
+ * A copy of a parsed config file with each legacy key (`LEGACY_CONFIG_KEYS`) under its current
+ * name. When both are set the current one wins and the legacy one is reported. The input is not
+ * changed.
+ */
+export function withLegacyConfigKeys(file: Record<string, unknown>, warnings: string[] = []): Record<string, unknown> {
+	const out = structuredClone(file);
+	for (const [sectionPath, legacy, current] of LEGACY_CONFIG_KEYS) {
+		let section: unknown = out;
+		for (const key of sectionPath) section = isRecord(section) ? section[key] : undefined;
+		if (!isRecord(section) || !Object.hasOwn(section, legacy)) continue;
+		const where = sectionPath.join(".");
+		if (Object.hasOwn(section, current)) {
+			warnings.push(`config.json: ignoring ${where}.${legacy} (the old name of ${where}.${current}, which is set)`);
+		} else {
+			section[current] = section[legacy];
+		}
+		delete section[legacy];
+	}
+	return out;
+}
+
+/**
  * Apply defaults to a parsed config file. Fields of the wrong type are ignored (and reported
  * in `warnings`) rather than failing, so a typo never stops helmd.
  */
-export function resolveConfig(file: unknown): { config: HelmConfig; warnings: string[] } {
+export function resolveConfig(input: unknown): { config: HelmConfig; warnings: string[] } {
 	const warnings: string[] = [];
 	const config = structuredClone(DEFAULT_CONFIG);
-	if (file === undefined || file === null) return { config, warnings };
-	if (!isRecord(file)) {
+	if (input === undefined || input === null) return { config, warnings };
+	if (!isRecord(input)) {
 		warnings.push("config.json: expected an object; using defaults");
 		return { config, warnings };
 	}
+	const file = withLegacyConfigKeys(input, warnings);
 
 	const take = <T>(path: string, value: unknown, check: (v: unknown) => v is T, apply: (v: T) => void): void => {
 		if (value === undefined) return;
@@ -301,7 +337,7 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		if (value === undefined) return undefined;
 		if (isRecord(value)) {
 			const known = Object.keys(DEFAULT_CONFIG[name as keyof HelmConfig]);
-			unknownKeys(name, value, name === "models" ? [...known, "bridgeThinking"] : known);
+			unknownKeys(name, value, name === "models" ? [...known, "dispatchThinking"] : known);
 			return value;
 		}
 		warnings.push(`config.json: ignoring ${name} (expected an object)`);
@@ -310,17 +346,17 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 
 	const models = section("models");
 	if (models) {
-		take("models.bridge", models.bridge, isModel, (v) => {
-			config.models.bridge = v;
+		take("models.dispatch", models.dispatch, isModel, (v) => {
+			config.models.dispatch = v;
 		});
 		take("models.captain", models.captain, isModel, (v) => {
 			config.models.captain = v;
 		});
-		if (models.bridgeThinking !== undefined) {
-			if (isThinking(models.bridgeThinking)) config.models.bridgeThinking = models.bridgeThinking;
+		if (models.dispatchThinking !== undefined) {
+			if (isThinking(models.dispatchThinking)) config.models.dispatchThinking = models.dispatchThinking;
 			else
 				warnings.push(
-					`config.json: ignoring models.bridgeThinking (one of ${THINKING_LEVELS.join(", ")}; got ${JSON.stringify(models.bridgeThinking)})`,
+					`config.json: ignoring models.dispatchThinking (one of ${THINKING_LEVELS.join(", ")}; got ${JSON.stringify(models.dispatchThinking)})`,
 				);
 		}
 		if (isRecord(models.crew)) {
@@ -413,8 +449,8 @@ export function resolveConfig(file: unknown): { config: HelmConfig; warnings: st
 		});
 		const retention = pi.cacheRetention;
 		if (isRecord(retention)) {
-			unknownKeys("pi.cacheRetention", retention, ["captain", "crew", "bridge"]);
-			for (const role of ["captain", "crew", "bridge"] as const) {
+			unknownKeys("pi.cacheRetention", retention, ["captain", "crew", "dispatch"]);
+			for (const role of ["captain", "crew", "dispatch"] as const) {
 				take(
 					`pi.cacheRetention.${role}`,
 					retention[role],
@@ -564,7 +600,7 @@ export function compactionSettings(config: HelmConfig, role: CompactionRole): Co
 }
 
 /** `PI_CACHE_RETENTION` for a role's Pi process (empty for "default": Pi's own choice stands). */
-export function cacheRetentionEnv(config: HelmConfig, role: "captain" | "crew" | "bridge"): Record<string, string> {
+export function cacheRetentionEnv(config: HelmConfig, role: "captain" | "crew" | "dispatch"): Record<string, string> {
 	const value = config.pi.cacheRetention?.[role] ?? DEFAULT_CONFIG.pi.cacheRetention[role] ?? "default";
 	return value === "default" ? {} : { [ENV.cacheRetention]: value };
 }

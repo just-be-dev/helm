@@ -1,15 +1,15 @@
 /**
- * Helm extension, ui module (WP4): what the user sees in the bridge.
+ * Helm extension, ui module (WP4): what the user sees in Dispatch.
  *
  * - The digest widget above the editor and the footer status (`UI_KEYS`), kept current from
  *   helmd events by `UiSync`.
  * - `/digest [captain]`, `/helm` (dashboard overlay; a text dashboard under an RPC host),
  *   `/thread <id>` (`UI_COMMANDS`).
- * - Message and entry renderers for the bridge module's items (`HELM_MESSAGE`) and our own views.
+ * - Message and entry renderers for the Dispatch module's items (`HELM_MESSAGE`) and our own views.
  *
  * Nothing here opens a socket or starts a timer during the extension factory: the sync starts in
  * `session_start` and stops on shutdown (`helm.onShutdown`). Every handler catches its own
- * errors, so helmd being down, a dropped socket, or a `/reload` never breaks the bridge.
+ * errors, so helmd being down, a dropped socket, or a `/reload` never breaks Dispatch.
  */
 
 import { randomUUID } from "node:crypto";
@@ -57,7 +57,7 @@ const RPC_PUSH_MS = 250;
 class OfflineError extends Error {}
 
 /** Everything that lives for one session runtime. */
-class BridgeUi {
+class DispatchUi {
 	readonly sync: UiSync;
 	readonly activity: ActivitySync;
 	private readonly ctx: ExtensionContext;
@@ -188,11 +188,11 @@ class BridgeUi {
 }
 
 export function register(pi: ExtensionAPI, helm: HelmExtension): void {
-	let ui: BridgeUi | undefined;
+	let ui: DispatchUi | undefined;
 
-	const startUi = (ctx: ExtensionContext): BridgeUi => {
+	const startUi = (ctx: ExtensionContext): DispatchUi => {
 		if (!ui) {
-			ui = new BridgeUi(helm, ctx);
+			ui = new DispatchUi(helm, ctx);
 			ui.start();
 		}
 		return ui;
@@ -215,7 +215,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		await current?.stop();
 	});
 
-	/** Put a view into the bridge thread. Entries stay out of the model's context. */
+	/** Put a view into the Dispatch thread. Entries stay out of the model's context. */
 	const show: Show = (ctx, type, data, text) => {
 		pi.appendEntry(type, data);
 		// RPC hosts do not run renderers: give them the text too.
@@ -319,7 +319,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
  * `/activity [thread]`: what running threads are doing. In the TUI a live overlay (Enter shows a
  * thread's steps); elsewhere the same as text through `ui.notify` (nothing goes into the thread).
  */
-async function activityCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: string): Promise<void> {
+async function activityCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: string): Promise<void> {
 	ui.client(); // fail fast when offline
 	if (ui.activity.unsupported)
 		throw new Error("This helmd has no activity yet; restart it (helm daemon stop, then start).");
@@ -345,7 +345,11 @@ async function activityCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: 
 }
 
 /** Answer one item through helmd; the confirmation the overlay and the command show. */
-async function answerNeed(ui: BridgeUi, entry: NeedEntry, answer: { option?: string; text?: string }): Promise<string> {
+async function answerNeed(
+	ui: DispatchUi,
+	entry: NeedEntry,
+	answer: { option?: string; text?: string },
+): Promise<string> {
 	const params: { captainId: string; itemId: string; option?: string; text?: string } = {
 		captainId: entry.captainId,
 		itemId: entry.item.id,
@@ -363,7 +367,7 @@ async function answerNeed(ui: BridgeUi, entry: NeedEntry, answer: { option?: str
  * through \`ui.notify\` outside the TUI). An item id: the overlay on that item. An id and words:
  * answer at once, as the option whose label the words match, else as text.
  */
-async function needsCommand(ui: BridgeUi, ctx: ExtensionContext, arg: string, show: Show): Promise<void> {
+async function needsCommand(ui: DispatchUi, ctx: ExtensionContext, arg: string, show: Show): Promise<void> {
 	const [ref = "", ...words] = arg.split(/\s+/).filter(Boolean);
 	const entries = needEntries(ui.captains());
 	const entry = ref ? entries.find((e) => e.item.id === ref) : undefined;
@@ -409,7 +413,7 @@ async function pick<T>(ctx: ExtensionCommandContext, title: string, options: T[]
 	return choice === undefined ? undefined : options[labels.indexOf(choice)];
 }
 
-async function digestCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: string, show: Show): Promise<void> {
+async function digestCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: string, show: Show): Promise<void> {
 	let captainId: string | undefined;
 	if (arg) {
 		const matches = matchCaptains(ui.captains(), arg);
@@ -435,11 +439,11 @@ async function digestCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: st
 	show(ctx, UI_ENTRY.digest, data, markdown);
 }
 
-async function readThreadView(ui: BridgeUi, threadId: string, limit: number): Promise<ThreadReadResult> {
+async function readThreadView(ui: DispatchUi, threadId: string, limit: number): Promise<ThreadReadResult> {
 	return ui.client().request("thread.read", { threadId, transcript: true, limit });
 }
 
-async function printThread(ui: BridgeUi, ctx: ExtensionContext, threadId: string, show: Show): Promise<void> {
+async function printThread(ui: DispatchUi, ctx: ExtensionContext, threadId: string, show: Show): Promise<void> {
 	const result = await readThreadView(ui, threadId, THREAD_PRINT_LIMIT);
 	const items = result.transcript?.items ?? [];
 	const data: ThreadViewData = { thread: result.thread, items, fetchedAt: new Date().toISOString() };
@@ -448,7 +452,7 @@ async function printThread(ui: BridgeUi, ctx: ExtensionContext, threadId: string
 	show(ctx, UI_ENTRY.thread, data, text);
 }
 
-async function threadCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: string, show: Show): Promise<void> {
+async function threadCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: string, show: Show): Promise<void> {
 	ui.client(); // fail fast when offline
 	const threads = await ui.threads();
 	let chosen: Thread | undefined;
@@ -465,8 +469,8 @@ async function threadCommand(ui: BridgeUi, ctx: ExtensionCommandContext, arg: st
 }
 
 /**
- * The user messages a captain from the dashboard. Through the bridge's router when the bridge
- * module runs in this process (it always does in a bridge): one routed item in the thread (so the
+ * The user messages a captain from the dashboard. Through Dispatch's router when Dispatch
+ * module runs in this process (it always does in a Dispatch): one routed item in the thread (so the
  * captain's reply there has its context), a `routing.log` decision (step "command"), and `/reroute`
  * can move it. Without it, send and show the item here. Returns the dashboard's status text.
  */
@@ -501,7 +505,7 @@ export async function sendFromDashboard(
 function dashboardActions(
 	pi: ExtensionAPI,
 	helm: HelmExtension,
-	ui: BridgeUi,
+	ui: DispatchUi,
 	ctx: ExtensionContext,
 	show: Show,
 ): DashboardActions {
@@ -539,7 +543,7 @@ function dashboardActions(
 async function helmCommand(
 	pi: ExtensionAPI,
 	helm: HelmExtension,
-	ui: BridgeUi,
+	ui: DispatchUi,
 	ctx: ExtensionCommandContext,
 	show: Show,
 ): Promise<void> {

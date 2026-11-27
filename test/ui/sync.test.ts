@@ -42,7 +42,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 	const connect = async () => {
 		const client = await HelmClient.connect({
 			socketPath: helmPaths(home, testEnv(home)).socket,
-			hello: { role: "bridge" },
+			hello: { role: "dispatch" },
 			backoff: { initialMs: 20, maxMs: 100 },
 			requestTimeoutMs: 2000,
 		});
@@ -137,7 +137,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		assert.equal(s.snapshot.captains.length, 3, "the last picture is kept");
 		assert.notEqual(s.snapshot.syncedAt, undefined);
 
-		// Changes made while the bridge could not see them.
+		// Changes made while Dispatch could not see them.
 		w.captains = w.captains.filter((c) => c.captainId !== "gatekeeper");
 		await startHelmd(w);
 		await waitFor(() => s.snapshot.connection === "live" && s.snapshot.captains.length === 2, 8000);

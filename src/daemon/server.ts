@@ -26,8 +26,9 @@ import {
 	isHelmMethod,
 	METHOD_ROLES,
 	PROTOCOL_VERSION,
+	resolveMethodAlias,
 } from "../protocol/methods.ts";
-import { HELM_ROLES } from "../protocol/model.ts";
+import { resolveRole } from "../protocol/model.ts";
 import type { ConnectionInfo, DaemonContext } from "./context.ts";
 import type { HandlerContext } from "./registry.ts";
 
@@ -184,7 +185,9 @@ export class HelmServer {
 			} else {
 				const info = conn.info;
 				if (!info) throw new HelmError(ErrorCode.Unauthorized, "send hello first");
-				if (!isHelmMethod(method)) throw new HelmError(ErrorCode.MethodNotFound, `unknown method ${method}`);
+				const calledAs = method;
+				method = resolveMethodAlias(method);
+				if (!isHelmMethod(method)) throw new HelmError(ErrorCode.MethodNotFound, `unknown method ${calledAs}`);
 				if (!METHOD_ROLES[method].includes(info.role)) {
 					throw new HelmError(ErrorCode.Forbidden, `${info.role} connections may not call ${method}`);
 				}
@@ -197,6 +200,7 @@ export class HelmServer {
 						else conn.cleanups.push(cleanup);
 					},
 					afterResponse: (fn) => afterResponse.push(fn),
+					calledAs,
 				};
 				result = await this.ctx.handlers.dispatch(method, params, hctx);
 			}
@@ -219,18 +223,20 @@ export class HelmServer {
 				{ protocolVersion: PROTOCOL_VERSION },
 			);
 		}
-		if (!HELM_ROLES.includes(params.role)) throw new HelmError(ErrorCode.InvalidParams, `unknown role ${params.role}`);
+		// A legacy role name (`bridge`) is the role it stands for.
+		const role = resolveRole(params.role);
+		if (!role) throw new HelmError(ErrorCode.InvalidParams, `unknown role ${params.role}`);
 
-		const info: ConnectionInfo = { id: randomUUID(), role: params.role };
+		const info: ConnectionInfo = { id: randomUUID(), role };
 		if (typeof params.client?.pid === "number") info.pid = params.client.pid;
 		if (typeof params.client?.name === "string") info.clientName = params.client.name;
 		const result: HelloResult = {
 			protocolVersion: PROTOCOL_VERSION,
 			daemon: this.ctx.info,
 			connectionId: info.id,
-			role: params.role,
+			role,
 		};
-		if (params.role === "captain" || params.role === "crew") {
+		if (role === "captain" || role === "crew") {
 			const { threadId, token } = params;
 			if (!threadId || !token || !this.ctx.tokens.verify(threadId, token)) {
 				throw new HelmError(ErrorCode.Unauthorized, "invalid thread id or token");
@@ -238,11 +244,8 @@ export class HelmServer {
 			const thread = this.ctx.store.getThread(threadId);
 			const captain = thread ? this.ctx.store.getCaptain(thread.captainId) : undefined;
 			if (!thread || !captain) throw new HelmError(ErrorCode.Unauthorized, `unknown thread ${threadId}`);
-			if (thread.role !== params.role) {
-				throw new HelmError(
-					ErrorCode.Unauthorized,
-					`thread ${threadId} is a ${thread.role} thread, not ${params.role}`,
-				);
+			if (thread.role !== role) {
+				throw new HelmError(ErrorCode.Unauthorized, `thread ${threadId} is a ${thread.role} thread, not ${role}`);
 			}
 			info.threadId = thread.id;
 			info.captainId = captain.id;

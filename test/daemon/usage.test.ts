@@ -214,11 +214,11 @@ describe("usage: the ledger", () => {
 		filter: (r: ReturnType<UsageLedger["rows"]> extends Iterable<infer R> ? R : never) => boolean = () => true,
 	) => Math.round([...ledger.rows()].filter(filter).reduce((s, r) => s + r.costUsd, 0) * 1e6) / 1e6;
 
-	it("backfills existing sessions, the bridge and the routing log on its first read", () => {
+	it("backfills existing sessions, Dispatch and the routing log on its first read", () => {
 		const paths = helmPaths(home, {});
 		write(session("board", "board-captain"), [assistant(at(0, 9), OPUS, 1), held(at(0, 9, 30), 0.1)]);
 		write(session("board", "board-3"), [assistant(at(0, 10), SONNET, 0.5)]);
-		write(join(paths.bridgeSessions, "2026-11-25_x.jsonl"), [assistant(at(0, 11), SONNET, 0.2)]);
+		write(join(paths.dispatchSessions, "2026-11-25_x.jsonl"), [assistant(at(0, 11), SONNET, 0.2)]);
 		write(join(home, "routing.1.jsonl"), [
 			{
 				kind: "decision",
@@ -246,7 +246,7 @@ describe("usage: the ledger", () => {
 		assert.equal(cost(ledger), 1.8);
 		assert.equal(rows.find((r) => r.threadId === "board-captain" && r.kind === "turn")?.role, "captain");
 		assert.equal(rows.find((r) => r.threadId === "board-3")?.role, "crew");
-		assert.equal(rows.find((r) => r.role === "bridge" && r.kind === "turn")?.costUsd, 0.2);
+		assert.equal(rows.find((r) => r.role === "dispatch" && r.kind === "turn")?.costUsd, 0.2);
 		assert.equal(
 			rows.filter((r) => r.kind === "classifier").reduce((s, r) => s + r.calls, 0),
 			2,
@@ -361,7 +361,7 @@ describe("usage: summaries", () => {
 			"captains/board/sessions/board-3.jsonl": [assistant(at(-3, 9), OPUS, 5), assistant(at(0, 14), OPUS, 3)],
 			"captains/board/sessions/board-4.jsonl": [assistant(at(-1, 9), SONNET, 1)],
 			"captains/old/sessions/old-captain.jsonl": [assistant(at(-20, 9), OPUS, 7)],
-			"bridge/sessions/b.jsonl": [assistant(at(0, 8), SONNET, 0.4)],
+			"dispatch/sessions/b.jsonl": [assistant(at(0, 8), SONNET, 0.4)],
 		};
 		for (const [rel, entries] of Object.entries(files)) {
 			mkdirSync(dirname(join(home, rel)), { recursive: true });
@@ -412,9 +412,9 @@ describe("usage: summaries", () => {
 		const role = Object.fromEntries(s.byRole.map((r) => [r.role, r]));
 		assert.deepEqual(
 			s.byRole.map((r) => r.role),
-			["bridge", "captain", "crew", "compaction", "classifier"],
+			["dispatch", "captain", "crew", "compaction", "classifier"],
 		);
-		assert.equal(role.bridge?.costUsd, 0.4);
+		assert.equal(role.dispatch?.costUsd, 0.4);
 		assert.equal(role.captain?.costUsd, 2);
 		assert.equal(role.crew?.costUsd, 9);
 		assert.equal(role.compaction?.costUsd, 0.1);
@@ -435,7 +435,7 @@ describe("usage: summaries", () => {
 			s.byCaptain.map((c) => [c.captainId, c.name, c.costUsd]),
 			[["board", "Board", 11.1]],
 		);
-		// Without charters everything is main's (the bridge and classifier included).
+		// Without charters everything is main's (Dispatch and classifier included).
 		assert.deepEqual(
 			s.byCharter?.map((c) => [c.charterId, c.costUsd]),
 			[["main", 11.5]],
@@ -505,7 +505,7 @@ describe("usage: summaries", () => {
 			old.byCaptain.map((c) => [c.name, c.archived]),
 			[["Old", true]],
 		);
-		assert.equal(old.byRole.find((r) => r.role === "bridge")?.costUsd, 0);
+		assert.equal(old.byRole.find((r) => r.role === "dispatch")?.costUsd, 0);
 	});
 });
 
@@ -526,7 +526,7 @@ describe("usage: usage.summary in helmd", () => {
 	});
 
 	it("answers the user's clients, refuses captains and crew, and checks its params", async () => {
-		assert.deepEqual([...METHOD_ROLES["usage.summary"]].sort(), ["bridge", "cli"]);
+		assert.deepEqual([...METHOD_ROLES["usage.summary"]].sort(), ["cli", "dispatch"]);
 		const file = join(home, "captains", "board", "sessions", "board-1.jsonl");
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, jsonl([assistant(new Date().toISOString(), OPUS, 1.25)]));
@@ -581,8 +581,8 @@ describe("usage: usage.summary in helmd", () => {
 		assert.equal(result.total.costUsd, 1.25);
 		assert.equal(result.byThread[0]?.name, "Fix it");
 		assert.equal(result.byCaptain[0]?.name, "Board");
-		const bridge = await connect({ role: "bridge" });
-		assert.equal((await bridge.request("usage.summary", {})).range, "7d");
+		const dispatch = await connect({ role: "dispatch" });
+		assert.equal((await dispatch.request("usage.summary", {})).range, "7d");
 		await assert.rejects(
 			cli.request("usage.summary", { range: "1y" as "7d" }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,

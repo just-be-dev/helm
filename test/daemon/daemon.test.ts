@@ -28,7 +28,7 @@ async function start(home: string, plugins: DaemonPlugin[] = []): Promise<Runnin
 	});
 }
 
-async function connect(daemon: RunningDaemon, role: "bridge" | "cli" = "bridge"): Promise<HelmClient> {
+async function connect(daemon: RunningDaemon, role: "dispatch" | "cli" = "dispatch"): Promise<HelmClient> {
 	return HelmClient.connect({
 		socketPath: daemon.paths.socket,
 		hello: { role },
@@ -101,7 +101,7 @@ describe("helmd skeleton", () => {
 			[
 				"{nope",
 				{ jsonrpc: "2.0", id: 1, method: "status", params: {} },
-				{ jsonrpc: "2.0", id: 2, method: "hello", params: { role: "bridge", protocolVersion: 999 } },
+				{ jsonrpc: "2.0", id: 2, method: "hello", params: { role: "dispatch", protocolVersion: 999 } },
 				{
 					jsonrpc: "2.0",
 					id: 3,
@@ -404,10 +404,10 @@ describe("review fixes", () => {
 	it("routing.log and routing.recent work in the skeleton; crew cannot use them", async () => {
 		const { home, cleanup } = tempHome("helmr-");
 		const daemon = await start(home);
-		const bridge = await connect(daemon, "bridge");
+		const dispatch = await connect(daemon, "dispatch");
 		const cli = await connect(daemon, "cli");
 		try {
-			const { record } = await bridge.request("routing.log", {
+			const { record } = await dispatch.request("routing.log", {
 				record: {
 					messageId: "m1",
 					text: "fix the flake",
@@ -423,7 +423,7 @@ describe("review fixes", () => {
 			assert.equal(records.length, 1);
 			assert.equal(records[0]?.kind === "decision" ? records[0].target : undefined, "board");
 		} finally {
-			await bridge.close();
+			await dispatch.close();
 			await cli.close();
 			await daemon.shutdown("end");
 			cleanup();

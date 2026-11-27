@@ -78,7 +78,7 @@ export class HelmStore {
 		ensureDir(paths.home, 0o700);
 		ensureDir(paths.runDir, 0o700);
 		ensureDir(paths.captainsDir);
-		ensureDir(paths.bridgeSessions);
+		ensureDir(paths.dispatchSessions);
 		this.load();
 	}
 

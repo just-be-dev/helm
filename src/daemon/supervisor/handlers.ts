@@ -373,7 +373,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		ctx.publish({ type: "thread.created", captainId: id, threadId: thread.id, thread });
 
 		// The first message: helm's setup note, and the user's first message when there is one
-		// (delivered as the user's, so the captain's answer shows in the bridge).
+		// (delivered as the user's, so the captain's answer shows in Dispatch).
 		const result: CaptainCreateResult = { captain, thread };
 		try {
 			if (userText) {

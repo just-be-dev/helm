@@ -15,7 +15,7 @@ export const REPORT_REPLY_MAX_CHARS = 2000;
 /**
  * A new captain's first message: who it is and how to get set up. With `userText` (the user
  * created the captain with a first message), that message follows, and the captain answers it;
- * the whole text is delivered as the user's message so the answer reaches the bridge.
+ * the whole text is delivered as the user's message so the answer reaches Dispatch.
  */
 export function firstCaptainMessage(captain: Captain, drivePath: string, userText?: string): string {
 	const lines = [

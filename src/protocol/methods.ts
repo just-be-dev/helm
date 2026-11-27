@@ -3,7 +3,7 @@
  *
  * Conventions:
  * - For a `captain` or `crew` connection, an omitted `captainId` / `threadId` means "my own"
- *   (taken from `hello`). `bridge` and `cli` connections must pass them.
+ *   (taken from `hello`). `dispatch` and `cli` connections must pass them.
  * - A `captain` connection may only change its own captain and act on its own crew threads; a
  *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
  *   the role table in `METHOD_ROLES`. Exception: captains may READ every captain through
@@ -11,7 +11,7 @@
  *   crew may read its own captain with `captain.get` and `digest.get`.
  * - `events.subscribe` from a captain or crew connection is limited to its own captain's events
  *   (plus events without a captainId).
- * - Routing log ownership: the bridge (WP3) writes every routing decision with `routing.log`;
+ * - Routing log ownership: Dispatch (WP3) writes every routing decision with `routing.log`;
  *   `captain.send` never writes routing.jsonl (its `route` is only echoed for display). An
  *   escalation that later routes appends a second decision with the same `messageId`.
  *   `routing.log` and `routing.recent` are implemented by the helmd skeleton; `routing.correct`
@@ -29,27 +29,27 @@ import type {
 } from "./activity.ts";
 import type { ImageAttachment, ImageRef } from "./attachments.ts";
 import type {
-	BridgeAbortParams,
-	BridgeAbortResult,
-	BridgeNewParams,
-	BridgeNewResult,
-	BridgeOpenParams,
-	BridgeOpenResult,
-	BridgeReadParams,
-	BridgeReadResult,
-	BridgeRespondParams,
-	BridgeRespondResult,
-	BridgeSendParams,
-	BridgeSendResult,
-	BridgeStateParams,
-	BridgeStateResult,
-	BridgeStopParams,
-	BridgeStopResult,
-	BridgeSubscribeParams,
-	BridgeSubscribeResult,
-	BridgeUnsubscribeParams,
-	BridgeUnsubscribeResult,
-} from "./bridge.ts";
+	DispatchAbortParams,
+	DispatchAbortResult,
+	DispatchNewParams,
+	DispatchNewResult,
+	DispatchOpenParams,
+	DispatchOpenResult,
+	DispatchReadParams,
+	DispatchReadResult,
+	DispatchRespondParams,
+	DispatchRespondResult,
+	DispatchSendParams,
+	DispatchSendResult,
+	DispatchStateParams,
+	DispatchStateResult,
+	DispatchStopParams,
+	DispatchStopResult,
+	DispatchSubscribeParams,
+	DispatchSubscribeResult,
+	DispatchUnsubscribeParams,
+	DispatchUnsubscribeResult,
+} from "./dispatch.ts";
 import type { HelmConfig } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
@@ -65,6 +65,7 @@ import type {
 	DigestItem,
 	DigestItemInput,
 	HelmRole,
+	LegacyHelmRole,
 	ModelRef,
 	NeedsYouRecord,
 	RoutingCorrectionRecord,
@@ -109,7 +110,8 @@ export const PROTOCOL_VERSION = 1;
 // ---------------------------------------------------------------- hello / status / config
 
 export interface HelloParams {
-	role: HelmRole;
+	/** Also accepted: a legacy name from `LEGACY_ROLE_ALIASES` (`bridge`), as the role it stands for. */
+	role: HelmRole | LegacyHelmRole;
 	protocolVersion: number;
 	/** Required for `captain` and `crew`: the thread the child runs. */
 	threadId?: string;
@@ -144,7 +146,7 @@ export interface PendingRestart {
 	reason: string;
 	/** ISO 8601: when the restart was asked for. */
 	since: string;
-	/** What runs right now (thread ids, "bridge"); empty when the quiet period is counting down. */
+	/** What runs right now (thread ids, "dispatch"); empty when the quiet period is counting down. */
 	waitingFor: string[];
 }
 
@@ -226,7 +228,7 @@ export interface CaptainCreateParams {
 	limits?: CaptainLimits;
 	/**
 	 * Charter id (`charter.list`). Default: the default charter. `charterChoice` says how the
-	 * caller chose it (the bridge's classifier); helmd records it on the captain.
+	 * caller chose it (Dispatch's classifier); helmd records it on the captain.
 	 */
 	charter?: string;
 	charterChoice?: { by: CharterChoiceBy; reason: string };
@@ -259,7 +261,7 @@ export interface CaptainListResult {
 	captains: CaptainInfo[];
 }
 
-/** A captain with what the bridge and router need about it. */
+/** A captain with what Dispatch and router need about it. */
 export interface CaptainInfo {
 	captain: Captain;
 	/** The captain's own thread. */
@@ -325,7 +327,7 @@ export interface CaptainDeleteResult {
 	keptWorktrees?: string[];
 }
 
-/** Routing metadata the bridge attaches to a routed user message. */
+/** Routing metadata Dispatch attaches to a routed user message. */
 export interface RouteInfo {
 	step: RoutingDecisionRecord["step"];
 	/** Classifier label, e.g. "clef". */
@@ -339,8 +341,8 @@ export interface CaptainSendParams {
 	/** Default `queue`. */
 	mode?: DeliveryMode;
 	/**
-	 * True when the text is the user's message (the reply then appears in the bridge as an answer,
-	 * `captain.reply.inReplyToUser`). Default true for `bridge` and `cli`.
+	 * True when the text is the user's message (the reply then appears in Dispatch as an answer,
+	 * `captain.reply.inReplyToUser`). Default true for `dispatch` and `cli`.
 	 */
 	fromUser?: boolean;
 	/**
@@ -617,9 +619,9 @@ export interface DigestNeedsYouResult {
 }
 
 /**
- * The user answers one of a captain's needs-you items (the bridge's `/needs`, the app's answer
+ * The user answers one of a captain's needs-you items (Dispatch's `/needs`, the app's answer
  * panel, `helm answer`). helmd delivers a `[helm]` message to the captain quoting the answer and
- * the item id (as the user's message, so the reply reaches the bridge), then records the answer
+ * the item id (as the user's message, so the reply reaches Dispatch), then records the answer
  * on the item (`DigestItem.answer`) and publishes `digest.changed`. The item stays open until the
  * captain resolves it. Answering again replaces the answer and delivers again.
  */
@@ -652,7 +654,7 @@ export interface NeedsYouAnswerResult {
  * the open list. Oldest first.
  */
 export interface NeedsYouHistoryParams {
-	/** One captain. Omit for every captain (bridge and CLI roles; a captain gets its own). */
+	/** One captain. Omit for every captain (dispatch and CLI roles; a captain gets its own). */
 	captainId?: string;
 }
 export interface NeedsYouHistoryResult {
@@ -811,16 +813,16 @@ export interface HelmMethods {
 	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
 	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
 
-	"bridge.state": { params: BridgeStateParams; result: BridgeStateResult };
-	"bridge.open": { params: BridgeOpenParams; result: BridgeOpenResult };
-	"bridge.send": { params: BridgeSendParams; result: BridgeSendResult };
-	"bridge.read": { params: BridgeReadParams; result: BridgeReadResult };
-	"bridge.abort": { params: BridgeAbortParams; result: BridgeAbortResult };
-	"bridge.respond": { params: BridgeRespondParams; result: BridgeRespondResult };
-	"bridge.new": { params: BridgeNewParams; result: BridgeNewResult };
-	"bridge.stop": { params: BridgeStopParams; result: BridgeStopResult };
-	"bridge.subscribe": { params: BridgeSubscribeParams; result: BridgeSubscribeResult };
-	"bridge.unsubscribe": { params: BridgeUnsubscribeParams; result: BridgeUnsubscribeResult };
+	"dispatch.state": { params: DispatchStateParams; result: DispatchStateResult };
+	"dispatch.open": { params: DispatchOpenParams; result: DispatchOpenResult };
+	"dispatch.send": { params: DispatchSendParams; result: DispatchSendResult };
+	"dispatch.read": { params: DispatchReadParams; result: DispatchReadResult };
+	"dispatch.abort": { params: DispatchAbortParams; result: DispatchAbortResult };
+	"dispatch.respond": { params: DispatchRespondParams; result: DispatchRespondResult };
+	"dispatch.new": { params: DispatchNewParams; result: DispatchNewResult };
+	"dispatch.stop": { params: DispatchStopParams; result: DispatchStopResult };
+	"dispatch.subscribe": { params: DispatchSubscribeParams; result: DispatchSubscribeResult };
+	"dispatch.unsubscribe": { params: DispatchUnsubscribeParams; result: DispatchUnsubscribeResult };
 
 	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
 	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
@@ -844,9 +846,9 @@ export type HelmMethod = keyof HelmMethods;
 export type ParamsOf<M extends HelmMethod> = HelmMethods[M]["params"];
 export type ResultOf<M extends HelmMethod> = HelmMethods[M]["result"];
 
-const USER: readonly HelmRole[] = ["bridge", "cli"];
-const USER_CAPTAIN: readonly HelmRole[] = ["bridge", "cli", "captain"];
-const ALL: readonly HelmRole[] = ["bridge", "cli", "captain", "crew"];
+const USER: readonly HelmRole[] = ["dispatch", "cli"];
+const USER_CAPTAIN: readonly HelmRole[] = ["dispatch", "cli", "captain"];
+const ALL: readonly HelmRole[] = ["dispatch", "cli", "captain", "crew"];
 
 /**
  * Which roles may call each method. The server rejects other roles with `Forbidden` before the
@@ -897,30 +899,30 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"events.subscribe": ALL,
 	"events.unsubscribe": ALL,
 
-	"routing.log": ["bridge"],
+	"routing.log": ["dispatch"],
 	"routing.correct": USER,
 	"routing.recent": USER,
 
-	// The bridge host (WP10): clients without a terminal (the Helm app) talk to the hosted bridge.
-	// Not the bridge role: the hosted bridge must not drive itself.
-	"bridge.state": ["cli"],
-	"bridge.open": ["cli"],
-	"bridge.send": ["cli"],
-	"bridge.read": ["cli"],
-	"bridge.abort": ["cli"],
-	"bridge.respond": ["cli"],
-	"bridge.new": ["cli"],
-	"bridge.stop": ["cli"],
-	"bridge.subscribe": ["cli"],
-	"bridge.unsubscribe": ["cli"],
+	// The Dispatch host (WP10): clients without a terminal (the Helm app) talk to the hosted Dispatch.
+	// Not the Dispatch role: the hosted Dispatch must not drive itself.
+	"dispatch.state": ["cli"],
+	"dispatch.open": ["cli"],
+	"dispatch.send": ["cli"],
+	"dispatch.read": ["cli"],
+	"dispatch.abort": ["cli"],
+	"dispatch.respond": ["cli"],
+	"dispatch.new": ["cli"],
+	"dispatch.stop": ["cli"],
+	"dispatch.subscribe": ["cli"],
+	"dispatch.unsubscribe": ["cli"],
 
 	// Classifier credentials (the Helm app's Settings). Never captains or crew: agents must not
-	// read or change the user's provider credentials. The bridge may read the set/unset flags.
+	// read or change the user's provider credentials. Dispatch may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
 
 	// Charters (whose credentials a captain uses). Never captains or crew: agents must not read or
-	// change the user's credentials, or move themselves to another account. The bridge reads the
+	// change the user's credentials, or move themselves to another account. Dispatch reads the
 	// list (names and descriptions, no secrets) to choose a new captain's charter. Changes come
 	// from the user's own tools only: the CLI and the Helm app.
 	"charter.list": USER,
@@ -933,12 +935,12 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
-	// Live activity of running threads (the bridge's activity widget, the app's strip). The user's
+	// Live activity of running threads (Dispatch's activity widget, the app's strip). The user's
 	// views only: captains read their crew with crew_read.
 	"activity.get": USER,
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
-	// Spend analysis (the app's Costs view, `helm costs`, the bridge's /costs). The user's views only.
+	// Spend analysis (the app's Costs view, `helm costs`, Dispatch's /costs). The user's views only.
 	"usage.summary": USER,
 };
 
@@ -946,6 +948,29 @@ export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];
 
 export function isHelmMethod(value: string): value is HelmMethod {
 	return Object.hasOwn(METHOD_ROLES, value);
+}
+
+/**
+ * Method-name prefixes from before Dispatch was renamed (it was "the bridge"): helmd answers
+ * `bridge.open` as `dispatch.open`, so a Helm app built before the rename keeps working.
+ * Clients do the reverse against an older helmd (`HelmClient.request`).
+ */
+export const LEGACY_METHOD_PREFIXES: Readonly<Record<string, string>> = { "bridge.": "dispatch." };
+
+/** The method a name stands for: itself, or the current name of a legacy alias. */
+export function resolveMethodAlias(method: string): string {
+	for (const [legacy, current] of Object.entries(LEGACY_METHOD_PREFIXES)) {
+		if (method.startsWith(legacy)) return current + method.slice(legacy.length);
+	}
+	return method;
+}
+
+/** The legacy name of a method an older helmd knows only by it (`dispatch.open` → `bridge.open`), if any. */
+export function legacyMethodName(method: string): string | undefined {
+	for (const [legacy, current] of Object.entries(LEGACY_METHOD_PREFIXES)) {
+		if (method.startsWith(current)) return legacy + method.slice(current.length);
+	}
+	return undefined;
 }
 
 /** Events a subscriber can receive, re-exported here for convenience of method consumers. */

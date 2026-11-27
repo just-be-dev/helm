@@ -289,7 +289,7 @@ describe("settings: helmd methods", () => {
 		cleanup();
 	});
 
-	async function connect(role: "cli" | "bridge" = "cli"): Promise<HelmClient> {
+	async function connect(role: "cli" | "dispatch" = "cli"): Promise<HelmClient> {
 		if (!daemon) throw new Error("boot first");
 		const client = await HelmClient.connect({
 			socketPath: daemon.paths.socket,
@@ -339,10 +339,10 @@ describe("settings: helmd methods", () => {
 	});
 
 	it("only the user's own clients may change credentials; bad values are refused", async () => {
-		const bridge = await connect("bridge");
-		assert.equal((await bridge.request("settings.get", {})).credentials.length, 6);
+		const dispatch = await connect("dispatch");
+		assert.equal((await dispatch.request("settings.get", {})).credentials.length, 6);
 		await assert.rejects(
-			bridge.request("settings.setCredentials", { set: { typesafeApiKey: TS_KEY } }),
+			dispatch.request("settings.setCredentials", { set: { typesafeApiKey: TS_KEY } }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		const cli = await connect();

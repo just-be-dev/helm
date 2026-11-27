@@ -1,5 +1,5 @@
 /**
- * `captain.send` is idempotent on `messageId`, per captain: a retry (the bridge reconnected,
+ * `captain.send` is idempotent on `messageId`, per captain: a retry (Dispatch reconnected,
  * an escalation routed a message the router already sent) must not reach the captain twice.
  *
  * helmd remembers the outcome of the most recent sends by (captainId, messageId). On start it
