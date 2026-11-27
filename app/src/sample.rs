@@ -148,7 +148,9 @@ pub fn captain(s: &mut App) {
     s.items = items();
     let detail: CaptainGetResult = serde_json::from_value(json!({
         "captain": { "id": "board", "name": "Board", "alias": "b", "purpose": "The shop's storefront: checkout, cart and the e2e suite.", "projectDir": "~/code/shop",
-                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "threadId": "board-captain", "state": "active",
+                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "thinking": "high",
+                     "crewModels": { "coding": { "provider": "anthropic", "id": "claude-opus-5-5" }, "simple": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "trivial": { "provider": "anthropic", "id": "claude-haiku-4-5" } },
+                     "threadId": "board-captain", "state": "active",
                      "charter": "work", "charterChoice": { "by": "classifier", "reason": "classifier: Work 0.88" } },
         "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
                     "state": "idle", "lastReply": "Found it: the test raced the payment iframe.", "usage": { "turns": 9, "costUsd": 1.12 } },
@@ -877,4 +879,21 @@ pub fn long_recent(s: &mut App) {
     r.last_error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
     s.recent.by_captain.insert("board".into(), r);
     s.recent.open.insert("board/w-2".into());
+}
+
+/// A captain's own settings page: charter (with its source), models, thinking, facts.
+pub fn captain_settings(s: &mut App) {
+    captain(s);
+    charters(s);
+    s.set_add_step("work", crate::charters::AddStep::Closed);
+    s.charters.saved = None;
+    s.view = View::CaptainSettings("board".into());
+    s.thread = None;
+    s.inspector.set_open(false);
+    if let Some(d) = s.captains.get_mut("board") {
+        d.drive_path = "~/.helm/captains/board/drive".into();
+    }
+    let c = s.captains["board"].captain.clone();
+    s.captain_settings.fill(&c, true);
+    s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
 }

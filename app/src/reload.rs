@@ -124,6 +124,7 @@ impl Restore {
         let (view, captain) = match &s.view {
             View::Dispatch => ("dispatch", None),
             View::Captain(id) => ("captain", Some(id.clone())),
+            View::CaptainSettings(id) => ("captain-settings", Some(id.clone())),
             View::Settings => ("settings", None),
             View::Costs => ("costs", None),
         };
@@ -141,6 +142,7 @@ impl Restore {
     pub fn apply(&self, s: &mut App) {
         s.view = match (self.view.as_str(), &self.captain) {
             ("captain", Some(id)) => View::Captain(id.clone()),
+            ("captain-settings", Some(id)) => View::CaptainSettings(id.clone()),
             ("settings", _) => View::Settings,
             ("costs", _) => View::Costs,
             // "dispatch", and "bridge" (its name in a restore file from before the rename).

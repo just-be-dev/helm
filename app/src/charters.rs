@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, TextInput};
 use serde_json::{Value, json};
 
 use crate::client::{RpcError, codes};
@@ -190,6 +190,7 @@ fn charter_error(e: &RpcError) -> String {
 }
 
 /// A charter's credentials in words, without values: "anthropic subscription login, openai API key".
+#[cfg(test)]
 pub fn credentials_text(c: &CharterInfo) -> String {
     if c.credentials.is_empty() {
         return "No credentials yet.".into();
@@ -206,12 +207,36 @@ pub fn credentials_text(c: &CharterInfo) -> String {
 }
 
 /// The captain's charter for display: its name and how it was chosen.
+#[cfg(test)]
 pub fn captain_charter_text(s: &Charters, captain: &Captain) -> String {
     let id = captain.charter.as_deref().unwrap_or("main");
     let name = s.charter(id).map_or_else(|| id.to_string(), |c| c.name.clone());
     match &captain.charter_choice {
         Some(choice) if !choice.reason.is_empty() => format!("{name} charter ({})", choice.reason),
         _ => format!("{name} charter"),
+    }
+}
+
+/// The name of the captain's charter ("Personal").
+pub fn captain_charter_name(s: &Charters, captain: &Captain) -> String {
+    let id = captain.charter.as_deref().unwrap_or("main");
+    s.charter(id).map_or_else(|| id.to_string(), |c| c.name.clone())
+}
+
+/// Where a captain's charter came from, in words.
+pub fn charter_source(captain: &Captain) -> String {
+    match &captain.charter_choice {
+        Some(ch) => {
+            let how = match ch.by.as_str() {
+                "user" => "set by you",
+                "classifier" => "chosen by the classifier",
+                "default" => "the default",
+                other => other,
+            };
+            let reason = ch.reason.strip_prefix("classifier: ").unwrap_or(&ch.reason);
+            if reason.is_empty() || ch.by == "user" { how.to_string() } else { format!("{how} ({reason})") }
+        }
+        None => "the default".to_string(),
     }
 }
 
@@ -593,8 +618,20 @@ fn key_form(s: &App, k: &Kit, c: &CharterInfo, provider: &str, busy: bool) -> El
 
 fn captains_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
     let mut b = col().key(format!("charter-captains-{}", c.id)).w_full().gap(6.0).child(label(k, "Captains"));
-    let using = if c.captains.is_empty() { "None sail under it.".to_string() } else { c.captains.join(", ") };
-    b = b.child(crate::ui::para(text(using).font(k.ty.ui).color(k.c.text_base)));
+    if c.captains.is_empty() {
+        b = b.child(crate::ui::para(text("None sail under it.").font(k.ty.ui).color(k.c.text_base)));
+    } else {
+        // Each opens that captain's settings page.
+        let mut using = row().w_full().gap(4.0).flex_wrap();
+        for cap in &c.captains {
+            let target = cap.clone();
+            let name = s.roster.iter().find(|r| r.captain.id == *cap).map_or_else(|| cap.clone(), |r| r.captain.name.clone());
+            using = using.child(small_button(k, &name, ButtonVariant::Outline, false, format!("charter-open-{}-{}", c.id, cap), move |s| {
+                s.select(crate::state::View::CaptainSettings(target.clone()))
+            }));
+        }
+        b = b.child(using);
+    }
     let free = assignable(c, &s.roster.iter().map(|r| r.captain.clone()).collect::<Vec<_>>())
         .into_iter()
         .map(|x| (x.id.clone(), if x.name.is_empty() { x.id.clone() } else { x.name.clone() }))
@@ -765,42 +802,6 @@ pub fn charters_section(s: &App, k: &Kit) -> El {
         c = c.child(new_charter(s, k));
     }
     c
-}
-
-/// The charter row of a captain's pane: which charter, why, and buttons to move it.
-pub fn captain_charter_row(s: &App, k: &Kit, captain: &Captain) -> El {
-    let current = captain.charter.clone().unwrap_or_else(|| "main".into());
-    let mut r = col()
-        .key("captain-charter")
-        .w_full()
-        .gap(6.0)
-        .child(text("Charter").font(k.ty.small_medium).color(k.c.text_faint))
-        .child(text(captain_charter_text(&s.charters, captain)).font(k.ty.ui).color(k.c.text_base).wrap_anywhere());
-    if let Some(c) = s.charters.charter(&current) {
-        r = r.child(text(credentials_text(c)).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
-    }
-    let all = s.charters.all();
-    if all.len() > 1 {
-        let names: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
-        let ids: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
-        let selected = ids.iter().position(|id| *id == current);
-        let captain_id = captain.id.clone();
-        r = r.child(
-            SegmentedControl::new(&names, selected)
-                .label("Charter")
-                .fit()
-                .on_pick(move |s: &mut App, i, _| {
-                    if let Some(id) = ids.get(i)
-                        && Some(i) != selected
-                    {
-                        s.set_captain_charter(&captain_id, id);
-                    }
-                })
-                .build(k)
-                .key("captain-charter-pick"),
-        );
-    }
-    r
 }
 
 #[cfg(test)]

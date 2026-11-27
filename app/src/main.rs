@@ -11,6 +11,7 @@
 
 mod activity;
 mod attach;
+mod captain_settings;
 mod charters;
 mod client;
 mod costs;
@@ -65,6 +66,7 @@ const SCENES: &[Scene] = &[
     ("offline", sample::offline),
     ("settings", sample::settings),
     ("charters", sample::charters),
+    ("captain-settings", sample::captain_settings),
     ("charters-sub", sample::charters_sub),
     ("charters-key", sample::charters_key),
     ("charters-empty", sample::charters_empty),

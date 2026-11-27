@@ -579,8 +579,13 @@ on `helm charter login <id> <provider>`, and the card shows "Waiting for login i
 stops waiting, not the login) until the charter's auth.json shows it. helmd checks each charter's
 auth.json (mtime and size, once a second, never the content) and publishes `settings.changed` with
 `charter:<id>`, so a login, a sign-out or an edit with the CLI shows in the app within a second.
-The card also lists the captains using the charter and moves others under it, and a captain's pane
-shows its charter and moves it.
+The card also lists the captains using the charter (each opens that captain's settings page) and
+moves others under it. A captain's pane shows its charter only as a word in the meta line under its
+purpose; its **Settings** button opens the captain's own page: the charter picker with where the
+choice came from (set by you, the classifier, or the default) and that charter's credentials, the
+captain model and thinking level, the crew models (coding, simple, trivial), and read-only id,
+alias, project dir and Drive path with "Open in Finder". Each change is a `captain.update` (what
+`helm captain set` sends) and applies at once, from the captain's next run.
 
 | `helm charter [list]` | every charter: description, credentials (kinds only), captains, agent dir |
 | `helm charter new <name> [--description "…"] [--id id] [--default]` | add one |

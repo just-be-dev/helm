@@ -71,12 +71,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let main = match &s.view {
         View::Dispatch => dispatch_pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
+        View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
         View::Costs => crate::costs::costs_pane(s, k),
     };
     let title = match &s.view {
         View::Dispatch => "Dispatch".to_string(),
         View::Captain(id) => captain_name(s, id),
+        View::CaptainSettings(id) => captain_name(s, id),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
     };
@@ -1188,6 +1190,7 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),
             View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
+            View::CaptainSettings(id) => format!("sends /to {id}"),
             View::Settings | View::Costs => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
@@ -1351,19 +1354,38 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     let mut body = col().key("captain-body").w_full().max_w(820.0).shrink().gap(20.0).px(28.0).py(20.0);
 
     let name = captain_name(s, id);
+    let settings_id = id.to_string();
     let mut head = col().gap(6.0).child(
-        row().gap(10.0).center_y().child(avatar(&name, k)).child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong))).child(
-            match detail.and_then(|d| d.captain.alias.clone()) {
+        row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .flex_wrap()
+            .child(avatar(&name, k))
+            .child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
+            .child(match detail.and_then(|d| d.captain.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
                 None => el(),
-            },
-        ),
+            })
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Settings")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| s.select(View::CaptainSettings(settings_id.clone())))
+                    .build(k)
+                    .key("captain-settings-open"),
+            ),
     );
     if let Some(d) = detail {
         if !d.captain.purpose.is_empty() {
             head = head.child(text(d.captain.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
         }
         let mut meta = vec![d.captain.model.short()];
+        // Which account it runs on, once there is more than one (the picker is in its settings).
+        if s.charters.all().len() > 1 || d.captain.charter.is_some() {
+            meta.push(crate::charters::captain_charter_name(&s.charters, &d.captain));
+        }
         if let Some(dir) = &d.captain.project_dir {
             meta.push(dir.clone());
         }
@@ -1371,13 +1393,6 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
     }
     body = body.child(head);
-    // Which account it runs on, once there is more than one to choose from (or it has one).
-    if let Some(d) = detail
-        && (s.charters.all().len() > 1 || d.captain.charter.is_some())
-    {
-        body = body.child(crate::charters::captain_charter_row(s, k, &d.captain));
-    }
-
     if let Some(c) = digest {
         let dg = &c.digest;
         if !dg.headline.is_empty() {
