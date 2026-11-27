@@ -60,7 +60,10 @@ describe("charters: helmd", () => {
 		daemon = await startDaemon({
 			home,
 			env: testEnv(home),
-			plugins: [supervisorPlugin({ extensionPath: null }), chartersPlugin({ env: { PI_CODING_AGENT_DIR: agentDir } })],
+			plugins: [
+				supervisorPlugin({ extensionPath: null }),
+				chartersPlugin({ env: { PI_CODING_AGENT_DIR: agentDir }, watchMs: 50 }),
+			],
 			logger,
 			piChildFactory: world.factory,
 			disposeTimeoutMs: 5000,
@@ -124,7 +127,7 @@ describe("charters: helmd", () => {
 
 		const set = await cli.request("charter.setCredentials", { charterId: "personal", set: { anthropic: ` ${KEY} ` } });
 		assert.deepEqual(set.changed, ["anthropic"]);
-		assert.deepEqual(set.charter.credentials, [{ provider: "anthropic", kind: "api_key" }]);
+		assert.deepEqual(set.charter.credentials, [{ provider: "anthropic", kind: "api_key", keyHint: "1111" }]);
 		const authPath = join(charter.agentDir, "auth.json");
 		assert.equal(lstatSync(authPath).isSymbolicLink(), false);
 		assert.equal(statSync(authPath).mode & 0o777, 0o600);
@@ -153,6 +156,18 @@ describe("charters: helmd", () => {
 			await assert.rejects(cli.request("charter.setCredentials", { charterId: "personal", set: setting }), pattern);
 		const cleared = await cli.request("charter.setCredentials", { charterId: "personal", clear: ["anthropic"] });
 		assert.deepEqual(cleared.charter.credentials, []);
+	});
+
+	it("publishes settings.changed when a charter's auth.json changes outside helmd (a Terminal login)", async () => {
+		const cli = await connect();
+		const { charter } = await cli.request("charter.create", { name: "Personal" });
+		const events: HelmEvent[] = [];
+		daemon?.ctx.onEvent((e) => events.push(e));
+		writeFileSync(join(charter.agentDir, "auth.json"), JSON.stringify({ anthropic: MAIN_LOGIN }), { mode: 0o600 });
+		await waitFor(() => events.some((e) => e.type === "settings.changed" && e.fields.includes("charter:personal")));
+		assert.ok(!JSON.stringify(events).includes("FAKE"));
+		const list = await cli.request("charter.list", {});
+		assert.deepEqual(list.charters.find((c) => c.id === "personal")?.credentials[0]?.kind, "oauth");
 	});
 
 	it("a captain's threads run with its charter's agent dir; changing the charter restarts them on the new one", async () => {

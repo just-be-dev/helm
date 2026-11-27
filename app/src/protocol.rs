@@ -15,6 +15,11 @@ pub struct ModelRef {
 }
 
 impl ModelRef {
+    /// "provider/id" (what `pi --model` takes); empty when unset.
+    pub fn full(&self) -> String {
+        if self.id.is_empty() { String::new() } else { format!("{}/{}", self.provider, self.id) }
+    }
+
     pub fn short(&self) -> String {
         if self.id.is_empty() { String::new() } else { self.id.clone() }
     }
@@ -199,11 +204,22 @@ pub struct Captain {
     pub purpose: String,
     pub project_dir: Option<String>,
     pub model: ModelRef,
+    pub thinking: Option<String>,
+    pub crew_models: CrewModels,
     pub thread_id: String,
     pub state: String,
     /// The charter it sails under (`src/protocol/charters.ts`); `None`: main, Pi's own login.
     pub charter: Option<String>,
     pub charter_choice: Option<CharterChoice>,
+}
+
+/// Which model each kind of crew work uses.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CrewModels {
+    pub coding: ModelRef,
+    pub simple: ModelRef,
+    pub trivial: ModelRef,
 }
 
 /// How a captain's charter was chosen.
@@ -223,6 +239,8 @@ pub struct CharterCredential {
     /// "api_key", "oauth" (a subscription login) or "other".
     pub kind: String,
     pub expires_at: Option<String>,
+    /// For a key: its last 4 characters (helmd sends them for keys of 16+ characters).
+    pub key_hint: Option<String>,
 }
 
 /// A charter (`charter.list`): a named set of Pi credentials. Never carries secret values.

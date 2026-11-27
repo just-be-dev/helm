@@ -102,7 +102,7 @@ dir = "app"
 run = """
 cargo build --release
 mkdir -p target/snaps
-for scene in dispatch mention stream activity needs cards captain restart recent dialog offline settings charters costs images split viewer thread thread-captain long long-modals long-captain long-recent long-charters long-costs long-inspector; do
+for scene in dispatch mention stream activity needs cards captain restart recent dialog offline settings charters captain-settings charters-sub charters-key charters-empty charters-waiting costs images split viewer thread thread-captain long long-modals long-captain long-recent long-charters long-costs long-inspector; do
   for theme in dark light; do
     # The cards scene is a tall transcript: a taller window shows every card.
     size=""; [ "$scene" = cards ] && size="--size 1180x1000"

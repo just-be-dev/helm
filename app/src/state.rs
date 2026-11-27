@@ -20,6 +20,8 @@ use crate::protocol::{
 pub enum View {
     Dispatch,
     Captain(String),
+    /// One captain's own settings (`captain_settings.rs`): charter, models, read-only facts.
+    CaptainSettings(String),
     /// Classifier credentials (`settings.rs`).
     Settings,
     /// What the spend went to (`costs.rs`), from the sidebar's cost counter.
@@ -104,6 +106,7 @@ pub struct App {
     pub settings: crate::settings::Settings,
     /// Settings → Charters, also read by the captain pane (`charters.rs`).
     pub charters: crate::charters::Charters,
+    pub captain_settings: crate::captain_settings::CaptainSettings,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
     /// Captains' recent-work summaries (`recent.rs`).
@@ -165,6 +168,7 @@ impl Default for App {
             captains_collapsed: false,
             icon_only: false,
             settings: Default::default(),
+            captain_settings: Default::default(),
             charters: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
@@ -197,6 +201,10 @@ fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
 }
 
 impl App {
+    pub fn call_public(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
+        self.call(method, params, done)
+    }
+
     fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
         if let Some(client) = &self.client {
             client.call(method, params, done)
@@ -345,7 +353,7 @@ impl App {
             let id = id.clone();
             self.load_recent(&id);
         }
-        if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
+        if let (View::Captain(id) | View::CaptainSettings(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
         {
             let id = id.clone();
@@ -538,7 +546,11 @@ impl App {
         let id = id.to_string();
         self.call("captain.get", json!({ "captainId": id }), move |s, _, reply| {
             if let Ok(v) = reply {
-                s.captains.insert(id, parse(v));
+                let got: CaptainGetResult = parse(v);
+                if s.view == View::CaptainSettings(id.clone()) {
+                    s.captain_settings.fill(&got.captain, false);
+                }
+                s.captains.insert(id, got);
             }
         });
     }
@@ -571,6 +583,17 @@ impl App {
     // ------------------------------------------------------------------ actions
 
     pub fn select(&mut self, view: View) {
+        if let View::CaptainSettings(id) = &view {
+            let id = id.clone();
+            if let Some(d) = self.captains.get(&id) {
+                let c = d.captain.clone();
+                self.captain_settings.fill(&c, true);
+            }
+            self.load_captain(&id);
+            if self.charters.list.is_none() {
+                self.load_charters();
+            }
+        }
         if let View::Captain(id) = &view {
             let id = id.clone();
             self.load_captain(&id);
