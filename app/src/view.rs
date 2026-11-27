@@ -296,7 +296,7 @@ fn footer(s: &App, k: &Kit) -> El {
                 .w_full()
                 .gap(4.0)
                 .center_y()
-                .child(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+                .child(ui::line(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint)))
                 .child(cost_counter(s, k, st.usage.cost_usd)),
         );
     }
@@ -446,7 +446,7 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         .center_y()
         .child(text("⚑").font(k.ty.small_medium).color(if open > 0 { k.c.warning.icon } else { k.c.success.icon }))
         .child(text(title.join(" · ")).font(k.ty.small_medium).color(k.c.text_muted).truncate().grow(1.0).shrink())
-        .child(text(if open > 0 { "click one to answer" } else { "" }).font(k.ty.small).color(k.c.text_faint).truncate().shrink());
+        .child(ui::line(text(if open > 0 { "click one to answer" } else { "" }).font(k.ty.small).color(k.c.text_faint)));
     let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0);
     if !title.is_empty() {
         c = c.child(head);
@@ -648,8 +648,8 @@ fn empty_bridge(s: &App, k: &Kit) -> El {
         .gap(10.0)
         .items_center()
         .child(rune::icon(&WHEEL, 28.0).color(k.c.icon_faint))
-        .child(text("One thread for many agents").font(k.ty.body_medium).color(k.c.text_base))
-        .child(text(lead).font(k.ty.ui).color(k.c.text_muted).max_w(460.0))
+        .child(ui::line(text("One thread for many agents").font(k.ty.body_medium).color(k.c.text_base)))
+        .child(ui::para(text(lead).font(k.ty.ui).color(k.c.text_muted)).max_w(460.0))
 }
 
 fn entry_view(s: &App, k: &Kit, entry: &Entry<'_>) -> Option<El> {
@@ -682,7 +682,7 @@ fn user_bubble(s: &App, k: &Kit, key: String, body: &str, images: &[ImageRef]) -
 /// The images of a transcript message: thumbnails (up to 160 points high) that open larger.
 fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
     const H: f32 = 120.0;
-    let mut r = row().key(key.to_string()).gap(6.0).flex_wrap().justify_end();
+    let mut r = row().key(key.to_string()).w_full().gap(6.0).flex_wrap().justify_end();
     for (i, img) in images.iter().enumerate() {
         let what = attach::describe(img.name.as_deref(), img.size());
         let w = match img.size() {
@@ -949,12 +949,12 @@ fn needs_card(k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> 
                 _ => k.c.text_faint,
             };
             let mut status = row().key(format!("{key}-{}-state", item.id)).w_full().pl(28.0).pr(6.0).flex_wrap();
-            status = status.child(text(before.clone()).font(k.ty.small).color(tone).wrap_anywhere().shrink());
+            status = status.child(ui::para(text(before.clone()).font(k.ty.small).color(tone)));
             if !option.is_empty() {
                 status = status.child(text(option.clone()).font(k.ty.small_medium).color(k.c.text_base).wrap_anywhere().shrink().selectable(true));
             }
             if !after.is_empty() {
-                status = status.child(text(after.clone()).font(k.ty.small).color(tone).wrap_anywhere().shrink());
+                status = status.child(ui::para(text(after.clone()).font(k.ty.small).color(tone)));
             }
             block = block.child(status);
         }
@@ -1209,6 +1209,8 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
         let chip = row()
             .key(format!("attachment-{key}"))
             .role("listitem")
+            .max_w(240.0)
+            .shrink()
             .gap(6.0)
             .padding(4.0)
             .pr(2.0)
@@ -1221,8 +1223,9 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
                 col()
                     .gap(2.0)
                     .w(120.0)
-                    .child(text(a.name.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate())
-                    .child(text(attach::size_label(a.bytes.len())).font(k.ty.small).color(k.c.text_faint).truncate()),
+                    .shrink()
+                    .child(ui::line(text(a.name.clone()).font(k.ty.small_medium).color(k.c.text_base)))
+                    .child(ui::line(text(attach::size_label(a.bytes.len())).font(k.ty.small).color(k.c.text_faint))),
             )
             .child(remove);
         r = r.child(chip);
@@ -1287,15 +1290,12 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
 
     let name = captain_name(s, id);
     let mut head = col().gap(6.0).child(
-        row()
-            .gap(10.0)
-            .center_y()
-            .child(avatar(&name, k))
-            .child(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink())
-            .child(match detail.and_then(|d| d.captain.alias.clone()) {
+        row().gap(10.0).center_y().child(avatar(&name, k)).child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong))).child(
+            match detail.and_then(|d| d.captain.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
                 None => el(),
-            }),
+            },
+        ),
     );
     if let Some(d) = detail {
         if !d.captain.purpose.is_empty() {
@@ -1419,7 +1419,7 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
         .gap(8.0)
         .center_y()
         .child(dot(state_color(k, &t.state)))
-        .child(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
+        .child(ui::line(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if t.role == "captain" {
         title = title.child(Badge::new("captain").variant(BadgeVariant::Subtle).build(k));
     }

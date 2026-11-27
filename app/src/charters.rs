@@ -278,8 +278,8 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(text(c.name.clone()).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink())
-        .child(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint).truncate().shrink());
+        .child(crate::ui::line(text(c.name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
+        .child(crate::ui::line(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
     if c.default {
         head = head.child(Badge::new("default").variant(BadgeVariant::Accent).build(k));
     }
@@ -366,7 +366,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
             .gap(8.0)
             .center_y()
             .child(rune::el().size(7.0, 7.0).radius(3.5).fill(k.c.success.icon))
-            .child(text(cred.provider.clone()).font(k.ty.small.mono()).color(k.c.text_base).truncate().shrink())
+            .child(crate::ui::line(text(cred.provider.clone()).font(k.ty.small.mono()).color(k.c.text_base)))
             .child(text(what).font(k.ty.small).color(k.c.text_muted).grow(1.0).shrink().truncate());
         if !c.builtin {
             let (id, provider) = (id.clone(), cred.provider.clone());

@@ -79,8 +79,25 @@ description = "Format check, clippy, and unit tests of the Helm app"
 dir = "app"
 run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
 
+[tasks."app:overflow"]
+description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
+dir = "app"
+run = """
+cargo build --release
+mkdir -p target/ov
+fail=0
+for scene in $(grep -o '^    ("[a-z-]*"' src/main.rs | tr -d ' ("'); do
+  for size in 520x800 1400x900; do
+    ./target/release/helm-app --scene "$scene" --size "$size" --tree "target/ov/$scene-$size.json" >/dev/null 2>&1
+    python3 scripts/overflow.py "$scene" "$size" "target/ov/$scene-$size.json" || fail=1
+  done
+done
+exit $fail
+"""
+
 [tasks."app:snap"]
 description = "Render the app's sample scenes headless to app/target/snaps (no helmd needed)"
+depends = ["app:overflow"]
 dir = "app"
 run = """
 cargo build --release

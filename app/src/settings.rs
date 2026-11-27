@@ -347,7 +347,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(rune::el().size(7.0, 7.0).radius(3.5).fill(if ok { k.c.success.icon } else { k.c.warning.icon }))
-                .child(text(cand.model.clone()).font(k.ty.small.mono()).color(k.c.text_base).truncate().shrink())
+                .child(crate::ui::line(text(cand.model.clone()).font(k.ty.small.mono()).color(k.c.text_base)))
                 .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink()),
         );
     }

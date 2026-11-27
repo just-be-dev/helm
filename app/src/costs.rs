@@ -299,7 +299,9 @@ pub fn point_label(start: &str) -> String {
 /// Which bars get a label under them: about six, always the first and the last.
 pub fn labelled(i: usize, n: usize) -> bool {
     if n <= 8 {
-        return true;
+        // Every other bar, ending on the last: a label is wider than its bar, so neighbours
+        // would overlap in a narrow pane.
+        return (n - 1 - i).is_multiple_of(2);
     }
     let step = n.div_ceil(6);
     i == n - 1 || (i.is_multiple_of(step) && n - 1 - i >= step / 2)
@@ -433,9 +435,9 @@ fn share_row(k: &Kit, key: String, color: Color, (name, blurb): (String, String)
                 .gap(8.0)
                 .center_y()
                 .child(el().size(8.0, 8.0).radius(2.0).fill(color))
-                .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
+                .child(crate::ui::line(text(name).font(k.ty.ui_medium).color(k.c.text_base)))
                 .child(text(blurb).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink())
-                .child(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+                .child(crate::ui::line(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint)))
                 .child(text(percent(t.cost_usd, total)).font(k.ty.small).color(k.c.text_muted).w(36.0).shrink().align(Align::End))
                 .child(text(cost).font(k.ty.ui_medium).color(k.c.text_base).w(72.0).shrink().align(Align::End)),
         )
@@ -722,7 +724,7 @@ mod tests {
     fn bars_are_labelled_by_day_or_hour_about_six_times() {
         assert_eq!(point_label("2026-11-24"), "Nov 24");
         assert_eq!(point_label("2026-11-24T09"), "09:00");
-        assert!((0..7).all(|i| labelled(i, 7)));
+        assert_eq!((0..7).filter(|&i| labelled(i, 7)).collect::<Vec<_>>(), [0, 2, 4, 6]);
         let shown: Vec<usize> = (0..30).filter(|&i| labelled(i, 30)).collect();
         assert!(shown.contains(&0) && shown.contains(&29) && shown.len() <= 7, "{shown:?}");
     }
