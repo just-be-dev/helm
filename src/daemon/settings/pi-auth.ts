@@ -23,7 +23,6 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
@@ -37,6 +36,7 @@ import {
 	isCredentialField,
 	type SettingsSetCredentialsParams,
 } from "../../protocol/settings.ts";
+import { piAgentDir } from "../../store/charters.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
 
 export const WORKERS_AI = "cloudflare-workers-ai";
@@ -47,16 +47,7 @@ export const TYPESAFE = "typesafe";
 const ACCOUNT_ENV = "CLOUDFLARE_ACCOUNT_ID";
 const GATEWAY_ENV = "CLOUDFLARE_GATEWAY_ID";
 
-/** Pi's agent directory: `$PI_CODING_AGENT_DIR` (with `~` expanded), else `~/.pi/agent`. */
-export function piAgentDir(env: NodeJS.ProcessEnv): string {
-	const dir = env.PI_CODING_AGENT_DIR;
-	if (dir) {
-		if (dir === "~") return homedir();
-		if (dir.startsWith("~/")) return join(homedir(), dir.slice(2));
-		return dir;
-	}
-	return join(homedir(), ".pi", "agent");
-}
+export { piAgentDir };
 
 export function piAuthPath(env: NodeJS.ProcessEnv): string {
 	return join(piAgentDir(env), "auth.json");

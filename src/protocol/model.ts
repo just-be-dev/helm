@@ -7,6 +7,7 @@
  */
 
 import type { ImageRef } from "./attachments.ts";
+import type { CharterChoice } from "./charters.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -88,6 +89,13 @@ export interface Captain {
 	thinking?: ThinkingLevel;
 	crewModels: CrewModelPolicy;
 	limits?: CaptainLimits;
+	/**
+	 * The charter it sails under (`src/protocol/charters.ts`): whose credentials it, its crew, their
+	 * summaries and side calls use. Absent: `main`, Pi's own login (as before charters existed).
+	 */
+	charter?: string;
+	/** How `charter` was chosen and why. */
+	charterChoice?: CharterChoice;
 	/** The captain's own thread id (`<slug>-captain`). */
 	threadId: string;
 	state: CaptainState;

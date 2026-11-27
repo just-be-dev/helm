@@ -1,9 +1,10 @@
 /**
  * A captain's settings as the user changes them (`/captain set` in the bridge, `helm captain set`
- * in a shell): its own model and thinking level, the model behind each crew kind, and its crew
- * limit. Both turn the same options into a `captain.update` patch and print the same summary.
+ * in a shell): its own model and thinking level, the model behind each crew kind, its crew
+ * limit, and its charter. Both turn the same options into a `captain.update` patch and print the same summary.
  */
 
+import { CHARTER_ID_PATTERN } from "./charters.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import type { CaptainUpdateParams } from "./methods.ts";
 import { type Captain, CREW_KINDS, type CrewKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
@@ -21,10 +22,12 @@ export interface CaptainSettingsInput {
 	trivial?: string | undefined;
 	/** A whole number ≥ 1, or "default" to follow `limits.maxCrewPerCaptain`. */
 	maxCrew?: string | undefined;
+	/** Charter id (`helm charter list`); callers resolve a name to the id first. */
+	charter?: string | undefined;
 }
 
 export const CAPTAIN_SETTINGS_USAGE =
-	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default]";
+	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--charter id]";
 
 /** The patch for `captain.update`, and every model it names (to check before sending). Throws on bad input. */
 export function captainSettingsPatch(input: CaptainSettingsInput): {
@@ -61,6 +64,11 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 			patch.limits = { maxCrew: n };
 		}
 	}
+	if (input.charter !== undefined) {
+		const charter = input.charter.trim().toLowerCase();
+		if (!CHARTER_ID_PATTERN.test(charter)) throw new Error("--charter must be a charter id (helm charter list)");
+		patch.charter = charter;
+	}
 	if (Object.keys(patch).length === 0) throw new Error(`nothing to change; give one of ${CAPTAIN_SETTINGS_USAGE}`);
 	return { patch, models };
 }
@@ -74,5 +82,8 @@ export function describeCaptainSettings(captain: Captain, defaultMaxCrew?: numbe
 		`model:    ${formatModelRef(captain.model)} · thinking ${captain.thinking ?? DEFAULT_CAPTAIN_THINKING}`,
 		`crew:     coding ${formatModelRef(captain.crewModels.coding)} · simple ${formatModelRef(captain.crewModels.simple)} · trivial ${formatModelRef(captain.crewModels.trivial)}`,
 		`max crew: ${maxText}`,
+		...(captain.charter !== undefined
+			? [`charter:  ${captain.charter}${captain.charterChoice ? ` (${captain.charterChoice.reason})` : ""}`]
+			: []),
 	];
 }
