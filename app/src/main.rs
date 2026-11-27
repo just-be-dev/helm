@@ -61,6 +61,7 @@ const SCENES: &[Scene] = &[
     ("costs", sample::costs),
     ("images", sample::images),
     ("viewer", sample::viewer),
+    ("long", sample::long),
     ("icon", sample::icon),
 ];
 

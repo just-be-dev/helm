@@ -648,7 +648,7 @@ fn entry_view(s: &App, k: &Kit, entry: &Entry<'_>) -> Option<El> {
 }
 
 fn user_bubble(s: &App, k: &Kit, key: String, body: &str, images: &[ImageRef]) -> El {
-    let mut c = col().items_end().gap(6.0).max_w(560.0);
+    let mut c = col().items_end().gap(6.0).max_w(560.0).shrink();
     if !images.is_empty() {
         c = c.child(image_row(s, k, &format!("{key}-img"), images));
     }
@@ -660,7 +660,8 @@ fn user_bubble(s: &App, k: &Kit, key: String, body: &str, images: &[ImageRef]) -
                 .radius(14.0)
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
-                .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).selectable(true)),
+                .shrink()
+                .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).wrap_anywhere().selectable(true)),
         );
     }
     row().key(key).w_full().justify_end().child(c)
@@ -719,7 +720,9 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
     }
     let mut line = col().key(key).w_full().gap(4.0).items_end().child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint));
     if d.rerouted || (d.step == "escalation" && d.reworded) {
-        line = line.child(text(format!("\u{201c}{}\u{201d}", one_line(&d.text, 160))).font(k.ty.small).color(k.c.text_muted).max_w(560.0));
+        line = line.child(
+            text(format!("\u{201c}{}\u{201d}", one_line(&d.text, 160))).font(k.ty.small).color(k.c.text_muted).truncate().max_w(560.0).shrink(),
+        );
     }
     line
 }
@@ -962,7 +965,7 @@ fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<Strin
         .w_full()
         .gap(8.0)
         .child(text("↩").font(k.ty.small_medium).color(k.c.success.icon))
-        .child(text(label).font(k.ty.small).color(k.c.text_faint).grow(1.0).shrink())
+        .child(text(label).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink())
         .help(format!("⚑ {}", one_line(&d.item_text, 120)));
     if let Some(card) = card_key {
         line = line
@@ -1018,7 +1021,7 @@ fn level_color(k: &Kit, level: &str) -> Color {
 fn notice_view(k: &Kit, n: &BridgeNotice) -> El {
     let ink = level_color(k, &n.level);
     let multi = n.text.contains('\n');
-    let body = text(n.text.clone()).font(if multi { k.ty.small.mono() } else { k.ty.small }).color(k.c.text_muted).selectable(true);
+    let body = text(n.text.clone()).font(if multi { k.ty.small.mono() } else { k.ty.small }).color(k.c.text_muted).wrap_anywhere().selectable(true);
     row()
         .key(format!("notice-{}", n.id))
         .w_full()
@@ -1642,6 +1645,15 @@ fn clip(t: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_line_flattens_and_clips_with_an_ellipsis() {
+        let t = "a  b\n\nc ".repeat(100);
+        let s = super::one_line(&t, 20);
+        assert_eq!(s.chars().count(), 20);
+        assert!(s.ends_with('…') && !s.contains('\n') && !s.contains("  "));
+        assert_eq!(super::one_line("short  text", 20), "short text");
+    }
+
     use super::*;
 
     #[test]

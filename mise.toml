@@ -85,7 +85,7 @@ dir = "app"
 run = """
 cargo build --release
 mkdir -p target/snaps
-for scene in bridge mention stream activity needs cards captain dialog offline settings costs images viewer; do
+for scene in bridge mention stream activity needs cards captain dialog offline settings costs images viewer long; do
   for theme in dark light; do
     # The cards scene is a tall transcript: a taller window shows every card.
     size=""; [ "$scene" = cards ] && size="--size 1180x1000"

@@ -445,3 +445,25 @@ pub fn costs(s: &mut App) {
         st.usage.cost_usd = 92.89;
     }
 }
+
+/// Long messages: a ~600-character user message, one with an unbroken URL, an escalated message
+/// whose excerpt is long, a long answer marker and a long unbroken notice. Check at narrow and wide sizes.
+pub fn long(s: &mut App) {
+    connected(s);
+    let prose = "I want captains to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work captains use the company key. Right now every captain shares the bridge's credentials, which means a single rate limit hits everyone. The preset should be chosen per captain when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each captain uses. Does that sound reasonable, or is there a simpler way to get the same result?";
+    let url = "https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef";
+    s.items = serde_json::from_value(json!([
+        { "entryId": "l1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": prose },
+        { "entryId": "l2", "timestamp": "2026-11-24T17:30:01Z", "role": "helm", "customType": "helm-routed", "text": "→ Helm",
+          "details": { "messageId": "m1", "text": prose, "captainId": "helm", "captainName": "Helm", "step": "escalation", "reworded": true, "delivery": "queue" } },
+        { "entryId": "l3", "timestamp": "2026-11-24T17:31:00Z", "role": "user", "text": format!("see {url}") },
+        { "entryId": "l4", "timestamp": "2026-11-24T17:31:01Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
+          "details": { "messageId": "m2", "text": format!("look at {url} please"), "captainId": "board", "captainName": "Board", "step": "address", "delivery": "queue" } },
+        { "entryId": "l5", "timestamp": "2026-11-24T17:32:00Z", "role": "helm", "customType": "helm-answer", "text": "x",
+          "details": { "captainId": "board", "captainName": "Board", "itemId": "n2", "itemText": prose,
+                       "text": prose, "answeredAt": "2026-11-24T17:32:00Z", "messageId": "a-1", "by": "helm-app" } },
+        { "entryId": "l6", "timestamp": "2026-11-24T17:33:00Z", "role": "assistant", "text": "Short reply." }
+    ]))
+    .unwrap();
+    s.bridge.notices.push(BridgeNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
+}
