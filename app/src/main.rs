@@ -64,6 +64,9 @@ const SCENES: &[Scene] = &[
     ("images", sample::images),
     ("viewer", sample::viewer),
     ("long", sample::long),
+    ("long-modals", sample::long_modals),
+    ("long-captain", sample::long_captain),
+    ("long-charters", sample::long_charters),
     ("icon", sample::icon),
 ];
 

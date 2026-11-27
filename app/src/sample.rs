@@ -501,3 +501,61 @@ pub fn long(s: &mut App) {
     .unwrap();
     s.bridge.notices.push(BridgeNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
 }
+
+const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the bridge host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
+const LONG_TOKEN: &str = "helm/crew-thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
+
+/// The needs-you answer modal on a ~250-character question, long option labels and descriptions,
+/// a long thread id, a long error, with long items in the needs strip behind it. Check at 520x800 and 1400x900.
+pub fn long_modals(s: &mut App) {
+    needs(s);
+    let status = s.status.as_mut().expect("bridge() sets status");
+    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n1", "text": LONG_Q, "threadId": LONG_TOKEN, "askedAt": "2026-11-24T17:00:00Z",
+          "answer": { "text": LONG_Q, "answeredAt": "2026-11-24T17:10:00Z", "messageId": "a-1", "by": "helm-app" },
+          "options": [
+            { "label": "Merge it now and archive the worktree of the thread afterwards", "description": format!("squash into main; {LONG_Q}") },
+            { "label": LONG_TOKEN, "description": LONG_TOKEN },
+            { "label": "Close it" }
+          ] },
+        { "id": "n2", "text": LONG_TOKEN }
+    ]))
+    .unwrap();
+    s.open_need("board", "n1");
+    if let Some(p) = s.need.as_mut() {
+        p.toggle("Close it");
+        p.error = Some(format!("could not send: {LONG_TOKEN}"));
+    }
+}
+
+/// The captain pane with long names, purpose, digest lines, branch names and errors.
+pub fn long_captain(s: &mut App) {
+    captain(s);
+    let name = "Board of the shop's storefront, checkout, cart and the end to end suite";
+    if let Some(d) = s.captains.get_mut("board") {
+        d.captain.name = name.into();
+        d.captain.purpose = format!("{LONG_Q} {LONG_TOKEN}");
+        d.captain.project_dir = Some(format!("~/code/{LONG_TOKEN}"));
+        for t in d.crew_threads.iter_mut() {
+            t.name = format!("{name} {name}");
+            t.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
+            if let Some(w) = t.worktree.as_mut() {
+                w.branch = LONG_TOKEN.into();
+            }
+        }
+    }
+    if let Some(st) = s.status.as_mut() {
+        st.captains[0].name = name.into();
+        st.captains[0].digest.headline = format!("{LONG_Q} {LONG_TOKEN}");
+        st.captains[0].digest.in_progress =
+            serde_json::from_value(json!([{ "id": "p1", "text": LONG_TOKEN, "threadId": LONG_TOKEN }, { "id": "p2", "text": LONG_Q }])).unwrap();
+    }
+    s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
+}
+
+/// Settings → Charters with long names, ids, descriptions and errors, plus the failed-helmd footer.
+pub fn long_charters(s: &mut App) {
+    charters(s);
+    s.settings.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
+    s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
+}

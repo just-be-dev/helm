@@ -599,7 +599,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.warning.icon));
     }
     if let Some(err) = &s.costs.error {
-        body = body.child(text(err.clone()).key("costs-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+        body = body.child(text(err.clone()).key("costs-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
     match &s.costs.result {
         Some(r) => {
@@ -616,7 +616,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
             if !r.notes.is_empty() {
                 let mut notes = col().key("costs-notes").gap(4.0);
                 for n in &r.notes {
-                    notes = notes.child(text(n.clone()).font(k.ty.small).color(k.c.text_faint).wrap());
+                    notes = notes.child(text(n.clone()).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
                 }
                 body = body.child(notes);
             }

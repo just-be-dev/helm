@@ -377,7 +377,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
             ),
     );
     if let Some(err) = &s.settings.test_error {
-        c = c.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
+        c = c.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
     if let Some(answer) = answer {
         c = c.child(
@@ -417,9 +417,9 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             ),
     );
     if let Some(err) = &s.settings.error {
-        body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+        body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     } else if let Some(saved) = &s.settings.saved {
-        body = body.child(text(saved.clone()).key("settings-saved").font(k.ty.small).color(k.c.success.icon).wrap());
+        body = body.child(text(saved.clone()).key("settings-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
     }
     body = body.child(classifiers_view(s, k));
     body = body.child(group_view(s, k, &CLOUDFLARE));

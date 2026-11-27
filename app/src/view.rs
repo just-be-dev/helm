@@ -595,9 +595,9 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("need-go-captain"),
     );
-    if let Some(t) = tid {
+    if tid.is_some() {
         actions = actions.child(
-            Button::new(format!("Open {t}"))
+            Button::new("Open thread")
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| s.go_to_need(&cid2, tid2.as_deref()))
@@ -1264,27 +1264,30 @@ fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
 fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     let digest = s.status.as_ref().and_then(|st| st.captains.iter().find(|c| c.captain_id == id));
     let detail = s.captains.get(id);
-    let mut body = col().key("captain-body").w_full().max_w(820.0).gap(20.0).px(28.0).py(20.0);
+    let mut body = col().key("captain-body").w_full().max_w(820.0).shrink().gap(20.0).px(28.0).py(20.0);
 
     let name = captain_name(s, id);
     let mut head = col().gap(6.0).child(
-        row().gap(10.0).center_y().child(avatar(&name, k)).child(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)).child(
-            match detail.and_then(|d| d.captain.alias.clone()) {
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(avatar(&name, k))
+            .child(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink())
+            .child(match detail.and_then(|d| d.captain.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
                 None => el(),
-            },
-        ),
+            }),
     );
     if let Some(d) = detail {
         if !d.captain.purpose.is_empty() {
-            head = head.child(text(d.captain.purpose.clone()).font(k.ty.ui).color(k.c.text_muted));
+            head = head.child(text(d.captain.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
         }
         let mut meta = vec![d.captain.model.short()];
         if let Some(dir) = &d.captain.project_dir {
             meta.push(dir.clone());
         }
         meta.push(format!("captain {}", d.thread.state.replace('_', " ")));
-        head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
+        head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
     }
     body = body.child(head);
     // Which account it runs on, once there is more than one to choose from (or it has one).
@@ -1297,7 +1300,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     if let Some(c) = digest {
         let dg = &c.digest;
         if !dg.headline.is_empty() {
-            body = body.child(col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base)));
+            body = body.child(
+                col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere()),
+            );
         }
         body = body.child(needs_list(k, id, &dg.needs_you));
         body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
@@ -1354,7 +1359,7 @@ fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) 
             .hover_fill(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
             .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
-            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).grow(1.0).shrink());
+            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
         } else {
@@ -1375,10 +1380,13 @@ fn digest_list(k: &Kit, title: &str, items: &[crate::protocol::DigestItem], colo
         c = c.child(text(empty.to_string()).font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
-        let mut line =
-            row().w_full().gap(8.0).child(dot(color).mt(6.0)).child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).grow(1.0).shrink());
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .child(dot(color).mt(6.0))
+            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
         if let Some(t) = &item.thread_id {
-            line = line.child(text(t.clone()).font(k.ty.small.mono()).color(k.c.text_faint));
+            line = line.child(text(t.clone()).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(160.0).shrink());
         }
         c = c.child(line);
     }
@@ -1460,14 +1468,14 @@ fn inspector(s: &App, k: &Kit) -> El {
     );
     let mut items = col().key("thread-items").w_full().gap(10.0).px(16.0).py(12.0);
     if let Some(err) = &open.error {
-        items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon));
+        items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap_anywhere().selectable(true));
     }
     if let Some(a) = s.activity_of(&open.id) {
         items = items.child(now_block(k, a));
     }
     if let Some(t) = thread {
         let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
-        items = items.child(text(state).font(k.ty.small).color(k.c.text_faint));
+        items = items.child(text(state).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
         if let Some(w) = &t.worktree {
             items = items.child(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint).wrap_anywhere());
         }

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
 use serde_json::{Value, json};
 
@@ -278,25 +278,25 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(text(c.name.clone()).font(k.ty.body_medium).color(k.c.text_strong))
-        .child(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint));
+        .child(text(c.name.clone()).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink())
+        .child(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint).truncate().shrink());
     if c.default {
         head = head.child(Badge::new("default").variant(BadgeVariant::Accent).build(k));
     }
     if c.builtin {
         head = head.child(Badge::new("Pi's own login").variant(BadgeVariant::Subtle).build(k));
     }
-    head = head.child(el().grow(1.0));
+    let mut actions = row().w_full().gap(8.0).center_y().justify_end();
     if !c.default {
         let id = id.clone();
-        head = head.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("charter-default-{}", c.id), move |s| {
+        actions = actions.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("charter-default-{}", c.id), move |s| {
             s.make_default_charter(&id)
         }));
     }
     if !c.builtin && !c.default {
         let confirming = s.charters.confirm_remove.as_deref() == Some(c.id.as_str());
         let id = id.clone();
-        head = head.child(small_button(
+        actions = actions.child(small_button(
             k,
             if confirming { "Remove, with its credentials?" } else { "Remove" },
             if confirming { ButtonVariant::Danger } else { ButtonVariant::Ghost },
@@ -315,6 +315,9 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         .fill(k.c.surface_raised_base)
         .border(1.0, if c.default { k.c.border_focus } else { k.c.border_weak })
         .child(head);
+    if !c.default {
+        card = card.child(actions);
+    }
 
     if let Some(edit) = s.charters.descriptions.get(&c.id) {
         let (sid, eid) = (id.clone(), id.clone());
@@ -363,7 +366,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
             .gap(8.0)
             .center_y()
             .child(rune::el().size(7.0, 7.0).radius(3.5).fill(k.c.success.icon))
-            .child(text(cred.provider.clone()).font(k.ty.small.mono()).color(k.c.text_base))
+            .child(text(cred.provider.clone()).font(k.ty.small.mono()).color(k.c.text_base).truncate().shrink())
             .child(text(what).font(k.ty.small).color(k.c.text_muted).grow(1.0).shrink().truncate());
         if !c.builtin {
             let (id, provider) = (id.clone(), cred.provider.clone());
@@ -380,7 +383,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
             text(format!("{} (Pi's own credentials). Change them with pi auth login, or /login in Pi.", c.agent_dir))
                 .font(k.ty.small)
                 .color(k.c.text_faint)
-                .wrap(),
+                .wrap_anywhere(),
         );
     } else {
         let picked = s.charters.provider.get(&c.id).copied().unwrap_or(0);
@@ -432,7 +435,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         );
     }
     let captains = if c.captains.is_empty() { "No captains sail under it.".to_string() } else { format!("Captains: {}", c.captains.join(", ")) };
-    card.child(text(captains).font(k.ty.small).color(k.c.text_muted).wrap())
+    card.child(text(captains).font(k.ty.small).color(k.c.text_muted).wrap_anywhere())
 }
 
 fn new_charter(s: &App, k: &Kit) -> El {
@@ -493,9 +496,9 @@ pub fn charters_section(s: &App, k: &Kit) -> El {
                 .wrap(),
         );
     if let Some(err) = &s.charters.error {
-        c = c.child(text(err.clone()).key("charters-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+        c = c.child(text(err.clone()).key("charters-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     } else if let Some(saved) = &s.charters.saved {
-        c = c.child(text(saved.clone()).key("charters-saved").font(k.ty.small).color(k.c.success.icon).wrap());
+        c = c.child(text(saved.clone()).key("charters-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
     }
     for charter in s.charters.all() {
         c = c.child(charter_card(s, k, charter));
@@ -514,9 +517,9 @@ pub fn captain_charter_row(s: &App, k: &Kit, captain: &Captain) -> El {
         .w_full()
         .gap(6.0)
         .child(text("Charter").font(k.ty.small_medium).color(k.c.text_faint))
-        .child(text(captain_charter_text(&s.charters, captain)).font(k.ty.ui).color(k.c.text_base).wrap());
+        .child(text(captain_charter_text(&s.charters, captain)).font(k.ty.ui).color(k.c.text_base).wrap_anywhere());
     if let Some(c) = s.charters.charter(&current) {
-        r = r.child(text(credentials_text(c)).font(k.ty.small).color(k.c.text_faint).wrap());
+        r = r.child(text(credentials_text(c)).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
     }
     let all = s.charters.all();
     if all.len() > 1 {
