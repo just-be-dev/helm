@@ -23,6 +23,13 @@ export interface HelmConfigFile {
 		timeoutMs?: number;
 		/** How many recent corrections are passed to the classifier as examples. */
 		maxCorrections?: number;
+		/**
+		 * Auto-split: when two or more captains each score at least this, the Dispatch model is asked
+		 * whether the message holds separate requests for them. Only checked for a message that
+		 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up captain in real
+		 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
+		 */
+		splitMinScore?: number;
 	};
 	limits?: {
 		maxRunningThreads?: number;
@@ -178,6 +185,7 @@ export interface HelmConfig {
 		minMargin: number;
 		timeoutMs: number;
 		maxCorrections: number;
+		splitMinScore: number;
 	};
 	limits: {
 		maxRunningThreads: number;
@@ -234,6 +242,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		minMargin: 0.2,
 		timeoutMs: 3000,
 		maxCorrections: 10,
+		splitMinScore: 0.3,
 	},
 	limits: {
 		maxRunningThreads: 6,
@@ -404,6 +413,9 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("router.maxCorrections", router.maxCorrections, isNumber, (v) => {
 			config.router.maxCorrections = v;
+		});
+		take("router.splitMinScore", router.splitMinScore, isNumber, (v) => {
+			config.router.splitMinScore = v;
 		});
 	}
 

@@ -13,11 +13,12 @@ import {
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, CaptainCreateResult, CaptainUpdateParams } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
-import type { Dispatch } from "./dispatch.ts";
+import type { Dispatch, SplitPartRequest } from "./dispatch.ts";
 import type { UserMessageRecord } from "./state.ts";
 
 export const DISPATCH_TOOLS = [
 	"helm_route",
+	"helm_route_split",
 	"helm_captain_create",
 	"helm_captain_update",
 	"helm_captain_archive",
@@ -151,6 +152,90 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 						? `could not confirm the send: ${errorText(error)}. Calling helm_route again for this message is safe (it keeps the message id, and helmd delivers a repeat only once).`
 						: `could not send: ${errorText(error)}. Tell the user it was not sent; do not retry without asking.`,
 				);
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "helm_route_split",
+		label: "Split to captains",
+		description:
+			"Send the user's escalated message to several captains at once, each with its own part: for a message that holds separate requests for different captains. Each captain receives its part, the names of the other captains, and the whole message for context. Pass at least two different captains. Write each part in the user's own words (it may repeat shared context). Sent right away; each escalated message can be routed once.",
+		promptSnippet: "Send each captain its part of a message that holds requests for several captains",
+		promptGuidelines: [
+			"Use helm_route_split only when the message clearly holds separate requests for different captains; for one request use helm_route.",
+		],
+		parameters: Type.Object({
+			parts: Type.Array(
+				Type.Object({
+					captain: Type.String({ description: "Captain id, alias, or name" }),
+					text: Type.String({ description: "This captain's part, in the user's words" }),
+					mode: Type.Optional(
+						Type.Union([Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")], {
+							description: "queue (default), steer, or interrupt",
+						}),
+					),
+				}),
+				{ minItems: 2, description: "One entry per captain, in the order of the message" },
+			),
+			messageId: Type.Optional(
+				Type.String({
+					description: "Id of the escalated message (from the router hint). Needed when more than one is waiting.",
+				}),
+			),
+		}),
+		async execute(_id, params) {
+			try {
+				const picked = pickEscalation(dispatch, params.messageId);
+				if (!picked.ok) return fail(picked.error);
+				const escalation = picked.escalation;
+				if (!escalation) return fail("no escalated message to split; use helm_route or ask the user");
+				if (escalation.routedTo) {
+					return fail(
+						`message ${escalation.messageId} was already sent to ${dispatch.state.captainName(escalation.routedTo)}; not sending it twice`,
+					);
+				}
+				// Resolve every captain first: a part that names no captain sends nothing.
+				const byCaptain = new Map<string, SplitPartRequest>();
+				for (const p of params.parts) {
+					const text = p.text.trim();
+					if (!text) return fail(`the part for ${p.captain} is empty`);
+					const target = await dispatch.resolveCaptain(p.captain);
+					if (!target.ok) return fail(`${target.error}; nothing was sent`);
+					const id = target.captain.captain.id;
+					const same = byCaptain.get(id);
+					if (same) {
+						same.part = `${same.part}\n\n${text}`;
+						same.segment = same.part;
+					} else {
+						byCaptain.set(id, {
+							target: { captainId: id },
+							part: text,
+							segment: text,
+							mode: p.mode ?? escalation.mode ?? "queue",
+						});
+					}
+				}
+				if (byCaptain.size < 2)
+					return fail("all parts name the same captain: use helm_route to send the message to it; nothing was sent");
+				const parts = [...byCaptain.values()];
+				const result = await dispatch.sendSplit(parts, {
+					messageId: escalation.messageId,
+					step: "escalation",
+					message: escalation.text,
+					note: `split by the Dispatch model into ${parts.length} parts`,
+					...(escalation.images?.length ? { images: escalation.images } : {}),
+				});
+				const sent = result.sent.map((s) => `${s.index}. ${s.name}`).join(", ");
+				const failed = result.failed.map((f) => `${f.index}. ${f.name} (${f.error})`).join(", ");
+				if (result.sent.length === 0) return fail(`no part could be sent: ${failed}. Tell the user.`);
+				return ok(
+					`Sent ${result.sent.length} of ${parts.length} parts: ${sent}.${failed ? ` Not sent: ${failed}; tell the user.` : " Their replies will appear in this thread; you do not need to add anything."}`,
+					{ messageId: escalation.messageId, sent: result.sent.map((s) => s.captainId) },
+					result.failed.length === 0,
+				);
+			} catch (error) {
+				return fail(`could not send: ${errorText(error)}. Tell the user it was not sent; do not retry without asking.`);
 			}
 		},
 	});

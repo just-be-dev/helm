@@ -206,18 +206,18 @@ describe("Dispatch module", () => {
 	});
 
 	it("escalates a low-confidence call to the Dispatch model with a hidden hint, and logs it", async () => {
-		classifier.answer = () => scores({ board: 0.55, docs: 0.4, unclear: 0.05 });
+		classifier.answer = () => scores({ board: 0.55, docs: 0.25, unclear: 0.2 });
 		assert.equal((await pi.input("write up what changed")).action, "continue");
 		assert.equal(world.sends.length, 0);
 		const [hint] = pi.messagesOf(ROUTE_HINT);
 		assert.equal(hint?.display, false);
 		assert.deepEqual(hint?.options, { deliverAs: "nextTurn" }, "goes into the model turn the message starts");
 		assert.match(String(hint?.content), /not confident enough/u);
-		assert.match(String(hint?.content), /board 0\.55, docs 0\.40/u);
+		assert.match(String(hint?.content), /board 0\.55, docs 0\.25/u);
 		const logged = await waitFor(() => decisions()[0]);
 		assert.equal(logged.step, "escalation");
 		assert.equal(logged.target, undefined);
-		assert.deepEqual(logged.scores, { board: 0.55, docs: 0.4, unclear: 0.05 });
+		assert.deepEqual(logged.scores, { board: 0.55, docs: 0.25, unclear: 0.2 });
 	});
 
 	it("escalates when the classifier is unavailable, recording why", async () => {
@@ -961,6 +961,265 @@ describe("Dispatch module", () => {
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/recent <captain>/u);
 		await pi.commands.get("recent")!.handler("nobody", pi.ctx());
 		assert.equal(pi.rec.notifications.at(-1)?.type, "warning");
+	});
+
+	describe("split messages", () => {
+		const routedItems = () => pi.messagesOf(HELM_MESSAGE.routed);
+		type Details = { split?: { index: number; count: number; message?: string }; text: string; captainId: string };
+
+		it("splits by mentions: each captain gets its framed part, one routing line and one record per part", async () => {
+			const text = "Release day. @board fix the modal wrap. @docs update the changelog.";
+			const result = await pi.input(text);
+			assert.equal(result.action, "handled");
+			assert.equal(classifier.inputs.length, 0, "mentions skip the classifier");
+			assert.equal(pi.messagesOf(ROUTE_HINT).length, 0, "no model turn");
+			assert.deepEqual(
+				world.sends.map((s) => s.captainId),
+				["board", "docs"],
+			);
+			const [toBoard, toDocs] = world.sends;
+			assert.equal(toBoard!.messageId, toDocs!.messageId, "one message id for every part");
+			assert.equal(
+				toBoard!.text,
+				`You were addressed in a message that also went to Docs. Do only your part; that captain handles the rest.\n\nYour part:\nRelease day.\n\nfix the modal wrap.\n\nFull message, for context:\n${text}`,
+			);
+			assert.match(toDocs!.text, /also went to Board\./u);
+			assert.match(toDocs!.text, /Your part:\nRelease day\.\n\nupdate the changelog\./u);
+			assert.equal(toBoard!.fromUser, true);
+			assert.deepEqual(toBoard!.route, { step: "address" });
+
+			const items = routedItems();
+			assert.equal(items.length, 2);
+			assert.equal(items[0]!.content, `${text}\n→ Board (part 1 of 2): "fix the modal wrap."`);
+			assert.equal(items[1]!.content, '→ Docs (part 2 of 2): "update the changelog."');
+			const d0 = items[0]!.details as Details;
+			const d1 = items[1]!.details as Details;
+			assert.deepEqual(d0.split, { index: 1, count: 2, message: text });
+			assert.deepEqual(d1.split, { index: 2, count: 2 });
+			assert.equal(d0.text, "fix the modal wrap.");
+
+			const logged = await waitFor(() => (decisions().length === 2 ? decisions() : undefined));
+			assert.deepEqual(
+				logged.map((d) => [d.messageId, d.step, d.target, d.part, d.parts, d.text, d.message]),
+				[
+					[toBoard!.messageId, "address", "board", 1, 2, "Release day.\n\nfix the modal wrap.", text],
+					[toBoard!.messageId, "address", "docs", 2, 2, "Release day.\n\nupdate the changelog.", text],
+				],
+			);
+			assert.equal(dispatch.state.lastUserMessage?.text, text);
+			assert.deepEqual(
+				dispatch.state.lastUserMessage?.parts?.map((p) => [p.index, p.captainId]),
+				[
+					[1, "board"],
+					[2, "docs"],
+				],
+			);
+		});
+
+		it("replies are tied to the message and count who replied", async () => {
+			await pi.input("@board fix the wrap.\n@docs update the changelog.");
+			const messageId = world.sends[0]!.messageId!;
+			world.reply("docs", "Changelog updated.", { inReplyTo: messageId });
+			await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+			world.reply("board", "Wrap fixed.", { inReplyTo: messageId });
+			await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 2);
+			const [first, second] = pi.messagesOf(HELM_MESSAGE.reply);
+			assert.equal(first!.content, "Docs (part 2 of 2; 1 of 2 replied): Changelog updated.");
+			assert.equal(second!.content, "Board (part 1 of 2; 2 of 2 replied): Wrap fixed.");
+			assert.deepEqual((second!.details as { split?: unknown }).split, { index: 1, count: 2, replied: 2 });
+			assert.equal((second!.details as { inReplyTo?: string }).inReplyTo, messageId);
+		});
+
+		it("creates a captain for an unknown mention, with its part as the first message", async () => {
+			await pi.input("@board fix the wrap. @newbie write the onboarding guide.");
+			assert.deepEqual(
+				world.sends.map((s) => s.captainId),
+				["board"],
+			);
+			assert.equal(world.creates.length, 1);
+			const create = world.creates[0]!;
+			assert.equal(create.name, "newbie");
+			assert.equal(create.messageId, world.sends[0]!.messageId, "the same message id");
+			assert.match(create.firstMessage ?? "", /^You were addressed in a message that also went to Board/u);
+			assert.match(create.purpose, /Their first message: "write the onboarding guide\."/u);
+			const items = routedItems();
+			assert.equal(items.length, 2);
+			assert.match(String(items[1]!.content), /^→ newbie \(part 2 of 2\)/u);
+			const logged = await waitFor(() => (decisions().length === 2 ? decisions() : undefined));
+			assert.deepEqual(
+				logged.map((d) => [d.target, d.part]),
+				[
+					["board", 1],
+					["newbie", 2],
+				],
+			);
+		});
+
+		it("a part that cannot be sent is reported; the others still go; none sent escalates", async () => {
+			world.sendErrorFor.set("docs", new HelmError(ErrorCode.InvalidState, "captain is busy"));
+			assert.equal((await pi.input("@board fix the wrap. @docs update the changelog.")).action, "handled");
+			assert.deepEqual(
+				world.sends.map((s) => s.captainId),
+				["board"],
+			);
+			const notice = pi.rec.entries.findLast((e) => e.customType === HELM_MESSAGE.notice);
+			assert.match(
+				String((notice?.data as { text?: string } | undefined)?.text),
+				/^Part 2 of 2 did not reach Docs \(.*captain is busy\)\. The other parts went\. To send it: \/to Docs update the changelog\./u,
+			);
+			assert.equal(routedItems().length, 1);
+
+			world.sendErrorFor.set("board", new HelmError(ErrorCode.InvalidState, "captain is busy"));
+			assert.equal(
+				(await pi.input("@board again. @docs again.")).action,
+				"continue",
+				"no part went: the model gets it",
+			);
+			assert.match(String(pi.messagesOf(ROUTE_HINT).at(-1)?.content), /no part could be sent/u);
+		});
+
+		it("/reroute <n> moves one part; plain /reroute asks which part", async () => {
+			world.add("ops", "Ops", "Servers");
+			await pi.input("@board fix the wrap. @docs update the changelog.");
+			const messageId = world.sends[0]!.messageId;
+			await pi.commands.get("reroute")!.handler("ops", pi.ctx());
+			assert.equal(world.corrections.length, 0);
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /was split \(1 → Board, 2 → Docs\): say which part/u);
+			await pi.commands.get("reroute")!.handler("3 ops", pi.ctx());
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /there is no part 3/u);
+
+			await pi.commands.get("reroute")!.handler("2 ops", pi.ctx());
+			assert.deepEqual(world.corrections, [{ messageId, toCaptainId: "ops", resend: true, part: 2 }]);
+			const moved = routedItems().at(-1)!;
+			assert.equal(moved.content, '→ Ops (part 2 of 2, /reroute, moved from Docs): "update the changelog."');
+			assert.deepEqual((moved.details as Details).split, { index: 2, count: 2 });
+			assert.deepEqual(
+				dispatch.state.lastUserMessage?.parts?.map((p) => [p.index, p.captainId]),
+				[
+					[1, "board"],
+					[2, "ops"],
+				],
+			);
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /^Moved part 2 to Ops/u);
+			await pi.commands.get("reroute")!.handler("#2 ops", pi.ctx());
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Part 2 already went to Ops/u);
+		});
+
+		it("restores the parts from the session's routed items (for /reroute <n> after a restart)", async () => {
+			await pi.input("@board fix the wrap. @docs update the changelog.");
+			const restored = restoreFromEntries(
+				pi.rec.messages
+					.filter((m) => m.customType === HELM_MESSAGE.routed)
+					.map((m, i) => ({
+						type: "custom_message",
+						customType: m.customType,
+						content: m.content,
+						details: m.details,
+						display: true,
+						id: `e${i}`,
+						parentId: null,
+						timestamp: new Date().toISOString(),
+						// SAFETY: restoreFromEntries reads type, customType, details and timestamp, all set here.
+					})) as unknown as FakePi["entries"],
+			);
+			const user = restored.userMessages.at(-1)!;
+			assert.equal(user.text, "@board fix the wrap. @docs update the changelog.");
+			assert.deepEqual(
+				user.parts?.map((p) => [p.index, p.captainId, p.segment]),
+				[
+					[1, "board", "fix the wrap."],
+					[2, "docs", "update the changelog."],
+				],
+			);
+		});
+
+		it("auto-split: two captains above splitMinScore escalate with reason split; helm_route_split sends the parts", async () => {
+			classifier.answer = () => scores({ board: 0.45, docs: 0.4, unclear: 0.15 });
+			const text = "fix the flaky e2e test and add a changelog entry for it";
+			assert.equal((await pi.input(text)).action, "continue");
+			assert.equal(world.sends.length, 0);
+			const hint = pi.messagesOf(ROUTE_HINT)[0]!;
+			assert.match(String(hint.content), /may hold separate requests/u);
+			assert.match(String(hint.content), /helm_route_split/u);
+			const { messageId } = hint.details as { messageId: string };
+
+			const tool = pi.tools.get("helm_route_split")!;
+			const same = (await tool.execute("t0", {
+				parts: [
+					{ captain: "board", text: "fix it" },
+					{ captain: "b", text: "and this" },
+				],
+			})) as { isError?: boolean; content: Array<{ text: string }> };
+			assert.equal(same.isError, true);
+			assert.match(same.content[0]!.text, /same captain/u);
+			const unknown = (await tool.execute("t1", {
+				parts: [
+					{ captain: "board", text: "fix it" },
+					{ captain: "nobody", text: "x" },
+				],
+			})) as { isError?: boolean };
+			assert.equal(unknown.isError, true);
+			assert.equal(world.sends.length, 0, "nothing sent when a captain is unknown");
+
+			const ok = (await tool.execute("t2", {
+				parts: [
+					{ captain: "board", text: "Fix the flaky e2e test." },
+					{ captain: "docs", text: "Add a changelog entry for the e2e fix." },
+				],
+			})) as { isError?: boolean; terminate?: boolean; content: Array<{ text: string }> };
+			assert.equal(ok.isError, undefined);
+			assert.equal(ok.terminate, true);
+			assert.deepEqual(
+				world.sends.map((s) => [s.captainId, s.messageId]),
+				[
+					["board", messageId],
+					["docs", messageId],
+				],
+			);
+			assert.match(
+				world.sends[0]!.text,
+				/Your part:\nFix the flaky e2e test\.\n\nFull message, for context:\nfix the flaky/u,
+			);
+			assert.deepEqual(world.sends[0]!.route, { step: "escalation" });
+			const items = routedItems();
+			assert.deepEqual(
+				items.map((m) => m.content),
+				[
+					'→ Board (part 1 of 2, Dispatch model): "Fix the flaky e2e test."',
+					'→ Docs (part 2 of 2, Dispatch model): "Add a changelog entry for the e2e fix."',
+				],
+			);
+			const logged = await waitFor(() => {
+				const list = decisions().filter((d) => d.messageId === messageId);
+				return list.length === 3 ? list : undefined;
+			});
+			assert.deepEqual(
+				logged.map((d) => [d.step, d.target, d.part]),
+				[
+					["escalation", undefined, undefined],
+					["escalation", "board", 1],
+					["escalation", "docs", 2],
+				],
+			);
+			const again = (await tool.execute("t3", {
+				parts: [
+					{ captain: "board", text: "x" },
+					{ captain: "docs", text: "y" },
+				],
+			})) as { isError?: boolean };
+			assert.equal(again.isError, true, "an escalation is routed once");
+		});
+
+		it("auto-split: the model may still route the message to one captain", async () => {
+			classifier.answer = () => scores({ board: 0.45, docs: 0.4, unclear: 0.15 });
+			await pi.input("fix the e2e test that checks the changelog page");
+			await pi.tools.get("helm_route")!.execute("t1", { captain: "board" });
+			assert.deepEqual(
+				world.sends.map((s) => s.captainId),
+				["board"],
+			);
+			assert.equal(world.sends[0]!.text, "fix the e2e test that checks the changelog page");
+		});
 	});
 });
 

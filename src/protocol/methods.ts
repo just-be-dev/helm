@@ -744,6 +744,11 @@ export interface RoutingCorrectParams {
 	toCaptainId: string;
 	/** Also deliver the message to `toCaptainId`. Default true. */
 	resend?: boolean;
+	/**
+	 * Which part of a split message moves (1-based, `RoutingDecisionRecord.part`). Omitted: the
+	 * newest decision of the message, as before. The part is framed again for its new captain.
+	 */
+	part?: number;
 }
 export interface RoutingCorrectResult {
 	record: RoutingCorrectionRecord;

@@ -44,16 +44,17 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../../protocol/model.ts";
+import { frameSplitPart } from "../../protocol/split.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
-import { answerSummary } from "../../store/digest.ts";
 import { charterChildEnv, readCharters } from "../../store/charters.ts";
+import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
-import { firstCaptainMessage, movedMessageNote, needsYouAnswerMessage } from "./messages.ts";
+import { firstCaptainMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
@@ -1080,35 +1081,61 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const decisions = ctx.routing.recent(5000, "decision") as RoutingDecisionRecord[];
 		const isCaptainTarget = (r: RoutingDecisionRecord): boolean =>
 			r.target !== undefined && r.target !== ROUTE_HELM && r.target !== ROUTE_UNCLEAR;
+		const part = params.part;
+		if (part !== undefined && (!Number.isInteger(part) || part < 1))
+			throw invalidParams("part must be a positive integer");
 		let decision: RoutingDecisionRecord | undefined;
 		if (params.messageId) {
 			const all = decisions.filter((r) => r.messageId === params.messageId);
-			decision = [...all].reverse().find(isCaptainTarget) ?? all.at(-1);
-			if (!decision) throw notFound(`routed message ${params.messageId}`);
+			if (part !== undefined) {
+				decision = all.findLast((r) => r.part === part);
+				if (!decision) throw notFound(`part ${part} of message ${params.messageId}`);
+			} else {
+				decision = [...all].reverse().find(isCaptainTarget) ?? all.at(-1);
+				if (!decision) throw notFound(`routed message ${params.messageId}`);
+			}
 		} else {
+			if (part !== undefined) throw invalidParams("part needs messageId");
 			decision = [...decisions].reverse().find(isCaptainTarget);
 			if (!decision) throw notFound("a routed message to correct");
 		}
-		// Where the message is now: the newest correction of it (a second /reroute), else the decision.
+		// Where the message (or this part of it) is now: the newest correction of it, else the decision.
 		const routedId = decision.messageId;
-		const corrections = (ctx.routing.recent(5000, "correction") as RoutingCorrectionRecord[]).filter(
+		const allCorrections = (ctx.routing.recent(5000, "correction") as RoutingCorrectionRecord[]).filter(
 			(c) => c.messageId === routedId,
 		);
+		const corrections = part !== undefined ? allCorrections.filter((c) => c.part === part) : allCorrections;
 		const fromCaptainId = corrections.at(-1)?.toCaptainId ?? (isCaptainTarget(decision) ? decision.target : undefined);
 		const mode = decision.mode ?? "queue";
+		// A part of a split message goes framed again, naming the captains of the other parts now.
+		let text = decision.text;
+		let holdsOtherPart = false;
+		if (part !== undefined && decision.parts !== undefined) {
+			const others: string[] = [];
+			for (let i = 1; i <= decision.parts; i++) {
+				if (i === part) continue;
+				const moved = allCorrections.findLast((c) => c.part === i)?.toCaptainId;
+				const target = moved ?? decisions.findLast((r) => r.messageId === routedId && r.part === i)?.target;
+				if (!target) continue;
+				if (target === to.id) holdsOtherPart = true;
+				else others.push(store.getCaptain(target)?.name ?? target);
+			}
+			text = frameSplitPart({ part: decision.text, message: decision.message ?? decision.text, others });
+		}
 		// Resend first: a resend that fails records no correction.
 		let send: CaptainSendResult | undefined;
 		if (params.resend !== false) {
 			// Moving it back to a captain it was moved away from (A → B → A): that captain was told to
-			// drop it, so it is a new delivery, not a duplicate of the first one.
+			// drop it, so it is a new delivery, not a duplicate of the first one. The same holds for a
+			// part moved to a captain that got another part of the message (same message id).
 			const lastForTarget = corrections.findLast((c) => c.fromCaptainId === to.id || c.toCaptainId === to.id);
-			if (lastForTarget?.fromCaptainId === to.id && lastForTarget.toCaptainId !== to.id)
+			if ((lastForTarget?.fromCaptainId === to.id && lastForTarget.toCaptainId !== to.id) || holdsOtherPart)
 				seen.forget(to.id, decision.messageId);
 			const images = (decision.images ?? []).flatMap((ref) => {
 				const stored = loadRef(ctx.paths.attachments, ref);
 				return stored ? [ref.name ? { ...stored, name: ref.name } : stored] : [];
 			});
-			send = await sendToCaptain(to, decision.text, {
+			send = await sendToCaptain(to, text, {
 				mode,
 				fromUser: true,
 				messageId: decision.messageId,
@@ -1122,6 +1149,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			text: decision.text,
 			toCaptainId: to.id,
 		};
+		if (part !== undefined) record.part = part;
 		if (fromCaptainId) record.fromCaptainId = fromCaptainId;
 		ctx.routing.append(record);
 		const result: RoutingCorrectResult = { record };
@@ -1133,7 +1161,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const from = fromCaptainId && fromCaptainId !== to.id ? store.getCaptain(fromCaptainId) : undefined;
 		if (from && from.state !== "archived") {
 			try {
-				await sendToCaptain(from, movedMessageNote(decision.text, to), { mode: "steer", fromUser: false });
+				const note = part !== undefined ? movedPartNote(decision.text, to) : movedMessageNote(decision.text, to);
+				await sendToCaptain(from, note, { mode: "steer", fromUser: false });
 				result.fromNotified = true;
 			} catch (error) {
 				result.fromNotified = false;

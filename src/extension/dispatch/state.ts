@@ -28,6 +28,29 @@ export interface UserMessageRecord {
 	mode?: DeliveryMode;
 	/** Images that came with it (kept in memory, so helm_route can forward them with an escalation). */
 	images?: AttachedImage[];
+	/** Split messages: where each part went (by `index`, 1-based), for `/reroute <n>`. */
+	parts?: UserMessagePart[];
+}
+
+/** One part of a split user message (src/protocol/split.ts). */
+export interface UserMessagePart {
+	index: number;
+	count: number;
+	captainId: string;
+	/** The part's own words (preamble and segment). */
+	text: string;
+	/** The segment alone (the routing line's excerpt). */
+	segment: string;
+	/** The whole message. */
+	message: string;
+}
+
+/** Which captains of a split message have replied, for "1 of 2 replied". */
+interface SplitProgress {
+	count: number;
+	/** Captain id → part index. */
+	parts: Map<string, number>;
+	replied: Set<string>;
 }
 
 /** Keep this many conversation turns for the classifier. */
@@ -73,6 +96,10 @@ export class DispatchState {
 	private readonly turnsById = new Map<string, ConversationTurn>();
 	/** `messageId→captainId` pairs whose routed item is in the thread, so a resend never shows it twice. */
 	private readonly routedShown = new Set<string>();
+	/** Split messages by id: their parts' captains and who replied. */
+	private readonly splits = new Map<string, SplitProgress>();
+	/** Split messages whose text is already in the thread (the first part's item shows it). */
+	private readonly splitMessageShown = new Set<string>();
 
 	captainName(id: string): string {
 		return this.captains.get(id)?.name ?? id;
@@ -125,6 +152,58 @@ export class DispatchState {
 		}
 		const turn = this.turnsById.get(messageId);
 		if (turn) turn.to = captainId;
+	}
+
+	/**
+	 * Record where a part of a split message went (first send, or a `/reroute <n>`). The message
+	 * must be recorded already (`recordUserMessage`); its record gets the part.
+	 */
+	setPart(messageId: string, part: UserMessagePart): void {
+		const records = [this.lastUserMessage, this.escalations.get(messageId)];
+		for (const record of new Set(records)) {
+			if (record?.messageId !== messageId) continue;
+			record.parts ??= [];
+			const i = record.parts.findIndex((p) => p.index === part.index);
+			if (i >= 0) record.parts[i] = part;
+			else record.parts.push(part);
+			record.parts.sort((a, b) => a.index - b.index);
+		}
+		let progress = this.splits.get(messageId);
+		if (!progress) {
+			progress = { count: part.count, parts: new Map(), replied: new Set() };
+			this.splits.set(messageId, progress);
+			while (this.splits.size > 50) {
+				const oldest = this.splits.keys().next().value;
+				if (oldest === undefined) break;
+				this.splits.delete(oldest);
+			}
+		}
+		for (const [captainId, index] of progress.parts) if (index === part.index) progress.parts.delete(captainId);
+		progress.parts.set(part.captainId, part.index);
+	}
+
+	/**
+	 * A captain replied to a message: when it was a split message, which part that captain had and
+	 * how many of its captains have replied so far.
+	 */
+	noteSplitReply(messageId: string, captainId: string): { index: number; count: number; replied: number } | undefined {
+		const progress = this.splits.get(messageId);
+		const index = progress?.parts.get(captainId);
+		if (!progress || index === undefined) return undefined;
+		progress.replied.add(captainId);
+		const replied = [...progress.replied].filter((id) => progress.parts.has(id)).length;
+		return { index, count: progress.count, replied };
+	}
+
+	/** The first time for a message: its routed item shows the whole split message. */
+	noteSplitMessageShown(messageId: string): boolean {
+		if (this.splitMessageShown.has(messageId)) return false;
+		this.splitMessageShown.add(messageId);
+		if (this.splitMessageShown.size > 50) {
+			const oldest = this.splitMessageShown.values().next().value;
+			if (oldest !== undefined) this.splitMessageShown.delete(oldest);
+		}
+		return true;
 	}
 
 	isOwnMessage(messageId: string): boolean {

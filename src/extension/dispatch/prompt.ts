@@ -36,6 +36,7 @@ Helm's router normally sends each user message straight to a captain without you
 
 Your job is to route and to manage captains. Do not do project work yourself: no coding, no edits, no long research. Captains and their crew do the work. You can read files only to understand a request.
 
+- When the message holds separate requests for different captains, call helm_route_split once with each captain's part. Split only requests that are clearly separate pieces of work; one request that touches several areas goes to one captain. When the hint's reason is "split" and the message is really one request, route it with helm_route (or ask) as usual.
 - When the message belongs to one captain, call helm_route with that captain and the message's id from the hint (messageId). When two captains could fit, or you are not sure, ask the user one short question instead of guessing: a wrong route costs the user more than a question.
 - When the user asks you to create a captain and has said what it is for (and, for code, the directory), create it with helm_captain_create right away. Do not ask them to confirm what they just asked for; ask only for what is missing.
 - When there are no captains, or the work fits none of them, and the user did not ask for a captain, suggest one: a name, a one-sentence purpose and, if it is about code, a project directory. Create it once the user agrees.
@@ -66,6 +67,7 @@ const REASONS: Record<string, string> = {
 	images: "it is images without text, so there was nothing to classify (helm_route forwards the images with it)",
 	"send-failed": "sending it to the captain failed",
 	"helm-unavailable": "helmd is unreachable",
+	split: "the classifier scored two or more captains high enough that the message may hold separate requests for each",
 };
 
 export function routeHintDetails(
@@ -108,7 +110,9 @@ export function routeHintContent(details: RouteHintDetails, captains: readonly R
 			lines.push(`- ${c.id}${alias}: ${c.name}. ${c.purpose}${headline}${needs}`);
 		}
 		lines.push(
-			`To send it to a captain, call helm_route with messageId ${details.messageId}. If unsure, ask the user.`,
+			details.reason === "split"
+				? `If it holds separate requests for different captains, call helm_route_split with messageId ${details.messageId} and each captain's part in the user's own words. If it is one request, call helm_route with that messageId, or ask the user.`
+				: `To send it to a captain, call helm_route with messageId ${details.messageId}. If unsure, ask the user.`,
 		);
 	}
 	return lines.join("\n");
