@@ -167,11 +167,14 @@ export function describeCredentials(data: Record<string, unknown>): CharterCrede
 	const out: CharterCredentialStatus[] = [];
 	for (const [provider, entry] of Object.entries(data)) {
 		if (!entry || typeof entry !== "object") continue;
-		const e = entry as { type?: unknown; expires?: unknown };
+		const e = entry as { type?: unknown; expires?: unknown; key?: unknown };
 		const kind = e.type === "api_key" ? "api_key" : e.type === "oauth" ? "oauth" : "other";
 		const status: CharterCredentialStatus = { provider, kind };
 		if (kind === "oauth" && typeof e.expires === "number" && Number.isFinite(e.expires))
 			status.expiresAt = new Date(e.expires).toISOString();
+		// Only the last 4 characters, and only of a key long enough that they reveal little.
+		if (kind === "api_key" && typeof e.key === "string" && e.key.trim().length >= 16)
+			status.keyHint = e.key.trim().slice(-4);
 		out.push(status);
 	}
 	return out.sort((a, b) => a.provider.localeCompare(b.provider));

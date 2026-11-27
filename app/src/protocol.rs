@@ -223,6 +223,8 @@ pub struct CharterCredential {
     /// "api_key", "oauth" (a subscription login) or "other".
     pub kind: String,
     pub expires_at: Option<String>,
+    /// For a key: its last 4 characters (helmd sends them for keys of 16+ characters).
+    pub key_hint: Option<String>,
 }
 
 /// A charter (`charter.list`): a named set of Pi credentials. Never carries secret values.

@@ -175,4 +175,10 @@ describe("charters: on disk", () => {
 		]);
 		assert.ok(!JSON.stringify(described).includes("FAKE"));
 	});
+
+	it("gives only the last 4 characters of a long key as a hint", () => {
+		const [long] = describeCredentials({ a: { type: "api_key", key: "sk-ant-FAKE-0123456789-wxyz" } });
+		assert.equal(long?.keyHint, "wxyz");
+		assert.equal(JSON.stringify(long).includes("0123"), false);
+	});
 });

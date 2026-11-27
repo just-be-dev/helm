@@ -5,7 +5,7 @@
  * never put in an error or an event, and never returned.
  */
 
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import {
 	apiKeyProblem,
 	CHARTER_ID_PATTERN,
@@ -35,6 +35,8 @@ export interface ChartersPluginOptions {
 	/** Environment for Pi's shared agent directory (`PI_CODING_AGENT_DIR`). Default `process.env`. */
 	env?: NodeJS.ProcessEnv;
 	lock?: LockOptions;
+	/** How often charter auth files are checked for changes (login in a Terminal). Default 1000. */
+	watchMs?: number;
 }
 
 function text(value: unknown, what: string, max: number): string {
@@ -233,9 +235,43 @@ export function chartersPlugin(options: ChartersPluginOptions = {}): DaemonPlugi
 		});
 
 		ensureLayout(ctx, env);
-		return undefined;
+
+		// A login happens in a Terminal, outside helmd: watch every charter's auth.json (mtime and
+		// size, never its content) and say which charter changed, so the app shows it at once.
+		const signatures = new Map<string, string>();
+		let primed = false;
+		const watch = (): void => {
+			try {
+				const registry = readCharters(paths);
+				const seen = new Set<string>();
+				for (const c of registry.charters) {
+					seen.add(c.id);
+					let signature = "none";
+					try {
+						const st = statSync(charterAuthPath(paths, c.id, env));
+						signature = `${st.mtimeMs}:${st.size}`;
+					} catch {
+						// no auth.json yet
+					}
+					// A charter first seen after the first pass started without an auth.json.
+					const before = signatures.get(c.id) ?? (primed ? "none" : undefined);
+					signatures.set(c.id, signature);
+					if (before !== undefined && before !== signature) changed(c.id);
+				}
+				for (const id of signatures.keys()) if (!seen.has(id)) signatures.delete(id);
+			} catch {
+				// unreadable registry: the next tick looks again
+			}
+		};
+		watch();
+		primed = true;
+		const timer = setInterval(watch, options.watchMs ?? AUTH_WATCH_MS);
+		timer.unref();
+		return () => clearInterval(timer);
 	};
 }
+
+const AUTH_WATCH_MS = 1000;
 
 /** At start: refresh every charter's links (an extension installed meanwhile), quietly. */
 function ensureLayout(ctx: DaemonContext, env: NodeJS.ProcessEnv): void {

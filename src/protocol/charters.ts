@@ -62,6 +62,8 @@ export interface CharterCredentialStatus {
 	kind: "api_key" | "oauth" | "other";
 	/** For `oauth`: when the current access token expires (ISO). Pi refreshes it when used. */
 	expiresAt?: string;
+	/** For `api_key`: the last 4 characters of a key of 16 or more, so the card can say "••••1234". */
+	keyHint?: string;
 }
 
 /** A charter as clients see it. */

@@ -568,11 +568,20 @@ Or with an API key instead of a subscription (the key is read from stdin, never 
 $ pbpaste | helm charter edit personal --api-key anthropic
 ```
 
-The Helm app does the same under **Settings → Charters** (its "Log in to Claude Pro/Max…" opens
-Terminal on `helm charter login`), and a captain's pane shows its charter and moves it.
+The Helm app does the same under **Settings → Charters**. Each charter card has a
+**Credentials** block with a row per provider that is set: its name, how it is signed in
+("Claude Pro/Max subscription", or "API key ••••1234", the last 4 characters of a key of 16 or more,
+else "API key"), a status dot, and one action ("Sign out" or "Remove"), plus a quiet "Replace…" /
+"Use a key instead". **Add credentials…** lists only providers not yet set, by their valid methods
+(Anthropic: Claude Pro/Max login or key; OpenAI: ChatGPT Plus/Pro login (`openai-codex`) or key;
+Gemini and OpenRouter: key); the key field appears only after choosing a key. A login opens Terminal
+on `helm charter login <id> <provider>`, and the card shows "Waiting for login in Terminal…" (Cancel
+stops waiting, not the login) until the charter's auth.json shows it. helmd checks each charter's
+auth.json (mtime and size, once a second, never the content) and publishes `settings.changed` with
+`charter:<id>`, so a login, a sign-out or an edit with the CLI shows in the app within a second.
+The card also lists the captains using the charter and moves others under it, and a captain's pane
+shows its charter and moves it.
 
-| Command | Does |
-| --- | --- |
 | `helm charter [list]` | every charter: description, credentials (kinds only), captains, agent dir |
 | `helm charter new <name> [--description "…"] [--id id] [--default]` | add one |
 | `helm charter edit <charter> [--name n] [--description "…"\|""] [--api-key provider] [--clear provider]` | rename, describe, store a key (stdin), remove a credential |

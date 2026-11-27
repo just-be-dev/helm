@@ -17,9 +17,45 @@ use crate::client::{RpcError, codes};
 use crate::protocol::{Captain, CharterInfo, CharterListResult};
 use crate::state::App;
 
-/// Providers offered for API keys (any provider works from `helm charter edit`).
-pub const KEY_PROVIDERS: [(&str, &str); 4] = [("anthropic", "Anthropic"), ("openai", "OpenAI"), ("google", "Gemini"), ("openrouter", "OpenRouter")];
 const NOT_IMPLEMENTED: i64 = -32000;
+
+/// How a credential is obtained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// Pi's own `pi auth login` in Terminal.
+    Login,
+    /// A pasted API key.
+    Key,
+}
+
+/// What each provider offers: (Pi's provider id, shown name, subscription's name, whether a key works).
+/// Pi has a subscription login for Anthropic (Claude Pro/Max) and OpenAI (ChatGPT Plus/Pro,
+/// provider `openai-codex`); Gemini and OpenRouter take keys.
+const PROVIDERS: [(&str, &str, Option<&str>, bool); 5] = [
+    ("anthropic", "Anthropic", Some("Claude Pro/Max"), true),
+    ("openai-codex", "OpenAI", Some("ChatGPT Plus/Pro"), false),
+    ("openai", "OpenAI", None, true),
+    ("google", "Gemini", None, true),
+    ("openrouter", "OpenRouter", None, true),
+];
+
+/// Where a charter's "Add credentials" control is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AddStep {
+    #[default]
+    Closed,
+    /// Choosing what to add.
+    Choose,
+    /// Typing a key for this provider (a new one, or replacing one that is set).
+    Key(String),
+}
+
+/// A login in Terminal that the card waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub charter: String,
+    pub provider: String,
+}
 
 #[derive(Default)]
 pub struct Charters {
@@ -35,14 +71,91 @@ pub struct Charters {
     pub descriptions: HashMap<String, TextEdit>,
     /// API key fields by charter id (secure).
     pub keys: HashMap<String, TextEdit>,
-    /// Index into `KEY_PROVIDERS` by charter id.
-    pub provider: HashMap<String, usize>,
+    /// The "Add credentials" step by charter id.
+    pub add: HashMap<String, AddStep>,
+    /// Terminal is open on a login; the list flips it to signed in when auth.json changes.
+    pub waiting: Option<Waiting>,
     /// A charter whose Remove was pressed once.
     pub confirm_remove: Option<String>,
 }
 
 pub fn secure_blank() -> TextEdit {
     TextEdit::new("").secure()
+}
+
+/// "Anthropic", "OpenAI", ...; an unknown provider shows its id.
+pub fn provider_name(provider: &str) -> String {
+    PROVIDERS.iter().find(|p| p.0 == provider).map_or_else(|| provider.to_string(), |p| p.1.to_string())
+}
+
+/// One row of a charter's Credentials block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CredentialRow {
+    pub provider: String,
+    pub name: String,
+    /// "Claude Pro/Max subscription", "API key ••••1234", "API key", or "Stored by Pi".
+    pub how: String,
+    pub kind: Method,
+    /// Whether Helm edits it (a shape Helm does not know is shown, with no action).
+    pub editable: bool,
+}
+
+pub fn credential_rows(c: &CharterInfo) -> Vec<CredentialRow> {
+    c.credentials
+        .iter()
+        .map(|k| {
+            let (how, kind, editable) = match k.kind.as_str() {
+                "api_key" => (
+                    match k.key_hint.as_deref().filter(|h| !h.is_empty()) {
+                        Some(h) => format!("API key \u{2022}\u{2022}\u{2022}\u{2022}{h}"),
+                        None => "API key".to_string(),
+                    },
+                    Method::Key,
+                    true,
+                ),
+                "oauth" => (
+                    match PROVIDERS.iter().find(|p| p.0 == k.provider).and_then(|p| p.2) {
+                        Some(plan) => format!("{plan} subscription"),
+                        None => "Subscription login".to_string(),
+                    },
+                    Method::Login,
+                    true,
+                ),
+                _ => ("Stored by Pi".to_string(), Method::Key, false),
+            };
+            CredentialRow { provider: k.provider.clone(), name: provider_name(&k.provider), how, kind, editable }
+        })
+        .collect()
+}
+
+/// One entry of "Add credentials".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddOption {
+    pub provider: &'static str,
+    pub method: Method,
+    pub label: String,
+}
+
+/// What can be added to a charter: each provider not yet set, by its valid methods.
+pub fn add_options(c: &CharterInfo) -> Vec<AddOption> {
+    let mut out = Vec::new();
+    for (id, name, plan, key) in PROVIDERS {
+        if c.credentials.iter().any(|k| k.provider == id) {
+            continue;
+        }
+        if let Some(plan) = plan {
+            out.push(AddOption { provider: id, method: Method::Login, label: format!("{plan} login") });
+        }
+        if key {
+            out.push(AddOption { provider: id, method: Method::Key, label: format!("{name} API key") });
+        }
+    }
+    out
+}
+
+/// Captains that could be moved under this charter (not already on it).
+pub fn assignable<'a>(c: &CharterInfo, roster: &'a [Captain]) -> Vec<&'a Captain> {
+    roster.iter().filter(|x| !c.captains.contains(&x.id)).collect()
 }
 
 impl Charters {
@@ -53,6 +166,16 @@ impl Charters {
     /// The charters a captain can be moved to, in list order.
     pub fn all(&self) -> &[CharterInfo] {
         self.list.as_ref().map(|l| l.charters.as_slice()).unwrap_or_default()
+    }
+
+    /// The step of a charter's "Add credentials" control.
+    pub fn step(&self, id: &str) -> AddStep {
+        self.add.get(id).cloned().unwrap_or_default()
+    }
+
+    /// Is this charter waiting for a login to this provider?
+    pub fn waiting_for(&self, id: &str) -> Option<&Waiting> {
+        self.waiting.as_ref().filter(|w| w.charter == id)
     }
 }
 
@@ -138,6 +261,14 @@ impl App {
                 *edit = TextEdit::new(&desc);
             }
         }
+        // The login the card waited for is there now: signed in.
+        if let Some(w) = self.charters.waiting.clone()
+            && list.charters.iter().any(|c| c.id == w.charter && c.credentials.iter().any(|k| k.provider == w.provider && k.kind == "oauth"))
+        {
+            self.charters.waiting = None;
+            self.charters.error = None;
+            self.charters.saved = Some(format!("Signed in to {}. Its captains use it from their next run.", provider_name(&w.provider)));
+        }
         self.charters.list = Some(list);
     }
 
@@ -208,12 +339,13 @@ impl App {
 
     pub fn save_charter_key(&mut self, id: &str) {
         let key = self.charters.keys.get(id).map(|e| e.text.trim().to_string()).unwrap_or_default();
+        let AddStep::Key(provider) = self.charters.step(id) else { return };
         if key.is_empty() {
             return;
         }
-        let provider = KEY_PROVIDERS[self.charters.provider.get(id).copied().unwrap_or(0).min(KEY_PROVIDERS.len() - 1)].0;
         // Sent once; the field forgets it now.
         self.charters.keys.insert(id.to_string(), secure_blank());
+        self.charters.add.remove(id);
         self.charter_change(
             format!("{id}/{provider}"),
             "charter.setCredentials",
@@ -222,12 +354,38 @@ impl App {
         );
     }
 
+    /// Open the "Add credentials" step: `Choose`, a key form for a provider, or closed.
+    pub fn set_add_step(&mut self, id: &str, step: AddStep) {
+        self.charters.keys.insert(id.to_string(), secure_blank());
+        if step == AddStep::Closed {
+            self.charters.add.remove(id);
+        } else {
+            self.charters.add.insert(id.to_string(), step);
+        }
+    }
+
+    /// Pick an entry of "Add credentials": a login opens Terminal, a key opens its field.
+    pub fn pick_add_option(&mut self, id: &str, provider: &str, method: Method) {
+        match method {
+            Method::Key => self.set_add_step(id, AddStep::Key(provider.to_string())),
+            Method::Login => {
+                self.set_add_step(id, AddStep::Closed);
+                self.login_charter(id, provider);
+            }
+        }
+    }
+
+    pub fn cancel_login_wait(&mut self) {
+        self.charters.waiting = None;
+        self.charters.saved = None;
+    }
+
     pub fn clear_charter_credential(&mut self, id: &str, provider: &str) {
         self.charter_change(
             format!("{id}/{provider}"),
             "charter.setCredentials",
             json!({ "charterId": id, "clear": [provider] }),
-            "Credential removed.",
+            "Signed out or removed.",
         );
     }
 
@@ -244,7 +402,8 @@ impl App {
         match opened {
             Ok(st) if st.success() => {
                 self.charters.error = None;
-                self.charters.saved = Some("Finish the login in Terminal, then come back: the charter shows the login once Pi stored it.".into());
+                self.charters.saved = None;
+                self.charters.waiting = Some(Waiting { charter: id.to_string(), provider: provider.to_string() });
             }
             Ok(_) | Err(_) => {
                 self.charters.error = Some(format!("could not open Terminal; run this in a terminal: helm charter login {id} {provider}"));
@@ -271,6 +430,190 @@ fn small_button(k: &Kit, label: &str, variant: ButtonVariant, disabled: bool, ke
     Button::new(label.to_string()).variant(variant).control_size(ControlSize::Small).disabled(disabled).on_press(f).build(k).key(key)
 }
 
+fn dot(_k: &Kit, color: rune::Color) -> El {
+    rune::el().size(7.0, 7.0).radius(3.5).fill(color)
+}
+
+fn label(k: &Kit, t: &str) -> El {
+    crate::ui::line(text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint))
+}
+
+/// The Credentials block: a row per provider that is set, then waiting / key form / add control.
+fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
+    let id = c.id.clone();
+    let step = s.charters.step(&c.id);
+    let mut block = col().key(format!("charter-creds-{}", c.id)).w_full().gap(6.0).child(label(k, "Credentials"));
+    let rows = credential_rows(c);
+    let waiting = s.charters.waiting_for(&c.id).cloned();
+    if rows.is_empty() && waiting.is_none() {
+        block = block.child(crate::ui::para(text("Nothing yet: add a subscription login or an API key.").font(k.ty.small).color(k.c.warning.icon)));
+    }
+    for r in &rows {
+        let line = row().w_full().gap(8.0).center_y().child(dot(k, if r.editable { k.c.success.icon } else { k.c.text_faint })).child(
+            col()
+                .gap(1.0)
+                .grow(1.0)
+                .shrink()
+                .child(crate::ui::para(text(r.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
+                .child(crate::ui::para(text(r.how.clone()).font(k.ty.small).color(k.c.text_muted))),
+        );
+        let mut item = col().key(format!("charter-cred-{}-{}", c.id, r.provider)).w_full().gap(2.0).child(line);
+        if !c.builtin && r.editable {
+            // The action (sign out / remove) and a quiet way to swap the method, under the text.
+            let mut actions = row().w_full().gap(4.0).px(15.0).flex_wrap();
+            let (cid, provider) = (id.clone(), r.provider.clone());
+            let name = if r.kind == Method::Login { "Sign out" } else { "Remove" };
+            actions =
+                actions.child(small_button(k, name, ButtonVariant::Outline, busy, format!("charter-clear-{}-{}", c.id, r.provider), move |s| {
+                    s.clear_charter_credential(&cid, &provider)
+                }));
+            if step != AddStep::Key(r.provider.clone()) {
+                let (cid, provider) = (id.clone(), r.provider.clone());
+                let name = if r.kind == Method::Login { "Use a key instead" } else { "Replace\u{2026}" };
+                actions =
+                    actions.child(small_button(k, name, ButtonVariant::Ghost, busy, format!("charter-replace-{}-{}", c.id, r.provider), move |s| {
+                        s.set_add_step(&cid, AddStep::Key(provider.clone()))
+                    }));
+            }
+            item = item.child(actions);
+        }
+        if !c.builtin && r.editable && step == AddStep::Key(r.provider.clone()) {
+            item = item.child(key_form(s, k, c, &r.provider, busy));
+        }
+        block = block.child(item);
+    }
+    if c.builtin {
+        return block;
+    }
+    if let Some(w) = waiting {
+        let cid = id.clone();
+        block = block.child(
+            col()
+                .key(format!("charter-waiting-{}", c.id))
+                .w_full()
+                .gap(4.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(dot(k, k.c.warning.icon))
+                        .child(
+                            col()
+                                .gap(1.0)
+                                .grow(1.0)
+                                .shrink()
+                                .child(crate::ui::para(text(provider_name(&w.provider)).font(k.ty.ui_medium).color(k.c.text_base)))
+                                .child(crate::ui::para(text("Waiting for login in Terminal\u{2026}").font(k.ty.small).color(k.c.warning.icon))),
+                        )
+                        .child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-wait-cancel-{}", c.id), move |s| {
+                            let _ = &cid;
+                            s.cancel_login_wait()
+                        })),
+                )
+                .child(
+                    crate::ui::para(
+                        text(format!("Terminal is running Pi's login, which stores it in {}/auth.json. This updates when it finishes.", c.agent_dir))
+                            .font(k.ty.small)
+                            .color(k.c.text_faint),
+                    )
+                    .px(15.0),
+                ),
+        );
+    }
+    match step {
+        AddStep::Key(provider) => {
+            if !rows.iter().any(|r| r.provider == provider) {
+                block = block.child(key_form(s, k, c, &provider, busy));
+            }
+        }
+        AddStep::Choose => {
+            let mut options = row().key(format!("charter-add-options-{}", c.id)).w_full().gap(6.0).flex_wrap();
+            for o in add_options(c) {
+                let (cid, provider, method) = (id.clone(), o.provider, o.method);
+                options = options.child(small_button(
+                    k,
+                    &o.label,
+                    ButtonVariant::Outline,
+                    busy,
+                    format!("charter-add-{}-{}-{}", c.id, o.provider, if o.method == Method::Login { "login" } else { "key" }),
+                    move |s| s.pick_add_option(&cid, provider, method),
+                ));
+            }
+            let cid = id.clone();
+            options = options.child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-add-cancel-{}", c.id), move |s| {
+                s.set_add_step(&cid, AddStep::Closed)
+            }));
+            block = block.child(options);
+        }
+        AddStep::Closed => {
+            if !add_options(c).is_empty() && s.charters.waiting_for(&c.id).is_none() {
+                let cid = id.clone();
+                block = block.child(row().w_full().child(small_button(
+                    k,
+                    "Add credentials\u{2026}",
+                    ButtonVariant::Outline,
+                    !s.connected(),
+                    format!("charter-add-open-{}", c.id),
+                    move |s| s.set_add_step(&cid, AddStep::Choose),
+                )));
+            }
+        }
+    }
+    block
+}
+
+fn key_form(s: &App, k: &Kit, c: &CharterInfo, provider: &str, busy: bool) -> El {
+    let id = c.id.clone();
+    let (eid, sid, cid) = (id.clone(), id.clone(), id.clone());
+    let typed = s.charters.keys.get(&c.id).is_some_and(|e| !e.text.trim().is_empty());
+    let blank = secure_blank();
+    let edit = s.charters.keys.get(&c.id).unwrap_or(&blank);
+    let input = TextInput::new(edit)
+        .label(format!("{} API key", provider_name(provider)))
+        .placeholder("paste the key".to_string())
+        .width(None)
+        .secure()
+        .disabled(!s.connected())
+        .on_edit(move |s: &mut App| s.charters.keys.entry(eid.clone()).or_insert_with(secure_blank))
+        .on_submit(move |s: &mut App, _: &mut Tx| s.save_charter_key(&sid))
+        .build(k)
+        .key(format!("charter-key-{}", c.id))
+        .grow(1.0)
+        .shrink();
+    let save = {
+        let id = id.clone();
+        small_button(k, "Save key", ButtonVariant::Submit, busy || !typed, format!("charter-key-save-{}", c.id), move |s| s.save_charter_key(&id))
+    };
+    let cancel = small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-key-cancel-{}", c.id), move |s| {
+        s.set_add_step(&cid, AddStep::Closed)
+    });
+    col().w_full().gap(6.0).child(input.w_full()).child(row().w_full().gap(8.0).justify_end().child(cancel).child(save))
+}
+
+fn captains_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
+    let mut b = col().key(format!("charter-captains-{}", c.id)).w_full().gap(6.0).child(label(k, "Captains"));
+    let using = if c.captains.is_empty() { "None sail under it.".to_string() } else { c.captains.join(", ") };
+    b = b.child(crate::ui::para(text(using).font(k.ty.ui).color(k.c.text_base)));
+    let free = assignable(c, &s.roster.iter().map(|r| r.captain.clone()).collect::<Vec<_>>())
+        .into_iter()
+        .map(|x| (x.id.clone(), if x.name.is_empty() { x.id.clone() } else { x.name.clone() }))
+        .collect::<Vec<_>>();
+    if !free.is_empty() {
+        let mut moves =
+            row().w_full().gap(6.0).center_y().flex_wrap().child(crate::ui::line(text("Move here:").font(k.ty.small).color(k.c.text_faint)));
+        for (cap, name) in free {
+            let charter = c.id.clone();
+            let cap2 = cap.clone();
+            moves = moves.child(small_button(k, &name, ButtonVariant::Ghost, busy, format!("charter-assign-{}-{}", c.id, cap), move |s| {
+                s.set_captain_charter(&cap2, &charter)
+            }));
+        }
+        b = b.child(moves);
+    }
+    b
+}
+
 fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
     let busy = s.charters.busy.is_some() || !s.connected();
     let id = c.id.clone();
@@ -278,6 +621,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(crate::ui::line(text(c.name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
         .child(crate::ui::line(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
     if c.default {
@@ -286,17 +630,17 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
     if c.builtin {
         head = head.child(Badge::new("Pi's own login").variant(BadgeVariant::Subtle).build(k));
     }
-    let mut actions = row().w_full().gap(8.0).center_y().justify_end();
+    head = head.child(rune::el().grow(1.0));
     if !c.default {
         let id = id.clone();
-        actions = actions.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("charter-default-{}", c.id), move |s| {
+        head = head.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("charter-default-{}", c.id), move |s| {
             s.make_default_charter(&id)
         }));
     }
     if !c.builtin && !c.default {
         let confirming = s.charters.confirm_remove.as_deref() == Some(c.id.as_str());
         let id = id.clone();
-        actions = actions.child(small_button(
+        head = head.child(small_button(
             k,
             if confirming { "Remove, with its credentials?" } else { "Remove" },
             if confirming { ButtonVariant::Danger } else { ButtonVariant::Ghost },
@@ -308,134 +652,47 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
     let mut card = col()
         .key(format!("charter-{}", c.id))
         .w_full()
-        .gap(10.0)
+        .gap(12.0)
         .px(16.0)
         .py(14.0)
         .radius(10.0)
         .fill(k.c.surface_raised_base)
         .border(1.0, if c.default { k.c.border_focus } else { k.c.border_weak })
         .child(head);
-    if !c.default {
-        card = card.child(actions);
+    if c.builtin {
+        card = card.child(crate::ui::para(
+            text(format!("Pi's own agent directory, {}: change its credentials with pi auth login, or /login in Pi.", c.agent_dir))
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        ));
     }
 
     if let Some(edit) = s.charters.descriptions.get(&c.id) {
         let (sid, eid) = (id.clone(), id.clone());
         let changed = edit.text.trim() != c.description.as_deref().unwrap_or("").trim();
-        card = card.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    TextInput::new(edit)
-                        .label("Description")
-                        .placeholder("What it is for, e.g. \"my personal projects\": new captains are matched against it".to_string())
-                        .width(None)
-                        .disabled(!s.connected())
-                        .on_edit(move |s: &mut App| s.charters.descriptions.entry(eid.clone()).or_default())
-                        .on_submit(move |s: &mut App, _: &mut Tx| s.save_description(&sid))
-                        .build(k)
-                        .key(format!("charter-desc-{}", c.id))
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .child({
-                    let id = id.clone();
-                    small_button(k, "Save", ButtonVariant::Outline, busy || !changed, format!("charter-desc-save-{}", c.id), move |s| {
-                        s.save_description(&id)
-                    })
-                }),
+        let mut r = row().w_full().gap(8.0).items_end().child(
+            TextInput::new(edit)
+                .label("Description")
+                .placeholder("What it is for, e.g. \"my personal projects\": new captains are matched against it".to_string())
+                .width(None)
+                .disabled(!s.connected())
+                .on_edit(move |s: &mut App| s.charters.descriptions.entry(eid.clone()).or_default())
+                .on_submit(move |s: &mut App, _: &mut Tx| s.save_description(&sid))
+                .build(k)
+                .key(format!("charter-desc-{}", c.id))
+                .grow(1.0)
+                .shrink(),
         );
-    }
-
-    // Credentials: kinds only, never values.
-    let mut creds = col().w_full().gap(4.0);
-    if c.credentials.is_empty() {
-        creds = creds.child(text("No credentials yet: add an API key or log in to a subscription.").font(k.ty.small).color(k.c.warning.icon));
-    }
-    for cred in &c.credentials {
-        let what = match cred.kind.as_str() {
-            "api_key" => "API key: set",
-            "oauth" => "subscription login: signed in",
-            _ => "stored",
-        };
-        let mut line = row()
-            .key(format!("charter-cred-{}-{}", c.id, cred.provider))
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(rune::el().size(7.0, 7.0).radius(3.5).fill(k.c.success.icon))
-            .child(crate::ui::line(text(cred.provider.clone()).font(k.ty.small.mono()).color(k.c.text_base)))
-            .child(text(what).font(k.ty.small).color(k.c.text_muted).grow(1.0).shrink().truncate());
-        if !c.builtin {
-            let (id, provider) = (id.clone(), cred.provider.clone());
-            line = line.child(small_button(k, "Clear", ButtonVariant::Ghost, busy, format!("charter-clear-{}-{}", c.id, cred.provider), move |s| {
-                s.clear_charter_credential(&id, &provider)
+        if changed {
+            let id = id.clone();
+            r = r.child(small_button(k, "Save", ButtonVariant::Outline, busy, format!("charter-desc-save-{}", c.id), move |s| {
+                s.save_description(&id)
             }));
         }
-        creds = creds.child(line);
+        card = card.child(r);
     }
-    card = card.child(creds);
 
-    if c.builtin {
-        card = card.child(
-            text(format!("{} (Pi's own credentials). Change them with pi auth login, or /login in Pi.", c.agent_dir))
-                .font(k.ty.small)
-                .color(k.c.text_faint)
-                .wrap_anywhere(),
-        );
-    } else {
-        let picked = s.charters.provider.get(&c.id).copied().unwrap_or(0);
-        let names: Vec<&str> = KEY_PROVIDERS.iter().map(|p| p.1).collect();
-        let (pid, eid, sid) = (id.clone(), id.clone(), id.clone());
-        let picker = SegmentedControl::new(&names, Some(picked))
-            .label("Provider")
-            .fit()
-            .on_pick(move |s: &mut App, i, _| {
-                s.charters.provider.insert(pid.clone(), i);
-            })
-            .build(k)
-            .key(format!("charter-provider-{}", c.id));
-        let typed = s.charters.keys.get(&c.id).is_some_and(|e| !e.text.trim().is_empty());
-        let blank = secure_blank();
-        let edit = s.charters.keys.get(&c.id).unwrap_or(&blank);
-        let input = TextInput::new(edit)
-            .label("API key")
-            .placeholder(format!("paste the {} API key", KEY_PROVIDERS[picked.min(KEY_PROVIDERS.len() - 1)].1))
-            .width(None)
-            .secure()
-            .disabled(!s.connected())
-            .on_edit(move |s: &mut App| s.charters.keys.entry(eid.clone()).or_insert_with(secure_blank))
-            .on_submit(move |s: &mut App, _: &mut Tx| s.save_charter_key(&sid))
-            .build(k)
-            .key(format!("charter-key-{}", c.id))
-            .grow(1.0)
-            .shrink();
-        let save = {
-            let id = id.clone();
-            small_button(k, "Save key", ButtonVariant::Submit, busy || !typed, format!("charter-key-save-{}", c.id), move |s| s.save_charter_key(&id))
-        };
-        card = card.child(row().child(picker)).child(row().w_full().gap(8.0).center_y().child(input).child(save));
-        let login = {
-            let id = id.clone();
-            small_button(k, "Log in to Claude Pro/Max…", ButtonVariant::Outline, !s.connected(), format!("charter-login-{}", c.id), move |s| {
-                s.login_charter(&id, "anthropic")
-            })
-        };
-        card = card.child(
-            row().w_full().gap(8.0).center_y().child(login).child(
-                text(format!("Opens Terminal on helm charter login {}: Pi's own login, stored in {}/auth.json.", c.id, c.agent_dir))
-                    .font(k.ty.small)
-                    .color(k.c.text_faint)
-                    .wrap_anywhere()
-                    .grow(1.0)
-                    .shrink(),
-            ),
-        );
-    }
-    let captains = if c.captains.is_empty() { "No captains sail under it.".to_string() } else { format!("Captains: {}", c.captains.join(", ")) };
-    card.child(text(captains).font(k.ty.small).color(k.c.text_muted).wrap_anywhere())
+    card.child(credentials_block(s, k, c, busy)).child(captains_block(s, k, c, busy))
 }
 
 fn new_charter(s: &App, k: &Kit) -> El {
@@ -570,7 +827,7 @@ mod tests {
         assert_eq!(credentials_text(&l.charters[0]), "anthropic subscription login");
         assert_eq!(credentials_text(&l.charters[1]), "No credentials yet.");
         let mut c = l.charters[1].clone();
-        c.credentials = vec![CharterCredential { provider: "openai".into(), kind: "api_key".into(), expires_at: None }];
+        c.credentials = vec![CharterCredential { provider: "openai".into(), kind: "api_key".into(), ..Default::default() }];
         assert_eq!(credentials_text(&c), "openai API key");
     }
 
@@ -593,10 +850,90 @@ mod tests {
         assert!(script.ends_with("exec '/Users/o'\\''neil/helm/bin/helm' charter login 'personal' 'anthropic'\n"));
     }
 
+    fn info(credentials: serde_json::Value) -> CharterInfo {
+        serde_json::from_value(json!({ "id": "p", "name": "P", "agentDir": "/x", "credentials": credentials, "captains": ["a"] })).unwrap()
+    }
+
+    #[test]
+    fn credential_rows_say_how_each_provider_is_authenticated() {
+        let c = info(json!([
+            { "provider": "anthropic", "kind": "oauth" },
+            { "provider": "openai", "kind": "api_key", "keyHint": "1234" },
+            { "provider": "openrouter", "kind": "api_key" },
+            { "provider": "odd", "kind": "other" }
+        ]));
+        let rows = credential_rows(&c);
+        let hows: Vec<(&str, &str)> = rows.iter().map(|r| (r.name.as_str(), r.how.as_str())).collect();
+        assert_eq!(
+            hows,
+            [
+                ("Anthropic", "Claude Pro/Max subscription"),
+                ("OpenAI", "API key \u{2022}\u{2022}\u{2022}\u{2022}1234"),
+                ("OpenRouter", "API key"),
+                ("odd", "Stored by Pi")
+            ]
+        );
+        assert_eq!(rows[0].kind, Method::Login);
+        assert!(!rows[3].editable);
+    }
+
+    #[test]
+    fn add_options_offer_only_providers_not_yet_set() {
+        let labels = |c: &CharterInfo| add_options(c).into_iter().map(|o| o.label).collect::<Vec<_>>();
+        assert_eq!(
+            labels(&info(json!([]))),
+            ["Claude Pro/Max login", "Anthropic API key", "ChatGPT Plus/Pro login", "OpenAI API key", "Gemini API key", "OpenRouter API key"]
+        );
+        let set = info(json!([{ "provider": "anthropic", "kind": "oauth" }, { "provider": "google", "kind": "api_key" }]));
+        assert_eq!(labels(&set), ["ChatGPT Plus/Pro login", "OpenAI API key", "OpenRouter API key"]);
+        let all = info(json!(["anthropic", "openai-codex", "openai", "google", "openrouter"].map(|p| json!({ "provider": p, "kind": "api_key" }))));
+        assert!(add_options(&all).is_empty());
+    }
+
+    #[test]
+    fn captains_to_assign_are_those_not_already_under_it() {
+        let c = info(json!([]));
+        let roster = [Captain { id: "a".into(), ..Default::default() }, Captain { id: "b".into(), ..Default::default() }];
+        let ids: Vec<&str> = assignable(&c, &roster).iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, ["b"]);
+    }
+
+    #[test]
+    fn a_login_the_card_waits_for_flips_to_signed_in_when_the_list_shows_it() {
+        let mut s = App::default();
+        s.charters.waiting = Some(Waiting { charter: "personal".into(), provider: "anthropic".into() });
+        s.apply_charters(list());
+        assert!(s.charters.waiting.is_some(), "still no login in personal");
+        let mut signed = list();
+        signed.charters[1].credentials = vec![CharterCredential { provider: "anthropic".into(), kind: "oauth".into(), ..Default::default() }];
+        s.apply_charters(signed);
+        assert!(s.charters.waiting.is_none());
+        assert!(s.charters.saved.as_deref().unwrap().starts_with("Signed in to Anthropic"));
+        // A key for the provider is not the login being waited for.
+        s.charters.waiting = Some(Waiting { charter: "personal".into(), provider: "openai-codex".into() });
+        s.apply_charters(list());
+        assert!(s.charters.waiting.is_some());
+        s.cancel_login_wait();
+        assert!(s.charters.waiting.is_none());
+    }
+
+    #[test]
+    fn choosing_a_key_opens_its_field_and_a_saved_key_closes_it_and_is_dropped() {
+        let mut s = App::default();
+        s.charters.list = Some(list());
+        s.pick_add_option("personal", "google", Method::Key);
+        assert_eq!(s.charters.step("personal"), AddStep::Key("google".into()));
+        s.charters.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
+        s.save_charter_key("personal");
+        assert_eq!(s.charters.step("personal"), AddStep::Closed);
+        assert!(s.charters.keys["personal"].text.is_empty());
+    }
+
     #[test]
     fn a_typed_key_is_dropped_after_saving_even_offline() {
         let mut s = App::default();
         s.charters.list = Some(list());
+        s.set_add_step("personal", AddStep::Key("anthropic".into()));
         s.charters.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
         s.save_charter_key("personal");
         assert!(s.charters.keys["personal"].text.is_empty());
