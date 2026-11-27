@@ -12,7 +12,14 @@ import type { DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import { routingRows, type ScanState, sessionRows } from "../../src/daemon/usage/scan.ts";
-import { localDay, localHour, rangeStart, type SummaryLookup, summarize } from "../../src/daemon/usage/summary.ts";
+import {
+	localDay,
+	localHour,
+	rangeStart,
+	roleOf,
+	type SummaryLookup,
+	summarize,
+} from "../../src/daemon/usage/summary.ts";
 import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
@@ -255,6 +262,20 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 0, "nothing new");
 	});
 
+	it("counts helmd's recent-work summary calls under the role summary, for their captain", () => {
+		const paths = helmPaths(home, {});
+		write(join(home, "captains", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [
+			assistant(at(0, 12), HAIKU, 0.004),
+		]);
+		const ledger = new UsageLedger(paths);
+		assert.equal(ledger.scan(), 1);
+		const [row] = [...ledger.rows()];
+		assert.equal(row?.role, "summary");
+		assert.equal(row?.captainId, "board");
+		assert.equal(row?.threadId, undefined);
+		assert.equal(row && roleOf(row), "summary");
+	});
+
 	it("reads only new whole lines, survives a reopen without counting twice, and keeps rows of deleted sessions", () => {
 		const paths = helmPaths(home, {});
 		const file = session("board", "board-3");
@@ -412,7 +433,7 @@ describe("usage: summaries", () => {
 		const role = Object.fromEntries(s.byRole.map((r) => [r.role, r]));
 		assert.deepEqual(
 			s.byRole.map((r) => r.role),
-			["dispatch", "captain", "crew", "compaction", "classifier"],
+			["dispatch", "captain", "crew", "compaction", "summary", "classifier"],
 		);
 		assert.equal(role.dispatch?.costUsd, 0.4);
 		assert.equal(role.captain?.costUsd, 2);

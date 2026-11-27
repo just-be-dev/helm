@@ -53,7 +53,7 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			timer.unref();
 		};
 		const off = ctx.onEvent((event) => {
-			if (event.type === "thread.reply" || event.type === "daemon.started") soon();
+			if (event.type === "thread.reply" || event.type === "daemon.started" || event.type === "work.changed") soon();
 		});
 		const intervalMs = options.intervalMs ?? 5 * 60_000;
 		const interval = intervalMs > 0 ? setInterval(scan, intervalMs) : undefined;

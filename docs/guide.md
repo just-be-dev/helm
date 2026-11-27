@@ -883,9 +883,12 @@ Captains don't write it. `helmd` logs what happens anyway (your messages to the 
 replies, crew briefs and reports with their cost, needs-you items and your answers, done items,
 commit hashes) in `captains/<id>/work/log.jsonl`, and after a captain's turn, at most every 30
 minutes (`recentWork.minIntervalMinutes`), a cheap model (the compaction model, Haiku) folds the
-new entries into the summary: one call of about half a cent, never one per event. The model
-only groups and words things; the links to messages, threads, needs-you items and commits come
-from the log.
+new entries into the summary: one call of about half a cent, never one per event (they show
+under **summary** in `helm costs`). The model only groups and words things; the links to
+messages, threads, needs-you items and commits come from the log, and a commit is only listed
+when the log says it was merged for that work's threads (or the model names it and the log
+agrees). The status is checked against the facts each time it is shown: work whose threads are
+all archived is done, an open needs-you item makes it waiting, a running thread in progress.
 
 Where to see it:
 
@@ -1361,7 +1364,7 @@ Real projects have bigger prompts and longer crew runs. Token counts from the bu
   The roles: **Dispatch** is the Dispatch model (its sessions under `~/.helm/dispatch/sessions/`);
   **captain** a captain's own turns; **crew** crew threads' turns; **compaction** the summaries
   that shrink a thread's context (Pi's own and Helm's [background ones](#compaction), whichever
-  thread they were for); **classifier** the router's classifier calls, which report no cost, so
+  thread they were for); **summary** the [recent work](#recent-work) summaries; **classifier** the router's classifier calls, which report no cost, so
   they show as a count of calls at $0.
 - **How it is counted.** helmd reads the usage Pi writes into every session file (each assistant
   message's tokens and cost by Pi's price table, each compaction summary's) into its usage

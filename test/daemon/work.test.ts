@@ -10,7 +10,15 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { commitsIn, excerpt, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
 import { type RecentWork, workPlugin } from "../../src/daemon/work/index.ts";
-import { applyReply, batches, buildPrompt, type ModelCall, type ModelRunner } from "../../src/daemon/work/summarize.ts";
+import { checkStatus } from "../../src/daemon/work/status.ts";
+import {
+	applyReply,
+	batches,
+	buildPrompt,
+	entryCommits,
+	type ModelCall,
+	type ModelRunner,
+} from "../../src/daemon/work/summarize.ts";
 import {
 	ErrorCode,
 	formatWorkSummary,
@@ -19,7 +27,9 @@ import {
 	resolveConfig,
 	METHOD_ROLES,
 	type Thread,
+	type ThreadState,
 	WORK_LOG_MAX_DAYS,
+	type WorkEntry,
 	type WorkLogEntry,
 	type WorkSummary,
 } from "../../src/protocol/index.ts";
@@ -233,6 +243,96 @@ describe("work log: storage and bounds", () => {
 	});
 });
 
+describe("work summary: commits and statuses from facts", () => {
+	const log = new Map(
+		[
+			entry(1, "ask", "wrap long lines", { messageId: "m1" }),
+			entry(2, "crew_start", "Goal: wrap", { threadId: "helm-23" }),
+			entry(3, "crew_report", "Done on top of main 7771685; commits 69c97f9 and fc24a7d.", {
+				threadId: "helm-23",
+				commits: ["7771685", "69c97f9", "fc24a7d"],
+			}),
+			entry(4, "reply", "Merged helm-23 as 9a134ec, and helm-26 as 7771685. Charters went in as 08862f8.", {
+				commits: ["9a134ec", "7771685", "08862f8"],
+			}),
+			entry(5, "reply", "Merged it: 1a2b3c4d.", { threadId: "helm-23", commits: ["1a2b3c4d"] }),
+			entry(7, "crew_report", "Rebased onto main (9b9b9b9), committed in 2 commits, not merged.", {
+				threadId: "helm-23",
+				commits: ["9b9b9b9"],
+			}),
+			entry(6, "needs_you", "Merge helm-23?", { itemId: "n1", threadId: "helm-23" }),
+		].map((e) => [e.id, e]),
+	);
+	const sources = {
+		logIds: ["e1", "e2", "e3", "e4", "e5", "e6", "e7"],
+		messageIds: ["m1"],
+		threadIds: ["helm-23"],
+		needsYouIds: ["n1"],
+		commits: [],
+	};
+
+	it("keeps only merges tied to the entry's threads and commits the model names that the cited log has", () => {
+		// Not 7771685 (main, and helm-26's merge), not 08862f8 (other work), not the base of a rebase
+		// (9b9b9b9), not the branch commits unasked.
+		assert.deepEqual(entryCommits(sources, [], log), ["9a134ec", "1a2b3c4d"]);
+		// The model may add the branch commits; hashes the log does not have are dropped; a prefix matches.
+		assert.deepEqual(entryCommits(sources, ["69c97f9", "fc24a7d0", "abcdef12"], log), [
+			"69c97f9",
+			"fc24a7d",
+			"9a134ec",
+			"1a2b3c4d",
+		]);
+		// Not even when the model names them: a base, or a merge the log gives to another thread.
+		assert.deepEqual(entryCommits(sources, ["9b9b9b9", "7771685", "08862f8"], log), ["9a134ec", "08862f8", "1a2b3c4d"]);
+		// A merge in a log entry of another thread does not count for this one.
+		assert.deepEqual(entryCommits({ ...sources, threadIds: ["helm-99"] }, [], log), []);
+	});
+
+	const workEntry = (status: WorkEntry["status"], extra: Partial<WorkEntry["sources"]> = {}): WorkEntry => ({
+		id: "w-1",
+		title: "Wrapping",
+		summary: "s",
+		status,
+		outcome: "thread running",
+		updatedAt: "2026-11-26T00:00:00.000Z",
+		sources: { ...sources, commits: ["9a134ec"], ...extra },
+	});
+	const facts = (state: ThreadState | undefined, open: Array<{ id: string; text: string }> = [], queued = false) => ({
+		thread: (id: string) => (id === "helm-23" && state ? { state, queued } : undefined),
+		openNeedsYou: open,
+	});
+
+	it("derives the status from threads and needs-you items, not the model's words", () => {
+		const check = (e: WorkEntry, f: ReturnType<typeof facts>) => {
+			const got = checkStatus(e, log, f);
+			return [got.status, got.outcome];
+		};
+		assert.deepEqual(check(workEntry("in_progress"), facts("archived")), ["done", "merged 9a134ec"]);
+		assert.deepEqual(check(workEntry("in_progress", { commits: [] }), facts(undefined)), ["done", "threads closed"]);
+		assert.deepEqual(check(workEntry("abandoned"), facts("archived")), ["abandoned", "thread running"]);
+		assert.deepEqual(check(workEntry("done"), facts("running")), ["in_progress", "crew running"]);
+		assert.deepEqual(check(workEntry("done"), facts("idle", [], true)), ["in_progress", "crew running"]);
+		// An open needs-you item wins, matched by id or (ids change on a digest rewrite) by text.
+		assert.deepEqual(check(workEntry("in_progress"), facts("running", [{ id: "n1", text: "x" }])), [
+			"waiting",
+			"needs your answer",
+		]);
+		assert.deepEqual(check(workEntry("done"), facts("archived", [{ id: "zz", text: "Merge helm-23?" }])), [
+			"waiting",
+			"needs your answer",
+		]);
+		assert.deepEqual(check(workEntry("in_progress"), facts("idle")), ["waiting", "crew idle"]);
+		assert.deepEqual(check(workEntry("in_progress"), facts("error")), ["waiting", "crew stopped with an error"]);
+		// Only needs-you items, all answered: decided.
+		assert.deepEqual(check(workEntry("waiting", { threadIds: [] }), facts(undefined)), ["done", "decided"]);
+		// No facts: the model's word stands.
+		assert.deepEqual(check(workEntry("in_progress", { threadIds: [], needsYouIds: [] }), facts(undefined)), [
+			"in_progress",
+			"thread running",
+		]);
+	});
+});
+
 describe("work summary: the model's reply", () => {
 	const log = new Map(
 		[
@@ -255,6 +355,7 @@ describe("work summary: the model's reply", () => {
 					status: "waiting",
 					outcome: "waiting for merge",
 					logIds: ["e1", "e2", "e3", "e4", "e999"],
+					commits: ["5be21f0abc", "deadbee1"],
 				},
 				{ id: "new", title: "Rounding question", summary: "x".repeat(2000), status: "bogus", logIds: ["e5"] },
 			],
@@ -423,6 +524,10 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.equal(changed.captainId, "board");
 		assert.equal(calls[0]?.model, "anthropic/claude-haiku-5-5", "recentWork.model defaults to compaction.model");
 		assert.match(calls[0]?.prompt ?? "", /ask: fix the e2e test/);
+		assert.ok(
+			calls[0]?.sessionFile?.startsWith(captainPaths(h.ctx.paths, "board").workSessions),
+			"the call's session is kept where the usage ledger reads it",
+		);
 
 		const recent = await h.client.request("work.recent", { captainId: "board", context: true });
 		assert.equal(recent.pending, 0);

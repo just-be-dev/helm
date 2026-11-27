@@ -13,6 +13,8 @@
  *   interval). Each run publishes `work.changed` and rewrites the Drive's `RECENT.md`.
  */
 
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { ENV } from "../../protocol/env.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
@@ -33,6 +35,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { errorMessage } from "../supervisor/util.ts";
 import { WorkLog, WorkLogExtractor } from "./log.ts";
+import { checkStatus, type WorkFacts } from "./status.ts";
 import {
 	applyReply,
 	batches,
@@ -137,6 +140,10 @@ export class RecentWork {
 			}
 		}
 		if (event.type === "captain.reply") this.trigger(event.captainId, false);
+		// A status in RECENT.md may have changed with the facts (a thread archived, an item answered).
+		if ((event.type === "thread.archived" || event.type === "digest.changed") && event.captainId) {
+			if (this.ctx.store.getCaptain(event.captainId)) this.writeRecentMd(event.captainId, this.state(event.captainId));
+		}
 	}
 
 	/** Log entries not folded into the summary yet. */
@@ -197,6 +204,8 @@ export class RecentWork {
 			piModelRunner(this.ctx.piChildFactory, {
 				command: piBin && piBin.length > 0 ? piBin : config.pi.command,
 			});
+		const sessions = captainPaths(this.ctx.paths, captainId).workSessions;
+		pruneSessions(sessions, this.now());
 		const byId = new Map(s.log.all().map((e) => [e.id, e]));
 		for (const batch of batches(this.pending(captainId))) {
 			if (this.closed) return;
@@ -206,9 +215,15 @@ export class RecentWork {
 				const answer = await runner(
 					{
 						system: SUMMARY_SYSTEM_PROMPT,
-						prompt: buildPrompt(s.summary, batch, config.recentWork.maxEntries),
+						// The model sees statuses as the facts have them now (an archived thread is not in progress).
+						prompt: buildPrompt(
+							s.summary && this.checked(captainId, s, structuredClone(s.summary)),
+							batch,
+							config.recentWork.maxEntries,
+						),
 						model,
 						env,
+						sessionFile: join(sessions, `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}.jsonl`),
 					},
 					this.abort.signal,
 				);
@@ -239,6 +254,20 @@ export class RecentWork {
 		ensureDir(paths.workDir);
 		writeJsonAtomic(paths.workSummary, summary);
 		s.summary = summary;
+		this.writeRecentMd(captainId, s);
+		this.ctx.publish({
+			type: "work.changed",
+			captainId,
+			updatedAt: summary.updatedAt,
+			entries: summary.entries.length,
+		});
+	}
+
+	/** The captain's memory copy, statuses checked against the facts of now. */
+	private writeRecentMd(captainId: string, s: CaptainWork): void {
+		if (!s.summary) return;
+		const paths = captainPaths(this.ctx.paths, captainId);
+		const summary = this.checked(captainId, s, structuredClone(s.summary));
 		try {
 			const name = this.ctx.store.getCaptain(captainId)?.name ?? captainId;
 			ensureDir(paths.drive);
@@ -250,12 +279,20 @@ export class RecentWork {
 		} catch (error) {
 			this.ctx.log.warn(`recent work: writing RECENT.md of ${captainId} failed: ${errorMessage(error)}`);
 		}
-		this.ctx.publish({
-			type: "work.changed",
-			captainId,
-			updatedAt: summary.updatedAt,
-			entries: summary.entries.length,
-		});
+	}
+
+	/** Statuses from facts (threads, open needs-you items) rather than the model's last words. */
+	private checked(captainId: string, s: CaptainWork, summary: WorkSummary): WorkSummary {
+		const byId = new Map(s.log.all().map((e) => [e.id, e]));
+		const facts: WorkFacts = {
+			thread: (id) => {
+				const t = this.ctx.store.getThread(id);
+				return t ? { state: t.state, queued: t.queuedSince !== undefined } : undefined;
+			},
+			openNeedsYou: this.ctx.store.getDigest(captainId).needsYou,
+		};
+		summary.entries = summary.entries.map((e) => checkStatus(e, byId, facts));
+		return summary;
 	}
 
 	recent(captainId: string, withContext: boolean): WorkRecentResult {
@@ -266,7 +303,7 @@ export class RecentWork {
 		const result: WorkRecentResult = { pending, running: s.running !== undefined };
 		if (s.lastError) result.lastError = s.lastError;
 		if (s.summary) {
-			const summary = structuredClone(s.summary);
+			const summary = this.checked(captainId, s, structuredClone(s.summary));
 			if (withContext) {
 				const byId = new Map(s.log.all().map((e) => [e.id, e]));
 				for (const entry of summary.entries) entry.context = contextOf(entry, byId);
@@ -297,6 +334,23 @@ export class RecentWork {
 		this.closed = true;
 		this.abort.abort();
 		for (const s of this.captains.values()) if (s.timer) clearTimeout(s.timer);
+	}
+}
+
+/** Summary sessions are kept this long: the usage ledger reads them within minutes, and its rows outlive them. */
+export const WORK_SESSION_KEEP_DAYS = 7;
+
+/** Make the sessions directory, and drop summary sessions older than `WORK_SESSION_KEEP_DAYS`. */
+function pruneSessions(dir: string, now: number): void {
+	ensureDir(dir);
+	for (const name of readdirSync(dir)) {
+		if (!name.endsWith(".jsonl")) continue;
+		const path = join(dir, name);
+		try {
+			if (now - statSync(path).mtimeMs > WORK_SESSION_KEEP_DAYS * 86_400_000) rmSync(path, { force: true });
+		} catch {
+			// gone already
+		}
 	}
 }
 

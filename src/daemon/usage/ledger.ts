@@ -2,7 +2,8 @@
  * The usage ledger, `$HELM_HOME/usage.jsonl`: durable spend rows, written only by helmd.
  *
  * Sources are JSONL files helmd reads from where it last stopped: every thread's Pi session
- * (`captains/<id>/sessions/<thread>.jsonl`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
+ * (`captains/<id>/sessions/<thread>.jsonl`), the recent-work summary calls
+ * (`captains/<id>/work/sessions/*.jsonl`, role `summary`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
  *     {"src":"captains/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
@@ -240,7 +241,7 @@ export class UsageLedger {
 		this.needsNewline = false;
 	}
 
-	/** The sources that exist now: thread sessions, Dispatch sessions, the routing log. */
+	/** The sources that exist now: thread sessions, summary calls, Dispatch sessions, the routing log. */
 	private discover(): Array<{ path: string; owner: SourceOwner; routing?: boolean }> {
 		const found: Array<{ path: string; owner: SourceOwner; routing?: boolean }> = [];
 		let captains: string[] = [];
@@ -256,6 +257,8 @@ export class UsageLedger {
 					this.options.threadRole?.(captainId, threadId) ?? (threadId.endsWith("-captain") ? "captain" : "crew");
 				found.push({ path, owner: { role, captainId, threadId } });
 			}
+			for (const path of listJsonl(join(this.paths.captainsDir, captainId, "work", "sessions")))
+				found.push({ path, owner: { role: "summary", captainId } });
 		}
 		for (const path of listJsonl(this.paths.dispatchSessions)) found.push({ path, owner: { role: "dispatch" } });
 		found.push({ path: this.paths.routing, owner: { role: "dispatch" }, routing: true });

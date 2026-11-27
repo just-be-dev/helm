@@ -278,6 +278,7 @@ pub fn role_blurb(role: &str) -> &'static str {
         "captain" => "captains' own turns",
         "crew" => "crew threads",
         "compaction" => "context summaries",
+        "summary" => "recent-work summaries",
         "classifier" => "router classifier (no cost data)",
         _ => "",
     }
@@ -331,6 +332,7 @@ fn role_color(k: &Kit, role: &str) -> Color {
         "captain" => palette(k, 1),
         "crew" => palette(k, 2),
         "compaction" => palette(k, 3),
+        "summary" => palette(k, 4),
         _ => k.c.text_faint,
     }
 }

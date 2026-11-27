@@ -1042,16 +1042,33 @@ write nothing for it.
   message ids, thread ids, needs-you ids, commits), plus `earlier`, one paragraph for older work.
   A cheap model writes it (`recentWork.model`, default `compaction.model`, Haiku): it gets the
   current summary and the log entries newer than `throughSeq`, and answers JSON in which each
-  entry is kept by id, updated, or new, citing the log ids it covers. **helmd derives every
-  source from those ids** (the model cannot invent a message, thread or commit), merges them into
+  entry is kept by id, updated, or new, citing the log ids it covers and the commits it produced.
+  **helmd derives every source from those ids** (the model cannot invent a message, thread or
+  commit), merges them into
   the entry's earlier sources, caps the text, orders entries by their newest source, never reuses
   an id (`nextId`), and keeps the previous summary if the reply is not usable. Backlogs larger
   than ~12k tokens are folded in batches (at most six; older entries beyond them are skipped).
+- **Commits** (`entryCommits`): not every hash in a cited log entry (a captain's reply names
+  several merges, a crew report the main commit it rebased onto). An entry keeps (a) merges the
+  log ties to its threads: a hash in a sentence that says it was merged ("not merged" does not
+  count), in the part of it that names one of the entry's threads, or no thread in a log entry of
+  one of them, and not right after "onto", "main", "on top of" and the like; and (b) hashes the
+  model lists for the entry, only when a cited log entry names them and not only as a base or
+  another thread's merge.
+- **Status from facts** (`src/daemon/work/status.ts`): the model's status is what it thought at
+  its last run. Whenever a summary is shown (`work.recent`, RECENT.md, the next prompt) helmd
+  checks it: an open needs-you item of the entry → `waiting`; a thread running, asking its
+  captain or queued → `in_progress`; all its threads archived or gone → `done` ("merged <hash>"
+  or "threads closed"; `abandoned` stays); still "in progress" with threads left idle or failed →
+  `waiting`; only needs-you items, all answered → `done` ("decided"). With no facts the model's
+  word stands. The stored summary keeps the model's status; RECENT.md is rewritten when a thread
+  is archived or the digest changes.
 - **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
   with no tools, extensions, skills, context files or thinking, the summary instructions as
-  `--append-system-prompt`, under the captain's charter; its session file is a temporary file,
-  removed afterwards. The cost lands in the summary (`lastCostUsd`, `totalCostUsd`), not in the
-  usage ledger. A batch costs about $0.004 on Haiku.
+  `--append-system-prompt`, under the captain's charter. Its session goes to
+  `captains/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
+  `summary`, so `helm costs`, `/costs` and the Costs view count it; the summary also keeps
+  `lastCostUsd` and `totalCostUsd`. A batch costs about $0.004 on Haiku.
 - **When.** After a captain's turn (`captain.reply`), if the log has entries newer than the
   summary, at most once per `recentWork.minIntervalMinutes` (default 30) per captain: a turn inside
   the interval schedules one run at its end. `work.summarize` runs one now; `work.recent` on a
@@ -1248,7 +1265,7 @@ app's Costs view, `helm costs` and Dispatch's `/costs`. `usage.summary { range?:
 | "30d" | "all", captainId?, topThreads? }` (dispatch and CLI; children are refused) returns the
 total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
 (cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `captain`, `crew`,
-`compaction`, `classifier`, always all five), `byModel`, `byCaptain` (with its name and whether it
+`compaction`, `summary`, `classifier`, always all six), `byModel`, `byCaptain` (with its name and whether it
 is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
 archived and the compaction share; `threadCount` says how many there were), and `trend`: one
 point per local hour for `today`, per local day otherwise (every day of the range, zero ones
@@ -1259,7 +1276,9 @@ The numbers come from the usage ledger, `$HELM_HOME/usage.jsonl`, not from `even
 is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no Dispatch,
 no time, no model split). The ledger reads Pi's session files, which record every model call:
 each thread's (`captains/<id>/sessions/<thread>.jsonl`; role `captain` or `crew` from the thread
-record or the id) and Dispatch's (`dispatch/sessions/*.jsonl`, role `dispatch`). Per entry:
+record or the id), helmd's recent-work summary calls (`captains/<id>/work/sessions/*.jsonl`, role
+`summary`, for that captain, no thread) and Dispatch's (`dispatch/sessions/*.jsonl`, role
+`dispatch`). Per entry:
 
 - an assistant `message` with `usage` is a `turn` row: its model, tokens and `usage.cost.total`
   (Pi's price table);
