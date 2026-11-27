@@ -59,6 +59,13 @@ export interface UsageByCaptain extends UsageTotals {
 	archived?: boolean;
 }
 
+export interface UsageByCharter extends UsageTotals {
+	/** Charter id (`main` for captains without one, the bridge and its classifier). */
+	charterId: string;
+	/** Absent when the charter no longer exists. */
+	name?: string;
+}
+
 export interface UsageByThread extends UsageTotals {
 	threadId: string;
 	captainId: string;
@@ -108,6 +115,11 @@ export interface UsageSummaryResult {
 	byModel: UsageByModel[];
 	/** By cost, highest first. */
 	byCaptain: UsageByCaptain[];
+	/**
+	 * By cost, highest first: each captain's usage under the charter it sails under now (a captain
+	 * moved to another charter counts there for its whole history). Absent from an older helmd.
+	 */
+	byCharter?: UsageByCharter[];
 	/** The top threads by cost, highest first (`topThreads`). */
 	byThread: UsageByThread[];
 	/** Threads with any usage in the range (`byThread` may be cut short). */
@@ -236,6 +248,15 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 			const name = `${c.name ?? c.captainId}${c.archived ? " (archived)" : ""}`;
 			lines.push(
 				`  ${padEnd(cut(name, 30), 30)} ${padStart(formatUsd(c.costUsd), 9)}  ${padStart(percent(c.costUsd, t.costUsd), 4)}`,
+			);
+		}
+	}
+	const charters = s.byCharter ?? [];
+	if (charters.length > 1 || (charters.length === 1 && charters[0]!.charterId !== "main")) {
+		lines.push("", "By charter");
+		for (const c of charters) {
+			lines.push(
+				`  ${padEnd(cut(c.name ?? c.charterId, 30), 30)} ${padStart(formatUsd(c.costUsd), 9)}  ${padStart(percent(c.costUsd, t.costUsd), 4)}`,
 			);
 		}
 	}

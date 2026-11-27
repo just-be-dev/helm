@@ -435,6 +435,28 @@ describe("usage: summaries", () => {
 			s.byCaptain.map((c) => [c.captainId, c.name, c.costUsd]),
 			[["board", "Board", 11.1]],
 		);
+		// Without charters everything is main's (the bridge and classifier included).
+		assert.deepEqual(
+			s.byCharter?.map((c) => [c.charterId, c.costUsd]),
+			[["main", 11.5]],
+		);
+		const chartered: SummaryLookup = {
+			...lookup,
+			getCaptain: (id) => {
+				const c = captains.get(id);
+				return c && id === "board" ? { ...c, charter: "personal" } : c;
+			},
+		};
+		assert.deepEqual(
+			summarize(ledgerWith(home).rows(), chartered, { range: "7d" }, now).byCharter?.map((c) => [
+				c.charterId,
+				c.costUsd,
+			]),
+			[
+				["personal", 11.1],
+				["main", 0.4],
+			],
+		);
 
 		assert.deepEqual(
 			s.byThread.map((t) => [t.threadId, t.costUsd]),

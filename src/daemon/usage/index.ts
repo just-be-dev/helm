@@ -10,6 +10,7 @@
 
 import { invalidParams } from "../../protocol/errors.ts";
 import { isUsageRange } from "../../protocol/usage.ts";
+import { readCharters } from "../../store/charters.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { UsageLedger } from "./ledger.ts";
 import { summarize } from "./summary.ts";
@@ -67,7 +68,13 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			if (p.captainId !== undefined && typeof p.captainId !== "string")
 				throw invalidParams("captainId must be a string");
 			scan();
-			return summarize(ledger.rows(), ctx.store, p);
+			const result = summarize(ledger.rows(), ctx.store, p);
+			const names = new Map(readCharters(ctx.paths).charters.map((c) => [c.id, c.name]));
+			for (const row of result.byCharter ?? []) {
+				const name = names.get(row.charterId);
+				if (name) row.name = name;
+			}
+			return result;
 		});
 		options.onReady?.(ledger);
 		return () => {
