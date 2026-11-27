@@ -122,7 +122,9 @@ Every message you type in Dispatch goes through the router, which decides in thi
 first step that decides wins.
 
 1. **Slash commands** run first; they are Pi's, not routed.
-2. **Explicit address**: `@captain …`, or `captain=Name …`.
+2. **Explicit address**: `@captain …`, or `captain=Name …`. A message that mentions two or more
+   captains at the start of sentences or lines is [split](#one-message-for-several-captains)
+   between them.
 3. **Classifier**: one fast model call that scores the captains. Only used if one is set up
    ([setup](#the-clef-classifier-through-cloudflare-ai-gateway)).
 4. **Escalation**: the Dispatch model takes the turn and decides, with a hidden hint describing why
@@ -168,6 +170,62 @@ captain="Warp agent" add a --verbose flag
 - Archived captains are not routable.
 - Images go with the message: `@board` plus a screenshot sends both to Board, and `@board` with
   only an image sends just the image. See [Images](#images).
+
+### One message for several captains
+
+Address several captains in one message and each gets its part:
+
+```text
+Before the release:
+@board fix the modal wrap on narrow screens. @docs add the fix to the changelog.
+```
+
+Board gets "fix the modal wrap on narrow screens." and Docs "add the fix to the changelog.",
+each sent right away, with no confirmation and no model call. The rules:
+
+- **Where a mention splits.** An `@name` splits the message only at the start of the message,
+  the start of a line (a list marker such as `-`, `*`, `1.` or `1)` before it is fine), or the
+  start of a sentence (after `.` `!` or `?`, optionally followed by a closing quote or bracket,
+  then a space). `fix it and ask @docs later` is a reference, not a split. The name ends like an
+  address does (space, `,` `:` `;` `!` `?` or the end), so `me@example.com` and `@types/node`
+  never split. Nothing inside backticks or a fenced code block counts.
+- **It takes two different captains.** Mentions of one captain only (`@board fix it.\n@board
+  test it.`) are a normal address. Names match as an address does (alias, id, name, start of
+  the name, a word of it); a name that fits several captains cancels the split, and the message
+  goes on as a normal address (which asks "Which captain?").
+- **Segments.** Each part runs from its mention to the next splitting mention of a *different*
+  captain; repeating the same captain keeps the text in its part. Two separate segments for one
+  captain are joined into one part. Text before the first mention is a shared preamble added to
+  the front of every part. A mention with nothing after it gets no part.
+- **Unknown names create captains**, as a leading `@name` does, with its part as the first
+  message.
+- **Modes.** `!steer` or `!queue` right after a mention set that part's mode
+  (`@board !steer stop. @docs note it.`). From an RPC host, a mode before the first mention
+  applies to every part that has none (in the terminal a line starting with `!` is a shell
+  command). `!interrupt` is not available in a split; use `/to`.
+- **What each captain receives.** Its part, framed: "You were addressed in a message that also
+  went to Docs. Do only your part; that captain handles the rest.", then "Your part:" and the
+  part, then "Full message, for context:" and your whole message.
+- **Automatic split.** A message with no mentions can be split too. When it would escalate
+  anyway (no captain is confident) and the classifier scores two or more captains at least
+  `router.splitMinScore` each (default **0.3**), the Dispatch model is asked whether it holds
+  separate requests. It then calls `helm_route_split` with each captain's part (sent at once,
+  framed the same way), or routes it to one captain with `helm_route`, or asks you. A confident
+  route is never split, so this adds no model call. Set `router.splitMinScore` to `0` to turn
+  it off; above 0.5 it can never fire. Even without a classifier, the Dispatch model may split
+  an escalated message on its own when it clearly holds separate requests.
+- **What you see.** Your message once, then one routing line per part with its excerpt:
+  `→ Board · part 1 of 2 · addressed` and `"fix the modal wrap on narrow screens."`, then
+  `→ Docs · part 2 of 2 · addressed`. Replies to the message say which part they answer and how
+  many captains have replied: `Docs (part 2 of 2; 1 of 2 replied)`.
+- **A part that cannot be sent** (for example helmd refused it) gets a notice: "Part 2
+  of 2 did not reach Docs (…). The other parts went. To send it: /to Docs …". If no part could be
+  sent, the message escalates.
+- **Moving one part**: `/reroute 2 ops` (or `#2`) moves part 2 to Ops; see
+  [Steering after the fact](#steering-after-the-fact).
+- **Records.** `routing.jsonl` gets one decision per part, all with the message's id, plus
+  `part` (1-based), `parts` (how many) and `message` (the whole text); `text` is the part. The
+  classifier's cost is counted once per message.
 
 ### Delivery modes: `!queue`, `!steer`, `!interrupt`
 
@@ -232,7 +290,8 @@ Reasons:
 | ambiguous address | `@x` matches several captains and you did not pick (no UI). |
 | unknown captain | `captain=Name` names nobody. |
 | images | Images with no text and no address: nothing to classify. The model sees them and `helm_route` sends them on. |
-| send failed | The router picked a captain but delivery failed (you get a warning too). |
+| send failed | The router picked a captain but delivery failed (you get a warning too). For a split message: no part could be sent. |
+| split | Two or more captains each scored at least `router.splitMinScore`: the message may hold separate requests (see [One message for several captains](#one-message-for-several-captains)). |
 | helmd unavailable | Helm cannot reach `helmd`. |
 
 The model then either calls `helm_route` (shown as `→ API  Dispatch model`), asks you a short
@@ -277,6 +336,11 @@ model's `helm_route`), and the captain's model gets them as images in your messa
   taken from that the message moved away ("stop any work you started for it"). The correction
   goes into the classifier's examples (the last `router.maxCorrections`, default 10). Rerouting a
   message to the captain that already has it does nothing.
+- **`/reroute <part> <captain>`** moves one part of a split message (`/reroute 2 @ops`; the
+  part number may start with `#`). The new captain gets that part framed with the other parts'
+  current captains, the old one is told that part moved away, and the correction records the
+  part. A plain `/reroute <captain>` on a split message is refused and lists the parts
+  (`1 → Board, 2 → Docs`), and `/reroute 2 …` on a message that was not split says so.
 - **`/to <captain> [!steer|!interrupt|!queue] <message>`** sends directly and skips the router
   (logged as step `command`). Use it when `@` is awkward or you need `!interrupt`. Like `@name`,
   `/to` and `/reroute` create a captain that does not exist yet. Reading, changing, archiving or
@@ -290,7 +354,7 @@ model's `helm_route`), and the captain's model gets them as images in your messa
   on you, say which: `@api yes, merge it`.
 - **The routing log** is `~/.helm/routing.jsonl`, one JSON record per decision (time, message id,
   your text, step: `command` / `address` / `classifier` / `escalation`, target, scores,
-  classifier) and per correction. It contains your messages. `tail -n 3 ~/.helm/routing.jsonl`
+  classifier, and for a split message `part`, `parts` and `message`) and per correction. It contains your messages. `tail -n 3 ~/.helm/routing.jsonl`
   shows what the router did.
 - **From a script**: `helm send <captain> <text>` goes straight to a captain without the router
   (and creates the captain when no captain matches the name); see
@@ -298,7 +362,7 @@ model's `helm_route`), and the captain's model gets them as images in your messa
 
 The routing line under a message tells you how it got there: `→ API  addressed`,
 `→ API  clef 0.93`, `→ API  Dispatch model`, plus the mode if it isn't `queue` and `moved from X`
-after a reroute. In Pi's expanded view of an item (Ctrl+O) the message id is shown too.
+after a reroute, and `part i of n` with the part's text for a split message. In Pi's expanded view of an item (Ctrl+O) the message id is shown too.
 
 ## Captains
 
@@ -1179,7 +1243,8 @@ that `pi --list-models` doesn't list with `✗`.
     "minConfidence": 0.7,
     "minMargin": 0.2,
     "timeoutMs": 3000,
-    "maxCorrections": 10
+    "maxCorrections": 10,
+    "splitMinScore": 0.3
   },
   "limits": {
     "maxRunningThreads": 6,
@@ -1230,6 +1295,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.minMargin` | `0.2` | How far ahead of the runner-up it must be. |
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
+| `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more captains each score this much asks the Dispatch model to split it. `0` turns it off. |
 | `limits.maxRunningThreads` | `6` | Concurrent runs across all threads; more wait. At least 1. |
 | `limits.maxCrewPerCaptain` | `12` | Crew threads (not archived) per captain, unless a captain has its own (`/captain set --max-crew`). At least 1. |
 | `limits.idleStopSeconds` | `300` | Idle seconds after a run before a thread's Pi process is stopped. |

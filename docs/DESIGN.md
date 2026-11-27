@@ -255,6 +255,9 @@ wins.
    own `@` completion attaches files, so in the TUI the captains come first and Pi's file matches
    for the same prefix follow; `@` elsewhere in a message, or a path token (`@src/`), is left to
    Pi alone.
+   **Split by mentions** (checked before the single address): two or more different captains
+   mentioned at the start of the message, a line or a sentence make a split message (see "Split
+   messages" below). It skips the classifier.
 3. **Classifier.** One call to a classifier model (Cloudflare **Clef** by default, see
    Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
    which captain spoke last and when, and recent corrections. The question is a `choice` whose
@@ -338,6 +341,57 @@ replaying all history, and lists the open needs-you items.
 nothing routed (Dispatch was closed or killed while its model decided) reached no captain,
 although the user's text is in the thread. On start Dispatch says so with a warning notice
 (`unhandledMessageId`, shown once) asking the user to send it again or use `/to`.
+
+### Split messages
+
+*Decided (the user asked for "mentions + auto-split, send right away"):* one message may carry
+requests for several captains. Each captain gets its part at once; nothing asks for
+confirmation.
+
+- **Mention split** (`src/extension/dispatch/split.ts`, `splitByMentions`, deterministic). Code
+  (fenced blocks, backtick spans) is masked first. A split point is an `@name` token (ending
+  like an address) at the start of the message (after an optional `!queue`/`!steer`), at the
+  start of a line (after an optional list marker `-` `*` `+` `•` `1.` `1)`), or after a sentence
+  end (`.` `!` `?`, optional closing quote or bracket, whitespace). Mid-sentence mentions are
+  references, and `a@b.c` never starts a token. Names resolve with `matchCaptains`; no match is a
+  new captain (created like an unknown address, its part as first message); several matches
+  cancel the whole split, so the address step asks. A segment runs to the next split point of a
+  different captain; one captain's segments merge (blank line between); a mention with an empty
+  body is dropped. Fewer than two captains left: no split. Text before the first split point is
+  a preamble prefixed to every part (`partText`). `!steer`/`!queue` after a mention sets that
+  part's mode; one before the first mention is the default for the rest.
+- **Auto-split** (`decideRoute`). Only for a message that already escalates (low confidence,
+  or top label `helm`/`unclear`): when two or more captains each score at least
+  `router.splitMinScore` (default 0.3), the reason is `split` and the hint asks the model to call
+  `helm_route_split` (or `helm_route`, or ask). A confident route is never split, so the feature
+  adds no model call. *Evidence (the author's `routing.jsonl`, 32 classified messages,
+  2026-11-23…27):* the runner-up captain never scored above 0.18 and no message held separate
+  requests, so 0.3 fires on none of them; two-captain messages were not in the data. 0.35 each,
+  or "top two above 0.7 together", were considered: a per-captain floor is simpler to explain,
+  and with three labels besides the captains (`helm`, `unclear`) two captains above 0.35 each is
+  rare even for a real two-part message. Tune it once real split messages are logged.
+- **`helm_route_split`** (`parts: [{captain, text, mode?}]`, at least 2, optional `messageId`)
+  follows `helm_route`: only for the escalated message, once; every captain resolves before
+  anything is sent (an unknown or ambiguous name, an empty part, or all parts for one captain is
+  an error); parts for one captain merge.
+- **Delivery** (`Dispatch.sendSplit`). All parts share the message's `messageId` (helmd dedups
+  per captain and message, so the parts do not collide). Each captain receives
+  `frameSplitPart` (`src/protocol/split.ts`, shared with helmd): the other captains, its part,
+  and the full message. Parts are sent in order; a failed part gets a notice with a `/to` line
+  and the rest still go; if none went, the message escalates with `send-failed`.
+- **Records.** One `routing.jsonl` decision per part: `text` is the part, plus `part`
+  (1-based), `parts` and `message`. The usage ledger counts classifier calls once per
+  `messageId`, so a split costs what one message costs.
+- **Display.** One `helm-routed` item per part with `split: {index, count}`; the first item of
+  a router split also carries `split.message`, so the thread shows the whole message once (a
+  model split is already in the thread as the user's message) and then a line per part with its
+  excerpt. A reply to a split message carries `split: {index, count, replied}` ("1 of 2
+  replied"). The app and the terminal renderer draw both.
+- **`/reroute <part> <captain>`** calls `routing.correct` with `part`: helmd takes the newest
+  decision for that part, frames it for its new captain (naming the other parts' current
+  captains), resends it under the same `messageId` (forgetting the dedup entry when the target
+  already holds another part), records the correction with `part`, and tells the old captain
+  that this part moved. A plain `/reroute` on a split message is refused with the part list.
 
 Dispatch marks a message id as its own before `captain.send` (helmd publishes
 `captain.message` before it answers), so the classifier's history counts each routed message
