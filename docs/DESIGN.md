@@ -504,6 +504,58 @@ short note, asked before merging, and had a crew thread merge both branches. Hai
 captain (before the WP7 prompt changes) wrote long replies and decided a question the user had
 reserved; see INTEGRATION.md.
 
+### Charters: per-captain credentials
+
+*Why:* the user runs some captains on a personal Claude subscription and others on a work
+account. A **charter** (`src/protocol/charters.ts`) is a named set of Pi credentials; a captain
+references one by id (`Captain.charter`, with `charterChoice { by, reason, at }`), and its own
+thread, its crew, their compaction summaries and side calls use it. The built-in `main` charter
+is Pi's own agent directory (today's behaviour); a captain without `charter` sails under it, and
+so do the bridge and its router (Settings' classifier credentials live there, and the terminal
+bridge reads them, so moving the bridge with "the default" would silently break routing).
+
+*Pi 1.6.0, measured:* credentials (API keys, `type: "api_key"`; subscription logins,
+`type: "oauth"` with `access`, `refresh`, `expires`) live in `<agent dir>/auth.json`, and the
+agent dir is `PI_CODING_AGENT_DIR` (default `~/.pi/agent`). `pi auth check|login|print-api-key`
+and `pi --mode rpc` all honour it; extensions, `settings.json` and `models.json` are read from
+the same directory and work through symlinks. `pi auth login` refuses to run without an
+interactive terminal. Pi refreshes an expired OAuth token when it is used and writes it back to
+that `auth.json` under its proper-lockfile lock. `ANTHROPIC_OAUTH_TOKEN` exists but is a static
+token (no refresh), and `--api-key` puts a key on the command line, so neither suits long-lived
+children.
+
+*Storage:* `~/.helm/charters/charters.json` (ids, names, descriptions, `defaultId`; 0600, no
+secrets) and one agent directory per charter, `~/.helm/charters/<id>/` (0700): its own
+`auth.json` (0600, Pi's format) plus a symlink to every other entry of the shared agent
+directory except `sessions`, refreshed whenever a child starts (`prepareCharterAgentDir`, real
+files Pi created there are left alone). helmd's charters plugin (`src/daemon/charters/`) writes
+keys with the same lock and atomic 0600 write as Settings (`updatePiAuth`). An unreadable
+`charters.json` reads as main only and refuses changes (it would be overwritten).
+
+*Children:* the supervisor adds `PI_CODING_AGENT_DIR=<charter dir>` to a thread's environment
+when its captain has a charter other than main, and refuses to start it when that charter no
+longer exists (rather than run on other credentials). `captain.update { charter }` restarts every
+thread of the captain before its next run. `thread.release` returns the same `env` to `helm open`.
+
+*Methods:* `charter.list` (bridge, CLI; descriptions and credential kinds only),
+`charter.create|update|delete|setDefault|setCredentials|login` (CLI only: the `helm` command and
+the app). Captains and crew can call none of them, and `captain.update` is not theirs either, so
+an agent can neither read credentials nor move itself to another account. `charter.login`
+prepares the directory and answers `{ env, args: ["auth","login",provider] }`; the CLI runs Pi
+with it in the terminal, the app opens Terminal on `helm charter login`. Changes publish
+`settings.changed { fields: ["charter:<id>"] }`.
+
+*Choosing for a new captain* (`decideCharter`, `pickCharter`; the bridge's
+`extension/bridge/charter-choice.ts`): an explicit charter first; else, with more than one
+described charter, one call to the router's classifier (`RouteClassifier.choose`, a `choice`
+question over charter ids with the captain's name, purpose and first message); the top charter
+at ≥ 0.5 wins, else the default; no classifier means the default. The bridge passes `charter` and
+`charterChoice` to `captain.create`; helmd validates and records them, and applies the default
+itself when none is given (the CLI's `helm send` auto-create). With only main, nothing is recorded.
+
+*Usage:* `usage.summary.byCharter` groups each captain's rows under its current charter, the
+bridge and classifier under main.
+
 ## Crew threads
 
 A crew thread is a full Pi session with the `crew` role. The extension injects the captain's
@@ -1087,6 +1139,7 @@ bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer`
 CLI), `needsYou.history` (bridge, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
+`charter.list|create|update|delete|setDefault|setCredentials|login` ("Charters" above),
 `daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`,
 `usage.summary` (bridge and CLI).
 

@@ -472,6 +472,72 @@ You can also ask the bridge in words ("switch the API captain to Sonnet"); its
   to follow `limits.maxCrewPerCaptain` again.
 - `helm captains` and `/captain show` print every captain's current settings.
 
+### Charters: which account a captain runs on
+
+A **charter** is a named set of Pi credentials (API keys per provider and subscription logins
+such as Claude Pro/Max) that a captain sails under: "cantrip sails under the Personal charter".
+The captain, its crew threads, their compaction summaries and every side call they make use the
+charter's credentials. The bridge and its router always use **main**, the built-in charter that
+is Pi's own login (`~/.pi/agent/auth.json`, or `$PI_CODING_AGENT_DIR`). With no other charter,
+nothing changes: every captain runs on main, as before.
+
+Set up a charter for your personal Claude subscription:
+
+```console
+$ helm charter new Personal --description "my personal side projects: cantrip, the blog"
+$ helm charter login personal              # Pi's own login in this terminal (default provider: anthropic)
+$ helm captain set cantrip --charter personal
+```
+
+Or with an API key instead of a subscription (the key is read from stdin, never the command line):
+
+```console
+$ pbpaste | helm charter edit personal --api-key anthropic
+```
+
+The Helm app does the same under **Settings → Charters** (its "Log in to Claude Pro/Max…" opens
+Terminal on `helm charter login`), and a captain's pane shows its charter and moves it.
+
+| Command | Does |
+| --- | --- |
+| `helm charter [list]` | every charter: description, credentials (kinds only), captains, agent dir |
+| `helm charter new <name> [--description "…"] [--id id] [--default]` | add one |
+| `helm charter edit <charter> [--name n] [--description "…"\|""] [--api-key provider] [--clear provider]` | rename, describe, store a key (stdin), remove a credential |
+| `helm charter login <charter> [provider]` | `pi auth login <provider>` with the charter's agent dir (default `anthropic`) |
+| `helm charter default <charter>` | the charter new captains get when nothing else picks one |
+| `helm charter rm <charter>` | remove it and its credentials (not main, not the default, not while captains use it) |
+| `helm captain set <captain> --charter <id>` / `/captain set … --charter <id>` | move a captain; its threads switch from their next run |
+
+**How a new captain gets its charter** (`/captain new`, the bridge's `helm_captain_create`, and
+`@name` creating a captain): a charter you name (`/captain new Cantrip: … --charter personal`, or
+"create it under my personal charter") wins; otherwise, when two or more charters have a
+description, one classifier call (the router's Clef) picks the charter whose description fits the
+captain's name, purpose and first message (below 0.5 it is not trusted); otherwise the default.
+The choice and why are recorded on the captain (`/captain show`, `helm captains`, the app's
+captain pane): "Personal charter (classifier: Personal 0.86)". `helm send` creating a captain has
+no classifier and uses the default; change it afterwards with `helm captain set --charter`.
+
+How it works: each charter has its own Pi agent directory, `~/.helm/charters/<id>/`, holding its
+own `auth.json` (mode 0600) and a symlink to every other entry of `~/.pi/agent` (settings,
+models, extensions, MCP config), so the charter shares your whole Pi setup except the credentials.
+helmd starts the captain's and its crew's Pi processes with `PI_CODING_AGENT_DIR` pointing there
+(and `helm open` does the same). Pi itself does the login, and refreshes subscription tokens and
+writes them back to that `auth.json`, as it does for `~/.pi/agent`. Secrets never leave helmd:
+`charter.list` says which providers hold a key or a login, never the value; captains and crew
+cannot reach `charter.*` at all, nor move themselves to another charter.
+
+Notes:
+
+- An environment variable such as `ANTHROPIC_API_KEY` in helmd's environment still reaches every
+  child; Pi prefers a stored credential, so a charter with its own key or login wins, but a
+  charter without one for a provider falls back to that variable.
+- An extension that reads `~/.pi/agent/auth.json` by path, rather than through Pi, would still see
+  main's credentials.
+- `helm doctor` checks every charter: whether Pi finds credentials there for the providers of the
+  configured captain and crew models (`pi auth check --no-refresh`), and that `auth.json` is 0600.
+- `helm costs` and the app's Costs view break spend down by charter once more than main has spent
+  (a captain counts under its current charter for its whole history).
+
 ## Crew threads, worktrees and branches
 
 A captain starts a crew thread with `crew_start`. The thread is a separate Pi session that knows
@@ -917,6 +983,13 @@ Usage:
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+       [--charter id]           the charter it sails under (whose credentials it and its crew use)
+  helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
+  helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
+  helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
+  helm charter login <charter> [provider]
+                                log it into a subscription with Pi's own login (default anthropic)
+  helm charter default|rm <charter>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
   helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
@@ -944,7 +1017,8 @@ model calls), so replies and costs are placeholders.
 | `helm needs` | Every open needs-you item: id, captain, age, text, options, and your answer when you gave one. `--json` for scripts. |
 | `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the captain gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
 | `helm captains [--all]` | Each captain: id and alias, purpose, headline, crew counts, and its settings (model and thinking, crew models, max crew). |
-| `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. |
+| `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. `--charter` moves it to another charter. |
+| `helm charter …` | Charters, the accounts captains run on; see [Charters](#charters-which-account-a-captain-runs-on). |
 | `helm threads [captain] [--state s,…] [--all]` | Threads, captain threads included. States: `idle`, `running`, `needs_input`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes a captain, not a thread id. |
 | `helm send <captain> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the captain's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
 | `helm worktrees [captain] [--remove] [--all]` | Crew worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
@@ -1747,8 +1821,10 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   bridge/                   the bridge's working directory
   bridge/sessions/          the bridge's Pi sessions
   bridge/launch.json        the model/thinking the launcher last passed to the bridge
+  charters/charters.json    charters: ids, names, descriptions, the default (no secrets)
+  charters/<id>/            a charter's Pi agent dir: its own auth.json (0600), links to ~/.pi/agent
   captains/<id>/
-    captain.json            name, alias, purpose, project dir, model, crew models, limits, state
+    captain.json            name, alias, purpose, project dir, model, crew models, limits, charter, state
     schedules.json
     needs-you-history.json  how the last 200 needs-you items ended (resolved or dropped, with your answer)
     drive/                  AGENTS.md  CREW.md  NOTES.md  DIGEST.md  digest.json  skills/  reports/  handoffs/

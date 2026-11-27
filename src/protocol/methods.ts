@@ -85,6 +85,23 @@ import type {
 	SettingsSetCredentialsResult,
 } from "./settings.ts";
 import type { UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import type {
+	CharterChoiceBy,
+	CharterCreateParams,
+	CharterCreateResult,
+	CharterDeleteParams,
+	CharterDeleteResult,
+	CharterListParams,
+	CharterListResult,
+	CharterLoginParams,
+	CharterLoginResult,
+	CharterSetCredentialsParams,
+	CharterSetCredentialsResult,
+	CharterSetDefaultParams,
+	CharterSetDefaultResult,
+	CharterUpdateParams,
+	CharterUpdateResult,
+} from "./charters.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 export const PROTOCOL_VERSION = 1;
@@ -208,6 +225,12 @@ export interface CaptainCreateParams {
 	crewModels?: Partial<CrewModelPolicy>;
 	limits?: CaptainLimits;
 	/**
+	 * Charter id (`charter.list`). Default: the default charter. `charterChoice` says how the
+	 * caller chose it (the bridge's classifier); helmd records it on the captain.
+	 */
+	charter?: string;
+	charterChoice?: { by: CharterChoiceBy; reason: string };
+	/**
 	 * First user message to the captain. It is delivered as the user's message (source "user",
 	 * so the captain's answer is a `captain.reply` with `inReplyToUser`), after a `[helm]` setup
 	 * note built from `purpose`. Default: only the setup note, as a system message.
@@ -266,6 +289,8 @@ export interface CaptainUpdateParams {
 		thinking?: ThinkingLevel;
 		crewModels?: Partial<CrewModelPolicy>;
 		limits?: CaptainLimits | null;
+		/** Charter id. Its threads restart on it before their next run. */
+		charter?: string;
 	};
 }
 export interface CaptainUpdateResult {
@@ -518,6 +543,11 @@ export interface ThreadReleaseResult {
 	sessionFile: string;
 	/** With `withToken`: the thread's `HELM_TOKEN`, valid while the thread exists. */
 	token?: string;
+	/**
+	 * Environment the interactive Pi needs for the captain's charter (`PI_CODING_AGENT_DIR`; cli
+	 * only, absent for `main`), so it runs on the same credentials as helmd's process did.
+	 */
+	env?: Record<string, string>;
 }
 
 /** Give a released thread back to helmd (the CLI calls this when the interactive Pi exits). */
@@ -795,6 +825,14 @@ export interface HelmMethods {
 	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
 	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
 
+	"charter.list": { params: CharterListParams; result: CharterListResult };
+	"charter.create": { params: CharterCreateParams; result: CharterCreateResult };
+	"charter.update": { params: CharterUpdateParams; result: CharterUpdateResult };
+	"charter.delete": { params: CharterDeleteParams; result: CharterDeleteResult };
+	"charter.setDefault": { params: CharterSetDefaultParams; result: CharterSetDefaultResult };
+	"charter.setCredentials": { params: CharterSetCredentialsParams; result: CharterSetCredentialsResult };
+	"charter.login": { params: CharterLoginParams; result: CharterLoginResult };
+
 	"daemon.restart": { params: DaemonRestartParams; result: DaemonRestartResult };
 	"activity.get": { params: ActivityGetParams; result: ActivityGetResult };
 	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
@@ -880,6 +918,18 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// read or change the user's provider credentials. The bridge may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
+
+	// Charters (whose credentials a captain uses). Never captains or crew: agents must not read or
+	// change the user's credentials, or move themselves to another account. The bridge reads the
+	// list (names and descriptions, no secrets) to choose a new captain's charter. Changes come
+	// from the user's own tools only: the CLI and the Helm app.
+	"charter.list": USER,
+	"charter.create": ["cli"],
+	"charter.update": ["cli"],
+	"charter.delete": ["cli"],
+	"charter.setDefault": ["cli"],
+	"charter.setCredentials": ["cli"],
+	"charter.login": ["cli"],
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,

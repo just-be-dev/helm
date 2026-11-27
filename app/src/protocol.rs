@@ -149,6 +149,49 @@ pub struct Captain {
     pub model: ModelRef,
     pub thread_id: String,
     pub state: String,
+    /// The charter it sails under (`src/protocol/charters.ts`); `None`: main, Pi's own login.
+    pub charter: Option<String>,
+    pub charter_choice: Option<CharterChoice>,
+}
+
+/// How a captain's charter was chosen.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterChoice {
+    /// "user", "classifier" or "default".
+    pub by: String,
+    pub reason: String,
+}
+
+/// One stored credential of a charter, without its value.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterCredential {
+    pub provider: String,
+    /// "api_key", "oauth" (a subscription login) or "other".
+    pub kind: String,
+    pub expires_at: Option<String>,
+}
+
+/// A charter (`charter.list`): a named set of Pi credentials. Never carries secret values.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterInfo {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub default: bool,
+    pub builtin: bool,
+    pub agent_dir: String,
+    pub credentials: Vec<CharterCredential>,
+    pub captains: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterListResult {
+    pub charters: Vec<CharterInfo>,
+    pub default_id: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -567,6 +610,15 @@ pub struct UsageByCaptain {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct UsageByCharter {
+    pub charter_id: String,
+    pub name: Option<String>,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct UsageByThread {
     pub thread_id: String,
     pub captain_id: String,
@@ -603,6 +655,8 @@ pub struct UsageSummary {
     pub by_role: Vec<UsageByRole>,
     pub by_model: Vec<UsageByModel>,
     pub by_captain: Vec<UsageByCaptain>,
+    /// Absent from an older helmd.
+    pub by_charter: Vec<UsageByCharter>,
     pub by_thread: Vec<UsageByThread>,
     pub thread_count: u64,
     /// "hour" or "day".

@@ -13,6 +13,7 @@ import {
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../protocol/captain-settings.ts";
+import { findCharter } from "../protocol/charters.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
@@ -289,18 +290,27 @@ export async function captainSetCommand(
 	opts: { json: boolean; input: CaptainSettingsInput },
 ): Promise<number> {
 	let change: ReturnType<typeof captainSettingsPatch>;
+	if (opts.input.charter !== undefined) {
+		// A name works too: resolve it to the id first.
+		const ref = opts.input.charter;
+		const { charters } = await withClient(io, (c) => c.request("charter.list", {}));
+		const found = findCharter(charters, ref);
+		if (!found) throw new CliError(`no charter "${ref}" (charters: ${charters.map((c) => c.id).join(", ")})`);
+		opts.input.charter = found.id;
+	}
 	try {
 		change = captainSettingsPatch(opts.input);
 	} catch (error) {
 		throw new CliError((error as Error).message);
 	}
 	// Check the models against Pi's catalog first: a typo would only show as a failed run later.
-	const known = await listPiModels(io);
+	const known = change.models.length > 0 ? await listPiModels(io) : undefined;
 	if (known) {
 		const unknown = change.models.filter((m) => !known.has(m));
 		if (unknown.length)
 			throw new CliError(`${unknown.join(", ")}: not in \`pi --list-models\` (unknown model or no credentials)`);
-	} else io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
+	} else if (change.models.length > 0)
+		io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
 	const result = await withClient(io, async (client) => {
 		const info = await findCaptain(client, ref);
 		return client.request("captain.update", { captainId: info.captain.id, patch: change.patch });
@@ -315,6 +325,9 @@ export async function captainSetCommand(
 			`${result.captain.name} (${result.captain.id})`,
 			...describeCaptainSettings(result.captain, defaultMaxCrew).map((l) => `  ${l}`),
 			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
+			...(change.patch.charter !== undefined
+				? ["Its threads switch to the charter's credentials from their next run."]
+				: []),
 		].join("\n")}\n`,
 	);
 	return 0;
@@ -425,7 +438,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from the bridge.\n`,
+						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from the bridge.${created.captain.charter ? ` It sails under the ${created.captain.charter} charter (${created.captain.charterChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --charter <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);

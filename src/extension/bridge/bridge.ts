@@ -55,6 +55,7 @@ import {
 	type RouteScores,
 } from "./router.ts";
 import { BridgeState, type UserMessageRecord } from "./state.ts";
+import { type CharterPick, chooseCharter, type NewCaptainSketch } from "./charter-choice.ts";
 
 /** Custom entry holding the last event seq the bridge has handled. */
 export const CURSOR_ENTRY = "helm-bridge-cursor";
@@ -310,6 +311,15 @@ export class Bridge {
 		return this.classifierInstance;
 	}
 
+	/**
+	 * The charter fields of a new captain's `captain.create` (`charter-choice.ts`): `explicit` if
+	 * given, else the classifier's pick among described charters, else the default.
+	 */
+	async chooseCharter(captain: NewCaptainSketch, explicit?: string): Promise<CharterPick> {
+		const client = await this.client();
+		return chooseCharter(client, this.classifier(), captain, explicit, this.config.router.timeoutMs + 2000);
+	}
+
 	/** Drop the classifier so the next message builds it again from the current config. */
 	resetClassifier(): void {
 		this.classifierInstance = undefined;
@@ -392,6 +402,10 @@ export class Bridge {
 				: undefined,
 		);
 		const client = await this.client();
+		Object.assign(
+			params,
+			await this.chooseCharter({ name, purpose: params.purpose, firstMessage: params.firstMessage }),
+		);
 		// helmd publishes the first message's captain.message before it answers: it must count as ours.
 		if (params.firstMessage) this.state.markOwn(message!.messageId);
 		const created: CaptainCreateResult = await client.request("captain.create", params);
@@ -415,7 +429,7 @@ export class Bridge {
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and the bridge sets its purpose; until then the router knows it by name and your first message.`,
+			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and the bridge sets its purpose; until then the router knows it by name and your first message.${captain.charter ? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}); /captain set ${captain.id} --charter <id> changes it.` : ""}`,
 			captainId: captain.id,
 		});
 		return captain;

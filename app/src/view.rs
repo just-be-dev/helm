@@ -1285,6 +1285,12 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
     }
     body = body.child(head);
+    // Which account it runs on, once there is more than one to choose from (or it has one).
+    if let Some(d) = detail
+        && (s.charters.all().len() > 1 || d.captain.charter.is_some())
+    {
+        body = body.child(crate::charters::captain_charter_row(s, k, &d.captain));
+    }
 
     if let Some(c) = digest {
         let dg = &c.digest;

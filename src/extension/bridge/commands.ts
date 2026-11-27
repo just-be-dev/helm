@@ -13,6 +13,8 @@ import {
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../../protocol/captain-settings.ts";
+import type { HelmClient } from "../../client/index.ts";
+import { findCharter } from "../../protocol/charters.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
@@ -59,14 +61,16 @@ export function parseCaptainNew(args: string): {
 	purpose?: string;
 	alias?: string;
 	projectDir?: string;
+	charter?: string;
 } {
 	let rest = args;
-	const out: { name?: string; purpose?: string; alias?: string; projectDir?: string } = {};
-	for (const flag of ["alias", "dir"] as const) {
+	const out: { name?: string; purpose?: string; alias?: string; projectDir?: string; charter?: string } = {};
+	for (const flag of ["alias", "dir", "charter"] as const) {
 		const m = new RegExp(`--${flag}\\s+(?:"([^"]+)"|(\\S+))`, "u").exec(rest);
 		if (!m) continue;
 		const value = m[1] ?? m[2] ?? "";
 		if (flag === "alias") out.alias = value.replace(/^@/u, "");
+		else if (flag === "charter") out.charter = value;
 		else out.projectDir = value;
 		rest = rest.replace(m[0], " ");
 	}
@@ -86,6 +90,7 @@ const SETTING_FLAGS: Record<string, keyof CaptainSettingsInput> = {
 	"--simple": "simple",
 	"--trivial": "trivial",
 	"--max-crew": "maxCrew",
+	"--charter": "charter",
 };
 
 /** `/captain set <captain> --model a/b --thinking low …`. Throws on an unknown flag or a missing value. */
@@ -241,11 +246,16 @@ async function captainNew(bridge: Bridge, ctx: ExtensionCommandContext, args: st
 		}
 	}
 	if (!parsed.name || !parsed.purpose)
-		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path]", "warning");
+		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path] [--charter id]", "warning");
 	const client = await bridge.client();
 	const params: CaptainCreateParams = { name: parsed.name, purpose: parsed.purpose };
 	if (parsed.alias) params.alias = parsed.alias;
 	if (parsed.projectDir) params.projectDir = parsed.projectDir;
+	try {
+		Object.assign(params, await bridge.chooseCharter({ name: parsed.name, purpose: parsed.purpose }, parsed.charter));
+	} catch (error) {
+		return say(ctx, `Not created: ${errorText(error)}`, "warning");
+	}
 	const { captain } = await client.request("captain.create", params);
 	bridge.state.upsertCaptain({
 		id: captain.id,
@@ -253,9 +263,12 @@ async function captainNew(bridge: Bridge, ctx: ExtensionCommandContext, args: st
 		needsYou: [],
 		...(captain.alias ? { alias: captain.alias } : {}),
 	});
+	const charter = captain.charter
+		? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}); change it with /captain set ${captain.id} --charter <id>.`
+		: "";
 	say(
 		ctx,
-		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). Address it with @${captain.alias ?? captain.id}.`,
+		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). Address it with @${captain.alias ?? captain.id}.${charter}`,
 	);
 }
 
@@ -309,6 +322,14 @@ function checkModels(ctx: ExtensionCommandContext, models: string[]): string | u
 	return undefined;
 }
 
+/** A charter id from an id or name (`findCharter`); throws listing the charters when none matches. */
+export async function resolveCharterId(client: Pick<HelmClient, "request">, ref: string): Promise<string> {
+	const { charters } = await client.request("charter.list", {});
+	const found = findCharter(charters, ref);
+	if (!found) throw new Error(`no charter "${ref}" (charters: ${charters.map((c) => c.id).join(", ")})`);
+	return found.id;
+}
+
 async function captainSet(bridge: Bridge, ctx: ExtensionCommandContext, args: string): Promise<void> {
 	const usage = `Usage: /captain set <captain> ${CAPTAIN_SETTINGS_USAGE}`;
 	let parsed: ReturnType<typeof parseCaptainSet>;
@@ -316,6 +337,8 @@ async function captainSet(bridge: Bridge, ctx: ExtensionCommandContext, args: st
 	try {
 		parsed = parseCaptainSet(args);
 		if (!parsed.ref) return say(ctx, usage, "warning");
+		if (parsed.input.charter !== undefined)
+			parsed.input.charter = await resolveCharterId(await bridge.client(), parsed.input.charter);
 		change = captainSettingsPatch(parsed.input);
 	} catch (error) {
 		return say(ctx, `${errorText(error)}\n${usage}`, "warning");

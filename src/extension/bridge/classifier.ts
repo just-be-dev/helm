@@ -81,6 +81,19 @@ export interface RouteClassifier {
 	readonly lastError?: string | undefined;
 	/** For `/helm-doctor`: which model would answer and through which endpoint. */
 	describe?(): Promise<ClassifierDescription>;
+	/**
+	 * Any other single-choice question through the same model (choosing a new captain's charter).
+	 * Probabilities by label, or `undefined` when unavailable (`lastError` says why).
+	 */
+	choose?(context: ClassifierContext, questionId: string, signal: AbortSignal): Promise<ChoiceResult | undefined>;
+}
+
+export interface ChoiceResult {
+	probabilities: Record<string, number>;
+	/** Short label of the model, e.g. "clef". */
+	label: string;
+	/** "provider/id". */
+	model: string;
 }
 
 export interface ClassifierDescription {
@@ -427,6 +440,40 @@ export class PiRegistryClassifier implements RouteClassifier {
 		return this.resolved;
 	}
 
+	/** A single-choice question other than routing, through the same model (`RouteClassifier.choose`). */
+	async choose(context: ClassifierContext, questionId: string, signal: AbortSignal): Promise<ChoiceResult | undefined> {
+		const timeoutMs = Math.max(1, this.options.timeoutMs);
+		const combined = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+		try {
+			const resolved = await this.resolve();
+			const model = resolved.model;
+			if (!model) {
+				this.lastError = unavailableReason(resolved.description.tried);
+				return undefined;
+			}
+			const question = context.questions[questionId];
+			const allowed = new Set(question?.type === "choice" ? Object.keys(question.criteria) : []);
+			const options: ModelsClassifierOptions = { signal: combined, timeoutMs, maxRetries: 0 };
+			if (Object.keys(resolved.headers).length > 0) options.headers = { ...resolved.headers };
+			if (model.provider === WORKERS_AI_PROVIDER) options.onPayload = addClefSelector;
+			const result = await this.options.registry.classify(model, context, options);
+			const parsed = parseChoice(result, questionId, allowed);
+			if ("error" in parsed) {
+				this.lastError = parsed.error;
+				return undefined;
+			}
+			this.lastError = undefined;
+			return {
+				probabilities: parsed.probabilities,
+				label: classifierLabelFor(model.id),
+				model: `${model.provider}/${model.id}`,
+			};
+		} catch (error) {
+			this.lastError = combined.aborted ? `classifier timed out after ${timeoutMs} ms` : errorText(error);
+			return undefined;
+		}
+	}
+
 	async classify(input: RouteInput, signal: AbortSignal): Promise<RouteScores | undefined> {
 		const started = Date.now();
 		const timeoutMs = Math.max(1, this.options.timeoutMs);
@@ -489,6 +536,23 @@ export class PiRegistryClassifier implements RouteClassifier {
 			if (timer) clearTimeout(timer);
 		}
 	}
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** `parseClassifierResult` for another question id. Pure. */
+export function parseChoice(
+	result: ClassifierResult,
+	questionId: string,
+	allowedLabels: ReadonlySet<string>,
+): { probabilities: Record<string, number> } | { error: string } {
+	const answer = result.answers?.[questionId];
+	return parseClassifierResult(
+		answer ? { ...result, answers: { ...result.answers, [ROUTE_QUESTION_ID]: answer } } : { ...result, answers: {} },
+		allowedLabels,
+	);
 }
 
 /** A classifier that is never available: every message that is not addressed escalates. */

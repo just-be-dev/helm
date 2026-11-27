@@ -39,10 +39,13 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 			withToken: true,
 		});
 		const args = ["--session", released.sessionFile];
-		let env = piEnv(io.env);
+		// The captain's charter: the same credentials helmd's process used.
+		const charterEnv = released.env ?? {};
+		let env = piEnv(io.env, charterEnv);
 		if (released.token) {
 			args.push("-e", extensionEntryPath());
 			env = piEnv(io.env, {
+				...charterEnv,
 				[ENV.role]: thread.role,
 				[ENV.home]: paths.home,
 				[ENV.threadId]: thread.id,

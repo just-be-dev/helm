@@ -12,9 +12,11 @@ import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
+import { type CharterChoice, type CharterChoiceBy, MAIN_CHARTER_ID } from "../../protocol/charters.ts";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
+	CaptainCreateParams,
 	CaptainCreateResult,
 	CaptainDeleteResult,
 	CaptainInfo,
@@ -44,6 +46,7 @@ import {
 } from "../../protocol/model.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
+import { charterChildEnv, readCharters } from "../../store/charters.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -259,6 +262,42 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	const publishCaptain = (captain: Captain, change: "created" | "updated" | "archived" | "unarchived" | "deleted") =>
 		ctx.publish({ type: "captain.changed", captainId: captain.id, change, captain });
 
+	/** A charter id that exists, from a param. */
+	const checkCharter = (value: unknown, what: string): string => {
+		const id = requireString(value, what);
+		const registry = readCharters(ctx.paths);
+		if (!registry.charters.some((c) => c.id === id))
+			throw notFound(`no charter ${id} (charters: ${registry.charters.map((c) => c.id).join(", ")})`);
+		return id;
+	};
+	const CHOICE_BY: readonly CharterChoiceBy[] = ["user", "classifier", "default"];
+
+	/**
+	 * The charter of a new captain and how it was chosen. With no charters besides \`main\` and no
+	 * explicit one, nothing is recorded (as before charters existed).
+	 */
+	const newCaptainCharter = (
+		params: CaptainCreateParams,
+		now: string,
+	): { charter?: string; charterChoice?: CharterChoice } => {
+		const registry = readCharters(ctx.paths);
+		if (params.charter === undefined || params.charter === null) {
+			if (registry.charters.length <= 1 && registry.defaultId === MAIN_CHARTER_ID) return {};
+			return {
+				charter: registry.defaultId,
+				charterChoice: { by: "default", reason: "the default charter", at: now },
+			};
+		}
+		const charter = checkCharter(params.charter, "charter");
+		const given = params.charterChoice;
+		const by = given && CHOICE_BY.includes(given.by) ? given.by : "user";
+		const reason =
+			given && typeof given.reason === "string" && given.reason.trim()
+				? given.reason.trim().slice(0, 300)
+				: "chosen when it was created";
+		return { charter, charterChoice: { by, reason, at: now } };
+	};
+
 	// ---------------------------------------------------------- captains
 
 	reg.register("captain.create", async (params) => {
@@ -295,10 +334,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (aliasTaken(alias, id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
 		}
 		const now = new Date().toISOString();
+		const charter = newCaptainCharter(params, now);
 		const captain: Captain = {
 			id,
 			name,
 			purpose,
+			...charter,
 			model: params.model !== undefined ? checkModel(params.model, "model") : mustParseModelRef(config.models.captain),
 			crewModels: mergeCrewModels(crewModelPolicy(config), params.crewModels),
 			threadId: captainThreadId(id),
@@ -396,7 +437,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (patch.crewModels !== undefined) next.crewModels = mergeCrewModels(captain.crewModels, patch.crewModels);
 		if (patch.limits === null) delete next.limits;
 		else if (patch.limits !== undefined) next.limits = checkLimits(patch.limits);
+		const charterChanged =
+			patch.charter !== undefined && checkCharter(patch.charter, "charter") !== (captain.charter ?? MAIN_CHARTER_ID);
+		if (charterChanged) {
+			next.charter = patch.charter as string;
+			next.charterChoice = { by: "user", reason: "set by the user", at: next.updatedAt };
+		}
 		store.saveCaptain(next);
+		if (charterChanged) {
+			// Every thread of the captain picks up the new credentials from its next run.
+			ctx.log.info(`captain ${captain.id}: charter ${captain.charter ?? MAIN_CHARTER_ID} -> ${next.charter}`);
+			for (const t of store.listThreads({ captainId: captain.id })) sup.restartBeforeNextRun(t.id);
+		}
 
 		const own = store.getThread(captain.threadId);
 		if (own) {
@@ -894,11 +946,15 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		// The hold lives as long as the holder's connection: if it closes without `thread.reclaim`
 		// (`helm open` killed), helmd takes the thread back once the session file is free.
 		h.onClose(() => sup.holderGone(thread.id, heldBy));
-		const result: { thread: Thread; sessionFile: string; token?: string } = {
+		const result: { thread: Thread; sessionFile: string; token?: string; env?: Record<string, string> } = {
 			thread: released,
 			sessionFile: released.sessionFile,
 		};
 		if (params.withToken === true && h.conn.role === "cli") result.token = ctx.tokens.issue(thread.id);
+		if (h.conn.role === "cli") {
+			const charterEnv = charterChildEnv(ctx.paths, store.getCaptain(thread.captainId)?.charter);
+			if (Object.keys(charterEnv).length > 0) result.env = charterEnv;
+		}
 		return result;
 	});
 

@@ -90,6 +90,8 @@ pub struct App {
     pub icon_only: bool,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
+    /// Settings → Charters, also read by the captain pane (`charters.rs`).
+    pub charters: crate::charters::Charters,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
     /// Relaunching on a new build (`reload.rs`).
@@ -148,6 +150,7 @@ impl Default for App {
             captains_collapsed: false,
             icon_only: false,
             settings: Default::default(),
+            charters: Default::default(),
             costs: Default::default(),
             reload: Default::default(),
             need: None,
@@ -250,6 +253,10 @@ impl App {
         self.settings.loading = false;
         self.costs.error = None;
         self.costs.loading = false;
+        self.charters.error = None;
+        self.charters.loading = false;
+        // The captain pane shows charters too; the list is small.
+        self.load_charters();
         if self.view == View::Settings {
             self.load_settings();
         }
@@ -303,6 +310,9 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+        }
+        if event.kind == "settings.changed" || event.kind == "captain.changed" {
+            self.load_charters();
         }
         // A finished turn spent something: the open Costs view reads the ledger again.
         if self.view == View::Costs && matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {
@@ -530,6 +540,9 @@ impl App {
         if let View::Captain(id) = &view {
             let id = id.clone();
             self.load_captain(&id);
+            if self.charters.list.is_none() {
+                self.load_charters();
+            }
         }
         if self.view != view {
             self.thread = None;

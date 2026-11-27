@@ -3,6 +3,7 @@
  */
 
 import { defaultBridgeHostPlugin } from "./bridge-host/index.ts";
+import { defaultChartersPlugin } from "./charters/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
@@ -13,6 +14,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultSupervisorPlugin,
 	defaultBridgeHostPlugin,
 	defaultSettingsPlugin,
+	defaultChartersPlugin,
 	defaultLiveReloadPlugin,
 	defaultUsagePlugin,
 ];

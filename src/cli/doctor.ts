@@ -4,16 +4,20 @@
  * Checks: Node for the CLI and for helmd, the `pi` found and its version, the extension entry,
  * HELM_HOME and config.json, the socket path, whether helmd answers (and its version), the
  * configured models in `pi --list-models`, and which classifier credentials exist
- * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables).
+ * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), and, when
+ * charters exist, each charter's readiness for the configured captain and crew models.
  */
 
 import { existsSync, statSync } from "node:fs";
 import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
 import { readPid, socketAlive } from "../daemon/lock.ts";
-import { parseModelRef } from "../protocol/config.ts";
+import { join } from "node:path";
+import { MAIN_CHARTER_ID } from "../protocol/charters.ts";
+import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { helmVersion } from "../protocol/version.ts";
+import { charterAgentDir, readCharters } from "../store/charters.ts";
 import { loadConfig } from "../store/config.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
@@ -206,6 +210,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 				: `none (${missing.join(", ")}): every message escalates to the bridge model`,
 		);
 	}
+	if (pi) checks.push(...(await charterChecks(io, pi, config)));
 	const gateway = [
 		"CLOUDFLARE_GATEWAY_ID",
 		"CLOUDFLARE_GATEWAY_TOKEN",
@@ -217,6 +222,62 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		"ok",
 		io.env.CLOUDFLARE_GATEWAY_ID ? `in use: ${gateway.join(", ")}` : `not configured (${gateway.join(", ")})`,
 	);
+	return checks;
+}
+
+/** `pi auth check` status of one provider with an agent directory, without refreshing tokens. */
+async function authStatus(pi: string, env: NodeJS.ProcessEnv, provider: string): Promise<string> {
+	const check = await run(pi, ["auth", "check", "--provider", provider, "--json", "--no-refresh"], {
+		env: { ...env, PI_OFFLINE: "1" },
+		timeoutMs: 20_000,
+	});
+	try {
+		return (JSON.parse(check.stdout) as { status?: string; authType?: string }).status ?? "unknown";
+	} catch {
+		return "unknown";
+	}
+}
+
+/**
+ * Per-charter readiness: for each charter (when any besides \`main\` exists), whether its agent
+ * directory exists and Pi finds credentials there for the providers of the configured captain and
+ * crew models. Reads charters.json; changes nothing.
+ */
+export async function charterChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
+	const paths = cliPaths(io);
+	const registry = readCharters(paths);
+	if (registry.problem) return [{ name: "charters", level: "fail", detail: registry.problem }];
+	if (registry.charters.length <= 1) return [];
+	const providers = classifierProviders([
+		config.models.captain,
+		config.models.crew.coding,
+		config.models.crew.simple,
+		config.models.crew.trivial,
+	]);
+	const checks: Check[] = [];
+	for (const charter of registry.charters) {
+		const dir = charterAgentDir(paths, charter.id, io.env);
+		const name = `charter ${charter.id}${registry.defaultId === charter.id ? " (default)" : ""}`;
+		if (charter.id !== MAIN_CHARTER_ID && !existsSync(dir)) {
+			checks.push({ name, level: "warn", detail: `${dir} does not exist yet (helmd creates it when it starts)` });
+			continue;
+		}
+		const env = charter.id === MAIN_CHARTER_ID ? io.env : { ...io.env, PI_CODING_AGENT_DIR: dir };
+		const statuses: string[] = [];
+		let ready = 0;
+		for (const provider of providers) {
+			const status = await authStatus(pi, env, provider);
+			if (status === "ready") ready++;
+			statuses.push(`${provider} ${status}`);
+		}
+		const mode = existsSync(join(dir, "auth.json")) ? statSync(join(dir, "auth.json")).mode & 0o777 : undefined;
+		const perms = mode !== undefined && mode & 0o077 ? `; auth.json is mode ${mode.toString(8)}, expected 600` : "";
+		checks.push({
+			name,
+			level: ready === providers.length && !perms ? "ok" : "warn",
+			detail: `${statuses.join(", ")}${perms}${ready < providers.length ? ` (helm charter login ${charter.id}, or helm charter edit ${charter.id} --api-key <provider>)` : ""}`,
+		});
+	}
 	return checks;
 }
 

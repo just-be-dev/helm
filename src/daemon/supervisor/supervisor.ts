@@ -27,11 +27,13 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
+import { MAIN_CHARTER_ID } from "../../protocol/charters.ts";
 import { cacheRetentionEnv, compactionSettings } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
 import { loadImages } from "../../store/attachments.ts";
+import { charterChildEnv, readCharters } from "../../store/charters.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { truncateText } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -1069,6 +1071,7 @@ export class Supervisor {
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
 		const env: Record<string, string> = {
+			...this.charterEnv(thread),
 			...(thread.role === "captain" || thread.role === "crew" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
 			[ENV.home]: paths.home,
@@ -1118,6 +1121,21 @@ export class Supervisor {
 		}
 		this.log.info(`${r.id}: started Pi (pid ${child.pid ?? "?"})`);
 		return child;
+	}
+
+	/**
+	 * The charter's environment for a thread's Pi process: its captain's charter's agent directory
+	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A charter that no longer exists fails the start
+	 * rather than quietly running on other credentials.
+	 */
+	private charterEnv(thread: Thread): Record<string, string> {
+		const charter = this.ctx.store.getCaptain(thread.captainId)?.charter;
+		if (charter === undefined || charter === MAIN_CHARTER_ID) return {};
+		if (!readCharters(this.ctx.paths).charters.some((c) => c.id === charter))
+			throw new Error(
+				`charter ${charter} of captain ${thread.captainId} does not exist; pick another: helm captain set ${thread.captainId} --charter <id>`,
+			);
+		return charterChildEnv(this.ctx.paths, charter);
 	}
 
 	/** Stop the child process (if any). The run, if one is tracked, must be handled by the caller. */
