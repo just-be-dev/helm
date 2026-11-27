@@ -53,6 +53,11 @@ pub enum Link {
     },
     /// helmd was stopped on purpose (`helm daemon stop`); the client keeps watching for it.
     Stopped,
+    /// Starting helmd failed or timed out; the footer shows this with a Retry button.
+    Failed {
+        command: String,
+        error: String,
+    },
 }
 
 pub type Job<S> = Box<dyn FnOnce(&mut S, &mut Tx) + Send>;
@@ -64,6 +69,7 @@ type Callback<S> = Box<dyn FnOnce(&mut S, &mut Tx, Reply) + Send>;
 pub struct HelmPaths {
     pub socket: PathBuf,
     pub stopped: PathBuf,
+    pub pid: PathBuf,
     /// What a relaunch restores (`reload.rs`).
     pub restore: PathBuf,
     /// helmd's image store (`<HELM_HOME>/attachments`), read for transcript thumbnails.
@@ -78,7 +84,13 @@ impl HelmPaths {
             .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".helm"));
         let run = home.join("run");
         let socket = std::env::var_os("HELM_SOCKET").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| run.join("helm.sock"));
-        HelmPaths { stopped: run.join("stopped"), restore: run.join("app-restore.json"), attachments: home.join("attachments"), socket }
+        HelmPaths {
+            stopped: run.join("stopped"),
+            pid: run.join("helmd.pid"),
+            restore: run.join("app-restore.json"),
+            attachments: home.join("attachments"),
+            socket,
+        }
     }
 }
 
@@ -131,6 +143,7 @@ struct Inner<S: 'static> {
     pending: Mutex<HashMap<u64, Callback<S>>>,
     next_id: AtomicU64,
     closed: AtomicBool,
+    retry: AtomicBool,
 }
 
 pub struct Client<S: 'static> {
@@ -159,10 +172,16 @@ impl<S: 'static> Client<S> {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
+            retry: AtomicBool::new(false),
         });
         let worker = inner.clone();
         thread::Builder::new().name("helmd-client".into()).spawn(move || run(worker, paths)).expect("spawn the helmd client thread");
         Client { inner }
+    }
+
+    /// Start helmd again after a failed start (the footer's Retry button).
+    pub fn retry(&self) {
+        self.inner.retry.store(true, Ordering::Relaxed);
     }
 
     /// Call a helmd method; `done` runs on the UI thread with the result (or an error when offline).
@@ -191,38 +210,131 @@ impl<S: 'static> Client<S> {
     }
 }
 
+/// What the connection thread does after a failed connect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Keep polling the socket.
+    Wait,
+    /// Run `helm daemon start` now.
+    Start,
+    /// The start did not bring helmd up: show the failure and wait for Retry.
+    GiveUp,
+}
+
+/// What the thread knows while the socket does not answer.
+#[derive(Clone, Copy, Debug)]
+pub struct Down {
+    /// `run/stopped` exists (`helm daemon stop`): never start.
+    pub stopped: bool,
+    /// `run/helmd.pid` names a live process: helmd is running, starting or restarting itself (live
+    /// reload); its single-instance lock makes a second start pointless.
+    pub helmd_alive: bool,
+    /// helmd answered at least once since the app started.
+    pub ever_connected: bool,
+    /// How long the socket has been unanswered.
+    pub down_for: Duration,
+    /// How long ago we ran `daemon start` in this outage (None: not yet).
+    pub started_ago: Option<Duration>,
+    /// A start failed or timed out and nobody pressed Retry.
+    pub failed: bool,
+    /// Retry was pressed.
+    pub retry: bool,
+}
+
+/// Wait this long after a later disconnect before starting helmd (a live-reload restart is quick).
+pub const RESTART_GRACE: Duration = Duration::from_secs(10);
+/// How long a start has to bring the socket up.
+pub const START_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub fn decide(d: &Down) -> Next {
+    if d.stopped {
+        return Next::Wait;
+    }
+    if d.retry {
+        return Next::Start;
+    }
+    if d.failed {
+        return Next::Wait;
+    }
+    if let Some(ago) = d.started_ago {
+        return if ago >= START_TIMEOUT { Next::GiveUp } else { Next::Wait };
+    }
+    if d.helmd_alive {
+        return Next::Wait;
+    }
+    if d.ever_connected && d.down_for < RESTART_GRACE { Next::Wait } else { Next::Start }
+}
+
+fn pid_alive(path: &std::path::Path) -> bool {
+    let Some(pid) = std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse::<u32>().ok()) else { return false };
+    Command::new("/bin/kill").args(["-0", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
 fn run<S: 'static>(inner: Arc<Inner<S>>, paths: HelmPaths) {
     let mut backoff = Duration::from_millis(200);
-    let mut last_start: Option<Instant> = None;
     let mut was_stopped = false;
+    let mut ever_connected = false;
+    let mut down_since = Instant::now();
+    let mut started: Option<Instant> = None;
+    let mut failed = false;
     while !inner.closed.load(Ordering::Relaxed) {
         match UnixStream::connect(&paths.socket) {
             Ok(stream) => {
                 backoff = Duration::from_millis(200);
                 was_stopped = false;
+                ever_connected = true;
+                started = None;
+                failed = false;
                 if let Err(error) = session(&inner, stream) {
                     link(&inner, Link::Connecting { detail: error });
                 }
+                down_since = Instant::now();
             }
             Err(error) => {
-                let stopped = paths.stopped.exists();
-                if stopped {
-                    if !was_stopped {
-                        link(&inner, Link::Stopped);
+                let retry = inner.retry.swap(false, Ordering::Relaxed);
+                let d = Down {
+                    stopped: paths.stopped.exists(),
+                    helmd_alive: pid_alive(&paths.pid),
+                    ever_connected,
+                    down_for: down_since.elapsed(),
+                    started_ago: started.map(|t| t.elapsed()),
+                    failed,
+                    retry,
+                };
+                match decide(&d) {
+                    Next::Wait if d.stopped => {
+                        if !was_stopped {
+                            link(&inner, Link::Stopped);
+                        }
+                        was_stopped = true;
                     }
-                    was_stopped = true;
-                } else if last_start.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
-                    last_start = Some(Instant::now());
-                    link(&inner, Link::Connecting { detail: "starting helmd…".into() });
-                    let bin = helm_bin();
-                    match daemon_start(&bin).status() {
-                        Ok(status) if status.success() => {}
-                        Ok(status) => link(&inner, Link::Connecting { detail: format!("{} daemon start failed ({status})", bin.display()) }),
-                        Err(e) => link(&inner, Link::Connecting { detail: format!("could not run {} daemon start: {e}", bin.display()) }),
+                    Next::Wait if d.failed => {}
+                    Next::Wait if d.started_ago.is_some() => {}
+                    Next::Wait => link(&inner, Link::Connecting { detail: format!("helmd is not answering ({error})") }),
+                    Next::Start => {
+                        was_stopped = false;
+                        failed = false;
+                        started = Some(Instant::now());
+                        link(&inner, Link::Connecting { detail: "Starting helmd…".into() });
+                        let bin = helm_bin();
+                        // `daemon start` waits for the socket itself; "already running" exits 0.
+                        if let Err(why) = run_start(&bin) {
+                            failed = true;
+                            link(&inner, Link::Failed { command: format!("{} daemon start", bin.display()), error: why });
+                        }
+                        continue;
                     }
-                    continue;
-                } else {
-                    link(&inner, Link::Connecting { detail: format!("helmd is not answering ({error})") });
+                    Next::GiveUp => {
+                        failed = true;
+                        let bin = helm_bin();
+                        link(
+                            &inner,
+                            Link::Failed {
+                                command: format!("{} daemon start", bin.display()),
+                                error: format!("helmd did not answer within {}s", START_TIMEOUT.as_secs()),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -230,8 +342,20 @@ fn run<S: 'static>(inner: Arc<Inner<S>>, paths: HelmPaths) {
             break;
         }
         thread::sleep(backoff);
-        backoff = (backoff * 2).min(Duration::from_secs(3));
+        backoff = (backoff * 2).min(Duration::from_secs(1));
     }
+}
+
+fn run_start(bin: &std::path::Path) -> Result<(), String> {
+    let mut cmd = daemon_start(bin);
+    cmd.stderr(Stdio::piped());
+    let out = cmd.output().map_err(|e| format!("could not run it: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    Err(if last.is_empty() { format!("exited with {}", out.status) } else { format!("exited with {}: {last}", out.status) })
 }
 
 fn link<S: 'static>(inner: &Arc<Inner<S>>, l: Link) {
@@ -306,4 +430,45 @@ fn handle_line<S: 'static>(inner: &Arc<Inner<S>>, line: &str) {
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let on_notification = inner.on_notification;
     (inner.dispatch)(Box::new(move |s, tx| on_notification(s, tx, &method, params)));
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    fn down() -> Down {
+        Down { stopped: false, helmd_alive: false, ever_connected: false, down_for: Duration::ZERO, started_ago: None, failed: false, retry: false }
+    }
+
+    #[test]
+    fn launch_without_helmd_starts_at_once() {
+        assert_eq!(decide(&down()), Next::Start);
+    }
+
+    #[test]
+    fn stopped_marker_never_starts() {
+        assert_eq!(decide(&Down { stopped: true, retry: true, ..down() }), Next::Wait);
+    }
+
+    #[test]
+    fn later_disconnect_waits_then_starts() {
+        let d = Down { ever_connected: true, ..down() };
+        assert_eq!(decide(&Down { down_for: Duration::from_secs(3), ..d }), Next::Wait);
+        assert_eq!(decide(&Down { down_for: Duration::from_secs(11), ..d }), Next::Start);
+    }
+
+    #[test]
+    fn live_pid_means_wait() {
+        assert_eq!(decide(&Down { helmd_alive: true, ever_connected: true, down_for: Duration::from_secs(60), ..down() }), Next::Wait);
+        assert_eq!(decide(&Down { helmd_alive: true, ..down() }), Next::Wait);
+    }
+
+    #[test]
+    fn one_start_then_timeout_then_retry() {
+        let started = Down { started_ago: Some(Duration::from_secs(2)), ..down() };
+        assert_eq!(decide(&started), Next::Wait);
+        assert_eq!(decide(&Down { started_ago: Some(Duration::from_secs(16)), ..down() }), Next::GiveUp);
+        assert_eq!(decide(&Down { failed: true, started_ago: Some(Duration::from_secs(16)), ..down() }), Next::Wait);
+        assert_eq!(decide(&Down { failed: true, retry: true, started_ago: Some(Duration::from_secs(16)), ..down() }), Next::Start);
+    }
 }

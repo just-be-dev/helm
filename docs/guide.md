@@ -1581,7 +1581,12 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
 (the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides),
 through your login shell, so an app opened from the Dock finds `node` and `pi` as a terminal does.
-After `helm daemon stop` it waits and says so, as the bridge does. The app's bridge keeps running
+At launch it starts helmd at once ("Starting helmd…" in the sidebar footer) and waits up to 15 s for the
+socket. After a later disconnect (a live-reload restart, a crash) it keeps reconnecting and starts
+helmd only if it stays down for 10 s and `run/helmd.pid` names no live process (a restart in
+progress). It starts helmd once per outage; helmd's own lock makes "already running" a success. If
+the start fails or times out the footer shows the error, the command it ran and `~/.helm/run/helmd.log`,
+with a Retry button. After `helm daemon stop` it waits and says so, as the bridge does. The app's bridge keeps running
 while the app is open, so captain replies show up as they arrive; `limits.idleStopSeconds` after
 the app closes (and the bridge model is idle) helmd stops it. Its next start catches up like the
 terminal bridge.
