@@ -114,6 +114,11 @@ export interface PiChild {
 	readonly pid: number | undefined;
 	/** True from sending a prompt that starts a run until that run settles. */
 	readonly busy: boolean;
+	/**
+	 * True while a `prompt` is held back because Pi is compacting (the child retries it until the
+	 * compaction ends or its wait limit passes). Callers' deadlines should not run meanwhile.
+	 */
+	readonly compacting?: boolean;
 
 	/** Start the process and wait until Pi answers. Rejects if it exits or does not answer in time. */
 	start(): Promise<PiSessionInfo>;

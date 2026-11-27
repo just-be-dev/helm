@@ -689,7 +689,10 @@ earlier, opencode-style: a summary written in the background and swapped in late
   waits for the next boundary). Swapping at boundaries rather than with `ctx.compact()` from
   `agent_settled` is deliberate: `compact()` aborts the agent first and Pi rejects a `prompt`
   while it runs, so helmd's next message could race it (`RpcPiChild.prompt` retries "while
-  compaction is in progress" for up to five minutes for the idle cases), and a crew thread's run
+  compaction is in progress" for up to five minutes for the idle cases; while it waits,
+  `PiChild.compacting` is true and the supervisor's `commandTimeoutMs` deadline on the prompt is
+  paused, so the five-minute limit is the bound, after which the start fails with `error` and the
+  message is kept), and a crew thread's run
   is often one long run that never settles before the threshold.
 - **Pi-initiated** (`threshold`, `overflow`, `manual`): `session_before_compact` returns the held
   summary if it fits, waits up to `waitSeconds` for one in flight (not on `overflow`, honouring

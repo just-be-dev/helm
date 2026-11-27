@@ -277,20 +277,35 @@ export class RpcPiChild implements PiChild {
 		}
 	}
 
+	private compactingWaits = 0;
+
+	get compacting(): boolean {
+		return this.compactingWaits > 0;
+	}
+
 	private async retryWhileCompacting<T>(send: () => Promise<T>): Promise<T> {
 		const deadline = Date.now() + COMPACTING_MAX_WAIT_MS;
-		for (;;) {
-			try {
-				return await send();
-			} catch (error) {
-				const retry =
-					error instanceof Error &&
-					COMPACTING_ERROR.test(error.message) &&
-					Date.now() < deadline &&
-					this.status === "ready";
-				if (!retry) throw error;
-				await new Promise((resolve) => setTimeout(resolve, COMPACTING_RETRY_MS));
+		let waiting = false;
+		try {
+			for (;;) {
+				try {
+					return await send();
+				} catch (error) {
+					const retry =
+						error instanceof Error &&
+						COMPACTING_ERROR.test(error.message) &&
+						Date.now() < deadline &&
+						this.status === "ready";
+					if (!retry) throw error;
+					if (!waiting) {
+						waiting = true;
+						this.compactingWaits++;
+					}
+					await new Promise((resolve) => setTimeout(resolve, COMPACTING_RETRY_MS));
+				}
 			}
+		} finally {
+			if (waiting) this.compactingWaits--;
 		}
 	}
 
