@@ -663,7 +663,7 @@ modules with their role). Pi compacts by itself only at `contextWindow - reserve
 earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
 
 - **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
-  role: captain 120k start / 160k swap, crew 150k / 200k, bridge 120k / 160k; ~25k kept verbatim.
+  role: captain 120k start / 160k swap, crew 70k / 100k, bridge 120k / 160k; ~25k kept verbatim.
 - **Background summary** (`controller.ts`): at `turn_end`, `agent_before_settle` or
   `agent_settled` past `startTokens`, with no summary held or in flight and fewer than
   `maxFailures` failures, `planSummary` (`plan.ts`) walks Pi's session projection back from the
@@ -1326,11 +1326,13 @@ rune-kit's shell with the OpenCode theme:
               "turnTimeoutMinutes": 180, "stallMinutes": 10 },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
+          "cacheRetention": { "captain": "long", "crew": "default", "bridge": "long" } },
   "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
                   "maxFailures": 2, "waitSeconds": 60,
-                  "captain": { "startTokens": 120000, "swapTokens": 160000 },
-                  "crew": { "startTokens": 150000, "swapTokens": 200000 },
+                  "captain": { "startTokens": 120000, "swapTokens": 160000,
+                               "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
+                  "crew": { "startTokens": 70000, "swapTokens": 100000 },
                   "bridge": { "startTokens": 120000, "swapTokens": 160000 } }
 }
 ```
@@ -1338,6 +1340,19 @@ rune-kit's shell with the OpenCode theme:
 `compaction` (see Compaction) is read by the extension through `config.get`, per role with
 `compactionSettings(config, role)`: a role section overrides `enabled`, `model` and
 `keepRecentTokens`; `startTokens` above `swapTokens` is lowered with a warning.
+
+`pi.cacheRetention.<role>` (`long`, `short`, `default`) sets `PI_CACHE_RETENTION` in the
+environment of that role's Pi process (supervisor `ensureChild`, bridge host start): `long` is
+Anthropic's 1-hour prompt cache (writes 2x base input, not 1.25x). Captain and bridge default to
+`long`, crew to `default` (Pi's 5 minutes).
+
+*Idle compaction* (`compaction.captain.idleCompactMinutes`, `idleCompactMinTokens`): the supervisor
+arms a per-runner timer when a captain settles (`armIdleCompact`), cleared when a run starts. It
+outlives the child, which stops after `limits.idleStopSeconds`. At the deadline, under the
+runner's lock and only if no run is tracked, it starts the child if needed, reads
+`get_session_stats.contextUsage.tokens`, and below the floor does nothing; otherwise sends Pi's
+`compact` command (the compaction hook applies the held summary, or with none held and none in flight starts one with `compaction.model` and waits for it, up to `waitSeconds`), then stops a
+child it started. Once per idle period; in memory only.
 
 `models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking
 level; unset, the bridge keeps Pi's default or whatever was chosen in the session. Only the

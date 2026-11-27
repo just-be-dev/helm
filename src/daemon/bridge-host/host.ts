@@ -10,6 +10,7 @@ import { existsSync, type FSWatcher, watch } from "node:fs";
 import { basename } from "node:path";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import type { PiChild, PiChildEvent, PiDialogRequest } from "../../pi-child/types.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import type {
 	BridgeDialog,
 	BridgeDialogAnswer,
@@ -20,18 +21,17 @@ import type {
 	BridgeReadParams,
 	BridgeReadResult,
 } from "../../protocol/bridge.ts";
-import type { ImageRef } from "../../protocol/attachments.ts";
-import { parseModelRef } from "../../protocol/config.ts";
+import { cacheRetentionEnv, parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import type { ModelRef, ThinkingLevel } from "../../protocol/model.ts";
+import { imagePath, loadImages, storeImages } from "../../store/attachments.ts";
 import {
 	newBridgeSessionPath,
 	newestBridgeSession,
 	readBridgeLaunchState,
 	writeBridgeLaunchState,
 } from "../../store/bridge-session.ts";
-import { imagePath, loadImages, storeImages } from "../../store/attachments.ts";
 import { ensureDir } from "../../store/fs.ts";
 import type { DaemonContext } from "../context.ts";
 import { errorMessage, withTimeout } from "../supervisor/util.ts";
@@ -219,6 +219,7 @@ export class BridgeHost {
 		const passThinking = thinking && (fresh || last.thinking !== thinking) ? (thinking as ThinkingLevel) : undefined;
 
 		const env: Record<string, string> = {
+			...cacheRetentionEnv(config, "bridge"),
 			[ENV.role]: "bridge",
 			[ENV.home]: paths.home,
 			[ENV.socket]: paths.socket,

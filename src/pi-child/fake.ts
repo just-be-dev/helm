@@ -72,6 +72,12 @@ export class FakePiWorld {
 	readonly sessions = new Map<string, FakeHistoryItem[]>();
 	respond: FakeResponder;
 	delayMs: number;
+	/** Context size per session file, answered by `get_session_stats` (tests of idle compaction). */
+	readonly contextTokens = new Map<string, number>();
+	/** Pi commands other than the common ones that children received (`compact`). */
+	readonly commands: Array<{ sessionFile: string; type: string }> = [];
+	/** How long a `compact` command takes. */
+	compactMs = 0;
 	failStart: ((options: PiChildOptions) => string | undefined) | undefined;
 	private nextPid = 90000;
 
@@ -260,6 +266,15 @@ export class FakePiChild implements PiChild {
 			case "get_last_assistant_text": {
 				const last = [...this.world.history(this.options.sessionFile)].reverse().find((m) => m.role === "assistant");
 				return { text: last?.text ?? null } as T;
+			}
+			case "get_session_stats": {
+				const tokens = this.world.contextTokens.get(this.options.sessionFile);
+				return { contextUsage: tokens === undefined ? undefined : { tokens } } as T;
+			}
+			case "compact": {
+				this.world.commands.push({ sessionFile: this.options.sessionFile, type: "compact" });
+				if (this.world.compactMs > 0) await new Promise((resolve) => setTimeout(resolve, this.world.compactMs));
+				return {} as T;
 			}
 			default:
 				return undefined as T;

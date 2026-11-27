@@ -28,7 +28,7 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: captain 120k/160k, crew 150k/200k, haiku, 25k kept", () => {
+	it("has absolute per-role defaults: captain 120k/160k, crew 70k/100k, haiku, 25k kept", () => {
 		const captain = compactionSettings(DEFAULT_CONFIG, "captain");
 		assert.deepEqual(captain, {
 			enabled: true,
@@ -38,10 +38,13 @@ describe("compaction config", () => {
 			keepRecentTokens: 25_000,
 			maxFailures: 2,
 			waitMs: 60_000,
+			idleCompactMinutes: 50,
+			idleCompactMinTokens: 60_000,
 		});
 		const crew = compactionSettings(DEFAULT_CONFIG, "crew");
-		assert.equal(crew.startTokens, 150_000);
-		assert.equal(crew.swapTokens, 200_000);
+		assert.equal(crew.startTokens, 70_000);
+		assert.equal(crew.swapTokens, 100_000);
+		assert.equal(crew.idleCompactMinutes, 0, "only captains compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "bridge").swapTokens, 160_000);
 	});
 
@@ -68,7 +71,7 @@ describe("compaction config", () => {
 		assert.equal(crew.enabled, false);
 		assert.equal(crew.keepRecentTokens, 40_000);
 		assert.equal(crew.model, "openai/gpt-mini");
-		assert.equal(crew.swapTokens, 200_000, "unset role values keep their defaults");
+		assert.equal(crew.swapTokens, 100_000, "unset role values keep their defaults");
 	});
 
 	it("a role may turn itself on when compaction is off globally", () => {
@@ -362,6 +365,18 @@ describe("compaction controller: fallbacks", () => {
 		assert.match(result.compaction.summary, /waited for/);
 	});
 
+	it("Pi compacting with nothing held summarises now with the compaction model, then uses it", async () => {
+		const { s, sum, c } = rig({ waitMs: 5000 });
+		grow(s, 125_000);
+		const pending = c.onBeforeCompact(s, { reason: "manual", preparation: { tokensBefore: 1 } });
+		await tick(20);
+		assert.equal(sum.calls.length, 1, "one summary started by the hook");
+		assert.equal(sum.last().request.model, SETTINGS.model);
+		sum.last().resolve(templateSummary("made on demand"));
+		const result = await pending;
+		assert.match(result?.compaction.summary ?? "", /made on demand/);
+	});
+
 	it("Pi compacting on its own falls back when the summary takes too long, on overflow, or on abort", async () => {
 		const slow = rig({ waitMs: 50 });
 		grow(slow.s, 125_000);
@@ -457,6 +472,28 @@ describe("compaction controller: persistence", () => {
 		s.custom.push({ type: "custom", id: "old", customType: HELD_ENTRY_TYPE, data: appended[0]!.data });
 		stale.onSessionStart(s);
 		assert.equal(stale.state().held, undefined);
+	});
+
+	it("an idle compaction (Pi's `compact` command on a fresh process) uses the saved summary", async () => {
+		const { s, sum, c, appended } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		s.idle = true;
+		sum.last().resolve(templateSummary("held while idle"));
+		await c.idle();
+		await tick();
+		const fresh = new CompactionController({
+			role: "captain",
+			settings: async () => SETTINGS,
+			summarize: async () => {
+				throw new Error("must not summarise again");
+			},
+			appendEntry: () => undefined,
+		});
+		fresh.onSessionStart(s);
+		assert.equal(appended.length, 1);
+		const result = await fresh.onBeforeCompact(s, { reason: "manual" });
+		assert.match(result?.compaction.summary ?? "", /held while idle/);
 	});
 });
 

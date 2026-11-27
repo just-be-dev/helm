@@ -1065,15 +1065,18 @@ that `pi --list-models` doesn't list with `✗`.
   },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [] },
+  "pi": {
+    "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
+    "cacheRetention": { "captain": "long", "crew": "default", "bridge": "long" }
+  },
   "compaction": {
     "enabled": true,
     "model": "anthropic/claude-haiku-5-5",
     "keepRecentTokens": 25000,
     "maxFailures": 2,
     "waitSeconds": 60,
-    "captain": { "startTokens": 120000, "swapTokens": 160000 },
-    "crew": { "startTokens": 150000, "swapTokens": 200000 },
+    "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
+    "crew": { "startTokens": 70000, "swapTokens": 100000 },
     "bridge": { "startTokens": 120000, "swapTokens": 160000 }
   },
   "dev": {
@@ -1114,12 +1117,13 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: the bridge and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
 | `pi.crewArgs` | `[]` | Appended after `extraArgs`, crew children only. |
+| `pi.cacheRetention.captain` / `.crew` / `.bridge` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
 | `compaction.keepRecentTokens` | `25000` | Newest conversation kept word for word after a compaction (about). At least 1. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
-| `compaction.captain` / `.crew` / `.bridge` | 120k/160k, 150k/200k, 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `compaction.captain` / `.crew` / `.bridge` | 120k/160k, 70k/100k, 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
 | `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
@@ -1302,7 +1306,7 @@ moment.
 **How it works** (`src/extension/compaction/`, in every captain, crew and bridge session):
 
 1. **Background summary.** After a turn, once the prompt has reached `startTokens` (captains
-   120k, crew 150k), Helm summarises everything before a cut point that keeps about
+   120k, crew 70k), Helm summarises everything before a cut point that keeps about
    `keepRecentTokens` (25k) of the newest conversation word for word. The cut is always at a
    finished message (a user or assistant message, never a tool result), so nothing of the turn in
    progress is summarised. The summary is written by `compaction.model` (default
@@ -1313,7 +1317,7 @@ moment.
 2. **Held, not applied.** The summary is kept (and saved in the session file as a
    `helm-compaction` entry, so a thread whose process was stopped while idle still has it). Using
    it right away would throw away the prompt cache for every turn until compaction is due.
-3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 200k), Helm swaps the held
+3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 100k), Helm swaps the held
    summary in at the next boundary between turns (Pi's `turn_end` or the end of the run, where Pi
    itself compacts): the old conversation is replaced by the summary and the kept recent part. A
    summary that is ready only after the run ended is applied while the thread is idle.
@@ -1352,6 +1356,38 @@ Haiku 5.5, cents). It is not a prompt-cache hit (Pi does not let an extension re
 session's cached prefix), and a summary that is never used (a captain that goes quiet between
 `startTokens` and `swapTokens`) is paid for anyway.
 
+**Why crew are lower.** A crew thread re-reads its whole context on every call, so what it costs
+grows with the context. Swapping a summary in at about 100k instead of 200k saved about ten more
+points of crew spend in a replay of real history, at the price of some detail (agents re-read a
+few files after a swap). Captains stay at 120k/160k: their cost is cache rewrites after idle gaps,
+which idle compaction (below) handles. Raise `compaction.crew.*` if summaries hurt a big thread.
+
+### Prompt cache and idle compaction
+
+Anthropic keeps a prompt cache for 5 minutes by default; a request after a longer gap writes the
+whole context again. A captain wakes after gaps of minutes to hours, so most of a captain's cost
+was such rewrites. Two settings cut that:
+
+- **1-hour cache** (`pi.cacheRetention`). helmd starts captain and bridge Pi processes with
+  `PI_CACHE_RETENTION=long`, which Pi maps to `cache_control: { type: "ephemeral", ttl: "1h" }` on
+  Anthropic requests (direct API only). Crew keep Pi's default (5 minutes): they run turn after
+  turn. **A 1-hour cache write costs 2x the base input price, against 1.25x for 5 minutes**; reads
+  stay at 0.1x. It pays when the captain wakes within the hour (the common case) and loses a little
+  on a captain that is never woken again. Set `pi.cacheRetention.captain` to `short` to go back. Checked live with Haiku 4.5: with the variable a 17.9k-token prefix was a 1h write (`cacheWrite1h` 17905, $0.0358 = 2x), without it a 5-minute write ($0.0224 = 1.25x).
+- **Idle compaction** (`compaction.captain.idleCompactMinutes`, default 50; 0 turns it off). A
+  short gap now hits the warm cache, so Helm does not compact on every idle. When a captain has
+  been idle that long (its 1-hour cache is about to expire), helmd compacts its session so that the
+  next wake rewrites a small context, not 50-230k tokens. Only when the context is at least
+  `idleCompactMinTokens` (default 60000). Because helmd stops idle Pi processes after
+  `limits.idleStopSeconds` (5 minutes), the timer lives in helmd's supervisor, not in the Pi
+  process: it starts a Pi process for the captain, sends Pi's `compact` command (the extension
+  hands Pi the held background summary; with none held it first writes one with
+  `compaction.model`, Haiku by default, not the session model), and stops the process again. It runs
+  under the thread's lock: it never starts while a run is in progress, a new message starts the
+  clock again, and a message that arrives during the compaction waits for it. The timer is in
+  memory, so a helmd restart forgets it (a captain idle across a restart is not compacted). Keep
+  `idleCompactMinutes` below the cache lifetime (60 with `long`, 5 with `short`).
+
 **Settings** (`compaction` in [config.json](#configuration); a role's section overrides the shared
 values for that role):
 
@@ -1363,8 +1399,8 @@ values for that role):
     "keepRecentTokens": 25000,
     "maxFailures": 2,
     "waitSeconds": 60,
-    "captain": { "startTokens": 120000, "swapTokens": 160000 },
-    "crew": { "startTokens": 150000, "swapTokens": 200000 },
+    "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
+    "crew": { "startTokens": 70000, "swapTokens": 100000 },
     "bridge": { "startTokens": 120000, "swapTokens": 160000 }
   }
 }

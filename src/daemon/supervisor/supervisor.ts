@@ -27,6 +27,7 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
+import { cacheRetentionEnv, compactionSettings } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
@@ -158,6 +159,10 @@ class ThreadRunner {
 	/** Question from crew.ask during the current run; becomes `needs_input` when it settles. */
 	ask: string | undefined;
 	idleTimer: NodeJS.Timeout | undefined;
+	/** Captains: fires `compaction.captain.idleCompactMinutes` after the last run, even once the child stopped. */
+	idleCompactTimer: NodeJS.Timeout | undefined;
+	/** The idle compaction was decided for this idle period (done or skipped): do not arm it again until a run. */
+	idleCompactHandled = false;
 	/** Last `queue_update` from Pi (real children only). */
 	lastQueue: { steering: string[]; followUp: string[] } | undefined;
 	/** Messages Pi started a run with before helmd saw the run start (attached by run_start). */
@@ -632,6 +637,7 @@ export class Supervisor {
 			this.publishCaptainMessage(thread, report, "started");
 		}
 		this.clearIdleTimer(r);
+		this.clearIdleCompact(r);
 		let child: PiChild;
 		try {
 			child = await this.ensureChild(r, thread);
@@ -1060,6 +1066,7 @@ export class Supervisor {
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
 		const env: Record<string, string> = {
+			...(thread.role === "captain" || thread.role === "crew" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
 			[ENV.home]: paths.home,
 			[ENV.socket]: paths.socket,
@@ -1209,6 +1216,7 @@ export class Supervisor {
 		run.reportFiles.push(...r.reportFiles.splice(0));
 		r.run = run;
 		this.clearIdleTimer(r);
+		this.clearIdleCompact(r);
 		if (!this.slots.tryAcquire(r.id, thread.captainId)) this.slots.forceHold(r.id, thread.captainId);
 		this.slots.cancel(r.id);
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
@@ -1541,6 +1549,7 @@ export class Supervisor {
 	private armIdleTimer(r: ThreadRunner): void {
 		this.clearIdleTimer(r);
 		if (!r.child || r.run || this.closing) return;
+		this.armIdleCompact(r);
 		// A child on old extension code (`recycle`) stops as soon as it is idle.
 		const seconds = r.childGeneration < this.codeGeneration ? 0 : this.ctx.config().limits.idleStopSeconds;
 		r.idleTimer = setTimeout(
@@ -1562,8 +1571,80 @@ export class Supervisor {
 		r.idleTimer = undefined;
 	}
 
+	/**
+	 * A captain's prompt cache lives `pi.cacheRetention.captain` (1 hour by default) and helmd stops
+	 * its idle Pi process after minutes, so the timer lives here, not in the child: once the captain
+	 * has been idle `compaction.captain.idleCompactMinutes` (default 50) its cache is about to expire,
+	 * and `idleCompact` shrinks the session so the next wake writes a small context to the cache.
+	 */
+	private armIdleCompact(r: ThreadRunner): void {
+		if (r.idleCompactTimer || r.idleCompactHandled) return;
+		const thread = this.ctx.store.getThread(r.id);
+		if (thread?.role !== "captain") return;
+		const s = compactionSettings(this.ctx.config(), "captain");
+		if (!s.enabled || !(s.idleCompactMinutes > 0)) return;
+		r.idleCompactTimer = setTimeout(() => {
+			r.idleCompactTimer = undefined;
+			this.background(r, "idle compaction", () => this.idleCompact(r));
+		}, s.idleCompactMinutes * 60_000);
+		r.idleCompactTimer.unref();
+	}
+
+	private clearIdleCompact(r: ThreadRunner): void {
+		if (r.idleCompactTimer) clearTimeout(r.idleCompactTimer);
+		r.idleCompactTimer = undefined;
+		r.idleCompactHandled = false;
+	}
+
+	/**
+	 * Compact an idle captain's session (under its lock, so no run starts meanwhile; a message that
+	 * arrives waits for the lock). Starts the child if it was stopped, asks Pi to `compact` (the
+	 * extension's `session_before_compact` hook applies the held background summary, or Pi writes
+	 * one), and stops the child again when it had to be started. Skips below
+	 * `idleCompactMinTokens`, and anything that is not plainly idle.
+	 */
+	private async idleCompact(r: ThreadRunner): Promise<void> {
+		r.idleCompactHandled = true;
+		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return;
+		const thread = this.ctx.store.getThread(r.id);
+		if (thread?.role !== "captain" || thread.state === "archived" || thread.heldBy) return;
+		const s = compactionSettings(this.ctx.config(), "captain");
+		if (!s.enabled || !(s.idleCompactMinutes > 0)) return;
+		const startedHere = r.child?.status !== "ready";
+		let child: PiChild;
+		try {
+			child = await this.ensureChild(r, thread);
+		} catch (error) {
+			this.log.warn(`${r.id}: idle compaction could not start Pi: ${errorMessage(error)}`);
+			return;
+		}
+		try {
+			const stats = await child.command<{ contextUsage?: { tokens?: number | null } }>({ type: "get_session_stats" });
+			const tokens = stats?.contextUsage?.tokens;
+			if (typeof tokens !== "number" || tokens < s.idleCompactMinTokens) {
+				this.log.info(
+					`${r.id}: idle ${s.idleCompactMinutes} min; context ${tokens ?? "unknown"} tokens is below the floor, not compacting`,
+				);
+				return;
+			}
+			this.log.info(
+				`${r.id}: idle ${s.idleCompactMinutes} min with ${tokens} tokens of context; compacting before its cache expires`,
+			);
+			await child.command({ type: "compact" });
+		} catch (error) {
+			this.log.warn(`${r.id}: idle compaction failed: ${errorMessage(error)}`);
+		} finally {
+			if (!r.run && !this.closing) {
+				if (startedHere) await this.stopChild(r);
+				else this.armIdleTimer(r);
+			}
+		}
+	}
+
 	private clearTimers(r: ThreadRunner): void {
 		this.clearIdleTimer(r);
+		if (r.idleCompactTimer) clearTimeout(r.idleCompactTimer);
+		r.idleCompactTimer = undefined;
 		if (r.wakeRetryTimer) clearTimeout(r.wakeRetryTimer);
 		r.wakeRetryTimer = undefined;
 	}

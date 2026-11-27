@@ -11,8 +11,8 @@ import type {
 	SummaryResult,
 } from "../../src/extension/compaction/controller.ts";
 import type { EntryLike, ProjectedLike } from "../../src/extension/compaction/plan.ts";
-import type { CompactionSettings } from "../../src/protocol/config.ts";
 import { SUMMARY_SECTIONS } from "../../src/extension/compaction/prompt.ts";
+import type { CompactionSettings } from "../../src/protocol/config.ts";
 
 /** Text of about `tokens` tokens (the planner counts characters / 4). */
 export const text = (tokens: number, fill = "x"): string => fill.repeat(tokens * 4);
@@ -25,6 +25,8 @@ export const SETTINGS: CompactionSettings = {
 	keepRecentTokens: 25_000,
 	maxFailures: 2,
 	waitMs: 1000,
+	idleCompactMinutes: 50,
+	idleCompactMinTokens: 60_000,
 };
 
 /** A summary that follows the template. */

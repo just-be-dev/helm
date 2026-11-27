@@ -207,6 +207,7 @@ describe("bridge host: helmd", () => {
 		assert.equal(state.status, "ready");
 		const child = world.children[0] as FakePiChild;
 		assert.equal(child.options.env?.HELM_ROLE, "bridge");
+		assert.equal(child.options.env?.PI_CACHE_RETENTION, "long", "the bridge asks for the 1-hour prompt cache");
 		assert.equal(child.options.cwd, join(home, "bridge"));
 		assert.equal(dirname(child.options.sessionFile), join(home, "bridge", "sessions"));
 		assert.deepEqual(
