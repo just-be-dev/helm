@@ -148,7 +148,8 @@ pub fn captain(s: &mut App) {
     s.items = items();
     let detail: CaptainGetResult = serde_json::from_value(json!({
         "captain": { "id": "board", "name": "Board", "alias": "b", "purpose": "The shop's storefront: checkout, cart and the e2e suite.", "projectDir": "~/code/shop",
-                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "threadId": "board-captain", "state": "active" },
+                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "threadId": "board-captain", "state": "active",
+                     "charter": "work", "charterChoice": { "by": "classifier", "reason": "classifier: Work 0.88" } },
         "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
                     "state": "idle", "lastReply": "Found it: the test raced the payment iframe.", "usage": { "turns": 9, "costUsd": 1.12 } },
         "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [] },
@@ -164,6 +165,7 @@ pub fn captain(s: &mut App) {
     }))
     .unwrap();
     s.captains.insert("board".into(), detail);
+    s.apply_charters(sample_charters());
     s.view = View::Captain("board".into());
     let read: ThreadReadResult = serde_json::from_value(json!({
         "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "cwd": "", "state": "idle",
@@ -187,6 +189,34 @@ pub fn offline(s: &mut App) {
 
 pub fn icon(s: &mut App) {
     s.icon_only = true;
+}
+
+/// Three charters: main (Pi's own login), Personal with a Claude subscription, Work with a key.
+fn sample_charters() -> crate::protocol::CharterListResult {
+    serde_json::from_value(json!({
+        "charters": [
+            { "id": "main", "name": "Main", "default": false, "builtin": true, "agentDir": "/Users/you/.pi/agent",
+              "credentials": [{ "provider": "anthropic", "kind": "oauth" }, { "provider": "cloudflare-workers-ai", "kind": "api_key" }], "captains": ["docs"] },
+            { "id": "personal", "name": "Personal", "description": "My own side projects: cantrip, the blog, home automation.", "default": false, "builtin": false,
+              "agentDir": "/Users/you/.helm/charters/personal", "credentials": [{ "provider": "anthropic", "kind": "oauth" }], "captains": ["cantrip"] },
+            { "id": "work", "name": "Work", "description": "Acme: the shop, its storefront and backend.", "default": true, "builtin": false,
+              "agentDir": "/Users/you/.helm/charters/work", "credentials": [{ "provider": "anthropic", "kind": "api_key" }], "captains": ["board", "ops"] }
+        ],
+        "defaultId": "work"
+    }))
+    .unwrap()
+}
+
+/// Settings → Charters: three charters, a key being typed, and a saved notice.
+pub fn charters(s: &mut App) {
+    bridge(s);
+    s.view = View::Settings;
+    s.load_settings(); // no client: only fills the empty fields
+    s.settings.loading = false;
+    s.apply_charters(sample_charters());
+    s.charters.provider.insert("work".into(), 1);
+    s.charters.keys.insert("work".into(), crate::charters::secure_blank());
+    s.charters.saved = Some("Key stored. Its captains use it from their next run.".into());
 }
 
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
@@ -409,6 +439,10 @@ pub fn costs(s: &mut App) {
             with(json!({ "captainId": "board", "name": "Board", "archived": false }), t(1102, 610_000, 790_000, 150_000_000, 4_300_000, 66.12)),
             with(json!({ "captainId": "docs", "name": "Docs", "archived": false }), t(262, 9000, 210_000, 47_000_000, 1_400_000, 22.41)),
             with(json!({ "captainId": "ops", "name": "Ops", "archived": false }), t(90, 192, 62_776, 8_889_791, 297_428, 4.36))
+        ],
+        "byCharter": [
+            with(json!({ "charterId": "work", "name": "Work" }), t(1192, 610_192, 852_776, 158_889_791, 4_597_428, 70.48)),
+            with(json!({ "charterId": "main", "name": "Main" }), t(288, 9022, 238_680, 47_182_123, 1_657_035, 23.09))
         ],
         "byThread": [
             thread("board-captain", "board", "captain", "Board", None, opus, "idle", t(168, 621_222, 86_110, 19_270_877, 2_275_436, 18.83)),

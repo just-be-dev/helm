@@ -122,6 +122,7 @@ impl App {
     pub fn open_settings(&mut self) {
         self.select(View::Settings);
         self.load_settings();
+        self.load_charters();
     }
 
     pub fn load_settings(&mut self) {
@@ -398,22 +399,23 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
 pub fn settings_pane(s: &App, k: &Kit) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
+    if !s.connected() {
+        body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
+    }
+    body = body.child(crate::charters::charters_section(s, k));
     body = body.child(
         col()
             .gap(6.0)
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where every Pi process finds them, the bridge in a terminal included. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where the bridge finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the charter the bridge and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap(),
             ),
     );
-    if !s.connected() {
-        body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
-    }
     if let Some(err) = &s.settings.error {
         body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap());
     } else if let Some(saved) = &s.settings.saved {

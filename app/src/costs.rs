@@ -471,6 +471,22 @@ fn models_card(k: &Kit, r: &UsageSummary) -> El {
     c
 }
 
+/// Shown once more than main has spent: each captain counts under the charter it sails under now.
+fn show_charters(r: &UsageSummary) -> bool {
+    r.by_charter.len() > 1 || r.by_charter.iter().any(|c| c.charter_id != "main")
+}
+
+fn charters_card(k: &Kit, r: &UsageSummary) -> El {
+    let total = r.total.cost_usd;
+    let mut c = card(k, "costs-charters").child(label(k, "By charter"));
+    for (i, ch) in r.by_charter.iter().enumerate() {
+        let name = ch.name.clone().unwrap_or_else(|| ch.charter_id.clone());
+        let blurb = if ch.charter_id == "main" { "Pi's own login; the bridge and router too".to_string() } else { ch.charter_id.clone() };
+        c = c.child(share_row(k, format!("charter-{}", ch.charter_id), palette(k, i), (name, blurb), &ch.totals, total));
+    }
+    c
+}
+
 fn table_height(rows: usize) -> f32 {
     30.0 + 28.0 * rows.max(1) as f32 + 2.0
 }
@@ -591,12 +607,11 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
             if r.total.calls == 0 {
                 body = body.child(text("Nothing was spent in this range.").font(k.ty.ui).color(k.c.text_muted));
             } else {
-                body = body
-                    .child(trend_chart(k, r))
-                    .child(roles_card(k, r))
-                    .child(models_card(k, r))
-                    .child(captains_table(s, k))
-                    .child(threads_table(s, k));
+                body = body.child(trend_chart(k, r)).child(roles_card(k, r)).child(models_card(k, r));
+                if show_charters(r) {
+                    body = body.child(charters_card(k, r));
+                }
+                body = body.child(captains_table(s, k)).child(threads_table(s, k));
             }
             if !r.notes.is_empty() {
                 let mut notes = col().key("costs-notes").gap(4.0);

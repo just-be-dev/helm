@@ -11,6 +11,7 @@
 
 mod activity;
 mod attach;
+mod charters;
 mod client;
 mod costs;
 mod mention;
@@ -58,6 +59,7 @@ const SCENES: &[Scene] = &[
     ("dialog", sample::dialog),
     ("offline", sample::offline),
     ("settings", sample::settings),
+    ("charters", sample::charters),
     ("costs", sample::costs),
     ("images", sample::images),
     ("viewer", sample::viewer),
