@@ -364,6 +364,7 @@ fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
     let stats = row()
         .key("costs-tokens")
         .gap(28.0)
+        .flex_wrap()
         .child(stat("input", tokens(t.input_tokens), "Uncached input tokens"))
         .child(stat("output", tokens(t.output_tokens), "Output tokens"))
         .child(stat("cache read", tokens(t.cache_read_tokens), "Prompt tokens read from the cache (about a tenth of the input price)"))
@@ -434,9 +435,9 @@ fn share_row(k: &Kit, key: String, color: Color, (name, blurb): (String, String)
                 .child(el().size(8.0, 8.0).radius(2.0).fill(color))
                 .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
                 .child(text(blurb).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink())
-                .child(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint))
-                .child(text(percent(t.cost_usd, total)).font(k.ty.small).color(k.c.text_muted).w(36.0).align(Align::End))
-                .child(text(cost).font(k.ty.ui_medium).color(k.c.text_base).w(72.0).align(Align::End)),
+                .child(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+                .child(text(percent(t.cost_usd, total)).font(k.ty.small).color(k.c.text_muted).w(36.0).shrink().align(Align::End))
+                .child(text(cost).font(k.ty.ui_medium).color(k.c.text_base).w(72.0).shrink().align(Align::End)),
         )
         .child(share_bar(k, share, color))
 }
@@ -577,7 +578,7 @@ fn threads_table(s: &App, k: &Kit) -> El {
                 .w_full()
                 .child(label(k, &title))
                 .child(el().grow(1.0))
-                .child(text("click a thread to read it").font(k.ty.small).color(k.c.text_faint)),
+                .child(crate::ui::line(text("click a thread to read it").font(k.ty.small).color(k.c.text_faint))),
         )
         .child(col().key("costs-threads-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }

@@ -428,7 +428,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
                 text(format!("Opens Terminal on helm charter login {}: Pi's own login, stored in {}/auth.json.", c.id, c.agent_dir))
                     .font(k.ty.small)
                     .color(k.c.text_faint)
-                    .wrap()
+                    .wrap_anywhere()
                     .grow(1.0)
                     .shrink(),
             ),
@@ -493,7 +493,8 @@ pub fn charters_section(s: &App, k: &Kit) -> El {
             text("A charter is the account a captain sails under: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their charter's credentials; the bridge uses main. New captains get the charter whose description fits them best (when two or more have one), else the default. Keys are stored in the charter's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
-                .wrap(),
+                .wrap_anywhere()
+                .shrink(),
         );
     if let Some(err) = &s.charters.error {
         c = c.child(text(err.clone()).key("charters-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());

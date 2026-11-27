@@ -245,7 +245,7 @@ fn state_color(k: &Kit, c: &CredentialStatus) -> Color {
 fn field_row(s: &App, k: &Kit, field: &'static str, group: &'static Group) -> El {
     let status = s.settings.status(field);
     let title = status.map_or(field.to_string(), |c| c.label.clone());
-    let mut head = row().w_full().gap(8.0).center_y().child(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base));
+    let mut head = row().w_full().gap(8.0).center_y().child(crate::ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if let Some(c) = status {
         head = head.child(text(field_state(c)).font(k.ty.small).color(state_color(k, c)).truncate().grow(1.0).shrink());
         if c.stored && c.stored_kind.is_none() {

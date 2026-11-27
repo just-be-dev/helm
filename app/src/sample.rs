@@ -496,7 +496,12 @@ pub fn long(s: &mut App) {
         { "entryId": "l5", "timestamp": "2026-11-24T17:32:00Z", "role": "helm", "customType": "helm-answer", "text": "x",
           "details": { "captainId": "board", "captainName": "Board", "itemId": "n2", "itemText": prose,
                        "text": prose, "answeredAt": "2026-11-24T17:32:00Z", "messageId": "a-1", "by": "helm-app" } },
-        { "entryId": "l6", "timestamp": "2026-11-24T17:33:00Z", "role": "assistant", "text": "Short reply." }
+        { "entryId": "l6", "timestamp": "2026-11-24T17:33:00Z", "role": "assistant", "text": "Short reply." },
+        { "entryId": "l7", "timestamp": "2026-11-24T17:33:10Z", "role": "helm", "customType": "helm-notice", "text": "x",
+          "details": { "level": "info", "captainId": "helm", "threadId": "helm-25", "lifecycle": "finished",
+                       "text": format!("helm-25 \"Fix wrapping in app modals\" finished (4m, $0.39): **Outcome: mostly done.** The needs-you modal now wraps; `{LONG_TOKEN}` and [the report](https://example.com/{LONG_TOKEN}) follow.\n\n- one\n- two") } },
+        { "entryId": "l8", "timestamp": "2026-11-24T17:33:20Z", "role": "helm", "customType": "helm-notice", "text": "x",
+          "details": { "level": "warning", "text": format!("**Heads up:** {prose}") } }
     ]))
     .unwrap();
     s.bridge.notices.push(BridgeNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
@@ -558,4 +563,46 @@ pub fn long_charters(s: &mut App) {
     charters(s);
     s.settings.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
     s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
+}
+
+/// The Costs tables with very long captain and thread names (and an unbroken one).
+pub fn long_costs(s: &mut App) {
+    costs(s);
+    let long = format!("{LONG_Q} {LONG_TOKEN}");
+    if let Some(r) = s.costs.result.as_mut() {
+        if let Some(c) = r.by_captain.get_mut(0) {
+            c.name = Some(long.clone());
+        }
+        for (i, t) in r.by_thread.iter_mut().enumerate().take(3) {
+            t.name = Some(if i == 1 { LONG_TOKEN.to_string() } else { long.clone() });
+        }
+        if let Some(t) = r.by_thread.get_mut(3) {
+            t.name = None;
+            t.thread_id = LONG_TOKEN.into();
+        }
+    }
+    let result = s.costs.result.clone().expect("costs() sets a result");
+    s.costs.apply(result);
+}
+
+/// The thread inspector (right pane) with long messages, an unbroken URL, a long tool line and a long error.
+pub fn long_inspector(s: &mut App) {
+    captain(s);
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": format!("Fix flaky checkout test {LONG_Q}"), "cwd": "", "state": "idle",
+                    "worktree": { "path": format!("~/.helm/worktrees/board/{LONG_TOKEN}"), "branch": LONG_TOKEN },
+                    "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 6, "costUsd": 0.94 } },
+        "transcript": { "items": [
+            { "entryId": "t1", "timestamp": "", "role": "user", "text": LONG_Q },
+            { "entryId": "t2", "timestamp": "", "role": "user", "text": format!("see https://example.com/{LONG_TOKEN}/{LONG_TOKEN}") },
+            { "entryId": "t3", "timestamp": "", "role": "tool", "toolName": "bash", "text": format!("$ cat {LONG_TOKEN}{LONG_TOKEN}") },
+            { "entryId": "t4", "timestamp": "", "role": "assistant", "text": format!("{LONG_Q}\n\n{LONG_TOKEN}{LONG_TOKEN}\n[tool: {LONG_TOKEN}]") },
+            { "entryId": "t5", "timestamp": "", "role": "system", "text": format!("{LONG_TOKEN}{LONG_TOKEN}") }
+        ] }
+    }))
+    .unwrap();
+    if let Some(o) = s.thread.as_mut() {
+        o.read = Some(read);
+        o.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
+    }
 }
