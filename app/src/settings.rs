@@ -245,7 +245,7 @@ fn state_color(k: &Kit, c: &CredentialStatus) -> Color {
 fn field_row(s: &App, k: &Kit, field: &'static str, group: &'static Group) -> El {
     let status = s.settings.status(field);
     let title = status.map_or(field.to_string(), |c| c.label.clone());
-    let mut head = row().w_full().gap(8.0).center_y().child(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base));
+    let mut head = row().w_full().gap(8.0).center_y().child(crate::ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if let Some(c) = status {
         head = head.child(text(field_state(c)).font(k.ty.small).color(state_color(k, c)).truncate().grow(1.0).shrink());
         if c.stored && c.stored_kind.is_none() {
@@ -347,7 +347,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(rune::el().size(7.0, 7.0).radius(3.5).fill(if ok { k.c.success.icon } else { k.c.warning.icon }))
-                .child(text(cand.model.clone()).font(k.ty.small.mono()).color(k.c.text_base).truncate().shrink())
+                .child(crate::ui::line(text(cand.model.clone()).font(k.ty.small.mono()).color(k.c.text_base)))
                 .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink()),
         );
     }
@@ -377,7 +377,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
             ),
     );
     if let Some(err) = &s.settings.test_error {
-        c = c.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap());
+        c = c.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
     if let Some(answer) = answer {
         c = c.child(
@@ -417,9 +417,9 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             ),
     );
     if let Some(err) = &s.settings.error {
-        body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+        body = body.child(text(err.clone()).key("settings-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     } else if let Some(saved) = &s.settings.saved {
-        body = body.child(text(saved.clone()).key("settings-saved").font(k.ty.small).color(k.c.success.icon).wrap());
+        body = body.child(text(saved.clone()).key("settings-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
     }
     body = body.child(classifiers_view(s, k));
     body = body.child(group_view(s, k, &CLOUDFLARE));

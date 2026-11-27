@@ -21,6 +21,7 @@ mod reload;
 mod sample;
 mod settings;
 mod state;
+mod ui;
 mod view;
 
 use std::sync::Arc;
@@ -64,6 +65,11 @@ const SCENES: &[Scene] = &[
     ("images", sample::images),
     ("viewer", sample::viewer),
     ("long", sample::long),
+    ("long-modals", sample::long_modals),
+    ("long-captain", sample::long_captain),
+    ("long-charters", sample::long_charters),
+    ("long-costs", sample::long_costs),
+    ("long-inspector", sample::long_inspector),
     ("icon", sample::icon),
 ];
 

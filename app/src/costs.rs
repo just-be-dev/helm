@@ -299,7 +299,9 @@ pub fn point_label(start: &str) -> String {
 /// Which bars get a label under them: about six, always the first and the last.
 pub fn labelled(i: usize, n: usize) -> bool {
     if n <= 8 {
-        return true;
+        // Every other bar, ending on the last: a label is wider than its bar, so neighbours
+        // would overlap in a narrow pane.
+        return (n - 1 - i).is_multiple_of(2);
     }
     let step = n.div_ceil(6);
     i == n - 1 || (i.is_multiple_of(step) && n - 1 - i >= step / 2)
@@ -364,6 +366,7 @@ fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
     let stats = row()
         .key("costs-tokens")
         .gap(28.0)
+        .flex_wrap()
         .child(stat("input", tokens(t.input_tokens), "Uncached input tokens"))
         .child(stat("output", tokens(t.output_tokens), "Output tokens"))
         .child(stat("cache read", tokens(t.cache_read_tokens), "Prompt tokens read from the cache (about a tenth of the input price)"))
@@ -432,11 +435,11 @@ fn share_row(k: &Kit, key: String, color: Color, (name, blurb): (String, String)
                 .gap(8.0)
                 .center_y()
                 .child(el().size(8.0, 8.0).radius(2.0).fill(color))
-                .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
+                .child(crate::ui::line(text(name).font(k.ty.ui_medium).color(k.c.text_base)))
                 .child(text(blurb).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink())
-                .child(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint))
-                .child(text(percent(t.cost_usd, total)).font(k.ty.small).color(k.c.text_muted).w(36.0).align(Align::End))
-                .child(text(cost).font(k.ty.ui_medium).color(k.c.text_base).w(72.0).align(Align::End)),
+                .child(crate::ui::line(text(format!("{} calls", group_digits(t.calls))).font(k.ty.small).color(k.c.text_faint)))
+                .child(text(percent(t.cost_usd, total)).font(k.ty.small).color(k.c.text_muted).w(36.0).shrink().align(Align::End))
+                .child(text(cost).font(k.ty.ui_medium).color(k.c.text_base).w(72.0).shrink().align(Align::End)),
         )
         .child(share_bar(k, share, color))
 }
@@ -577,7 +580,7 @@ fn threads_table(s: &App, k: &Kit) -> El {
                 .w_full()
                 .child(label(k, &title))
                 .child(el().grow(1.0))
-                .child(text("click a thread to read it").font(k.ty.small).color(k.c.text_faint)),
+                .child(crate::ui::line(text("click a thread to read it").font(k.ty.small).color(k.c.text_faint))),
         )
         .child(col().key("costs-threads-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }
@@ -599,7 +602,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.warning.icon));
     }
     if let Some(err) = &s.costs.error {
-        body = body.child(text(err.clone()).key("costs-error").font(k.ty.small).color(k.c.danger.icon).wrap());
+        body = body.child(text(err.clone()).key("costs-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
     match &s.costs.result {
         Some(r) => {
@@ -616,7 +619,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
             if !r.notes.is_empty() {
                 let mut notes = col().key("costs-notes").gap(4.0);
                 for n in &r.notes {
-                    notes = notes.child(text(n.clone()).font(k.ty.small).color(k.c.text_faint).wrap());
+                    notes = notes.child(text(n.clone()).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
                 }
                 body = body.child(notes);
             }
@@ -721,7 +724,7 @@ mod tests {
     fn bars_are_labelled_by_day_or_hour_about_six_times() {
         assert_eq!(point_label("2026-11-24"), "Nov 24");
         assert_eq!(point_label("2026-11-24T09"), "09:00");
-        assert!((0..7).all(|i| labelled(i, 7)));
+        assert_eq!((0..7).filter(|&i| labelled(i, 7)).collect::<Vec<_>>(), [0, 2, 4, 6]);
         let shown: Vec<usize> = (0..30).filter(|&i| labelled(i, 30)).collect();
         assert!(shown.contains(&0) && shown.contains(&29) && shown.len() <= 7, "{shown:?}");
     }
