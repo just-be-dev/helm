@@ -59,13 +59,13 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/daemon/` | WP1 skeleton, WP2 | WP2 adds `src/daemon/supervisor/…` and lists its plugin in `src/daemon/plugins.ts`. |
 | `src/client/` | WP1 | `HelmClient`, `connectHelm`, `ensureDaemon`. |
 | `src/extension/index.ts`, `context.ts` | WP1 | Picks the role from `HELM_ROLE`; should not need edits. |
-| `src/extension/shared/` | orchestrator | Message types, command names and UI keys shared by the bridge and ui modules. WP3 emits, WP4 renders. |
-| `src/extension/bridge/` | WP3 | entry: `register(pi, helm)` in `index.ts` |
+| `src/extension/shared/` | orchestrator | Message types, command names and UI keys shared by the Dispatch and UI modules. WP3 emits, WP4 renders. |
+| `src/extension/dispatch/` | WP3 | entry: `register(pi, helm)` in `index.ts` |
 | `src/extension/ui/` | WP4 | entry: `register(pi, helm)` in `index.ts` |
 | `src/extension/captain/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |
 | `src/extension/crew/` | WP5 | entry: `register(pi, helm)` |
 | `src/cli/`, `bin/helm` | WP5 | |
-| `src/daemon/bridge-host/`, `src/protocol/bridge.ts` | WP10 | helmd runs the bridge for the app; `bridge.*` methods and `bridge.event` notifications. |
+| `src/daemon/dispatch-host/`, `src/protocol/dispatch.ts` | WP10 | helmd runs Dispatch for the app; `dispatch.*` methods and `dispatch.event` notifications. |
 | `src/daemon/settings/`, `src/protocol/settings.ts` | Settings | `settings.*`: the classifier credentials in Pi's auth.json, for the app's Settings view (`app/src/settings.rs`). |
 | `src/daemon/usage/`, `src/protocol/usage.ts` | Usage | The usage ledger (`usage.jsonl`) and `usage.summary`, for `helm costs`, `/costs` and the app's Costs view (`app/src/costs.rs`). |
 | `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
@@ -102,7 +102,7 @@ integration session can reconcile parallel branches.
   using `hello`'s `self`; the crew module (WP5) injects `CREW.md` the same way on every turn.
   WP2 only sends the first message: a `[helm]` setup note built from `purpose`, followed by
   the user's `firstMessage` when there is one (then delivered as the user's message).
-- **Routing log.** The bridge (WP3) writes every decision with `routing.log` (implemented in
+- **Routing log.** Dispatch (WP3) writes every decision with `routing.log` (implemented in
   the skeleton, like `routing.recent`). `captain.send` never writes `routing.jsonl`. WP2 owns
   `routing.correct`.
 - **States.** The meaning of each `ThreadState`, `Thread.queuedSince` (waiting for a slot), and
@@ -111,17 +111,17 @@ integration session can reconcile parallel branches.
 - **Extension modules.** `register(pi, helm)` runs inside Pi's extension factory. Do not open
   sockets, start timers, or spawn processes there (Pi may load extensions without starting a
   session); do it in `session_start` or on first use. `helm.client()` connects lazily and is
-  shared by the bridge and UI modules (one connection per Pi process); the entry closes it on
+  shared by the Dispatch and UI modules (one connection per Pi process); the entry closes it on
   `session_shutdown`. Register your own cleanup with `helm.onShutdown()`.
 - **Events.** `client.subscribe({ sinceSeq }, onEvent)` replays then streams; it survives
-  reconnects and never delivers a seq twice. The bridge persists the last shown seq itself.
+  reconnects and never delivers a seq twice. Dispatch persists the last shown seq itself.
 
 ## The Helm app (`app/`)
 
 - Rust, edition 2024, the toolchain Rune pins (`rust` in `mise.toml`, `app/rust-toolchain.toml`).
   Rune is a git dependency pinned to one rev of its `dev` branch; its `[patch.crates-io]` list in
   `app/Cargo.toml` must stay at the same rev (copy Rune's list when bumping).
-- The app holds no Helm logic beyond display: routing is helmd's (the bridge host). It connects
+- The app holds no Helm logic beyond display: routing is helmd's (the Dispatch host). It connects
   as `cli` (client name `helm-app`); every reply and notification reaches the UI thread through
   `AppHandle::update`, so state is only touched between frames.
 - Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
