@@ -268,7 +268,7 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
                 .w_full()
                 .gap(2.0)
                 .child(crate::ui::line(text(name.to_string()).font(k.ty.small).color(k.c.text_muted)))
-                .child(crate::ui::para(text(format!("{key}: {hint}")).font(k.ty.small).color(k.c.text_faint)))
+                .child(crate::ui::para(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint)))
                 .child(model_field(s, k, id, key, name)),
         );
     }
