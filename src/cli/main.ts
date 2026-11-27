@@ -11,6 +11,8 @@
  *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+ *   helm captain set <captain> --charter <id>
+ *   helm charter list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
@@ -39,6 +41,7 @@ import {
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
+import { charterCommand } from "./charters.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
@@ -62,6 +65,13 @@ Usage:
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+       [--charter id]           the charter it sails under (whose credentials it and its crew use)
+  helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
+  helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
+  helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
+  helm charter login <charter> [provider]
+                                log it into a subscription with Pi's own login (default anthropic)
+  helm charter default|rm <charter>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
   helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
@@ -102,6 +112,13 @@ const OPTIONS = {
 	remove: { type: "boolean" },
 	option: { type: "string" },
 	range: { type: "string" },
+	charter: { type: "string" },
+	name: { type: "string" },
+	description: { type: "string" },
+	id: { type: "string" },
+	default: { type: "boolean" },
+	"api-key": { type: "string" },
+	clear: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -114,7 +131,8 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
-	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew"],
+	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter"],
+	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	open: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "cancel"],
@@ -326,7 +344,20 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					simple: values.simple,
 					trivial: values.trivial,
 					maxCrew: values["max-crew"],
+					charter: values.charter,
 				},
+			});
+		}
+		case "charter": {
+			const [action, ...args] = rest;
+			return charterCommand(io, action, args, {
+				json,
+				name: values.name,
+				description: values.description,
+				id: values.id,
+				makeDefault: values.default,
+				apiKey: values["api-key"],
+				clear: values.clear,
 			});
 		}
 		case "worktrees":
