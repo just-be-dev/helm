@@ -257,8 +257,20 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
             .child(thinking_row(k, id, &current)),
     );
     let mut crew = col().key("captain-crew").w_full().gap(6.0).child(label(k, "Crew models"));
-    for (key, name) in [("coding", "Coding"), ("simple", "Simple"), ("trivial", "Trivial")] {
-        crew = crew.child(model_field(s, k, id, key, name));
+    let kinds = [
+        ("coding", "Coding", "code changes and design"),
+        ("simple", "Simple", "small, well-defined edits and lookups"),
+        ("trivial", "Trivial", "mechanical chores: renames, formatting, summaries"),
+    ];
+    for (key, name, hint) in kinds {
+        crew = crew.child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(crate::ui::line(text(name.to_string()).font(k.ty.small).color(k.c.text_muted)))
+                .child(crate::ui::para(text(format!("{key}: {hint}")).font(k.ty.small).color(k.c.text_faint)))
+                .child(model_field(s, k, id, key, name)),
+        );
     }
     body = body.child(crew);
 
