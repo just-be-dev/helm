@@ -390,4 +390,38 @@ export interface TranscriptItem {
 	text: string;
 	toolName?: string;
 	isError?: boolean;
+	/** Custom messages: Pi's `customType`. */
+	customType?: string;
+	/** Tool results: the call it answers (`TranscriptToolCall.id`). */
+	toolCallId?: string;
+	/** Tool results: how long the tool ran. Assistant messages: how long the model took. */
+	durationMs?: number;
+	/** Tool results of `edit`: the unified diff Pi produced. */
+	diff?: string;
+	/** Assistant messages: the model's thinking text, when it wrote any. */
+	thinking?: string;
+	/** Assistant messages: the tool calls it made, with their arguments (long strings cut). */
+	toolCalls?: TranscriptToolCall[];
+	model?: string;
+	/** Assistant messages: tokens and cost of that one model call. */
+	usage?: TranscriptUsage;
+	/** Assistant messages: `stop`, `toolUse`, `error`, `aborted`, … */
+	stopReason?: string;
+	errorMessage?: string;
+	/** Compaction summaries: the context size before compacting. */
+	tokensBefore?: number;
+}
+
+export interface TranscriptToolCall {
+	id: string;
+	name: string;
+	args: Record<string, unknown>;
+}
+
+export interface TranscriptUsage {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	costUsd: number;
 }

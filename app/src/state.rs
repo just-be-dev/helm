@@ -40,7 +40,17 @@ pub struct OpenThread {
     pub id: String,
     pub read: Option<ThreadReadResult>,
     pub error: Option<String>,
+    /// Blocks flipped from their default open/closed state (thread.rs keys; `all:<key>` for "show all").
+    pub toggled: std::collections::HashSet<String>,
+    /// The user scrolled away from the bottom (set from the scroll viewport, no rebuild).
+    pub scrolled_up: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Items counted when the view was last at the bottom: more than this is "New activity".
+    pub seen: usize,
+    /// How many items `thread.read` is asked for; "Load older messages" raises it.
+    pub limit: u32,
 }
+
+pub const THREAD_PAGE: u32 = 120;
 
 pub struct App {
     pub client: Option<Client<App>>,
@@ -84,6 +94,8 @@ pub struct App {
 
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    /// The window's width in points (reported by the root's layout); 0 until the first layout.
+    pub win_w: f32,
     pub show_tools: bool,
     pub captains_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
@@ -146,6 +158,7 @@ impl Default for App {
             status_again: false,
             sidebar: PaneState::new(272.0).range(200.0, 420.0),
             inspector: PaneState::new(420.0).range(300.0, 720.0).collapsed(),
+            win_w: 0.0,
             show_tools: false,
             captains_collapsed: false,
             icon_only: false,
@@ -521,13 +534,23 @@ impl App {
 
     pub fn load_thread(&mut self, id: &str) {
         let id = id.to_string();
-        self.call("thread.read", json!({ "threadId": id, "transcript": true, "limit": 120 }), move |s, tx, reply| {
+        let limit = self.thread.as_ref().filter(|t| t.id == id).map_or(THREAD_PAGE, |t| t.limit.max(THREAD_PAGE));
+        self.call("thread.read", json!({ "threadId": id, "transcript": true, "limit": limit }), move |s, tx, reply| {
             let Some(open) = s.thread.as_mut().filter(|t| t.id == id) else { return };
             match reply {
                 Ok(v) => {
+                    let first = open.read.is_none();
                     open.read = Some(parse(v));
                     open.error = None;
-                    tx.scroll_to_bottom("thread-transcript");
+                    let len = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
+                    // Rune keeps a viewport that is at its bottom there as items arrive; a reader
+                    // who scrolled up stays put and gets the "New activity" pill.
+                    if first {
+                        tx.scroll_to_bottom("thread-transcript");
+                    }
+                    if !open.scrolled_up.get() {
+                        open.seen = len;
+                    }
                 }
                 Err(e) => open.error = Some(e.message),
             }
@@ -551,8 +574,34 @@ impl App {
         self.view = view;
     }
 
+    /// Open or close one block of the thread transcript (a tool call, a card, thinking…).
+    pub fn toggle_block(&mut self, key: &str) {
+        if let Some(open) = self.thread.as_mut()
+            && !open.toggled.remove(key)
+        {
+            open.toggled.insert(key.to_string());
+        }
+    }
+
+    /// "Load older messages": ask for another page of history.
+    pub fn load_older(&mut self) {
+        let Some(open) = self.thread.as_mut() else { return };
+        open.limit = open.limit.max(THREAD_PAGE) + THREAD_PAGE;
+        let id = open.id.clone();
+        self.load_thread(&id);
+    }
+
+    /// The "↓ New activity" pill.
+    pub fn jump_to_latest(&mut self, tx: &mut Tx) {
+        if let Some(open) = self.thread.as_mut() {
+            open.scrolled_up.set(false);
+            open.seen = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
+        }
+        tx.scroll_to_bottom("thread-transcript");
+    }
+
     pub fn open_thread(&mut self, id: &str) {
-        self.thread = Some(OpenThread { id: id.to_string(), ..Default::default() });
+        self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, ..Default::default() });
         self.inspector.set_open(true);
         self.load_thread(id);
     }

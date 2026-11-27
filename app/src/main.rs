@@ -21,6 +21,7 @@ mod reload;
 mod sample;
 mod settings;
 mod state;
+mod thread;
 mod ui;
 mod view;
 
@@ -64,6 +65,8 @@ const SCENES: &[Scene] = &[
     ("costs", sample::costs),
     ("images", sample::images),
     ("viewer", sample::viewer),
+    ("thread", sample::thread),
+    ("thread-captain", sample::thread_captain),
     ("long", sample::long),
     ("long-modals", sample::long_modals),
     ("long-captain", sample::long_captain),

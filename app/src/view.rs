@@ -4,7 +4,7 @@
 //! - Main: the Dispatch transcript and composer, or a captain's digest and threads.
 //! - Inspector: a thread's transcript.
 
-use rune::{Align, Color, Cx, El, Icon, ScrollSpec, Side, Tx, col, el, row, text};
+use rune::{Align, Color, Cx, El, Icon, ScrollPos, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
     Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, PopupItem, PopupList, Spinner,
@@ -22,6 +22,7 @@ use crate::protocol::{
     RoutedDetails, Thread, details,
 };
 use crate::state::{App, Entry, View};
+use crate::thread;
 use crate::ui::{self, plain};
 
 static CHAT: Icon = Icon {
@@ -121,6 +122,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         need_sheet(s, k, &mut layer);
     }
+    // A narrow window gives an open thread the whole width instead of squeezing three panes.
+    if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
+        return rune_kit::root(inspector(s, k).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
     let shell = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
         .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k))
@@ -132,8 +141,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
-    rune_kit::root(shell, layer)
+    rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
+        if (s.win_w - r[2]).abs() > 0.5 {
+            s.win_w = r[2];
+        }
+    })
 }
+
+/// Below this window width an open thread replaces the other panes.
+const NARROW: f32 = 760.0;
 
 fn captain_name(s: &App, id: &str) -> String {
     s.status
@@ -1485,99 +1501,43 @@ fn inspector(s: &App, k: &Kit) -> El {
             .build(k)
             .key("thread-close"),
     );
-    let mut items = col().key("thread-items").w_full().gap(10.0).px(16.0).py(12.0).shrink();
-    if let Some(err) = &open.error {
-        items = items.child(text(err.clone()).font(k.ty.small).color(k.c.danger.icon).wrap_anywhere().selectable(true));
-    }
-    if let Some(a) = s.activity_of(&open.id) {
-        items = items.child(now_block(k, a));
-    }
+    let running = thread.is_some_and(|t| t.state == "running");
+    let role = thread.map_or("", |t| t.role.as_str());
+    let mut meta = col().key("thread-meta").w_full().gap(2.0).px(12.0).pb(8.0);
     if let Some(t) = thread {
         let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
-        items = items.child(text(state).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
+        meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
         if let Some(w) = &t.worktree {
-            items = items.child(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint).wrap_anywhere());
+            meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
         }
     }
-    match open.read.as_ref().and_then(|r| r.transcript.as_ref()) {
-        Some(tr) => {
-            if tr.truncated {
-                items = items.child(text("Older messages not shown.").font(k.ty.small.italic()).color(k.c.text_faint));
-            }
-            for item in &tr.items {
-                let key = format!("t-{}", item.entry_id);
-                let e = match item.role.as_str() {
-                    "user" => col()
-                        .key(key)
-                        .w_full()
-                        .shrink()
-                        .gap(4.0)
-                        .child(label(k, "Message"))
-                        .child(text(clip(&item.text, 4000)).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().selectable(true)),
-                    "assistant" => {
-                        // thread.read writes tool calls as "[tool: name]" lines.
-                        let (calls, prose): (Vec<&str>, Vec<&str>) = item.text.lines().partition(|l| l.starts_with("[tool: ") && l.ends_with(']'));
-                        let mut c = col().key(key).w_full().shrink().gap(4.0);
-                        let prose = prose.join("\n").trim().to_string();
-                        if !prose.is_empty() {
-                            c = c.child(label(k, "Reply")).child(Markdown::new(prose).selectable(true).build(k));
-                        }
-                        if !calls.is_empty() {
-                            let names: Vec<&str> = calls.iter().map(|l| &l[7..l.len() - 1]).collect();
-                            c = c.child(text(format!("calls {}", names.join(", "))).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
-                        }
-                        c
-                    }
-                    "tool" => col()
-                        .key(key)
-                        .w_full()
-                        .gap(2.0)
-                        .px(10.0)
-                        .py(6.0)
-                        .shrink()
-                        .radius(6.0)
-                        .fill(k.c.surface_weak)
-                        .child(text(format!("↳ {}", item.tool_name.clone().unwrap_or_default())).font(k.ty.small_medium).color(if item.is_error {
-                            k.c.danger.icon
-                        } else {
-                            k.c.text_faint
-                        }))
-                        .child(text(clip(&item.text, 600)).font(k.ty.small.mono()).color(k.c.text_muted).wrap_anywhere()),
-                    _ => text(clip(&item.text, 600)).key(key).font(k.ty.small).color(k.c.text_faint).wrap_anywhere(),
-                };
-                items = items.child(e);
-            }
-        }
-        None if open.error.is_none() => items = items.child(working(k, None)),
-        None => {}
-    }
-    col()
-        .key("inspector")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .child(head.px(12.0).py(8.0))
-        .child(col().key("thread-transcript").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true }).child(items))
-}
-
-/// The inspector's "Now" block for a running thread: what it does, and its newest steps.
-fn now_block(k: &Kit, a: &activity::ThreadActivity) -> El {
-    let now = activity::now_ms();
-    let mut c = col().key("thread-now").w_full().gap(4.0).px(10.0).py(8.0).radius(8.0).fill(k.c.surface_weak).child(
-        row()
+    let body = thread::transcript(s, k, open, s.activity_of(&open.id), running, role);
+    let scrolled_up = open.scrolled_up.clone();
+    let len = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
+    let mut pane = col().key("inspector").w_full().h_full().min_h(0.0).child(head.px(12.0).py(8.0)).child(meta).child(
+        col()
+            .key("thread-transcript")
             .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
-            .child(text(a.doing.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate().grow(1.0).shrink())
-            .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint)),
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: true })
+            .scroll_anchor()
+            .on_scroll_offset(move |p: ScrollPos| scrolled_up.set(p.offset[1] < p.max[1] - 24.0))
+            .child(body),
     );
-    // The step in flight is the header already.
-    for step in a.recent.iter().rev().filter(|st| !(st.duration_ms.is_none() && st.text == a.doing)) {
-        let ink = if step.error { k.c.warning.icon } else { k.c.text_faint };
-        c = c.child(text(activity::step_line(step, now)).font(k.ty.small).color(ink).truncate());
+    if thread::show_pill(open.scrolled_up.get(), open.seen, len) {
+        pane = pane.child(
+            row().w_full().justify_center().py(8.0).child(
+                Button::new("↓ New activity")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .on_press_tx(|s: &mut App, tx| s.jump_to_latest(tx))
+                    .build(k)
+                    .key("thread-new-activity"),
+            ),
+        );
     }
-    c
+    pane
 }
 
 // ---------------------------------------------------------------- dialogs

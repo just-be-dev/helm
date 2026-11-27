@@ -158,6 +158,7 @@ pub fn cost(usd: f64) -> String {
 }
 
 /// A step as one line for the inspector: "editing src/a.ts · 2s · 40s ago".
+#[cfg(test)]
 pub fn step_line(step: &ActivityStep, now_ms: i64) -> String {
     let mut parts = vec![step.text.clone()];
     match step.duration_ms {

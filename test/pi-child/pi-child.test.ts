@@ -234,6 +234,80 @@ describe("FakePiChild", () => {
 	});
 });
 
+describe("readTranscript details", () => {
+	it("carries tool calls, results, thinking, usage and pages back with beforeEntryId", () => {
+		const { home, cleanup } = tempHome();
+		try {
+			const file = join(home, "d.jsonl");
+			const lines = [
+				{ type: "message", id: "a1", timestamp: "t1", message: { role: "user", content: "go" } },
+				{
+					type: "message",
+					id: "a2",
+					timestamp: "t2",
+					message: {
+						role: "assistant",
+						model: "claude-x",
+						durationMs: 2100,
+						stopReason: "toolUse",
+						usage: { input: 10, output: 20, cacheRead: 5, cacheWrite: 1, cost: { total: 0.01 } },
+						content: [
+							{ type: "thinking", thinking: "plan it" },
+							{
+								type: "toolCall",
+								id: "c1",
+								name: "edit",
+								arguments: { path: "a.ts", oldText: "x".repeat(5000), newText: "y" },
+							},
+						],
+					},
+				},
+				{
+					type: "message",
+					id: "a3",
+					timestamp: "t3",
+					message: {
+						role: "toolResult",
+						toolName: "edit",
+						toolCallId: "c1",
+						durationMs: 7,
+						content: [{ type: "text", text: "ok" }],
+						details: { diff: "numbered", patch: "@@ -1 +1 @@\n-x\n+y\n" },
+					},
+				},
+				{ type: "compaction", id: "a4", timestamp: "t4", summary: "sum", tokensBefore: 9000 },
+				{
+					type: "message",
+					id: "a5",
+					timestamp: "t5",
+					message: { role: "assistant", content: [], stopReason: "error", errorMessage: "boom" },
+				},
+			];
+			writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+			const all = readTranscript(file);
+			const [, asst, tool, summary, err] = all.items;
+			assert.equal(asst?.thinking, "plan it");
+			assert.equal(asst?.toolCalls?.[0]?.id, "c1");
+			assert.equal(String(asst?.toolCalls?.[0]?.args.oldText).length, 4000);
+			assert.deepEqual(asst?.usage, { input: 10, output: 20, cacheRead: 5, cacheWrite: 1, costUsd: 0.01 });
+			assert.equal(asst?.durationMs, 2100);
+			assert.equal(tool?.toolCallId, "c1");
+			assert.equal(tool?.durationMs, 7);
+			assert.equal(tool?.diff, "@@ -1 +1 @@\n-x\n+y\n");
+			assert.equal(summary?.tokensBefore, 9000);
+			assert.equal(err?.errorMessage, "boom");
+			const older = readTranscript(file, { beforeEntryId: "a4", limit: 2 });
+			assert.deepEqual(
+				older.items.map((i) => i.entryId),
+				["a2", "a3"],
+			);
+			assert.equal(older.truncated, true);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
 describe("readTranscript", () => {
 	it("reads messages after a cursor and skips system entries and torn lines", () => {
 		const { home, cleanup } = tempHome();
