@@ -197,7 +197,7 @@ describe("supervisor: images to captains", () => {
 		const r = await waitFor(() => received(world, "board").find((x) => x.text.includes("needs-you item `logo`")));
 		assert.deepEqual(r.images, [{ type: "image", mimeType: "image/png", data: b64(pick) }]);
 
-		// The bridge logs the decision with the image references; a correction resends them.
+		// Dispatch logs the decision with the image references; a correction resends them.
 		const moved = png(9, 9, "moved");
 		const send = await h.client.request("captain.send", {
 			captainId: "board",

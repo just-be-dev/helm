@@ -46,7 +46,7 @@ export interface CaptainChangedEvent extends EventBase {
 	captain: Captain;
 }
 
-/** A message was delivered to a captain (from the user via the bridge or CLI, a schedule, or a report). */
+/** A message was delivered to a captain (from the user via Dispatch or CLI, a schedule, or a report). */
 export interface CaptainMessageEvent extends EventBase {
 	type: "captain.message";
 	captainId: string;
@@ -61,7 +61,7 @@ export interface CaptainMessageEvent extends EventBase {
 }
 
 /**
- * A captain's turn settled with a reply. The bridge shows it when `inReplyToUser` is true or
+ * A captain's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true or
  * `needsYouChanged` is true; other captain turns only move the digest.
  */
 export interface CaptainReplyEvent extends EventBase {
@@ -154,7 +154,7 @@ export interface ScheduleFiredEvent extends EventBase {
 
 /**
  * Stored classifier credentials changed (`settings.setCredentials`). Names the fields only, never
- * values. The bridge drops its cached classifier choice so the change applies to the next message.
+ * values. Dispatch drops its cached classifier choice so the change applies to the next message.
  */
 export interface SettingsChangedEvent extends EventBase {
 	type: "settings.changed";
@@ -178,7 +178,7 @@ export interface ReloadParts {
  * the checkout it runs from, and says how far applying them got.
  *
  * - `ready`: the new code is on disk (dependencies installed when they changed). Pi processes
- *   whose extension code changed reload now (the terminal bridge with `/reload` when idle).
+ *   whose extension code changed reload now (the terminal Dispatch with `/reload` when idle).
  * - `deps_failed`: installing dependencies failed; nothing else is applied.
  * - `app_building`, `app_installed`, `app_failed`: the Helm app's rebuild. A failed build leaves
  *   the installed app as it was.

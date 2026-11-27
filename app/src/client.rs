@@ -61,7 +61,7 @@ pub enum Link {
 }
 
 pub type Job<S> = Box<dyn FnOnce(&mut S, &mut Tx) + Send>;
-pub type Dispatch<S> = Arc<dyn Fn(Job<S>) + Send + Sync>;
+pub type ToUi<S> = Arc<dyn Fn(Job<S>) + Send + Sync>;
 type Callback<S> = Box<dyn FnOnce(&mut S, &mut Tx, Reply) + Send>;
 
 /// Where helmd lives: `HELM_SOCKET`, else `$HELM_HOME/run/helm.sock`, `HELM_HOME` defaulting to `~/.helm`.
@@ -136,7 +136,7 @@ fn daemon_start(bin: &std::path::Path) -> Command {
 }
 
 struct Inner<S: 'static> {
-    dispatch: Dispatch<S>,
+    to_ui: ToUi<S>,
     on_link: fn(&mut S, &mut Tx, Link),
     on_notification: fn(&mut S, &mut Tx, &str, Value),
     writer: Mutex<Option<UnixStream>>,
@@ -158,14 +158,9 @@ impl<S: 'static> Clone for Client<S> {
 
 impl<S: 'static> Client<S> {
     /// Start the connection thread.
-    pub fn start(
-        paths: HelmPaths,
-        dispatch: Dispatch<S>,
-        on_link: fn(&mut S, &mut Tx, Link),
-        on_notification: fn(&mut S, &mut Tx, &str, Value),
-    ) -> Self {
+    pub fn start(paths: HelmPaths, to_ui: ToUi<S>, on_link: fn(&mut S, &mut Tx, Link), on_notification: fn(&mut S, &mut Tx, &str, Value)) -> Self {
         let inner = Arc::new(Inner {
-            dispatch,
+            to_ui,
             on_link,
             on_notification,
             writer: Mutex::new(None),
@@ -185,14 +180,28 @@ impl<S: 'static> Client<S> {
     }
 
     /// Call a helmd method; `done` runs on the UI thread with the result (or an error when offline).
+    /// A helmd from before Dispatch was renamed knows its methods by their old names
+    /// (`bridge.open`): a `dispatch.*` call it does not know is sent again under the old name.
     pub fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut S, &mut Tx, Reply) + Send + 'static) {
+        let Some(legacy) = legacy_method_name(method) else {
+            return self.send(method, params, done);
+        };
+        let client = self.clone();
+        let again = params.clone();
+        self.send(method, params, move |s, tx, reply| match reply {
+            Err(e) if e.code == codes::METHOD_NOT_FOUND => client.send(&legacy, again, done),
+            reply => done(s, tx, reply),
+        });
+    }
+
+    fn send(&self, method: &str, params: Value, done: impl FnOnce(&mut S, &mut Tx, Reply) + Send + 'static) {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let mut writer = self.inner.writer.lock().unwrap();
         let Some(stream) = writer.as_mut() else {
             drop(writer);
             let err = RpcError { code: codes::OFFLINE, message: "not connected to helmd".into() };
-            (self.inner.dispatch)(Box::new(move |s, tx| done(s, tx, Err(err))));
+            (self.inner.to_ui)(Box::new(move |s, tx| done(s, tx, Err(err))));
             return;
         };
         self.inner.pending.lock().unwrap().insert(id, Box::new(done));
@@ -204,7 +213,7 @@ impl<S: 'static> Client<S> {
             drop(writer);
             if let Some(cb) = self.inner.pending.lock().unwrap().remove(&id) {
                 let err = RpcError { code: codes::OFFLINE, message: format!("helmd connection lost: {error}") };
-                (self.inner.dispatch)(Box::new(move |s, tx| cb(s, tx, Err(err))));
+                (self.inner.to_ui)(Box::new(move |s, tx| cb(s, tx, Err(err))));
             }
         }
     }
@@ -360,7 +369,7 @@ fn run_start(bin: &std::path::Path) -> Result<(), String> {
 
 fn link<S: 'static>(inner: &Arc<Inner<S>>, l: Link) {
     let on_link = inner.on_link;
-    (inner.dispatch)(Box::new(move |s, tx| on_link(s, tx, l)));
+    (inner.to_ui)(Box::new(move |s, tx| on_link(s, tx, l)));
 }
 
 /// One connection: hello, then read until it closes.
@@ -406,7 +415,7 @@ fn session<S: 'static>(inner: &Arc<Inner<S>>, stream: UnixStream) -> Result<(), 
     let pending: Vec<Callback<S>> = inner.pending.lock().unwrap().drain().map(|(_, cb)| cb).collect();
     for cb in pending {
         let err = RpcError { code: codes::OFFLINE, message: "helmd connection lost".into() };
-        (inner.dispatch)(Box::new(move |s, tx| cb(s, tx, Err(err))));
+        (inner.to_ui)(Box::new(move |s, tx| cb(s, tx, Err(err))));
     }
     result
 }
@@ -422,14 +431,48 @@ fn handle_line<S: 'static>(inner: &Arc<Inner<S>>, line: &str) {
             }),
             None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
         };
-        (inner.dispatch)(Box::new(move |s, tx| cb(s, tx, reply)));
+        (inner.to_ui)(Box::new(move |s, tx| cb(s, tx, reply)));
         return;
     }
     let Some(method) = message.get("method").and_then(Value::as_str) else { return };
-    let method = method.to_string();
+    let method = current_method_name(method);
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let on_notification = inner.on_notification;
-    (inner.dispatch)(Box::new(move |s, tx| on_notification(s, tx, &method, params)));
+    (inner.to_ui)(Box::new(move |s, tx| on_notification(s, tx, &method, params)));
+}
+
+/// Method-name prefixes from before Dispatch was renamed (it was "the bridge"), as (old, current).
+const LEGACY_METHOD_PREFIXES: [(&str, &str); 1] = [("bridge.", "dispatch.")];
+
+/// The old name of a method an older helmd knows only by it (`dispatch.open` → `bridge.open`).
+fn legacy_method_name(method: &str) -> Option<String> {
+    LEGACY_METHOD_PREFIXES.iter().find_map(|(old, new)| method.strip_prefix(new).map(|rest| format!("{old}{rest}")))
+}
+
+/// A method or notification name with an old prefix replaced by the current one (`bridge.event` → `dispatch.event`).
+fn current_method_name(method: &str) -> String {
+    LEGACY_METHOD_PREFIXES
+        .iter()
+        .find_map(|(old, new)| method.strip_prefix(old).map(|rest| format!("{new}{rest}")))
+        .unwrap_or_else(|| method.to_string())
+}
+
+#[cfg(test)]
+mod legacy_name_tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_methods_have_their_old_bridge_names() {
+        assert_eq!(legacy_method_name("dispatch.open").as_deref(), Some("bridge.open"));
+        assert_eq!(legacy_method_name("status"), None);
+    }
+
+    #[test]
+    fn old_bridge_notifications_read_as_dispatch() {
+        assert_eq!(current_method_name("bridge.event"), "dispatch.event");
+        assert_eq!(current_method_name("dispatch.event"), "dispatch.event");
+        assert_eq!(current_method_name("event"), "event");
+    }
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ export interface DashboardActions {
 	send(row: DashboardRow, text: string): Promise<string>;
 	stop(threadId: string): Promise<string>;
 	archive(threadId: string): Promise<string>;
-	/** Print the thread into the bridge (like /thread) after the overlay closes. */
+	/** Print the thread into Dispatch (like /thread) after the overlay closes. */
 	printThread(threadId: string): void;
 }
 

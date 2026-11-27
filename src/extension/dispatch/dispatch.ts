@@ -1,0 +1,1083 @@
+/**
+ * Dispatch runtime: the routing actions the input handler, the tools, and the commands share
+ * (read captains, classify, send to a captain, log, escalate), plus the event stream with
+ * catch-up. One instance per Pi extension runtime (a session replacement or `/reload` builds a
+ * new one).
+ */
+
+import { randomUUID } from "node:crypto";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+	InputEvent,
+	InputEventResult,
+	SessionEntry,
+} from "@earendil-works/pi-coding-agent";
+import type { HelmClient, Subscription } from "../../client/index.ts";
+import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
+import type { ImageInput, ImageRef } from "../../protocol/attachments.ts";
+import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
+import { isHostedDispatch } from "../../protocol/env.ts";
+import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
+import type { HelmEvent } from "../../protocol/events.ts";
+import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
+import type { Captain, DeliveryMode, RoutingDecisionRecord, RoutingStep } from "../../protocol/model.ts";
+import type { HelmExtension } from "../context.ts";
+import {
+	HELM_MESSAGE,
+	type HelmNeedsYouDetails,
+	type HelmNoticeDetails,
+	type HelmReplyDetails,
+	type HelmRoutedDetails,
+	UI_KEYS,
+} from "../shared/messages.ts";
+import {
+	type ClassifierCaptain,
+	type CorrectionExample,
+	NoClassifier,
+	PiRegistryClassifier,
+	type RouteClassifier,
+	type RouteInput,
+} from "./classifier.ts";
+import { ThreadEmitter } from "./emit.ts";
+import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
+import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
+import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
+import { DispatchReloader } from "./reload.ts";
+import {
+	decideRoute,
+	type EscalationReason,
+	matchCaptains,
+	needsClassifier,
+	parseAddress,
+	type RouteCaptain,
+	type RouteDecision,
+	type RouteScores,
+} from "./router.ts";
+import { DispatchState, type UserMessageRecord } from "./state.ts";
+import { type CharterPick, chooseCharter, type NewCaptainSketch } from "./charter-choice.ts";
+
+/** Custom entry holding the last event seq Dispatch has handled. */
+export const CURSOR_ENTRY = "helm-dispatch-cursor";
+/** The cursor entry's type before Dispatch was renamed; sessions written then still hold it. */
+export const LEGACY_CURSOR_ENTRY = "helm-bridge-cursor";
+
+export interface DispatchOptions {
+	/** Build the classifier for a session. Default: `PiRegistryClassifier` over `ctx.modelRegistry`. */
+	createClassifier?: (ctx: ExtensionContext, config: HelmConfig) => RouteClassifier;
+	/** Clock (epoch ms). */
+	now?: () => number;
+	/** How long a routed message waits for helmd before it escalates instead. Default 5 s. */
+	connectTimeoutMs?: number;
+	/** How long the catch-up waits for replayed events. Default 3 s. */
+	catchUpTimeoutMs?: number;
+	/** Minimum interval between cursor entries for events that showed nothing. Default 15 s. */
+	cursorSaveIntervalMs?: number;
+}
+
+export interface SendRequest {
+	captainId: string;
+	text: string;
+	mode: DeliveryMode;
+	messageId: string;
+	step: RoutingStep;
+	scores?: RouteScores;
+	probability?: number;
+	reroutedFrom?: string;
+	note?: string;
+	/** Step "escalation": the Dispatch model sends other text than the user typed. */
+	reworded?: boolean;
+	/** `/reroute` moves a message already in the thread (shown as a routing line with a quote). */
+	rerouted?: boolean;
+	/** Images that go with the text (DESIGN.md "Images"). */
+	images?: AttachedImage[];
+}
+
+/** What `sendToCaptain` reports: helmd's result, plus how a repeat or a refused delivery went. */
+export interface SendOutcome extends CaptainSendResult {
+	/**
+	 * helmd already had this message id and did not deliver it again (`CaptainSendResult.duplicate`,
+	 * from the WP7 protocol additions). A success: the message reached the captain once.
+	 */
+	duplicate?: boolean;
+	/** helmd kept the message after Pi refused it (`PiError`); it goes with the captain's next run. */
+	kept?: string;
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+	let timer: NodeJS.Timeout | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
+	});
+	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export function toRouteCaptain(info: CaptainInfo): RouteCaptain {
+	const c: RouteCaptain = {
+		id: info.captain.id,
+		name: info.captain.name,
+		purpose: info.captain.purpose,
+		needsYou: info.digest.needsYou.map((i) => i.text),
+	};
+	if (info.captain.alias) c.alias = info.captain.alias;
+	if (info.digest.headline) c.headline = info.digest.headline;
+	return c;
+}
+
+/** What the session's own entries say about where Dispatch left off. */
+export interface RestoredSession {
+	/** Highest event seq the session recorded (cursor entries and shown items), if any. */
+	cursor: number | undefined;
+	/** User messages Dispatch routed or escalated, oldest first (`routedTo` once routed). */
+	userMessages: Array<{
+		messageId: string;
+		text: string;
+		at: number;
+		routedTo?: string;
+		captainName?: string;
+		mode?: DeliveryMode;
+	}>;
+	/** Captain replies shown in the thread, with the time they were shown. */
+	replies: Array<HelmReplyDetails & { at: number }>;
+	/**
+	 * Escalated messages the Dispatch model never answered: no assistant message follows the hint
+	 * (Dispatch quit or was killed before its turn ended) and nothing routed them. They reached
+	 * no captain, although the user's message is in the thread; Dispatch says so on start.
+	 */
+	unhandled: Array<{ messageId: string; text: string }>;
+}
+
+/** Read Dispatch's own items from the current branch. Pure. */
+export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSession {
+	const restored: RestoredSession = { cursor: undefined, userMessages: [], replies: [], unhandled: [] };
+	/** Escalations whose model turn has not been seen yet (an assistant message or a notice settles them). */
+	const openHints = new Map<string, string>();
+	const byId = new Map<string, RestoredSession["userMessages"][number]>();
+	const userMessage = (messageId: string, text: string, at: number): RestoredSession["userMessages"][number] => {
+		let record = byId.get(messageId);
+		if (!record) {
+			record = { messageId, text, at };
+			byId.set(messageId, record);
+			restored.userMessages.push(record);
+		}
+		return record;
+	};
+	const seen = (seq: unknown): void => {
+		if (typeof seq === "number" && Number.isFinite(seq)) restored.cursor = Math.max(restored.cursor ?? 0, seq);
+	};
+	const replySeqs = new Set<number>();
+	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "assistant") openHints.clear();
+		if (entry.type !== "custom" && entry.type !== "custom_message") continue;
+		// Dispatch is the only writer of these custom types, and it always writes them with the
+		// matching details shape from ../shared/messages.ts or prompt.ts (`data`/`details` are
+		// `unknown`). Items shown while the Dispatch model streamed are entries (`data`), with a hidden
+		// message copy (`details`) for the model's context: both are read, once.
+		const raw: unknown = entry.type === "custom" ? entry.data : entry.details;
+		if (entry.type === "custom" && (entry.customType === CURSOR_ENTRY || entry.customType === LEGACY_CURSOR_ENTRY)) {
+			seen((raw as { seq?: unknown } | undefined)?.seq);
+			continue;
+		}
+		if (!raw || typeof raw !== "object") continue;
+		const parsed = Date.parse(entry.timestamp);
+		const at = Number.isFinite(parsed) ? parsed : 0;
+		if (entry.customType === HELM_MESSAGE.routed) {
+			const routed = raw as HelmRoutedDetails;
+			const record = userMessage(routed.messageId, routed.text, at);
+			record.routedTo = routed.captainId;
+			record.captainName = routed.captainName;
+			if (routed.delivery) record.mode = routed.delivery;
+		} else if (entry.customType === HELM_MESSAGE.reply) {
+			const reply = raw as HelmReplyDetails;
+			seen(reply.seq);
+			if (replySeqs.has(reply.seq)) continue;
+			replySeqs.add(reply.seq);
+			restored.replies.push({ ...reply, at });
+		} else if (entry.customType === HELM_MESSAGE.needsYou) {
+			seen((raw as HelmNeedsYouDetails).seq);
+		} else if (entry.customType === HELM_MESSAGE.notice) {
+			const notice = raw as HelmNoticeDetails;
+			seen(notice.seq);
+			if (notice.unhandledMessageId) openHints.delete(notice.unhandledMessageId);
+		} else if (entry.type === "custom_message" && entry.customType === ROUTE_HINT) {
+			const hint = raw as RouteHintDetails;
+			userMessage(hint.messageId, hint.text, at);
+			openHints.set(hint.messageId, hint.text);
+		}
+	}
+	for (const [messageId, text] of openHints) {
+		if (!byId.get(messageId)?.routedTo) restored.unhandled.push({ messageId, text });
+	}
+	return restored;
+}
+
+export class Dispatch {
+	readonly pi: ExtensionAPI;
+	readonly helm: HelmExtension;
+	readonly state = new DispatchState();
+	readonly emitter: ThreadEmitter;
+	private readonly options: DispatchOptions;
+	private config: HelmConfig = DEFAULT_CONFIG;
+	private classifierInstance: RouteClassifier | undefined;
+	private ctx: ExtensionContext | undefined;
+	private queue: Promise<unknown> = Promise.resolve();
+	private subscription: Subscription | undefined;
+	private readonly aborter = new AbortController();
+	private savedCursor = 0;
+	/** A cursor save waits for the Dispatch model's run to settle (see `saveCursor`). */
+	private cursorDeferred = false;
+	private cursorTimer: NodeJS.Timeout | undefined;
+	private lastCursorSave = 0;
+	private stopped = false;
+	/** Live reload: `/reload` when helmd says the extension code changed (reload.ts). */
+	readonly reloader: DispatchReloader;
+	/** The Dispatch that helmd hosts for the Helm app (the app shows live-reload notices itself). */
+	readonly hosted: boolean;
+	/** Resolves when the event stream is running (or failed to start). For tests. */
+	eventsReady: Promise<void> = Promise.resolve();
+
+	constructor(pi: ExtensionAPI, helm: HelmExtension, options: DispatchOptions = {}) {
+		this.pi = pi;
+		this.helm = helm;
+		this.options = options;
+		this.hosted = isHostedDispatch();
+		this.emitter = new ThreadEmitter(pi, { hostShowsEntries: this.hosted });
+		this.reloader = new DispatchReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
+	}
+
+	now(): number {
+		return this.options.now?.() ?? Date.now();
+	}
+
+	/** Remember the newest context (its UI is where notices go; `isIdle` says whether the model streams). */
+	bind(ctx: ExtensionContext): void {
+		this.ctx = ctx;
+		this.emitter.bind(ctx);
+	}
+
+	/** The Dispatch model's run settled: Pi has appended every message it held; save a deferred cursor. */
+	onSettled(ctx: ExtensionContext): void {
+		this.bind(ctx);
+		this.reloader.tryReload();
+		if (!this.cursorDeferred || this.stopped) return;
+		this.cursorDeferred = false;
+		this.saveCursor(true);
+	}
+
+	setStatus(text: string | undefined): void {
+		try {
+			if (this.ctx?.hasUI) this.ctx.ui.setStatus(UI_KEYS.routerStatus, text);
+		} catch {
+			// stale context
+		}
+	}
+
+	helmConfig(): HelmConfig {
+		return this.config;
+	}
+
+	// ------------------------------------------------------------------ helmd access
+
+	client(): Promise<HelmClient> {
+		return withTimeout(this.helm.client(), this.options.connectTimeoutMs ?? 5000, "connecting to helmd");
+	}
+
+	async refreshConfig(): Promise<HelmConfig> {
+		try {
+			const client = await this.client();
+			this.config = (await client.request("config.get", {})).config;
+		} catch {
+			// keep the defaults (or the last config read)
+		}
+		return this.config;
+	}
+
+	classifier(ctx?: ExtensionContext): RouteClassifier {
+		if (this.classifierInstance) return this.classifierInstance;
+		const context = ctx ?? this.ctx;
+		if (this.options.createClassifier && context) {
+			this.classifierInstance = this.options.createClassifier(context, this.config);
+		} else if (context) {
+			this.classifierInstance = new PiRegistryClassifier({
+				registry: context.modelRegistry,
+				candidates: this.config.router.classifiers,
+				timeoutMs: this.config.router.timeoutMs,
+			});
+		} else {
+			return new NoClassifier();
+		}
+		return this.classifierInstance;
+	}
+
+	/**
+	 * The charter fields of a new captain's `captain.create` (`charter-choice.ts`): `explicit` if
+	 * given, else the classifier's pick among described charters, else the default.
+	 */
+	async chooseCharter(captain: NewCaptainSketch, explicit?: string): Promise<CharterPick> {
+		const client = await this.client();
+		return chooseCharter(client, this.classifier(), captain, explicit, this.config.router.timeoutMs + 2000);
+	}
+
+	/** Drop the classifier so the next message builds it again from the current config. */
+	resetClassifier(): void {
+		this.classifierInstance = undefined;
+	}
+
+	/** Active captains, also refreshing the state's names and needs-you lists. */
+	async listCaptains(includeArchived = false): Promise<CaptainInfo[]> {
+		const client = await this.client();
+		const { captains } = await client.request("captain.list", { includeArchived });
+		for (const info of captains) {
+			const known = {
+				id: info.captain.id,
+				name: info.captain.name,
+				needsYou: info.digest.needsYou,
+				archived: info.captain.state === "archived",
+			};
+			this.state.upsertCaptain(info.captain.alias ? { ...known, alias: info.captain.alias } : known);
+		}
+		return captains;
+	}
+
+	/** Resolve a captain reference (alias, id, start or word of the name) for tools and commands. */
+	async resolveCaptain(
+		ref: string,
+		options: { includeArchived?: boolean } = {},
+	): Promise<{ ok: true; captain: CaptainInfo } | { ok: false; error: string; ambiguous: boolean }> {
+		const infos = await this.listCaptains(options.includeArchived === true);
+		const clean = ref.trim().replace(/^@/u, "");
+		const matches = matchCaptains(
+			clean,
+			infos.map((i) => toRouteCaptain(i)),
+		);
+		if (matches.length === 1) {
+			const captain = infos.find((i) => i.captain.id === matches[0]!.id)!;
+			return { ok: true, captain };
+		}
+		if (matches.length > 1)
+			return { ok: false, ambiguous: true, error: `"${ref}" matches ${matches.map((m) => m.id).join(", ")}` };
+		const names = infos.map((i) => i.captain.id).join(", ");
+		return {
+			ok: false,
+			ambiguous: false,
+			error: `no captain "${ref}"${names ? ` (captains: ${names})` : " (there are no captains yet)"}`,
+		};
+	}
+
+	/**
+	 * The user sent a message to a captain that does not exist: create it (`captain.create`, named
+	 * after the reference, placeholder purpose, see `src/protocol/auto-captain.ts`) with the message
+	 * as its first message, shown and logged like any routed message. Without `message`, only the
+	 * setup note goes (`/reroute` sends the message itself). Throws, creating nothing, when the
+	 * reference matches any captain, archived ones included (unarchive it instead), or holds no name;
+	 * helmd's own checks (a taken alias, an invalid name) also throw.
+	 */
+	async createCaptainFor(ref: string, message?: Omit<SendRequest, "captainId">): Promise<Captain> {
+		const name = autoCaptainName(ref);
+		if (!name) throw new Error(`"${ref}" is not a captain name`);
+		const all = await this.listCaptains(true);
+		const existing = matchCaptains(
+			name,
+			all.map((i) => toRouteCaptain(i)),
+		);
+		if (existing.length > 0) {
+			const archived = existing.every((m) => all.find((i) => i.captain.id === m.id)?.captain.state === "archived");
+			const ids = existing.map((m) => m.id).join(", ");
+			throw new Error(
+				archived
+					? `"${name}" is archived (${ids}); unarchive it with /captain unarchive ${existing[0]!.id}`
+					: `"${name}" matches ${ids}`,
+			);
+		}
+		const params = autoCaptainParams(
+			name,
+			message
+				? {
+						text: message.text,
+						messageId: message.messageId,
+						...(message.images?.length ? { images: message.images.map((i) => i.input) } : {}),
+					}
+				: undefined,
+		);
+		const client = await this.client();
+		Object.assign(
+			params,
+			await this.chooseCharter({ name, purpose: params.purpose, firstMessage: params.firstMessage }),
+		);
+		// helmd publishes the first message's captain.message before it answers: it must count as ours.
+		if (params.firstMessage) this.state.markOwn(message!.messageId);
+		const created: CaptainCreateResult = await client.request("captain.create", params);
+		const { captain } = created;
+		this.state.upsertCaptain({
+			id: captain.id,
+			name: captain.name,
+			needsYou: [],
+			...(captain.alias ? { alias: captain.alias } : {}),
+		});
+		if (message && params.firstMessage) {
+			const req: SendRequest = { ...message, captainId: captain.id };
+			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${captain.id} for it`;
+			const routed: { captainId: string; messageId: string; images?: ImageRef[] } = {
+				captainId: captain.id,
+				messageId: created.messageId ?? message.messageId,
+			};
+			if (created.images?.length) routed.images = created.images;
+			this.recordRouted(req, routed);
+			this.setStatus(`→ ${captain.name} · created`);
+		}
+		this.emitter.notice({
+			level: "info",
+			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${captain.charter ? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}); /captain set ${captain.id} --charter <id> changes it.` : ""}`,
+			captainId: captain.id,
+		});
+		return captain;
+	}
+
+	logDecision(record: Omit<RoutingDecisionRecord, "kind" | "time">): void {
+		void this.client()
+			.then((client) => client.request("routing.log", { record }))
+			.catch(() => undefined);
+	}
+
+	/**
+	 * Send a user message to a captain, then show it in the thread (once per message and captain),
+	 * record it, and log the decision. Throws when `captain.send` fails (nothing is shown or logged
+	 * as routed then), except for `PiError`: helmd kept the message and delivers it with the
+	 * captain's next run, so it counts as sent (shown, plus a warning notice).
+	 *
+	 * The id is reused on every attempt for the same user message, and helmd delivers a repeated
+	 * (captainId, messageId) only once (`duplicate`), so resending after a timeout is safe.
+	 */
+	async sendToCaptain(req: SendRequest): Promise<SendOutcome> {
+		const client = await this.client();
+		const params: {
+			captainId: string;
+			text: string;
+			mode: DeliveryMode;
+			fromUser: boolean;
+			messageId: string;
+			route: { step: RoutingStep; classifier?: string; probability?: number };
+			images?: ImageInput[];
+		} = {
+			captainId: req.captainId,
+			text: req.text,
+			mode: req.mode,
+			fromUser: true,
+			messageId: req.messageId,
+			route: { step: req.step },
+		};
+		if (req.scores) params.route.classifier = req.scores.label;
+		if (req.probability !== undefined) params.route.probability = req.probability;
+		if (req.images?.length) params.images = req.images.map((i) => i.input);
+		// helmd publishes captain.message before it answers: the echo must already count as ours.
+		this.state.markOwn(req.messageId);
+		let result: SendOutcome;
+		try {
+			const sent: CaptainSendResult & { duplicate?: boolean } = await client.request("captain.send", params);
+			result = {
+				captainId: sent.captainId,
+				threadId: sent.threadId,
+				messageId: sent.messageId,
+				delivery: sent.delivery,
+			};
+			if (sent.duplicate === true) result.duplicate = true;
+			if (sent.images?.length) result.images = sent.images;
+		} catch (error) {
+			if (!isHelmError(error, ErrorCode.PiError)) throw error;
+			result = {
+				captainId: req.captainId,
+				threadId: `${req.captainId}-captain`,
+				messageId: req.messageId,
+				delivery: "waiting",
+				kept: errorText(error),
+			};
+		}
+
+		this.recordRouted(req, result);
+		if (result.kept) {
+			const name = this.state.captainName(result.captainId);
+			this.emitter.notice({
+				level: "warning",
+				text: `${name} did not take your message right away (${result.kept}). helmd keeps it and delivers it with ${name}'s next run.`,
+				captainId: result.captainId,
+			});
+		}
+
+		const name = this.state.captainName(result.captainId);
+		const conf =
+			req.probability !== undefined ? ` (${req.scores?.label ?? "classifier"} ${req.probability.toFixed(2)})` : "";
+		const how = result.kept ? "kept for its next run" : result.duplicate ? "already delivered" : result.delivery;
+		this.setStatus(`→ ${name}${conf} · ${how}`);
+		return result;
+	}
+
+	/**
+	 * A user message reached a captain (by `captain.send`, or as a new captain's first message):
+	 * show the routed item once per message and captain, remember where it went, and log the
+	 * decision.
+	 */
+	recordRouted(req: SendRequest, result: { captainId: string; messageId: string; images?: ImageRef[] }): void {
+		// helmd's references when it answered with them; the same ids computed here otherwise.
+		const images = result.images?.length ? result.images : (req.images ?? []).map((i) => i.ref);
+		const details: HelmRoutedDetails = {
+			messageId: result.messageId,
+			text: req.text,
+			captainId: result.captainId,
+			captainName: this.state.captainName(result.captainId),
+			step: req.step,
+			delivery: req.mode,
+		};
+		if (req.step === "classifier" && req.scores) details.classifier = req.scores.label;
+		if (req.step === "classifier" && req.probability !== undefined) details.confidence = req.probability;
+		if (req.step === "escalation" && req.reworded) details.reworded = true;
+		if (req.rerouted) details.rerouted = true;
+		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
+		if (images.length > 0) details.images = images;
+		const firstTime = this.state.noteRoutedShown(result.messageId, result.captainId);
+		if (firstTime) this.emitter.routed(details);
+
+		if (this.state.lastUserMessage?.messageId === req.messageId || this.state.escalations.has(req.messageId)) {
+			this.state.markRouted(req.messageId, result.captainId, req.mode);
+		} else {
+			this.state.recordUserMessage({
+				messageId: req.messageId,
+				text: req.text,
+				at: this.now(),
+				routedTo: result.captainId,
+				step: req.step,
+				mode: req.mode,
+				...(req.images?.length ? { images: req.images } : {}),
+			});
+		}
+
+		if (!firstTime) return; // a repeat (helmd's `duplicate`): logged the first time
+		const record: Omit<RoutingDecisionRecord, "kind" | "time"> = {
+			messageId: req.messageId,
+			text: req.text,
+			step: req.step,
+			target: result.captainId,
+			mode: req.mode,
+		};
+		if (req.scores) {
+			record.scores = req.scores.probabilities;
+			record.classifier = { label: req.scores.label };
+			if (req.scores.model) record.classifier.model = req.scores.model;
+			if (req.scores.latencyMs !== undefined) record.classifier.latencyMs = req.scores.latencyMs;
+		}
+		if (req.note) record.note = req.note;
+		if (images.length > 0) record.images = images;
+		this.logDecision(record);
+	}
+
+	/**
+	 * Send a message the user wrote outside the editor (the `/helm` dashboard) the way `/to` does:
+	 * one routed item in the thread, a `routing.log` decision (step "command"), and it becomes the
+	 * message `/reroute` moves. The ui module reaches this through `../shared/router-link.ts`.
+	 */
+	sendUserMessage(
+		ctx: ExtensionContext,
+		req: { captainId: string; text: string; mode?: DeliveryMode; note?: string },
+	): Promise<SendOutcome> {
+		this.bind(ctx);
+		const send: SendRequest = {
+			captainId: req.captainId,
+			text: req.text,
+			mode: req.mode ?? "queue",
+			messageId: `m-${randomUUID()}`,
+			step: "command",
+		};
+		if (req.note) send.note = req.note;
+		return this.sendToCaptain(send);
+	}
+
+	// ------------------------------------------------------------------ the input handler
+
+	/** Handle one typed message. Serialized: messages are routed in the order they were typed. */
+	handleInput(event: InputEvent, ctx: ExtensionContext): Promise<InputEventResult> {
+		const run = this.queue.then(() =>
+			this.route(event, ctx).catch((error: unknown): InputEventResult => {
+				// Fail toward asking: an unexpected error must not lose the message.
+				this.emitter.notify(`Helm router error: ${errorText(error)}; asking the Dispatch model.`, "warning");
+				return { action: "continue" };
+			}),
+		);
+		this.queue = run;
+		return run;
+	}
+
+	private async route(event: InputEvent, ctx: ExtensionContext): Promise<InputEventResult> {
+		this.bind(ctx);
+		const messageId = `m-${randomUUID()}`;
+		// Images as content (RPC, the Helm app) and image files named in the text (pasted or dragged
+		// in the terminal): they go wherever the message goes. The router reads `[image: name]`
+		// where a path was.
+		const attached = collectImages(event.text, event.images, { cwd: ctx.cwd, limits: this.config.attachments });
+		const images = attached.images;
+		const hasImages = images.length > 0;
+		// A message that is only pasted images (and maybe an address) has no words to route by.
+		let text = attached.text;
+		if (attached.fromPaths.length > 0) {
+			const bare = stripImageMarkers(text);
+			if (!parseAddress(bare, []).body) text = bare;
+		}
+		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
+		let captains: RouteCaptain[];
+		try {
+			captains = (await this.listCaptains()).map((i) => toRouteCaptain(i));
+		} catch (error) {
+			return this.escalate(
+				{
+					action: "escalate",
+					reason: "helm-unavailable",
+					text: input.text.trim(),
+					note: `helmd unavailable: ${errorText(error)}`,
+				},
+				messageId,
+				[],
+				event,
+				input,
+			);
+		}
+
+		let scores: RouteScores | "unavailable" | undefined;
+		let classifierError: string | undefined;
+		let classifierLabel: string | undefined;
+		if (needsClassifier(input.text, captains)) {
+			this.setStatus("routing…");
+			const classifier = this.classifier(ctx);
+			const routeInput = await this.buildRouteInput(input.text, captains);
+			const signal = AbortSignal.any([this.aborter.signal]);
+			const result = await classifier.classify(routeInput, signal).catch((error: unknown) => {
+				classifierError = errorText(error);
+				return undefined;
+			});
+			classifierLabel = classifier.label;
+			if (result) scores = result;
+			else {
+				scores = "unavailable";
+				classifierError ??= classifier.lastError;
+			}
+		}
+
+		let decision: RouteDecision = decideRoute({
+			text: input.text,
+			captains,
+			scores,
+			config: this.config.router,
+			hasImages,
+		});
+
+		// More than one captain fits the address: let the user pick, when someone can.
+		if (decision.action === "escalate" && decision.reason === "ambiguous-address" && ctx.hasUI && decision.text) {
+			const pick = await this.pickCaptain(ctx, decision.candidates ?? []);
+			if (pick === "cancelled") {
+				ctx.ui.setEditorText(event.text);
+				this.setStatus("not sent");
+				return { action: "handled" };
+			}
+			if (pick)
+				decision = {
+					action: "route",
+					step: "address",
+					captainId: pick,
+					text: decision.text,
+					mode: decision.mode ?? "queue",
+				};
+		}
+
+		if (decision.action === "reject") {
+			// Give the text back so the user can finish it ("@board" alone sends nothing).
+			if (ctx.hasUI) ctx.ui.setEditorText(event.text);
+			this.emitter.notify(`Not sent: ${decision.note}.`, "warning");
+			this.setStatus(`not sent: ${decision.note}`);
+			return { action: "handled" };
+		}
+
+		if (decision.action === "create") {
+			try {
+				await this.createCaptainFor(decision.ref, {
+					text: decision.text,
+					mode: decision.mode,
+					messageId,
+					step: decision.step,
+					...(hasImages ? { images } : {}),
+				});
+				return { action: "handled" };
+			} catch (error) {
+				const failed: Extract<RouteDecision, { action: "escalate" }> = {
+					action: "escalate",
+					reason: "unknown-captain",
+					text: decision.text,
+					mode: decision.mode,
+					note: `no captain named "${decision.ref}", and creating one failed: ${errorText(error)}`,
+				};
+				return this.escalate(failed, messageId, captains, event, input, classifierError);
+			}
+		}
+
+		if (decision.action === "route") {
+			try {
+				const req: SendRequest = {
+					captainId: decision.captainId,
+					text: decision.text,
+					mode: decision.mode,
+					messageId,
+					step: decision.step,
+				};
+				if (hasImages) req.images = images;
+				if (decision.scores) req.scores = decision.scores;
+				if (decision.probability !== undefined) req.probability = decision.probability;
+				await this.sendToCaptain(req);
+				return { action: "handled" };
+			} catch (error) {
+				const failed: Extract<RouteDecision, { action: "escalate" }> = {
+					action: "escalate",
+					reason: "send-failed",
+					text: decision.text,
+					mode: decision.mode,
+					candidates: [decision.captainId],
+					note: `sending to ${decision.captainId} failed: ${errorText(error)}${isTimeout(error) ? " (delivery unknown; helm_route reuses the message id and helmd delivers a repeat only once, so routing it again is safe)" : ""}`,
+				};
+				if (decision.scores) failed.scores = decision.scores;
+				this.emitter.notice({
+					level: "warning",
+					text: `Could not send to ${this.state.captainName(decision.captainId)} (${errorText(error)}); asking the Dispatch model instead.`,
+					captainId: decision.captainId,
+				});
+				return this.escalate(failed, messageId, captains, event, input, classifierError);
+			}
+		}
+
+		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
+		return this.escalate(decision, messageId, captains, event, input, error);
+	}
+
+	private async pickCaptain(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
+		if (ids.length === 0) return undefined;
+		const labels = ids.map((id) => `${this.state.captainName(id)} (${id})`);
+		try {
+			const choice = await ctx.ui.select("Which captain?", labels);
+			if (choice === undefined) return "cancelled";
+			return ids[labels.indexOf(choice)];
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** Let the Dispatch model take the turn, with a hidden hint saying why. Never drops the message. */
+	private escalate(
+		decision: Extract<RouteDecision, { action: "escalate" }>,
+		messageId: string,
+		captains: readonly RouteCaptain[],
+		event: InputEvent,
+		input: RouteInputMessage,
+		classifierError?: string,
+	): InputEventResult {
+		const details = routeHintDetails(decision, messageId, captains, classifierError);
+		const userRecord: UserMessageRecord = {
+			messageId,
+			text: decision.text || input.text,
+			at: this.now(),
+			step: "escalation",
+		};
+		if (decision.mode) userRecord.mode = decision.mode;
+		if (input.images.length > 0) userRecord.images = input.images;
+		this.state.recordUserMessage(userRecord);
+		try {
+			const deliverAs =
+				event.streamingBehavior === "followUp"
+					? "followUp"
+					: event.streamingBehavior === "steer"
+						? "steer"
+						: "nextTurn";
+			this.pi.sendMessage(
+				{ customType: ROUTE_HINT, content: routeHintContent(details, captains), display: false, details },
+				{ deliverAs },
+			);
+		} catch {
+			// the hint is a nicety; the user's message still reaches the model
+		}
+		const record: Omit<RoutingDecisionRecord, "kind" | "time"> = {
+			messageId,
+			text: decision.text || input.text,
+			step: "escalation",
+			note: details.note,
+		};
+		if (decision.mode) record.mode = decision.mode;
+		if (input.images.length > 0) record.images = input.images.map((i) => i.ref);
+		if (decision.scores) {
+			record.scores = decision.scores.probabilities;
+			record.classifier = { label: decision.scores.label };
+			if (decision.scores.model) record.classifier.model = decision.scores.model;
+			if (decision.scores.latencyMs !== undefined) record.classifier.latencyMs = decision.scores.latencyMs;
+		} else if (classifierError) {
+			record.classifier = { label: this.classifierInstance?.label ?? "classifier", error: classifierError };
+		}
+		if (decision.reason !== "helm-unavailable") this.logDecision(record);
+		this.setStatus(`→ Dispatch model (${shortReason(decision.reason)})`);
+		// Image files named in the text: attach them, so the Dispatch model sees them without reading.
+		if (input.fromPaths.length > 0)
+			return {
+				action: "transform",
+				text: event.text,
+				images: [...(event.images ?? []), ...toPiImages(input.fromPaths)],
+			};
+		return { action: "continue" };
+	}
+
+	async buildRouteInput(text: string, captains: readonly RouteCaptain[]): Promise<RouteInput> {
+		let corrections: CorrectionExample[] = [];
+		try {
+			const client = await this.client();
+			const { records } = await client.request("routing.recent", {
+				kind: "correction",
+				limit: this.config.router.maxCorrections,
+			});
+			corrections = records.flatMap((r) => {
+				if (r.kind !== "correction") return [];
+				const c: CorrectionExample = { text: r.text, toCaptainId: r.toCaptainId };
+				if (r.fromCaptainId) c.fromCaptainId = r.fromCaptainId;
+				return [c];
+			});
+		} catch {
+			// no corrections; still classify
+		}
+		const lastSpokeAt = new Map<string, number>();
+		for (const turn of this.state.recent) if (turn.from !== "user") lastSpokeAt.set(turn.from, turn.at);
+		const classifierCaptains: ClassifierCaptain[] = captains.map((c) => {
+			const at = lastSpokeAt.get(c.id);
+			return at === undefined ? { ...c } : { ...c, lastSpokeAt: at };
+		});
+		const input: RouteInput = {
+			message: text,
+			now: this.now(),
+			captains: classifierCaptains,
+			recent: [...this.state.recent],
+			corrections,
+		};
+		if (this.state.lastSpeaker) input.lastSpeaker = { ...this.state.lastSpeaker };
+		return input;
+	}
+
+	// ------------------------------------------------------------------ session start: restore + events
+
+	/** Rebuild memory from the session's entries. */
+	restore(ctx: ExtensionContext): RestoredSession {
+		const restored = restoreFromEntries(ctx.sessionManager.getBranch());
+		// Replay user messages and replies oldest first, with the times they were shown, so the
+		// classifier sees how long ago things happened and /reroute moves the newest user message.
+		type Item = {
+			at: number;
+			user?: RestoredSession["userMessages"][number];
+			reply?: RestoredSession["replies"][number];
+		};
+		const items: Item[] = [
+			...restored.userMessages.slice(-12).map((user) => ({ at: user.at, user })),
+			...restored.replies.slice(-6).map((reply) => ({ at: reply.at, reply })),
+		].sort((a, b) => a.at - b.at);
+		for (const { user, reply } of items) {
+			if (reply) {
+				this.state.addTurn({ from: reply.captainId, text: reply.text, at: reply.at });
+				this.state.lastSpeaker = { captainId: reply.captainId, at: reply.at, text: reply.text };
+			} else if (user?.routedTo) {
+				this.state.recordUserMessage({
+					messageId: user.messageId,
+					text: user.text,
+					at: user.at,
+					routedTo: user.routedTo,
+					step: "command",
+					...(user.mode ? { mode: user.mode } : {}),
+				});
+				this.state.upsertCaptain({
+					id: user.routedTo,
+					name: user.captainName ?? user.routedTo,
+					needsYou: this.state.captains.get(user.routedTo)?.needsYou ?? [],
+				});
+			} else if (user) {
+				this.state.recordUserMessage({ messageId: user.messageId, text: user.text, at: user.at, step: "escalation" });
+			}
+		}
+		if (restored.cursor !== undefined) {
+			this.state.cursor = restored.cursor;
+			this.savedCursor = restored.cursor;
+		}
+		// Dispatch stopped while its model was deciding where these go: they reached no captain.
+		for (const { messageId, text } of restored.unhandled) {
+			this.emitter.notice({
+				level: "warning",
+				text: `Not sent to any captain (Dispatch closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <captain>.`,
+				unhandledMessageId: messageId,
+			});
+		}
+		return restored;
+	}
+
+	/** Connect, catch up from the persisted cursor, then stream live events. */
+	startEvents(hadCursor: boolean): Promise<void> {
+		this.eventsReady = this.runEvents(hadCursor).catch((error: unknown) => {
+			if (this.stopped) return;
+			this.emitter.notice({ level: "warning", text: `Helm is not connected: ${errorText(error)}` });
+		});
+		return this.eventsReady;
+	}
+
+	private async runEvents(hadCursor: boolean): Promise<void> {
+		const client = await this.helm.client();
+		if (this.stopped) return;
+		await this.refreshConfig();
+		const infos = await this.listCaptains(true).catch(() => [] as CaptainInfo[]);
+		const { headSeq, oldestSeq } = await client.request("status", {});
+		if (this.stopped) return;
+		// helmd compacted events.jsonl past the cursor (Dispatch was closed for a long time): the
+		// events in between are gone, so start at the head like a new session and say what is open.
+		const missed = hadCursor && oldestSeq !== undefined && oldestSeq > this.state.cursor + 1;
+		if (missed) hadCursor = false;
+		// Without a catch-up, events are compared with the lists as they are now. With one, the
+		// baseline is unknown (the lists as of the cursor), so replayed changes start from empty.
+		const catchingUpFrom = hadCursor && headSeq > this.state.cursor;
+		if (!catchingUpFrom) {
+			for (const info of infos)
+				this.state.needsYouSeen.set(info.captain.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
+		}
+		// Answers already on the items when Dispatch starts are not news. Replayed digests carry
+		// every answer given so far, so even a catch-up cannot tell which are new: it shows none (the
+		// captains' replies to them still show).
+		for (const info of infos)
+			for (const item of info.digest.needsYou) if (item.answer) this.state.answersSeen.add(item.answer.messageId);
+
+		if (!hadCursor) {
+			// A new Dispatch session: start at the head instead of replaying all history, and say what is open.
+			this.state.cursor = headSeq;
+			this.saveCursor(true);
+			const open = [...this.state.captains.values()].filter((c) => !c.archived && c.needsYou.length > 0);
+			const lead = missed
+				? "Dispatch was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every captain stands."
+				: undefined;
+			const items = open.length
+				? `Open items:\n${open.map((c) => `- ${c.name} needs you: ${c.needsYou.map((i) => i.text).join("; ")}`).join("\n")}`
+				: undefined;
+			const text = [lead, items].filter(Boolean).join("\n");
+			if (text) this.emitter.noticeMessage({ level: "info", text });
+		}
+
+		const catchUpHead = hadCursor && headSeq > this.state.cursor ? headSeq : 0;
+		const pending: Display[] = [];
+		let catchingUp = catchUpHead > 0;
+		let flushTimer: NodeJS.Timeout | undefined;
+		const flush = (): void => {
+			if (!catchingUp) return;
+			catchingUp = false;
+			if (flushTimer) clearTimeout(flushTimer);
+			this.show(summarizeCatchUp(pending.splice(0), this.state));
+			this.saveCursor(true);
+		};
+		if (catchingUp) {
+			flushTimer = setTimeout(flush, this.options.catchUpTimeoutMs ?? 3000);
+			flushTimer.unref?.();
+		}
+
+		const onEvent = (event: HelmEvent): void => {
+			if (this.stopped) return;
+			// Stored classifier credentials changed (the Helm app's Settings): Pi re-reads auth.json
+			// itself; drop the cached classifier choice so the next message looks again.
+			if (event.type === "settings.changed") this.resetClassifier();
+			this.reloader.onEvent(event);
+			const isCatchUp = catchingUp && event.seq <= catchUpHead;
+			let displays = interpretEvent(event, this.state, isCatchUp);
+			if (this.hosted && event.type === "dev.reload") displays = [];
+			if (isCatchUp) {
+				pending.push(...displays);
+				if (event.seq >= catchUpHead) flush();
+				return;
+			}
+			if (catchingUp) flush(); // a live event arrived first: the replay is done
+			this.show(displays);
+			this.saveCursor(displays.length > 0);
+		};
+		this.subscription = await client.subscribe({ sinceSeq: this.state.cursor }, onEvent);
+		if (this.stopped) await this.subscription.close();
+	}
+
+	/** Put displays into the thread. */
+	show(displays: Display[]): void {
+		for (const d of displays) {
+			try {
+				if (d.type === "reply") this.emitter.reply(d.details);
+				else if (d.type === "needsYou") this.emitter.needsYou(d.details);
+				else if (d.type === "answer") this.emitter.answer(d.details);
+				else if (d.type === "notice") this.emitter.notice(d.details);
+				else this.emitter.noticeMessage(d.details);
+			} catch {
+				// a stale session after replacement; the next session catches up from the cursor
+			}
+		}
+	}
+
+	/**
+	 * Persist the cursor as a custom entry: at once after something was shown (so a restart never
+	 * shows it twice), otherwise at most every `cursorSaveIntervalMs`.
+	 *
+	 * Never while the Dispatch model streams: Pi holds `triggerTurn: false` messages until the turn
+	 * ends and loses them if Dispatch quits first, so a cursor written then could pass an item
+	 * that never reached the session. The save waits for `agent_settled` (`onSettled`). Items shown
+	 * meanwhile are entries that carry their seq, so a restart does not show them twice either.
+	 */
+	saveCursor(now = false): void {
+		if (this.state.cursor <= this.savedCursor && !now) return;
+		if (this.emitter.busy()) {
+			this.cursorDeferred = true;
+			return;
+		}
+		const interval = this.options.cursorSaveIntervalMs ?? 15_000;
+		const due = now || Date.now() - this.lastCursorSave >= interval;
+		if (!due) {
+			if (!this.cursorTimer) {
+				this.cursorTimer = setTimeout(() => {
+					this.cursorTimer = undefined;
+					this.saveCursor(true);
+				}, interval);
+				this.cursorTimer.unref?.();
+			}
+			return;
+		}
+		if (this.state.cursor === this.savedCursor && this.lastCursorSave > 0) return;
+		try {
+			this.pi.appendEntry(CURSOR_ENTRY, { seq: this.state.cursor });
+			this.savedCursor = this.state.cursor;
+			this.lastCursorSave = Date.now();
+		} catch {
+			// session gone
+		}
+	}
+
+	async stop(): Promise<void> {
+		if (this.stopped) return;
+		if (this.state.cursor > this.savedCursor) this.saveCursor(true);
+		this.stopped = true;
+		this.reloader.stop();
+		this.aborter.abort();
+		if (this.cursorTimer) clearTimeout(this.cursorTimer);
+		await this.subscription?.close().catch(() => undefined);
+		this.subscription = undefined;
+	}
+}
+
+/** A message as the router reads it: image paths replaced by `[image: name]`, and its images. */
+interface RouteInputMessage {
+	text: string;
+	images: AttachedImage[];
+	/** The images that came as file paths in the text (Pi's terminal paste or a dragged file). */
+	fromPaths: AttachedImage[];
+}
+
+function isTimeout(error: unknown): boolean {
+	return isHelmError(error, ErrorCode.Unavailable) || /timed out/iu.test(errorText(error));
+}
+
+function shortReason(reason: EscalationReason): string {
+	return reason.replace(/-/gu, " ");
+}

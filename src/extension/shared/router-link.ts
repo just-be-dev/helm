@@ -1,8 +1,8 @@
 /**
- * How the ui module (WP4) sends a user message through the bridge module's router (WP3) without
- * importing it: the bridge registers a link for its `HelmExtension` (both modules get the same
+ * How the ui module (WP4) sends a user message through the Dispatch module's router (WP3) without
+ * importing it: Dispatch registers a link for its `HelmExtension` (both modules get the same
  * object), and the ui module looks it up when the user messages a captain from the `/helm`
- * dashboard. Sending through the bridge gives one routed item in the thread, a `routing.log`
+ * dashboard. Sending through Dispatch gives one routed item in the thread, a `routing.log`
  * decision, and makes the message the one `/reroute` moves.
  */
 

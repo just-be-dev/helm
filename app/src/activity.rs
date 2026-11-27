@@ -1,5 +1,5 @@
 //! Live activity of running threads (helmd's `activity.*`, `src/protocol/activity.ts`): the
-//! strip above the bridge composer and the "Now" block of the thread inspector.
+//! strip above the Dispatch composer and the "Now" block of the thread inspector.
 //!
 //! helmd pushes the whole picture (at most once a second) as `activity` notifications after
 //! `activity.subscribe`; the app keeps the latest list and formats it here. Pure functions, so

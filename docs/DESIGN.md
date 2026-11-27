@@ -1,7 +1,7 @@
 # Helm: design
 
 Helm is a meta-orchestrator built on [Pi](https://pi.dev). You talk in one Pi thread, the
-**bridge**. Each message is routed to a **captain**: a long-lived Pi agent that owns one area
+**Dispatch**. Each message is routed to a **captain**: a long-lived Pi agent that owns one area
 of work, starts **crew threads** to do it, reads their reports, and tells you only what needs
 you. A **digest** above the editor summarizes all work in progress at a very high level.
 
@@ -17,7 +17,7 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 
 | Term | Meaning |
 | --- | --- |
-| Bridge | The one Pi session you type in. Runs the Helm extension in the `bridge` role. |
+| Dispatch | The one Pi session you type in. Runs the Helm extension in the `dispatch` role. |
 | Captain | A long-lived Pi session that coordinates one area or feature. Never does the work itself unless its rules say so. |
 | Crew thread | A full Pi session a captain started for one piece of work. |
 | Thread | A captain or a crew thread: one Pi session file plus Helm metadata. |
@@ -31,7 +31,7 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
  you
   │  one thread
 ┌─▼──────────────────────────── pi (TUI) ─────────────────────────────┐
-│ Helm extension, role = bridge                                       │
+│ Helm extension, role = dispatch                                     │
 │  input hook ─► router: address ─► classifier ─► escalate to model   │
 │  digest widget · /digest · /helm dashboard · captain replies        │
 └─┬───────────────────────────────────────────────────────────────────┘
@@ -52,8 +52,8 @@ Three kinds of process, one package:
 
 1. **`helmd`**, a plain Node program with no TUI. It is the only writer of Helm state. It
    starts, feeds, and stops Pi children through its own JSONL client for Pi's RPC protocol
-   (`src/pi-child/`). The bridge starts it on demand, detached, and it keeps running when the
-   bridge closes, so captains and crew keep working.
+   (`src/pi-child/`). Dispatch starts it on demand, detached, and it keeps running when
+   Dispatch closes, so captains and crew keep working.
 
    *Verified in WP1:* Pi 1.5.2 exports `RpcClient`, but it does not fit: it spawns
    `node <cliPath>`, so it cannot run the installed `pi` (a compiled Bun binary); it has no way
@@ -62,10 +62,10 @@ Three kinds of process, one package:
    the same wire format itself and only uses Pi's exported *types* (`JsonAgentSessionEvent`,
    `RpcExtensionUIRequest`), so helmd has no runtime dependency on the Pi package.
 2. **The Helm Pi extension**, one entry point with three roles chosen by `HELM_ROLE`
-   (`bridge`, `captain`, `crew`). With no role it registers nothing, so installing the package
+   (`dispatch`, `captain`, `crew`). With no role it registers nothing, so installing the package
    globally does not change ordinary Pi sessions.
-3. **The `helm` launcher**, which opens the bridge: it starts Pi with `HELM_ROLE=bridge`,
-   the bridge's working directory (`~/.helm/bridge`), and continues the bridge session, so
+3. **The `helm` launcher**, which opens Dispatch: it starts Pi with `HELM_ROLE=dispatch`,
+   Dispatch's working directory (`~/.helm/dispatch`), and continues the Dispatch session, so
    there is always one thread. It also has subcommands for scripts (`helm status`,
    `helm digest`, `helm send`, `helm captains`, `helm captain set`, `helm threads`,
    `helm worktrees`, `helm daemon`, `helm doctor`, `helm open <thread>`). *WP9:* the read
@@ -76,13 +76,13 @@ Three kinds of process, one package:
    name that matches no captain creates one (see "Captains created on demand").
 
    *Verified in WP5* against Pi 1.5.2: the launcher runs
-   `pi --session-dir ~/.helm/bridge/sessions --continue --model <models.bridge> -e <extension>
-   [pi.extraArgs] [args after "helm --"]` in `~/.helm/bridge`. `--continue` on an empty
+   `pi --session-dir ~/.helm/dispatch/sessions --continue --model <models.dispatch> -e <extension>
+   [pi.extraArgs] [args after "helm --"]` in `~/.helm/dispatch`. `--continue` on an empty
    session directory creates the first session, and later runs continue the newest one (a
-   second `helm` run remembered the first). `/new` inside the bridge therefore starts the
+   second `helm` run remembered the first). `/new` inside Dispatch therefore starts the
    thread that the next `helm` continues. *Decided in WP7:* that is allowed (it is how a user
-   clears a long bridge thread; captains live in helmd and are unaffected, and the new session
-   lists open needs-you items), but in the TUI the bridge asks first (`session_before_switch`),
+   clears a long Dispatch thread; captains live in helmd and are unaffected, and the new session
+   lists open needs-you items), but in the TUI Dispatch asks first (`session_before_switch`),
    saying the new thread replaces this one and pointing to `/compact`. The launcher starts helmd first (`ensureDaemon`) and
    sets `HELM_PI_BIN` to the `pi` it found, so helmd's children use the same Pi. It finds the
    real `pi` by skipping PATH entries inside `node_modules` (mise puts the dev dependency's
@@ -91,8 +91,8 @@ Three kinds of process, one package:
 
 ### Why a daemon
 
-Captains are long-lived. If the supervisor lived in the bridge's Pi process, closing the
-terminal or running `/reload` would stop every thread. With `helmd`, the bridge is a client:
+Captains are long-lived. If the supervisor lived in Dispatch's Pi process, closing the
+terminal or running `/reload` would stop every thread. With `helmd`, Dispatch is a client:
 it can restart, and a second client (the `helm` CLI) can read the same state.
 
 ### Why Pi RPC children
@@ -121,8 +121,8 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
-  bridge/                   working directory of the bridge
-  bridge/sessions/          session dir of the bridge (`pi --session-dir`)
+  dispatch/                   working directory of Dispatch (`bridge/` in a home from before the rename)
+  dispatch/sessions/          session dir of Dispatch (`pi --session-dir`)
   captains/<slug>/
     captain.json            id, name, alias, purpose, project dir, models, limits, state
     schedules.json          the captain's schedules (WP1 addition: the scheduler needs them on disk)
@@ -158,7 +158,7 @@ line gets the next record on a fresh line, as events.jsonl does.
 whole lines of at most 8 MB, the older part written to `events.1.jsonl` (replacing it); also at
 start, for a file from before. Keeping the tail in place keeps the seq going and the newest events
 replayable. `EventLog.oldestSeq` is the first seq still in the file; `status` and
-`events.subscribe` return it (`oldestSeq`, optional). A bridge whose cursor is below `oldestSeq -
+`events.subscribe` return it (`oldestSeq`, optional). A Dispatch whose cursor is below `oldestSeq -
 1` starts at the head like a new session and says that history was compacted, with the open
 needs-you items. `routing.jsonl` is compacted the same way at 8 MB (keeps 2 MB, so recent
 corrections and the decisions `routing.correct` looks up stay). `run/helmd.log` is copied to
@@ -229,7 +229,7 @@ interface CrewModelPolicy { coding: ModelRef; simple: ModelRef; trivial: ModelRe
 
 ## The router
 
-The top-level orchestrator is a loop, not an agent. The bridge extension handles Pi's `input`
+The top-level orchestrator is a loop, not an agent. The Dispatch extension handles Pi's `input`
 event for every message you type and decides in this order. The first step that decides
 wins.
 
@@ -246,8 +246,8 @@ wins.
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
    there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
-   the start of a message opens a list of captains in the bridge's editor (an autocomplete
-   provider stacked on Pi's, `src/extension/bridge/mentions.ts`) and in the app's composer
+   the start of a message opens a list of captains in Dispatch's editor (an autocomplete
+   provider stacked on Pi's, `src/extension/dispatch/mentions.ts`) and in the app's composer
    (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
    `@<alias or id> `; when the router would not resolve what was typed, the last row says that
    sending creates the captain (or that the name is archived). Both lists accept everything
@@ -264,15 +264,15 @@ wins.
    captain's id. The message goes
    to the top captain when its probability is at least `router.minConfidence` (default 0.7)
    and leads the runner-up by at least `router.minMargin` (default 0.2). Then the handler
-   returns `handled`: no bridge model turn runs.
-4. **Escalation.** Otherwise the handler returns `continue` and the bridge's own model takes
+   returns `handled`: no Dispatch model turn runs.
+4. **Escalation.** Otherwise the handler returns `continue` and Dispatch's own model takes
    the turn, with the classifier's probabilities attached as a hint. It has tools to route the
    message, create or change captains, read digests and threads, and ask you. This also
    covers: no captains yet, classifier unavailable or slower than `router.timeoutMs`
    (default 3000), anything addressed to Helm itself, images without any text to classify
    (reason `images`; images with text go wherever the text goes, see Images), a failed
    `captain.send` (except `PiError`: helmd kept the message and
-   delivers it with the captain's next run, so the bridge counts it as sent and shows a warning),
+   delivers it with the captain's next run, so Dispatch counts it as sent and shows a warning),
    and helmd being unreachable. The hint is a
    hidden custom message (`helm-route-hint`, `display: false`) sent with `deliverAs:
    "nextTurn"` when idle, or with the input's own `streamingBehavior` while the model streams.
@@ -281,23 +281,23 @@ wins.
 RPC, and `pi.sendUserMessage` input (`source` "interactive" / "rpc" / "extension"), idle or
 while the model streams (`streamingBehavior`). `handled` skips the model also mid-stream: the
 text is not queued as a steer or follow-up. A throwing handler is reported and the message
-continues to the model. The bridge routes only `interactive` and `rpc` input; text from other
+continues to the model. Dispatch routes only `interactive` and `rpc` input; text from other
 extensions and unclaimed `/…` input (skills, prompt templates) go to the model unchanged. The
-bridge serializes its handler, so messages reach captains in the order they were typed.
+Dispatch serializes its handler, so messages reach captains in the order they were typed.
 
 Every decision is appended to `routing.jsonl` (time, message, probabilities, decision, step
 that decided). `/reroute <captain>` moves your last message to another captain and records a
 correction; the last corrections are passed to the classifier as examples.
 
-The bridge shows each routed message with a line such as `→ Board  (clef 0.93)` and each
+Dispatch shows each routed message with a line such as `→ Board  (clef 0.93)` and each
 captain reply under the captain's name. A message the router consumed (address, classifier,
 `/to`, the `/helm` dashboard) is drawn as a user message with that line under it: the item is its
-only copy. A message the bridge model routed is already in the thread as the user's own message,
-so its item is the routing line alone (`→ Board  bridge model`), with a quote of what was sent
+only copy. A message the Dispatch model routed is already in the thread as the user's own message,
+so its item is the routing line alone (`→ Board  Dispatch model`), with a quote of what was sent
 only when the model reworded it; `/reroute` adds a line with a short dim quote. The same holds
 for the plain-text `content` RPC hosts see. A user message is never shown twice: the item for a
 (message, captain) pair is shown once, even when helmd answers a resend as a duplicate. A reply
-appears in the bridge when it answers a message you sent, when the captain's needs-you list
+appears in Dispatch when it answers a message you sent, when the captain's needs-you list
 changed, or (*WP9*) when it asks something: a sentence ending in `?` (`asksQuestion`). WP8 saw a
 captain ask "Want me to start a fresh thread to retry?" after a crew crash, in prose only, and
 the user never saw it. The captain prompt also says that every question for the user goes into a
@@ -305,7 +305,7 @@ needs-you item, so the digest stays the one place to look. Other captain turns (
 reports, updating notes) stay out of the thread and only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
 incomplete.
 
-What the bridge model sees later (WP3): routed messages, captain replies (text capped at 1500
+What the Dispatch model sees later (WP3): routed messages, captain replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
 Needs-you changes that only remove items, and notices (send failures, a captain thread in
@@ -314,32 +314,32 @@ entry is a notice's only display (`ui.notify` would add a second "Warning: …" 
 hosts, which run no entry renderers, also get warnings with `ui.notify`. Command output
 (`/captain list`, `/helm-doctor`) goes to `ui.notify` only.
 
-*Decided in WP7:* while the bridge model streams, Pi 1.5.2 holds a `triggerTurn: false` message
-until the current turn ends (`_pendingCustomMessages`) and loses it if the bridge quits first.
+*Decided in WP7:* while the Dispatch model streams, Pi 1.5.2 holds a `triggerTurn: false` message
+until the current turn ends (`_pendingCustomMessages`) and loses it if Dispatch quits first.
 So a message item that arrives then (a message routed mid-turn, the routing line `helm_route`
 adds, a reply) is shown at once as a custom *entry* (persisted at once, drawn by the same
-renderer; RPC hosts also get its text with `ui.notify`, except helmd's bridge host, which shows
+renderer; RPC hosts also get its text with `ui.notify`, except helmd's Dispatch host, which shows
 the entry from the session file), and its copy for the model's context is sent with
 `display: false`, which Pi appends when the turn ends. Shown once, at once, and still in the
-model's context; a quit mid-turn loses only the context copy. The bridge host's transcript skips
+model's context; a quit mid-turn loses only the context copy. The Dispatch host's transcript skips
 hidden Helm messages, since each is the copy of an entry it already shows.
 
-The bridge keeps the last event `seq` it has shown (as a custom session entry,
-`helm-bridge-cursor`, written at once after anything is shown and otherwise at most every
-15 s, but never while the bridge model streams: then it waits for `agent_settled`, when Pi has
+Dispatch keeps the last event `seq` it has shown (as a custom session entry,
+`helm-dispatch-cursor`, written at once after anything is shown and otherwise at most every
+15 s, but never while the Dispatch model streams: then it waits for `agent_settled`, when Pi has
 appended everything it held) and catches up from `events.jsonl` when it starts, so nothing is
 lost while it was closed and nothing is shown twice. On start the cursor is the highest of the
 cursor entries and the seqs of the items in the session (entries and messages). Up to four
 missed items are shown one by one (marked `catchUp`); more become one summary per captain. A
-bridge session with no cursor yet (a new session) starts at the head of the log instead of
+Dispatch session with no cursor yet (a new session) starts at the head of the log instead of
 replaying all history, and lists the open needs-you items.
 
 *WP8:* an escalated message whose route hint is not followed by any assistant message and that
-nothing routed (the bridge was closed or killed while its model decided) reached no captain,
-although the user's text is in the thread. On start the bridge says so with a warning notice
+nothing routed (Dispatch was closed or killed while its model decided) reached no captain,
+although the user's text is in the thread. On start Dispatch says so with a warning notice
 (`unhandledMessageId`, shown once) asking the user to send it again or use `/to`.
 
-The bridge marks a message id as its own before `captain.send` (helmd publishes
+Dispatch marks a message id as its own before `captain.send` (helmd publishes
 `captain.message` before it answers), so the classifier's history counts each routed message
 once.
 
@@ -402,7 +402,7 @@ needs-you items); the last few user messages and captain replies with where each
 recent `/reroute` corrections. The instructions say that a short reply ("yes, merge it")
 almost always answers the captain that spoke last.
 
-No classifier credentials is a supported state: every message escalates to the bridge model.
+No classifier credentials is a supported state: every message escalates to the Dispatch model.
 
 ## Captains
 
@@ -415,7 +415,7 @@ for and asks it to write its rules, plan, and digest. *WP7:* when `captain.creat
 `firstMessage`, that message follows the setup note in the same delivery ("The user's first
 message: …"), delivered as the user's message under `params.messageId` (or a generated id,
 returned as `messageId`), so the captain's answer is a `captain.reply` with `inReplyToUser` and
-shows in the bridge; `captain.message` carries only the user's text. Without `firstMessage`
+shows in Dispatch; `captain.message` carries only the user's text. Without `firstMessage`
 the setup note is a system message.
 
 *Built in WP5* (`src/extension/captain/`): on every run the module sets two Pi system prompt
@@ -448,10 +448,10 @@ start in scratch directories; and that replies to the user are a few sentences o
 multi-section reports before that last rule.
 
 *WP9:* a captain's settings (its model and thinking, `crewModels`, `limits.maxCrew`) change after
-creation with `captain.update`, from the bridge (`/captain set <captain> --model … --thinking …
+creation with `captain.update`, from Dispatch (`/captain set <captain> --model … --thinking …
 --coding … --simple … --trivial … --max-crew n|default`, or `helm_captain_update`, which takes the
 same settings) and the CLI (`helm captain set`, same flags). Both parse with
-`src/protocol/captain-settings.ts` and check models first: the bridge with Pi's model registry
+`src/protocol/captain-settings.ts` and check models first: Dispatch with Pi's model registry
 (`find` and `hasConfiguredAuth`), the CLI with `pi --list-models`. helmd checks `maxCrew` is a
 whole number ≥ 1 (`limits: null` goes back to `limits.maxCrewPerCaptain`). A changed model or
 thinking restarts the captain's process before its next run; crew models apply to crew started
@@ -486,18 +486,18 @@ started it, takes every held report along). See Supervisor for the report loop g
 
 | Use | Model |
 | --- | --- |
-| Bridge (escalation, status questions) | `anthropic/claude-sonnet-5-5` |
+| Dispatch (escalation, status questions) | `anthropic/claude-sonnet-5-5` |
 | Captain | `anthropic/claude-opus-5-5` |
 | Crew, `coding` | `anthropic/claude-opus-5-5` |
 | Crew, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
 | Crew, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
 
-*Verified in WP7* with the real `pi` (bridge under tmux and under an RPC host, a throwaway git
-repository): the bridge created a captain on request, routed messages by address, by the
-bridge model on escalation, and by `/reroute`; the captain started crew threads in worktrees,
-read their reports, set its digest and needs-you item, and its replies appeared in the bridge;
+*Verified in WP7* with the real `pi` (Dispatch under tmux and under an RPC host, a throwaway git
+repository): Dispatch created a captain on request, routed messages by address, by the
+Dispatch model on escalation, and by `/reroute`; the captain started crew threads in worktrees,
+read their reports, set its digest and needs-you item, and its replies appeared in Dispatch;
 "yes, go ahead" reached the captain that asked; the widget followed. With the default models
-(Opus 5.5 captain and coding crew, Sonnet 5.5 bridge) and the WP7 prompts, the captain split
+(Opus 5.5 captain and coding crew, Sonnet 5.5 for Dispatch) and the WP7 prompts, the captain split
 two requests into two parallel crew threads with complete briefs, kept replies to a few
 sentences and the digest to one-line items, ended report turns that changed nothing with a
 short note, asked before merging, and had a crew thread merge both branches. Haiku 4.5 as a
@@ -511,8 +511,8 @@ account. A **charter** (`src/protocol/charters.ts`) is a named set of Pi credent
 references one by id (`Captain.charter`, with `charterChoice { by, reason, at }`), and its own
 thread, its crew, their compaction summaries and side calls use it. The built-in `main` charter
 is Pi's own agent directory (today's behaviour); a captain without `charter` sails under it, and
-so do the bridge and its router (Settings' classifier credentials live there, and the terminal
-bridge reads them, so moving the bridge with "the default" would silently break routing).
+so do Dispatch and its router (Settings' classifier credentials live there, and the terminal
+Dispatch reads them, so moving Dispatch with "the default" would silently break routing).
 
 *Pi 1.6.0, measured:* credentials (API keys, `type: "api_key"`; subscription logins,
 `type: "oauth"` with `access`, `refresh`, `expires`) live in `<agent dir>/auth.json`, and the
@@ -537,7 +537,7 @@ when its captain has a charter other than main, and refuses to start it when tha
 longer exists (rather than run on other credentials). `captain.update { charter }` restarts every
 thread of the captain before its next run. `thread.release` returns the same `env` to `helm open`.
 
-*Methods:* `charter.list` (bridge, CLI; descriptions and credential kinds only),
+*Methods:* `charter.list` (Dispatch, CLI; descriptions and credential kinds only),
 `charter.create|update|delete|setDefault|setCredentials|login` (CLI only: the `helm` command and
 the app). Captains and crew can call none of them, and `captain.update` is not theirs either, so
 an agent can neither read credentials nor move itself to another account. `charter.login`
@@ -545,16 +545,16 @@ prepares the directory and answers `{ env, args: ["auth","login",provider] }`; t
 with it in the terminal, the app opens Terminal on `helm charter login`. Changes publish
 `settings.changed { fields: ["charter:<id>"] }`.
 
-*Choosing for a new captain* (`decideCharter`, `pickCharter`; the bridge's
-`extension/bridge/charter-choice.ts`): an explicit charter first; else, with more than one
+*Choosing for a new captain* (`decideCharter`, `pickCharter`; Dispatch's
+`extension/dispatch/charter-choice.ts`): an explicit charter first; else, with more than one
 described charter, one call to the router's classifier (`RouteClassifier.choose`, a `choice`
 question over charter ids with the captain's name, purpose and first message); the top charter
-at ≥ 0.5 wins, else the default; no classifier means the default. The bridge passes `charter` and
+at ≥ 0.5 wins, else the default; no classifier means the default. Dispatch passes `charter` and
 `charterChoice` to `captain.create`; helmd validates and records them, and applies the default
 itself when none is given (the CLI's `helm send` auto-create). With only main, nothing is recorded.
 
 *Usage:* `usage.summary.byCharter` groups each captain's rows under its current charter, the
-bridge and classifier under main.
+Dispatch and classifier under main.
 
 ## Crew threads
 
@@ -669,17 +669,17 @@ that this delivered nothing although A had been told to drop it).
 ## Images
 
 A user message to a captain can carry images (PNG, JPEG, GIF, WebP): a screenshot pasted in the
-terminal bridge or the Helm app, a file dragged onto either.
+terminal Dispatch or the Helm app, a file dragged onto either.
 
 - **Protocol.** `captain.send`, `captain.create` (with `firstMessage`), `needsYou.answer` and
-  `bridge.send` take `images`: inline `{ mimeType, data (base64), name? }`, or `{ id, mimeType }`
+  `dispatch.send` take `images`: inline `{ mimeType, data (base64), name? }`, or `{ id, mimeType }`
   of an image helmd stored before (`src/protocol/attachments.ts`). With images, `text` may be
   empty. helmd checks the bytes (the type is read from the header, not the stated `mimeType`),
   the count and the sizes against `attachments` in config.json (`maxImages` 8, `maxImageBytes`
   10 MiB, `maxTotalBytes` 24 MiB by default; `InvalidParams` / `LimitReached`, nothing stored or
   delivered), and helmd's request line limit is 40 MiB so the defaults fit as base64.
 - **Storage.** Each image is written once to `<HELM_HOME>/attachments/<sha256>.<ext>` (the id
-  is the SHA-256 of the bytes, so the bridge, the app and helmd name an image alike). Only
+  is the SHA-256 of the bytes, so Dispatch, the app and helmd name an image alike). Only
   references (`ImageRef`: id, type, bytes, name, pixel size) go to `events.jsonl`
   (`captain.message.images`), `routing.jsonl` (`RoutingDecisionRecord.images`, so
   `routing.correct` resends them), the pending files and the results (`CaptainSendResult.images`,
@@ -691,17 +691,17 @@ terminal bridge or the Helm app, a file dragged onto either.
   them for the model (`images.autoResize`).
 - **Router.** Images no longer escalate: an addressed (`@board`), classified, `/to`, or
   auto-created message carries its images (the classifier reads only the text). Images with no
-  text and no address escalate (reason `images`), and the bridge model sees them; `helm_route`
+  text and no address escalate (reason `images`), and the Dispatch model sees them; `helm_route`
   and `helm_captain_create` forward an escalation's images with it.
-- **Terminal bridge.** Pi's TUI pastes a clipboard image (ctrl+v) as the path of a temporary file
-  (`pi-clipboard-<uuid>.png`), and terminals insert the path of a dragged file. The bridge reads
+- **Terminal Dispatch.** Pi's TUI pastes a clipboard image (ctrl+v) as the path of a temporary file
+  (`pi-clipboard-<uuid>.png`), and terminals insert the path of a dragged file. Dispatch reads
   image file paths in a message (absolute, `~/`, quoted, backslash-escaped, `file://`) as
   attachments and routes the text with `[image: name]` in their place; on escalation it attaches
   them to the model's message too (`transform`). The routed item shows `🖼 1 image · name W×H`.
-- **Helm app.** Images are sent with `bridge.send { images }` and reach the hosted bridge as RPC
+- **Helm app.** Images are sent with `dispatch.send { images }` and reach the hosted Dispatch as RPC
   image content. Pi hands a slash command only its argument text, so for `/to …` (a captain's
   pane) helmd stores the images and appends their file paths instead, which `/to` reads like a
-  pasted path. `bridge.read` returns the images of user messages (`BridgeItem.images`, stored
+  pasted path. `dispatch.read` returns the images of user messages (`DispatchItem.images`, stored
   as it reads); routed items carry theirs in `details.images`. The app reads the stored files
   to draw thumbnails.
 - **Not yet:** captains cannot pass images to crew (`thread.send`, `crew_send`), and the
@@ -709,13 +709,13 @@ terminal bridge or the Helm app, a file dragged onto either.
 
 ## Compaction
 
-*Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and bridge
+*Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and Dispatch
 modules with their role). Pi compacts by itself only at `contextWindow - reserveTokens` (about
 98% of a 1M window); no Helm session had ever got there (the largest reached 410k). Helm compacts
 earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
 
 - **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
-  role: captain 120k start / 160k swap, crew 70k / 100k, bridge 120k / 160k; ~25k kept verbatim.
+  role: captain 120k start / 160k swap, crew 70k / 100k, Dispatch 120k / 160k; ~25k kept verbatim.
 - **Background summary** (`controller.ts`): at `turn_end`, `agent_before_settle` or
   `agent_settled` past `startTokens`, with no summary held or in flight and fewer than
   `maxFailures` failures, `planSummary` (`plan.ts`) walks Pi's session projection back from the
@@ -800,7 +800,7 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   again (with the fake child, which emits no `queue_update`, possibly twice). After a run
   settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded. The file
   also holds the user message ids of a run in progress (`runUserIds`): after helmd stopped
-  mid-run, the next run lists them in `inReplyTo`, so its reply still reaches the bridge, and a
+  mid-run, the next run lists them in `inReplyTo`, so its reply still reaches Dispatch, and a
   captain's restart-wake count (`restartWakes`, see Restart).
 - **Reports and replies.** A crew run that settles (`idle`, `needs_input`, `error`) reports to
   its captain; aborted runs do not, and a stop reports only when the user (not the captain)
@@ -837,10 +837,10 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   schedule, so a helmd that keeps dying does not buy a captain run per restart.
   A deliberate stop (`shutdown`, a signal) writes `run/stopped`, which helmd removes when it
   starts: clients then do not start helmd again on their own when they reconnect (an open
-  bridge used to undo `helm daemon stop` within 300 ms and wake the interrupted captains), and
+  Dispatch used to undo `helm daemon stop` within 300 ms and wake the interrupted captains), and
   CLI commands other than `helm daemon start` and `helm` refuse instead of starting it (and
   the read commands never start it, WP9). After a
-  crash there is no marker and the bridge brings helmd back as before. On shutdown it refuses new messages (`Unavailable`), saves
+  crash there is no marker and Dispatch brings helmd back as before. On shutdown it refuses new messages (`Unavailable`), saves
   what waits, and stops every child (stdin EOF, then signals); runs cut short stay `running`
   on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
   before it is signalled; with `shutdown { force: true }` (`helm daemon stop --force`) 1 s, and
@@ -880,7 +880,7 @@ Each captain owns a structured digest (`digest_set`). `helmd` renders:
 - `~/.helm/DIGEST.md` globally: one block per captain with its headline, counts of running
   and waiting threads, and its needs-you items; needs-you first.
 
-No model call is needed for the roll-up. In the bridge:
+No model call is needed for the roll-up. In Dispatch:
 
 - A **widget** above the editor shows the roll-up in a few lines and updates on events:
 
@@ -903,11 +903,11 @@ No model call is needed for the roll-up. In the bridge:
 - `/digest` prints the full global digest; `/digest <captain>` one captain's.
 - `/helm` opens a dashboard overlay: captains, their crew, each thread's state and last
   reply, and a transcript tail; keys to message (`m`/Enter; a message to a captain goes through
-  the bridge's router like `/to`: one routed item, logged with step `command`, and `/reroute`
+  Dispatch's router like `/to`: one routed item, logged with step `command`, and `/reroute`
   moves it), stop (`s`), or archive (`a`,
-  crew only), print the thread into the bridge (`t`), refresh (`r`), close (Esc). There is no
+  crew only), print the thread into Dispatch (`t`), refresh (`r`), close (Esc). There is no
   per-token stream from helmd: the overlay polls `thread.list` and `thread.read` while open.
-- `/thread <id>` prints a thread's recent transcript into the bridge.
+- `/thread <id>` prints a thread's recent transcript into Dispatch.
 
 *Verified in WP4* against Pi 1.5.2 (in the TUI under tmux, and with `pi --mode rpc`):
 
@@ -919,9 +919,9 @@ No model call is needed for the roll-up. In the bridge:
   the widget as plain `string[]` lines (laid out for 100 columns), and `/helm` prints a text
   dashboard instead of the overlay.
 - Footer statuses of all extensions share one line, sorted by key and truncated to the width,
-  so `helm-digest` (counts) comes before `helm-router` (the bridge module's status).
+  so `helm-digest` (counts) comes before `helm-router` (the Dispatch module's status).
 - `/digest`, `/thread`, and the text dashboard are custom **entries** (`pi.appendEntry` with an
-  entry renderer): they show in the thread but stay out of the bridge model's context. An RPC
+  entry renderer): they show in the thread but stay out of the Dispatch model's context. An RPC
   host receives them as `entry_appended` (Pi runs no renderers there), so the ui module also
   sends their text with `notify`.
 - Pi adds the blank line before a custom message or entry; message renderers get `outputPad`,
@@ -930,13 +930,13 @@ No model call is needed for the roll-up. In the bridge:
 - Runtime imports of `@earendil-works/pi-tui` and `@earendil-works/pi-coding-agent` from the
   extension resolve to the host Pi's own copies (virtual modules in the compiled binary), so
   themes and keybindings are the host's.
-- When helmd goes away, the bridge's client starts it again before reconnecting
+- When helmd goes away, Dispatch's client starts it again before reconnecting
   (`ensureDaemon` in `beforeReconnect`), unless it was stopped on purpose (`run/stopped`, WP8);
   the widget shows the stale picture until then, and a `/reload` reconnects and redraws. *WP9:*
   while `run/stopped` exists the widget and footer say `helmd stopped · … · helm daemon start`
-  instead of `reconnecting` (verified live with `helm daemon stop` and the bridge open).
+  instead of `reconnecting` (verified live with `helm daemon stop` and Dispatch open).
 
-To answer a needs-you item, reply in the bridge ("merge #41"); the router sends it to the
+To answer a needs-you item, reply in Dispatch ("merge #41"); the router sends it to the
 captain, which acts and drops the item. Or answer it in place (below).
 
 ### Answering needs-you items
@@ -950,11 +950,11 @@ they are shown, without taking over the screen: nothing opens unless the user op
   stamps `askedAt`, and keeps `askedAt`, `options` and `answer` across a captain's `digest_set`
   (a captain cannot set or forge `answer`; rewording an item's text is a new question and drops
   its answer).
-- **`needsYou.answer { captainId?, itemId, option?, text?, messageId?, mode? }`** (bridge and
+- **`needsYou.answer { captainId?, itemId, option?, text?, messageId?, mode? }`** (Dispatch and
   CLI roles only: captains and crew cannot answer for the user). The option must name one of the
   item's options (case-insensitive; the item's own label is recorded), text is refused when
   `allowText` is false, one of the two is required. helmd delivers to the captain as the user's
-  message (`fromUser`, so its reply shows in the bridge as an answer) the text
+  message (`fromUser`, so its reply shows in Dispatch as an answer) the text
   `[helm] The user answered your needs-you item <id>: "<item text>"` (the id in backticks),
   then `They picked: **<label>**` and/or the user's words as a quote, and the instruction to act and then resolve
   the item. `captain.message` carries the short form `Answer to ⚑ <id> "<text>": <answer>`. After
@@ -973,7 +973,7 @@ they are shown, without taking over the screen: nothing opens unless the user op
   resolved unless `drop`; via a whole `digest.set` it is resolved when the new digest lists it as
   done (by id or text) or the user had answered it, else dropped. The `digest.changed` of that
   change carries them as `resolved` (optional; absent when none left), so open views update
-  live; `needsYou.history { captainId? }` (bridge, CLI, and a captain for its own) returns them,
+  live; `needsYou.history { captainId? }` (Dispatch, CLI, and a captain for its own) returns them,
   oldest first, all active captains when `captainId` is omitted.
 - **Cards follow their items.** A `helm-needs-you` item is a snapshot of the list, but both UIs
   draw each of its items as it stands now (`needsYouItemState` in `src/protocol/needs-you.ts`,
@@ -1000,7 +1000,7 @@ they are shown, without taking over the screen: nothing opens unless the user op
   and a click on it scrolls to that card (`Tx::scroll_center_in`). Removing it altogether would
   leave a captain's "Merged." reply with nothing before it when the card is far up the
   transcript.
-- **Bridge (TUI).** The widget marks open items `⚑` and answered ones `✓` (`answered` on the
+- **Dispatch (TUI).** The widget marks open items `⚑` and answered ones `✓` (`answered` on the
   right); the header counts only open items (`2 need you`, then `1 answered`) and ends with
   `/needs or alt+n to answer`. `/needs` (and the `alt+n` shortcut) opens an overlay
   (`src/extension/ui/needs-view.ts`): a list (open first, oldest first; answered after), Enter
@@ -1009,32 +1009,32 @@ they are shown, without taking over the screen: nothing opens unless the user op
   captain's thread. Esc goes back, then closes. `/needs <id> <words>` answers without the overlay
   (an option when the words match its label). The `⚑ <captain> needs you` block lists each
   item's options and its state now (see "Cards follow their items" above); every
-  `digest.changed` carrying an answer the bridge has not seen becomes a `helm-answer` entry
+  `digest.changed` carrying an answer Dispatch has not seen becomes a `helm-answer` entry
   (drawn as the marker `↩ You answered <captain>: <choice>  ⚑ above`), whichever client
-  answered. Answers already on items when the bridge starts are not shown again.
+  answered. Answers already on items when Dispatch starts are not shown again.
 - **App.** A needs-you strip above the composer (above the activity strip), a `⚑ N` badge on the
-  sidebar's bridge row, and clickable items in the strip, the transcript's needs-you cards and
+  sidebar's Dispatch row, and clickable items in the strip, the transcript's needs-you cards and
   the captain pane; a click opens the answer panel (a sheet): the item, its options as choices
   with descriptions, a note field (absent for pick-one items), Send answer, and Go to the captain
   or Open the linked thread (captain pane plus inspector). It calls `needsYou.answer` directly.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 
-## Bridge commands and tools
+## Dispatch commands and tools
 
 Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
 `/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/activity [thread]`,
 `/needs [item] [answer]`, `/helm-doctor`, `/costs [today|7d|30d|all]` (`usage.summary` as text,
 the same formatter as `helm costs`, without the trend).
 
-Tools for the bridge model (used only on escalation): `helm_route`, `helm_captain_create`,
+Tools for the Dispatch model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
-`helm_thread_read`. The bridge model is told to route and manage, and not to do project work
-itself (a `helm_bridge` section in `systemPromptOptions.sections`).
+`helm_thread_read`. The Dispatch model is told to route and manage, and not to do project work
+itself (a `helm_dispatch` section in `systemPromptOptions.sections`).
 
 *WP9, tool allowlist* (was a denylist of `bash`, `edit`, `write`, `powershell`, which left a
-user's subagent manager, `ctx_execute`-style shell tools and MCP tools to the bridge model):
-`BRIDGE_ALLOWED_TOOLS` is Pi's `read`, `grep`, `find`, `ls` and the seven `helm_*` tools. How Pi
+user's subagent manager, `ctx_execute`-style shell tools and MCP tools to the Dispatch model):
+`DISPATCH_ALLOWED_TOOLS` is Pi's `read`, `grep`, `find`, `ls` and the seven `helm_*` tools. How Pi
 1.5.2/1.6.0 exposes tools, and where each layer applies: `pi.setActiveTools(names)` at
 `session_start` (the allowlist ∩ `pi.getAllTools()`); but tools registered later are activated by
 Pi on registration (MCP servers connect after start-up; a direct tool is active unless
@@ -1043,12 +1043,12 @@ allowlist again on every run (Pi applies a changed selection to both the prompt 
 tools); and a `tool_call` handler blocks any call outside the allowlist, for a tool another
 extension activates in the middle of a run (the MCP extension registers tools from its own
 `tool_call` handler) or one reached through another tool. *Verified live*
-(`test/live/bridge-tools.live.ts`, Pi 1.6.0): with a probe extension registering a tool at load
+(`test/live/dispatch-tools.live.ts`, Pi 1.6.0): with a probe extension registering a tool at load
 and one 300 ms after start, the first provider request declared only the allowlist (Anthropic
 names `Read`, `Grep` for Pi's built-ins); after the probe forced `bash` and its late tool into
 the active set mid-run, the model called both and both were blocked with Helm's reason. In the
 WP9 end-to-end run with the tester's full setup (context-mode, pi-lens, web access, a todo
-extension, MCP servers for Linear and Sesh), the bridge model listed exactly the 11 allowed tools
+extension, MCP servers for Linear and Sesh), the Dispatch model listed exactly the 11 allowed tools
 and could not create a file. Other extensions' prompt text still mentions their tools (the model
 noticed `ctx_execute` and `codemode` "mentioned but not callable"). `helm_route` routes each
 escalated message at most once (it reuses the message's id, so `routing.jsonl` gets a second
@@ -1060,11 +1060,11 @@ later "yes" is never sent in place of the message it answers. Because helmd deli
 and a duplicate counts as sent.
 
 `helm_captain_create` creates directly when the user asked for a captain and said what it is
-for (and the directory, for code); the bridge model proposes and waits only when the captain is
+for (and the directory, for code); the Dispatch model proposes and waits only when the captain is
 its own suggestion. `firstMessage` is the user's own request, verbatim, and only when they asked
 for work; it is left out when they only asked to set up a captain. With it, the tool passes the
 escalated message's id (`CaptainCreateParams.messageId`), so helmd delivers it as that user
-message and the captain's answer shows in the bridge; the escalation counts as routed to the new
+message and the captain's answer shows in Dispatch; the escalation counts as routed to the new
 captain (routing line and `routing.log` decision).
 
 `/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
@@ -1073,24 +1073,24 @@ captain (routing line and `routing.log` decision).
 failing: an `@name …` or `captain=Name …` address, `/to <name> …`, `/reroute <name>`, and
 `helm send <name> …`. "Does not exist" means the reference matches no captain at all, archived
 ones included: an ambiguous reference still asks (or fails), and one that matches only an
-archived captain fails with "unarchive it" instead of creating a second one. The bridge
-(`Bridge.createCaptainFor`) and the CLI build the params with `src/protocol/auto-captain.ts`
+archived captain fails with "unarchive it" instead of creating a second one. Dispatch
+(`Dispatch.createCaptainFor`) and the CLI build the params with `src/protocol/auto-captain.ts`
 and call the ordinary `captain.create`, so the name rules, Drive, thread and setup note are the
 same as for any captain: the name is the reference as typed (without `@`), the id its slug, and
 the purpose a placeholder that says the captain was created on demand and quotes the first
 message (the router's only signal until someone sets a real purpose with `helm_captain_update`;
-the bridge prompt tells the model to). The message goes as `firstMessage` with the message id,
-so it is delivered as the user's and its answer shows in the bridge; the bridge shows the
+the Dispatch prompt tells the model to). The message goes as `firstMessage` with the message id,
+so it is delivered as the user's and its answer shows in Dispatch; Dispatch shows the
 routing line, logs the decision (step `address` or `command`), and adds a notice saying it
 created the captain. `/reroute` creates the captain with only the setup note, then moves the
 message with `routing.correct`. Nothing else creates a captain: reading (`/captain show`,
 `helm digest`, `helm threads`, `helm_digest`), changing (`/captain set`, `helm captain set`,
-`helm_captain_update`), removing (`archive`, `unarchive`, `delete`), the bridge model's
+`helm_captain_update`), removing (`archive`, `unarchive`, `delete`), the Dispatch model's
 `helm_route` (it has `helm_captain_create`, with a real purpose), and helmd's own methods
 (`captain.send` with an unknown id is still `NotFound`) all fail on a missing captain as before.
 `/reroute <captain>` calls `routing.correct` (resend) for your last message and shows the
 delivery mode helmd used; helmd tells the original captain the message moved ("Moved to Docs;
-Board was told to drop it." when `fromNotified`). When helmd lacks it, the bridge resends with `captain.send` and
+Board was told to drop it." when `fromNotified`). When helmd lacks it, Dispatch resends with `captain.send` and
 says the correction was not recorded and the original captain was not told.
 
 *WP7, `routing.correct` in helmd:* the message is taken from where it is now: the newest
@@ -1106,18 +1106,18 @@ TUI (*WP9:* helmd expands a leading `~/` in `projectDir` and `cwd`); `/captain d
 confirm (or takes `--yes`), saying the directory moves to `~/.helm/deleted/` and which worktrees
 go.
 
-The bridge module does not change the session's model. The launcher (`helm`) passes `--model`
-from `models.bridge`, and `--thinking` from the optional `models.bridgeThinking`, only when the
-bridge session is new or the config value differs from the one it last passed (recorded in
-`$HELM_HOME/bridge/launch.json`); otherwise Pi restores the session's own model and thinking
-level, so `/model` and thinking changes made in the bridge last.
+The Dispatch module does not change the session's model. The launcher (`helm`) passes `--model`
+from `models.dispatch`, and `--thinking` from the optional `models.dispatchThinking`, only when the
+Dispatch session is new or the config value differs from the one it last passed (recorded in
+`$HELM_HOME/dispatch/launch.json`); otherwise Pi restores the session's own model and thinking
+level, so `/model` and thinking changes made in Dispatch last.
 
 ## helmd API
 
 Newline-delimited JSON-RPC 2.0 over the Unix socket. A connection identifies itself first
-with `hello { role, protocolVersion, threadId?, token? }`; roles are `bridge`, `cli`,
+with `hello { role, protocolVersion, threadId?, token? }`; roles are `dispatch`, `cli`,
 `captain`, `crew`. `helmd` gives each child a token in its environment (`HELM_TOKEN`) and
-checks it with the thread id; the bridge and CLI need no token (the socket is mode 0600). For
+checks it with the thread id; Dispatch and CLI need no token (the socket is mode 0600). For
 children, the `hello` result includes `self { thread, captain, drivePath }`. Every method has
 a list of allowed roles (`METHOD_ROLES`), enforced before the handler runs; handlers also
 scope captain connections to their own captain and crew, and crew connections to their own
@@ -1135,21 +1135,21 @@ anything the user can. The table keeps honest models in their lane; it is not a 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
 `captain.create|list|get|update|archive|unarchive|delete|send`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
-bridge and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (bridge and
-CLI), `needsYou.history` (bridge, CLI, a captain for its own),
+Dispatch and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (Dispatch and
+CLI), `needsYou.history` (Dispatch, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
-`routing.log|correct|recent`, `bridge.*` (WP10, below), `settings.get|setCredentials`,
+`routing.log|correct|recent`, `dispatch.*` (WP10, below), `settings.get|setCredentials`,
 `charter.list|create|update|delete|setDefault|setCredentials|login` ("Charters" above),
-`daemon.restart { whenIdle?, cancel? }` (bridge and CLI), `activity.get|subscribe|unsubscribe`,
-`usage.summary` (bridge and CLI).
+`daemon.restart { whenIdle?, cancel? }` (Dispatch and CLI), `activity.get|subscribe|unsubscribe`,
+`usage.summary` (Dispatch and CLI).
 
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
-bridge `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
+Dispatch `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
 restarts helmd through `ctx.lifecycle` once no turn runs. Plugins register busy checks and
 recyclers there. docs/guide.md "Live reload" has the details.
 
-*Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): bridge and CLI
+*Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): Dispatch and CLI
 only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
 (`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`
 (thinking/writing transitions only), assistant `message_end` (cost), `auto_retry_*`,
@@ -1165,32 +1165,32 @@ restart. `activity.subscribe` returns the picture and then pushes
 `{"method":"activity","params":{"subscriptionId","threads"}}` with the whole picture, at most once
 per second per subscriber (leading call, then one trailing call per window) and only when it
 changed; elapsed times are computed by the client. `activity.get { threadId }` returns one thread
-with all kept steps, its last run when it no longer runs. The bridge draws it in its activity
-widget and `/activity`, the app in its activity strip and thread panel. The bridge also turns
+with all kept steps, its last run when it no longer runs. Dispatch draws it in its activity
+widget and `/activity`, the app in its activity strip and thread panel. Dispatch also turns
 crew `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
 model context, skipped during catch-up).
 
-*Settings:* `settings.get` (bridge and CLI) and `settings.setCredentials { set?, clear? }` (CLI
+*Settings:* `settings.get` (Dispatch and CLI) and `settings.setCredentials { set?, clear? }` (CLI
 only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,
 helmd's `src/daemon/settings/`). They are stored in Pi's own `auth.json`
 (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as `api_key` credentials with an `env` object
 (`cloudflare-workers-ai` + `CLOUDFLARE_ACCOUNT_ID`; `cloudflare-ai-gateway` +
 `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_GATEWAY_ID` with the gateway token, else the API key, as
 key; `openrouter`; `typesafe`), because that is what every Pi process reads without
-environment variables, the terminal bridge included, and Pi re-reads it when the file changes.
+environment variables, the terminal Dispatch included, and Pi re-reads it when the file changes.
 helmd takes Pi's proper-lockfile lock (`<realpath>.lock` directory), writes atomically with
 mode 0600, keeps every other entry, and refuses values starting with `!` (a Pi command). Results
 carry set/unset flags, the non-secret ids, whether helmd's environment sets each variable, and
 per-candidate credential status; secret values are never returned, logged, or put in errors.
-A change publishes `settings.changed { fields }` (names only); the bridge then drops its cached
+A change publishes `settings.changed { fields }` (names only); Dispatch then drops its cached
 classifier choice. Stored values win over the environment (Pi's precedence), except the gateway
-id/token, where the bridge's environment wins (the classifier's existing order).
+id/token, where Dispatch's environment wins (the classifier's existing order).
 
 *Usage* (`src/protocol/usage.ts`, helmd's `src/daemon/usage/`): where the spend went, for the
-app's Costs view, `helm costs` and the bridge's `/costs`. `usage.summary { range?: "today" | "7d"
-| "30d" | "all", captainId?, topThreads? }` (bridge and CLI; children are refused) returns the
+app's Costs view, `helm costs` and Dispatch's `/costs`. `usage.summary { range?: "today" | "7d"
+| "30d" | "all", captainId?, topThreads? }` (dispatch and CLI; children are refused) returns the
 total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
-(cache reads / all prompt tokens), then the same totals `byRole` (`bridge`, `captain`, `crew`,
+(cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `captain`, `crew`,
 `compaction`, `classifier`, always all five), `byModel`, `byCaptain` (with its name and whether it
 is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
 archived and the compaction share; `threadCount` says how many there were), and `trend`: one
@@ -1199,10 +1199,10 @@ included; `all` from the first recorded day). Ranges end now and start at local 
 (`today`), or 6 and 29 days before it. `notes` state what the numbers leave out.
 
 The numbers come from the usage ledger, `$HELM_HOME/usage.jsonl`, not from `events.jsonl` (which
-is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no bridge,
+is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no Dispatch,
 no time, no model split). The ledger reads Pi's session files, which record every model call:
 each thread's (`captains/<id>/sessions/<thread>.jsonl`; role `captain` or `crew` from the thread
-record or the id) and the bridge's (`bridge/sessions/*.jsonl`, role `bridge`). Per entry:
+record or the id) and Dispatch's (`dispatch/sessions/*.jsonl`, role `dispatch`). Per entry:
 
 - an assistant `message` with `usage` is a `turn` row: its model, tokens and `usage.cost.total`
   (Pi's price table);
@@ -1233,9 +1233,9 @@ sources. The ledger is rewritten (atomically) to one line per source when it pas
 Not counted: a background summary discarded before the extension saved it (a session switch or
 stop mid-summary), the classifier's cost (no provider reports it to the router), and anything Pi
 itself did not record. `status.usage` (the thread records' sums) stays as it was; the ledger's
-totals are higher because they include the bridge and compaction.
+totals are higher because they include Dispatch and compaction.
 
-WP1 additions to the original list: `config.get` (the bridge and UI need router thresholds and
+WP1 additions to the original list: `config.get` (Dispatch and UI need router thresholds and
 widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
 Helm state, which only helmd may do), `events.unsubscribe`, and `routing.recent` (the
 classifier's recent corrections), and `thread.release`/`thread.reclaim` (stop a thread's
@@ -1264,65 +1264,65 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
 ## The Helm app (WP10)
 
 A native desktop window for Helm, written in Rust with [Rune](https://github.com/anomalyco/rune)
-(`app/`). It replaces the terminal bridge as the place you talk to Helm. The terminal bridge
-(`helm`) still works; the two take turns on the same bridge session.
+(`app/`). It replaces the terminal Dispatch as the place you talk to Helm. The terminal Dispatch
+(`helm`) still works; the two take turns on the same Dispatch session.
 
 ```text
- Helm app (Rust, Rune)            one window: captains · bridge chat · digest · threads
-  │ JSON-RPC, role cli            bridge.* (chat) + status/captain/thread/digest/events (state)
+ Helm app (Rust, Rune)            one window: captains · Dispatch chat · digest · threads
+  │ JSON-RPC, role cli            dispatch.* (chat) + status/captain/thread/digest/events (state)
 ┌─▼──────────────────────────── helmd ────────────────────────────────┐
-│ bridge host (src/daemon/bridge-host/)                               │
-│   one hosted bridge: pi --mode rpc, HELM_ROLE=bridge, same session  │
+│ Dispatch host (src/daemon/dispatch-host/)                           │
+│   hosted Dispatch: pi --mode rpc, HELM_ROLE=dispatch, same session  │
 │   streams its turn, forwards its dialogs and notices to the app     │
 │ supervisor, captains, crew … (unchanged)                            │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-**Routing lives in helmd.** The app is a thin client: it sends what you type with `bridge.send`
-and never decides where a message goes. helmd's *bridge host* runs the bridge itself as one more
-supervised Pi child (`pi --mode rpc --session <file>` in `$HELM_HOME/bridge`, `HELM_ROLE=bridge`,
+**Routing lives in helmd.** The app is a thin client: it sends what you type with `dispatch.send`
+and never decides where a message goes. helmd's *Dispatch host* runs Dispatch itself as one more
+supervised Pi child (`pi --mode rpc --session <file>` in `$HELM_HOME/dispatch`, `HELM_ROLE=dispatch`,
 the Helm extension, `pi.extraArgs`), so the router, the classifier (which needs Pi's model
-registry and credentials), escalation to the bridge model, the bridge commands (`/captain`, `/to`,
-`/reroute`, `/digest`, …) and catch-up are the same code as in the terminal. The hosted bridge's
-session is the terminal bridge's session: the newest `*.jsonl` in `bridge/sessions/` (what
+registry and credentials), escalation to the Dispatch model, the Dispatch commands (`/captain`, `/to`,
+`/reroute`, `/digest`, …) and catch-up are the same code as in the terminal. The hosted Dispatch's
+session is the terminal Dispatch's session: the newest `*.jsonl` in `dispatch/sessions/` (what
 `--continue` picks), or a new file there. The model follows the launcher's rule
-(`bridge/launch.json`: `models.bridge` and `models.bridgeThinking` are passed only for a new
+(`dispatch/launch.json`: `models.dispatch` and `models.dispatchThinking` are passed only for a new
 session or a changed config value).
 
 **One writer.** Two Pi processes must never append to the same session file. The host does not
-start its bridge while another `bridge` connection is signed in (a terminal bridge; the host knows
-its own child by pid), and `bridge.open` fails with `Conflict` saying so. The `helm` launcher calls
-`bridge.state` first and refuses while the host's bridge runs (`helm` tells you to close the app
-or run `helm bridge stop`).
+start its Dispatch while another `dispatch` connection is signed in (a terminal Dispatch; the host knows
+its own child by pid), and `dispatch.open` fails with `Conflict` saying so. The `helm` launcher calls
+`dispatch.state` first and refuses while the host's Dispatch runs (`helm` tells you to close the app
+or run `helm dispatch stop`).
 
-**Lifetime.** The host starts its bridge on `bridge.open` (the app calls it on start) and keeps it
-while any client is subscribed (`bridge.subscribe`), so captain replies appear as they happen.
-`limits.idleStopSeconds` after the last subscriber left and the bridge settled, it stops the
-process; the next `bridge.open` continues the session, and the bridge's catch-up shows what was
-missed. A crashed bridge is not restarted on its own: the next `bridge.open` or `bridge.send`
+**Lifetime.** The host starts its Dispatch on `dispatch.open` (the app calls it on start) and keeps it
+while any client is subscribed (`dispatch.subscribe`), so captain replies appear as they happen.
+`limits.idleStopSeconds` after the last subscriber left and Dispatch settled, it stops the
+process; the next `dispatch.open` continues the session, and Dispatch's catch-up shows what was
+missed. A crashed Dispatch is not restarted on its own: the next `dispatch.open` or `dispatch.send`
 starts it.
 
-**Methods** (role `cli`; the hosted bridge itself may not call them):
+**Methods** (role `cli`; the hosted Dispatch itself may not call them):
 
 | Method | Does |
 | --- | --- |
-| `bridge.state` | The host's state without starting anything: `status` (`stopped`, `starting`, `ready`, `error`), `busy`, session file, open dialogs, recent notices, status lines. |
-| `bridge.open` | Start the bridge if needed; returns the state. |
-| `bridge.send { text, behavior?, images? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. `images` (base64, see Images) go as image content, or as stored file paths appended to a slash command; with images, `text` may be empty. Returns Pi's disposition (`handled` = the router consumed it). |
-| `bridge.read { sinceEntryId?, limit? }` | The bridge transcript from the session file: user (with `images`, stored references), assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
-| `bridge.abort` | Abort the bridge model's turn. |
-| `bridge.respond { dialogId, answer }` | Answer a dialog the bridge asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
-| `bridge.new` | Start a new bridge session (Pi's `new_session`; the bridge asks to confirm through a dialog). |
-| `bridge.stop` | Stop the hosted bridge process (`helm bridge stop`, to hand the session to the terminal). |
-| `bridge.subscribe` / `bridge.unsubscribe` | Stream `bridge.event` notifications to this connection. |
+| `dispatch.state` | The host's state without starting anything: `status` (`stopped`, `starting`, `ready`, `error`), `busy`, session file, open dialogs, recent notices, status lines. |
+| `dispatch.open` | Start Dispatch if needed; returns the state. |
+| `dispatch.send { text, behavior?, images? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. `images` (base64, see Images) go as image content, or as stored file paths appended to a slash command; with images, `text` may be empty. Returns Pi's disposition (`handled` = the router consumed it). |
+| `dispatch.read { sinceEntryId?, limit? }` | The Dispatch transcript from the session file: user (with `images`, stored references), assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
+| `dispatch.abort` | Abort the Dispatch model's turn. |
+| `dispatch.respond { dialogId, answer }` | Answer a dialog Dispatch asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
+| `dispatch.new` | Start a new Dispatch session (Pi's `new_session`; Dispatch asks to confirm through a dialog). |
+| `dispatch.stop` | Stop the hosted Dispatch process (`helm dispatch stop`, to hand the session to the terminal). |
+| `dispatch.subscribe` / `dispatch.unsubscribe` | Stream `dispatch.event` notifications to this connection. |
 
-`bridge.event` notifications are **not** written to `events.jsonl` (they are a live view of one
+`dispatch.event` notifications are **not** written to `events.jsonl` (they are a live view of one
 process, and the transcript is in the session file): `state` (the host state changed), `changed`
 (the session file grew: read from your cursor), `stream` (the text of the assistant message being
-written so far, at most ~20 per second; `stream` with `done` when it ends), `tool` (a bridge tool
+written so far, at most ~20 per second; `stream` with `done` when it ends), `tool` (a Dispatch tool
 started or ended), `notice` (`ui.notify`: the output of `/captain list`, `/helm-doctor`, warnings),
 `status` (`ui.setStatus` lines such as the router's last decision), `dialog` and `dialogClosed`.
-A dialog waits for the first `bridge.respond` from any subscriber, and is cancelled when no client
+A dialog waits for the first `dispatch.respond` from any subscriber, and is cancelled when no client
 is subscribed or nobody answers within 10 minutes.
 
 **The app** (`app/`, Cargo workspace, crate `helm-app`): a socket client (`HELM_SOCKET`, else
@@ -1330,36 +1330,36 @@ is subscribed or nobody answers within 10 minutes.
 responses and notifications to the UI with `AppHandle::update`), and a Rune window built from
 rune-kit's shell with the OpenCode theme:
 
-- **Sidebar:** the bridge (with `⚑ N` while N needs-you items wait), then each captain with its
+- **Sidebar:** Dispatch (with `⚑ N` while N needs-you items wait), then each captain with its
   state, headline, and count of unanswered needs-you items;
   footer with helmd's state, running and waiting threads, and total cost. The cost is a button
   (hover fill, pointer, tooltip) that opens the Costs view.
-- **Bridge pane:** the transcript (user messages, the bridge model's answers as Markdown, routing
+- **Dispatch pane:** the transcript (user messages, the Dispatch model's answers as Markdown, routing
   lines, captain replies as Markdown cards, needs-you cards with each item's state now from
   `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`app/src/needs.rs`
   `card`), answer markers, notices), the needs-you strip and the answer panel (see "Answering
   needs-you items"), the live stream of the
-  bridge model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
+  Dispatch model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
   Images pasted (⌘V: a screenshot, or image files copied in Finder) or dropped on the composer
   wait above the field as thumbnails with a remove button and go with the message
-  (`bridge.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
-  messages the bridge model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
+  (`dispatch.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
+  messages the Dispatch model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
   opens one larger.
 - **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
   with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
-  `/to <captain> …` through the bridge, so routing log and replies work as in the chat.
+  `/to <captain> …` through Dispatch, so routing log and replies work as in the chat.
 - **Settings** (⌘, or the sidebar footer, `app/src/settings.rs`): the classifier credentials
   through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
   `TextEdit`, cleared after saving), each candidate's credential status, and Test, which sends
-  `/helm-doctor --live` through `bridge.send` and shows the doctor notice it answers with.
+  `/helm-doctor --live` through `dispatch.send` and shows the doctor notice it answers with.
 - **Costs** (`app/src/costs.rs`): `usage.summary` for a range picked with a segmented control
   (today, 7 days, 30 days, all time): the total with token counts and the cache-read share, a bar
   per day or hour (tooltip per bar), by-role and by-model share bars, and rune-kit tables of the
   top captains and threads, sorted by cost and sortable by any column; a thread row opens the
   thread panel, a captain row its pane. It reloads on a finished turn while open.
-- **Dialogs** the bridge asks are shown as modal sheets; **notices** inline in the chat.
+- **Dialogs** Dispatch asks are shown as modal sheets; **notices** inline in the chat.
 - It refreshes captains and digests from `events.subscribe` (from the head; history is the
-  bridge transcript's job) and re-reads the transcript on `changed`.
+  Dispatch transcript's job) and re-reads the transcript on `changed`.
 - If helmd is not running and was not stopped on purpose, the app starts it with `helm daemon
   start` (the `helm` next to the checkout it was built from, else on `PATH`; `HELM_BIN`
   overrides). Every app build has Rune's headless tooling and scenes with sample data
@@ -1372,10 +1372,10 @@ rune-kit's shell with the OpenCode theme:
 ```json
 {
   "models": {
-    "bridge": "anthropic/claude-sonnet-5-5",
+    "dispatch": "anthropic/claude-sonnet-5-5",
     "captain": "anthropic/claude-opus-5-5",
     "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" },
-    "bridgeThinking": "low"
+    "dispatchThinking": "low"
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
@@ -1383,13 +1383,13 @@ rune-kit's shell with the OpenCode theme:
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
-          "cacheRetention": { "captain": "long", "crew": "default", "bridge": "long" } },
+          "cacheRetention": { "captain": "long", "crew": "default", "dispatch": "long" } },
   "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
                   "maxFailures": 2, "waitSeconds": 60,
                   "captain": { "startTokens": 120000, "swapTokens": 160000,
                                "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
                   "crew": { "startTokens": 70000, "swapTokens": 100000 },
-                  "bridge": { "startTokens": 120000, "swapTokens": 160000 } }
+                  "dispatch": { "startTokens": 120000, "swapTokens": 160000 } }
 }
 ```
 
@@ -1398,8 +1398,8 @@ rune-kit's shell with the OpenCode theme:
 `keepRecentTokens`; `startTokens` above `swapTokens` is lowered with a warning.
 
 `pi.cacheRetention.<role>` (`long`, `short`, `default`) sets `PI_CACHE_RETENTION` in the
-environment of that role's Pi process (supervisor `ensureChild`, bridge host start): `long` is
-Anthropic's 1-hour prompt cache (writes 2x base input, not 1.25x). Captain and bridge default to
+environment of that role's Pi process (supervisor `ensureChild`, Dispatch host start): `long` is
+Anthropic's 1-hour prompt cache (writes 2x base input, not 1.25x). Captain and Dispatch default to
 `long`, crew to `default` (Pi's 5 minutes).
 
 *Idle compaction* (`compaction.captain.idleCompactMinutes`, `idleCompactMinTokens`): the supervisor
@@ -1410,9 +1410,9 @@ runner's lock and only if no run is tracked, it starts the child if needed, read
 `compact` command (the compaction hook applies the held summary, or with none held and none in flight starts one with `compaction.model` and waits for it, up to `waitSeconds`), then stops a
 child it started. Once per idle period; in memory only.
 
-`models.bridgeThinking` (optional, a Pi thinking level `off`…`max`) is the bridge's thinking
-level; unset, the bridge keeps Pi's default or whatever was chosen in the session. Only the
-launcher reads it (see Bridge commands and tools). *WP9:* it is part of the shared config type
+`models.dispatchThinking` (optional, a Pi thinking level `off`…`max`) is Dispatch's thinking
+level; unset, Dispatch keeps Pi's default or whatever was chosen in the session. Only the
+launcher reads it (see Dispatch commands and tools). *WP9:* it is part of the shared config type
 and parser, so an invalid value is a warning like any other; `limits.maxRunningThreads` and
 `limits.maxCrewPerCaptain` below 1 are refused with a warning (0 stopped all work silently);
 unknown keys are reported (`unknown key limits.maxCrew (ignored)`); and `helm` prints config
@@ -1422,7 +1422,7 @@ Supervisor; they must be above 0). helmd reads `config.json` once, at start: cha
 restart helmd (`helm daemon stop`). `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
-every Pi command line Helm starts (the bridge and children); `pi.captainArgs` and `pi.crewArgs`
+every Pi command line Helm starts (Dispatch and children); `pi.captainArgs` and `pi.crewArgs`
 (WP7) are appended after them for captain or crew children only (see "The user's Pi setup in
 children"). `attachments` limits the images of one message (see Images; keep `maxTotalBytes`
 below 28 MiB, or the base64 request passes helmd's 40 MiB line limit). A field of the wrong type
@@ -1456,7 +1456,7 @@ a captain a way to do work itself instead of delegating.
 crew thread is a full Pi session with the user's tools, skills, and MCP servers) and nothing
 in it blocked a child. Users who want lean threads set `pi.captainArgs` (captains coordinate
 and rarely need the user's coding extensions, e.g. `["--no-extensions", "--no-mcp"]`) or
-`pi.crewArgs`; `pi.extraArgs` also applies to the bridge. Explicit `-e` paths (Helm's own
+`pi.crewArgs`; `pi.extraArgs` also applies to Dispatch. Explicit `-e` paths (Helm's own
 extension) still load with `--no-extensions`.
 
 *WP9, end-to-end with the tester's setup* (Pi 1.6.0; context-mode, pi-lens, web access, a todo
@@ -1481,10 +1481,10 @@ a child killed from outside).
   in `files` and builds it in `prepack`; Pi's packages are optional peer dependencies, since Pi
   provides them to the extension at runtime and npm would otherwise install all of Pi.
   *Verified:* `npm pack` and `npm install -g --prefix <temp>` give a `helm` that runs `doctor`,
-  the bridge, and a captain from `dist/`. A first run with an empty `HELM_HOME` creates the
-  state directory, starts helmd, and opens the bridge with the default models.
+  Dispatch, and a captain from `dist/`. A first run with an empty `HELM_HOME` creates the
+  state directory, starts helmd, and opens Dispatch with the default models.
 - *Verified:* Pi itself is a compiled Bun binary (`process.versions.bun` is set inside
-  extensions and `process.execPath` is `pi`), so the bridge starts helmd with `node` from PATH
+  extensions and `process.execPath` is `pi`), so Dispatch starts helmd with `node` from PATH
   (or `HELM_NODE`), never with `process.execPath`. Pi loads the extension's `.ts` files,
   including `.ts` import specifiers and `import.meta.url`, without a build.
 - mise pins the tools and defines the tasks; `mise run check` runs typecheck, lint, tests, and

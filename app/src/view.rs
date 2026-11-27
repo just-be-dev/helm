@@ -1,7 +1,7 @@
 //! The window: rune-kit's shell (sidebar, main pane, inspector) in the OpenCode theme.
 //!
-//! - Sidebar: the bridge, then each captain (state, headline, needs-you count); helmd's state below.
-//! - Main: the bridge transcript and composer, or a captain's digest and threads.
+//! - Sidebar: Dispatch, then each captain (state, headline, needs-you count); helmd's state below.
+//! - Main: the Dispatch transcript and composer, or a captain's digest and threads.
 //! - Inspector: a thread's transcript.
 
 use rune::{Align, Color, Cx, El, Icon, ScrollSpec, Side, Tx, col, el, row, text};
@@ -18,8 +18,8 @@ use crate::client::Link;
 use crate::mention::{Address, RowKind};
 use crate::needs::{self, ItemState};
 use crate::protocol::{
-    AnswerDetails, BridgeDialog, BridgeItem, BridgeNotice, CaptainDigest, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails,
-    Thread, details,
+    AnswerDetails, CaptainDigest, DispatchDialog, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails,
+    RoutedDetails, Thread, details,
 };
 use crate::state::{App, Entry, View};
 use crate::ui::{self, plain};
@@ -68,24 +68,24 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {
-        View::Bridge => bridge_pane(s, k),
+        View::Dispatch => dispatch_pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
         View::Costs => crate::costs::costs_pane(s, k),
     };
     let title = match &s.view {
-        View::Bridge => "Bridge".to_string(),
+        View::Dispatch => "Dispatch".to_string(),
         View::Captain(id) => captain_name(s, id),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
     };
     let mut toolbar = Toolbar::new().title(title);
-    if s.view == View::Bridge {
-        if s.bridge.busy {
+    if s.view == View::Dispatch {
+        if s.dispatch.busy {
             toolbar = toolbar.trailing(
                 IconButton::new(&STOP)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("Stop the bridge model")
+                    .label("Stop the Dispatch model")
                     .help("Stop")
                     .on_press(|s: &mut App| s.abort())
                     .build(k)
@@ -106,8 +106,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .trailing(
                 IconButton::new(&PLUS)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("New bridge session")
-                    .help("New bridge session")
+                    .label("New Dispatch session")
+                    .help("New Dispatch session")
                     .on_press(|s: &mut App| s.new_session())
                     .build(k)
                     .key("toolbar-new"),
@@ -115,10 +115,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     mention_popup(s, k, &mut layer);
     image_viewer(s, k, &mut layer);
-    for dialog in s.bridge.dialogs.iter().take(1) {
+    for dialog in s.dispatch.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
-    if s.bridge.dialogs.is_empty() {
+    if s.dispatch.dialogs.is_empty() {
         need_sheet(s, k, &mut layer);
     }
     let shell = SplitView::new(main)
@@ -165,32 +165,32 @@ fn money(usd: f64) -> String {
 // ---------------------------------------------------------------- sidebar
 
 fn sidebar(s: &App, k: &Kit) -> El {
-    let bridge_detail = if s.bridge.busy {
+    let dispatch_detail = if s.dispatch.busy {
         "thinking…".to_string()
-    } else if let Some(line) = s.bridge.status_lines.get("helm-router") {
+    } else if let Some(line) = s.dispatch.status_lines.get("helm-router") {
         line.clone()
     } else {
-        match s.bridge.status.as_str() {
+        match s.dispatch.status.as_str() {
             "ready" => "ready".into(),
             "starting" => "starting…".into(),
             "error" => "stopped with an error".into(),
             _ => "not running".into(),
         }
     };
-    let mut bridge = SidebarRow::new("Bridge")
+    let mut dispatch = SidebarRow::new("Dispatch")
         .icon(&CHAT)
-        .subtitle(bridge_detail)
+        .subtitle(dispatch_detail)
         .height(44.0)
-        .selected(s.view == View::Bridge)
-        .on_select(|s: &mut App, _| s.select(View::Bridge));
+        .selected(s.view == View::Dispatch)
+        .on_select(|s: &mut App, _| s.select(View::Dispatch));
     let open_needs = needs::open_count(s.captain_digests());
     if open_needs > 0 {
-        bridge = bridge.badge(format!("⚑ {open_needs}"));
+        dispatch = dispatch.badge(format!("⚑ {open_needs}"));
     }
-    if s.bridge.busy {
-        bridge = bridge.status(RowStatus::Busy);
-    } else if !s.bridge.dialogs.is_empty() || open_needs > 0 {
-        bridge = bridge.status(RowStatus::Attention);
+    if s.dispatch.busy {
+        dispatch = dispatch.status(RowStatus::Busy);
+    } else if !s.dispatch.dialogs.is_empty() || open_needs > 0 {
+        dispatch = dispatch.status(RowStatus::Attention);
     }
     let captains: Vec<&CaptainDigest> =
         s.status.as_ref().map(|st| st.captains.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
@@ -207,7 +207,7 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .header_gap(4.0)
         .header_padding(0.0, 12.0)
         .row_gap(4.0)
-        .header(bridge.build(k).key("nav-bridge"))
+        .header(dispatch.build(k).key("nav-dispatch"))
         .section(section)
         .footer(footer(s, k))
         .build(k)
@@ -335,13 +335,13 @@ fn cost_counter(s: &App, k: &Kit, usd: f64) -> El {
         .child(text("›").font(k.ty.small).color(k.c.text_faint))
 }
 
-// ---------------------------------------------------------------- bridge pane
+// ---------------------------------------------------------------- Dispatch pane
 
-fn bridge_pane(s: &App, k: &Kit) -> El {
+fn dispatch_pane(s: &App, k: &Kit) -> El {
     let mut list = col().key("transcript-items").w_full().gap(14.0).px(28.0).py(20.0);
     let timeline = s.timeline();
     if timeline.is_empty() && s.stream.is_none() {
-        list = list.child(empty_bridge(s, k));
+        list = list.child(empty_dispatch(s, k));
     }
     for (i, entry) in timeline.iter().enumerate() {
         let view = match entry {
@@ -354,7 +354,7 @@ fn bridge_pane(s: &App, k: &Kit) -> El {
     }
     if let Some(stream) = &s.stream {
         list = list.child(stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref()));
-    } else if s.bridge.busy {
+    } else if s.dispatch.busy {
         list = list.child(working(k, s.tool.as_deref()));
     }
     let transcript = col()
@@ -365,7 +365,7 @@ fn bridge_pane(s: &App, k: &Kit) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
-    let mut pane = col().key("bridge-pane").w_full().h_full().min_h(0.0).child(transcript);
+    let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(transcript);
     if let Some(strip) = needs_strip(s, k) {
         pane = pane.child(strip);
     }
@@ -635,7 +635,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn empty_bridge(s: &App, k: &Kit) -> El {
+fn empty_dispatch(s: &App, k: &Kit) -> El {
     let lead = if s.status.as_ref().is_some_and(|st| !st.captains.is_empty()) {
         "Say what you need. Helm sends it to the captain it belongs to, or asks."
     } else {
@@ -715,7 +715,7 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
             None => "classifier".into(),
         },
-        "escalation" => "bridge model".into(),
+        "escalation" => "Dispatch model".into(),
         "command" => "/to".into(),
         "address" => "addressed".into(),
         other => other.to_string(),
@@ -739,7 +739,7 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
     line
 }
 
-fn item_view(s: &App, k: &Kit, item: &BridgeItem) -> Option<El> {
+fn item_view(s: &App, k: &Kit, item: &DispatchItem) -> Option<El> {
     let key = format!("item-{}", item.entry_id);
     match item.role.as_str() {
         "user" => Some(user_bubble(s, k, key, &item.text, &item.images)),
@@ -770,7 +770,7 @@ fn item_view(s: &App, k: &Kit, item: &BridgeItem) -> Option<El> {
     }
 }
 
-fn assistant_view(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
+fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
     let tools = item.tool_calls.clone().unwrap_or_default();
     let failed = item.stop_reason.is_some();
     if item.text.is_empty() && !failed && (!s.show_tools || tools.is_empty()) {
@@ -789,7 +789,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El
     }
     if failed {
         let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
-        let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The bridge model failed: {why}") };
+        let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Dispatch model failed: {why}") };
         c = c.child(ui::para(text(label).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
     }
     Some(c)
@@ -803,7 +803,7 @@ fn speaker(k: &Kit, name: &str, tag: Option<El>) -> El {
     r
 }
 
-fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
+fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
     match item.custom_type.as_deref()? {
         "helm-routed" => {
             let d: RoutedDetails = details(item).unwrap_or_default();
@@ -844,7 +844,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &BridgeItem) -> Option<El> {
             Some(needs_card(k, key, &d, &card))
         }
         "helm-answer" => {
-            // The answer shows inside its card; this marks when (bridge_pane hides it right
+            // The answer shows inside its card; this marks when (dispatch_pane hides it right
             // under the card) and scrolls back to the card.
             let d: AnswerDetails = details(item).unwrap_or_default();
             Some(answer_marker(k, key, &d, None))
@@ -972,7 +972,7 @@ fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<Strin
         .collect::<Vec<_>>()
         .join(" — ");
     let r#where = match d.by.as_deref() {
-        Some("helm-bridge") => " in the terminal",
+        Some("helm-dispatch") => " in the terminal",
         Some("helm-cli") => " with helm answer",
         _ => "",
     };
@@ -1000,7 +1000,7 @@ fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<Strin
 
 /// The marker of a `helm-answer` at `index` of the timeline: None when the card holding the
 /// answer is right above it (the card says it all), else the marker pointing at that card.
-fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &BridgeItem) -> Option<El> {
+fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &DispatchItem) -> Option<El> {
     let d: AnswerDetails = details(item).unwrap_or_default();
     let holds = |e: &Entry<'_>| match e {
         Entry::Item(i) if i.custom_type.as_deref() == Some("helm-needs-you") => {
@@ -1020,7 +1020,7 @@ fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &BridgeItem
     Some(answer_marker(k, format!("item-{}", item.entry_id), &d, card_key))
 }
 
-/// The mark of a crew lifecycle notice (the bridge's renderer uses the same).
+/// The mark of a crew lifecycle notice (Dispatch's renderer uses the same).
 fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     match lifecycle {
         "started" => ("▸", k.c.text_accent),
@@ -1039,7 +1039,7 @@ fn level_color(k: &Kit, level: &str) -> Color {
     }
 }
 
-fn notice_view(k: &Kit, n: &BridgeNotice) -> El {
+fn notice_view(k: &Kit, n: &DispatchNotice) -> El {
     let ink = level_color(k, &n.level);
     let multi = n.text.contains('\n');
     let body = text(n.text.clone()).font(if multi { k.ty.small.mono() } else { k.ty.small }).color(k.c.text_muted).wrap_anywhere().selectable(true);
@@ -1101,14 +1101,14 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
     if let Some(err) = &s.attachments.error {
         actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).grow(1.0).shrink());
-    } else if let Some(err) = &s.bridge_error {
+    } else if let Some(err) = &s.dispatch_error {
         actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).grow(1.0).shrink());
-        if s.connected() && s.bridge.status != "ready" {
+        if s.connected() && s.dispatch.status != "ready" {
             actions = actions.child(
                 Button::new("Retry")
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
-                    .on_press(|s: &mut App| s.retry_bridge())
+                    .on_press(|s: &mut App| s.retry_dispatch())
                     .build(k)
                     .key("retry"),
             );
@@ -1125,12 +1125,12 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     } else {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),
-            View::Bridge => s.bridge.status_lines.get("helm-router").cloned().unwrap_or_default(),
+            View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
             View::Settings | View::Costs => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
     }
-    if s.bridge.busy && s.view == View::Bridge {
+    if s.dispatch.busy && s.view == View::Dispatch {
         actions = actions.child(
             Button::new("Stop")
                 .variant(ButtonVariant::Ghost)
@@ -1253,7 +1253,7 @@ fn image_viewer(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// The `@` popup above the bridge composer (see `mention.rs`). It takes no focus: the field keeps
+/// The `@` popup above the Dispatch composer (see `mention.rs`). It takes no focus: the field keeps
 /// typing, and its `on_key` moves the highlight, inserts (Tab, Enter) and closes (Esc).
 fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some((query, rows)) = s.mention() else { return };
@@ -1582,7 +1582,7 @@ fn now_block(k: &Kit, a: &activity::ThreadActivity) -> El {
 
 // ---------------------------------------------------------------- dialogs
 
-fn dialog_sheet(s: &App, k: &Kit, d: &BridgeDialog, layer: &mut Vec<El>) {
+fn dialog_sheet(s: &App, k: &Kit, d: &DispatchDialog, layer: &mut Vec<El>) {
     let mut body = col().gap(8.0).w_full().px(16.0).pb(16.0);
     match d.method.as_str() {
         "select" => {
@@ -1704,7 +1704,7 @@ mod tests {
     fn emptied_needs_you_item_renders_nothing() {
         let s = App::default();
         let k = rune_theme_opencode::kit(false);
-        let item: BridgeItem = serde_json::from_value(serde_json::json!({
+        let item: DispatchItem = serde_json::from_value(serde_json::json!({
             "entryId": "e1", "timestamp": "2026-11-24T17:34:01Z", "role": "helm", "customType": "helm-needs-you",
             "text": "Board needs nothing from you now",
             "details": { "captainId": "c1", "captainName": "Board", "items": [], "added": [], "changed": [] }
@@ -1713,7 +1713,7 @@ mod tests {
         assert!(item_view(&s, k, &item).is_none());
     }
 
-    fn helm(id: &str, t: &str, kind: &str, details: serde_json::Value) -> BridgeItem {
+    fn helm(id: &str, t: &str, kind: &str, details: serde_json::Value) -> DispatchItem {
         serde_json::from_value(
             serde_json::json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": kind, "text": "", "details": details }),
         )
@@ -1753,7 +1753,7 @@ mod tests {
             "helm-answer",
             serde_json::json!({ "captainId": "helm", "captainName": "Helm", "itemId": "m", "itemText": "Merge?", "option": "Merge" }),
         );
-        let between: BridgeItem =
+        let between: DispatchItem =
             serde_json::from_value(serde_json::json!({ "entryId": "u", "timestamp": "2026-11-24T17:30:30Z", "role": "user", "text": "hi" })).unwrap();
         let adjacent = [Entry::Item(&card), Entry::Item(&answer)];
         assert!(answer_entry(k, &adjacent, 1, &answer).is_none(), "right under its card: the card says it");

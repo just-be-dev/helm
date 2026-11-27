@@ -118,7 +118,7 @@ describe("daemon.restart", () => {
 
 	it("is the user's: captain and crew connections may not call it", async () => {
 		const { METHOD_ROLES } = await import("../../src/protocol/methods.ts");
-		assert.deepEqual(METHOD_ROLES["daemon.restart"], ["bridge", "cli"]);
+		assert.deepEqual(METHOD_ROLES["daemon.restart"], ["dispatch", "cli"]);
 	});
 });
 

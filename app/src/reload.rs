@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::Dispatch;
+use crate::client::ToUi;
 use crate::state::{App, View};
 
 /// How often the watcher looks at the executable.
@@ -98,7 +98,7 @@ pub fn decide(i: Inputs<'_>) -> Decision {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Restore {
-    /// "bridge", "captain" or "settings".
+    /// "dispatch", "captain" or "settings".
     pub view: String,
     pub captain: Option<String>,
     pub thread: Option<String>,
@@ -111,7 +111,7 @@ pub struct Restore {
 
 impl Default for Restore {
     fn default() -> Self {
-        Restore { view: "bridge".into(), captain: None, thread: None, draft: String::new(), sidebar_open: true, show_tools: false, written: 0 }
+        Restore { view: "dispatch".into(), captain: None, thread: None, draft: String::new(), sidebar_open: true, show_tools: false, written: 0 }
     }
 }
 
@@ -122,7 +122,7 @@ fn unix_now() -> u64 {
 impl Restore {
     pub fn capture(s: &App) -> Self {
         let (view, captain) = match &s.view {
-            View::Bridge => ("bridge", None),
+            View::Dispatch => ("dispatch", None),
             View::Captain(id) => ("captain", Some(id.clone())),
             View::Settings => ("settings", None),
             View::Costs => ("costs", None),
@@ -143,7 +143,8 @@ impl Restore {
             ("captain", Some(id)) => View::Captain(id.clone()),
             ("settings", _) => View::Settings,
             ("costs", _) => View::Costs,
-            _ => View::Bridge,
+            // "dispatch", and "bridge" (its name in a restore file from before the rename).
+            _ => View::Dispatch,
         };
         if let Some(id) = &self.thread {
             s.thread = Some(crate::state::OpenThread { id: id.clone(), ..Default::default() });
@@ -201,7 +202,7 @@ impl Reload {
 }
 
 /// Watch the executable; after it changes, tick the app every `POLL` so it can decide.
-pub fn watch(exe: PathBuf, dispatch: Dispatch<App>) {
+pub fn watch(exe: PathBuf, to_ui: ToUi<App>) {
     let Some(first) = stamp(&exe) else { return };
     let _ = thread::Builder::new().name("helm-app-reload".into()).spawn(move || {
         loop {
@@ -209,7 +210,7 @@ pub fn watch(exe: PathBuf, dispatch: Dispatch<App>) {
             let now = stamp(&exe);
             // A missing file is an install in progress: look again next time.
             if now.is_some() && now != Some(first) {
-                dispatch(Box::new(|s: &mut App, _| s.on_reload_tick()));
+                to_ui(Box::new(|s: &mut App, _| s.on_reload_tick()));
             }
         }
     });
@@ -228,7 +229,7 @@ impl App {
             draft: &draft,
             draft_idle,
             sending: self.sending,
-            dialog_open: !self.bridge.dialogs.is_empty(),
+            dialog_open: !self.dispatch.dialogs.is_empty(),
             settings_dirty: self.settings.edits.values().any(|e| !e.text.is_empty()),
         };
         match decide(inputs) {

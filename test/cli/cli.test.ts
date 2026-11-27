@@ -341,11 +341,11 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /board-7: removed \/wt\/board\/board-7, deleted helm\/board\/board-7/u);
 	});
 
-	it("opens the bridge: real pi, bridge cwd and session dir, --continue, bridge model, extension, role", async () => {
+	it("opens Dispatch: real pi, dispatch cwd and session dir, --continue, Dispatch model, extension, role", async () => {
 		const pi = writeFakePi(join(fakeDir, "bin"));
 		writeFileSync(
 			join(helm.home, "config.json"),
-			JSON.stringify({ models: { bridge: "anthropic/claude-haiku-4-5" }, pi: { extraArgs: ["--no-mcp"] } }),
+			JSON.stringify({ models: { dispatch: "anthropic/claude-haiku-4-5" }, pi: { extraArgs: ["--no-mcp"] } }),
 		);
 		const paths = helmPaths(helm.home, env);
 		const io = captureIO({
@@ -358,7 +358,7 @@ describe("CLI against helmd", () => {
 		const got = JSON.parse(readFileSync(env.FAKE_PI_OUT as string, "utf8"));
 		assert.deepEqual(got.argv, [
 			"--session-dir",
-			paths.bridgeSessions,
+			paths.dispatchSessions,
 			"--continue",
 			"--model",
 			"anthropic/claude-haiku-4-5",
@@ -368,9 +368,9 @@ describe("CLI against helmd", () => {
 			"--thinking",
 			"high",
 		]);
-		assert.equal(got.cwd, paths.bridgeDir);
+		assert.equal(got.cwd, paths.dispatchDir);
 		assert.deepEqual(got.env, {
-			HELM_ROLE: "bridge",
+			HELM_ROLE: "dispatch",
 			HELM_HOME: helm.home,
 			HELM_TOKEN: null,
 			HELM_PI_BIN: pi,
@@ -379,7 +379,7 @@ describe("CLI against helmd", () => {
 		});
 	});
 
-	it("passes --model and --thinking only for a new bridge session or when config changed them", async () => {
+	it("passes --model and --thinking only for a new Dispatch session or when config changed them", async () => {
 		writeFakePi(join(fakeDir, "bin"));
 		const paths = helmPaths(helm.home, env);
 		const config = (models: Record<string, string>) =>
@@ -392,24 +392,24 @@ describe("CLI against helmd", () => {
 		const flags = (argv: string[]) =>
 			["--model", "--thinking"].flatMap((f) => (argv.includes(f) ? [f, argv[argv.indexOf(f) + 1]] : []));
 
-		config({ bridge: "anthropic/claude-haiku-4-5", bridgeThinking: "low" });
+		config({ dispatch: "anthropic/claude-haiku-4-5", dispatchThinking: "low" });
 		assert.deepEqual(flags(await launch()), ["--model", "anthropic/claude-haiku-4-5", "--thinking", "low"], "new");
-		assert.deepEqual(JSON.parse(readFileSync(join(paths.bridgeDir, "launch.json"), "utf8")), {
+		assert.deepEqual(JSON.parse(readFileSync(join(paths.dispatchDir, "launch.json"), "utf8")), {
 			model: "anthropic/claude-haiku-4-5",
 			thinking: "low",
 		});
 		// Pi wrote the session; the user may have switched models with /model since.
-		mkdirSync(paths.bridgeSessions, { recursive: true });
-		writeFileSync(join(paths.bridgeSessions, "2026-01-01_x.jsonl"), "{}\n");
+		mkdirSync(paths.dispatchSessions, { recursive: true });
+		writeFileSync(join(paths.dispatchSessions, "2026-01-01_x.jsonl"), "{}\n");
 		assert.deepEqual(flags(await launch()), [], "unchanged config: the session keeps its own model");
-		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "low" });
+		config({ dispatch: "anthropic/claude-sonnet-4-5", dispatchThinking: "low" });
 		assert.deepEqual(flags(await launch()), ["--model", "anthropic/claude-sonnet-4-5"], "the model changed");
-		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "off" });
+		config({ dispatch: "anthropic/claude-sonnet-4-5", dispatchThinking: "off" });
 		assert.deepEqual(flags(await launch()), ["--thinking", "off"], "the thinking level changed");
-		config({ bridge: "anthropic/claude-sonnet-4-5", bridgeThinking: "loud" });
+		config({ dispatch: "anthropic/claude-sonnet-4-5", dispatchThinking: "loud" });
 		assert.deepEqual(flags(await launch()), [], "not a thinking level: ignored");
-		config({ bridge: "anthropic/claude-sonnet-4-5" });
-		assert.deepEqual(flags(await launch()), [], "removing bridgeThinking leaves the session's level alone");
+		config({ dispatch: "anthropic/claude-sonnet-4-5" });
+		assert.deepEqual(flags(await launch()), [], "removing dispatchThinking leaves the session's level alone");
 	});
 
 	it("returns pi's exit code", async () => {
@@ -499,30 +499,30 @@ describe("helm daemon", () => {
 		}
 	});
 
-	it("stays stopped after helm daemon stop: an open bridge and helm status do not start it again", async () => {
-		// WP8 (reproduced live): with a bridge open, `helm daemon stop` was undone within 300 ms by the
-		// bridge's reconnect (ensureDaemon), and the new helmd woke every interrupted captain.
+	it("stays stopped after helm daemon stop: an open Dispatch and helm status do not start it again", async () => {
+		// WP8 (reproduced live): with a Dispatch open, `helm daemon stop` was undone within 300 ms by the
+		// Dispatch's reconnect (ensureDaemon), and the new helmd woke every interrupted captain.
 		const { home, cleanup } = tempHome("helm-d-");
 		const env = testEnv(home);
 		const paths = helmPaths(home, env);
-		const bridge = await (async () => {
+		const dispatch = await (async () => {
 			assert.equal(await runCli(["daemon", "start"], captureIO(env)), 0);
-			return connectHelm({ role: "bridge", home, env });
+			return connectHelm({ role: "dispatch", home, env });
 		})();
 		try {
 			assert.equal(await runCli(["daemon", "stop"], captureIO(env)), 0);
 			await new Promise((resolve) => setTimeout(resolve, 1500));
-			assert.equal(await socketAlive(paths.socket), false, "the bridge did not start helmd again");
+			assert.equal(await socketAlive(paths.socket), false, "Dispatch did not start helmd again");
 			await assert.rejects(runCli(["status"], captureIO(env)), /helmd is stopped/);
 			assert.equal(await socketAlive(paths.socket), false, "helm status did not start it either");
-			// Started on purpose: the bridge reconnects by itself.
+			// Started on purpose: Dispatch reconnects by itself.
 			assert.equal(await runCli(["daemon", "start"], captureIO(env)), 0);
 			const deadline = Date.now() + 10_000;
-			while (bridge.status !== "connected" && Date.now() < deadline)
+			while (dispatch.status !== "connected" && Date.now() < deadline)
 				await new Promise((resolve) => setTimeout(resolve, 100));
-			assert.equal(bridge.status, "connected");
+			assert.equal(dispatch.status, "connected");
 		} finally {
-			await bridge.close();
+			await dispatch.close();
 			await runCli(["daemon", "stop", "--force"], captureIO(env));
 			cleanup();
 		}

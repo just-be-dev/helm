@@ -393,13 +393,13 @@ describe("supervisor: failures and races", () => {
 		});
 		h.clients.push(crew);
 		assert.equal((await crew.request("thread.get", {})).thread.id, "board-1");
-		// The bridge cannot get a token.
-		const viaBridge = await h.client.request("thread.release", {
+		// Dispatch cannot get a token.
+		const viaDispatch = await h.client.request("thread.release", {
 			threadId: "board-captain",
 			heldBy: "x",
 			withToken: true,
 		});
-		assert.equal(viaBridge.token, undefined);
+		assert.equal(viaDispatch.token, undefined);
 		const reclaimed = await cli.request("thread.reclaim", { threadId: "board-1" });
 		assert.equal(reclaimed.thread.state, "idle");
 		assert.equal(reclaimed.thread.heldBy, undefined);

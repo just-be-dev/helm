@@ -169,13 +169,13 @@ describe("review: socket skeleton", () => {
 	});
 
 	// FIXED (review finding #2, medium): a HELM_HOME created before helmd with the umask (as
-	// `helm` did with ensureDir(paths.bridgeDir)) stayed 0755, so events, transcripts, reports and
+	// `helm` did with ensureDir(paths.dispatchDir)) stayed 0755, so events, transcripts, reports and
 	// digests were readable by every local user. helmd now chmods the home to 0700 at start (and
-	// openBridge creates it 0700).
+	// openDispatch creates it 0700).
 	it("FIXED: HELM_HOME ends up private even when it was created 0755 before helmd", async () => {
 		const sub = `${home}/h`;
 		const paths = helmPaths(sub, testEnv(sub));
-		ensureDir(paths.bridgeDir); // what openBridge used to do first: home created with the umask
+		ensureDir(paths.dispatchDir); // what openDispatch used to do first: home created with the umask
 		daemon = await startDaemon({
 			home: sub,
 			env: testEnv(sub),
@@ -200,7 +200,7 @@ describe("review: socket skeleton", () => {
 		const twice = await raw(s, [hello("crew", {}, 1), hello("cli", {}, 2), req(3, "status")], 3);
 		assert.equal(codeOf(twice[0] as never), ErrorCode.Unauthorized);
 		assert.ok(twice[1]?.result, "a failed hello can be followed by a good one");
-		const again = await raw(s, [hello("cli", {}, 1), hello("bridge", {}, 2)], 2);
+		const again = await raw(s, [hello("cli", {}, 1), hello("dispatch", {}, 2)], 2);
 		assert.equal(codeOf(again[1] as never), ErrorCode.InvalidRequest);
 		const junk = await raw(
 			s,
@@ -373,12 +373,12 @@ describe("review: scoping of captain and crew connections", () => {
 		assert.equal((await cap.request("thread.get", { threadId: a.id })).thread.state, "archived");
 	});
 
-	// SOUND: tokens do not leak into events.jsonl or the log; bridge cannot get one.
+	// SOUND: tokens do not leak into events.jsonl or the log; Dispatch cannot get one.
 	it("SOUND: thread.release withToken only for cli; token not in events or log", async () => {
 		h = await boot(home);
 		const { a } = await twoCaptains(h);
-		const viaBridge = await h.client.request("thread.release", { threadId: a.id, heldBy: "t", withToken: true });
-		assert.equal(viaBridge.token, undefined);
+		const viaDispatch = await h.client.request("thread.release", { threadId: a.id, heldBy: "t", withToken: true });
+		assert.equal(viaDispatch.token, undefined);
 		const token = h.ctx.tokens.issue(a.id);
 		assert.ok(!readFileSync(h.daemon.paths.events, "utf8").includes(token));
 		assert.ok(!h.logs.join("\n").includes(token));

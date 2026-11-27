@@ -64,13 +64,13 @@ export interface DaemonContext {
 	 */
 	runtimeStats(): RuntimeStats;
 	setRuntimeStats(provider: () => RuntimeStats): void;
-	/** The identified socket connections right now (WP10: the bridge host checks for a terminal bridge). */
+	/** The identified socket connections right now (WP10: the Dispatch host checks for a terminal Dispatch). */
 	connections(): ConnectionInfo[];
 	/** Begin a clean shutdown (same as the `shutdown` method). */
 	shutdown(reason: string, options?: ShutdownOptions): Promise<void>;
 	/**
 	 * Busy checks, Pi-process recycling, and helmd restarts (now or when idle). The supervisor and
-	 * the bridge host register what they run; live reload and `daemon.restart` use it.
+	 * the Dispatch host register what they run; live reload and `daemon.restart` use it.
 	 */
 	readonly lifecycle: Lifecycle;
 }

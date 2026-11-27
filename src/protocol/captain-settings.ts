@@ -1,5 +1,5 @@
 /**
- * A captain's settings as the user changes them (`/captain set` in the bridge, `helm captain set`
+ * A captain's settings as the user changes them (`/captain set` in Dispatch, `helm captain set`
  * in a shell): its own model and thinking level, the model behind each crew kind, its crew
  * limit, and its charter. Both turn the same options into a `captain.update` patch and print the same summary.
  */

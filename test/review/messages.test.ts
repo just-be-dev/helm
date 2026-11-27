@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
-import { classifierLabels, decideRoute, type RouteCaptain } from "../../src/extension/bridge/router.ts";
+import { classifierLabels, decideRoute, type RouteCaptain } from "../../src/extension/dispatch/router.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { EventLog } from "../../src/store/event-log.ts";
 import { RoutingLog } from "../../src/store/routing-log.ts";
@@ -66,7 +66,7 @@ describe("review: messages and state", () => {
 	});
 
 	// Review finding 2: a captain turn cut short by a helmd restart was resumed with a [helm] note
-	// whose reply carried no inReplyTo, so the bridge (events.ts shows a reply only when
+	// whose reply carried no inReplyTo, so Dispatch (events.ts shows a reply only when
 	// inReplyToUser or needsYouChanged) never showed the answer to the user's message.
 	it("the reply after a restart-interrupted captain turn still answers the user's message", async () => {
 		const world1 = new FakePiWorld();
@@ -94,7 +94,7 @@ describe("review: messages and state", () => {
 		assert.equal(
 			reply.inReplyToUser,
 			true,
-			"the resumed turn answers q1 but the bridge will not show it (inReplyToUser false, no needs-you change)",
+			"the resumed turn answers q1 but Dispatch will not show it (inReplyToUser false, no needs-you change)",
 		);
 		assert.equal(reply.inReplyTo, "q1");
 	});

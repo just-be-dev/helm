@@ -5,7 +5,7 @@
  * keeps, per thread, a plain-language "doing now" line, the run's elapsed time and cost so far,
  * and its last few steps. Nothing of it is written to `events.jsonl`: it is ephemeral, lost on a
  * restart, and pushed only to connections that subscribe (`activity.subscribe`), at most once per
- * `ACTIVITY_THROTTLE_MS`. The bridge draws it in its activity widget and `/activity`; the Helm app
+ * `ACTIVITY_THROTTLE_MS`. Dispatch draws it in its activity widget and `/activity`; the Helm app
  * in its activity strip.
  */
 

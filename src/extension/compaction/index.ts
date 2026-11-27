@@ -1,6 +1,6 @@
 /**
  * Helm's background compaction, wired into Pi (see `controller.ts` for how it works). Registered by
- * the captain, crew and bridge modules with their role. Settings come from helmd's `config.get`
+ * the captain, crew and Dispatch modules with their role. Settings come from helmd's `config.get`
  * (the `compaction` section of config.json), read on first use and again every few minutes.
  */
 
@@ -88,7 +88,7 @@ export function registerCompaction(
 	if (options.onCompacted) deps.onCompacted = options.onCompacted;
 	const log =
 		options.log ??
-		(options.role === "bridge" ? undefined : (message: string) => process.stderr.write(`[helm] ${message}\n`));
+		(options.role === "dispatch" ? undefined : (message: string) => process.stderr.write(`[helm] ${message}\n`));
 	if (log) deps.log = log;
 	const controller = new CompactionController(deps);
 

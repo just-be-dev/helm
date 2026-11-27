@@ -490,7 +490,7 @@ pub fn charters_section(s: &App, k: &Kit) -> El {
         .gap(12.0)
         .child(text("Charters").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("A charter is the account a captain sails under: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their charter's credentials; the bridge uses main. New captains get the charter whose description fits them best (when two or more have one), else the default. Keys are stored in the charter's own auth.json (mode 0600) and never shown again.")
+            text("A charter is the account a captain sails under: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their charter's credentials; Dispatch uses main. New captains get the charter whose description fits them best (when two or more have one), else the default. Keys are stored in the charter's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap_anywhere()

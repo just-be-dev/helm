@@ -5,11 +5,11 @@
  * source of truth is the Pi session files themselves: every assistant message carries its model,
  * token counts and cost, and every compaction (Helm's background summary or Pi's own) carries the
  * usage of the call that wrote it. helmd reads the new part of each session file (threads and the
- * bridge) and appends compact hourly rows to the ledger, so totals survive archived threads,
+ * Dispatch) and appends compact hourly rows to the ledger, so totals survive archived threads,
  * deleted session files and the rotation of `events.jsonl`. Router classifier calls come from
  * `routing.jsonl`; the classifier reports no cost, so they count as calls at $0.
  *
- * Only the user's connections (bridge, CLI, the Helm app) may call `usage.summary`.
+ * Only the user's connections (dispatch, CLI, the Helm app) may call `usage.summary`.
  */
 
 /** Time ranges `usage.summary` accepts. Days are helmd's local days; `today` starts at local midnight. */
@@ -22,13 +22,13 @@ export function isUsageRange(value: unknown): value is UsageRange {
 
 /**
  * What spend is attributed to:
- * - `bridge`: the bridge model (terminal bridge and the app's hosted bridge share its sessions);
+ * - `dispatch`: the Dispatch model (terminal Dispatch and the app's hosted Dispatch share its sessions);
  * - `captain`: captains' own turns;
  * - `crew`: crew threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
  */
-export const USAGE_ROLES = ["bridge", "captain", "crew", "compaction", "classifier"] as const;
+export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "classifier"] as const;
 export type UsageRole = (typeof USAGE_ROLES)[number];
 
 /** Token counts and cost of a group of model calls. */
@@ -60,7 +60,7 @@ export interface UsageByCaptain extends UsageTotals {
 }
 
 export interface UsageByCharter extends UsageTotals {
-	/** Charter id (`main` for captains without one, the bridge and its classifier). */
+	/** Charter id (`main` for captains without one, Dispatch and its classifier). */
 	charterId: string;
 	/** Absent when the charter no longer exists. */
 	name?: string;
@@ -93,7 +93,7 @@ export interface UsageSummaryParams {
 	range?: UsageRange;
 	/** Rows of `byThread` (default 20, at most 200). */
 	topThreads?: number;
-	/** Restrict to one captain (its threads, its compactions; no bridge or classifier). */
+	/** Restrict to one captain (its threads, its compactions; no Dispatch or classifier). */
 	captainId?: string;
 }
 
@@ -196,11 +196,11 @@ export interface UsageTextOptions {
 	/** Rows of the captain and thread lists (default 5 and 10). */
 	captains?: number;
 	threads?: number;
-	/** Leave out the by-day bars (the bridge's compact /costs). */
+	/** Leave out the by-day bars (Dispatch's compact /costs). */
 	trend?: boolean;
 }
 
-/** A plain-text breakdown of a summary: `helm costs` and the bridge's `/costs`. */
+/** A plain-text breakdown of a summary: `helm costs` and Dispatch's `/costs`. */
 export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOptions = {}): string {
 	const t = s.total;
 	const lines: string[] = [];

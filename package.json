@@ -2,7 +2,7 @@
 	"name": "helm",
 	"version": "0.1.0",
 	"private": true,
-	"description": "Helm: a meta-orchestrator built on Pi. One bridge thread, captains, crew threads, and the helmd supervisor.",
+	"description": "Helm: a meta-orchestrator built on Pi. One Dispatch thread, captains, crew threads, and the helmd supervisor.",
 	"type": "module",
 	"license": "MIT",
 	"engines": {

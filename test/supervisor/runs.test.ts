@@ -1,5 +1,5 @@
 /**
- * What an interrupted run hands to its replacement, and what a failed run tells the bridge.
+ * What an interrupted run hands to its replacement, and what a failed run tells Dispatch.
  */
 
 import assert from "node:assert/strict";

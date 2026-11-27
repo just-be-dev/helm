@@ -2,8 +2,8 @@
 /**
  * The `helm` command. `bin/helm` runs this file (from src/ in a checkout, dist/ when installed).
  *
- *   helm                         open the bridge (start helmd if needed, run pi as the bridge)
- *   helm -- <pi args>            open the bridge with extra pi arguments
+ *   helm                         open Dispatch (start helmd if needed, run pi as Dispatch)
+ *   helm -- <pi args>            open Dispatch with extra pi arguments
  *   helm status [--all] [--json]
  *   helm digest [captain] [--json]
  *   helm needs [--json]
@@ -27,10 +27,10 @@ import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
-import { openBridge } from "./bridge.ts";
+import { openDispatch } from "./dispatch.ts";
 import {
 	answerCommand,
-	bridgeCommand,
+	dispatchCommand,
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
@@ -50,8 +50,8 @@ import { openCommand } from "./open.ts";
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
 Usage:
-  helm                          open the bridge (starts helmd if needed)
-  helm -- <pi args>             open the bridge with extra pi arguments
+  helm                          open Dispatch (starts helmd if needed)
+  helm -- <pi args>             open Dispatch with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every captain's headline
   helm digest [captain]         the global digest, or one captain's
   helm costs [captain]          what the spend went to: by role, model, captain, thread, day
@@ -82,7 +82,7 @@ Usage:
                                 thread runs instead of interrupting running turns
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
-  helm bridge status|stop       the bridge helmd hosts for the Helm app (stop hands it to the terminal)
+  helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
 the message; put "--" before a message with words that start with "-".
@@ -138,9 +138,12 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "cancel"],
 	doctor: [],
 	worktrees: ["remove", "all"],
-	bridge: [],
+	dispatch: [],
 	app: [],
 };
+
+/** Command names from before a rename, still accepted and not listed in the usage: old name → current. */
+const COMMAND_ALIASES: Readonly<Record<string, string>> = { bridge: "dispatch" };
 
 function checkOptions(command: string, values: Record<string, unknown>): void {
 	const allowed = COMMAND_OPTIONS[command];
@@ -280,7 +283,7 @@ function daemonCommand(
 export async function runCli(argv: string[], io: CliIO): Promise<number> {
 	// `helm -- <pi args>`: everything after -- goes to pi.
 	const dashDash = argv.indexOf("--");
-	if (dashDash === 0) return openBridge(io, argv.slice(1));
+	if (dashDash === 0) return openDispatch(io, argv.slice(1));
 	if (argv[0] === "send") return send(io, argv.slice(1));
 
 	let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
@@ -296,7 +299,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		io.stdout(`${helmVersion()}\n`);
 		return 0;
 	}
-	const [command, ...rest] = positionals;
+	const [given, ...rest] = positionals;
+	const command = given !== undefined && Object.hasOwn(COMMAND_ALIASES, given) ? COMMAND_ALIASES[given] : given;
 	if (values.help || command === "help") {
 		io.stdout(USAGE);
 		return 0;
@@ -305,7 +309,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 
 	switch (command) {
 		case undefined:
-			return openBridge(io, []);
+			return openDispatch(io, []);
 		case "status":
 			expectArgs(rest, 0, "helm status [--all] [--json]");
 			return statusCommand(io, { json, all });
@@ -375,9 +379,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "app":
 			expectArgs(rest, 0, "helm app");
 			return appCommand(io);
-		case "bridge":
-			expectArgs(rest, 1, "helm bridge status|stop");
-			return bridgeCommand(io, rest[0], { json });
+		case "dispatch":
+			expectArgs(rest, 1, "helm dispatch status|stop");
+			return dispatchCommand(io, rest[0], { json });
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });

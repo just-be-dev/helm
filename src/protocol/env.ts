@@ -1,12 +1,12 @@
 /**
  * Environment variables: the contract between helmd (which starts Pi children), the `helm`
- * launcher (which starts the bridge), and the Helm extension (which reads them).
+ * launcher (which starts Dispatch), and the Helm extension (which reads them).
  */
 
-import type { ExtensionRole } from "./model.ts";
+import { type ExtensionRole, resolveRole } from "./model.ts";
 
 export const ENV = {
-	/** `bridge`, `captain`, or `crew`. Unset: the extension registers nothing. */
+	/** `dispatch`, `captain`, or `crew`. Unset: the extension registers nothing. */
 	role: "HELM_ROLE",
 	/** State directory. Default `~/.helm`. */
 	home: "HELM_HOME",
@@ -24,9 +24,23 @@ export const ENV = {
 	node: "HELM_NODE",
 	/** Pi's prompt-cache retention: "long" asks Anthropic for the 1-hour cache. Set by helmd per role (`pi.cacheRetention`). */
 	cacheRetention: "PI_CACHE_RETENTION",
-	/** "1" in the bridge helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
-	bridgeHosted: "HELM_BRIDGE_HOSTED",
+	/** "1" in the Dispatch that helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
+	dispatchHosted: "HELM_DISPATCH_HOSTED",
 } as const;
+
+/**
+ * The names variables had before Dispatch was renamed (it was "the bridge"), read when the new
+ * name is unset: a Dispatch an older helmd started has them, and keeps them across a `/reload`.
+ */
+export const LEGACY_ENV = {
+	dispatchHosted: "HELM_BRIDGE_HOSTED",
+} as const;
+
+/** Whether this process is the Dispatch helmd hosts for the Helm app (`HELM_DISPATCH_HOSTED`, or its legacy name). */
+export function isHostedDispatch(env: NodeJS.ProcessEnv = process.env): boolean {
+	const value = env[ENV.dispatchHosted] || env[LEGACY_ENV.dispatchHosted];
+	return value === "1";
+}
 
 /**
  * Git variables that point git at a particular repository, index, or object store (git's own
@@ -69,8 +83,10 @@ export interface HelmEnv {
 	token?: string;
 }
 
+/** `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`. */
 export function parseExtensionRole(value: string | undefined): ExtensionRole | undefined {
-	return value === "bridge" || value === "captain" || value === "crew" ? value : undefined;
+	const role = resolveRole(value);
+	return role === "dispatch" || role === "captain" || role === "crew" ? role : undefined;
 }
 
 /** Read the Helm variables from an environment (default `process.env`). Empty strings count as unset. */

@@ -4,14 +4,14 @@
  * `helm daemon restart --when-idle`).
  *
  * "Idle" means no busy check names anything (the supervisor names threads with a run in progress
- * or a turn waiting for a slot; the bridge host names the hosted bridge while it runs or shows a
+ * or a turn waiting for a slot; the Dispatch host names the hosted Dispatch while it runs or shows a
  * dialog) for `quietMs` in a row. The quiet period covers the gap between a crew thread's last
  * turn and the captain turn its report wakes.
  */
 
 import type { PendingRestart } from "../protocol/methods.ts";
 
-/** Names what is busy (thread ids, "bridge"); empty when idle. */
+/** Names what is busy (thread ids, "dispatch"); empty when idle. */
 export type BusyCheck = () => string[];
 
 export interface WhenIdleOptions {

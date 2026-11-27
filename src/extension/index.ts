@@ -1,7 +1,7 @@
 /**
  * Helm Pi extension entry point. One package, three roles chosen by HELM_ROLE:
  *
- * - `bridge`: the user's thread → bridge (WP3) and ui (WP4) modules
+ * - `dispatch`: the user's thread → dispatch (WP3) and ui (WP4) modules
  * - `captain`: a captain child of helmd → captain module (WP5)
  * - `crew`: a crew child of helmd → crew module (WP5)
  * - unset or unknown: registers nothing, so a global install does not change ordinary sessions.
@@ -11,7 +11,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readHelmEnv } from "../protocol/env.ts";
-import { register as registerBridge } from "./bridge/index.ts";
+import { register as registerDispatch } from "./dispatch/index.ts";
 import { register as registerCaptain } from "./captain/index.ts";
 import { createHelmExtension } from "./context.ts";
 import { register as registerCrew } from "./crew/index.ts";
@@ -36,8 +36,8 @@ export default async function helm(pi: ExtensionAPI): Promise<void> {
 	const helmExt = createHelmExtension(env.role, env);
 
 	switch (env.role) {
-		case "bridge":
-			await registerBridge(pi, helmExt);
+		case "dispatch":
+			await registerDispatch(pi, helmExt);
 			await registerUi(pi, helmExt);
 			break;
 		case "captain":

@@ -1,7 +1,7 @@
 # Helm
 
 One chat thread for many agents, built on [Pi](https://pi.dev). You talk in a single Pi thread,
-the **bridge**. A router sends each message to a **captain**: a long-lived Pi agent that owns one
+**Dispatch**. A router sends each message to a **captain**: a long-lived Pi agent that owns one
 area of work (a repository, a feature, a stream of tasks). Captains start **crew threads**, full
 Pi sessions that do the work in their own git worktrees, read what the crew reports, and tell you
 only what needs you. A widget above the editor summarizes all work in progress.
@@ -12,10 +12,10 @@ daemon (`helmd`). Nothing leaves your machine except the model calls Pi already 
 routing classifier's call, if you set one up).
 
 ```text
-you ─► bridge (Pi) ─► router ─► captain ─► crew thread ─► crew thread …
+you ─► Dispatch (Pi) ─► router ─► captain ─► crew thread ─► crew thread …
         ▲  widget      │          │ (Pi, long-lived)  (Pi, own worktree and branch)
-        │  /helm       └─ address · classifier · bridge model
-        └──────────── helmd: owns every thread, keeps running when the bridge closes
+        │  /helm       └─ address · classifier · Dispatch model
+        └──────────── helmd: owns every thread, keeps running when Dispatch closes
 ```
 
 Status: version 0.1.0, run end to end against Anthropic models only (Haiku 4.5, Sonnet 5.5,
@@ -65,19 +65,19 @@ $ helm doctor
 ✓ helm                    0.1.0, extension /Users/you/code/helm/src/extension/index.ts
 ✓ config                  /Users/you/.helm/config.json (not present; defaults)
 ✓ socket                  /Users/you/.helm/run/helm.sock (not present)
-✓ helmd                   not running; the bridge or `helm daemon start` starts it
-✓ model bridge            anthropic/claude-sonnet-5-5
+✓ helmd                   not running; Dispatch or `helm daemon start` starts it
+✓ model dispatch          anthropic/claude-sonnet-5-5
 ✓ model captain           anthropic/claude-opus-5-5
 ✓ model crew coding       anthropic/claude-opus-5-5
 ✓ model crew simple       anthropic/claude-sonnet-5-5
 ✓ model crew trivial      anthropic/claude-haiku-5-5
-! classifier credentials  none (cloudflare-workers-ai (not_ready), openrouter (not_ready), typesafe (not_ready)): every message escalates to the bridge model
+! classifier credentials  none (cloudflare-workers-ai (not_ready), openrouter (not_ready), typesafe (not_ready)): every message escalates to the Dispatch model
 ✓ cloudflare ai gateway   not configured (CLOUDFLARE_GATEWAY_ID unset, CLOUDFLARE_GATEWAY_TOKEN unset, CLOUDFLARE_ACCOUNT_ID unset, CLOUDFLARE_API_KEY unset)
 ```
 
 (Paths differ on your machine.) A `✗` line is something to fix; `!` is a warning. The `!` on
 classifier credentials is the normal state on a fresh install, and it is fine: without a
-classifier, every message you do not address to a captain is routed by the bridge's own model,
+classifier, every message you do not address to a captain is routed by Dispatch's own model,
 at the price of one model turn each. Setting up the classifier is optional: enter a provider key
 in the Helm app's Settings (⌘,), or see
 [the guide](docs/guide.md#the-clef-classifier-through-cloudflare-ai-gateway).
@@ -87,7 +87,7 @@ in the Helm app's Settings (⌘,), or see
 Helm runs Pi sessions in the background, on your machine, as you, for as long as `helmd` runs.
 Four things follow from that.
 
-**The defaults are the expensive models.** The bridge runs on Sonnet 5.5, every captain on Opus
+**The defaults are the expensive models.** Dispatch runs on Sonnet 5.5, every captain on Opus
 5.5 (thinking medium), and `coding` crew threads on Opus 5.5; `simple` crew use Sonnet 5.5 and
 `trivial` crew Haiku 5.5. A captain wakes for every message you send it and every batch of crew
 reports. To spend less, put cheaper models in `~/.helm/config.json` **before** you create
@@ -103,7 +103,7 @@ captains (create it: `mkdir -p ~/.helm`, then write the file):
 ```
 
 A captain copies these when it is created. Change one later with `/captain set <captain>
---model … --coding …` in the bridge, or `helm captain set <captain> --model …` from a shell.
+--model … --coding …` in Dispatch, or `helm captain set <captain> --model …` from a shell.
 For scale: the same small task (add a flag and a test to a toy CLI, then merge) cost about $0.55
 with the defaults and $0.14 with these two lines plus the lean captains below, at API prices.
 [Models and cost](docs/guide.md#models-and-cost) has the rest.
@@ -115,7 +115,7 @@ that run while you are away. Check your extra-usage settings at
 <https://claude.ai/settings/usage> before you leave captains working unattended.
 
 **Every thread loads your whole Pi setup.** Captains and crew are ordinary Pi sessions with your
-extensions, skills, prompt templates and MCP servers, as the bridge is. That is what lets crew
+extensions, skills, prompt templates and MCP servers, as Dispatch is. That is what lets crew
 use your tools; it also costs prompt tokens in every thread (about 18k more per thread on the
 machine Helm was measured on) and lets those tools act in the background (a code-intelligence
 extension, for example, wrote a cache folder into a crew worktree and into the project during
@@ -126,7 +126,7 @@ the last test run). To make captains lean, add to `config.json`:
 ```
 
 `pi.crewArgs` does the same for crew threads; leave it out if your crew need your extensions.
-The bridge's own model is limited by Helm to reading files and Helm's tools, whatever your setup
+Dispatch's own model is limited by Helm to reading files and Helm's tools, whatever your setup
 adds.
 
 **Threads are not sandboxed.** A captain or crew thread runs model-written shell commands as you,
@@ -141,27 +141,27 @@ This takes about ten minutes and, after step 2, makes real model calls: a new ca
 working (and spending) as soon as it is created. Use a repository you don't mind a few extra
 branches in.
 
-**1. Open the bridge.**
+**1. Open Dispatch.**
 
 ```sh
 helm
 ```
 
 This starts `helmd` in the background if it is not running, creates `~/.helm` on first use, and
-opens Pi as the bridge. With no captains the widget above the editor says so:
+opens Pi as Dispatch. With no captains the widget above the editor says so:
 
 ```text
  helm  no captains yet
    Say what you are working on, or /captain new
 ```
 
-The bridge is your normal Pi with the Helm extension added, so your own Pi extensions, skills
-and MCP servers load as usual, but the bridge's model may only read and search files and use
-Helm's own tools: it routes and manages, and leaves the work to captains. Only one bridge thread
+Dispatch is your normal Pi with the Helm extension added, so your own Pi extensions, skills
+and MCP servers load as usual, but Dispatch's model may only read and search files and use
+Helm's own tools: it routes and manages, and leaves the work to captains. Only one Dispatch thread
 exists: running `helm` again continues it.
 
 **2. Create a captain for a project.** Either say it in plain words ("I'm working on the REST
-API in /Users/you/code/api; set up a captain for it") and the bridge model creates one, or use
+API in /Users/you/code/api; set up a captain for it") and the Dispatch model creates one, or use
 the command:
 
 ```text
@@ -199,10 +199,10 @@ your project is set up ("crew run `npm ci` first and copy `.env` from the projec
 that into its `CREW.md` for every crew thread.
 
 Messages without an `@` are routed for you: by the classifier if you have set one up, else by
-the bridge model, which picks a captain or asks you. You can always force it with `@alias` or
+the Dispatch model, which picks a captain or asks you. You can always force it with `@alias` or
 `/to <captain> …`, and undo a wrong guess with `/reroute <captain>`. Addressing a captain that
 does not exist yet (`@release-notes write the notes for 0.4`) creates it, with your message as
-its first task; tell the bridge what it owns afterwards so the router knows.
+its first task; tell Dispatch what it owns afterwards so the router knows.
 
 **4. Watch it, and read the digest.** The widget updates as things happen (the text is whatever your captain writes into its digest):
 
@@ -215,42 +215,42 @@ its first task; tell the bridge what it owns afterwards so the router knows.
   another terminal: `helm digest`, `helm status`.
 - `/helm` opens the dashboard: captains, their crew threads, each one's state and transcript.
   `↑↓` select, `m` message the selected thread, `s` stop it, `t` print its transcript into the
-  bridge, `Esc` closes.
+  Dispatch, `Esc` closes.
 - `helm threads api` lists the threads from the shell.
 
 **5. Answer a needs-you item.** A captain adds an item to its digest when a decision is yours
 (by default: merging, pushing, deleting, a change of scope). A `⚑ API needs you` block appears in
-the thread and the widget marks the captain. Reply in the bridge, plainly or addressed:
+the thread and the widget marks the captain. Reply in Dispatch, plainly or addressed:
 
 ```text
 @api yes, merge it
 ```
 
 The captain merges, drops the item from its digest, and the `⚑` goes away. (Whether a short
-"yes, merge it" without `@api` reaches the right captain depends on the classifier or the bridge
-model; if two captains are waiting on you, address it.) A captain's replies appear in the bridge
+"yes, merge it" without `@api` reaches the right captain depends on the classifier or Dispatch
+model; if two captains are waiting on you, address it.) A captain's replies appear in Dispatch
 when they answer you, change what it needs from you, or ask a question; its other turns only
 move the widget and the digest, so `/digest` is the place to look for what is done.
 
-**6. Close the bridge; the work continues.** Quit Pi as usual (Ctrl+D on an empty editor, or
+**6. Close Dispatch; the work continues.** Quit Pi as usual (Ctrl+D on an empty editor, or
 Ctrl+C twice). `helmd`, the captains and any running crew threads keep going. Run `helm status`
-from a shell to see them, and `helm` to come back (the bridge shows what happened while you were
+from a shell to see them, and `helm` to come back (Dispatch shows what happened while you were
 away).
 
-**7. Stop everything** with `helm daemon stop`, from any shell, bridge open or not. It stays
-stopped: an open bridge shows `helmd stopped` and does not start it again, and `helm status`
+**7. Stop everything** with `helm daemon stop`, from any shell, Dispatch open or not. It stays
+stopped: an open Dispatch shows `helmd stopped` and does not start it again, and `helm status`
 says it is stopped instead of starting it. `helm daemon start` (or `helm`) starts it again, and
 it then resumes whatever was interrupted. After a reboot nothing runs until you do that. Details:
-[What keeps running](docs/guide.md#what-keeps-running-when-the-bridge-is-closed).
+[What keeps running](docs/guide.md#what-keeps-running-when-the-dispatch-is-closed).
 
 ## The Helm app (optional)
 
-A native desktop window for the same bridge, written in Rust with
+A native desktop window for the same Dispatch, written in Rust with
 [Rune](https://github.com/anomalyco/rune) (`app/`). The sidebar lists the captains with their
-state, headline and needs-you count; the main pane is the bridge chat (captain replies and
-needs-you lists inline, the bridge model's answer streaming); a captain's pane shows its digest
+state, headline and needs-you count; the main pane is the Dispatch chat (captain replies and
+needs-you lists inline, the Dispatch model's answer streaming); a captain's pane shows its digest
 and threads, and opens a thread's transcript beside it. Routing does not move into the app:
-helmd runs the bridge itself (the same extension, the same session as `helm`) and the app only
+helmd runs Dispatch itself (the same extension, the same session as `helm`) and the app only
 sends what you type.
 
 ```sh
@@ -259,12 +259,12 @@ helm app              # open it (or use the Dock, Spotlight, Launchpad); it star
 mise run app:snap     # render its sample scenes headless to app/target/snaps, no helmd needed
 ```
 
-`helm` alone still opens the terminal bridge; the app is `helm app`. Run `mise run app:install`
+`helm` alone still opens the terminal Dispatch; the app is `helm app`. Run `mise run app:install`
 again after pulling changes to update the installed app.
 
-You need the Rust toolchain mise pins (`mise install`). The app and the terminal bridge take
-turns on the bridge session: `helm` stops the app's bridge when the app is closed, and refuses
-while it is open (`helm bridge stop` hands it over). macOS is the tested platform; Linux should
+You need the Rust toolchain mise pins (`mise install`). The app and the terminal Dispatch take
+turns on the Dispatch session: `helm` stops the app's Dispatch when the app is closed, and refuses
+while it is open (`helm dispatch stop` hands it over). macOS is the tested platform; Linux should
 work; Windows is not supported (helmd's socket is a Unix socket). Details:
 [The Helm app](docs/guide.md#the-helm-app).
 
@@ -284,10 +284,10 @@ work; Windows is not supported (helmd's socket is a Unix socket). Details:
 - **The Clef classifier has never answered a live request.** Nobody who built Helm had Cloudflare
   credentials. Everything else about routing was run live; classifier routing was only tested
   against a scripted classifier. Until you set it up and check it with `/helm-doctor --live`,
-  every unaddressed message goes through the bridge model.
+  every unaddressed message goes through the Dispatch model.
 - Only Anthropic models have been run end to end. Haiku 4.5 as a captain needed prompt changes
-  to behave; the defaults (Opus 5.5 captains, Sonnet 5.5 bridge) are what was tested best.
-- Captains and crew spend money in the background, including while the bridge is closed
+  to behave; the defaults (Opus 5.5 captains, Sonnet 5.5 for Dispatch) are what was tested best.
+- Captains and crew spend money in the background, including while Dispatch is closed
   (scheduled tasks, reports). A captain's schedules fire at most every 10 minutes and at most 20
   per captain. [Models and cost](docs/guide.md#models-and-cost) says what to expect and how to
   make it cheaper. One small task (a captain on Opus 5.5 setting up, one Opus crew thread adding a

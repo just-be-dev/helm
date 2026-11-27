@@ -20,7 +20,7 @@ export interface ConnectHelmOptions {
 	/** Default from HELM_HOME. */
 	home?: string;
 	env?: NodeJS.ProcessEnv;
-	/** Start helmd if it is not running (and again before each reconnect). Default: true for bridge and cli. */
+	/** Start helmd if it is not running (and again before each reconnect). Default: true for dispatch and cli. */
 	ensure?: boolean;
 	client?: { name: string; version?: string };
 	requestTimeoutMs?: number;
@@ -35,7 +35,7 @@ export async function connectHelm(options: ConnectHelmOptions): Promise<HelmClie
 	const home = options.home ?? resolveHelmHome(env);
 	const paths = helmPaths(home, env);
 	const helmEnv = readHelmEnv(env);
-	const ensure = options.ensure ?? (options.role === "bridge" || options.role === "cli");
+	const ensure = options.ensure ?? (options.role === "dispatch" || options.role === "cli");
 	if (ensure) await ensureDaemon({ home, env });
 	const hello: HelmClientOptions["hello"] = {
 		role: options.role,

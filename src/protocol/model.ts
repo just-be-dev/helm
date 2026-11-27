@@ -29,12 +29,34 @@ export interface CrewModelPolicy {
 export type CrewKind = keyof CrewModelPolicy;
 export const CREW_KINDS: readonly CrewKind[] = ["coding", "simple", "trivial"];
 
-/** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `bridge` also hosts the UI. */
-export type HelmRole = "bridge" | "captain" | "crew" | "cli";
-export const HELM_ROLES: readonly HelmRole[] = ["bridge", "captain", "crew", "cli"];
+/** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `dispatch` also hosts the UI. */
+export type HelmRole = "dispatch" | "captain" | "crew" | "cli";
+export const HELM_ROLES: readonly HelmRole[] = ["dispatch", "captain", "crew", "cli"];
 
 /** Roles the Pi extension can run in (`HELM_ROLE`). */
-export type ExtensionRole = "bridge" | "captain" | "crew";
+export type ExtensionRole = "dispatch" | "captain" | "crew";
+
+/**
+ * Role names from before Dispatch was renamed (it was "the bridge"), still accepted in `hello`
+ * and in `HELM_ROLE`: a Dispatch started by an older `helm` or helmd keeps its environment, and
+ * old extension code may still be loaded while a live reload is under way.
+ */
+export const LEGACY_ROLE_ALIASES = { bridge: "dispatch" } as const satisfies Record<string, HelmRole>;
+export type LegacyHelmRole = keyof typeof LEGACY_ROLE_ALIASES;
+
+/** The legacy name an older helmd knows a role by (`dispatch` → `bridge`), if any. */
+export function legacyRoleName(role: string): LegacyHelmRole | undefined {
+	for (const [legacy, current] of Object.entries(LEGACY_ROLE_ALIASES))
+		if (current === role) return legacy as LegacyHelmRole;
+	return undefined;
+}
+
+/** A role name as a client or the environment gives it, legacy aliases resolved; undefined when unknown. */
+export function resolveRole(value: unknown): HelmRole | undefined {
+	if (typeof value !== "string") return undefined;
+	if (Object.hasOwn(LEGACY_ROLE_ALIASES, value)) return LEGACY_ROLE_ALIASES[value as LegacyHelmRole];
+	return (HELM_ROLES as readonly string[]).includes(value) ? (value as HelmRole) : undefined;
+}
 
 /**
  * Thread states. Whether a Pi process exists is separate (`status.counts.processes`): an idle
@@ -202,13 +224,13 @@ export interface NeedsYouAnswer {
 	answeredAt: string;
 	/** The `messageId` the answer was delivered to the captain with. */
 	messageId: string;
-	/** Who answered: the connection's client name (e.g. "helm-bridge", "helm-app", "helm-cli"). */
+	/** Who answered: the connection's client name (e.g. "helm-dispatch", "helm-app", "helm-cli"). */
 	by?: string;
 }
 
 /**
  * A needs-you item that left the captain's open list, kept by helmd (`needsYou.history`,
- * `DigestChangedEvent.resolved`) so a card shown in the bridge earlier still knows how it ended,
+ * `DigestChangedEvent.resolved`) so a card shown in Dispatch earlier still knows how it ended,
  * after the 10-item `done` list moved on and across restarts. helmd keeps the newest
  * `NEEDS_YOU_HISTORY_MAX` per captain in `captains/<slug>/needs-you-history.json`.
  */
@@ -336,7 +358,7 @@ export interface RoutingDecisionRecord {
 	messageId: string;
 	text: string;
 	step: RoutingStep;
-	/** Captain id, `helm`, or `unclear`. For escalation: what the bridge model decided, if anything. */
+	/** Captain id, `helm`, or `unclear`. For escalation: what the Dispatch model decided, if anything. */
 	target?: RouteTarget;
 	mode?: DeliveryMode;
 	/** Classifier probabilities by label, when the classifier ran. */

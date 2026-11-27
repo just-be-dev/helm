@@ -1,10 +1,10 @@
 /**
- * The contract between the bridge module (WP3), which puts Helm items into the bridge thread,
+ * The contract between the Dispatch module (WP3), which puts Helm items into the Dispatch thread,
  * and the ui module (WP4), which draws them. Both import from here; neither edits it without
  * saying so in its final report.
  *
- * The bridge module emits each item either with `pi.sendMessage({ customType, content, display:
- * true, details })` (when the bridge model should see it on a later escalation) or with
+ * The Dispatch module emits each item either with `pi.sendMessage({ customType, content, display:
+ * true, details })` (when the Dispatch model should see it on a later escalation) or with
  * `pi.appendEntry(customType, details)` (when it should stay out of the model's context). The ui
  * module registers a message renderer and an entry renderer for every type, so either works.
  * `content`, when present, is a plain-text fallback that reads well without a renderer.
@@ -14,11 +14,11 @@ import type { ImageRef } from "../../protocol/attachments.ts";
 import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
-	/** A user message that the router sent to a captain without a bridge model turn. */
+	/** A user message that the router sent to a captain without a Dispatch model turn. */
 	routed: "helm-routed",
-	/** A captain's reply shown in the bridge. */
+	/** A captain's reply shown in Dispatch. */
 	reply: "helm-reply",
-	/** A change to a captain's needs-you list shown in the bridge. */
+	/** A change to a captain's needs-you list shown in Dispatch. */
 	needsYou: "helm-needs-you",
 	/** The user answered a needs-you item (from any client: /needs, the Helm app, `helm answer`). */
 	answer: "helm-answer",
@@ -48,7 +48,7 @@ export interface HelmRoutedDetails {
 	 */
 	rerouted?: boolean;
 	/**
-	 * Step "escalation" only: the bridge model sent other text than the user typed. The item then
+	 * Step "escalation" only: the Dispatch model sent other text than the user typed. The item then
 	 * quotes what was sent. (An escalated message is already in the thread as the user's own
 	 * message, so the item never shows it again as a user message.)
 	 */
@@ -69,7 +69,7 @@ export interface HelmReplyDetails {
 	inReplyTo?: string;
 	/** Event seq of the `captain.reply` event. */
 	seq: number;
-	/** True when shown during catch-up after the bridge was closed. */
+	/** True when shown during catch-up after Dispatch was closed. */
 	catchUp?: boolean;
 	/** Set when the captain's run ended in an error: `text` is what it wrote before that (may be partial). */
 	error?: string;
@@ -100,7 +100,7 @@ export interface HelmAnswerDetails {
 	answeredAt: string;
 	/** `messageId` the answer was delivered with. */
 	messageId: string;
-	/** Client that answered ("helm-bridge", "helm-app", "helm-cli"). */
+	/** Client that answered ("helm-dispatch", "helm-app", "helm-cli"). */
 	by?: string;
 	seq: number;
 }
@@ -119,7 +119,7 @@ export interface HelmNoticeDetails {
 	lifecycle?: CrewLifecycle;
 }
 
-/** What happened to a crew thread, for its lifecycle notice in the bridge. */
+/** What happened to a crew thread, for its lifecycle notice in Dispatch. */
 export type CrewLifecycle = "started" | "finished" | "failed" | "asking";
 
 export interface HelmMessageDetails {
@@ -131,15 +131,15 @@ export interface HelmMessageDetails {
 }
 
 /**
- * Slash commands of the bridge role, split so two modules never register the same name.
- * The bridge module owns the first list, the ui module the second.
+ * Slash commands of the Dispatch role, split so two modules never register the same name.
+ * The Dispatch module owns the first list, the ui module the second.
  */
-export const BRIDGE_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs"] as const;
+export const DISPATCH_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs"] as const;
 export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
 export const UI_KEYS = {
-	/** Footer: the router's last decision or state (bridge module). */
+	/** Footer: the router's last decision or state (Dispatch module). */
 	routerStatus: "helm-router",
 	/** Footer: counts across captains (ui module). */
 	digestStatus: "helm-digest",

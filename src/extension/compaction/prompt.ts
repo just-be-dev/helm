@@ -61,7 +61,7 @@ const ROLE_NOTES: Record<CompactionRole, string> = {
 - Keep it short (aim for 2-4k tokens): NOTES.md holds the long-term memory.`,
 	crew: `This agent is a Helm crew thread: it works on one task in a git worktree and its final message is a report to its captain. Its task statement is supplied again separately.
 - In Work State, record files changed, tests and checks run with their results, commits on the branch and what is left.`,
-	bridge: `This agent is the Helm bridge: it routes the user's messages to captains and answers questions about them.
+	dispatch: `This agent is Helm's Dispatch: it routes the user's messages to captains and answers questions about them.
 - Record which captain the user last talked to, open questions and pending routing decisions.`,
 };
 

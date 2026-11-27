@@ -2,22 +2,22 @@
  * The first test where the real parts run together and only Pi is faked:
  *
  * - helmd with the real supervisor plugin, its Pi children played by a `FakePiWorld`;
- * - the real bridge module (`registerBridge`) on a recording `FakePi`, connected to that helmd,
+ * - the real Dispatch module (`registerDispatch`) on a recording `FakePi`, connected to that helmd,
  *   with a scripted classifier;
  * - inside each fake child, the real captain or crew module (`register`), its tools called the way
  *   a model would call them, over a connection made from the environment helmd gave the child
  *   (`HELM_ROLE`, `HELM_THREAD_ID`, `HELM_TOKEN`, `HELM_HOME`, `HELM_SOCKET`).
  *
- * Assertions are on what the bridge shows (its messages and entries) and on helmd's state.
+ * Assertions are on what Dispatch shows (its messages and entries) and on helmd's state.
  */
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { connectHelm, type HelmClient } from "../../src/client/index.ts";
-import type { Bridge } from "../../src/extension/bridge/bridge.ts";
-import type { RouteClassifier, RouteInput } from "../../src/extension/bridge/classifier.ts";
-import { registerBridge } from "../../src/extension/bridge/index.ts";
-import type { RouteScores } from "../../src/extension/bridge/router.ts";
+import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
+import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
+import { registerDispatch } from "../../src/extension/dispatch/index.ts";
+import type { RouteScores } from "../../src/extension/dispatch/router.ts";
 import { register as registerCaptain } from "../../src/extension/captain/index.ts";
 import { register as registerCrew } from "../../src/extension/crew/index.ts";
 import {
@@ -31,7 +31,7 @@ import { type FakePiChild, FakePiWorld, type FakeReply } from "../../src/pi-chil
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
 import type { Digest, Thread } from "../../src/protocol/model.ts";
-import { FakePi, testHelm } from "../bridge/helpers.ts";
+import { FakePi, testHelm } from "../dispatch/helpers.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../captain/harness.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
@@ -78,13 +78,13 @@ const REPORT = "[helm] Crew report";
 /** Generous: a wait ends as soon as its event arrives; this only bounds a failure under load. */
 const WAIT_MS = 10_000;
 
-describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
+describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness;
 	let pi: FakePi;
 	let helm: ReturnType<typeof testHelm>;
-	let bridge: Bridge;
+	let dispatch: Dispatch;
 	let classifier: ScriptedClassifier;
 	let processes: Map<FakePiChild, RoleProcess>;
 	/** Tool calls that threw inside a fake turn (they would otherwise only show as a run error). */
@@ -152,9 +152,9 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		return [...processes.values()].filter((p) => p.threadId === threadId).flatMap((p) => p.received);
 	}
 
-	/** Wait until the bridge has taken in everything up to `seq` (so counts of shown items are final). */
-	async function bridgeAt(seq: number): Promise<void> {
-		await waitFor(() => bridge.state.cursor >= seq, WAIT_MS);
+	/** Wait until Dispatch has taken in everything up to `seq` (so counts of shown items are final). */
+	async function dispatchAt(seq: number): Promise<void> {
+		await waitFor(() => dispatch.state.cursor >= seq, WAIT_MS);
 	}
 
 	/** Wait for an event after `afterSeq`. */
@@ -195,9 +195,9 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		classifier = new ScriptedClassifier();
 		pi = new FakePi();
 		helm = testHelm(home);
-		bridge = registerBridge(pi.api, helm, { createClassifier: () => classifier, catchUpTimeoutMs: 300 });
+		dispatch = registerDispatch(pi.api, helm, { createClassifier: () => classifier, catchUpTimeoutMs: 300 });
 		await pi.emit("session_start", { type: "session_start", reason: "startup" });
-		await bridge.eventsReady;
+		await dispatch.eventsReady;
 	});
 
 	afterEach(async () => {
@@ -262,7 +262,7 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		const reportReply = await eventAfter(before, "captain.reply", (e) => e.seq !== answer.seq);
 		assert.equal(reportReply.inReplyToUser, false, "the report turn answers no user message");
 		assert.equal(reportReply.needsYouChanged, true);
-		await bridgeAt(reportReply.seq);
+		await dispatchAt(reportReply.seq);
 		assert.deepEqual(turnErrors, []);
 		return { messageId, itemId, crewId, reportReplySeq: reportReply.seq };
 	}
@@ -281,7 +281,7 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		assert.match(reports[0] ?? "", /fixed min-width/u);
 		assert.equal(receivedBy("board-captain").filter((t) => t === "the inspector panel overflows on mobile").length, 1);
 
-		// The bridge: one routed item, the answer to the user's message, the report turn's question
+		// Dispatch: one routed item, the answer to the user's message, the report turn's question
 		// (shown only because its needs-you list changed), and one needs-you item.
 		assert.equal(routed().length, 1);
 		const shown = replies();
@@ -304,8 +304,8 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 			["started", "finished"],
 		);
 		assert.ok(pi.messagesOf(HELM_MESSAGE.notice).every((m) => !(m.details as HelmNoticeDetails).lifecycle));
-		assert.equal(bridge.state.lastSpeaker?.captainId, "board");
-		assert.equal(bridge.state.lastSpeaker?.asked, true);
+		assert.equal(dispatch.state.lastSpeaker?.captainId, "board");
+		assert.equal(dispatch.state.lastSpeaker?.asked, true);
 
 		// helmd: the widget's data (digest.get, status) carries the needs-you item; the crew is idle.
 		const client = await helm.client();
@@ -353,7 +353,7 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 
 		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === second.messageId);
 		assert.equal(reply.needsYouChanged, true);
-		await bridgeAt(reply.seq);
+		await dispatchAt(reply.seq);
 		assert.deepEqual(turnErrors, []);
 		assert.equal(receivedBy("board-captain").filter((t) => t === "yes, go ahead").length, 1);
 
@@ -435,7 +435,7 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		// The crew's second report wakes the captain once more: wait for that turn to settle.
 		const lastReply = await eventAfter(before, "captain.reply", (e) => e.text === "The login flake is fixed.");
 		assert.ok(lastReply.seq > done.seq);
-		await bridgeAt(lastReply.seq);
+		await dispatchAt(lastReply.seq);
 		assert.deepEqual(turnErrors, []);
 
 		assert.deepEqual(receivedBy(crewId), [
@@ -446,7 +446,7 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		assert.equal(thread.state, "idle");
 		assert.equal(thread.lastReply, "Fixed the fixture's race; the test passes 50/50 runs.");
 
-		// The bridge shows the routed message and the answer to it; the report turns stay out.
+		// Dispatch shows the routed message and the answer to it; the report turns stay out.
 		assert.equal(routed().length, 1);
 		assert.deepEqual(
 			replies().map((r) => [r.inReplyTo, r.text]),
@@ -462,8 +462,8 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 		assert.ok(messageId);
 		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === messageId);
 
-		// The bridge resends after a timeout: same id, through the same code path.
-		const again = await bridge.sendToCaptain({
+		// Dispatch resends after a timeout: same id, through the same code path.
+		const again = await dispatch.sendToCaptain({
 			captainId: "board",
 			text: "ping",
 			mode: "queue",
@@ -489,10 +489,10 @@ describe("chain: bridge → helmd → captain → crew (only Pi faked)", () => {
 			messageId: racedId,
 			step: "command" as const,
 		};
-		const both = await Promise.all([bridge.sendToCaptain(req), bridge.sendToCaptain(req)]);
+		const both = await Promise.all([dispatch.sendToCaptain(req), dispatch.sendToCaptain(req)]);
 		assert.deepEqual(both.map((r) => r.duplicate === true).sort(), [false, true]);
 		const racedReply = await eventAfter(reply.seq, "captain.reply", (e) => e.inReplyTo === racedId);
-		await bridgeAt(Math.max(racedReply.seq, headSeq()));
+		await dispatchAt(Math.max(racedReply.seq, headSeq()));
 		assert.deepEqual(turnErrors, []);
 
 		assert.equal(receivedBy("board-captain").filter((t) => t === "ping").length, 1);

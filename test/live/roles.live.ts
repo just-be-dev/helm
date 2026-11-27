@@ -6,7 +6,7 @@
  *    with test handlers: the captain prompt is in the session's system prompt and a tool call
  *    reaches helmd.
  * 2. A crew child: CREW.md is injected and ask_captain reaches helmd.
- * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one bridge session.
+ * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one Dispatch session.
  */
 
 import assert from "node:assert/strict";
@@ -114,14 +114,14 @@ describe("WP5 roles against the real pi", () => {
 		}
 	});
 
-	it("launcher: starts helmd and continues one bridge session", async () => {
-		const { home, cleanup } = tempHome("helm-bridge-");
+	it("launcher: starts helmd and continues one Dispatch session", async () => {
+		const { home, cleanup } = tempHome("helm-dispatch-");
 		const env = { ...testEnv(home), HELM_PI_BIN: PI };
 		const paths = helmPaths(home, env);
 		writeFileSync(
 			paths.config,
 			JSON.stringify({
-				models: { bridge: "anthropic/claude-haiku-4-5" },
+				models: { dispatch: "anthropic/claude-haiku-4-5" },
 				pi: { extraArgs: [...HERMETIC, "--no-extensions", "--thinking", "off"] },
 			}),
 		);
@@ -135,15 +135,15 @@ describe("WP5 roles against the real pi", () => {
 			});
 		try {
 			const one = await helm(["--", "-p", "Remember the code word PELICAN-7. Reply with exactly: Noted."]);
-			console.log("bridge 1:", one.code, one.stdout.trim(), one.stderr.trim());
+			console.log("dispatch 1:", one.code, one.stdout.trim(), one.stderr.trim());
 			assert.equal(one.code, 0);
 			const two = await helm(["--", "-p", "What was the code word? Reply with just the code word."]);
-			console.log("bridge 2:", two.code, two.stdout.trim(), two.stderr.trim());
+			console.log("dispatch 2:", two.code, two.stdout.trim(), two.stderr.trim());
 			assert.match(two.stdout, /PELICAN-7/);
-			const sessions = readdirSync(paths.bridgeSessions, { recursive: true }).filter((f) =>
+			const sessions = readdirSync(paths.dispatchSessions, { recursive: true }).filter((f) =>
 				String(f).endsWith(".jsonl"),
 			);
-			assert.equal(sessions.length, 1, `one bridge session (${sessions.join(", ")})`);
+			assert.equal(sessions.length, 1, `one Dispatch session (${sessions.join(", ")})`);
 			const status = await helm(["daemon", "status"]);
 			assert.equal(status.code, 0, "the launcher started helmd");
 		} finally {

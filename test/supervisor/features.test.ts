@@ -399,7 +399,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(reset.captain.limits, undefined);
 	});
 
-	it("a project directory may start with ~/ (the bridge and CLI pass what the user typed)", async () => {
+	it("a project directory may start with ~/ (Dispatch and CLI pass what the user typed)", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		mkdirSync(join(home, "user", "code"), { recursive: true });

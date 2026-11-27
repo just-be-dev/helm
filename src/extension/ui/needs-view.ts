@@ -1,6 +1,6 @@
 /**
  * The `/needs` overlay (also on `alt+n`): what captains need from the user, and a way to answer
- * each item in place without leaving the bridge.
+ * each item in place without leaving Dispatch.
  *
  * Two screens. The list: every needs-you item, open ones first (⚑), answered ones after (✓).
  * Enter opens one: the item in context (captain, when it was asked, text, linked thread or PR,
@@ -40,7 +40,7 @@ export interface NeedsActions {
 	onChange(listener: () => void): () => void;
 	/** Deliver the answer (`needsYou.answer`); returns a short confirmation. */
 	answer(entry: NeedEntry, answer: { option?: string; text?: string }): Promise<string>;
-	/** Print a thread into the bridge (like /thread) after the overlay closes. */
+	/** Print a thread into Dispatch (like /thread) after the overlay closes. */
 	showThread(threadId: string): void;
 }
 

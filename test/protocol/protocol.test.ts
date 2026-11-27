@@ -54,21 +54,21 @@ describe("config", () => {
 		]);
 	});
 
-	it("warns about bridgeThinking, limits below 1 and unknown keys instead of ignoring them silently", () => {
-		const ok = resolveConfig({ models: { bridgeThinking: "low" } });
-		assert.equal(ok.config.models.bridgeThinking, "low");
+	it("warns about dispatchThinking, limits below 1 and unknown keys instead of ignoring them silently", () => {
+		const ok = resolveConfig({ models: { dispatchThinking: "low" } });
+		assert.equal(ok.config.models.dispatchThinking, "low");
 		assert.deepEqual(ok.warnings, []);
 		const bad = resolveConfig({
-			models: { bridgeThinking: "lots" },
+			models: { dispatchThinking: "lots" },
 			limits: { maxRunningThreads: 0, maxCrewPerCaptain: 0, maxCrew: 3 },
 			router: { minConfidnce: 0.5 },
 			digests: {},
 		});
-		assert.equal(bad.config.models.bridgeThinking, undefined);
+		assert.equal(bad.config.models.dispatchThinking, undefined);
 		assert.equal(bad.config.limits.maxRunningThreads, 6);
 		assert.equal(bad.config.limits.maxCrewPerCaptain, 12);
 		const text = bad.warnings.join("\n");
-		assert.match(text, /ignoring models\.bridgeThinking/u);
+		assert.match(text, /ignoring models\.dispatchThinking/u);
 		assert.match(text, /ignoring limits\.maxRunningThreads/u);
 		assert.match(text, /ignoring limits\.maxCrewPerCaptain/u);
 		assert.match(text, /unknown key limits\.maxCrew \(ignored\)/u);
@@ -91,7 +91,7 @@ describe("config", () => {
 describe("methods", () => {
 	it("has a role entry for every method and hello is open to all", () => {
 		assert.ok(HELM_METHODS.length >= 30);
-		assert.deepEqual([...METHOD_ROLES.hello].sort(), ["bridge", "captain", "cli", "crew"]);
+		assert.deepEqual([...METHOD_ROLES.hello].sort(), ["captain", "cli", "crew", "dispatch"]);
 		assert.deepEqual(METHOD_ROLES["crew.report"], ["crew"]);
 		assert.ok(!METHOD_ROLES["captain.create"].includes("captain"));
 	});

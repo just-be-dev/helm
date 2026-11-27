@@ -248,7 +248,7 @@ function crewArchive(ctx: CaptainToolContext) {
 
 // ------------------------------------------------------------------ digest_set
 
-/** Give items without an id the id of an existing item with the same text, so the bridge does not see them as new. */
+/** Give items without an id the id of an existing item with the same text, so Dispatch does not see them as new. */
 export function keepItemIds(
 	items: DigestItemInput[] | undefined,
 	existing: DigestItem[],
@@ -272,7 +272,7 @@ function digestSet(ctx: CaptainToolContext) {
 		description: `Replace your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Lists you leave out stay as they are (so updating the headline or \`done\` never drops an open needs-you item); pass an empty list to clear one.
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
-- \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in the bridge.
+- \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Dispatch.
 - \`inProgress\`: one line per active piece of work, with its threadId.
 - \`done\`: recent outcomes worth knowing; Helm keeps the last 10.
 
@@ -328,7 +328,7 @@ function needsYou(ctx: CaptainToolContext) {
 		label: "Needs you",
 		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
 
-\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in the bridge and can answer it there directly.
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in Dispatch and can answer it there directly.
   - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and an optional one-line \`description\` of what it means. The user picks one, like a question dialog.
   - \`allowText\` (optional, default true): set false (with options) when the user must pick one of the options.
 \`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).

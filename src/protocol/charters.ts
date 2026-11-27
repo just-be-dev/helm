@@ -15,7 +15,7 @@
  *   that `auth.json` itself, under its own lock.
  * - The built-in `main` charter is Pi's own agent directory (`$PI_CODING_AGENT_DIR`, default
  *   `~/.pi/agent`): today's behaviour. It cannot be removed. A captain without a charter sails
- *   under `main`; the bridge and its router always do.
+ *   under `main`; Dispatch and its router always do.
  *
  * Secret values never leave helmd: results say which providers hold a credential and of what kind.
  */

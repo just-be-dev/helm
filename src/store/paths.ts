@@ -2,6 +2,7 @@
  * Locations of Helm state (DESIGN.md "State on disk"). `HELM_HOME` defaults to `~/.helm`.
  */
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ENV } from "../protocol/env.ts";
@@ -23,9 +24,10 @@ export interface HelmPaths {
 	 * again on their own when they reconnect. helmd removes it when it starts.
 	 */
 	stopped: string;
-	bridgeDir: string;
-	/** Session directory of the bridge (`pi --session-dir`). */
-	bridgeSessions: string;
+	/** Dispatch's working directory (`dispatchDirName`: `dispatch/`, or `bridge/` in a Helm home from before the rename). */
+	dispatchDir: string;
+	/** Session directory of Dispatch (`pi --session-dir`). */
+	dispatchSessions: string;
 	captainsDir: string;
 	worktreesDir: string;
 	/** Images of user messages, stored once by content (`<sha256>.<ext>`, DESIGN.md "Images"). */
@@ -58,11 +60,28 @@ export function resolveHelmHome(env: NodeJS.ProcessEnv = process.env): string {
 	return resolve(fromEnv && fromEnv.length > 0 ? fromEnv : join(homedir(), ".helm"));
 }
 
+/** Dispatch's directory in `HELM_HOME`. */
+export const DISPATCH_DIR = "dispatch";
+/** Its name before Dispatch was renamed (it was "the bridge"). */
+export const LEGACY_DISPATCH_DIR = "bridge";
+
+/**
+ * The directory Dispatch lives in: `dispatch/`, except in a Helm home from before the rename,
+ * which has `bridge/` and no `dispatch/`: that one stays in use as it is, so Dispatch continues
+ * the same session (Pi records its working directory in the session, the usage ledger keys its
+ * rows by path, and a Dispatch still running on old code keeps writing there). Nothing is moved.
+ */
+export function dispatchDirName(home: string): string {
+	if (existsSync(join(home, DISPATCH_DIR))) return DISPATCH_DIR;
+	return existsSync(join(home, LEGACY_DISPATCH_DIR)) ? LEGACY_DISPATCH_DIR : DISPATCH_DIR;
+}
+
 /** macOS limits a Unix socket path to 103 bytes (Linux: 107). */
 export const MAX_SOCKET_PATH_BYTES = 103;
 
 export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessEnv = process.env): HelmPaths {
 	const runDir = join(home, "run");
+	const dispatchDir = join(home, dispatchDirName(home));
 	const socketOverride = env[ENV.socket];
 	return {
 		home,
@@ -76,8 +95,8 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		pid: join(runDir, "helmd.pid"),
 		log: join(runDir, "helmd.log"),
 		stopped: join(runDir, "stopped"),
-		bridgeDir: join(home, "bridge"),
-		bridgeSessions: join(home, "bridge", "sessions"),
+		dispatchDir,
+		dispatchSessions: join(dispatchDir, "sessions"),
 		captainsDir: join(home, "captains"),
 		worktreesDir: join(home, "worktrees"),
 		attachments: join(home, "attachments"),

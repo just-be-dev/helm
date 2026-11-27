@@ -2,7 +2,7 @@
  * The usage ledger, `$HELM_HOME/usage.jsonl`: durable spend rows, written only by helmd.
  *
  * Sources are JSONL files helmd reads from where it last stopped: every thread's Pi session
- * (`captains/<id>/sessions/<thread>.jsonl`), the bridge's sessions (`bridge/sessions/*.jsonl`) and
+ * (`captains/<id>/sessions/<thread>.jsonl`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
  *     {"src":"captains/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
@@ -197,7 +197,9 @@ export class UsageLedger {
 		if (!line || typeof line.src !== "string" || typeof line.to !== "number") return;
 		let s = this.sources.get(line.src);
 		if (!s) {
-			s = { src: line.src, role: line.r ?? "crew", offset: 0, state: { seen: [] }, rows: new RowSet() };
+			// Lines written before Dispatch was renamed name its role "bridge".
+			const role = (line.r as string | undefined) === "bridge" ? "dispatch" : (line.r ?? "crew");
+			s = { src: line.src, role, offset: 0, state: { seen: [] }, rows: new RowSet() };
 			if (typeof line.c === "string") s.captainId = line.c;
 			if (typeof line.t === "string") s.threadId = line.t;
 			this.sources.set(line.src, s);
@@ -238,7 +240,7 @@ export class UsageLedger {
 		this.needsNewline = false;
 	}
 
-	/** The sources that exist now: thread sessions, bridge sessions, the routing log. */
+	/** The sources that exist now: thread sessions, Dispatch sessions, the routing log. */
 	private discover(): Array<{ path: string; owner: SourceOwner; routing?: boolean }> {
 		const found: Array<{ path: string; owner: SourceOwner; routing?: boolean }> = [];
 		let captains: string[] = [];
@@ -255,8 +257,8 @@ export class UsageLedger {
 				found.push({ path, owner: { role, captainId, threadId } });
 			}
 		}
-		for (const path of listJsonl(this.paths.bridgeSessions)) found.push({ path, owner: { role: "bridge" } });
-		found.push({ path: this.paths.routing, owner: { role: "bridge" }, routing: true });
+		for (const path of listJsonl(this.paths.dispatchSessions)) found.push({ path, owner: { role: "dispatch" } });
+		found.push({ path: this.paths.routing, owner: { role: "dispatch" }, routing: true });
 		return found;
 	}
 
@@ -287,7 +289,7 @@ export class UsageLedger {
 		const fresh = !s;
 		if (!s) {
 			s = { src, ...owner, offset: 0, state: { seen: [] }, rows: new RowSet() };
-		} else if (s.role !== owner.role && owner.role !== "bridge") {
+		} else if (s.role !== owner.role && owner.role !== "dispatch") {
 			s.role = owner.role; // a thread record that appeared after its session was first read
 		}
 		const rewritten = !fresh && size < s.offset;

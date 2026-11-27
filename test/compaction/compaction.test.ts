@@ -45,7 +45,7 @@ describe("compaction config", () => {
 		assert.equal(crew.startTokens, 70_000);
 		assert.equal(crew.swapTokens, 100_000);
 		assert.equal(crew.idleCompactMinutes, 0, "only captains compact when idle");
-		assert.equal(compactionSettings(DEFAULT_CONFIG, "bridge").swapTokens, 160_000);
+		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
 	});
 
 	it("applies shared values and per-role overrides", () => {

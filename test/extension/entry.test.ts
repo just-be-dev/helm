@@ -47,7 +47,7 @@ describe("extension entry", () => {
 	});
 
 	it("wires each role, ignores a second copy in the same process, and re-registers after shutdown", async () => {
-		for (const role of ["bridge", "captain", "crew"]) {
+		for (const role of ["dispatch", "captain", "crew"]) {
 			process.env.HELM_ROLE = role;
 			const first = fakePi();
 			await helm(first.pi);

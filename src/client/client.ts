@@ -20,10 +20,13 @@ import {
 	type HelloParams,
 	type HelloResult,
 	type HelmMethod,
+	legacyMethodName,
 	type ParamsOf,
 	PROTOCOL_VERSION,
 	type ResultOf,
+	resolveMethodAlias,
 } from "../protocol/methods.ts";
+import { legacyRoleName, resolveRole } from "../protocol/model.ts";
 
 export type ClientStatus = "connecting" | "connected" | "reconnecting" | "closed";
 
@@ -134,7 +137,7 @@ export class HelmClient {
 	}
 
 	/**
-	 * Listen to server notifications other than events (WP10: `bridge.event`). Not re-subscribed
+	 * Listen to server notifications other than events (WP10: `dispatch.event`). Not re-subscribed
 	 * on reconnect: the caller subscribes again (watch `onStatus`).
 	 */
 	onNotification(method: string, listener: (params: unknown) => void): () => void {
@@ -150,7 +153,14 @@ export class HelmClient {
 	async request<M extends HelmMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
 		if (this._status === "closed") throw new HelmError(ErrorCode.Unavailable, "client closed");
 		if (this._status !== "connected") await this.waitConnected();
-		return (await this.rawRequest(method, params)) as ResultOf<M>;
+		try {
+			return (await this.rawRequest(method, params)) as ResultOf<M>;
+		} catch (error) {
+			// An older helmd knows Dispatch's methods by their old names (`bridge.open`).
+			const legacy = legacyMethodName(method);
+			if (!legacy || !(error instanceof HelmError) || error.code !== ErrorCode.MethodNotFound) throw error;
+			return (await this.rawRequest(legacy, params)) as ResultOf<M>;
+		}
 	}
 
 	/**
@@ -266,10 +276,16 @@ export class HelmClient {
 		socket.on("close", () => this.handleClose(socket));
 
 		try {
-			this._hello = (await this.rawRequest("hello", {
-				...this.options.hello,
-				protocolVersion: PROTOCOL_VERSION,
-			})) as HelloResult;
+			const hello = { ...this.options.hello, protocolVersion: PROTOCOL_VERSION };
+			try {
+				this._hello = (await this.rawRequest("hello", hello)) as HelloResult;
+			} catch (error) {
+				// An older helmd knows the dispatch role only by its old name (`bridge`).
+				const legacy = legacyRoleName(hello.role);
+				if (!legacy || !(error instanceof HelmError) || error.code !== ErrorCode.InvalidParams) throw error;
+				const result = (await this.rawRequest("hello", { ...hello, role: legacy })) as HelloResult;
+				this._hello = { ...result, role: resolveRole(hello.role) ?? result.role };
+			}
 		} catch (error) {
 			// Detach first so the close event does not start a reconnect loop of its own.
 			if (this.socket === socket) this.socket = undefined;
@@ -347,7 +363,9 @@ export class HelmClient {
 			return;
 		}
 		if (isNotification(message)) {
-			for (const listener of [...(this.notificationListeners.get(message.method) ?? [])]) {
+			// An older helmd sends Dispatch's notifications under their old names (`bridge.event`).
+			const method = resolveMethodAlias(message.method);
+			for (const listener of [...(this.notificationListeners.get(method) ?? [])]) {
 				try {
 					listener(message.params);
 				} catch {
