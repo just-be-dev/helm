@@ -178,12 +178,25 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 						"With firstMessage: id of the escalated message it comes from (from the router hint). Needed when more than one is waiting.",
 				}),
 			),
+			charter: Type.Optional(
+				Type.String({
+					description:
+						"Charter (whose account and credentials the captain runs on), by id or name. Only when the user named one; otherwise Helm picks it from the charters' descriptions.",
+				}),
+			),
 		}),
 		async execute(_id, params) {
 			try {
 				const create: CaptainCreateParams & { messageId?: string } = { name: params.name, purpose: params.purpose };
 				if (params.alias) create.alias = params.alias;
 				if (params.projectDir) create.projectDir = params.projectDir;
+				Object.assign(
+					create,
+					await bridge.chooseCharter(
+						{ name: params.name, purpose: params.purpose, firstMessage: params.firstMessage },
+						params.charter,
+					),
+				);
 				const firstMessage = params.firstMessage?.trim();
 				let escalation: UserMessageRecord | undefined;
 				if (firstMessage) {
@@ -228,8 +241,11 @@ export function registerBridgeTools(pi: ExtensionAPI, bridge: Bridge): void {
 						},
 					);
 				}
+				const charter = captain.charter
+					? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}).`
+					: "";
 				return ok(
-					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
+					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${charter}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
 					{ captainId: captain.id },
 				);
 			} catch (error) {
