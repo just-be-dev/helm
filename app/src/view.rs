@@ -268,7 +268,7 @@ fn footer(s: &App, k: &Kit) -> El {
             ),
     );
     if let Link::Failed { command, .. } = &s.link {
-        c = c.child(text(format!("Ran: {command}. Log: ~/.helm/run/helmd.log")).font(k.ty.small).color(k.c.text_faint)).child(
+        c = c.child(text(format!("Ran: {command}. Log: ~/.helm/run/helmd.log")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere()).child(
             Button::new("Retry")
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
@@ -517,8 +517,8 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         "now" => " · asked just now".into(),
         a => format!(" · asked {a} ago"),
     };
-    let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0);
-    body = body.child(text(item.text.clone()).font(k.ty.body_medium).color(k.c.text_strong).selectable(true));
+    let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0).shrink();
+    body = body.child(text(item.text.clone()).font(k.ty.body_medium).color(k.c.text_strong).wrap_anywhere().selectable(true));
     let mut refs = Vec::new();
     if let Some(t) = &item.thread_id {
         refs.push(format!("thread {t}"));
@@ -534,6 +534,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             text(format!("You answered: {}. Waiting for {name} to resolve it; you can answer again.", needs::answer_text(item)))
                 .key("need-answered")
                 .font(k.ty.small)
+                .wrap_anywhere()
                 .color(k.c.success.icon),
         );
     }
@@ -549,6 +550,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .gap(10.0)
             .px(12.0)
             .py(8.0)
+            .shrink()
             .radius(8.0)
             .border(1.0, if picked { k.c.text_accent } else { k.c.border_weak })
             .fill(if picked { k.c.surface_raised_hover } else { k.c.surface_raised_base })
@@ -559,9 +561,9 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 }
             })
             .child(text(if picked { "●" } else { "○" }).font(k.ty.ui).color(if picked { k.c.text_accent } else { k.c.text_faint }));
-        let mut words = col().gap(2.0).grow(1.0).shrink().child(text(o.label.clone()).font(k.ty.ui_medium).color(k.c.text_base));
+        let mut words = col().gap(2.0).grow(1.0).shrink().child(text(o.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap_anywhere());
         if let Some(d) = &o.description {
-            words = words.child(text(d.clone()).font(k.ty.small).color(k.c.text_muted));
+            words = words.child(text(d.clone()).font(k.ty.small).color(k.c.text_muted).wrap_anywhere());
         }
         choice = choice.child(words);
         body = body.child(choice);
@@ -581,7 +583,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         );
     }
     if let Some(err) = &panel.error {
-        body = body.child(text(err.clone()).key("need-error").font(k.ty.small).color(k.c.danger.icon));
+        body = body.child(text(err.clone()).key("need-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
     let (cid, tid) = (panel.captain_id.clone(), item.thread_id.clone());
     let (cid2, tid2) = (cid.clone(), tid.clone());
