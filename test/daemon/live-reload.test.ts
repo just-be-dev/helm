@@ -290,12 +290,28 @@ describe("live reload: applying changes in helmd", () => {
 		assert.deepEqual(pending.parts, { daemon: true, extension: true, app: true, deps: true });
 		assert.deepEqual(pending.waitingFor, ["board-captain"]);
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-captain");
+		// dev.restartMode "drain" (default): new turns wait, running ones get the grace period.
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.mode, "drain");
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "draining");
+		assert.ok(d.ctx.lifecycle.pendingRestart()?.deadline);
+		assert.match(pending.text, /new turns wait/);
 		assert.equal(d.restartRequested, false);
 		busy = [];
 		await d.closed;
 		assert.equal(d.restartRequested, true);
 		assert.equal(existsSync(d.paths.stopped), false, "a restart leaves no stopped marker");
 		assert.equal(d.ctx.info.liveReload?.commit, to);
+	});
+
+	it("waits for idle instead with dev.restartMode idle", async () => {
+		const d = await boot({ restartMode: "idle" });
+		d.ctx.lifecycle.addBusyCheck("test", () => ["board-captain"]);
+		commit(root, { "src/daemon/server.ts": "export const x = 9;\n" });
+		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
+		assert.match(pending.text, /once nothing runs/);
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.mode, "idle");
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.deadline, undefined);
+		assert.ok(d.ctx.lifecycle.cancelRestart());
 	});
 
 	it("only recycles Pi processes when only extension code changed, and skips the app when only it is untouched", async () => {
@@ -337,7 +353,10 @@ describe("live reload: applying changes in helmd", () => {
 		assert.deepEqual(reloads(), []);
 
 		// Switched on again without a restart.
-		writeFileSync(join(home, "config.json"), JSON.stringify({ dev: { settleSeconds: 0.05, quietSeconds: 60 } }));
+		writeFileSync(
+			join(home, "config.json"),
+			JSON.stringify({ dev: { settleSeconds: 0.05, quietSeconds: 60, restartMode: "idle" } }),
+		);
 		git(root, "checkout", "-q", "-b", "feature");
 		commit(root, { "src/daemon/server.ts": "export const x = 6;\n" });
 		git(root, "checkout", "-q", "main");

@@ -86,6 +86,8 @@ export class DispatchState {
 	readonly recent: ConversationTurn[] = [];
 	lastSpeaker: { captainId: string; at: number; text: string; asked?: boolean } | undefined;
 	lastUserMessage: UserMessageRecord | undefined;
+	/** Phase of the pending helmd restart as of the last `daemon.restart` event (one notice per phase). */
+	restartPhase: string | undefined;
 	/** Escalated messages by id, newest last. `routedTo` is set once the Dispatch model routed it. */
 	readonly escalations = new Map<string, UserMessageRecord>();
 	/** Seq of the newest event Dispatch has handled. */

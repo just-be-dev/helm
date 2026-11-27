@@ -270,14 +270,21 @@ export class LiveReload {
 		if (parts.app) await this.installApp(change, parts, config, run, logPath, range);
 
 		if (parts.daemon) {
-			const result = this.ctx.lifecycle.restart(`new code ${range}`, { whenIdle: true });
+			// dev.restartMode "drain" (default): running turns get the grace period, then pause and
+			// resume after the restart; "idle": wait until nothing runs, however long that takes.
+			const drain = config.dev.restartMode !== "idle";
+			const result = this.ctx.lifecycle.restart(`new code ${range}`, drain ? { drain: true } : { whenIdle: true });
 			const waitingFor = result.pending?.waitingFor ?? [];
+			const deadline = result.pending?.deadline;
+			const by = deadline ? ` (running turns pause at ${new Date(deadline).toLocaleTimeString()} at the latest)` : "";
 			this.publish(change, parts, {
 				phase: "restart_pending",
 				text:
-					waitingFor.length > 0
-						? `helmd restarts on the new code (${range}) once nothing runs; waiting for ${waitingFor.join(", ")}.`
-						: `helmd restarts on the new code (${range}) in a moment.`,
+					waitingFor.length === 0
+						? `helmd restarts on the new code (${range}) in a moment.`
+						: drain
+							? `helmd restarts on the new code (${range}) once ${waitingFor.length} running thing(s) finish${by}; new turns wait.`
+							: `helmd restarts on the new code (${range}) once nothing runs; waiting for ${waitingFor.join(", ")}.`,
 				waitingFor,
 			});
 		}

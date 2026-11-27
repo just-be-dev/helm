@@ -69,6 +69,8 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  * - `needs_input`: the crew thread asked its captain (`crew.ask`); `Thread.needs` says what.
  *   A message to it starts a run and clears `needs`.
  * - `interrupted`: it was `running` when helmd stopped; its captain is told. A message resumes it.
+ *   Also a thread a draining restart paused (`Thread.pausedForRestart` set): it resumes by itself
+ *   after the restart, and its captain is not told.
  * - `error`: the last run failed (provider error after retries, or the child crashed);
  *   `Thread.error` says why. A message starts a new run.
  * - `stopped`: `thread.stop` aborted the run, or `thread.release` handed the session file to
@@ -175,6 +177,13 @@ export interface Thread {
 	 * helmd starts no child for the thread until `thread.reclaim`; deliveries wait (`waiting`).
 	 */
 	heldBy?: string;
+	/**
+	 * ISO time a draining restart paused the thread's run at a tool boundary (state `interrupted`).
+	 * The next helmd resumes it with a `[helm]` note and clears this.
+	 */
+	pausedForRestart?: string;
+	/** ISO time the thread's latest run began as the resume after such a pause; cleared when another run starts. */
+	resumedAfterRestart?: string;
 	usage: ThreadUsage;
 	createdAt: string;
 	updatedAt: string;

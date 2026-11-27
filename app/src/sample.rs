@@ -51,7 +51,7 @@ fn items() -> Vec<DispatchItem> {
 }
 
 fn connected(s: &mut App) {
-    s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into() } };
+    s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into(), ..Default::default() } };
     s.status = Some(status());
     s.needs_history = Some(Default::default());
     s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
@@ -180,6 +180,34 @@ pub fn captain(s: &mut App) {
     .unwrap();
     s.thread = Some(OpenThread { id: "board-3".into(), read: Some(read), ..Default::default() });
     s.inspector.set_open(true);
+}
+
+/// A draining helmd restart: the sidebar footer counts down, one crew thread is paused for it and
+/// another runs as the resume after an earlier one.
+pub fn restart(s: &mut App) {
+    captain(s);
+    let deadline = crate::activity::format_iso_ms(crate::activity::now_ms() + 3 * 60_000 + 20_000);
+    let status = s.status.as_mut().expect("captain() sets status");
+    status.daemon.pending_restart = Some(
+        serde_json::from_value(json!({
+            "reason": "new code 3f2a1bc..9d04e77", "since": "2026-11-24T17:30:00Z", "waitingFor": ["board-captain", "board-4"],
+            "mode": "drain", "phase": "draining", "deadline": deadline
+        }))
+        .unwrap(),
+    );
+    let detail = s.captains.get_mut("board").expect("captain() adds board");
+    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-4") {
+        t.state = "interrupted".into();
+        t.paused_for_restart = Some("2026-11-24T17:35:00Z".into());
+    }
+    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-3") {
+        t.state = "running".into();
+        t.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
+    }
+    if let Some(read) = s.thread.as_mut().and_then(|o| o.read.as_mut()) {
+        read.thread.state = "running".into();
+        read.thread.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
+    }
 }
 
 pub fn offline(s: &mut App) {

@@ -5,7 +5,7 @@
  *
  * Shown (DESIGN.md "The router"): a captain reply when it answers a user message or the
  * captain's needs-you list changed; needs-you changes; failures of a captain's own thread; helmd
- * restarts that interrupted threads. Other captain turns stay out of the thread and only move the
+ * restarts that interrupted or resumed threads, and a pending restart's phases. Other captain turns stay out of the thread and only move the
  * digest (the ui module's widget).
  */
 
@@ -16,6 +16,7 @@ import type {
 	HelmNoticeDetails,
 	HelmReplyDetails,
 } from "../shared/messages.ts";
+import { restartStatusText } from "./restart.ts";
 import type { DispatchState } from "./state.ts";
 
 /** Shown for a captain reply without text (the turn ended after tool calls only). */
@@ -152,17 +153,44 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			];
 		}
 		case "daemon.started": {
-			if (event.interrupted.length === 0) return [];
-			return [
-				{
+			state.restartPhase = undefined;
+			const out: Display[] = [];
+			const resumed = event.resumed ?? [];
+			if (resumed.length > 0 && !catchUp)
+				out.push({
+					type: "notice",
+					details: {
+						level: "info",
+						text: `helmd restarted; ${resumed.length} thread(s) paused for it resume now (${resumed.join(", ")}).`,
+						seq: event.seq,
+					},
+				});
+			if (event.interrupted.length > 0)
+				out.push({
 					type: "notice",
 					details: {
 						level: "warning",
 						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their captains have been told.`,
 						seq: event.seq,
 					},
-				},
-			];
+				});
+			return out;
+		}
+		case "daemon.restart": {
+			// One quiet line when a restart moves to another phase; the footer (restart.ts) counts down.
+			const prev = state.restartPhase;
+			const phase = event.phase === "cancelled" || event.phase === "restarting" ? undefined : event.phase;
+			state.restartPhase = phase;
+			if (catchUp || prev === phase || event.phase === "restarting" || event.phase === "waiting") return [];
+			const p = event.pending;
+			let text: string;
+			if (event.phase === "cancelled") text = "helmd restart cancelled.";
+			else if (!p) return [];
+			else if (event.phase === "scheduled") text = `${restartStatusText(p, eventTime(event))} (${event.reason}).`;
+			else if (event.phase === "draining")
+				text = `${restartStatusText(p, eventTime(event))}: new turns wait until it is back; running ones finish or pause and resume after it.`;
+			else text = `${restartStatusText(p, eventTime(event))}; they resume after the restart.`;
+			return [{ type: "notice", details: { level: "info", text, seq: event.seq } }];
 		}
 		case "dev.reload": {
 			// Live reload: say what failed; the rest happens quietly (reload.ts, helmd's log).

@@ -4,6 +4,7 @@
  */
 
 import type { ImageRef } from "./attachments.ts";
+import type { PendingRestart } from "./methods.ts";
 import type {
 	Captain,
 	DeliveryMode,
@@ -31,6 +32,24 @@ export interface DaemonStartedEvent extends EventBase {
 	pid: number;
 	version: string;
 	interrupted: string[];
+	/**
+	 * Threads a draining restart paused (`Thread.pausedForRestart`): they resume by themselves now,
+	 * with a `[helm]` note, and their captains get no report about it. Absent from older helmd.
+	 */
+	resumed?: string[];
+}
+
+/**
+ * A restart was asked for, moved on, or was dropped (`daemon.restart`, live reload; `PendingRestart`
+ * has the timeline). Published when it is scheduled, when it starts waiting or draining, when what
+ * it waits for changes, when it starts pausing threads, and when it is cancelled or happens.
+ */
+export interface DaemonRestartEvent extends EventBase {
+	type: "daemon.restart";
+	phase: "scheduled" | "waiting" | "draining" | "pausing" | "cancelled" | "restarting";
+	/** The restart as `status.daemon.pendingRestart` shows it; absent once cancelled or restarting. */
+	pending?: PendingRestart;
+	reason: string;
 }
 
 export interface DaemonStoppingEvent extends EventBase {
@@ -104,6 +123,11 @@ export interface ThreadStateEvent extends EventBase {
 	prev: ThreadState;
 	needs?: string;
 	error?: string;
+	/**
+	 * A draining restart paused the thread (`interrupted`, `Thread.pausedForRestart`), or it resumed
+	 * after one (`running`).
+	 */
+	restart?: "paused" | "resumed";
 }
 
 /** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
@@ -209,6 +233,7 @@ export interface WorkChangedEvent extends EventBase {
 export type HelmEvent =
 	| DaemonStartedEvent
 	| DaemonStoppingEvent
+	| DaemonRestartEvent
 	| CaptainChangedEvent
 	| CaptainMessageEvent
 	| CaptainReplyEvent
@@ -228,6 +253,7 @@ export type HelmEventType = HelmEvent["type"];
 export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"daemon.started",
 	"daemon.stopping",
+	"daemon.restart",
 	"captain.changed",
 	"captain.message",
 	"captain.reply",

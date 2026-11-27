@@ -17,7 +17,7 @@
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
- *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--when-idle] [--cancel] [--json]
+ *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
  *   helm doctor [--json]
  */
 
@@ -44,7 +44,7 @@ import {
 	worktreesCommand,
 } from "./commands.ts";
 import { charterCommand } from "./charters.ts";
-import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop } from "./daemon.ts";
+import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
@@ -82,9 +82,11 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
-  helm daemon restart [--when-idle] [--cancel]
-                                restart helmd on the code on disk; --when-idle waits until no
-                                thread runs instead of interrupting running turns
+  helm daemon restart [--drain | --when-idle] [--at <+10m|14:30|ISO>] [--cancel]
+                                restart helmd on the code on disk (now: running turns are cut
+                                short). --drain: no new turns, running ones finish or pause after
+                                daemon.restartGraceMinutes and resume after it. --when-idle: once
+                                nothing runs. --at: later (draining unless --when-idle).
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -107,6 +109,8 @@ const OPTIONS = {
 	follow: { type: "boolean", short: "f" },
 	force: { type: "boolean" },
 	"when-idle": { type: "boolean" },
+	drain: { type: "boolean" },
+	at: { type: "string" },
 	cancel: { type: "boolean" },
 	model: { type: "string" },
 	thinking: { type: "string" },
@@ -142,7 +146,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	open: [],
-	daemon: ["timeout", "lines", "follow", "force", "when-idle", "cancel"],
+	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
 	worktrees: ["remove", "all"],
 	dispatch: [],
@@ -262,6 +266,8 @@ function daemonCommand(
 		follow?: boolean | undefined;
 		force?: boolean | undefined;
 		"when-idle"?: boolean | undefined;
+		drain?: boolean | undefined;
+		at?: string | undefined;
 		cancel?: boolean | undefined;
 	},
 	json: boolean,
@@ -271,6 +277,8 @@ function daemonCommand(
 		return daemonRestart(io, {
 			json,
 			whenIdle: values["when-idle"] === true,
+			drain: values.drain === true,
+			...(values.at !== undefined ? { at: parseRestartAt(values.at) } : {}),
 			cancel: values.cancel === true,
 			timeoutSeconds: positiveNumber(values.timeout, "--timeout", 60),
 		});

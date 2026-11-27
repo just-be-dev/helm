@@ -43,6 +43,8 @@ import {
 	dialogNotice,
 	INTERRUPTED_CAPTAIN_NOTE,
 	INTERRUPTED_CREW_NOTE,
+	RESUME_AFTER_CANCELLED_RESTART_NOTE,
+	RESUME_AFTER_RESTART_NOTE,
 	type ReportItem,
 	reportMessage,
 } from "./messages.ts";
@@ -102,7 +104,8 @@ type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">
 	now: () => Date;
 };
 
-type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown";
+/** `restart`: a draining restart paused the run at a tool boundary; it resumes after the restart. */
+type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown" | "restart";
 
 /** With `shutdown { force }`, the longest a child gets to exit (and then to die after signals). */
 export const FORCE_STOP_MS = 1000;
@@ -172,6 +175,10 @@ class ThreadRunner {
 	/** Why helmd killed the child, for the error message. */
 	killNote: string | undefined;
 	restartAfterRun = false;
+	/** Pi is compacting the session (between `compaction_start` and `compaction_end`): counts as busy. */
+	compacting = false;
+	/** A draining restart wants to pause this run; it waits for the compaction to end. */
+	pauseAfterCompaction = false;
 	/** `Supervisor.codeGeneration` when the child started: an older one runs old extension code. */
 	childGeneration = 0;
 	/** Being archived or deleted: refuse deliveries and start nothing. */
@@ -259,6 +266,11 @@ export class Supervisor {
 	readonly slots: SlotPool;
 	private readonly runners = new Map<string, ThreadRunner>();
 	private closing = false;
+	/**
+	 * A draining restart (`ctx.lifecycle`): `drain` starts no new turns (messages wait in the inbox
+	 * on disk); `pause` also stops what still runs at a tool boundary and queues nothing into runs.
+	 */
+	private draining: "off" | "drain" | "pause" = "off";
 	private runSeq = 0;
 	private watchdog: NodeJS.Timeout | undefined;
 	/** Pending checks of held threads whose holder is gone (`holderGone`). */
@@ -312,6 +324,11 @@ export class Supervisor {
 		return this.closing;
 	}
 
+	/** Whether a draining restart holds new turns back (tests and displays). */
+	get drainState(): "off" | "drain" | "pause" {
+		return this.draining;
+	}
+
 	/** Live counters for `status`. */
 	stats(): { waiting: number; processes: number } {
 		let processes = 0;
@@ -321,13 +338,13 @@ export class Supervisor {
 
 	/**
 	 * Threads that are doing something now: a run in progress, a turn waiting for a slot, or an
-	 * operation holding the thread's lock (starting, delivering, stopping). helmd restarts only
-	 * when this is empty (`ctx.lifecycle`).
+	 * operation holding the thread's lock (starting, delivering, stopping, idle compaction), or Pi
+	 * compacting the session. helmd restarts only when this is empty (`ctx.lifecycle`).
 	 */
 	busyThreads(): string[] {
 		const out: string[] = [];
 		for (const r of this.runners.values()) {
-			if ((r.run && !r.run.finished) || r.lock.busy || this.slots.isWaiting(r.id)) out.push(r.id);
+			if ((r.run && !r.run.finished) || r.lock.busy || r.compacting || this.slots.isWaiting(r.id)) out.push(r.id);
 		}
 		return out;
 	}
@@ -380,6 +397,8 @@ export class Supervisor {
 			};
 			if (after.state === "needs_input" && after.needs) event.needs = after.needs;
 			if (after.state === "error" && after.error) event.error = after.error;
+			if (after.state === "interrupted" && patch.pausedForRestart) event.restart = "paused";
+			if (after.state === "running" && patch.resumedAfterRestart) event.restart = "resumed";
 			this.ctx.publish(event);
 		}
 		return after;
@@ -464,7 +483,15 @@ export class Supervisor {
 
 		const run = r.run;
 		const child = r.child;
+		if (this.draining === "pause" || (this.draining === "drain" && !(run && child && child.status === "ready"))) {
+			// A draining restart: no new turn starts; the message waits on disk and goes out after it.
+			r.pending.inbox.push(d);
+			this.persist(r);
+			return "waiting";
+		}
 		if (run && child && child.status === "ready") {
+			// While draining, an interrupt would start a new turn: it is steered into the running one instead.
+			if (d.mode === "interrupt" && this.draining === "drain") d.mode = "steer";
 			if (d.mode === "interrupt") return this.interruptLocked(r, run, d);
 			const behavior = d.mode === "steer" ? "steer" : "followUp";
 			let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
@@ -545,6 +572,11 @@ export class Supervisor {
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {
 		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return false;
+		if (this.draining !== "off") {
+			// A draining restart: what waits stays on disk for after it (or until it is cancelled).
+			this.slots.cancel(r.id);
+			return false;
+		}
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || thread.state === "archived" || thread.heldBy) return false;
 		const captain = this.ctx.store.getCaptain(thread.captainId);
@@ -655,11 +687,14 @@ export class Supervisor {
 		if (thread.role === "captain") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.captainId);
 		r.run = run;
 		this.setRunUserIds(r, run);
+		const resumed = all.some((d) => d.resume);
 		this.updateThread(r.id, {
 			state: "running",
 			needs: undefined,
 			error: undefined,
 			queuedSince: undefined,
+			pausedForRestart: undefined,
+			resumedAfterRestart: resumed ? new Date().toISOString() : undefined,
 		});
 		this.persist(r);
 
@@ -879,6 +914,8 @@ export class Supervisor {
 	 * kept for its next run. Caller holds the lock.
 	 */
 	async stopLocked(r: ThreadRunner, by: Actor, reason: "stop" | "release" = "stop"): Promise<void> {
+		// Stopped or released on purpose: a pause for a restart no longer resumes it by itself.
+		if (this.ctx.store.getThread(r.id)?.pausedForRestart) this.updateThread(r.id, { pausedForRestart: undefined });
 		if (this.slots.cancel(r.id) || r.pending.inbox.length > 0) {
 			// A stop keeps waiting messages for the next run; a release delivers them on reclaim.
 			if (reason === "stop") r.pending.deferred.push(...r.pending.inbox.splice(0));
@@ -1171,6 +1208,14 @@ export class Supervisor {
 		switch (event.type) {
 			case "pi_event":
 				if (run) run.lastActivity = Date.now();
+				if (event.event.type === "compaction_start") r.compacting = true;
+				else if (event.event.type === "compaction_end") {
+					r.compacting = false;
+					if (r.pauseAfterCompaction) {
+						r.pauseAfterCompaction = false;
+						this.background(r, "pause for restart", () => this.pauseLocked(r));
+					}
+				}
 				if (event.event.type === "queue_update") {
 					// SAFETY: a queue_update event carries the complete current queues as string arrays (Pi docs/json.md).
 					const q = event.event as unknown as { steering?: string[]; followUp?: string[] };
@@ -1197,6 +1242,7 @@ export class Supervisor {
 				r.child = undefined;
 				r.childOff?.();
 				r.childOff = undefined;
+				r.compacting = false;
 				this.clearIdleTimer(r);
 				if (!run) {
 					if (!event.expected) this.log.warn(`${r.id}: idle Pi process exited (code ${event.code})`);
@@ -1242,6 +1288,8 @@ export class Supervisor {
 		this.slots.cancel(r.id);
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		if (thread.state !== "running") this.updateThread(r.id, { state: "running", needs: undefined, error: undefined });
+		// Past a draining restart's grace period: this one is paused too.
+		if (this.draining === "pause") this.background(r, "pause for restart", () => this.pauseLocked(r));
 	}
 
 	// ------------------------------------------------------------ end of a run
@@ -1251,8 +1299,10 @@ export class Supervisor {
 		if (run.finished) return;
 		run.finished = true;
 		if (r.run === run) r.run = undefined;
-		// A crashed run ends with `error` (the user is told); a shutdown keeps the ids for the restart.
-		if (!r.run && !this.closing) this.setRunUserIds(r, undefined);
+		// A crashed run ends with `error` (the user is told); a shutdown or a pause for a restart keeps
+		// the ids for the run that resumes it.
+		const paused = run.abortReason === "restart";
+		if (!r.run && !this.closing && !paused) this.setRunUserIds(r, undefined);
 		const lost = this.unconsumedForCrash(r, run);
 		r.pending.deferred.push(...lost);
 		r.pending.inflight = [];
@@ -1261,6 +1311,10 @@ export class Supervisor {
 		if (!r.run) this.slots.release(r.id);
 		run.resolveEnded();
 		if (!thread || thread.state === "archived") return;
+		if (paused) {
+			if (!r.run) this.markPaused(r);
+			return;
+		}
 		if (this.closing) return; // stays `running`; the next start marks it interrupted
 		if (run.abortReason === "stop" || run.abortReason === "release") {
 			if (!r.run) this.updateThread(r.id, { state: "stopped" });
@@ -1336,10 +1390,22 @@ export class Supervisor {
 		const stranded = await this.recoverStranded(r, run);
 		if (!r.run) r.pending.inflight = [];
 		// This run answered its user messages (a shutdown that cut it short keeps them for the next start).
-		if (!r.run && !(this.closing && aborted)) this.setRunUserIds(r, undefined);
+		const paused = run.abortReason === "restart";
+		if (!r.run && !(this.closing && aborted) && !paused) this.setRunUserIds(r, undefined);
 		this.persist(r);
 
 		const newRun = r.run !== undefined;
+		if (paused) {
+			// Paused for a draining restart: no report and no captain reply; it resumes after the restart.
+			if (!newRun) {
+				this.slots.release(r.id);
+				r.pending.inbox.unshift(...stranded);
+				if (run.reportFiles.length > 0) r.reportFiles.push(...run.reportFiles.splice(0));
+				this.persist(r);
+				if (this.ctx.store.getThread(r.id)?.state !== "archived") this.markPaused(r);
+			}
+			return;
+		}
 		if (run.abortReason === "interrupt") {
 			if (!newRun && !this.slots.isWaiting(r.id)) this.slots.release(r.id);
 			// Report files written after interruptLocked handed the others on go to the next report.
@@ -1626,7 +1692,7 @@ export class Supervisor {
 	 */
 	private async idleCompact(r: ThreadRunner): Promise<void> {
 		r.idleCompactHandled = true;
-		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return;
+		if (this.closing || this.draining !== "off" || r.run || r.retired || this.runners.get(r.id) !== r) return;
 		const thread = this.ctx.store.getThread(r.id);
 		if (thread?.role !== "captain" || thread.state === "archived" || thread.heldBy) return;
 		const s = compactionSettings(this.ctx.config(), "captain");
@@ -1748,6 +1814,8 @@ export class Supervisor {
 		for (const thread of this.ctx.store.listThreads()) {
 			if (thread.heldBy) this.holderGone(thread.id, thread.heldBy);
 		}
+		// Threads a draining restart paused resume with a note; their captains are not told.
+		this.resumePaused(RESUME_AFTER_RESTART_NOTE);
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread) continue;
@@ -1786,6 +1854,103 @@ export class Supervisor {
 			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
 				this.background(r, "recover", async () => void (await this.drainLocked(r)));
 			}
+		}
+	}
+
+	// ------------------------------------------------------------ draining restarts
+
+	/**
+	 * A draining restart began (`ctx.lifecycle`): start no new turns. Messages for idle threads, and
+	 * turns waiting for a slot, wait in the inbox on disk; running turns go on (and take queued
+	 * messages) until the grace period ends.
+	 */
+	beginDrain(): void {
+		if (this.closing || this.draining !== "off") return;
+		this.draining = "drain";
+		let held = 0;
+		for (const r of this.runners.values()) {
+			if (!this.slots.cancel(r.id)) continue;
+			held++;
+			if (this.ctx.store.getThread(r.id)?.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
+		}
+		this.log.info(`draining for a restart: no new turns${held > 0 ? ` (${held} waiting turn(s) held)` : ""}`);
+	}
+
+	/** The grace period is over: pause every run still going at a tool boundary (Pi's abort). */
+	pauseForRestart(): void {
+		if (this.closing) return;
+		this.draining = "pause";
+		for (const r of this.runners.values()) {
+			if (r.run && !r.run.finished) this.background(r, "pause for restart", () => this.pauseLocked(r));
+		}
+	}
+
+	/** The restart was cancelled: resume what was paused and start what waited. */
+	endDrain(): void {
+		if (this.draining === "off") return;
+		this.draining = "off";
+		if (this.closing) return;
+		for (const r of this.runners.values()) r.pauseAfterCompaction = false;
+		this.resumePaused(RESUME_AFTER_CANCELLED_RESTART_NOTE);
+		for (const r of this.runners.values()) {
+			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
+				this.background(r, "start after a cancelled restart", async () => void (await this.drainLocked(r)));
+			}
+		}
+		this.log.info("restart cancelled: turns start again");
+	}
+
+	/**
+	 * Pause the thread's run for a restart: take back what is queued in Pi (it waits in the inbox),
+	 * then abort. Pi's abort stops the agent loop after the tool call that runs now returns, so no
+	 * tool is cut off mid-call by helm (Pi itself may cancel a long-running bash through its abort
+	 * signal). A compacting session is left to finish first. Caller holds the lock.
+	 */
+	private async pauseLocked(r: ThreadRunner): Promise<void> {
+		const run = r.run;
+		if (!run || run.finished || run.abortReason || this.draining !== "pause") return;
+		if (r.compacting) {
+			r.pauseAfterCompaction = true;
+			this.log.info(`${r.id}: compacting; pausing it for the restart once that ends`);
+			return;
+		}
+		this.log.info(`${r.id}: pausing its turn for the restart`);
+		run.abortReason = "restart";
+		const carried = await this.abortLocked(r, run);
+		r.pending.inbox.unshift(...carried);
+		this.persist(r);
+		if (run.settled) await this.finishRun(r, run);
+		else if (!run.finished) await this.endRunWithoutSettle(r, run, "paused for a restart");
+	}
+
+	/** Mark a thread whose run a draining restart stopped: `interrupted`, resumed by itself later. */
+	private markPaused(r: ThreadRunner): void {
+		this.updateThread(r.id, { state: "interrupted", pausedForRestart: new Date().toISOString() });
+		this.persist(r);
+	}
+
+	/**
+	 * Put the resume note first in the inbox of every paused thread (then what waited for it); the
+	 * caller starts the runs. A thread the user took over (`helm open`) is left to them.
+	 */
+	private resumePaused(note: string): void {
+		for (const thread of this.ctx.store.listThreads()) {
+			if (!thread.pausedForRestart) continue;
+			if (thread.heldBy) {
+				this.updateThread(thread.id, { pausedForRestart: undefined });
+				continue;
+			}
+			const r = this.runner(thread.id);
+			if (r.run || r.pending.inbox.some((d) => d.resume)) continue;
+			const resume: Delivery = {
+				text: note,
+				mode: "queue",
+				source: "system",
+				time: new Date().toISOString(),
+				resume: true,
+			};
+			r.pending.inbox.unshift(resume, ...r.pending.deferred.splice(0));
+			this.persist(r);
 		}
 	}
 

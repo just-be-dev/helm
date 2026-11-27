@@ -59,6 +59,7 @@ const SCENES: &[Scene] = &[
     ("needs", sample::needs),
     ("cards", sample::cards),
     ("captain", sample::captain),
+    ("restart", sample::restart),
     ("recent", sample::recent),
     ("dialog", sample::dialog),
     ("offline", sample::offline),

@@ -316,6 +316,16 @@ fn footer(s: &App, k: &Kit) -> El {
                 .child(cost_counter(s, k, st.usage.cost_usd)),
         );
     }
+    // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
+    if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
+        c = c.child(ui::para(
+            text(p.line(crate::activity::now_ms()))
+                .key("restart-pending")
+                .font(k.ty.small)
+                .color(k.c.text_faint)
+                .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
+        ));
+    }
     if s.reload.ready {
         let why = s.reload.waiting.unwrap_or("relaunching");
         c = c.child(
@@ -1357,7 +1367,7 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         if let Some(dir) = &d.captain.project_dir {
             meta.push(dir.clone());
         }
-        meta.push(format!("captain {}", d.thread.state.replace('_', " ")));
+        meta.push(format!("captain {}", d.thread.state_label()));
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
     }
     body = body.child(head);
@@ -1473,14 +1483,14 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     let mut title = row()
         .gap(8.0)
         .center_y()
-        .child(dot(state_color(k, &t.state)))
+        .child(dot(if t.paused_for_restart.is_some() && t.state == "interrupted" { k.c.text_faint } else { state_color(k, &t.state) }))
         .child(ui::line(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if t.role == "captain" {
         title = title.child(Badge::new("captain").variant(BadgeVariant::Subtle).build(k));
     }
     title = title
         .child(el().grow(1.0))
-        .child(ui::line(text(format!("{} · {}", t.state.replace('_', " "), money(t.usage.cost_usd))).font(k.ty.small).color(k.c.text_faint)));
+        .child(ui::line(text(format!("{} · {}", t.state_label(), money(t.usage.cost_usd))).font(k.ty.small).color(k.c.text_faint)));
     let sub = t.needs.clone().or_else(|| t.error.clone()).or_else(|| t.last_reply.clone()).or_else(|| t.task.clone()).unwrap_or_default();
     let mut c = col()
         .key(format!("thread-{}", t.id))
@@ -1544,7 +1554,7 @@ fn inspector(s: &App, k: &Kit) -> El {
     let role = thread.map_or("", |t| t.role.as_str());
     let mut meta = col().key("thread-meta").w_full().gap(2.0).px(12.0).pb(8.0);
     if let Some(t) = thread {
-        let state = format!("{} · {} · {} turns · {}", t.state.replace('_', " "), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
+        let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
         meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));

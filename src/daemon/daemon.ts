@@ -145,10 +145,15 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		let restartRequested = false;
 		const lifecycle = new Lifecycle({
 			quietMs: () => loaded.config.dev.quietSeconds * 1000,
+			graceMs: () => loaded.config.daemon.restartGraceMinutes * 60 * 1000,
 			log,
 			restartNow: (reason) => {
 				void ctx.shutdown(`restart: ${reason}`, { restart: true });
 			},
+			onRestartEvent: (event) => {
+				ctx.publish(event);
+			},
+			schedulePath: paths.restartSchedule,
 		});
 
 		const ctx: DaemonContext = {
@@ -238,6 +243,11 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		}
 		handlers.stubRemaining();
 
+		// Threads a draining restart paused: the supervisor resumes them on `daemon.started`.
+		const resumed = store
+			.listThreads()
+			.filter((t) => t.pausedForRestart && t.state !== "archived")
+			.map((t) => t.id);
 		const interrupted = store.markInterrupted();
 		for (const thread of interrupted) {
 			ctx.publish({
@@ -257,10 +267,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			pid: process.pid,
 			version: info.version,
 			interrupted: interrupted.map((t) => t.id),
+			...(resumed.length > 0 ? { resumed } : {}),
 		});
 		log.info(
-			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listCaptains().length} captains, ${interrupted.length} interrupted)`,
+			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listCaptains().length} captains, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
 		);
+		lifecycle.restoreSchedule();
 
 		if (options.handleSignals) {
 			const onSignal = (signal: string): void => {

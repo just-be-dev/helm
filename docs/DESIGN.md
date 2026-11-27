@@ -899,6 +899,41 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
   before it is signalled; with `shutdown { force: true }` (`helm daemon stop --force`) 1 s, and
   each plugin disposer at most 5 s. Neither waits for running turns to finish.
+- **Draining restarts** (`src/daemon/lifecycle.ts`, the supervisor's `beginDrain`/`pauseForRestart`/
+  `endDrain`). `daemon.restart { drain }` (`helm daemon restart --drain`, and live reload by
+  default) restarts helmd without waiting for every thread to be idle, and without losing turns.
+  The timeline, as `status.daemon.pendingRestart.phase` and the `daemon.restart` event show it:
+  1. `scheduled` (only with `at`): a timer; the schedule is kept in `run/restart.json` so a crashed
+     or restarted helmd schedules it again (one whose time has passed is dropped: that start did it).
+  2. `draining`, until `deadline` = start + `daemon.restartGraceMinutes` (5): the lifecycle tells its
+     drainers to `begin`. The supervisor starts no new turn: every delivery that would start one
+     (user, crew send, report wake, schedule, slot grant, reclaim) waits in the thread's inbox on
+     disk (`pending/<thread>.json`), turns waiting for a slot give it up, idle compaction does not
+     start. Running turns go on and still take `queue`/`steer` messages; an `interrupt` becomes a
+     `steer` (it would start a new turn). helmd restarts as soon as the busy checks are empty (no
+     quiet period: nothing new can start).
+  3. `pausing`, from the deadline: drainers `pause`. Each run still going is aborted with reason
+     `restart`: `clear_queue` takes back what was queued into it (to the front of the inbox), then
+     Pi's `abort`, which ends the agent loop once the current tool call returns (Pi hands its abort
+     signal to tools, so a running `bash` is killed; a write is not cut in half). A thread that is
+     compacting (`compaction_start` … `compaction_end` from Pi; busy, like a run) is paused once its
+     compaction ends. The run ends without a report and without a captain reply; the thread goes
+     to `interrupted` with `pausedForRestart` (`thread.state { restart: "paused" }`), and keeps the
+     user message ids it answers (`runUserIds`). Still busy `PAUSE_TIMEOUT_MS` (2 min) later, helmd
+     restarts anyway (what is cut short then is an ordinary interruption).
+  4. The restart: shutdown as above (no stopped marker), successor on the same socket. On
+     `daemon.started { resumed }` the supervisor puts a resume note (`RESUME_AFTER_RESTART_NOTE`,
+     a `system` delivery marked `resume`) at the front of each paused thread's inbox, followed by
+     its deferred and waiting messages, and starts it on its session; the run sets
+     `resumedAfterRestart` (`thread.state { restart: "resumed" }`). Paused threads are not in
+     `interrupted`: no crew report, no captain wake, and the restart-wake limit is untouched.
+  `daemon.restart { cancel }` while draining or pausing tells drainers to `end`: paused threads
+  resume at once (with a note that says the restart was cancelled) and waiting messages go out. A
+  plain `daemon.restart` supersedes a pending one without `end` (the shutdown stops the work; paused
+  threads resume on the next start). A second drain or when-idle request joins a pending one
+  (reasons add up, drain wins over idle, the earlier `at` wins, the deadline stays). A helmd from
+  before draining restarts ignores `drain` and `at`; the CLI sends `whenIdle` with them so it falls
+  back to a when-idle restart, and cancels it again for `at`.
 - **Deleting a captain** stops and archives all its threads, removes worktrees only with
   `removeWorktrees` (*WP8:* without `--force`: worktrees with modified or untracked files are
   kept and listed in the result's `keptWorktrees`), and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
@@ -1268,14 +1303,15 @@ CLI), `needsYou.history` (Dispatch, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `dispatch.*` (WP10, below), `settings.get|setCredentials`,
 `charter.list|create|update|delete|setDefault|setCredentials|login` ("Charters" above),
-`daemon.restart { whenIdle?, cancel? }` (Dispatch and CLI), `activity.get|subscribe|unsubscribe`,
+`daemon.restart { whenIdle?, drain?, at?, graceMinutes?, cancel? }` (Dispatch and CLI), `activity.get|subscribe|unsubscribe`,
 `usage.summary` (Dispatch and CLI).
 
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
 Dispatch `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
-restarts helmd through `ctx.lifecycle` once no turn runs. Plugins register busy checks and
-recyclers there. docs/guide.md "Live reload" has the details.
+restarts helmd through `ctx.lifecycle`, draining by default (`dev.restartMode`; "Draining restarts"
+under Delivery). Plugins register busy checks, recyclers and drainers there. docs/guide.md "Live
+reload" has the details.
 
 *Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): Dispatch and CLI
 only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
@@ -1380,7 +1416,9 @@ Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `capt
 some text), `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
 items the change took off the open list),
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
-`daemon.started` (with the threads marked `interrupted`), `daemon.stopping`, `settings.changed`
+`daemon.started` (with the threads marked `interrupted`, and those a draining restart paused as
+`resumed`), `daemon.stopping`, `daemon.restart` (a pending restart's `phase` and `pending`: scheduled,
+waiting, draining, pausing, cancelled, restarting), `settings.changed`
 (the classifier credentials changed; field names only), `work.changed` (a new recent-work
 summary). Each has `seq`,
 `time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns

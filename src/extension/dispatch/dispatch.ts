@@ -45,6 +45,7 @@ import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
+import { RestartStatus } from "./restart.ts";
 import { DispatchReloader } from "./reload.ts";
 import {
 	decideRoute,
@@ -281,6 +282,8 @@ export class Dispatch {
 	private stopped = false;
 	/** Live reload: `/reload` when helmd says the extension code changed (reload.ts). */
 	readonly reloader: DispatchReloader;
+	/** The footer line on a pending helmd restart (restart.ts). */
+	readonly restartStatus: RestartStatus;
 	/** The Dispatch that helmd hosts for the Helm app (the app shows live-reload notices itself). */
 	readonly hosted: boolean;
 	/** Resolves when the event stream is running (or failed to start). For tests. */
@@ -293,6 +296,7 @@ export class Dispatch {
 		this.hosted = isHostedDispatch();
 		this.emitter = new ThreadEmitter(pi, { hostShowsEntries: this.hosted });
 		this.reloader = new DispatchReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
+		this.restartStatus = new RestartStatus({ ctx: () => this.ctx, now: () => this.now() });
 	}
 
 	now(): number {
@@ -1172,6 +1176,7 @@ export class Dispatch {
 			// itself; drop the cached classifier choice so the next message looks again.
 			if (event.type === "settings.changed") this.resetClassifier();
 			this.reloader.onEvent(event);
+			this.restartStatus.onEvent(event);
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
 			let displays = interpretEvent(event, this.state, isCatchUp);
 			if (this.hosted && event.type === "dev.reload") displays = [];
@@ -1245,6 +1250,7 @@ export class Dispatch {
 		if (this.state.cursor > this.savedCursor) this.saveCursor(true);
 		this.stopped = true;
 		this.reloader.stop();
+		this.restartStatus.stop();
 		this.aborter.abort();
 		if (this.cursorTimer) clearTimeout(this.cursorTimer);
 		await this.subscription?.close().catch(() => undefined);
