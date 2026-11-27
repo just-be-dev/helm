@@ -767,6 +767,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (!params.transcript) return result;
 		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
+		if (params.beforeEntryId) options.beforeEntryId = params.beforeEntryId;
 		result.transcript = readTranscript(thread.sessionFile, options);
 		return result;
 	});

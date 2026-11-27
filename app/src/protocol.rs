@@ -256,6 +256,43 @@ pub struct TranscriptItem {
     pub text: String,
     pub tool_name: Option<String>,
     pub is_error: bool,
+    /// Custom messages: Pi's `customType`.
+    pub custom_type: Option<String>,
+    /// Tool results: the call it answers.
+    pub tool_call_id: Option<String>,
+    /// Tool results: how long the tool ran. Assistant messages: how long the model took.
+    pub duration_ms: Option<u64>,
+    /// Tool results of `edit`: the unified diff.
+    pub diff: Option<String>,
+    /// Assistant messages: thinking text, tool calls with arguments, usage of that call.
+    pub thinking: Option<String>,
+    pub tool_calls: Vec<ToolCall>,
+    pub model: Option<String>,
+    pub usage: Option<TurnUsage>,
+    pub stop_reason: Option<String>,
+    pub error_message: Option<String>,
+    /// Compaction summaries: the context size before compacting.
+    pub tokens_before: Option<u64>,
+}
+
+/// A tool call of an assistant message (`TranscriptToolCall`, `src/protocol/model.ts`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+/// Tokens and cost of one model call (`TranscriptUsage`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnUsage {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub cost_usd: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -131,7 +131,7 @@ pub fn activity(s: &mut App) {
         ] }
     }))
     .unwrap();
-    s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), error: None });
+    s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), ..Default::default() });
     s.inspector.set_open(true);
 }
 
@@ -178,7 +178,7 @@ pub fn captain(s: &mut App) {
         ] }
     }))
     .unwrap();
-    s.thread = Some(OpenThread { id: "board-3".into(), read: Some(read), error: None });
+    s.thread = Some(OpenThread { id: "board-3".into(), read: Some(read), ..Default::default() });
     s.inspector.set_open(true);
 }
 
@@ -605,4 +605,115 @@ pub fn long_inspector(s: &mut App) {
         o.read = Some(read);
         o.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
     }
+}
+
+/// The thread inspector on a crew thread: brief, thinking, read/grep group, bash with long
+/// output, an edit diff, a failing bash, a reply with its turn footer, a compaction divider and
+/// a running tool at the end.
+pub fn thread(s: &mut App) {
+    use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
+    captain(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let test_out: String = (1..=34)
+        .map(|i| match i {
+            9 => "  ✘ DatePicker › keeps the selected range when the month changes (212ms)\n".to_string(),
+            10 => "      TypeError: Cannot read properties of undefined (reading 'from') at src/components/DatePicker.tsx:88:31\n".to_string(),
+            _ => format!("  ✓ DatePicker › case {i} renders without warnings ({}ms)\n", 3 + i * 7),
+        })
+        .collect();
+    let patch = "--- a/src/components/DatePicker.tsx\n+++ b/src/components/DatePicker.tsx\n@@ -84,9 +84,12 @@\n   const [range, setRange] = useState<DateRange>();\n-  const onSelect = (r: DateRange) => {\n-    setRange(r);\n-    props.onChange(r.from, r.to);\n-  };\n+  const onSelect = (r: DateRange | undefined) => {\n+    setRange(r);\n+    if (r?.from) props.onChange(r.from, r.to ?? r.from);\n+  };\n   return (\n-    <DayPicker mode=\"range\" selected={range} onSelect={onSelect as any} />\n+    <DayPicker mode=\"range\" selected={range} onSelect={onSelect} />\n   );";
+    let usage = |i: u64, o: u64, c: f64| json!({ "input": i, "output": o, "cacheRead": 0, "cacheWrite": 0, "costUsd": c });
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "running",
+                    "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" },
+                    "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
+        "transcript": { "truncated": true, "items": [
+            { "entryId": "t1", "timestamp": "", "role": "user", "text": "Upgrade react-day-picker to v9 and fix the breaking changes. `npm test -- date-picker` must pass." },
+            { "entryId": "t2", "timestamp": "", "role": "assistant", "thinking": "v9 renamed the range type and dropped the `onSelect as any` escape hatch. First find every use of the old API, then read the component, then change it.",
+              "text": "I'll start by finding where the date picker is used.", "model": "claude-sonnet-5-5", "usage": usage(4200, 180, 0.02), "stopReason": "toolUse", "durationMs": 12000,
+              "toolCalls": [
+                { "id": "c1", "name": "grep", "args": { "pattern": "react-day-picker", "path": "src" } },
+                { "id": "c2", "name": "read", "args": { "path": "src/components/DatePicker.tsx", "offset": 60, "limit": 61 } },
+                { "id": "c3", "name": "read", "args": { "path": "package.json" } } ] },
+            { "entryId": "t3", "timestamp": "", "role": "tool", "toolName": "grep", "toolCallId": "c1", "durationMs": 40, "text": "src/components/DatePicker.tsx:3:import { DayPicker } from \"react-day-picker\";\nsrc/pages/Booking.tsx:9:import type { DateRange } from \"react-day-picker\";" },
+            { "entryId": "t4", "timestamp": "", "role": "tool", "toolName": "read", "toolCallId": "c2", "durationMs": 14, "text": "  const [range, setRange] = useState<DateRange>();\n  const onSelect = (r: DateRange) => {\n    setRange(r);\n    props.onChange(r.from, r.to);\n  };\n  return <DayPicker mode=\"range\" selected={range} onSelect={onSelect as any} />;" },
+            { "entryId": "t5", "timestamp": "", "role": "tool", "toolName": "read", "toolCallId": "c3", "durationMs": 9, "text": "{ \"name\": \"booking\" }" },
+            { "entryId": "t6", "timestamp": "", "role": "assistant", "text": "`onSelect` gets `undefined` when the range is cleared in v9. Running the tests first to see the baseline.",
+              "model": "claude-sonnet-5-5", "usage": usage(6100, 240, 0.03), "stopReason": "toolUse",
+              "toolCalls": [ { "id": "c4", "name": "bash", "args": { "command": "npm test -- date-picker" } } ] },
+            { "entryId": "t7", "timestamp": "", "role": "tool", "toolName": "bash", "toolCallId": "c4", "durationMs": 9200, "isError": false, "text": test_out },
+            { "entryId": "t8", "timestamp": "", "role": "assistant", "text": "One failure, in the range handler. Fixing it.",
+              "model": "claude-sonnet-5-5", "usage": usage(7900, 410, 0.04), "stopReason": "toolUse",
+              "toolCalls": [ { "id": "c5", "name": "edit", "args": { "path": "src/components/DatePicker.tsx", "oldText": "old", "newText": "new" } } ] },
+            { "entryId": "t9", "timestamp": "", "role": "tool", "toolName": "edit", "toolCallId": "c5", "durationMs": 22, "text": "Edited src/components/DatePicker.tsx", "diff": patch },
+            { "entryId": "t10", "timestamp": "", "role": "assistant", "text": "Type-checking before I run the tests again.",
+              "usage": usage(8200, 90, 0.03), "stopReason": "toolUse",
+              "toolCalls": [ { "id": "c6", "name": "bash", "args": { "command": "npx tsc --noEmit" } } ] },
+            { "entryId": "t11", "timestamp": "", "role": "tool", "toolName": "bash", "toolCallId": "c6", "durationMs": 7100, "isError": true,
+              "text": "src/pages/Booking.tsx(41,18): error TS2322: Type '(r: DateRange | undefined) => void' is not assignable to type '(r: DateRange) => void'.\nsrc/pages/Booking.tsx(41,18): error TS2345: Argument of type 'DateRange | undefined' is not assignable to parameter of type 'DateRange'." },
+            { "entryId": "t12", "timestamp": "", "role": "assistant", "text": "The picker is migrated. **Booking.tsx** still passes a handler that does not accept `undefined`:\n\n- change its signature to `(r?: DateRange) => void`\n- then re-run `npx tsc --noEmit`\n\n```ts\nconst onRange = (r?: DateRange) => setRange(r);\n```",
+              "model": "claude-sonnet-5-5", "usage": usage(9400, 380, 0.05), "stopReason": "stop" },
+            { "entryId": "t13", "timestamp": "", "role": "summary", "tokensBefore": 84000, "text": "The thread upgraded `react-day-picker` to v9 and fixed `DatePicker.tsx`. Open: `Booking.tsx` type errors." },
+            { "entryId": "t14", "timestamp": "", "role": "user", "text": "Good. Fix Booking.tsx too and run the whole date-picker suite." },
+            { "entryId": "t15", "timestamp": "", "role": "assistant", "stopReason": "error", "errorMessage": "529 overloaded, retrying" },
+            { "entryId": "t16", "timestamp": "", "role": "assistant", "text": "Updating the handler in Booking.tsx.", "usage": usage(2100, 60, 0.01), "stopReason": "toolUse",
+              "toolCalls": [ { "id": "c7", "name": "bash", "args": { "command": "npm test -- date-picker booking --reporter=verbose" } } ] }
+        ] }
+    }))
+    .unwrap();
+    let picture = json!([{ "threadId": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "state": "running",
+        "runStartedAt": ago(734), "doing": "running npm test -- date-picker booking --reporter=verbose", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84, "recent": [] }]);
+    s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
+    let mut open = OpenThread { id: "board-4".into(), read: Some(read), limit: 120, ..Default::default() };
+    for k in ["call-c2", "call-c4", "call-c5", "call-c6", "t-t2-think"] {
+        open.toggled.insert(k.to_string());
+    }
+    s.thread = Some(open);
+    s.inspector.set_open(true);
+}
+
+/// The same inspector on a captain thread: the injected brief and crew reports as cards,
+/// `crew_start`, `needs_you` and `digest_set` calls.
+pub fn thread_captain(s: &mut App) {
+    captain(s);
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "state": "idle",
+                    "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 9, "costUsd": 2.4 } },
+        "transcript": { "items": [
+            { "entryId": "k1", "timestamp": "", "role": "user", "text": "Move the booking flow to the new date picker and tell me when it's ready to merge." },
+            { "entryId": "k2", "timestamp": "", "role": "assistant", "thinking": "Two pieces: library upgrade and the booking page. One crew thread is enough.",
+              "text": "Starting a crew thread for the upgrade.", "model": "claude-opus-5-5", "stopReason": "toolUse",
+              "usage": { "input": 5200, "output": 210, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.09 },
+              "toolCalls": [ { "id": "k-c1", "name": "crew_start", "args": { "name": "Upgrade the date picker", "kind": "coding", "task": "Upgrade react-day-picker to v9…" } } ] },
+            { "entryId": "k3", "timestamp": "", "role": "tool", "toolName": "crew_start", "toolCallId": "k-c1", "durationMs": 640, "text": "Started board-4 \"Upgrade the date picker\" in ~/.helm/worktrees/board/board-4." },
+            { "entryId": "k4", "timestamp": "", "role": "assistant", "text": "board-4 is on it. I will report when it finishes.", "model": "claude-opus-5-5", "stopReason": "stop",
+              "usage": { "input": 5800, "output": 60, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.04 } },
+            { "entryId": "k5", "timestamp": "", "role": "custom", "customType": "helm-crew-report",
+              "text": "[helm] Crew report\n\n## Upgrade the date picker (`board-4`) finished its turn\n\nMigrated `DatePicker.tsx` and `Booking.tsx` to react-day-picker v9; `npm test -- date-picker` passes (34/34).\n\n**Open question:** keep the old `onSelect as any` shim for the admin page?" },
+            { "entryId": "k6", "timestamp": "", "role": "assistant", "text": "I need the user's call on the admin page shim.", "stopReason": "toolUse",
+              "usage": { "input": 6900, "output": 150, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.06 }, "model": "claude-opus-5-5",
+              "toolCalls": [
+                { "id": "k-c2", "name": "needs_you", "args": { "action": "add", "text": "Keep the onSelect shim on the admin page?", "threadId": "board-4",
+                                                              "options": [ { "label": "Remove it" }, { "label": "Keep it" } ] } },
+                { "id": "k-c3", "name": "digest_set", "args": { "headline": "Date picker migrated; one question for you", "inProgress": [] } } ] },
+            { "entryId": "k7", "timestamp": "", "role": "tool", "toolName": "needs_you", "toolCallId": "k-c2", "durationMs": 12, "text": "Added needs-you item n-3." },
+            { "entryId": "k8", "timestamp": "", "role": "tool", "toolName": "digest_set", "toolCallId": "k-c3", "durationMs": 9, "text": "Digest updated." },
+            { "entryId": "k9", "timestamp": "", "role": "custom", "customType": "helm-needs-you",
+              "text": "[helm] The user answered your needs-you item `n-3`: Remove it" },
+            { "entryId": "k10", "timestamp": "", "role": "assistant", "text": "Understood: removing the shim. Telling board-4.", "stopReason": "toolUse", "model": "claude-opus-5-5",
+              "usage": { "input": 7200, "output": 90, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.05 },
+              "toolCalls": [ { "id": "k-c4", "name": "crew_send", "args": { "threadId": "board-4", "message": "Remove the onSelect shim on the admin page too.", "mode": "queue" } } ] },
+            { "entryId": "k11", "timestamp": "", "role": "tool", "toolName": "crew_send", "toolCallId": "k-c4", "durationMs": 30, "text": "Queued for board-4." },
+            { "entryId": "k12", "timestamp": "", "role": "assistant", "text": "Sent. I will report once it finishes.", "stopReason": "stop", "model": "claude-opus-5-5",
+              "usage": { "input": 7400, "output": 30, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.04 } }
+        ] }
+    }))
+    .unwrap();
+    let mut open = OpenThread { id: "board-captain".into(), read: Some(read), limit: 120, ..Default::default() };
+    for k in ["t-k5", "call-k-c2", "call-k-c1"] {
+        open.toggled.insert(k.to_string());
+    }
+    s.thread = Some(open);
+    s.inspector.set_open(true);
 }

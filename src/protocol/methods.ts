@@ -430,6 +430,8 @@ export interface ThreadReadParams {
 	transcript?: boolean;
 	/** Pi session entry id: only items after it. */
 	sinceEntryId?: string;
+	/** Pi session entry id: only items before it (paging back through older history). */
+	beforeEntryId?: string;
 	/** Keep the last N items. Default 50. */
 	limit?: number;
 	/** Also return the last reply in full, read from the session file (`Thread.lastReply` is cut). */
