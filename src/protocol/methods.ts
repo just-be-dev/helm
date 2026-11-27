@@ -86,6 +86,7 @@ import type {
 	SettingsSetCredentialsResult,
 } from "./settings.ts";
 import type { UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 import type {
 	CharterChoiceBy,
 	CharterCreateParams,
@@ -842,6 +843,8 @@ export interface HelmMethods {
 	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
 	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
 	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
+	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
+	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -944,6 +947,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"activity.unsubscribe": USER,
 	// Spend analysis (the app's Costs view, `helm costs`, Dispatch's /costs). The user's views only.
 	"usage.summary": USER,
+	// A captain's rolling summary of recent work (the app's captain pane, `helm captain recent`,
+	// Dispatch's /recent). The user's views, and the captain itself (its own only: memory after a
+	// compaction). Never crew.
+	"work.recent": USER_CAPTAIN,
+	"work.summarize": USER_CAPTAIN,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

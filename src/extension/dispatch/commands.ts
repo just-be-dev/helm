@@ -1,5 +1,5 @@
 /**
- * Dispatch slash commands (`DISPATCH_COMMANDS`): /captain, /to, /reroute, /helm-doctor, /costs. Output goes
+ * Dispatch slash commands (`DISPATCH_COMMANDS`): /captain, /to, /reroute, /helm-doctor, /costs, /recent. Output goes
  * to `ctx.ui.notify` (shown in the chat, not persisted, not in the model's context): it answers a
  * question the user just asked. Routed messages still go into the thread as `helm-routed`.
  */
@@ -20,12 +20,13 @@ import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
 import { formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
+import { formatWorkSummary } from "../../protocol/work.ts";
 import { DISPATCH_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
 import type { Dispatch, SendRequest } from "./dispatch.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
 import { extractImagePaths } from "./images.ts";
 
-const [CAPTAIN, TO, REROUTE, DOCTOR, COSTS] = DISPATCH_COMMANDS;
+const [CAPTAIN, TO, REROUTE, DOCTOR, COSTS, RECENT] = DISPATCH_COMMANDS;
 const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
 
 function say(ctx: ExtensionCommandContext, text: string, level: "info" | "warning" | "error" = "info"): void {
@@ -227,6 +228,40 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 				say(ctx, formatUsageSummary(summary, { captains: 3, threads: 5, trend: false }).trimEnd());
 			} catch (error) {
 				say(ctx, `/costs failed: ${errorText(error)}`, "error");
+			}
+		},
+	});
+
+	pi.registerCommand(RECENT, {
+		description:
+			"A captain's rolling summary of recent work, with the request behind each piece (--update: fold in new work now)",
+		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : captainCompletions(dispatch, prefix)),
+		async handler(args, ctx) {
+			dispatch.bind(ctx);
+			const words = args.trim().split(/\s+/u).filter(Boolean);
+			const update = words.includes("--update");
+			const ref = words.filter((w) => w !== "--update").join(" ");
+			if (!ref) return say(ctx, "Usage: /recent <captain> [--update]", "warning");
+			try {
+				const target = await dispatch.resolveCaptain(ref, { includeArchived: true });
+				if (!target.ok) return say(ctx, target.error, "warning");
+				const captain = target.captain.captain;
+				const client = await dispatch.client();
+				const started = update ? await client.request("work.summarize", { captainId: captain.id }) : undefined;
+				const result = await client.request("work.recent", { captainId: captain.id, context: true });
+				let note: string | undefined;
+				if (started?.started) note = "A new summary is being written; run /recent again in a minute.";
+				else if (started?.reason) note = `No new summary: ${started.reason}.`;
+				say(
+					ctx,
+					formatWorkSummary(result, {
+						title: `Recent work: ${captain.name}`,
+						context: true,
+						...(note ? { note } : {}),
+					}).trimEnd(),
+				);
+			} catch (error) {
+				say(ctx, `/recent failed: ${errorText(error)}`, "error");
 			}
 		},
 	});

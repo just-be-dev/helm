@@ -702,3 +702,81 @@ pub struct UsageSummary {
     pub first_at: Option<String>,
     pub notes: Vec<String>,
 }
+
+// ---------------------------------------------------------------- recent work (src/protocol/work.ts)
+
+/// `work.recent`: a captain's rolling summary of recent work.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkRecent {
+    pub summary: Option<WorkSummary>,
+    /// Log entries newer than the summary.
+    pub pending: u32,
+    /// A summary is being written now.
+    pub running: bool,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkSummary {
+    pub captain_id: String,
+    /// Newest first.
+    pub entries: Vec<WorkEntry>,
+    /// Older work in one paragraph ("" when none).
+    pub earlier: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkEntry {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    /// done, in_progress, waiting, abandoned.
+    pub status: String,
+    pub outcome: Option<String>,
+    pub started_at: Option<String>,
+    pub updated_at: String,
+    pub sources: WorkSources,
+    pub cost_usd: Option<f64>,
+    /// The driving context (`work.recent` with `context: true`).
+    pub context: Option<WorkContext>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkSources {
+    pub message_ids: Vec<String>,
+    pub thread_ids: Vec<String>,
+    pub needs_you_ids: Vec<String>,
+    pub commits: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkContext {
+    /// The user's requests and answers, oldest first.
+    pub asks: Vec<WorkLogEntry>,
+    /// Crew briefs.
+    pub briefs: Vec<WorkLogEntry>,
+    /// Needs-you items and how they ended.
+    pub decisions: Vec<WorkLogEntry>,
+    /// The newest crew report or captain reply.
+    pub latest: Option<WorkLogEntry>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkLogEntry {
+    pub id: String,
+    pub time: String,
+    pub kind: String,
+    pub text: String,
+    pub thread_id: Option<String>,
+    pub thread_name: Option<String>,
+    pub item_id: Option<String>,
+    pub outcome: Option<String>,
+    pub answer: Option<String>,
+}

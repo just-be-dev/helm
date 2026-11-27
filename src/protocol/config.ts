@@ -61,6 +61,17 @@ export interface HelmConfigFile {
 	};
 	/** Helm's background compaction of captain, crew and Dispatch sessions (docs/guide.md "Compaction"). */
 	compaction?: CompactionConfigFile;
+	/** Each captain's rolling "Recent work" summary (docs/guide.md "Recent work"). */
+	recentWork?: {
+		/** Off: helmd still keeps the work log, but writes no summaries. Default true. */
+		enabled?: boolean;
+		/** Model of the summary, "provider/id". Default: `compaction.model`. */
+		model?: string;
+		/** At most one automatic summary per captain this often. Default 30. */
+		minIntervalMinutes?: number;
+		/** Pieces of work kept in the summary; older ones fold into "earlier". Default 12. */
+		maxEntries?: number;
+	};
 	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
 	dev?: {
 		/** Watch the checkout and pick up new commits on `branch`. Default true; no effect from an npm install. */
@@ -189,6 +200,8 @@ export interface HelmConfig {
 		cacheRetention: Record<"captain" | "crew" | "dispatch", CacheRetention>;
 	};
 	compaction: CompactionConfig;
+	/** `model` empty: `compaction.model`. */
+	recentWork: { enabled: boolean; model: string; minIntervalMinutes: number; maxEntries: number };
 	dev: {
 		liveReload: boolean;
 		branch: string;
@@ -248,6 +261,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		crew: { startTokens: 70_000, swapTokens: 100_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
 		dispatch: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
 	},
+	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	dev: {
 		liveReload: true,
 		branch: "main",
@@ -528,6 +542,28 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				r.startTokens = r.swapTokens;
 			}
 		}
+	}
+
+	const recentWork = section("recentWork");
+	if (recentWork) {
+		const r = config.recentWork;
+		take(
+			"recentWork.enabled",
+			recentWork.enabled,
+			(v): v is boolean => typeof v === "boolean",
+			(v) => {
+				r.enabled = v;
+			},
+		);
+		take("recentWork.model", recentWork.model, isModel, (v) => {
+			r.model = v;
+		});
+		take("recentWork.minIntervalMinutes", recentWork.minIntervalMinutes, isNumber, (v) => {
+			r.minIntervalMinutes = v;
+		});
+		take("recentWork.maxEntries", recentWork.maxEntries, isAtLeastOne, (v) => {
+			r.maxEntries = Math.min(50, Math.floor(v));
+		});
 	}
 
 	const dev = section("dev");

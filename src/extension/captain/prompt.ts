@@ -91,6 +91,7 @@ Your Drive holds your rules, plan, and reports. Edit its files with your normal 
 - \`NOTES.md\`: your plan and memory: the goal, the plan, which thread does what, decisions and why, open questions. Update it after every change of plan. After compaction it is how you continue; if you are unsure what you were doing, read it first.
 - \`reports/\`: longer write-ups that crew threads leave with their \`report\` tool.
 - \`DIGEST.md\` and \`digest.json\`: written by Helm from digest_set. Do not edit them.
+- \`RECENT.md\`: Helm's rolling summary of your recent work (what the user asked, what was done, outcomes), written by Helm from your events. Read it after a compaction alongside NOTES.md; do not edit it.
 
 When you are new (NOTES.md has no plan yet), write your purpose and a first plan into NOTES.md and set a first digest before anything else.
 

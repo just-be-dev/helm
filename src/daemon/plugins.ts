@@ -9,6 +9,7 @@ import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 import { defaultUsagePlugin } from "./usage/index.ts";
+import { defaultWorkPlugin } from "./work/index.ts";
 
 export const defaultPlugins: DaemonPlugin[] = [
 	defaultSupervisorPlugin,
@@ -17,4 +18,5 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultChartersPlugin,
 	defaultLiveReloadPlugin,
 	defaultUsagePlugin,
+	defaultWorkPlugin,
 ];

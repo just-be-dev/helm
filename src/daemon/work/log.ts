@@ -1,0 +1,275 @@
+/**
+ * The work log: what helmd records per captain from the events it publishes, and its file
+ * `captains/<id>/work/log.jsonl` (one `WorkLogEntry` per line, oldest first).
+ *
+ * `WorkLogExtractor.extract(event)` is pure apart from the state it keeps (the previous digest of
+ * each captain, thread names), so the live listener and the backfill from `events.jsonl` share it.
+ */
+
+import { appendFileSync, readFileSync } from "node:fs";
+import type { HelmEvent } from "../../protocol/events.ts";
+import type { Digest, Thread } from "../../protocol/model.ts";
+import {
+	WORK_LOG_MAX,
+	WORK_LOG_MAX_DAYS,
+	WORK_TEXT_MAX,
+	type WorkLogEntry,
+	type WorkLogKind,
+} from "../../protocol/work.ts";
+import { ensureDir, isNotFound, writeFileAtomic } from "../../store/fs.ts";
+import { captainPaths, type HelmPaths } from "../../store/paths.ts";
+
+/** Cut text to `max` characters on a word boundary when one is near, marking the cut. */
+export function excerpt(text: string, max: number): string {
+	const t = text.trim();
+	if (t.length <= max) return t;
+	const cut = t.slice(0, max - 1);
+	const space = cut.lastIndexOf(" ");
+	return `${space > max * 0.8 ? cut.slice(0, space) : cut}…`;
+}
+
+/**
+ * Commit hashes in text: 7 to 40 hex characters with a digit and a letter, not part of a longer
+ * word or a uuid, and not a needs-you item id (`⚑ e65ef2c3`). At most five.
+ */
+export function commitsIn(text: string): string[] {
+	const out: string[] = [];
+	for (const m of text.matchAll(/(?<!⚑ )(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g)) {
+		const hash = m[0];
+		if (!/\d/.test(hash) || !/[a-f]/.test(hash)) continue;
+		if (!out.includes(hash)) out.push(hash);
+		if (out.length >= 5) break;
+	}
+	return out;
+}
+
+/** A user message that delivers a needs-you answer (`needsYou.answer`, shown as "Answer to ⚑ …"). */
+function isAnswer(messageId: string, text: string): boolean {
+	return messageId.startsWith("a-") || text.startsWith("Answer to ⚑");
+}
+
+function answerText(answer: { option?: string; text?: string } | undefined): string | undefined {
+	if (!answer) return undefined;
+	const parts = [answer.option, answer.text].filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+	return parts.length > 0 ? excerpt(parts.join(": "), WORK_TEXT_MAX.other) : undefined;
+}
+
+export class WorkLogExtractor {
+	private readonly digests = new Map<string, Digest>();
+	private readonly names = new Map<string, string>();
+	private readonly lookup: (threadId: string) => Thread | undefined;
+
+	constructor(lookup: (threadId: string) => Thread | undefined = () => undefined) {
+		this.lookup = lookup;
+	}
+
+	/** Start from a known digest (live: the stored one), so its items are not logged as new. */
+	seedDigest(captainId: string, digest: Digest): void {
+		this.digests.set(captainId, digest);
+	}
+
+	private threadName(threadId: string): string | undefined {
+		return this.names.get(threadId) ?? this.lookup(threadId)?.name;
+	}
+
+	private isCrew(threadId: string, captainId: string): boolean {
+		const thread = this.lookup(threadId);
+		if (thread) return thread.role === "crew";
+		return !threadId.endsWith("-captain") && threadId !== captainId;
+	}
+
+	/** The log entries an event makes, with its captain. Empty for events that are not work. */
+	extract(event: HelmEvent): { captainId: string; entries: WorkLogEntry[] } | undefined {
+		const captainId = event.captainId;
+		if (!captainId) return undefined;
+		const out: WorkLogEntry[] = [];
+		const add = (kind: WorkLogKind, text: string, max: number, extra: Partial<WorkLogEntry> = {}): void => {
+			const n = out.length;
+			const entry: WorkLogEntry = {
+				id: n === 0 ? `e${event.seq}` : `e${event.seq}.${n}`,
+				seq: event.seq,
+				time: event.time,
+				kind,
+				text: excerpt(text, max),
+				...extra,
+			};
+			if (kind === "done" || kind === "reply" || kind === "crew_report" || kind === "resolved") {
+				const commits = commitsIn(text);
+				if (commits.length > 0) entry.commits = commits;
+			}
+			out.push(entry);
+		};
+		const crewExtra = (threadId: string): Partial<WorkLogEntry> => {
+			const name = this.threadName(threadId);
+			return name ? { threadId, threadName: name } : { threadId };
+		};
+		switch (event.type) {
+			case "captain.message": {
+				if (event.source === "user") {
+					const kind = isAnswer(event.messageId, event.text) ? "answer" : "ask";
+					add(kind, event.text, WORK_TEXT_MAX.ask, { messageId: event.messageId });
+				} else if (event.source === "schedule") {
+					add("schedule", event.text, WORK_TEXT_MAX.other, { messageId: event.messageId });
+				}
+				break;
+			}
+			case "captain.reply": {
+				if (event.text.trim().length === 0) break;
+				const extra: Partial<WorkLogEntry> = {};
+				if (event.inReplyTo) extra.messageId = event.inReplyTo;
+				add("reply", event.text, WORK_TEXT_MAX.other, extra);
+				break;
+			}
+			case "thread.created": {
+				this.names.set(event.thread.id, event.thread.name);
+				if (event.thread.role !== "crew") break;
+				add("crew_start", event.thread.task ?? event.thread.name, WORK_TEXT_MAX.brief, crewExtra(event.thread.id));
+				break;
+			}
+			case "thread.reply": {
+				if (event.role !== "crew" || event.aborted || event.text.trim().length === 0) break;
+				const extra = crewExtra(event.threadId);
+				if (event.usage.costUsd > 0) extra.costUsd = event.usage.costUsd;
+				add("crew_report", event.text, WORK_TEXT_MAX.report, extra);
+				break;
+			}
+			case "thread.state": {
+				if (event.state !== "error" || event.prev === "error" || !this.isCrew(event.threadId, captainId)) break;
+				add("crew_end", event.error ?? "failed", WORK_TEXT_MAX.other, {
+					...crewExtra(event.threadId),
+					outcome: "error",
+				});
+				break;
+			}
+			case "thread.archived": {
+				if (event.thread.role !== "crew") break;
+				this.names.set(event.thread.id, event.thread.name);
+				add("crew_end", event.thread.name, WORK_TEXT_MAX.other, { ...crewExtra(event.thread.id), outcome: "archived" });
+				break;
+			}
+			case "digest.changed": {
+				const prev = this.digests.get(captainId);
+				this.digests.set(captainId, event.digest);
+				// By id or text: a captain that sets its digest without ids gets new ids every time.
+				const before = new Set((prev?.needsYou ?? []).flatMap((i) => [i.id, i.text]));
+				for (const item of event.digest.needsYou) {
+					if (before.has(item.id) || before.has(item.text)) continue;
+					const extra: Partial<WorkLogEntry> = { itemId: item.id };
+					if (item.threadId) Object.assign(extra, crewExtra(item.threadId));
+					add("needs_you", item.text, WORK_TEXT_MAX.other, extra);
+				}
+				for (const record of event.resolved ?? []) {
+					const extra: Partial<WorkLogEntry> = { itemId: record.itemId, outcome: record.outcome };
+					const answer = answerText(record.answer);
+					if (answer) extra.answer = answer;
+					if (record.answer?.messageId) extra.messageId = record.answer.messageId;
+					add("resolved", record.text, WORK_TEXT_MAX.other, extra);
+				}
+				const done = new Set((prev?.done ?? []).flatMap((i) => [i.id, i.text]));
+				// Only items new since the previous digest; with no previous one (the start of a backfill),
+				// the whole list is new.
+				for (const item of event.digest.done) {
+					if (done.has(item.id) || done.has(item.text) || before.has(item.id)) continue;
+					const extra: Partial<WorkLogEntry> = { itemId: item.id };
+					if (item.threadId) Object.assign(extra, crewExtra(item.threadId));
+					add("done", item.text, WORK_TEXT_MAX.other, extra);
+				}
+				break;
+			}
+			default:
+				return undefined;
+		}
+		return out.length > 0 ? { captainId, entries: out } : undefined;
+	}
+}
+
+/** One captain's log file, cached in memory once read. */
+export class WorkLog {
+	private entries: WorkLogEntry[] | undefined;
+	private readonly path: string;
+	private readonly dir: string;
+	private readonly max: number;
+
+	constructor(paths: HelmPaths, captainId: string, options: { max?: number } = {}) {
+		const p = captainPaths(paths, captainId);
+		this.path = p.workLog;
+		this.dir = p.workDir;
+		this.max = options.max ?? WORK_LOG_MAX;
+	}
+
+	/** True when the file exists (a backfill has run or entries were logged). */
+	exists(): boolean {
+		this.load();
+		return this.existed;
+	}
+	private existed = false;
+
+	all(): readonly WorkLogEntry[] {
+		return this.load();
+	}
+
+	/** Entries with `seq > afterSeq`, oldest first. */
+	since(afterSeq: number): WorkLogEntry[] {
+		return this.load().filter((e) => e.seq > afterSeq);
+	}
+
+	lastSeq(): number {
+		const all = this.load();
+		return all[all.length - 1]?.seq ?? 0;
+	}
+
+	append(entries: readonly WorkLogEntry[]): void {
+		if (entries.length === 0) return;
+		const all = this.load();
+		const last = this.lastSeq();
+		const fresh = entries.filter((e) => e.seq > last);
+		if (fresh.length === 0) return;
+		ensureDir(this.dir);
+		appendFileSync(this.path, fresh.map((e) => `${JSON.stringify(e)}\n`).join(""));
+		this.existed = true;
+		all.push(...fresh);
+		if (all.length > this.max * 1.2) this.trim();
+	}
+
+	/** Write the whole log (a backfill), trimmed. */
+	replace(entries: readonly WorkLogEntry[]): void {
+		this.entries = [...entries];
+		this.trim(true);
+	}
+
+	/** Keep the newest `max` entries and none older than `WORK_LOG_MAX_DAYS`, then rewrite the file. */
+	private trim(force = false): void {
+		const all = this.load();
+		const cutoff = Date.now() - WORK_LOG_MAX_DAYS * 86_400_000;
+		let kept = all.filter((e) => Date.parse(e.time) >= cutoff);
+		if (kept.length > this.max) kept = kept.slice(kept.length - this.max);
+		if (!force && kept.length === all.length) return;
+		this.entries = kept;
+		ensureDir(this.dir);
+		writeFileAtomic(this.path, kept.map((e) => `${JSON.stringify(e)}\n`).join(""));
+		this.existed = true;
+	}
+
+	private load(): WorkLogEntry[] {
+		if (this.entries) return this.entries;
+		let text = "";
+		try {
+			text = readFileSync(this.path, "utf8");
+			this.existed = true;
+		} catch (error) {
+			if (!isNotFound(error)) throw error;
+		}
+		const entries: WorkLogEntry[] = [];
+		for (const line of text.split("\n")) {
+			if (!line) continue;
+			try {
+				const e = JSON.parse(line) as WorkLogEntry;
+				if (typeof e.seq === "number" && typeof e.id === "string") entries.push(e);
+			} catch {
+				// A torn last line after a crash: skip it.
+			}
+		}
+		this.entries = entries;
+		return entries;
+	}
+}

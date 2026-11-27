@@ -50,7 +50,10 @@ export function formatStateBlock(input: StateBlockInput): string {
 	if (input.inProgress.length === 0) lines.push("- none");
 	for (const item of input.inProgress)
 		lines.push(`- ${clip(item.text)}${item.threadId ? ` (thread ${item.threadId})` : ""}`);
-	lines.push("", "Your long-term memory is NOTES.md in your Drive; read it before continuing.");
+	lines.push(
+		"",
+		"Your long-term memory is NOTES.md in your Drive (RECENT.md has a summary of recent work); read it before continuing.",
+	);
 	return lines.join("\n");
 }
 

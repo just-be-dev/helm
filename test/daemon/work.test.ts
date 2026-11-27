@@ -1,0 +1,550 @@
+/**
+ * Recent work: the work log (extraction from events, bounds, torn lines), the summary reply
+ * (sources derived by helmd, caps, order), the trigger (after a captain's turn, at most once per
+ * interval, on demand), `work.recent` / `work.summarize` roles and ownership, RECENT.md, and the
+ * backfill from events.jsonl.
+ */
+
+import assert from "node:assert/strict";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { commitsIn, excerpt, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
+import { type RecentWork, workPlugin } from "../../src/daemon/work/index.ts";
+import { applyReply, batches, buildPrompt, type ModelCall, type ModelRunner } from "../../src/daemon/work/summarize.ts";
+import {
+	ErrorCode,
+	formatWorkSummary,
+	type HelmError,
+	type HelmEvent,
+	resolveConfig,
+	METHOD_ROLES,
+	type Thread,
+	WORK_LOG_MAX_DAYS,
+	type WorkLogEntry,
+	type WorkSummary,
+} from "../../src/protocol/index.ts";
+import { captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { emptyUsage } from "../../src/store/store.ts";
+import type { CliIO } from "../../src/cli/io.ts";
+import { runCli } from "../../src/cli/main.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { boot, type Harness } from "../supervisor/harness.ts";
+
+const isCode = (code: number) => (e: HelmError) => e.code === code;
+const T = "2026-11-25T10:00:00.000Z";
+
+function crewThread(id: string, task: string): Thread {
+	return {
+		id,
+		captainId: "board",
+		role: "crew",
+		name: `Thread ${id}`,
+		task,
+		cwd: "/tmp",
+		model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+		state: "running",
+		usage: emptyUsage(),
+		createdAt: T,
+		updatedAt: T,
+	} as Thread;
+}
+
+function ev(seq: number, event: Record<string, unknown>): HelmEvent {
+	// SAFETY: test events carry the fields the extractor reads for their type.
+	return { seq, time: T, ...event } as unknown as HelmEvent;
+}
+
+function entry(seq: number, kind: WorkLogEntry["kind"], text: string, extra: Partial<WorkLogEntry> = {}): WorkLogEntry {
+	return { id: `e${seq}`, seq, time: new Date(Date.parse(T) + seq * 60_000).toISOString(), kind, text, ...extra };
+}
+
+describe("work log: extraction", () => {
+	it("cuts text at a word with an ellipsis and finds commit hashes, not needs-you ids", () => {
+		assert.equal(excerpt("one two three", 100), "one two three");
+		assert.ok(excerpt("word ".repeat(100), 30).endsWith("…"));
+		assert.ok(excerpt("word ".repeat(100), 30).length <= 30);
+		assert.deepEqual(commitsIn("merged 9a134ec and 5f6d7a4; item ⚑ 4288179b; not deadbeef or 1234567"), [
+			"9a134ec",
+			"5f6d7a4",
+		]);
+	});
+
+	it("turns user messages, replies, crew starts, reports, errors and digest changes into entries", () => {
+		const threads = new Map([["board-3", crewThread("board-3", "Goal: fix the flaky checkout test.")]]);
+		const x = new WorkLogExtractor((id) => threads.get(id));
+		const all: WorkLogEntry[] = [];
+		const feed = (seq: number, event: Record<string, unknown>) => {
+			const got = x.extract(ev(seq, event));
+			if (got) {
+				assert.equal(got.captainId, "board");
+				all.push(...got.entries);
+			}
+		};
+		feed(1, {
+			type: "captain.message",
+			captainId: "board",
+			messageId: "m1",
+			source: "user",
+			text: "the e2e test fails",
+		});
+		feed(2, { type: "thread.created", captainId: "board", threadId: "board-3", thread: threads.get("board-3") });
+		feed(3, {
+			type: "thread.reply",
+			captainId: "board",
+			threadId: "board-3",
+			role: "crew",
+			text: "Fixed, committed 5be21f0.",
+			aborted: false,
+			usage: { ...emptyUsage(), costUsd: 0.9 },
+		});
+		feed(4, {
+			type: "thread.reply",
+			captainId: "board",
+			threadId: "board-captain",
+			role: "captain",
+			text: "not logged: the captain's reply comes as captain.reply",
+			aborted: false,
+			usage: emptyUsage(),
+		});
+		feed(5, {
+			type: "digest.changed",
+			captainId: "board",
+			digest: {
+				headline: "h",
+				needsYou: [{ id: "n1", text: "Merge 5be21f0?", threadId: "board-3" }],
+				inProgress: [],
+				done: [{ id: "d1", text: "Fixed flaky test (5be21f0)" }],
+				updatedAt: T,
+			},
+		});
+		feed(6, {
+			type: "captain.message",
+			captainId: "board",
+			messageId: "a-1",
+			source: "user",
+			text: 'Answer to ⚑ n1 "Merge 5be21f0?": yes',
+		});
+		feed(7, {
+			type: "digest.changed",
+			captainId: "board",
+			digest: {
+				headline: "h",
+				needsYou: [],
+				inProgress: [],
+				done: [{ id: "d1", text: "Fixed flaky test (5be21f0)" }],
+				updatedAt: T,
+			},
+			resolved: [{ itemId: "n1", text: "Merge 5be21f0?", outcome: "resolved", answer: { text: "yes" } }],
+		});
+		feed(8, {
+			type: "captain.reply",
+			captainId: "board",
+			threadId: "board-captain",
+			text: "Merged as 77aa001.",
+			inReplyTo: "a-1",
+		});
+		feed(9, { type: "thread.state", captainId: "board", threadId: "board-3", state: "error", prev: "running" });
+		feed(10, { type: "thread.archived", captainId: "board", threadId: "board-3", thread: threads.get("board-3") });
+		feed(11, { type: "dev.reload", phase: "done" });
+
+		assert.deepEqual(
+			all.map((e) => `${e.id} ${e.kind}`),
+			[
+				"e1 ask",
+				"e2 crew_start",
+				"e3 crew_report",
+				"e5 needs_you",
+				"e5.1 done",
+				"e6 answer",
+				"e7 resolved",
+				"e8 reply",
+				"e9 crew_end",
+				"e10 crew_end",
+			],
+		);
+		const byId = new Map(all.map((e) => [e.id, e]));
+		assert.equal(byId.get("e2")?.text, "Goal: fix the flaky checkout test.");
+		assert.equal(byId.get("e2")?.threadName, "Thread board-3");
+		assert.equal(byId.get("e3")?.costUsd, 0.9);
+		assert.deepEqual(byId.get("e3")?.commits, ["5be21f0"]);
+		assert.equal(byId.get("e5")?.itemId, "n1");
+		assert.equal(byId.get("e7")?.answer, "yes");
+		assert.equal(byId.get("e7")?.outcome, "resolved");
+		assert.equal(byId.get("e8")?.messageId, "a-1");
+		assert.equal(byId.get("e9")?.outcome, "error");
+		assert.equal(byId.get("e10")?.outcome, "archived");
+	});
+
+	it("does not log an unchanged digest again, also when the captain rewrote it without ids", () => {
+		const x = new WorkLogExtractor(() => undefined);
+		const digest = (ids: string) => ({
+			headline: "h",
+			needsYou: [{ id: `n${ids}`, text: "Merge it?" }],
+			inProgress: [],
+			done: [{ id: `d${ids}`, text: "Did it" }],
+			updatedAt: T,
+		});
+		x.seedDigest("board", digest("1"));
+		assert.equal(x.extract(ev(1, { type: "digest.changed", captainId: "board", digest: digest("2") })), undefined);
+	});
+});
+
+describe("work log: storage and bounds", () => {
+	let home: string;
+	let cleanup: () => void;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-work-"));
+	});
+	afterEach(() => cleanup());
+
+	it("appends, ignores entries it already has, skips a torn line, keeps the newest max and the last 30 days", () => {
+		const paths = helmPaths(home);
+		const log = new WorkLog(paths, "board", { max: 5 });
+		assert.equal(log.exists(), false);
+		const now = Date.now();
+		const fresh = (seq: number) => ({
+			...entry(seq, "ask", `m${seq}`),
+			time: new Date(now - (20 - seq) * 1000).toISOString(),
+		});
+		log.append([fresh(1), fresh(2)]);
+		log.append([fresh(2)]);
+		assert.deepEqual(
+			log.all().map((e) => e.seq),
+			[1, 2],
+		);
+		appendFileSync(captainPaths(paths, "board").workLog, '{"id":"e3","seq":3,"ti');
+		const reread = new WorkLog(paths, "board", { max: 5 });
+		assert.deepEqual(
+			reread.all().map((e) => e.seq),
+			[1, 2],
+		);
+		reread.replace([
+			{ ...entry(1, "ask", "old"), time: new Date(now - (WORK_LOG_MAX_DAYS + 1) * 86_400_000).toISOString() },
+			...[2, 3, 4, 5, 6, 7, 8].map(fresh),
+		]);
+		assert.deepEqual(
+			new WorkLog(paths, "board", { max: 5 }).all().map((e) => e.seq),
+			[4, 5, 6, 7, 8],
+		);
+		assert.deepEqual(
+			reread.since(6).map((e) => e.seq),
+			[7, 8],
+		);
+	});
+});
+
+describe("work summary: the model's reply", () => {
+	const log = new Map(
+		[
+			entry(1, "ask", "the e2e test fails", { messageId: "m1" }),
+			entry(2, "crew_start", "Goal: fix it", { threadId: "board-3" }),
+			entry(3, "crew_report", "Fixed in 5be21f0", { threadId: "board-3", commits: ["5be21f0"] }),
+			entry(4, "needs_you", "Merge?", { itemId: "n1", threadId: "board-3" }),
+			entry(5, "ask", "how does rounding work?", { messageId: "m2" }),
+		].map((e) => [e.id, e]),
+	);
+	const options = { captainId: "board", maxEntries: 12, log, throughSeq: 5, now: "2026-11-26T00:00:00.000Z" };
+
+	it("derives every source from the cited log ids, ignores unknown ids, caps text and orders newest first", () => {
+		const reply = JSON.stringify({
+			entries: [
+				{
+					id: "new",
+					title: "Flaky checkout test",
+					summary: "Fixed.",
+					status: "waiting",
+					outcome: "waiting for merge",
+					logIds: ["e1", "e2", "e3", "e4", "e999"],
+				},
+				{ id: "new", title: "Rounding question", summary: "x".repeat(2000), status: "bogus", logIds: ["e5"] },
+			],
+			earlier: "Before that, nothing.",
+		});
+		const s = applyReply(undefined, `Here you go:\n\`\`\`json\n${reply}\n\`\`\``, options);
+		assert.deepEqual(
+			s.entries.map((e) => [e.id, e.title, e.status]),
+			[
+				["w-2", "Rounding question", "done"],
+				["w-1", "Flaky checkout test", "waiting"],
+			],
+		);
+		const flaky = s.entries[1]!;
+		assert.deepEqual(flaky.sources, {
+			logIds: ["e1", "e2", "e3", "e4"],
+			messageIds: ["m1"],
+			threadIds: ["board-3"],
+			needsYouIds: ["n1"],
+			commits: ["5be21f0"],
+		});
+		assert.equal(flaky.startedAt, log.get("e1")?.time);
+		assert.equal(flaky.updatedAt, log.get("e4")?.time);
+		assert.ok(s.entries[0]!.summary.length <= 700);
+		assert.equal(s.earlier, "Before that, nothing.");
+		assert.equal(s.throughSeq, 5);
+		assert.equal(s.nextId, 3);
+	});
+
+	it("keeps entries the model names by id, merges new sources, never reuses an id, and bounds the list", () => {
+		const first = applyReply(
+			undefined,
+			JSON.stringify({ entries: [{ id: "new", title: "A", summary: "a", status: "in_progress", logIds: ["e1"] }] }),
+			options,
+		);
+		const second = applyReply(
+			first,
+			JSON.stringify({
+				entries: [
+					{ id: "w-1", title: "A", summary: "a, then b", status: "done", logIds: ["e2"] },
+					{ id: "new", title: "B", summary: "b", status: "done", logIds: ["e5"] },
+					{ id: "new", title: "C", summary: "c", status: "done", logIds: ["e3"] },
+				],
+			}),
+			{ ...options, maxEntries: 2 },
+		);
+		assert.deepEqual(
+			second.entries.map((e) => e.id),
+			["w-2", "w-3"],
+		);
+		const kept = applyReply(
+			first,
+			JSON.stringify({ entries: [{ id: "w-1" }, { id: "w-1", title: "dup", summary: "dup" }] }),
+			options,
+		);
+		assert.deepEqual(kept.entries, first.entries);
+		const merged = applyReply(
+			first,
+			JSON.stringify({ entries: [{ id: "w-1", title: "A", summary: "a+", status: "done", logIds: ["e2"] }] }),
+			options,
+		);
+		assert.deepEqual(merged.entries[0]?.sources.logIds, ["e1", "e2"]);
+	});
+
+	it("refuses replies without JSON or without entries", () => {
+		assert.throws(() => applyReply(undefined, "sorry", options), /no JSON/);
+		assert.throws(() => applyReply(undefined, '{"earlier":"x"}', options), /no entries/);
+	});
+
+	it("puts the current summary and the new entries in the prompt, and splits a long backlog", () => {
+		const prompt = buildPrompt(undefined, [...log.values()], 12);
+		assert.match(prompt, /\[e1\] 2026-11-25 10:01 ask: the e2e test fails/);
+		assert.match(prompt, /\[e4\] .* needs_you \(board-3, item n1\): Merge\?/);
+		const many = Array.from({ length: 100 }, (_, i) => entry(i + 1, "ask", "y".repeat(900)));
+		const parts = batches(many, 10_000, 3);
+		assert.equal(parts.length, 3);
+		assert.equal(parts[2]?.at(-1)?.seq, 100, "the newest entries are kept when the backlog is cut");
+	});
+
+	it("formats a summary with the request and brief behind each entry", () => {
+		const s = applyReply(
+			undefined,
+			JSON.stringify({
+				entries: [{ id: "new", title: "Flaky test", summary: "Fixed.", status: "done", logIds: ["e1", "e2"] }],
+			}),
+			options,
+		);
+		const entry0 = s.entries[0]!;
+		entry0.context = { asks: [log.get("e1")!], briefs: [log.get("e2")!], decisions: [] };
+		const text = formatWorkSummary(
+			{ summary: s, pending: 0, running: false },
+			{ title: "Recent work: Board", context: true },
+		);
+		assert.match(text, /^# Recent work: Board/);
+		assert.match(text, /## Flaky test \(done, 2026-11-25\)/);
+		assert.match(text, /> Asked \(2026-11-25\): the e2e test fails/);
+		assert.match(text, /> Brief to board-3: Goal: fix it/);
+		assert.match(formatWorkSummary({ pending: 3, running: false }), /No summary yet \(3 log entries waiting\)/);
+	});
+
+	it("config: recentWork defaults and maxEntries capped at 50", () => {
+		const { config } = resolveConfig({ recentWork: { maxEntries: 400, minIntervalMinutes: 5 } });
+		assert.equal(config.recentWork.maxEntries, 50);
+		assert.equal(config.recentWork.minIntervalMinutes, 5);
+		assert.equal(config.recentWork.enabled, true);
+		assert.equal(config.recentWork.model, "");
+	});
+});
+
+describe("work.recent / work.summarize in helmd", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness | undefined;
+	let calls: ModelCall[];
+	let work: RecentWork | undefined;
+	let clock: number;
+
+	/** A fake summary model: one entry per call, citing every log id it was shown. */
+	const fakeRunner: ModelRunner = async (call) => {
+		calls.push(call);
+		const ids = [...call.prompt.matchAll(/^\[(e[\d.]+)\]/gm)].map((m) => m[1]);
+		return {
+			text: JSON.stringify({
+				entries: [{ id: "new", title: `Work ${calls.length}`, summary: "Did things.", status: "done", logIds: ids }],
+				earlier: "",
+			}),
+			costUsd: 0.004,
+		};
+	};
+
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-work-d-"));
+		calls = [];
+		clock = Date.parse("2026-11-26T12:00:00.000Z");
+	});
+	afterEach(async () => {
+		await h?.close();
+		h = undefined;
+		work = undefined;
+		cleanup();
+	});
+
+	async function bootBoard() {
+		h = await boot(home, {
+			config: { recentWork: { minIntervalMinutes: 30 }, compaction: { model: "anthropic/claude-haiku-5-5" } },
+			plugins: [
+				workPlugin({
+					runner: fakeRunner,
+					now: () => clock,
+					onReady: (w) => {
+						work = w;
+					},
+				}),
+			],
+		});
+		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
+		await h.event("captain.reply");
+		return h;
+	}
+
+	it("logs, summarises after the captain's turn, holds further runs for the interval, and forces on demand", async () => {
+		const h = await bootBoard();
+		await waitFor(() => calls.length === 1);
+		await work!.idle("board");
+		const changed = await h.event("work.changed");
+		assert.equal(changed.captainId, "board");
+		assert.equal(calls[0]?.model, "anthropic/claude-haiku-5-5", "recentWork.model defaults to compaction.model");
+		assert.match(calls[0]?.prompt ?? "", /ask: fix the e2e test/);
+
+		const recent = await h.client.request("work.recent", { captainId: "board", context: true });
+		assert.equal(recent.pending, 0);
+		assert.equal(recent.summary?.entries[0]?.title, "Work 1");
+		assert.equal(recent.summary?.lastCostUsd, 0.004);
+		assert.equal(recent.summary?.entries[0]?.context?.asks[0]?.text, "fix the e2e test");
+		assert.ok(recent.summary?.entries[0]?.sources.messageIds.length);
+		const md = readFileSync(captainPaths(h.daemon.paths, "board").recentMd, "utf8");
+		assert.match(md, /^# Recent work: Board/);
+		assert.match(md, /## Work 1/);
+
+		// A second turn inside the interval: logged, not summarised yet.
+		await h.client.request("captain.send", { captainId: "board", text: "and the cart test" });
+		await waitFor(() => h.eventsOf("captain.reply").length === 2);
+		const waiting = await h.client.request("work.recent", { captainId: "board" });
+		assert.ok(waiting.pending > 0);
+		assert.equal(calls.length, 1);
+		await assert.rejects(h.client.request("work.summarize", {}), isCode(ErrorCode.InvalidParams));
+		// On demand runs now.
+		const forced = await h.client.request("work.summarize", { captainId: "board" });
+		assert.equal(forced.started, true);
+		await waitFor(() => calls.length === 2);
+		await work!.idle("board");
+		assert.match(calls[1]?.prompt ?? "", /"title": "Work 1"/, "the model sees the current summary");
+		assert.doesNotMatch(calls[1]?.prompt ?? "", /ask: fix the e2e test/, "and only the new log entries");
+		const nothing = await h.client.request("work.summarize", { captainId: "board" });
+		assert.deepEqual(nothing, { started: false, reason: "nothing new since the last summary" });
+		assert.ok(existsSync(captainPaths(h.daemon.paths, "board").workSummary));
+	});
+
+	it("lets the user's clients and the captain itself read, not other captains or crew", async () => {
+		assert.deepEqual([...METHOD_ROLES["work.recent"]].sort(), ["captain", "cli", "dispatch"]);
+		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["captain", "cli", "dispatch"]);
+		const h = await bootBoard();
+		await h.client.request("captain.create", { name: "Docs", purpose: "p" });
+		const board = await h.child("captain", "board-captain");
+		const mine = await board.request("work.recent", {});
+		assert.equal(typeof mine.pending, "number");
+		await assert.rejects(board.request("work.recent", { captainId: "docs" }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(board.request("work.summarize", { captainId: "docs" }), isCode(ErrorCode.Forbidden));
+		const { thread } = await h.client.request("thread.start", {
+			captainId: "board",
+			name: "Dig",
+			task: "dig",
+			worktree: false,
+		});
+		const crew = await h.child("crew", thread.id);
+		await assert.rejects(crew.request("work.recent", { captainId: "board" }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(h.client.request("work.recent", { captainId: "nope" }), isCode(ErrorCode.NotFound));
+		await assert.rejects(h.client.request("work.recent", {}), isCode(ErrorCode.InvalidParams));
+	});
+
+	it("backfills a captain without a log from events.jsonl on start", async () => {
+		let first = await bootBoard();
+		await first.client.request("thread.start", {
+			captainId: "board",
+			name: "Dig",
+			task: "Goal: dig into it",
+			worktree: false,
+		});
+		await waitFor(() => first.eventsOf("thread.reply").some((e) => e.role === "crew"));
+		await first.close();
+		h = undefined;
+		const paths = captainPaths(helmPaths(home), "board");
+		writeFileSync(paths.workLog, "");
+		const { rmSync } = await import("node:fs");
+		rmSync(paths.workLog);
+		rmSync(paths.workSummary, { force: true });
+
+		first = await boot(home, {
+			plugins: [workPlugin({ runner: fakeRunner, now: () => clock, onReady: (w) => (work = w) })],
+		});
+		h = first;
+		const log = new WorkLog(helmPaths(home), "board").all();
+		assert.deepEqual([...new Set(log.map((e) => e.kind))].sort(), ["ask", "crew_report", "crew_start", "reply"].sort());
+		assert.equal(log.find((e) => e.kind === "crew_start")?.text, "Goal: dig into it");
+		// Reading a backlog that was never summarised starts the first summary (unless a turn of the
+		// restarted captain already did).
+		const before = calls.length;
+		const recent = await first.client.request("work.recent", { captainId: "board" });
+		assert.ok(recent.running || recent.summary || recent.pending > 0, JSON.stringify(recent));
+		await waitFor(() => calls.length > before || recent.summary);
+		await work!.idle("board");
+		const after = await first.client.request("work.recent", { captainId: "board" });
+		assert.ok(after.summary);
+		assert.match(calls.at(-1)?.prompt ?? "", /crew_start \(board-\d+ "Dig"\): Goal: dig into it/);
+	});
+
+	it("helm captain recent prints the summary with its context, and --update starts one", async () => {
+		const h = await bootBoard();
+		await waitFor(() => calls.length === 1);
+		await work!.idle("board");
+		const out: string[] = [];
+		const io: CliIO = {
+			env: testEnv(home),
+			stdout: (t) => out.push(t),
+			stderr: () => undefined,
+			readStdin: async () => "",
+		};
+		assert.equal(await runCli(["captain", "recent", "board", "--context"], io), 0);
+		const text = out.join("");
+		assert.match(text, /^# Recent work: Board\n/);
+		assert.match(text, /## Work 1 \(done, /);
+		assert.match(text, /> Asked \([0-9-]+\): fix the e2e test/);
+		out.length = 0;
+		assert.equal(await runCli(["captain", "recent", "board", "--update", "--json"], io), 0);
+		assert.equal(JSON.parse(out.join("")).summary.entries[0].title, "Work 1");
+		await assert.rejects(runCli(["captain", "recent"], io), /usage: helm captain recent/);
+		void h;
+	});
+
+	it("does nothing when recentWork.enabled is false", async () => {
+		h = await boot(home, {
+			config: { recentWork: { enabled: false } },
+			plugins: [workPlugin({ runner: fakeRunner, onReady: (w) => (work = w) })],
+		});
+		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.event("captain.reply");
+		const r = await h.client.request("work.summarize", { captainId: "board" });
+		assert.deepEqual(r, { started: false, reason: "recentWork.enabled is false" });
+		assert.equal(calls.length, 0);
+		const summary: WorkSummary | undefined = (await h.client.request("work.recent", { captainId: "board" })).summary;
+		assert.equal(summary, undefined);
+	});
+});

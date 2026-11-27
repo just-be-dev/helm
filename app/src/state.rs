@@ -106,6 +106,8 @@ pub struct App {
     pub charters: crate::charters::Charters,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
+    /// Captains' recent-work summaries (`recent.rs`).
+    pub recent: crate::recent::Recent,
     /// Relaunching on a new build (`reload.rs`).
     pub reload: crate::reload::Reload,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
@@ -165,6 +167,7 @@ impl Default for App {
             settings: Default::default(),
             charters: Default::default(),
             costs: Default::default(),
+            recent: Default::default(),
             reload: Default::default(),
             need: None,
             need_sent: None,
@@ -333,6 +336,14 @@ impl App {
         }
         if event.kind == "dev.reload" {
             self.on_dev_reload(event);
+        }
+        // A new summary, or a turn that may have started one: the open captain's section reloads.
+        if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
+            && id == captain
+            && matches!(event.kind.as_str(), "work.changed" | "captain.reply")
+        {
+            let id = id.clone();
+            self.load_recent(&id);
         }
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
@@ -563,6 +574,7 @@ impl App {
         if let View::Captain(id) = &view {
             let id = id.clone();
             self.load_captain(&id);
+            self.load_recent(&id);
             if self.charters.list.is_none() {
                 self.load_charters();
             }
