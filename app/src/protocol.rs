@@ -273,11 +273,11 @@ pub struct ThreadReadResult {
     pub transcript: Option<Transcript>,
 }
 
-// ---------------------------------------------------------------- bridge host (src/protocol/bridge.ts)
+// ---------------------------------------------------------------- Dispatch host (src/protocol/dispatch.ts)
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BridgeDialog {
+pub struct DispatchDialog {
     pub id: String,
     pub method: String,
     pub title: String,
@@ -289,7 +289,7 @@ pub struct BridgeDialog {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BridgeNotice {
+pub struct DispatchNotice {
     pub id: String,
     pub level: String,
     pub text: String,
@@ -298,7 +298,7 @@ pub struct BridgeNotice {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BridgeHostState {
+pub struct DispatchHostState {
     pub status: String,
     pub busy: bool,
     pub session_file: Option<String>,
@@ -306,15 +306,15 @@ pub struct BridgeHostState {
     pub thinking_level: Option<String>,
     pub pid: Option<u32>,
     pub error: Option<String>,
-    pub dialogs: Vec<BridgeDialog>,
-    pub notices: Vec<BridgeNotice>,
+    pub dialogs: Vec<DispatchDialog>,
+    pub notices: Vec<DispatchNotice>,
     pub status_lines: std::collections::BTreeMap<String, String>,
     pub subscribers: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BridgeItem {
+pub struct DispatchItem {
     pub entry_id: String,
     pub timestamp: String,
     pub role: String,
@@ -350,9 +350,9 @@ impl ImageRef {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct BridgeReadResult {
+pub struct DispatchReadResult {
     pub session_file: Option<String>,
-    pub items: Vec<BridgeItem>,
+    pub items: Vec<DispatchItem>,
     pub last_entry_id: Option<String>,
     pub truncated: bool,
     pub reset: bool,
@@ -360,9 +360,9 @@ pub struct BridgeReadResult {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub enum BridgeEvent {
+pub enum DispatchEvent {
     State {
-        state: BridgeHostState,
+        state: DispatchHostState,
     },
     Changed {},
     Stream {
@@ -377,7 +377,7 @@ pub enum BridgeEvent {
         phase: String,
     },
     Notice {
-        notice: BridgeNotice,
+        notice: DispatchNotice,
     },
     Status {
         key: String,
@@ -385,7 +385,7 @@ pub enum BridgeEvent {
         text: Option<String>,
     },
     Dialog {
-        dialog: BridgeDialog,
+        dialog: DispatchDialog,
     },
     DialogClosed {
         id: String,
@@ -415,7 +415,7 @@ pub struct HelmEvent {
     pub resolved: Vec<NeedsYouRecord>,
 }
 
-// ---------------------------------------------------------------- Helm items in the bridge thread
+// ---------------------------------------------------------------- Helm items in the Dispatch thread
 // (src/extension/shared/messages.ts)
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -457,7 +457,7 @@ pub struct NeedsYouDetails {
     pub changed: Vec<String>,
 }
 
-/// `helm-answer`: the user answered a needs-you item (here, in the terminal bridge, or with `helm answer`).
+/// `helm-answer`: the user answered a needs-you item (here, in the terminal Dispatch, or with `helm answer`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AnswerDetails {
@@ -521,7 +521,7 @@ pub struct SettingsGetResult {
 }
 
 /// Parse an item's details into its type, if it has them.
-pub fn details<T: for<'de> Deserialize<'de>>(item: &BridgeItem) -> Option<T> {
+pub fn details<T: for<'de> Deserialize<'de>>(item: &DispatchItem) -> Option<T> {
     item.details.clone().and_then(|v| serde_json::from_value(v).ok())
 }
 
@@ -530,13 +530,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bridge_events_parse_and_unknown_types_do_not_fail() {
-        let e: BridgeEvent = serde_json::from_str(r#"{"type":"stream","text":"Hel"}"#).unwrap();
-        assert!(matches!(e, BridgeEvent::Stream { ref text, done: false, .. } if text == "Hel"));
-        let e: BridgeEvent = serde_json::from_str(r#"{"type":"dialogClosed","id":"d1"}"#).unwrap();
-        assert!(matches!(e, BridgeEvent::DialogClosed { ref id } if id == "d1"));
-        let e: BridgeEvent = serde_json::from_str(r#"{"type":"somethingNew","x":1}"#).unwrap();
-        assert!(matches!(e, BridgeEvent::Unknown));
+    fn dispatch_events_parse_and_unknown_types_do_not_fail() {
+        let e: DispatchEvent = serde_json::from_str(r#"{"type":"stream","text":"Hel"}"#).unwrap();
+        assert!(matches!(e, DispatchEvent::Stream { ref text, done: false, .. } if text == "Hel"));
+        let e: DispatchEvent = serde_json::from_str(r#"{"type":"dialogClosed","id":"d1"}"#).unwrap();
+        assert!(matches!(e, DispatchEvent::DialogClosed { ref id } if id == "d1"));
+        let e: DispatchEvent = serde_json::from_str(r#"{"type":"somethingNew","x":1}"#).unwrap();
+        assert!(matches!(e, DispatchEvent::Unknown));
     }
 
     #[test]
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn items_parse_with_details() {
-        let item: BridgeItem = serde_json::from_str(
+        let item: DispatchItem = serde_json::from_str(
             r#"{"entryId":"e5","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed",
                 "details":{"messageId":"m","text":"fix it","captainId":"board","captainName":"Board","step":"classifier","classifier":"clef","confidence":0.93,"delivery":"queue"}}"#,
         )

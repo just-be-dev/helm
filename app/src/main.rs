@@ -1,10 +1,10 @@
 //! The Helm app: a native window for Helm, built with Rune (docs/DESIGN.md "The Helm app").
 //!
-//! It talks to helmd over its socket: the bridge chat through the bridge host (`bridge.*`), and
+//! It talks to helmd over its socket: the Dispatch chat through the Dispatch host (`dispatch.*`), and
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene bridge --snap bridge.png` (scenes: bridge, mention, stream, activity, needs, cards, captain, dialog, offline, settings, costs, images, viewer).
+//! `helm-app --scene dispatch --snap dispatch.png` (scenes: dispatch, mention, stream, activity, needs, cards, captain, dialog, offline, settings, costs, images, viewer).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use rune::{AppSpec, Chrome, KeyEvent, Tx};
 
-use crate::client::{Client, Dispatch, HelmPaths};
+use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
 
 fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
@@ -50,7 +50,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
 type Scene = (&'static str, fn(&mut App));
 
 const SCENES: &[Scene] = &[
-    ("bridge", sample::bridge),
+    ("dispatch", sample::dispatch),
     ("mention", sample::mention),
     ("stream", sample::stream),
     ("activity", sample::activity),
@@ -106,15 +106,15 @@ fn main() {
             if let Some(restore) = reload::Restore::take(&paths.restore) {
                 restore.apply(&mut s);
             }
-            let dispatch: Dispatch<App> = Arc::new(move |job| handle.update(job));
+            let to_ui: ToUi<App> = Arc::new(move |job| handle.update(job));
             if !rune::tooling::is_headless()
                 && let Ok(exe) = std::env::current_exe()
                 && reload::enabled(&exe, std::env::var("HELM_APP_RELOAD").ok().as_deref())
             {
                 s.reload.restore_path = Some(paths.restore.clone());
-                reload::watch(exe, dispatch.clone());
+                reload::watch(exe, to_ui.clone());
             }
-            s.client = Some(Client::start(paths, dispatch, App::on_link, App::on_notification));
+            s.client = Some(Client::start(paths, to_ui, App::on_link, App::on_notification));
         }
         s
     })

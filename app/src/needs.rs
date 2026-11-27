@@ -39,7 +39,7 @@ impl Need<'_> {
 }
 
 /// Every needs-you item of the active captains: open ones first (oldest question first), then the
-/// answered ones (newest answer first). The same order as the bridge's `/needs`.
+/// answered ones (newest answer first). The same order as Dispatch's `/needs`.
 pub fn entries(captains: &[CaptainDigest]) -> Vec<Need<'_>> {
     let mut out: Vec<Need<'_>> = captains
         .iter()

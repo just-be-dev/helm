@@ -1,9 +1,9 @@
-//! Settings: the provider credentials the bridge router's classifier needs, entered here instead
+//! Settings: the provider credentials the Dispatch router's classifier needs, entered here instead
 //! of in environment variables. helmd stores them in Pi's auth.json (`settings.setCredentials`)
 //! and answers only whether each is set (`settings.get`); a secret typed here is sent once and
 //! then dropped from the field (Rune's secure `TextEdit` wipes its buffers).
 //!
-//! "Test" sends `/helm-doctor --live` to the bridge the app hosts and shows its answer.
+//! "Test" sends `/helm-doctor --live` to Dispatch the app hosts and shows its answer.
 
 use std::collections::{HashMap, HashSet};
 
@@ -108,7 +108,7 @@ fn edits_for(fields: &'static [&'static str]) -> impl Iterator<Item = (&'static 
 }
 
 /// The newest notice from `/helm-doctor` that arrived after Test was pressed.
-pub fn doctor_answer<'a>(notices: &'a [crate::protocol::BridgeNotice], before: &HashSet<String>) -> Option<&'a str> {
+pub fn doctor_answer<'a>(notices: &'a [crate::protocol::DispatchNotice], before: &HashSet<String>) -> Option<&'a str> {
     notices.iter().rev().find(|n| !before.contains(&n.id) && n.text.starts_with("Helm doctor")).map(|n| n.text.as_str())
 }
 
@@ -192,7 +192,7 @@ impl App {
                     s.settings.saved = Some(if changed == 0 {
                         "Nothing changed.".into()
                     } else {
-                        "Saved. The bridge uses it from the next message; no restart needed.".into()
+                        "Saved. Dispatch uses it from the next message; no restart needed.".into()
                     });
                     s.apply_settings(v);
                 }
@@ -201,14 +201,14 @@ impl App {
         });
     }
 
-    /// Ask the hosted bridge for `/helm-doctor --live`; its notice is the answer.
+    /// Ask the hosted Dispatch for `/helm-doctor --live`; its notice is the answer.
     pub fn test_classifier(&mut self) {
         self.settings.test_error = None;
-        self.settings.test_before = Some(self.bridge.notices.iter().map(|n| n.id.clone()).collect());
-        self.settings_call("bridge.send", json!({ "text": TEST_COMMAND }), |s, _, reply| {
+        self.settings.test_before = Some(self.dispatch.notices.iter().map(|n| n.id.clone()).collect());
+        self.settings_call("dispatch.send", json!({ "text": TEST_COMMAND }), |s, _, reply| {
             if let Err(e) = reply {
                 s.settings.test_before = None;
-                s.settings.test_error = Some(crate::state::bridge_error_text(&e));
+                s.settings.test_error = Some(crate::state::dispatch_error_text(&e));
             }
         });
     }
@@ -352,14 +352,14 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
         );
     }
     let waiting = s.settings.test_before.is_some();
-    let answer = s.settings.test_before.as_ref().and_then(|before| doctor_answer(&s.bridge.notices, before));
+    let answer = s.settings.test_before.as_ref().and_then(|before| doctor_answer(&s.dispatch.notices, before));
     c = c.child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
             .child(
-                text("Test asks the bridge for /helm-doctor --live: one real classifier call.")
+                text("Test asks Dispatch for /helm-doctor --live: one real classifier call.")
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
@@ -409,7 +409,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where the bridge finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the charter the bridge and its router use."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Dispatch finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the charter Dispatch and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
@@ -448,7 +448,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::BridgeNotice;
+    use crate::protocol::DispatchNotice;
 
     fn status(field: &str, stored: bool, environment: bool) -> CredentialStatus {
         CredentialStatus { field: field.into(), env: "ENV".into(), stored, environment, ..Default::default() }
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn the_test_answer_is_the_first_new_doctor_notice() {
-        let n = |id: &str, text: &str| BridgeNotice { id: id.into(), text: text.into(), ..Default::default() };
+        let n = |id: &str, text: &str| DispatchNotice { id: id.into(), text: text.into(), ..Default::default() };
         let notices = vec![n("a", "Helm doctor\nold"), n("b", "something else"), n("c", "Helm doctor\nlive call: ok")];
         let before: HashSet<String> = ["a".to_string()].into();
         assert_eq!(doctor_answer(&notices, &before), Some("Helm doctor\nlive call: ok"));

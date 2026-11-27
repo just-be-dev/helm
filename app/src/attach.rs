@@ -1,4 +1,4 @@
-//! Images in the bridge chat (docs/DESIGN.md "Images"): what the composer holds before sending
+//! Images in the Dispatch chat (docs/DESIGN.md "Images"): what the composer holds before sending
 //! (`Attachments`: pasted with ⌘V or dropped files, shown as removable thumbnails above the field)
 //! and the images of transcript messages (`Media`: read from helmd's attachment store, drawn as
 //! thumbnails that open larger).
@@ -219,7 +219,7 @@ impl Attachments {
     }
 }
 
-/// `bridge.send`'s `images`: `{ mimeType, data, name }` each.
+/// `dispatch.send`'s `images`: `{ mimeType, data, name }` each.
 pub fn params(items: &[Attachment]) -> Vec<Value> {
     items.iter().map(|a| json!({ "mimeType": a.mime, "data": base64(&a.bytes), "name": a.name })).collect()
 }

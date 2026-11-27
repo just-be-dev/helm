@@ -1,4 +1,4 @@
-//! `@` mentions in the bridge composer, the app's copy of `src/extension/bridge/mentions.ts`:
+//! `@` mentions in the Dispatch composer, the app's copy of `src/extension/dispatch/mentions.ts`:
 //! typing `@` at the start of a message lists the captains, filtered as you type; choosing one
 //! inserts `@handle `. When the router would not resolve what was typed, the last row says that
 //! sending creates that captain (`src/protocol/auto-captain.ts`), or that the name is archived.
@@ -47,7 +47,7 @@ pub struct MentionRow {
 pub enum Address {
     /// Reaches this captain (its name).
     Match(String),
-    /// Fits several captains: the bridge asks which.
+    /// Fits several captains: Dispatch asks which.
     Ambiguous(Vec<String>),
     /// Names no captain: sending creates one by this name.
     Create(String),

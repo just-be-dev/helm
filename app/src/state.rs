@@ -1,4 +1,4 @@
-//! The app's state and everything that changes it: connection events, helmd events, the bridge
+//! The app's state and everything that changes it: connection events, helmd events, Dispatch
 //! stream, and what the user does. The view (`view.rs`) only reads it.
 
 use std::collections::HashMap;
@@ -12,13 +12,13 @@ use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
 use crate::mention::{self, MentionCaptain, MentionRow};
 use crate::protocol::{
-    BridgeDialog, BridgeEvent, BridgeHostState, BridgeItem, BridgeNotice, BridgeReadResult, CaptainGetResult, CaptainInfo, CaptainListResult,
-    HelmEvent, StatusResult, ThreadReadResult,
+    CaptainGetResult, CaptainInfo, CaptainListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice,
+    DispatchReadResult, HelmEvent, StatusResult, ThreadReadResult,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
-    Bridge,
+    Dispatch,
     Captain(String),
     /// Classifier credentials (`settings.rs`).
     Settings,
@@ -26,7 +26,7 @@ pub enum View {
     Costs,
 }
 
-/// The assistant message the bridge model is writing right now.
+/// The assistant message the Dispatch model is writing right now.
 #[derive(Clone, Debug, Default)]
 pub struct Stream {
     pub text: String,
@@ -48,17 +48,17 @@ pub struct App {
     pub status: Option<StatusResult>,
     pub view: View,
 
-    // The bridge.
-    pub bridge: BridgeHostState,
-    pub items: Vec<BridgeItem>,
+    // Dispatch.
+    pub dispatch: DispatchHostState,
+    pub items: Vec<DispatchItem>,
     pub cursor: Option<String>,
     pub session_file: Option<String>,
     reading: bool,
     read_again: bool,
     pub stream: Option<Stream>,
     pub tool: Option<String>,
-    /// Why the bridge could not be opened or a message not sent (shown above the composer).
-    pub bridge_error: Option<String>,
+    /// Why Dispatch could not be opened or a message not sent (shown above the composer).
+    pub dispatch_error: Option<String>,
     pub draft: TextEdit,
     pub sending: bool,
     pub dialog_edit: TextEdit,
@@ -119,8 +119,8 @@ impl Default for App {
             client: None,
             link: Link::Connecting { detail: String::new() },
             status: None,
-            view: View::Bridge,
-            bridge: BridgeHostState { status: "stopped".into(), ..Default::default() },
+            view: View::Dispatch,
+            dispatch: DispatchHostState { status: "stopped".into(), ..Default::default() },
             items: Vec::new(),
             cursor: None,
             session_file: None,
@@ -128,7 +128,7 @@ impl Default for App {
             read_again: false,
             stream: None,
             tool: None,
-            bridge_error: None,
+            dispatch_error: None,
             draft: TextEdit::new(""),
             sending: false,
             dialog_edit: TextEdit::new(""),
@@ -164,13 +164,13 @@ impl Default for App {
     }
 }
 
-/// What to tell the user when a `bridge.*` call fails.
-pub fn bridge_error_text(e: &crate::client::RpcError) -> String {
+/// What to tell the user when a `dispatch.*` call fails.
+pub fn dispatch_error_text(e: &crate::client::RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
-        // helmd from before the bridge host (WP10): it has no bridge.* methods.
+        // helmd from before the Dispatch host (WP10): it has no dispatch.* methods.
         codes::METHOD_NOT_FOUND => {
-            "this helmd is older than the app and cannot host the bridge: restart it from a checkout that has the bridge host (helm daemon stop, then helm daemon start)".into()
+            "this helmd is older than the app and cannot host Dispatch: restart it from a checkout that has the Dispatch host (helm daemon stop, then helm daemon start)".into()
         }
         _ => e.message.clone(),
     }
@@ -200,13 +200,13 @@ impl App {
             s.sending = false;
             s.stream = None;
             s.tool = None;
-            s.bridge.dialogs.clear();
+            s.dispatch.dialogs.clear();
             s.activity.clear();
             s.activity_sub = None;
             return;
         }
-        s.bridge_error = None;
-        // Live helmd events (history is the bridge transcript's job), then the hosted bridge.
+        s.dispatch_error = None;
+        // Live helmd events (history is the Dispatch transcript's job), then the hosted Dispatch.
         s.call("events.subscribe", json!({}), |_, _, _| {});
         // What running threads do now. A helmd older than `activity.*` answers with an error: no strip.
         s.call("activity.subscribe", json!({}), |s, _, reply| {
@@ -216,26 +216,26 @@ impl App {
                 s.activity = picture.threads;
             }
         });
-        s.call("bridge.subscribe", json!({}), |s, _, reply| {
+        s.call("dispatch.subscribe", json!({}), |s, _, reply| {
             if let Ok(v) = reply
                 && let Some(state) = v.get("state")
             {
-                s.bridge = parse(state.clone());
+                s.dispatch = parse(state.clone());
             }
         });
-        s.call("bridge.open", json!({}), |s, _, reply| match reply {
+        s.call("dispatch.open", json!({}), |s, _, reply| match reply {
             Ok(v) => {
                 if let Some(state) = v.get("state") {
-                    s.bridge = parse(state.clone());
+                    s.dispatch = parse(state.clone());
                 }
-                s.read_bridge();
+                s.read_dispatch();
             }
-            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
+            Err(e) => s.dispatch_error = Some(dispatch_error_text(&e)),
         });
         s.refresh_status();
         s.refresh_roster();
         s.load_needs_history();
-        s.read_bridge();
+        s.read_dispatch();
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
         }
@@ -275,10 +275,10 @@ impl App {
                 let picture: ActivityPicture = parse(params);
                 s.apply_activity(picture);
             }
-            "bridge.event" => {
+            "dispatch.event" => {
                 let Some(raw) = params.get("event").cloned() else { return };
-                if let Ok(event) = serde_json::from_value::<BridgeEvent>(raw) {
-                    s.on_bridge_event(event, tx);
+                if let Ok(event) = serde_json::from_value::<DispatchEvent>(raw) {
+                    s.on_dispatch_event(event, tx);
                 }
             }
             _ => {}
@@ -336,19 +336,19 @@ impl App {
         }
     }
 
-    fn on_bridge_event(&mut self, event: BridgeEvent, tx: &mut Tx) {
+    fn on_dispatch_event(&mut self, event: DispatchEvent, tx: &mut Tx) {
         match event {
-            BridgeEvent::State { state } => {
+            DispatchEvent::State { state } => {
                 if state.session_file.is_some() && state.session_file != self.session_file && self.session_file.is_some() {
                     self.cursor = None; // a new session
                 }
                 if !state.busy {
                     self.tool = None;
                 }
-                self.bridge = state;
+                self.dispatch = state;
             }
-            BridgeEvent::Changed {} => self.read_bridge(),
-            BridgeEvent::Stream { text, thinking, done } => {
+            DispatchEvent::Changed {} => self.read_dispatch(),
+            DispatchEvent::Stream { text, thinking, done } => {
                 let stream = self.stream.get_or_insert_with(Stream::default);
                 stream.text = text;
                 if let Some(t) = thinking {
@@ -356,36 +356,36 @@ impl App {
                 }
                 stream.done = done;
                 if done {
-                    self.read_bridge();
+                    self.read_dispatch();
                 }
                 tx.scroll_to_bottom("transcript");
             }
-            BridgeEvent::Tool { name, phase, .. } => {
+            DispatchEvent::Tool { name, phase, .. } => {
                 self.tool = if phase == "start" { Some(name) } else { None };
             }
-            BridgeEvent::Notice { notice } => {
-                if !self.bridge.notices.iter().any(|n| n.id == notice.id) {
-                    self.bridge.notices.push(notice);
+            DispatchEvent::Notice { notice } => {
+                if !self.dispatch.notices.iter().any(|n| n.id == notice.id) {
+                    self.dispatch.notices.push(notice);
                     tx.scroll_to_bottom("transcript");
                 }
             }
-            BridgeEvent::Status { key, text } => match text {
+            DispatchEvent::Status { key, text } => match text {
                 Some(t) => {
-                    self.bridge.status_lines.insert(key, t);
+                    self.dispatch.status_lines.insert(key, t);
                 }
                 None => {
-                    self.bridge.status_lines.remove(&key);
+                    self.dispatch.status_lines.remove(&key);
                 }
             },
-            BridgeEvent::Dialog { dialog } => {
-                if !self.bridge.dialogs.iter().any(|d| d.id == dialog.id) {
+            DispatchEvent::Dialog { dialog } => {
+                if !self.dispatch.dialogs.iter().any(|d| d.id == dialog.id) {
                     self.dialog_edit = TextEdit::new(dialog.prefill.clone().unwrap_or_default());
                     self.dialog_edit.focused = true;
-                    self.bridge.dialogs.push(dialog);
+                    self.dispatch.dialogs.push(dialog);
                 }
             }
-            BridgeEvent::DialogClosed { id } => self.bridge.dialogs.retain(|d| d.id != id),
-            BridgeEvent::Unknown => {}
+            DispatchEvent::DialogClosed { id } => self.dispatch.dialogs.retain(|d| d.id != id),
+            DispatchEvent::Unknown => {}
         }
     }
 
@@ -403,8 +403,8 @@ impl App {
             text = format!("{text}\n{tail}");
         }
         let id = format!("dev-reload-{}", event.seq);
-        if !self.bridge.notices.iter().any(|n| n.id == id) {
-            self.bridge.notices.push(BridgeNotice { id, level: level.into(), text, time: event.time.clone() });
+        if !self.dispatch.notices.iter().any(|n| n.id == id) {
+            self.dispatch.notices.push(DispatchNotice { id, level: level.into(), text, time: event.time.clone() });
         }
     }
 
@@ -464,7 +464,7 @@ impl App {
         });
     }
 
-    pub fn read_bridge(&mut self) {
+    pub fn read_dispatch(&mut self) {
         if self.reading {
             self.read_again = true;
             return;
@@ -475,20 +475,20 @@ impl App {
             None => json!({ "limit": 300 }),
         };
         let had_cursor = self.cursor.is_some();
-        self.call("bridge.read", params, move |s, tx, reply| {
+        self.call("dispatch.read", params, move |s, tx, reply| {
             s.reading = false;
             if let Ok(v) = reply {
-                let read: BridgeReadResult = parse(v);
+                let read: DispatchReadResult = parse(v);
                 s.apply_read(read, had_cursor);
                 tx.scroll_to_bottom("transcript");
             }
             if std::mem::take(&mut s.read_again) {
-                s.read_bridge();
+                s.read_dispatch();
             }
         });
     }
 
-    pub fn apply_read(&mut self, read: BridgeReadResult, had_cursor: bool) {
+    pub fn apply_read(&mut self, read: DispatchReadResult, had_cursor: bool) {
         let other_session = read.session_file.is_some() && self.session_file.is_some() && read.session_file != self.session_file;
         if !had_cursor || read.reset || other_session {
             self.items = read.items;
@@ -562,7 +562,7 @@ impl App {
         self.inspector.set_open(false);
     }
 
-    /// What the composer sends: as typed in the bridge; `/to <captain> …` in a captain's pane
+    /// What the composer sends: as typed in Dispatch; `/to <captain> …` in a captain's pane
     /// (slash commands go as typed everywhere).
     pub fn outgoing(&self, typed: &str) -> String {
         match &self.view {
@@ -577,30 +577,30 @@ impl App {
             return;
         }
         if self.client.is_none() || !self.connected() {
-            self.bridge_error = Some("not connected to helmd".into());
+            self.dispatch_error = Some("not connected to helmd".into());
             return;
         }
         // Images alone in a captain's pane still go to that captain.
         let text = if typed.is_empty() { self.outgoing("").trim_end().to_string() } else { self.outgoing(&typed) };
         self.draft.clear();
         self.sending = true;
-        self.bridge_error = None;
+        self.dispatch_error = None;
         let draft = typed.clone();
         let images = self.attachments.take();
         let mut params = json!({ "text": text });
         if !images.is_empty() {
             params["images"] = Value::from(crate::attach::params(&images));
         }
-        self.call("bridge.send", params, move |s, _, reply| {
+        self.call("dispatch.send", params, move |s, _, reply| {
             s.sending = false;
             match reply {
-                Ok(_) => s.read_bridge(),
+                Ok(_) => s.read_dispatch(),
                 Err(e) => {
                     if s.draft.text.is_empty() {
                         s.draft = TextEdit::new(draft);
                     }
                     s.attachments.restore(images);
-                    s.bridge_error = Some(bridge_error_text(&e));
+                    s.dispatch_error = Some(dispatch_error_text(&e));
                 }
             }
         });
@@ -700,10 +700,10 @@ impl App {
             .collect()
     }
 
-    /// The open `@` popup: the query and its rows. Only in the bridge (a captain's pane already
+    /// The open `@` popup: the query and its rows. Only in Dispatch (a captain's pane already
     /// addresses its captain), with a caret and no selection, unless dismissed for this text.
     pub fn mention(&self) -> Option<(String, Vec<MentionRow>)> {
-        if self.view != View::Bridge || self.draft.anchor != self.draft.focus {
+        if self.view != View::Dispatch || self.draft.anchor != self.draft.focus {
             return None;
         }
         if self.mention_closed.as_deref() == Some(self.draft.text.as_str()) {
@@ -762,47 +762,47 @@ impl App {
         self.mention_for.clear();
     }
 
-    /// What a complete leading `@name` does when sent (the hint under the bridge composer).
+    /// What a complete leading `@name` does when sent (the hint under the Dispatch composer).
     pub fn mention_address(&self) -> Option<mention::Address> {
-        if self.view != View::Bridge {
+        if self.view != View::Dispatch {
             return None;
         }
         mention::address(&self.draft.text, &self.mention_captains())
     }
 
     pub fn abort(&mut self) {
-        self.call("bridge.abort", json!({}), |_, _, _| {});
+        self.call("dispatch.abort", json!({}), |_, _, _| {});
     }
 
     pub fn new_session(&mut self) {
-        self.call("bridge.new", json!({}), |s, _, reply| match reply {
+        self.call("dispatch.new", json!({}), |s, _, reply| match reply {
             Ok(v) if v.get("switched").and_then(Value::as_bool) == Some(true) => {
                 s.cursor = None;
                 s.items.clear();
-                s.read_bridge();
+                s.read_dispatch();
             }
             Ok(_) => {}
-            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
+            Err(e) => s.dispatch_error = Some(dispatch_error_text(&e)),
         });
     }
 
-    pub fn retry_bridge(&mut self) {
-        self.bridge_error = None;
-        self.call("bridge.open", json!({}), |s, _, reply| match reply {
+    pub fn retry_dispatch(&mut self) {
+        self.dispatch_error = None;
+        self.call("dispatch.open", json!({}), |s, _, reply| match reply {
             Ok(v) => {
                 if let Some(state) = v.get("state") {
-                    s.bridge = parse(state.clone());
+                    s.dispatch = parse(state.clone());
                 }
-                s.read_bridge();
+                s.read_dispatch();
             }
-            Err(e) => s.bridge_error = Some(bridge_error_text(&e)),
+            Err(e) => s.dispatch_error = Some(dispatch_error_text(&e)),
         });
     }
 
-    pub fn answer(&mut self, dialog: &BridgeDialog, answer: Value) {
+    pub fn answer(&mut self, dialog: &DispatchDialog, answer: Value) {
         let id = dialog.id.clone();
-        self.bridge.dialogs.retain(|d| d.id != id);
-        self.call("bridge.respond", json!({ "dialogId": id, "answer": answer }), |_, _, _| {});
+        self.dispatch.dialogs.retain(|d| d.id != id);
+        self.call("dispatch.respond", json!({ "dialogId": id, "answer": answer }), |_, _, _| {});
     }
 
     // ------------------------------------------------------------------ needs you
@@ -867,12 +867,12 @@ impl App {
                         s.need = None;
                     }
                     s.refresh_status();
-                    s.read_bridge();
+                    s.read_dispatch();
                 }
                 Err(e) => {
                     if let Some(p) = s.need.as_mut().filter(|_| same) {
                         p.sending = false;
-                        p.error = Some(bridge_error_text(&e));
+                        p.error = Some(dispatch_error_text(&e));
                     }
                 }
             }
@@ -897,7 +897,7 @@ impl App {
     pub fn timeline(&self) -> Vec<Entry<'_>> {
         let mut out: Vec<Entry<'_>> = self.items.iter().map(Entry::Item).collect();
         let first = self.items.first().map(|i| i.timestamp.as_str()).unwrap_or("");
-        for notice in &self.bridge.notices {
+        for notice in &self.dispatch.notices {
             if notice.time.as_str() >= first {
                 out.push(Entry::Notice(notice));
             }
@@ -908,8 +908,8 @@ impl App {
 }
 
 pub enum Entry<'a> {
-    Item(&'a BridgeItem),
-    Notice(&'a BridgeNotice),
+    Item(&'a DispatchItem),
+    Notice(&'a DispatchNotice),
 }
 
 impl Entry<'_> {
@@ -925,8 +925,8 @@ impl Entry<'_> {
 mod tests {
     use super::*;
 
-    fn item(id: &str, t: &str) -> BridgeItem {
-        BridgeItem { entry_id: id.into(), timestamp: t.into(), role: "user".into(), text: id.into(), ..Default::default() }
+    fn item(id: &str, t: &str) -> DispatchItem {
+        DispatchItem { entry_id: id.into(), timestamp: t.into(), role: "user".into(), text: id.into(), ..Default::default() }
     }
 
     fn png() -> Vec<u8> {
@@ -968,7 +968,7 @@ mod tests {
         s.attachments.add("a.png", png().into(), None, None).unwrap();
         let mut tx = rune::Tx::default();
         s.submit(&mut tx);
-        assert_eq!(s.bridge_error.as_deref(), Some("not connected to helmd"));
+        assert_eq!(s.dispatch_error.as_deref(), Some("not connected to helmd"));
         assert_eq!(s.attachments.len(), 1, "nothing was taken");
         // In a captain's pane, images alone still go there.
         s.view = View::Captain("board".into());
@@ -997,7 +997,7 @@ mod tests {
     fn reads_append_from_the_cursor_and_replace_on_reset() {
         let mut s = App::default();
         s.apply_read(
-            BridgeReadResult {
+            DispatchReadResult {
                 items: vec![item("a", "1"), item("b", "2")],
                 last_entry_id: Some("b".into()),
                 session_file: Some("f".into()),
@@ -1006,7 +1006,7 @@ mod tests {
             false,
         );
         s.apply_read(
-            BridgeReadResult {
+            DispatchReadResult {
                 items: vec![item("b", "2"), item("c", "3")],
                 last_entry_id: Some("c".into()),
                 session_file: Some("f".into()),
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(s.items.iter().map(|i| i.entry_id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
         assert_eq!(s.cursor.as_deref(), Some("c"));
         s.apply_read(
-            BridgeReadResult { items: vec![item("x", "9")], last_entry_id: Some("x".into()), session_file: Some("g".into()), ..Default::default() },
+            DispatchReadResult { items: vec![item("x", "9")], last_entry_id: Some("x".into()), session_file: Some("g".into()), ..Default::default() },
             true,
         );
         assert_eq!(s.items.len(), 1, "another session replaces the transcript");
@@ -1025,8 +1025,8 @@ mod tests {
 
     #[test]
     fn an_old_helmd_is_named_as_such() {
-        let e = crate::client::RpcError { code: codes::METHOD_NOT_FOUND, message: "unknown method bridge.open".into() };
-        assert!(bridge_error_text(&e).contains("older than the app"));
+        let e = crate::client::RpcError { code: codes::METHOD_NOT_FOUND, message: "unknown method dispatch.open".into() };
+        assert!(dispatch_error_text(&e).contains("older than the app"));
     }
 
     #[test]
@@ -1170,8 +1170,8 @@ mod tests {
     #[test]
     fn notices_interleave_by_time() {
         let mut s = App { items: vec![item("a", "2026-01-01T00:00:01Z"), item("b", "2026-01-01T00:00:03Z")], ..Default::default() };
-        s.bridge.notices =
-            vec![BridgeNotice { id: "n".into(), level: "info".into(), text: "2 captains".into(), time: "2026-01-01T00:00:02Z".into() }];
+        s.dispatch.notices =
+            vec![DispatchNotice { id: "n".into(), level: "info".into(), text: "2 captains".into(), time: "2026-01-01T00:00:02Z".into() }];
         let order: Vec<&str> = s
             .timeline()
             .iter()

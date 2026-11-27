@@ -3,8 +3,8 @@
 //! and by model, and the top captains and threads; a thread opens in the inspector, a captain
 //! opens its pane.
 //!
-//! helmd reads the numbers out of every Pi session file (threads and the bridge) into its usage
-//! ledger, so archived threads and the bridge count; the router's classifier reports no cost.
+//! helmd reads the numbers out of every Pi session file (threads and Dispatch) into its usage
+//! ledger, so archived threads and Dispatch count; the router's classifier reports no cost.
 
 use std::borrow::Cow;
 
@@ -273,7 +273,8 @@ pub fn captain_title(c: &UsageByCaptain) -> String {
 /// What a role means, in a few words.
 pub fn role_blurb(role: &str) -> &'static str {
     match role {
-        "bridge" => "the bridge model",
+        // "bridge": the role's name in a helmd from before the rename.
+        "dispatch" | "bridge" => "the Dispatch model",
         "captain" => "captains' own turns",
         "crew" => "crew threads",
         "compaction" => "context summaries",
@@ -326,7 +327,7 @@ fn palette(k: &Kit, i: usize) -> Color {
 
 fn role_color(k: &Kit, role: &str) -> Color {
     match role {
-        "bridge" => palette(k, 0),
+        "dispatch" | "bridge" => palette(k, 0),
         "captain" => palette(k, 1),
         "crew" => palette(k, 2),
         "compaction" => palette(k, 3),
@@ -484,7 +485,7 @@ fn charters_card(k: &Kit, r: &UsageSummary) -> El {
     let mut c = card(k, "costs-charters").child(label(k, "By charter"));
     for (i, ch) in r.by_charter.iter().enumerate() {
         let name = ch.name.clone().unwrap_or_else(|| ch.charter_id.clone());
-        let blurb = if ch.charter_id == "main" { "Pi's own login; the bridge and router too".to_string() } else { ch.charter_id.clone() };
+        let blurb = if ch.charter_id == "main" { "Pi's own login; Dispatch and router too".to_string() } else { ch.charter_id.clone() };
         c = c.child(share_row(k, format!("charter-{}", ch.charter_id), palette(k, i), (name, blurb), &ch.totals, total));
     }
     c

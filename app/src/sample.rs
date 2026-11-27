@@ -1,10 +1,10 @@
-//! Sample data for the headless scenes (`--scene bridge`, `captain`, `dialog`, `stream`, `cards`, …), so the
+//! Sample data for the headless scenes (`--scene dispatch`, `captain`, `dialog`, `stream`, `cards`, …), so the
 //! window's look can be checked without helmd: `mise run app:snap`.
 
 use serde_json::json;
 
 use crate::client::Link;
-use crate::protocol::{BridgeHostState, BridgeItem, BridgeNotice, CaptainGetResult, DaemonInfo, StatusResult, ThreadReadResult};
+use crate::protocol::{CaptainGetResult, DaemonInfo, DispatchHostState, DispatchItem, DispatchNotice, StatusResult, ThreadReadResult};
 use crate::state::{App, OpenThread, Stream, View};
 
 fn status() -> StatusResult {
@@ -28,7 +28,7 @@ fn status() -> StatusResult {
     .unwrap()
 }
 
-fn items() -> Vec<BridgeItem> {
+fn items() -> Vec<DispatchItem> {
     serde_json::from_value(json!([
         { "entryId": "e1", "timestamp": "2026-11-24T17:30:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board (clef 0.93)",
           "details": { "messageId": "m1", "text": "the checkout e2e test keeps failing on CI, can you look?", "captainId": "board", "captainName": "Board",
@@ -54,14 +54,14 @@ fn connected(s: &mut App) {
     s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into() } };
     s.status = Some(status());
     s.needs_history = Some(Default::default());
-    s.bridge = BridgeHostState { status: "ready".into(), ..Default::default() };
-    s.bridge.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
+    s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
+    s.dispatch.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
 }
 
-pub fn bridge(s: &mut App) {
+pub fn dispatch(s: &mut App) {
     connected(s);
     s.items = items();
-    s.bridge.notices.push(BridgeNotice {
+    s.dispatch.notices.push(DispatchNotice {
         id: "n-1".into(),
         level: "info".into(),
         text: "Captains:\n  Board  (@b)  ~/code/shop   Flaky e2e test fixed on a branch\n  Docs         ~/code/site   Rewriting the install guide\n  Ops          —             no digest yet".into(),
@@ -71,16 +71,16 @@ pub fn bridge(s: &mut App) {
 
 /// The `@` popup: "@o" lists Ops and Docs, then offers to create a captain "o".
 pub fn mention(s: &mut App) {
-    bridge(s);
+    dispatch(s);
     s.draft = rune::TextEdit::new("@o");
     s.draft.focused = true;
     s.draft.set_caret(2);
 }
 
 pub fn stream(s: &mut App) {
-    bridge(s);
+    dispatch(s);
     s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a captain for the billing service in ~/code/billing" })).unwrap());
-    s.bridge.busy = true;
+    s.dispatch.busy = true;
     s.stream = Some(Stream { text: "I'll create a **Billing** captain for `~/code/billing`. It will".into(), thinking: String::new(), done: false });
 }
 
@@ -88,7 +88,7 @@ pub fn stream(s: &mut App) {
 /// lifecycle notices in the transcript; the inspector shows one thread's steps.
 pub fn activity(s: &mut App) {
     use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
-    bridge(s);
+    dispatch(s);
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let picture = json!([
@@ -109,7 +109,7 @@ pub fn activity(s: &mut App) {
           "doing": "waiting for a free slot", "doingSince": ago(70), "toolCalls": 0, "costUsd": 0, "recent": [] }
     ]);
     s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
-    let notice = |id: &str, t: &str, lifecycle: &str, thread: &str, text: &str| -> BridgeItem {
+    let notice = |id: &str, t: &str, lifecycle: &str, thread: &str, text: &str| -> DispatchItem {
         serde_json::from_value(json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-notice", "text": text,
             "details": { "level": "info", "text": text, "captainId": "board", "threadId": thread, "lifecycle": lifecycle } }))
         .unwrap()
@@ -136,8 +136,8 @@ pub fn activity(s: &mut App) {
 }
 
 pub fn dialog(s: &mut App) {
-    bridge(s);
-    s.bridge.dialogs.push(
+    dispatch(s);
+    s.dispatch.dialogs.push(
         serde_json::from_value(json!({ "id": "d1", "method": "select", "title": "Archive which captain?", "options": ["Board", "Docs", "Ops"] }))
             .unwrap(),
     );
@@ -184,7 +184,7 @@ pub fn captain(s: &mut App) {
 
 pub fn offline(s: &mut App) {
     s.link = Link::Connecting { detail: "helmd is not answering (No such file or directory)".into() };
-    s.bridge_error = Some("not connected to helmd".into());
+    s.dispatch_error = Some("not connected to helmd".into());
 }
 
 pub fn icon(s: &mut App) {
@@ -209,7 +209,7 @@ fn sample_charters() -> crate::protocol::CharterListResult {
 
 /// Settings → Charters: three charters, a key being typed, and a saved notice.
 pub fn charters(s: &mut App) {
-    bridge(s);
+    dispatch(s);
     s.view = View::Settings;
     s.load_settings(); // no client: only fills the empty fields
     s.settings.loading = false;
@@ -221,7 +221,7 @@ pub fn charters(s: &mut App) {
 
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
 pub fn settings(s: &mut App) {
-    bridge(s);
+    dispatch(s);
     let result = serde_json::from_value(json!({
         "credentials": [
             { "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false },
@@ -245,8 +245,8 @@ pub fn settings(s: &mut App) {
     s.settings.loading = false;
     s.settings.result = Some(result);
     s.settings.show_gateway = true;
-    s.settings.saved = Some("Saved. The bridge uses it from the next message; no restart needed.".into());
-    s.bridge.notices.push(BridgeNotice {
+    s.settings.saved = Some("Saved. Dispatch uses it from the next message; no restart needed.".into());
+    s.dispatch.notices.push(DispatchNotice {
         id: "doc".into(),
         level: "info".into(),
         text: "Helm doctor\nclassifier: cloudflare-workers-ai/@cf/cloudflare/clef-flash via Workers AI direct\nlive call: cloudflare-workers-ai/@cf/cloudflare/clef-flash answered in 412 ms: board 0.94, docs 0.03".into(),
@@ -260,10 +260,10 @@ pub fn settings(s: &mut App) {
 /// panel is open on the item with options, an option picked.
 pub fn needs(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
-    bridge(s);
+    dispatch(s);
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
-    let status = s.status.as_mut().expect("bridge() sets status");
+    let status = s.status.as_mut().expect("dispatch() sets status");
     let board = &mut status.captains[0];
     board.digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
@@ -296,15 +296,15 @@ pub fn needs(s: &mut App) {
 }
 
 /// Images: two screenshots waiting in the composer, a routed message with two images, an
-/// escalated one with an image the bridge model looked at, and Board's reply.
+/// escalated one with an image the Dispatch model looked at, and Board's reply.
 pub fn images(s: &mut App) {
     use crate::attach::sample_pixels;
-    bridge(s);
+    dispatch(s);
     let id = |c: char| c.to_string().repeat(64);
     s.media.samples.insert(id('a'), sample_pixels(320, 200, [40, 70, 120], [180, 90, 140]));
     s.media.samples.insert(id('b'), sample_pixels(240, 240, [30, 110, 90], [220, 200, 120]));
     s.media.samples.insert(id('c'), sample_pixels(300, 180, [90, 60, 40], [60, 120, 200]));
-    let more: Vec<BridgeItem> = serde_json::from_value(json!([
+    let more: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "i1", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
           "details": { "messageId": "m9", "text": "the cart drawer overlaps the header on mobile, see both", "captainId": "board", "captainName": "Board",
                        "step": "address", "delivery": "queue",
@@ -423,7 +423,7 @@ pub fn costs(s: &mut App) {
         "total": t(1480, 624_214, 1_091_456, 206_071_914, 6_254_463, 93.57),
         "cacheReadShare": 0.968,
         "byRole": [
-            with(json!({ "role": "bridge" }), t(19, 72, 5365, 87_819, 245_202, 0.68)),
+            with(json!({ "role": "dispatch" }), t(19, 72, 5365, 87_819, 245_202, 0.68)),
             with(json!({ "role": "captain" }), t(178, 621_246, 88_569, 19_555_431, 2_210_443, 19.22)),
             with(json!({ "role": "crew" }), t(1264, 2884, 980_395, 186_402_595, 3_642_533, 73.57)),
             with(json!({ "role": "compaction" }), t(2, 12, 17_127, 26_069, 156_285, 0.10)),
@@ -484,7 +484,7 @@ pub fn costs(s: &mut App) {
 /// whose excerpt is long, a long answer marker and a long unbroken notice. Check at narrow and wide sizes.
 pub fn long(s: &mut App) {
     connected(s);
-    let prose = "I want captains to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work captains use the company key. Right now every captain shares the bridge's credentials, which means a single rate limit hits everyone. The preset should be chosen per captain when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each captain uses. Does that sound reasonable, or is there a simpler way to get the same result?";
+    let prose = "I want captains to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work captains use the company key. Right now every captain shares Dispatch's credentials, which means a single rate limit hits everyone. The preset should be chosen per captain when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each captain uses. Does that sound reasonable, or is there a simpler way to get the same result?";
     let url = "https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef";
     s.items = serde_json::from_value(json!([
         { "entryId": "l1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": prose },
@@ -504,17 +504,17 @@ pub fn long(s: &mut App) {
           "details": { "level": "warning", "text": format!("**Heads up:** {prose}") } }
     ]))
     .unwrap();
-    s.bridge.notices.push(BridgeNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
+    s.dispatch.notices.push(DispatchNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
 }
 
-const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the bridge host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
+const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Dispatch host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
 const LONG_TOKEN: &str = "helm/crew-thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
 
 /// The needs-you answer modal on a ~250-character question, long option labels and descriptions,
 /// a long thread id, a long error, with long items in the needs strip behind it. Check at 520x800 and 1400x900.
 pub fn long_modals(s: &mut App) {
     needs(s);
-    let status = s.status.as_mut().expect("bridge() sets status");
+    let status = s.status.as_mut().expect("dispatch() sets status");
     status.captains[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": LONG_Q, "threadId": LONG_TOKEN, "askedAt": "2026-11-24T17:00:00Z",
           "answer": { "text": LONG_Q, "answeredAt": "2026-11-24T17:10:00Z", "messageId": "a-1", "by": "helm-app" },
