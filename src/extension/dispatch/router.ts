@@ -10,6 +10,8 @@
 
 import type { DeliveryMode } from "../../protocol/model.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
+import type { MentionPart } from "./split.ts";
+import { splitByMentions } from "./split.ts";
 
 /** What the router knows about one active captain. */
 export interface RouteCaptain {
@@ -35,6 +37,11 @@ export interface RouteScores {
 export interface RouterThresholds {
 	minConfidence: number;
 	minMargin: number;
+	/**
+	 * Auto-split: two or more captains at or above this escalate with reason `split`, so the
+	 * Dispatch model can split the message (`helm_route_split`). Omitted: no auto-split.
+	 */
+	splitMinScore?: number;
 }
 
 /** Delivery modes the user can pick with a directive. `interrupt` is left to /to and the tools. */
@@ -152,6 +159,8 @@ export type EscalationReason =
 	| "helm"
 	/** The classifier picked `unclear`. */
 	| "unclear"
+	/** Two or more captains scored at least `splitMinScore`: the message may hold parts for each. */
+	| "split"
 	/** `@ref` or `captain=` fits several captains and the user did not pick one. */
 	| "ambiguous-address"
 	/** The address named no captain, and creating one failed (archived, invalid name, helmd refused). Set by the caller. */
@@ -195,6 +204,11 @@ export type RouteDecision =
 	 * message. The caller escalates ("unknown-captain") when creating fails.
 	 */
 	| { action: "create"; step: "address"; ref: string; text: string; mode: DeliveryMode }
+	/**
+	 * The message mentions two or more captains at sentence starts (`split.ts`): send each its
+	 * part, framed with the whole message (`message`, directives kept as typed).
+	 */
+	| { action: "split"; step: "address"; preamble: string; parts: MentionPart[]; message: string }
 	/** Nothing to send (e.g. `@board` with no text). The caller tells the user; no model turn. */
 	| { action: "reject"; text: string; note: string };
 
@@ -217,6 +231,7 @@ export interface DecideInput {
  */
 export function needsClassifier(text: string, captains: readonly RouteCaptain[]): boolean {
 	if (captains.length === 0) return false;
+	if (splitByMentions(text, captains)) return false;
 	const address = parseAddress(text, captains);
 	return address.kind === "none" && address.body.length > 0;
 }
@@ -249,6 +264,8 @@ const pct = (p: number): string => p.toFixed(2);
 
 export function decideRoute(input: DecideInput): RouteDecision {
 	const { captains, config } = input;
+	const split = splitByMentions(input.text, captains);
+	if (split) return { action: "split", step: "address", ...split, message: input.text.trim() };
 	const address = parseAddress(input.text, captains);
 	const text = address.body;
 	const mode = address.mode;
@@ -303,7 +320,27 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	}
 	const withScores = { ...base, scores };
 	const captainCandidates = ranked.flatMap((r) => (r.captainId ? [r.captainId] : []));
+	// Auto-split: only for a message that escalates anyway (a confident route stays a route, so
+	// the split costs no extra model call), when two or more captains each score `splitMinScore`.
+	const splitMin = config.splitMinScore;
+	const several =
+		splitMin !== undefined && splitMin > 0
+			? ranked.filter((r) => r.captainId !== undefined && r.p + EPSILON >= splitMin)
+			: [];
+	const splitEscalation = (): Extract<RouteDecision, { action: "escalate" }> | undefined =>
+		several.length >= 2
+			? {
+					action: "escalate",
+					reason: "split",
+					text,
+					...withScores,
+					candidates: several.flatMap((r) => (r.captainId ? [r.captainId] : [])),
+					note: `${several.map((r) => `${r.captainId} ${pct(r.p)}`).join(", ")} (each at least ${pct(splitMin ?? 0)})`,
+				}
+			: undefined;
 	if (top.captainId === undefined) {
+		const asSplit = splitEscalation();
+		if (asSplit) return asSplit;
 		const reason = top.label === ROUTE_HELM ? "helm" : "unclear";
 		return {
 			action: "escalate",
@@ -316,6 +353,8 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	}
 	const margin = top.p - (second?.p ?? 0);
 	if (top.p + EPSILON < config.minConfidence || margin + EPSILON < config.minMargin) {
+		const asSplit = splitEscalation();
+		if (asSplit) return asSplit;
 		return {
 			action: "escalate",
 			reason: "low-confidence",

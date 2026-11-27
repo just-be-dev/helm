@@ -58,6 +58,25 @@ export interface HelmRoutedDetails {
 	 * size for the transcript line "🖼 1 image · screenshot.png 1280×720").
 	 */
 	images?: ImageRef[];
+	/**
+	 * Set when this is one part of a split message (DESIGN.md "Split messages"): one item per part,
+	 * all with the same `messageId`. `text` is then the part's own segment (the routing line shows
+	 * it as an excerpt, "→ Helm: fix the modal wrap"), not what the captain received (the framed
+	 * part, see src/protocol/split.ts).
+	 */
+	split?: HelmSplitPart;
+}
+
+export interface HelmSplitPart {
+	/** 1-based. */
+	index: number;
+	count: number;
+	/**
+	 * The whole message, on the first item of a message the router split (step "address"): that
+	 * item shows it as the user's message, the others only their routing lines. Omitted when the
+	 * message is already in the thread (the Dispatch model split it) and on later parts.
+	 */
+	message?: string;
 }
 
 export interface HelmReplyDetails {
@@ -73,6 +92,11 @@ export interface HelmReplyDetails {
 	catchUp?: boolean;
 	/** Set when the captain's run ended in an error: `text` is what it wrote before that (may be partial). */
 	error?: string;
+	/**
+	 * The reply answers part `index` of a split message (`inReplyTo`); `replied` of its `count`
+	 * captains have replied so far, this one included ("1 of 2 replied").
+	 */
+	split?: { index: number; count: number; replied: number };
 }
 
 export interface HelmNeedsYouDetails {

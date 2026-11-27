@@ -82,6 +82,13 @@ export function movedMessageNote(text: string, to: Pick<Captain, "name">): strin
 	return `[helm] The user moved their message "${quote}" to captain ${to.name}. It was not for you: stop any work you started for it (stop or archive crew threads you started for it) and do not reply about it.`;
 }
 
+/** Told (as a steer) to the captain one part of a split message was rerouted away from. */
+export function movedPartNote(part: string, to: Pick<Captain, "name">): string {
+	const flat = part.replace(/\s+/g, " ").trim();
+	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
+	return `[helm] The user moved one part of their split message, "${quote}", to captain ${to.name}. That part is not for you: stop any work you started for it and do not reply about it. Any other part of that message that is yours still stands.`;
+}
+
 export interface ReportItem {
 	threadId: string;
 	name: string;

@@ -212,4 +212,65 @@ describe("supervisor: user messages to captains", () => {
 			],
 		);
 	});
+
+	it("routing.correct with part moves one part of a split message, framed again for its new captain", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world });
+		for (const name of ["Board", "Warp", "Docs"]) await h.client.request("captain.create", { name, purpose: "p" });
+		await waitFor(() => h?.eventsOf("captain.reply").length === 3);
+		const message = "@board fix the modal wrap. @warp bump the deps.";
+		const parts = [
+			{ target: "board", text: "fix the modal wrap." },
+			{ target: "warp", text: "bump the deps." },
+		];
+		for (const [i, p] of parts.entries()) {
+			await h.client.request("routing.log", {
+				record: {
+					messageId: "s1",
+					text: p.text,
+					step: "address",
+					target: p.target,
+					mode: "queue",
+					part: i + 1,
+					parts: 2,
+					message,
+				},
+			});
+			await h.client.request("captain.send", { captainId: p.target, text: `framed ${i + 1}`, messageId: "s1" });
+		}
+		await h.event("captain.reply", (e) => e.captainId === "warp" && e.inReplyTo === "s1");
+
+		await assert.rejects(
+			h.client.request("routing.correct", { messageId: "s1", toCaptainId: "docs", part: 3 }),
+			(e: HelmError) => e.code === ErrorCode.NotFound,
+		);
+		const moved = await h.client.request("routing.correct", { messageId: "s1", toCaptainId: "docs", part: 2 });
+		assert.equal(moved.record.fromCaptainId, "warp");
+		assert.equal(moved.record.part, 2);
+		assert.equal(moved.record.text, "bump the deps.");
+		const toDocs = await h.event("captain.message", (e) => e.captainId === "docs" && e.messageId === "s1");
+		assert.equal(
+			toDocs.text,
+			`You were addressed in a message that also went to Board. Do only your part; that captain handles the rest.\n\nYour part:\nbump the deps.\n\nFull message, for context:\n${message}`,
+		);
+		const note = await h.event(
+			"captain.message",
+			(e) => e.captainId === "warp" && e.source === "system" && e.text.startsWith("[helm] The user moved"),
+		);
+		assert.match(note.text, /moved one part of their split message, "bump the deps\.", to captain Docs/u);
+		assert.equal(
+			h.eventsOf("captain.message").some((e) => e.captainId === "board" && e.text.startsWith("[helm] The user moved")),
+			false,
+		);
+
+		// Part 1 to the captain that now holds part 2: a new delivery under the same id, naming no one else.
+		const merged = await h.client.request("routing.correct", { messageId: "s1", toCaptainId: "docs", part: 1 });
+		assert.equal(merged.record.fromCaptainId, "board");
+		assert.equal(merged.send?.duplicate, undefined);
+		const second = await h.event(
+			"captain.message",
+			(e) => e.captainId === "docs" && e.messageId === "s1" && e.text.includes("Your part:\nfix the modal wrap"),
+		);
+		assert.match(second.text, /^You were addressed in a message that had parts for several captains/u);
+	});
 });

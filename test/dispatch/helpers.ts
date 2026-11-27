@@ -70,6 +70,8 @@ export class FakeCaptains {
 	readonly updates: CaptainUpdateParams[] = [];
 	/** Make captain.send fail with this error. */
 	sendError: HelmError | undefined;
+	/** Make captain.send to these captains fail with the error. */
+	readonly sendErrorFor = new Map<string, HelmError>();
 	/** Deliver the next captain.send, then fail it with this error (a reply lost on the way back). */
 	deliverThenFail: HelmError | undefined;
 	/**
@@ -149,6 +151,8 @@ export class FakeCaptains {
 		h.register("captain.send", async (params) => {
 			if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
 			if (this.sendError) throw this.sendError;
+			const failFor = this.sendErrorFor.get(params.captainId);
+			if (failFor) throw failFor;
 			const entry = this.captains.get(params.captainId);
 			if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${params.captainId} not found`);
 			if (entry.captain.state !== "active") throw new HelmError(ErrorCode.InvalidState, "captain is archived");
@@ -187,7 +191,13 @@ export class FakeCaptains {
 		if (this.implementCorrect) {
 			h.register("routing.correct", (params) => {
 				this.corrections.push(params);
-				const last = ctx.routing.recent(50, "decision").findLast((r) => r.messageId === params.messageId);
+				const last = ctx.routing
+					.recent(50, "decision")
+					.findLast(
+						(r) =>
+							r.messageId === params.messageId &&
+							(params.part === undefined || (r.kind === "decision" && r.part === params.part)),
+					);
 				const text = last?.text ?? "";
 				const record = ctx.routing.append({
 					kind: "correction" as const,
@@ -196,6 +206,7 @@ export class FakeCaptains {
 					text,
 					...(last?.kind === "decision" && last.target ? { fromCaptainId: last.target } : {}),
 					toCaptainId: params.toCaptainId,
+					...(params.part !== undefined ? { part: params.part } : {}),
 				});
 				const entry = this.captains.get(params.toCaptainId)!;
 				const send = {

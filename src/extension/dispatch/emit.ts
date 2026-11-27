@@ -69,6 +69,18 @@ function quote(text: string, max = 120): string {
 export function routedContent(d: HelmRoutedDetails): string {
 	const pics = d.images?.length ? ` (${describeImages(d.images)})` : "";
 	const mode = d.delivery === "queue" ? "" : ` [${d.delivery}]`;
+	if (d.split) {
+		// One line per part: "→ Helm (part 1 of 2): fix the modal wrap". The first item of a message
+		// the router split carries the message, which is not in the thread yet.
+		const how = d.rerouted
+			? `/reroute${d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : ""}`
+			: d.step === "escalation"
+				? "Dispatch model"
+				: "";
+		const tag = `part ${d.split.index} of ${d.split.count}${how ? `, ${how}` : ""}`;
+		const line = `→ ${d.captainName} (${tag})${mode}: ${quote(d.text, 80)}${pics}`;
+		return d.split.message ? `${d.split.message}\n${line}` : line;
+	}
 	if (d.rerouted) {
 		const moved = d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : "";
 		return `→ ${d.captainName} (/reroute${moved})${mode}: ${quote(d.text)}${pics}`;
@@ -87,7 +99,11 @@ export function routedContent(d: HelmRoutedDetails): string {
 }
 
 export function replyContent(d: HelmReplyDetails): string {
-	const tags = [d.catchUp ? "while you were away" : "", d.error ? `run failed: ${d.error}; may be incomplete` : ""];
+	const tags = [
+		d.split ? `part ${d.split.index} of ${d.split.count}; ${d.split.replied} of ${d.split.count} replied` : "",
+		d.catchUp ? "while you were away" : "",
+		d.error ? `run failed: ${d.error}; may be incomplete` : "",
+	];
 	const label = `${d.captainName}${tags.some(Boolean) ? ` (${tags.filter(Boolean).join("; ")})` : ""}`;
 	return `${label}: ${cap(d.text, REPLY_CONTEXT_MAX, `(truncated; /thread ${d.threadId} shows all)`)}`;
 }

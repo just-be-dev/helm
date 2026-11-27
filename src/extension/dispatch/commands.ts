@@ -7,13 +7,13 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import type { HelmClient } from "../../client/index.ts";
 import {
 	CAPTAIN_SETTINGS_USAGE,
 	type CaptainSettingsInput,
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../../protocol/captain-settings.ts";
-import type { HelmClient } from "../../client/index.ts";
 import { findCharter } from "../../protocol/charters.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
@@ -22,9 +22,10 @@ import type { DeliveryMode } from "../../protocol/model.ts";
 import { formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
 import { formatWorkSummary } from "../../protocol/work.ts";
 import { DISPATCH_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
-import type { Dispatch, SendRequest } from "./dispatch.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
+import type { Dispatch, SendRequest } from "./dispatch.ts";
 import { extractImagePaths } from "./images.ts";
+import type { UserMessagePart } from "./state.ts";
 
 const [CAPTAIN, TO, REROUTE, DOCTOR, COSTS, RECENT] = DISPATCH_COMMANDS;
 const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
@@ -190,14 +191,15 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 
 	pi.registerCommand(REROUTE, {
 		description:
-			"Move your last message to another captain (created when none has that name) and record the correction: /reroute <captain>",
+			"Move your last message to another captain (created when none has that name) and record the correction: /reroute <captain>, or /reroute <part> <captain> for one part of a split message",
 		getArgumentCompletions: (prefix) => captainCompletions(dispatch, prefix),
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
-			const ref = args.trim();
-			if (!ref) return say(ctx, "Usage: /reroute <captain>", "warning");
+			const parsed = parseRerouteArgs(args);
+			if (!parsed) return say(ctx, "Usage: /reroute <captain>, or /reroute <part> <captain>", "warning");
 			try {
-				await reroute(dispatch, ctx, ref);
+				if (parsed.part !== undefined) await reroutePart(dispatch, ctx, parsed.part, parsed.ref);
+				else await reroute(dispatch, ctx, parsed.ref);
 			} catch (error) {
 				say(ctx, `/reroute failed: ${errorText(error)}`, "error");
 			}
@@ -450,9 +452,73 @@ export function correctedMode(result: RoutingCorrectResult): DeliveryMode | unde
 	return undefined;
 }
 
+/** `/reroute <captain>` or `/reroute <part> <captain>` (part: 1-based, of a split message). */
+export function parseRerouteArgs(args: string): { ref: string; part?: number } | undefined {
+	const trimmed = args.trim();
+	const m = /^#?(\d+)\s+(\S.*)$/u.exec(trimmed);
+	if (m) return { part: Number(m[1]), ref: m[2]!.trim() };
+	return trimmed ? { ref: trimmed } : undefined;
+}
+
+function partList(parts: readonly UserMessagePart[], dispatch: Dispatch): string {
+	return parts.map((p) => `${p.index} → ${dispatch.state.captainName(p.captainId)}`).join(", ");
+}
+
+/** Move one part of the last (split) message to another captain: helmd frames it again for it. */
+async function reroutePart(
+	dispatch: Dispatch,
+	ctx: ExtensionCommandContext,
+	index: number,
+	ref: string,
+): Promise<void> {
+	const last = dispatch.state.lastUserMessage;
+	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
+	const parts = last.parts ?? [];
+	if (parts.length === 0) return say(ctx, "Your last message was not split; use /reroute <captain>.", "warning");
+	const part = parts.find((p) => p.index === index);
+	if (!part)
+		return say(ctx, `Your last message has parts ${partList(parts, dispatch)}; there is no part ${index}.`, "warning");
+	const target = await dispatch.resolveCaptain(ref);
+	if (!target.ok && target.ambiguous) return say(ctx, target.error, "warning");
+	const to = target.ok ? target.captain.captain : await dispatch.createCaptainFor(ref);
+	if (part.captainId === to.id) return say(ctx, `Part ${index} already went to ${to.name}.`);
+	const fromName = dispatch.state.captainName(part.captainId);
+	const client = await dispatch.client();
+	const result = await client.request("routing.correct", {
+		messageId: last.messageId,
+		toCaptainId: to.id,
+		resend: true,
+		part: index,
+	});
+	const mode = correctedMode(result) ?? last.mode ?? "queue";
+	dispatch.state.setPart(last.messageId, { ...part, captainId: to.id });
+	const details: HelmRoutedDetails = {
+		messageId: last.messageId,
+		text: part.segment,
+		captainId: to.id,
+		captainName: to.name,
+		step: "command",
+		delivery: mode,
+		rerouted: true,
+		reroutedFrom: fromName,
+		split: { index, count: part.count },
+	};
+	if (dispatch.state.noteRoutedShown(last.messageId, `${to.id}#${index}`)) dispatch.emitter.routed(details);
+	const outcome = result.send?.delivery ? ` (${result.send.delivery})` : "";
+	const told = result.fromNotified ? `; ${fromName} was told to drop that part.` : ".";
+	say(ctx, `Moved part ${index} to ${to.name}${outcome}${told} The correction is recorded for the router.`);
+}
+
 async function reroute(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: string): Promise<void> {
 	const last = dispatch.state.lastUserMessage;
 	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
+	if (last.parts?.length) {
+		return say(
+			ctx,
+			`Your last message was split (${partList(last.parts, dispatch)}): say which part to move, e.g. /reroute ${last.parts.at(-1)!.index} ${ref}.`,
+			"warning",
+		);
+	}
 	const target = await dispatch.resolveCaptain(ref);
 	if (!target.ok && target.ambiguous) return say(ctx, target.error, "warning");
 	// No captain by that name: create it (setup note only); the message moves to it below.
@@ -528,7 +594,7 @@ export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandCont
 		);
 		const { config, warnings } = await client.request("config.get", {});
 		lines.push(
-			`router: minConfidence ${config.router.minConfidence} · minMargin ${config.router.minMargin} · timeout ${config.router.timeoutMs} ms`,
+			`router: minConfidence ${config.router.minConfidence} · minMargin ${config.router.minMargin} · splitMinScore ${config.router.splitMinScore} · timeout ${config.router.timeoutMs} ms`,
 		);
 		for (const w of warnings) lines.push(`config warning: ${w}`);
 		await dispatch.refreshConfig();

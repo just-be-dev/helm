@@ -119,7 +119,11 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 				text: event.text.trim() ? event.text : EMPTY_REPLY_TEXT,
 				seq: event.seq,
 			};
-			if (event.inReplyTo) details.inReplyTo = event.inReplyTo;
+			if (event.inReplyTo) {
+				details.inReplyTo = event.inReplyTo;
+				const split = state.noteSplitReply(event.inReplyTo, event.captainId);
+				if (split) details.split = split;
+			}
 			if (catchUp) details.catchUp = true;
 			// `error` (helmd ≥ the WP7 protocol additions): the run that wrote this text ended in an error.
 			const failed = (event as typeof event & { error?: unknown }).error;

@@ -14,14 +14,15 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { HelmClient, Subscription } from "../../client/index.ts";
-import { autoCaptainName, autoCaptainParams } from "../../protocol/auto-captain.ts";
 import type { ImageInput, ImageRef } from "../../protocol/attachments.ts";
+import { autoCaptainName, autoCaptainParams, autoCaptainPurpose } from "../../protocol/auto-captain.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
 import { isHostedDispatch } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
 import type { Captain, DeliveryMode, RoutingDecisionRecord, RoutingStep } from "../../protocol/model.ts";
+import { frameSplitPart } from "../../protocol/split.ts";
 import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
@@ -31,6 +32,7 @@ import {
 	type HelmRoutedDetails,
 	UI_KEYS,
 } from "../shared/messages.ts";
+import { type CharterPick, chooseCharter, type NewCaptainSketch } from "./charter-choice.ts";
 import {
 	type ClassifierCaptain,
 	type CorrectionExample,
@@ -40,8 +42,8 @@ import {
 	type RouteInput,
 } from "./classifier.ts";
 import { ThreadEmitter } from "./emit.ts";
-import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
+import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchReloader } from "./reload.ts";
 import {
@@ -54,8 +56,8 @@ import {
 	type RouteDecision,
 	type RouteScores,
 } from "./router.ts";
-import { DispatchState, type UserMessageRecord } from "./state.ts";
-import { type CharterPick, chooseCharter, type NewCaptainSketch } from "./charter-choice.ts";
+import { type MentionSplit, partText } from "./split.ts";
+import { DispatchState, type UserMessagePart, type UserMessageRecord } from "./state.ts";
 
 /** Custom entry holding the last event seq Dispatch has handled. */
 export const CURSOR_ENTRY = "helm-dispatch-cursor";
@@ -91,6 +93,35 @@ export interface SendRequest {
 	rerouted?: boolean;
 	/** Images that go with the text (DESIGN.md "Images"). */
 	images?: AttachedImage[];
+	/** One part of a split message: `text` is then the framed part (src/protocol/split.ts). */
+	split?: SplitSend;
+}
+
+/** What a send of one part of a split message carries besides the framed text. */
+export interface SplitSend {
+	index: number;
+	count: number;
+	/** The part's own words (preamble and segment): the routing record's text. */
+	part: string;
+	/** The segment alone: the routing line's excerpt. */
+	segment: string;
+	/** The whole message. */
+	message: string;
+}
+
+/** One part to send with `sendSplit`: to a captain, or to a captain created by that name. */
+export interface SplitPartRequest {
+	target: { captainId: string } | { ref: string };
+	/** Preamble and segment: what this captain is asked to do. */
+	part: string;
+	/** The segment alone (for the routing line). */
+	segment: string;
+	mode: DeliveryMode;
+}
+
+export interface SplitOutcome {
+	sent: Array<{ index: number; captainId: string; name: string; outcome?: SendOutcome }>;
+	failed: Array<{ index: number; name: string; error: string }>;
 }
 
 /** What `sendToCaptain` reports: helmd's result, plus how a repeat or a refused delivery went. */
@@ -140,6 +171,8 @@ export interface RestoredSession {
 		routedTo?: string;
 		captainName?: string;
 		mode?: DeliveryMode;
+		/** Split messages: where each part is now (the newest item per part). */
+		parts?: Array<{ index: number; count: number; captainId: string; captainName: string; segment: string }>;
 	}>;
 	/** Captain replies shown in the thread, with the time they were shown. */
 	replies: Array<HelmReplyDetails & { at: number }>;
@@ -187,10 +220,23 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 		const at = Number.isFinite(parsed) ? parsed : 0;
 		if (entry.customType === HELM_MESSAGE.routed) {
 			const routed = raw as HelmRoutedDetails;
-			const record = userMessage(routed.messageId, routed.text, at);
+			const record = userMessage(routed.messageId, routed.split?.message ?? routed.text, at);
 			record.routedTo = routed.captainId;
 			record.captainName = routed.captainName;
 			if (routed.delivery) record.mode = routed.delivery;
+			if (routed.split) {
+				record.parts ??= [];
+				const part = {
+					index: routed.split.index,
+					count: routed.split.count,
+					captainId: routed.captainId,
+					captainName: routed.captainName,
+					segment: routed.text,
+				};
+				const i = record.parts.findIndex((p) => p.index === part.index);
+				if (i >= 0) record.parts[i] = part;
+				else record.parts.push(part);
+			}
 		} else if (entry.customType === HELM_MESSAGE.reply) {
 			const reply = raw as HelmReplyDetails;
 			seen(reply.seq);
@@ -403,10 +449,16 @@ export class Dispatch {
 					}
 				: undefined,
 		);
+		// A part of a split message: the purpose quotes the part, not the framing around it.
+		if (message?.split) params.purpose = autoCaptainPurpose(name, message.split.part);
 		const client = await this.client();
 		Object.assign(
 			params,
-			await this.chooseCharter({ name, purpose: params.purpose, firstMessage: params.firstMessage }),
+			await this.chooseCharter({
+				name,
+				purpose: params.purpose,
+				firstMessage: message?.split?.part ?? params.firstMessage,
+			}),
 		);
 		// helmd publishes the first message's captain.message before it answers: it must count as ours.
 		if (params.firstMessage) this.state.markOwn(message!.messageId);
@@ -523,9 +575,10 @@ export class Dispatch {
 	recordRouted(req: SendRequest, result: { captainId: string; messageId: string; images?: ImageRef[] }): void {
 		// helmd's references when it answered with them; the same ids computed here otherwise.
 		const images = result.images?.length ? result.images : (req.images ?? []).map((i) => i.ref);
+		const split = req.split;
 		const details: HelmRoutedDetails = {
 			messageId: result.messageId,
-			text: req.text,
+			text: split ? split.segment : req.text,
 			captainId: result.captainId,
 			captainName: this.state.captainName(result.captainId),
 			step: req.step,
@@ -537,7 +590,16 @@ export class Dispatch {
 		if (req.rerouted) details.rerouted = true;
 		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
 		if (images.length > 0) details.images = images;
-		const firstTime = this.state.noteRoutedShown(result.messageId, result.captainId);
+		// The parts of a split message share the id; each part is its own item (and record).
+		const shownKey = split ? `${result.captainId}#${split.index}` : result.captainId;
+		const firstTime = this.state.noteRoutedShown(result.messageId, shownKey);
+		if (split) {
+			details.split = { index: split.index, count: split.count };
+			// The first item of a message the router split shows the message (an escalated one is
+			// already in the thread, and a reroute moves a part that was shown).
+			if (firstTime && req.step !== "escalation" && !req.rerouted && this.state.noteSplitMessageShown(req.messageId))
+				details.split.message = split.message;
+		}
 		if (firstTime) this.emitter.routed(details);
 
 		if (this.state.lastUserMessage?.messageId === req.messageId || this.state.escalations.has(req.messageId)) {
@@ -545,7 +607,7 @@ export class Dispatch {
 		} else {
 			this.state.recordUserMessage({
 				messageId: req.messageId,
-				text: req.text,
+				text: split ? split.message : req.text,
 				at: this.now(),
 				routedTo: result.captainId,
 				step: req.step,
@@ -553,15 +615,30 @@ export class Dispatch {
 				...(req.images?.length ? { images: req.images } : {}),
 			});
 		}
+		if (split) {
+			this.state.setPart(req.messageId, {
+				index: split.index,
+				count: split.count,
+				captainId: result.captainId,
+				text: split.part,
+				segment: split.segment,
+				message: split.message,
+			});
+		}
 
 		if (!firstTime) return; // a repeat (helmd's `duplicate`): logged the first time
 		const record: Omit<RoutingDecisionRecord, "kind" | "time"> = {
 			messageId: req.messageId,
-			text: req.text,
+			text: split ? split.part : req.text,
 			step: req.step,
 			target: result.captainId,
 			mode: req.mode,
 		};
+		if (split) {
+			record.part = split.index;
+			record.parts = split.count;
+			record.message = split.message;
+		}
 		if (req.scores) {
 			record.scores = req.scores.probabilities;
 			record.classifier = { label: req.scores.label };
@@ -571,6 +648,62 @@ export class Dispatch {
 		if (req.note) record.note = req.note;
 		if (images.length > 0) record.images = images;
 		this.logDecision(record);
+	}
+
+	/**
+	 * Send each part of a split message to its captain (creating the captains named by `ref`), framed
+	 * with the whole message and the other captains' names (src/protocol/split.ts). All parts share
+	 * `messageId`; each is shown as its own routing line and logged as its own record. A part that
+	 * fails does not stop the others: the outcome lists what went and what did not.
+	 */
+	async sendSplit(
+		parts: readonly SplitPartRequest[],
+		common: { messageId: string; step: RoutingStep; message: string; note?: string; images?: AttachedImage[] },
+	): Promise<SplitOutcome> {
+		const names = parts.map((p) =>
+			"captainId" in p.target
+				? this.state.captainName(p.target.captainId)
+				: (autoCaptainName(p.target.ref) ?? p.target.ref),
+		);
+		const outcome: SplitOutcome = { sent: [], failed: [] };
+		for (const [i, p] of parts.entries()) {
+			const index = i + 1;
+			const others = names.filter((n, j) => j !== i && n !== names[i]);
+			const split: SplitSend = {
+				index,
+				count: parts.length,
+				part: p.part,
+				segment: p.segment,
+				message: common.message,
+			};
+			const req: Omit<SendRequest, "captainId"> = {
+				text: frameSplitPart({ part: p.part, message: common.message, others }),
+				mode: p.mode,
+				messageId: common.messageId,
+				step: common.step,
+				split,
+			};
+			if (common.note) req.note = common.note;
+			if (common.images?.length) req.images = common.images;
+			try {
+				if ("captainId" in p.target) {
+					const sent = await this.sendToCaptain({ ...req, captainId: p.target.captainId });
+					outcome.sent.push({
+						index,
+						captainId: sent.captainId,
+						name: this.state.captainName(sent.captainId),
+						outcome: sent,
+					});
+				} else {
+					const captain = await this.createCaptainFor(p.target.ref, req);
+					outcome.sent.push({ index, captainId: captain.id, name: captain.name });
+				}
+			} catch (error) {
+				outcome.failed.push({ index, name: names[i]!, error: errorText(error) });
+			}
+		}
+		if (outcome.sent.length > 0) this.setStatus(`→ ${outcome.sent.map((s) => s.name).join(", ")} · split`);
+		return outcome;
 	}
 
 	/**
@@ -689,6 +822,10 @@ export class Dispatch {
 				};
 		}
 
+		if (decision.action === "split") {
+			return this.routeSplit(decision, messageId, captains, event, input);
+		}
+
 		if (decision.action === "reject") {
 			// Give the text back so the user can finish it ("@board" alone sends nothing).
 			if (ctx.hasUI) ctx.ui.setEditorText(event.text);
@@ -754,6 +891,47 @@ export class Dispatch {
 
 		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
 		return this.escalate(decision, messageId, captains, event, input, error);
+	}
+
+	/** A message split by its mentions: send every part; escalate only when none could be sent. */
+	private async routeSplit(
+		decision: Extract<RouteDecision, { action: "split" }>,
+		messageId: string,
+		captains: readonly RouteCaptain[],
+		event: InputEvent,
+		input: RouteInputMessage,
+	): Promise<InputEventResult> {
+		const parts = splitRequests(decision);
+		const result = await this.sendSplit(parts, {
+			messageId,
+			step: "address",
+			message: decision.message,
+			note: `split by mentions into ${parts.length} parts`,
+			...(input.images.length > 0 ? { images: input.images } : {}),
+		});
+		if (result.sent.length === 0) {
+			const failed: Extract<RouteDecision, { action: "escalate" }> = {
+				action: "escalate",
+				reason: "send-failed",
+				text: decision.message,
+				note: `split into ${parts.length} parts, and no part could be sent: ${result.failed.map((f) => `${f.name}: ${f.error}`).join("; ")}`,
+			};
+			const candidates = parts.flatMap((p) => ("captainId" in p.target ? [p.target.captainId] : []));
+			if (candidates.length) failed.candidates = candidates;
+			this.emitter.notice({
+				level: "warning",
+				text: `Could not send your message to any of its captains; asking the Dispatch model instead.`,
+			});
+			return this.escalate(failed, messageId, captains, event, input);
+		}
+		for (const f of result.failed) {
+			const part = parts[f.index - 1]!;
+			this.emitter.notice({
+				level: "warning",
+				text: `Part ${f.index} of ${parts.length} did not reach ${f.name} (${f.error}). The other parts went. To send it: /to ${f.name} ${part.part}`,
+			});
+		}
+		return { action: "handled" };
 	}
 
 	private async pickCaptain(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
@@ -897,6 +1075,14 @@ export class Dispatch {
 					name: user.captainName ?? user.routedTo,
 					needsYou: this.state.captains.get(user.routedTo)?.needsYou ?? [],
 				});
+				for (const p of user.parts ?? []) {
+					const part: UserMessagePart = { ...p, text: p.segment, message: user.text };
+					this.state.setPart(user.messageId, part);
+					this.state.noteRoutedShown(user.messageId, `${p.captainId}#${p.index}`);
+					this.state.noteSplitMessageShown(user.messageId);
+					if (!this.state.captains.has(p.captainId))
+						this.state.upsertCaptain({ id: p.captainId, name: p.captainName, needsYou: [] });
+				}
 			} else if (user) {
 				this.state.recordUserMessage({ messageId: user.messageId, text: user.text, at: user.at, step: "escalation" });
 			}
@@ -1072,6 +1258,16 @@ interface RouteInputMessage {
 	images: AttachedImage[];
 	/** The images that came as file paths in the text (Pi's terminal paste or a dragged file). */
 	fromPaths: AttachedImage[];
+}
+
+/** The sends of a message split by its mentions. */
+export function splitRequests(split: Pick<MentionSplit, "preamble" | "parts">): SplitPartRequest[] {
+	return split.parts.map((p) => ({
+		target: p.target.kind === "captain" ? { captainId: p.target.captain.id } : { ref: p.target.ref },
+		part: partText(split.preamble, p.segment),
+		segment: p.segment,
+		mode: p.mode ?? "queue",
+	}));
 }
 
 function isTimeout(error: unknown): boolean {

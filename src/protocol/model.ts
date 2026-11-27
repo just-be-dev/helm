@@ -368,6 +368,14 @@ export interface RoutingDecisionRecord {
 	note?: string;
 	/** Images of the message (references), so `routing.correct` resends them too. */
 	images?: ImageRef[];
+	/**
+	 * Split messages (src/protocol/split.ts): this record is part `part` (1-based) of `parts`, all
+	 * under the same `messageId`. `text` is the part (shared preamble and segment), `message` the
+	 * whole message the captain also got for context.
+	 */
+	part?: number;
+	parts?: number;
+	message?: string;
 }
 
 export interface RoutingCorrectionRecord {
@@ -377,6 +385,8 @@ export interface RoutingCorrectionRecord {
 	text: string;
 	fromCaptainId?: string;
 	toCaptainId: string;
+	/** The part of a split message that moved (`RoutingDecisionRecord.part`). */
+	part?: number;
 }
 
 export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord;

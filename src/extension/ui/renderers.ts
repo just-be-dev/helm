@@ -148,6 +148,8 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
 	if (!captain) return fallbackText(text, opts.pad, s, "routed");
 	const how: string[] = [];
+	const split = d?.split && typeof d.split.index === "number" ? d.split : undefined;
+	if (split) how.push(`part ${split.index}/${split.count}`);
 	if (d?.step === "classifier") {
 		const conf = typeof d.confidence === "number" ? ` ${d.confidence.toFixed(2)}` : "";
 		how.push(`${str(d.classifier) || "classifier"}${conf}`);
@@ -158,6 +160,27 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 	if (d?.delivery && d.delivery !== "queue") how.push(d.delivery);
 	if (opts.expanded && d?.messageId) how.push(`id ${d.messageId}`);
 	const label = `${s.fg("muted", "→")} ${s.bold(s.fg("accent", captain))}${how.length ? s.fg("dim", `  ${how.join(" · ")}`) : ""}`;
+	if (split) {
+		// A split message: one routing line per part with the part's excerpt; the first item of a
+		// message the router split also draws the message itself, above its lines.
+		const container = new Container();
+		const message = str(split.message);
+		if (message.trim()) {
+			container.addChild(
+				new Markdown(message, opts.pad, 1, getMarkdownTheme(), {
+					color: (t) => theme.fg("userMessageText", t),
+					bgColor: (t) => theme.bg("userMessageBg", t),
+				}),
+			);
+			if (images) container.addChild(new Text(s.fg("muted", images), opts.pad, 0));
+		}
+		container.addChild(
+			opts.expanded
+				? new Text(`${label}${s.fg("dim", `  "${oneLine(text)}"`)}`, opts.pad, 0)
+				: new RoutingLine(label, oneLine(text), opts.pad, s),
+		);
+		return container;
+	}
 	const lineOnly = d?.rerouted === true || d?.step === "escalation";
 	if (lineOnly) {
 		const quoted = d?.rerouted === true || d?.reworded === true;
@@ -192,6 +215,8 @@ export const renderReply: Renderer<HelmReplyDetails> = (d, opts, theme, fallback
 	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
 	if (!captain) return fallbackText(text, opts.pad, s, "reply");
 	const tags: string[] = [];
+	if (d?.split && typeof d.split.index === "number")
+		tags.push(`part ${d.split.index}/${d.split.count} · ${d.split.replied} of ${d.split.count} replied`);
 	if (d?.catchUp) tags.push("while you were away");
 	if (opts.expanded) {
 		if (d?.threadId) tags.push(d.threadId);
