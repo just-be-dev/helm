@@ -91,7 +91,7 @@ with `HELM_ROLE=dispatch` in the environment. Consequences:
   It only gets a turn when the router could not decide (see [Routing](#routing)) or when the
   message is about Helm itself ("what's going on?", "rename the API captain").
 - **Commands.** `/captain`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/needs`, `/helm-doctor`,
-  `/costs`. Each is described below. They run without a model turn, and their output is not added to the
+  `/recent`, `/costs`. Each is described below. They run without a model turn, and their output is not added to the
   Dispatch model's context.
 - **Missed events.** Dispatch remembers the last event it showed. When you open it again it
   catches up from `~/.helm/events.jsonl`: up to four missed items are shown one by one, tagged
@@ -863,6 +863,45 @@ right above it, and clicking it scrolls to the card. In the terminal a card chan
 redraws the whole screen when a changed line has scrolled above the window, so the terminal may
 flicker once when an old card changes.
 
+### Recent work
+
+The headline says where a captain stands. **Recent work** says what it did lately and why: a few
+entries, newest first, one per piece of work rather than per thread, each with what you asked,
+what was done (threads, the decisions you made on needs-you items) and how it ended. Older work
+folds into one "Earlier" paragraph.
+
+```text
+Flaky checkout e2e test (waiting: waiting for your merge call, 2026-11-24)
+You reported the checkout e2e test failing about one CI run in five. board-3 found the submit
+click raced the payment iframe; it now waits for the iframe's load event and retries once.
+> Asked (2026-11-24): the checkout e2e test keeps failing on CI, can you look?
+> Brief to board-3: Goal: the checkout e2e test fails about one run in five on CI. …
+Sources: threads board-3; needs-you n1; commits 5be21f0; $0.94
+```
+
+Captains don't write it. `helmd` logs what happens anyway (your messages to the captain, its
+replies, crew briefs and reports with their cost, needs-you items and your answers, done items,
+commit hashes) in `captains/<id>/work/log.jsonl`, and after a captain's turn, at most every 30
+minutes (`recentWork.minIntervalMinutes`), a cheap model (the compaction model, Haiku) folds the
+new entries into the summary: one call of about half a cent, never one per event (they show
+under **summary** in `helm costs`). The model only groups and words things; the links to
+messages, threads, needs-you items and commits come from the log, and a commit is only listed
+when the log says it was merged for that work's threads (or the model names it and the log
+agrees). The status is checked against the facts each time it is shown: work whose threads are
+all archived is done, an open needs-you item makes it waiting, a running thread in progress.
+
+Where to see it:
+
+- **Helm app:** the captain pane, under the headline. Click an entry to see the request it came
+  from, the crew brief, the decisions and the latest report, with threads, commits and cost.
+- **Terminal:** `/recent <captain>` in Dispatch (`--update` folds in new work now).
+- **Shell:** `helm captain recent <captain> [--context] [--update] [--json]`.
+- **The captain itself:** `RECENT.md` in its Drive, which it reads after a compaction.
+
+When Helm first runs with this, it fills each captain's log from `~/.helm/events.jsonl` (as far
+back as that goes; at most the last 30 days and 1000 entries), and writes the first summary after
+the captain's next turn or the first time you look.
+
 ### `/digest`
 
 `/digest` prints the global digest into the thread; `/digest <captain>` one captain's. It is
@@ -993,6 +1032,9 @@ Usage:
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
        [--charter id]           the charter it sails under (whose credentials it and its crew use)
+  helm captain recent <captain> its rolling summary of recent work, newest first
+       [--context]              quote the request and crew brief behind each piece of work
+       [--update]               fold in new work now instead of waiting for the next summary
   helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
   helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
@@ -1162,6 +1204,7 @@ that `pi --list-models` doesn't list with `✗`.
     "crew": { "startTokens": 70000, "swapTokens": 100000 },
     "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
   },
+  "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 },
   "dev": {
     "liveReload": true,
     "branch": "main",
@@ -1207,6 +1250,10 @@ that `pi --list-models` doesn't list with `✗`.
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
 | `compaction.captain` / `.crew` / `.dispatch` | 120k/160k, 70k/100k, 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `recentWork.enabled` | `true` | Keep each captain's [recent work](#recent-work) summary. The work log is kept either way. |
+| `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
+| `recentWork.minIntervalMinutes` | `30` | At most one summary per captain this often (after its turns); `helm captain recent --update` and `/recent --update` don't wait. |
+| `recentWork.maxEntries` | `12` | Pieces of work in the summary (older ones fold into "Earlier"). At most 50. |
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
 | `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
@@ -1317,7 +1364,7 @@ Real projects have bigger prompts and longer crew runs. Token counts from the bu
   The roles: **Dispatch** is the Dispatch model (its sessions under `~/.helm/dispatch/sessions/`);
   **captain** a captain's own turns; **crew** crew threads' turns; **compaction** the summaries
   that shrink a thread's context (Pi's own and Helm's [background ones](#compaction), whichever
-  thread they were for); **classifier** the router's classifier calls, which report no cost, so
+  thread they were for); **summary** the [recent work](#recent-work) summaries; **classifier** the router's classifier calls, which report no cost, so
   they show as a count of calls at $0.
 - **How it is counted.** helmd reads the usage Pi writes into every session file (each assistant
   message's tokens and cost by Pi's price table, each compaction summary's) into its usage

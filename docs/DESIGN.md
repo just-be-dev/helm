@@ -1020,12 +1020,86 @@ they are shown, without taking over the screen: nothing opens unless the user op
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 
+## Recent work
+
+The digest says where a captain stands; **recent work** says what it has done lately and why: a
+short narrative, newest first, one entry per piece of work (not per thread), each tied to the
+user's request and the crew brief that drove it. helmd keeps it (`src/daemon/work/`); captains
+write nothing for it.
+
+- **Work log** (`captains/<id>/work/log.jsonl`, one `WorkLogEntry` per line, oldest first). The
+  work plugin turns events helmd publishes anyway into entries, with no model call: the user's
+  messages to the captain (`ask`; `answer` for needs-you answers, `schedule` for schedules), the
+  captain's replies (`reply`), crew starts with the brief (`crew_start`, the thread's `task`),
+  crew reports with the turn's cost (`crew_report`), failed and archived crew (`crew_end`), new
+  needs-you items (`needs_you`), resolved ones with the answer (`resolved`), and new done items
+  (`done`). Commit hashes in replies, reports and done items are kept as `commits`. An entry's id
+  is `e<seq>` of its event (`e<seq>.<n>` when one event gives several). Text is cut per kind
+  (`WORK_TEXT_MAX`); the log keeps the newest 1000 entries and nothing older than 30 days.
+- **Summary** (`captains/<id>/work/summary.json`, `WorkSummary`): at most `recentWork.maxEntries`
+  entries (default 12, at most 50), each with a title, a 1–3 sentence summary, a status (`done`,
+  `in_progress`, `waiting`, `abandoned`), an outcome ("merged 9a134ec"), and `sources` (log ids,
+  message ids, thread ids, needs-you ids, commits), plus `earlier`, one paragraph for older work.
+  A cheap model writes it (`recentWork.model`, default `compaction.model`, Haiku): it gets the
+  current summary and the log entries newer than `throughSeq`, and answers JSON in which each
+  entry is kept by id, updated, or new, citing the log ids it covers and the commits it produced.
+  **helmd derives every source from those ids** (the model cannot invent a message, thread or
+  commit), merges them into
+  the entry's earlier sources, caps the text, orders entries by their newest source, never reuses
+  an id (`nextId`), and keeps the previous summary if the reply is not usable. Backlogs larger
+  than ~12k tokens are folded in batches (at most six; older entries beyond them are skipped).
+- **Commits** (`entryCommits`): not every hash in a cited log entry (a captain's reply names
+  several merges, a crew report the main commit it rebased onto). An entry keeps (a) merges the
+  log ties to its threads: a hash in a sentence that says it was merged ("not merged" does not
+  count), in the part of it that names one of the entry's threads, or no thread in a log entry of
+  one of them, and not right after "onto", "main", "on top of" and the like; and (b) hashes the
+  model lists for the entry, only when a cited log entry names them and not only as a base or
+  another thread's merge.
+- **Status from facts** (`src/daemon/work/status.ts`): the model's status is what it thought at
+  its last run. Whenever a summary is shown (`work.recent`, RECENT.md, the next prompt) helmd
+  checks it: an open needs-you item of the entry → `waiting`; a thread running, asking its
+  captain or queued → `in_progress`; all its threads archived or gone → `done` ("merged <hash>"
+  or "threads closed"; `abandoned` stays); still "in progress" with threads left idle or failed →
+  `waiting`; only needs-you items, all answered → `done` ("decided"). With no facts the model's
+  word stands. The stored summary keeps the model's status; RECENT.md is rewritten when a thread
+  is archived or the digest changes.
+- **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
+  with no tools, extensions, skills, context files or thinking, the summary instructions as
+  `--append-system-prompt`, under the captain's charter. Its session goes to
+  `captains/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
+  `summary`, so `helm costs`, `/costs` and the Costs view count it; the summary also keeps
+  `lastCostUsd` and `totalCostUsd`. A batch costs about $0.004 on Haiku.
+- **When.** After a captain's turn (`captain.reply`), if the log has entries newer than the
+  summary, at most once per `recentWork.minIntervalMinutes` (default 30) per captain: a turn inside
+  the interval schedules one run at its end. `work.summarize` runs one now; `work.recent` on a
+  captain with a backlog and no summary starts the first one. One run per captain at a time.
+  Never one call per event.
+- **Memory.** Each summary is also written as `drive/RECENT.md`; the captain's prompt names it
+  and the post-compaction note points to it next to NOTES.md.
+- **Backfill.** At start, a captain without a log file gets one from what `events.jsonl` still
+  holds (events are kept since helmd first ran on that home), then the first summary is written
+  after its next turn or when someone reads it.
+- **Methods** (`src/protocol/work.ts`): `work.recent { captainId?, context? }` →
+  `{ summary?, pending, running, lastError? }`; with `context: true` each entry carries the log
+  entries behind it (`asks`, `briefs`, `decisions`, `latest`) and every entry the summed cost of
+  its crew threads (`costUsd`). `work.summarize { captainId? }` → `{ started, reason? }`. Both are
+  for the user's clients and captains; a captain may only use its own (an omitted `captainId`
+  means its own), crew threads are refused. `work.changed { captainId, updatedAt, entries }` is
+  published when a summary lands.
+- **Views.** The app's captain pane (`app/src/recent.rs`) shows "Recent work" under the
+  headline: each entry's title, status dot, outcome and summary, the first five, then "Show N
+  more" and the earlier paragraph; an entry expands to the request(s) quoted, the crew brief, the
+  needs-you decisions, the latest report and the threads, commits and cost. `helm captain recent
+  <captain> [--context] [--update] [--json]` and Dispatch's `/recent <captain> [--update]` print
+  the same as Markdown.
+
 ## Dispatch commands and tools
 
 Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
 `/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/activity [thread]`,
-`/needs [item] [answer]`, `/helm-doctor`, `/costs [today|7d|30d|all]` (`usage.summary` as text,
-the same formatter as `helm costs`, without the trend).
+`/needs [item] [answer]`, `/helm-doctor`, `/recent <captain> [--update]` (`work.recent`, see
+Recent work), `/costs [today|7d|30d|all]` (`usage.summary` as text, the same formatter as `helm
+costs`, without the trend).
 
 Tools for the Dispatch model (used only on escalation): `helm_route`, `helm_captain_create`,
 `helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
@@ -1191,7 +1265,7 @@ app's Costs view, `helm costs` and Dispatch's `/costs`. `usage.summary { range?:
 | "30d" | "all", captainId?, topThreads? }` (dispatch and CLI; children are refused) returns the
 total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
 (cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `captain`, `crew`,
-`compaction`, `classifier`, always all five), `byModel`, `byCaptain` (with its name and whether it
+`compaction`, `summary`, `classifier`, always all six), `byModel`, `byCaptain` (with its name and whether it
 is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
 archived and the compaction share; `threadCount` says how many there were), and `trend`: one
 point per local hour for `today`, per local day otherwise (every day of the range, zero ones
@@ -1202,7 +1276,9 @@ The numbers come from the usage ledger, `$HELM_HOME/usage.jsonl`, not from `even
 is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no Dispatch,
 no time, no model split). The ledger reads Pi's session files, which record every model call:
 each thread's (`captains/<id>/sessions/<thread>.jsonl`; role `captain` or `crew` from the thread
-record or the id) and Dispatch's (`dispatch/sessions/*.jsonl`, role `dispatch`). Per entry:
+record or the id), helmd's recent-work summary calls (`captains/<id>/work/sessions/*.jsonl`, role
+`summary`, for that captain, no thread) and Dispatch's (`dispatch/sessions/*.jsonl`, role
+`dispatch`). Per entry:
 
 - an assistant `message` with `usage` is a `turn` row: its model, tokens and `usage.cost.total`
   (Pi's price table);
@@ -1251,7 +1327,8 @@ some text), `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouR
 items the change took off the open list),
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
 `daemon.started` (with the threads marked `interrupted`), `daemon.stopping`, `settings.changed`
-(the classifier credentials changed; field names only). Each has `seq`,
+(the classifier credentials changed; field names only), `work.changed` (a new recent-work
+summary). Each has `seq`,
 `time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns
 `{ subscriptionId, headSeq, replayCount }`, then pushes the replay and live events as
 notifications `{"method":"event","params":{"subscriptionId","event"}}`.
@@ -1345,8 +1422,8 @@ rune-kit's shell with the OpenCode theme:
   (`dispatch.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
   messages the Dispatch model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
   opens one larger.
-- **Captain pane:** the captain's digest (headline, needs you, in progress, done), its threads
-  with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
+- **Captain pane:** the captain's digest (headline, then "Recent work", see Recent work, then
+  needs you, in progress, done), its threads with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
   `/to <captain> …` through Dispatch, so routing log and replies work as in the chat.
 - **Settings** (⌘, or the sidebar footer, `app/src/settings.rs`): the classifier credentials
   through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
@@ -1389,7 +1466,8 @@ rune-kit's shell with the OpenCode theme:
                   "captain": { "startTokens": 120000, "swapTokens": 160000,
                                "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
                   "crew": { "startTokens": 70000, "swapTokens": 100000 },
-                  "dispatch": { "startTokens": 120000, "swapTokens": 160000 } }
+                  "dispatch": { "startTokens": 120000, "swapTokens": 160000 } },
+  "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 }
 }
 ```
 

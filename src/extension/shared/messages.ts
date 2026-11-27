@@ -134,7 +134,7 @@ export interface HelmMessageDetails {
  * Slash commands of the Dispatch role, split so two modules never register the same name.
  * The Dispatch module owns the first list, the ui module the second.
  */
-export const DISPATCH_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs"] as const;
+export const DISPATCH_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs", "recent"] as const;
 export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */

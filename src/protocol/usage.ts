@@ -26,9 +26,10 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * - `captain`: captains' own turns;
  * - `crew`: crew threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
+ * - `summary`: helmd's recent-work summaries (`work.recent`);
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
  */
-export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "classifier"] as const;
+export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "summary", "classifier"] as const;
 export type UsageRole = (typeof USAGE_ROLES)[number];
 
 /** Token counts and cost of a group of model calls. */

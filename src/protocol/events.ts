@@ -198,6 +198,14 @@ export interface DevReloadEvent extends EventBase {
 	waitingFor?: string[];
 }
 
+/** A captain's recent-work summary was rewritten (`work.recent` has it). */
+export interface WorkChangedEvent extends EventBase {
+	type: "work.changed";
+	captainId: string;
+	updatedAt: string;
+	entries: number;
+}
+
 export type HelmEvent =
 	| DaemonStartedEvent
 	| DaemonStoppingEvent
@@ -212,7 +220,8 @@ export type HelmEvent =
 	| DigestChangedEvent
 	| ScheduleFiredEvent
 	| SettingsChangedEvent
-	| DevReloadEvent;
+	| DevReloadEvent
+	| WorkChangedEvent;
 
 export type HelmEventType = HelmEvent["type"];
 
@@ -231,6 +240,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"schedule.fired",
 	"settings.changed",
 	"dev.reload",
+	"work.changed",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

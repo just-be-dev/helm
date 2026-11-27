@@ -12,6 +12,7 @@
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *   helm captain set <captain> --charter <id>
+ *   helm captain recent <captain> [--context] [--update] [--json]
  *   helm charter list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
@@ -31,6 +32,7 @@ import { openDispatch } from "./dispatch.ts";
 import {
 	answerCommand,
 	dispatchCommand,
+	captainRecentCommand,
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
@@ -66,6 +68,9 @@ Usage:
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
        [--charter id]           the charter it sails under (whose credentials it and its crew use)
+  helm captain recent <captain> its rolling summary of recent work, newest first
+       [--context]              quote the request and crew brief behind each piece of work
+       [--update]               fold in new work now instead of waiting for the next summary
   helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
   helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
@@ -112,6 +117,8 @@ const OPTIONS = {
 	remove: { type: "boolean" },
 	option: { type: "string" },
 	range: { type: "string" },
+	context: { type: "boolean" },
+	update: { type: "boolean" },
 	charter: { type: "string" },
 	name: { type: "string" },
 	description: { type: "string" },
@@ -131,7 +138,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
-	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter"],
+	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter", "context", "update"],
 	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	open: [],
@@ -337,7 +344,16 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
 		case "captain": {
 			const [action, ref, ...extra] = rest;
-			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}`;
+			if (action === "recent") {
+				if (!ref || extra.length > 0)
+					throw new CliError("usage: helm captain recent <captain> [--context] [--update] [--json]");
+				return captainRecentCommand(io, ref, {
+					json,
+					context: values.context === true,
+					update: values.update === true,
+				});
+			}
+			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]`;
 			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
 			return captainSetCommand(io, ref, {
 				json,

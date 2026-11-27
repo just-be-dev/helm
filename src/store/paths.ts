@@ -46,6 +46,14 @@ export interface CaptainPaths {
 	notesMd: string;
 	digestMd: string;
 	digestJson: string;
+	/** The captain's recent-work summary as Markdown, for the captain to read (written by helmd). */
+	recentMd: string;
+	/** helmd's work log and recent-work summary (`src/daemon/work/`). */
+	workDir: string;
+	workLog: string;
+	workSummary: string;
+	/** Session files of the summary calls, kept a week so the usage ledger counts them. */
+	workSessions: string;
 	skills: string;
 	reports: string;
 	handoffs: string;
@@ -117,6 +125,11 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 		notesMd: join(drive, "NOTES.md"),
 		digestMd: join(drive, "DIGEST.md"),
 		digestJson: join(drive, "digest.json"),
+		recentMd: join(drive, "RECENT.md"),
+		workDir: join(dir, "work"),
+		workLog: join(dir, "work", "log.jsonl"),
+		workSummary: join(dir, "work", "summary.json"),
+		workSessions: join(dir, "work", "sessions"),
 		skills: join(drive, "skills"),
 		reports: join(drive, "reports"),
 		handoffs: join(drive, "handoffs"),

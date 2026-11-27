@@ -6,7 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HelmClient } from "../../src/client/index.ts";
-import type { DaemonContext } from "../../src/daemon/context.ts";
+import type { DaemonContext, DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import {
 	type Digests,
@@ -45,7 +45,13 @@ export interface Harness {
 
 export async function boot(
 	home: string,
-	options: { world?: FakePiWorld; config?: HelmConfigFile; plugin?: SupervisorPluginOptions } = {},
+	options: {
+		world?: FakePiWorld;
+		config?: HelmConfigFile;
+		plugin?: SupervisorPluginOptions;
+		/** More plugins, after the supervisor. */
+		plugins?: DaemonPlugin[];
+	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
 	const world = options.world ?? new FakePiWorld();
@@ -62,6 +68,7 @@ export async function boot(
 					parts = p;
 				},
 			}),
+			...(options.plugins ?? []),
 		],
 		logger,
 		piChildFactory: world.factory,

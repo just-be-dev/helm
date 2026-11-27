@@ -170,7 +170,7 @@ fn state_color(k: &Kit, state: &str) -> Color {
     }
 }
 
-fn dot(color: Color) -> El {
+pub fn dot(color: Color) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(color)
 }
 
@@ -1338,6 +1338,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
             body = body.child(
                 col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere()),
             );
+        }
+        if let Some(recent) = crate::recent::section(s, k, id) {
+            body = body.child(recent);
         }
         body = body.child(needs_list(k, id, &dg.needs_you));
         body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));

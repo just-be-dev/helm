@@ -7,7 +7,8 @@
 /** What a ledger row counts. `classifier` rows carry calls only. */
 export type RowKind = "turn" | "compaction" | "classifier";
 /** Whose session a source is. */
-export type SessionRole = "dispatch" | "captain" | "crew";
+/** Who a session belongs to; `summary`: helmd's recent-work summary calls (`captains/<id>/work/sessions/`). */
+export type SessionRole = "dispatch" | "captain" | "crew" | "summary";
 
 /** Usage of one hour, model and kind: the unit the ledger stores. */
 export interface UsageRow {

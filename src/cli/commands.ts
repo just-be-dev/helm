@@ -17,6 +17,7 @@ import { findCharter } from "../protocol/charters.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
+import { formatWorkSummary } from "../protocol/work.ts";
 import { formatUsageSummary, isUsageRange, USAGE_RANGES, type UsageSummaryParams } from "../protocol/usage.ts";
 import { loadConfig } from "../store/config.ts";
 import { listPiModels } from "./doctor.ts";
@@ -184,6 +185,37 @@ export async function digestCommand(io: CliIO, ref: string | undefined, opts: { 
 	);
 	if (opts.json) printJson(io, result);
 	else io.stdout(result.markdown.endsWith("\n") ? result.markdown : `${result.markdown}\n`);
+	return 0;
+}
+
+// ------------------------------------------------------------------ recent work
+
+/** `helm captain recent`: the captain's rolling summary of recent work (`work.recent`). */
+export async function captainRecentCommand(
+	io: CliIO,
+	ref: string,
+	opts: { json: boolean; context: boolean; update: boolean },
+): Promise<number> {
+	const { result, name, started } = await withClient(
+		io,
+		async (client) => {
+			const { captain } = await findCaptain(client, ref);
+			const started = opts.update ? await client.request("work.summarize", { captainId: captain.id }) : undefined;
+			const result = await client.request("work.recent", { captainId: captain.id, context: opts.context });
+			return { result, name: captain.name, started };
+		},
+		{ ensure: false },
+	);
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	let note: string | undefined;
+	if (started?.started) note = "A new summary is being written; run this again in a minute to see it.";
+	else if (started?.reason) note = `No new summary: ${started.reason}.`;
+	io.stdout(
+		formatWorkSummary(result, { title: `Recent work: ${name}`, context: opts.context, ...(note ? { note } : {}) }),
+	);
 	return 0;
 }
 

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import type { DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
@@ -47,6 +48,51 @@ const scores = (probabilities: Record<string, number>): RouteScores => ({
 	latencyMs: 12,
 });
 
+/** Canned `work.recent` / `work.summarize` for /recent (the real plugin needs stored captains). */
+const recentCalls: Array<{ method: string; params: unknown }> = [];
+const recentStub: DaemonPlugin = (ctx) => {
+	ctx.handlers.register("work.recent", (params) => {
+		recentCalls.push({ method: "work.recent", params });
+		return {
+			pending: 0,
+			running: false,
+			summary: {
+				captainId: "board",
+				earlier: "Set up CI.",
+				throughSeq: 3,
+				updatedAt: "2026-11-25T10:00:00.000Z",
+				entries: [
+					{
+						id: "w-1",
+						title: "Flaky e2e test",
+						summary: "Fixed the race; merged 5be21f0.",
+						status: "done",
+						outcome: "merged 5be21f0",
+						updatedAt: "2026-11-25T10:00:00.000Z",
+						sources: {
+							logIds: ["e1"],
+							messageIds: ["m1"],
+							threadIds: ["board-3"],
+							needsYouIds: [],
+							commits: ["5be21f0"],
+						},
+						context: {
+							asks: [{ id: "e1", seq: 1, time: "2026-11-25T09:00:00.000Z", kind: "ask", text: "the e2e test flakes" }],
+							briefs: [],
+							decisions: [],
+						},
+					},
+				],
+			},
+		};
+	});
+	ctx.handlers.register("work.summarize", (params) => {
+		recentCalls.push({ method: "work.summarize", params });
+		return { started: true };
+	});
+	return () => undefined;
+};
+
 describe("Dispatch module", () => {
 	let home: string;
 	let cleanup: () => void;
@@ -82,7 +128,7 @@ describe("Dispatch module", () => {
 		daemon = await startDaemon({
 			home,
 			env: testEnv(home),
-			plugins: [world.plugin, usagePlugin({ intervalMs: 0 })],
+			plugins: [world.plugin, usagePlugin({ intervalMs: 0 }), recentStub],
 			logger: createMemoryLogger(),
 			piChildFactory: new FakePiWorld().factory,
 		});
@@ -897,6 +943,24 @@ describe("Dispatch module", () => {
 		assert.doesNotMatch(report, /By day/u);
 		await pi.commands.get("costs")!.handler("forever", pi.ctx());
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/costs \[today \| 7d \| 30d \| all\]/u);
+	});
+
+	it("/recent shows a captain's recent work with the request behind it, and --update asks for a new summary", async () => {
+		recentCalls.length = 0;
+		await pi.commands.get("recent")!.handler("@b", pi.ctx());
+		const report = pi.rec.notifications.at(-1)?.message ?? "";
+		assert.match(report, /^# Recent work: Board/u);
+		assert.match(report, /## Flaky e2e test \(done: merged 5be21f0, 2026-11-25\)/u);
+		assert.match(report, /> Asked \(2026-11-25\): the e2e test flakes/u);
+		assert.match(report, /## Earlier\n\nSet up CI\./u);
+		assert.deepEqual(recentCalls, [{ method: "work.recent", params: { captainId: "board", context: true } }]);
+		await pi.commands.get("recent")!.handler("board --update", pi.ctx());
+		assert.equal(recentCalls[1]?.method, "work.summarize");
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /A new summary is being written/u);
+		await pi.commands.get("recent")!.handler("", pi.ctx());
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/recent <captain>/u);
+		await pi.commands.get("recent")!.handler("nobody", pi.ctx());
+		assert.equal(pi.rec.notifications.at(-1)?.type, "warning");
 	});
 });
 

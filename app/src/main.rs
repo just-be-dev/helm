@@ -4,7 +4,7 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene dispatch --snap dispatch.png` (scenes: dispatch, mention, stream, activity, needs, cards, captain, dialog, offline, settings, costs, images, viewer).
+//! `helm-app --scene dispatch --snap dispatch.png` (scenes: dispatch, mention, stream, activity, needs, cards, captain, recent, dialog, offline, settings, costs, images, viewer).
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
@@ -17,6 +17,7 @@ mod costs;
 mod mention;
 mod needs;
 mod protocol;
+mod recent;
 mod reload;
 mod sample;
 mod settings;
@@ -58,6 +59,7 @@ const SCENES: &[Scene] = &[
     ("needs", sample::needs),
     ("cards", sample::cards),
     ("captain", sample::captain),
+    ("recent", sample::recent),
     ("dialog", sample::dialog),
     ("offline", sample::offline),
     ("settings", sample::settings),
@@ -70,6 +72,7 @@ const SCENES: &[Scene] = &[
     ("long", sample::long),
     ("long-modals", sample::long_modals),
     ("long-captain", sample::long_captain),
+    ("long-recent", sample::long_recent),
     ("long-charters", sample::long_charters),
     ("long-costs", sample::long_costs),
     ("long-inspector", sample::long_inspector),

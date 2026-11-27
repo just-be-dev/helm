@@ -102,12 +102,14 @@ dir = "app"
 run = """
 cargo build --release
 mkdir -p target/snaps
-for scene in dispatch mention stream activity needs cards captain dialog offline settings charters costs images viewer thread thread-captain long long-modals long-captain long-charters long-costs long-inspector; do
+for scene in dispatch mention stream activity needs cards captain recent dialog offline settings charters costs images viewer thread thread-captain long long-modals long-captain long-recent long-charters long-costs long-inspector; do
   for theme in dark light; do
     # The cards scene is a tall transcript: a taller window shows every card.
     size=""; [ "$scene" = cards ] && size="--size 1180x1000"
     # The costs scene is a long page: a tall window shows all of it.
     [ "$scene" = costs ] || [ "$scene" = long-costs ] && size="--size 1180x1500"
+    # Recent work sits below the captain's header: a taller window shows the expanded entry.
+    [ "$scene" = recent ] || [ "$scene" = long-recent ] && size="--size 1180x1400"
     ./target/release/helm-app --scene "$scene" --theme "$theme" $size --settle --snap "target/snaps/$scene-$theme.png" >/dev/null
   done
 done
