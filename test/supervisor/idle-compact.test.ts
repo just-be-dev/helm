@@ -120,12 +120,12 @@ describe("supervisor: captain environment and idle compaction", () => {
 	});
 
 	it("a new message before the time is up restarts the clock; never compacts during a run", async () => {
-		const world = new FakePiWorld({ delayMs: 500 });
+		const world = new FakePiWorld({ delayMs: 1500 });
 		h = await boot(home, { world, config: CONFIG });
 		const sessionFile = await captain(world, 90_000);
 		await sleep(100);
 		await h.client.request("captain.send", { captainId: "board", text: "hello again" });
-		// Well past the first idle deadline, but the run (500 ms) is in progress.
+		// Well past the first idle deadline, but the run (1.5 s) is in progress, with slack for a loaded machine.
 		await sleep(350);
 		assert.equal(compactions(world).length, 0, "no compaction while a run is in progress");
 		await h.event("captain.reply", (e) => e.text.includes("hello again"));

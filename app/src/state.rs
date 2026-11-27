@@ -94,6 +94,8 @@ pub struct App {
 
     pub sidebar: PaneState,
     pub inspector: PaneState,
+    /// The window's width in points (reported by the root's layout); 0 until the first layout.
+    pub win_w: f32,
     pub show_tools: bool,
     pub captains_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
@@ -156,6 +158,7 @@ impl Default for App {
             status_again: false,
             sidebar: PaneState::new(272.0).range(200.0, 420.0),
             inspector: PaneState::new(420.0).range(300.0, 720.0).collapsed(),
+            win_w: 0.0,
             show_tools: false,
             captains_collapsed: false,
             icon_only: false,

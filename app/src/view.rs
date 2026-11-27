@@ -122,6 +122,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         need_sheet(s, k, &mut layer);
     }
+    // A narrow window gives an open thread the whole width instead of squeezing three panes.
+    if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
+        return rune_kit::root(inspector(s, k).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
     let shell = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
         .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k))
@@ -133,8 +141,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
-    rune_kit::root(shell, layer)
+    rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
+        if (s.win_w - r[2]).abs() > 0.5 {
+            s.win_w = r[2];
+        }
+    })
 }
+
+/// Below this window width an open thread replaces the other panes.
+const NARROW: f32 = 760.0;
 
 fn captain_name(s: &App, id: &str) -> String {
     s.status

@@ -288,7 +288,7 @@ describe("readTranscript details", () => {
 			const [, asst, tool, summary, err] = all.items;
 			assert.equal(asst?.thinking, "plan it");
 			assert.equal(asst?.toolCalls?.[0]?.id, "c1");
-			assert.equal((asst?.toolCalls?.[0]?.args.oldText as string).length, 4000);
+			assert.equal(String(asst?.toolCalls?.[0]?.args.oldText).length, 4000);
 			assert.deepEqual(asst?.usage, { input: 10, output: 20, cacheRead: 5, cacheWrite: 1, costUsd: 0.01 });
 			assert.equal(asst?.durationMs, 2100);
 			assert.equal(tool?.toolCallId, "c1");

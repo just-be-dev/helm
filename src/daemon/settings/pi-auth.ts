@@ -34,7 +34,6 @@ import {
 	type CredentialStatus,
 	credentialValueProblem,
 	isCredentialField,
-	type SettingsSetCredentialsParams,
 } from "../../protocol/settings.ts";
 import { piAgentDir } from "../../store/charters.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
