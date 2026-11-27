@@ -24,6 +24,8 @@ export interface HelmPaths {
 	 * again on their own when they reconnect. helmd removes it when it starts.
 	 */
 	stopped: string;
+	/** A scheduled helmd restart (`helm daemon restart --at`), kept so it survives a helmd crash. */
+	restartSchedule: string;
 	/** Dispatch's working directory (`dispatchDirName`: `dispatch/`, or `bridge/` in a Helm home from before the rename). */
 	dispatchDir: string;
 	/** Session directory of Dispatch (`pi --session-dir`). */
@@ -103,6 +105,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		pid: join(runDir, "helmd.pid"),
 		log: join(runDir, "helmd.log"),
 		stopped: join(runDir, "stopped"),
+		restartSchedule: join(runDir, "restart.json"),
 		dispatchDir,
 		dispatchSessions: join(dispatchDir, "sessions"),
 		captainsDir: join(home, "captains"),

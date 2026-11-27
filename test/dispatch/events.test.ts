@@ -180,6 +180,46 @@ describe("dispatch events", () => {
 		assert.equal(restart[0]?.type, "notice");
 	});
 
+	it("shows a pending restart once per phase, and the threads it resumed", () => {
+		const s = stateWithBoard();
+		const t0 = Date.parse(time);
+		const pending = {
+			reason: "new code",
+			since: time,
+			waitingFor: ["board-captain", "board-3"],
+			mode: "drain" as const,
+			phase: "draining" as const,
+			deadline: new Date(t0 + 3 * 60_000).toISOString(),
+		};
+		const draining = interpretEvent(
+			{ type: "daemon.restart", seq: ++seq, time, phase: "draining", reason: "new code", pending },
+			s,
+		);
+		assert.equal(draining.length, 1);
+		assert.match(
+			draining[0]?.type === "notice" ? draining[0].details.text : "",
+			/^helmd restarting in 3m \(draining 2 threads\)/,
+		);
+		const again = interpretEvent(
+			{
+				type: "daemon.restart",
+				seq: ++seq,
+				time,
+				phase: "draining",
+				reason: "new code",
+				pending: { ...pending, waitingFor: ["board-3"] },
+			},
+			s,
+		);
+		assert.deepEqual(again, [], "what it waits for changed: no new line");
+		const resumed = interpretEvent(
+			{ type: "daemon.started", seq: ++seq, time, pid: 1, version: "x", interrupted: [], resumed: ["board-3"] },
+			s,
+		);
+		assert.equal(resumed.length, 1);
+		assert.match(resumed[0]?.type === "notice" ? resumed[0].details.text : "", /paused for it resume now \(board-3\)/);
+	});
+
 	it("tracks captain renames and user messages sent from elsewhere", () => {
 		const s = stateWithBoard();
 		const captain = makeCaptain("board", "Board v2", "p");

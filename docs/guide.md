@@ -730,7 +730,7 @@ Plain git works too (`git worktree list`, `git worktree remove <path>`, `git bra
 | `idle` | No run in progress; a message starts one. Also the state after an idle stop. If a turn is waiting for a free slot, `helm threads` shows `idle (queued)`. |
 | `running` | A run is in progress. |
 | `needs_input` | The thread asked its captain something (`ask_captain`). A message starts a run and clears it. |
-| `interrupted` | It was running when `helmd` stopped; its captain is told on restart. A message resumes it. |
+| `interrupted` | It was running when `helmd` stopped; its captain is told on restart. A message resumes it. Shown as `paused for restart` when a [draining restart](#restarting-helmd) paused it: then it resumes by itself after the restart and its captain is not told. |
 | `error` | The last run failed (a provider error after Pi's retries, a crash, a timeout). Shown with `✗`. A message starts a new run. |
 | `stopped` | The run was aborted, or the session was handed to `helm open` (shown `stopped (held)`). |
 | `archived` | Finished; hidden from lists; messages are rejected. |
@@ -1110,9 +1110,11 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
-  helm daemon restart [--when-idle] [--cancel]
-                                restart helmd on the code on disk; --when-idle waits until no
-                                thread runs instead of interrupting running turns
+  helm daemon restart [--drain | --when-idle] [--at <+10m|14:30|ISO>] [--cancel]
+                                restart helmd on the code on disk (now: running turns are cut
+                                short). --drain: no new turns, running ones finish or pause after
+                                daemon.restartGraceMinutes and resume after it. --when-idle: once
+                                nothing runs. --at: later (draining unless --when-idle).
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -1323,7 +1325,9 @@ that `pi --list-models` doesn't list with `✗`.
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
 | `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
-| `dev.quietSeconds` | `10` | A pending `helmd` restart waits until nothing has run for this long. |
+| `dev.quietSeconds` | `10` | A when-idle `helmd` restart waits until nothing has run for this long. |
+| `dev.restartMode` | `drain` | How live reload restarts `helmd` on new code: `drain` ([Restarting helmd](#restarting-helmd): new turns wait, running ones get `daemon.restartGraceMinutes`, then pause and resume after it) or `idle` (wait until nothing runs, however long that takes). |
+| `daemon.restartGraceMinutes` | `5` | How long a [draining restart](#restarting-helmd) lets running turns finish before it pauses them. `0` pauses at once. |
 | `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
 | `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
@@ -1799,6 +1803,60 @@ renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`,
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
 
+## Restarting helmd
+
+`helmd` loads its code when it starts, so new code (a merge, a `git pull`, an upgrade) goes live
+with a restart. [Live reload](#live-reload) does it by itself; `helm daemon restart` does it by
+hand. There are three kinds:
+
+| Command | What happens to running turns |
+| --- | --- |
+| `helm daemon restart` | Restarts now. Running turns are cut short, as with stop and start: they come back `interrupted` and their captains are told. |
+| `helm daemon restart --drain` | **Drains.** No new turn starts: messages from you, crew sends, reports and schedules wait on disk. Running turns get `daemon.restartGraceMinutes` (default 5) to finish; whatever still runs then is paused at a tool boundary. `helmd` restarts as soon as nothing runs, and the paused threads resume on the new `helmd`. The command returns at once. |
+| `helm daemon restart --when-idle` | Waits until nothing has run for `dev.quietSeconds`, however long that takes; nothing is held back meanwhile. |
+
+`--at <time>` schedules a restart instead: `+10m`, `+1h30m`, `14:30` (the next time the clock
+shows it) or an ISO time. At that time it starts draining (or waiting, with `--when-idle`). A
+scheduled restart is kept in `run/restart.json`, so it still happens when `helmd` crashed or was
+stopped and started again before then. `--cancel` drops a pending or scheduled restart; a drain
+that is cancelled starts what waited and resumes threads it had paused. A second request joins
+the first: a drain wins over when-idle, an earlier `--at` wins, and the grace period keeps its
+deadline.
+
+**What a draining thread sees.** A turn that is running keeps going and still takes your
+`!queue` and `!steer` messages; an `!interrupt` is steered into it instead (an interrupt would
+start a new turn). When the grace period ends, Helm takes back the messages queued into the turn
+and aborts it the way Pi's Escape does: the agent stops after the tool call that runs now returns,
+so no file write is cut in half by Helm. (Pi does pass its abort signal to a running `bash`
+command, which ends a long build or test run early; the model sees that in the tool result when it
+resumes.) A thread that is compacting is left to finish first; compaction counts as running. The
+thread shows `paused for restart` (state `interrupted`) and its captain hears nothing: the pause is
+not a crew report. When the new `helmd` starts, each paused thread gets, on the same Pi session,
+`[helm] helmd restarted while you were working; your turn was paused between tool calls for it.
+Continue where you left off.`, followed by whatever waited for it; its state then reads `running
+(resumed after restart)`. Messages that waited for idle threads are delivered once, as after any
+restart.
+
+**What you see.** The terminal Dispatch shows one quiet line when a restart is scheduled, starts
+draining and starts pausing, and a footer such as `helmd restarting in 3m (draining 2 threads)`
+that counts down; after the restart, `helmd restarted; 1 thread(s) paused for it resume now
+(board-4).`. The app shows the same footer line under the sidebar's counts, and threads read
+`paused for restart` or `running (resumed after restart)`. `helm daemon status` prints the phase,
+the deadline and what it waits for:
+
+```text
+restart draining since 2026-03-02T10:00:00.000Z: helm daemon restart; no new turns start; waiting for board-captain, board-4; running turns pause in 3m (2026-03-02T10:05:00.000Z)
+```
+
+If something is still busy 2 minutes after the pause (a Pi process that does not answer, the
+hosted Dispatch in a long turn), `helmd` restarts anyway, and whatever was cut short then comes
+back `interrupted` as with a plain restart. A restart that fails to come back loses nothing: the
+messages wait on disk (`captains/<captain>/pending/<thread>.json`), and the next `helmd` that
+starts delivers them and resumes the paused threads.
+
+A `helmd` from before draining restarts (the one you restart onto this code) does a when-idle
+restart for `--drain` and refuses `--at`; restart it once with `--when-idle`.
+
 ## Live reload
 
 When Helm runs from a git checkout (`bin/helm` linked with `mise run link`, which is how `helm
@@ -1835,11 +1893,9 @@ fresh process), and docs nothing. In order:
 | `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Dispatch and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
 | extension code | The terminal Dispatch runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Captain and crew Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Dispatch `helmd` hosts for the app does the same. |
 | `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Dispatch show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
-| helmd's code | `helmd` restarts **when idle**: once no thread has a turn running or waiting for a slot, the hosted Dispatch is not busy, and that has lasted `dev.quietSeconds` (the gap between a crew thread's report and the captain turn it wakes). It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Dispatch, the app and `helm` commands reconnect by themselves. Busy threads are never cut short, so the thread whose merge triggered the reload finishes its turn first. `helm daemon status` shows `restart pending … waiting for …`. |
+| helmd's code | `helmd` restarts **draining** ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running turns get `daemon.restartGraceMinutes` (5) to finish, and those still running then pause at a tool boundary and resume after the restart. So the thread whose merge triggered the reload usually finishes its turn first, and a system where some thread always runs still restarts within minutes. With `dev.restartMode: "idle"` it waits instead until no thread has a turn running or waiting for a slot, the hosted Dispatch is not busy, and that has lasted `dev.quietSeconds`. Either way it shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Dispatch, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
 
-The same restart is a command: `helm daemon restart` restarts now (running turns are interrupted,
-as with stop and start, and their captains are told), `--when-idle` waits as above, `--cancel`
-drops a pending one.
+The same restart is a command: see [Restarting helmd](#restarting-helmd).
 
 **The app.** A running Helm.app looks at its own executable every 3 seconds. When it changed (a
 live-reload build or your own `mise run app:install`), it relaunches as soon as nothing would be
@@ -1853,10 +1909,10 @@ says `New build installed; relaunches when idle (…)`. On only when the app run
 
 - A failed `npm install` or app build: the old code (or app) keeps running, a warning appears in
   Dispatch and the app, and the next commit tries again.
-- A thread that never goes idle holds a `helmd` restart back; `helm daemon status` names it, and
-  `helm daemon restart` (without `--when-idle`) forces it.
-- A turn that starts in the instant between the idle check and the shutdown is interrupted like any
-  restart, and its captain is told.
+- With `dev.restartMode: "idle"`, a thread that never goes idle holds a `helmd` restart back;
+  `helm daemon status` names it, and `helm daemon restart` (plain) forces it, `--drain` drains it.
+- A turn that starts in the instant between the idle check and the shutdown (idle mode) is
+  interrupted like any restart, and its captain is told.
 - Uncommitted edits in the checkout are not watched; the code on disk is what loads at the next
   restart anyway.
 - History rewritten under `helmd` (a reset, a force-pull): when the diff cannot be computed,

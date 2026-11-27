@@ -26,6 +26,58 @@ pub struct DaemonInfo {
     pub pid: u32,
     pub version: String,
     pub home: String,
+    /// A restart helmd was asked for and has not done yet (scheduled, waiting, draining, pausing).
+    pub pending_restart: Option<PendingRestart>,
+}
+
+/// `PendingRestart` in src/protocol/methods.ts. `phase`/`mode`/`deadline` are absent from a helmd
+/// before draining restarts (then it is a when-idle one).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingRestart {
+    pub reason: String,
+    pub since: String,
+    pub waiting_for: Vec<String>,
+    pub mode: Option<String>,
+    pub phase: Option<String>,
+    pub at: Option<String>,
+    pub deadline: Option<String>,
+}
+
+impl PendingRestart {
+    /// One short line, as the terminal Dispatch's footer has it (src/extension/dispatch/restart.ts):
+    /// "helmd restarting in 3m (draining 2 threads)". `now` is epoch ms.
+    pub fn line(&self, now: i64) -> String {
+        let n = self.waiting_for.len();
+        let threads = format!("{n} thread{}", if n == 1 { "" } else { "s" });
+        match self.phase.as_deref() {
+            Some("scheduled") => format!("helmd restart scheduled {}", until(self.at.as_deref(), now)),
+            Some("draining") if n > 0 => format!("helmd restarting {} (draining {threads})", until(self.deadline.as_deref(), now)),
+            Some("draining") => "helmd restarting now (drained)".into(),
+            Some("pausing") if n > 0 => format!("helmd restarting: pausing {threads} at a tool boundary"),
+            Some("pausing") => "helmd restarting now".into(),
+            _ if n > 0 => format!("helmd restarts once idle (waiting for {threads})"),
+            _ => "helmd restarts once idle".into(),
+        }
+    }
+}
+
+/// "in 3m", "in 1h 5m", "in 40s", "now" until an ISO time.
+fn until(iso: Option<&str>, now: i64) -> String {
+    let Some(at) = iso.and_then(crate::activity::parse_iso_ms) else { return "soon".into() };
+    let ms = at - now;
+    if ms <= 0 {
+        return "now".into();
+    }
+    if ms < 60_000 {
+        return format!("in {}s", ((ms + 500) / 1000).max(1));
+    }
+    let minutes = (ms + 30_000) / 60_000;
+    if minutes < 60 {
+        return format!("in {minutes}m");
+    }
+    let rest = minutes % 60;
+    if rest == 0 { format!("in {}h", minutes / 60) } else { format!("in {}h {rest}m", minutes / 60) }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -219,8 +271,23 @@ pub struct Thread {
     pub error: Option<String>,
     pub queued_since: Option<String>,
     pub held_by: Option<String>,
+    /// A draining restart paused its turn (state `interrupted`); it resumes after the restart.
+    pub paused_for_restart: Option<String>,
+    /// Its latest run began as the resume after such a pause.
+    pub resumed_after_restart: Option<String>,
     pub usage: Usage,
     pub updated_at: String,
+}
+
+impl Thread {
+    /// The state for people: "needs input", "paused for restart", "running (resumed)", …
+    pub fn state_label(&self) -> String {
+        match self.state.as_str() {
+            "interrupted" if self.paused_for_restart.is_some() => "paused for restart".into(),
+            "running" if self.resumed_after_restart.is_some() => "running (resumed after restart)".into(),
+            s => s.replace('_', " "),
+        }
+    }
 }
 
 /// `captain.list`: each captain with its digest (the mention list's purposes and aliases).
@@ -589,6 +656,23 @@ pub fn details<T: for<'de> Deserialize<'de>>(item: &DispatchItem) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_restart_reads_like_the_terminal_footer() {
+        let now = crate::activity::parse_iso_ms("2026-11-24T17:30:00Z").unwrap();
+        let p: PendingRestart = serde_json::from_str(
+            r#"{"reason":"new code","since":"2026-11-24T17:29:00Z","waitingFor":["a","b"],"mode":"drain","phase":"draining","deadline":"2026-11-24T17:33:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.line(now), "helmd restarting in 3m (draining 2 threads)");
+        // A helmd from before draining restarts: a when-idle one.
+        let old: PendingRestart = serde_json::from_str(r#"{"reason":"x","since":"","waitingFor":["a"]}"#).unwrap();
+        assert_eq!(old.line(now), "helmd restarts once idle (waiting for 1 thread)");
+        let t: Thread = serde_json::from_str(r#"{"state":"interrupted","pausedForRestart":"2026-11-24T17:33:00Z"}"#).unwrap();
+        assert_eq!(t.state_label(), "paused for restart");
+        let t: Thread = serde_json::from_str(r#"{"state":"needs_input"}"#).unwrap();
+        assert_eq!(t.state_label(), "needs input");
+    }
 
     #[test]
     fn dispatch_events_parse_and_unknown_types_do_not_fail() {

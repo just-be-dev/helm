@@ -26,6 +26,8 @@ export interface Delivery {
 	/** Images that go with the text (references into the attachment store; DESIGN.md "Images"). */
 	images?: ImageRef[];
 	time: string;
+	/** helm's note that resumes a thread a draining restart paused: the run it starts is marked `resumedAfterRestart`. */
+	resume?: true;
 }
 
 export interface PendingState {

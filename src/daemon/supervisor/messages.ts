@@ -161,6 +161,14 @@ export const INTERRUPTED_CAPTAIN_NOTE =
 export const INTERRUPTED_CREW_NOTE =
 	"helmd restarted while this thread was running; its turn was cut short. Send it a message (crew_send) to resume it.";
 
+/** Sent to a thread a draining restart paused, when the next helmd starts (or the restart is cancelled). */
+export const RESUME_AFTER_RESTART_NOTE =
+	"[helm] helmd restarted while you were working; your turn was paused between tool calls for it. Continue where you left off.";
+
+/** The same, when the restart was cancelled after the thread was paused. */
+export const RESUME_AFTER_CANCELLED_RESTART_NOTE =
+	"[helm] helm paused your turn between tool calls for a helmd restart that was then cancelled. Continue where you left off.";
+
 export function crashNote(code: number | null, signal: string | null): string {
 	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
 }

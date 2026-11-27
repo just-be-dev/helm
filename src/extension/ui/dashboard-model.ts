@@ -26,9 +26,13 @@ const STATE_LOOK: Record<ThreadState, StateLook> = {
 };
 
 /** How a thread's state reads, including the queued and held sub-states. */
-export function threadLook(thread: Pick<Thread, "state" | "queuedSince" | "heldBy">): StateLook {
+export function threadLook(
+	thread: Pick<Thread, "state" | "queuedSince" | "heldBy"> & Partial<Pick<Thread, "pausedForRestart">>,
+): StateLook {
 	const base = STATE_LOOK[thread.state] ?? { marker: "?", tone: "muted", label: String(thread.state) };
 	if (thread.heldBy) return { marker: "⇄", tone: "warning", label: "held" };
+	if (thread.state === "interrupted" && thread.pausedForRestart)
+		return { marker: "‖", tone: "muted", label: "paused for restart" };
 	if (thread.queuedSince && thread.state !== "running") return { marker: "◌", tone: "muted", label: "queued" };
 	return base;
 }

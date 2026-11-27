@@ -50,7 +50,7 @@ import type {
 	DispatchUnsubscribeParams,
 	DispatchUnsubscribeResult,
 } from "./dispatch.ts";
-import type { HelmConfig } from "./config.ts";
+import type { HelmConfig, RestartMode } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
 	Captain,
@@ -143,17 +143,45 @@ export interface DaemonInfo {
 	liveReload?: { checkout: string; branch: string; commit?: string };
 }
 
+/**
+ * A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). Timeline
+ * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `waiting` (mode `idle`) or `draining`
+ * (mode `drain`, until `deadline`) → `pausing` (draining past the deadline: running turns stop at a
+ * tool boundary) → helmd restarts.
+ */
 export interface PendingRestart {
 	reason: string;
 	/** ISO 8601: when the restart was asked for. */
 	since: string;
 	/** What runs right now (thread ids, "dispatch"); empty when the quiet period is counting down. */
 	waitingFor: string[];
+	/**
+	 * `idle`: wait until nothing has run for `dev.quietSeconds`, however long that takes. `drain`: start
+	 * no new turns (messages wait on disk), let running ones finish until `deadline`, then pause the
+	 * rest; paused threads resume after the restart. Absent from a helmd before drain: `idle`.
+	 */
+	mode?: RestartMode;
+	/** Absent from a helmd before drain: `waiting`. */
+	phase?: "scheduled" | "waiting" | "draining" | "pausing";
+	/** ISO 8601: a scheduled restart (`at`) begins then. */
+	at?: string;
+	/** ISO 8601, mode `drain`: when threads still running are paused. Set once draining begins. */
+	deadline?: string;
 }
 
 export interface DaemonRestartParams {
 	/** Wait until no thread turn runs (and nothing has for `dev.quietSeconds`). Default false: restart now, interrupting running turns. */
 	whenIdle?: boolean;
+	/**
+	 * Drain: start no new turns (messages wait on disk and are delivered after the restart), let
+	 * running turns finish for `graceMinutes`, then pause the rest at a tool boundary; they resume
+	 * on the new helmd. Wins over `whenIdle`.
+	 */
+	drain?: boolean;
+	/** ISO 8601: begin the restart then instead of now (with `drain`, or `whenIdle`; neither means `drain`). Survives a helmd crash. */
+	at?: string;
+	/** Drain grace period; default `daemon.restartGraceMinutes`. */
+	graceMinutes?: number;
 	/** Cancel a pending restart instead. */
 	cancel?: boolean;
 	reason?: string;
@@ -161,7 +189,7 @@ export interface DaemonRestartParams {
 export interface DaemonRestartResult {
 	/** helmd restarts now (it answers first). */
 	restarting: boolean;
-	/** A restart waits for idle (`pendingRestart` in `status.daemon`). */
+	/** A restart waits (scheduled, for idle, or draining: `pendingRestart` in `status.daemon`). */
 	pending?: PendingRestart;
 	/** `cancel`: whether a pending restart was cancelled. */
 	cancelled?: boolean;

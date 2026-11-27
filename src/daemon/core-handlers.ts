@@ -16,6 +16,7 @@ import {
 import type { RoutingDecisionRecord, ThreadUsage } from "../protocol/model.ts";
 import { emptyUsage } from "../store/store.ts";
 import type { DaemonContext } from "./context.ts";
+import { MAX_SCHEDULE_MS } from "./lifecycle.ts";
 import type { HandlerContext, HandlerRegistry } from "./registry.ts";
 
 function matches(event: HelmEvent, params: EventsSubscribeParams): boolean {
@@ -138,7 +139,22 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 			typeof params?.reason === "string" && params.reason.trim()
 				? params.reason.trim()
 				: `requested by ${ctx.conn.role}`;
-		if (params?.whenIdle === true) return daemon.lifecycle.restart(reason, { whenIdle: true });
+		let at: number | undefined;
+		if (params?.at !== undefined) {
+			at = typeof params.at === "string" ? Date.parse(params.at) : Number.NaN;
+			if (!Number.isFinite(at)) throw invalidParams("at must be an ISO 8601 time");
+			if (at - Date.now() > MAX_SCHEDULE_MS) throw invalidParams("at must be within 24 days");
+		}
+		const grace = params?.graceMinutes;
+		if (grace !== undefined && (typeof grace !== "number" || !Number.isFinite(grace) || grace < 0))
+			throw invalidParams("graceMinutes must be a number ≥ 0");
+		if (params?.drain === true || params?.whenIdle === true || at !== undefined) {
+			return daemon.lifecycle.restart(reason, {
+				...(params?.drain === true ? { drain: true } : params?.whenIdle === true ? { whenIdle: true } : {}),
+				...(at !== undefined ? { at } : {}),
+				...(grace !== undefined ? { graceMs: grace * 60 * 1000 } : {}),
+			});
+		}
 		// Answer first, then go down.
 		ctx.afterResponse(() => {
 			daemon.lifecycle.restart(reason);
