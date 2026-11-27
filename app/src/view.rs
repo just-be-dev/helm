@@ -725,7 +725,8 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
     r
 }
 
-fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
+/// "→ Board · part 1 of 2 · addressed · moved from Docs": the routing line's label.
+fn route_label(d: &RoutedDetails) -> String {
     let how = match d.step.as_str() {
         "classifier" => match d.confidence {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
@@ -736,7 +737,11 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
         "address" => "addressed".into(),
         other => other.to_string(),
     };
-    let mut parts = vec![format!("→ {}", d.captain_name), how];
+    let mut parts = vec![format!("→ {}", d.captain_name)];
+    if let Some(split) = &d.split {
+        parts.push(format!("part {} of {}", split.index, split.count));
+    }
+    parts.push(how);
     if d.delivery != "queue" && !d.delivery.is_empty() {
         parts.push(d.delivery.clone());
     }
@@ -746,8 +751,25 @@ fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
     if !d.images.is_empty() {
         parts.push(if d.images.len() == 1 { "🖼 1 image".into() } else { format!("🖼 {} images", d.images.len()) });
     }
-    let mut line = col().key(key).w_full().gap(4.0).items_end().child(ui::line(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
-    if d.rerouted || (d.step == "escalation" && d.reworded) {
+    parts.join(" · ")
+}
+
+/// The tag next to a reply's captain: which part it answers and how many have answered, or catch-up.
+fn reply_tag(d: &ReplyDetails) -> Option<String> {
+    let mut tags = Vec::new();
+    if let Some(split) = &d.split {
+        tags.push(format!("part {} of {} · {} of {} replied", split.index, split.count, split.replied, split.count));
+    }
+    if d.catch_up {
+        tags.push("while you were away".to_string());
+    }
+    if tags.is_empty() { None } else { Some(tags.join(" · ")) }
+}
+
+fn route_line(k: &Kit, key: String, d: &RoutedDetails) -> El {
+    let mut line = col().key(key).w_full().gap(4.0).items_end().child(ui::line(text(route_label(d)).font(k.ty.small).color(k.c.text_faint)));
+    // A part always shows its excerpt: that is how the user sees who got what.
+    if d.split.is_some() || d.rerouted || (d.step == "escalation" && d.reworded) {
         line = line.child(
             text(format!("\u{201c}{}\u{201d}", one_line(&d.text, 160))).font(k.ty.small).color(k.c.text_muted).truncate().max_w(560.0).shrink(),
         );
@@ -811,6 +833,15 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     Some(c)
 }
 
+/// A reply's avatar, name and tag; the tag wraps under the name in a narrow window.
+fn reply_header(k: &Kit, name: &str, tag: Option<El>) -> El {
+    let mut r = row().w_full().gap(8.0).center_y().flex_wrap().child(avatar(name, k)).child(speaker(k, name, None));
+    if let Some(t) = tag {
+        r = r.child(t);
+    }
+    r
+}
+
 fn speaker(k: &Kit, name: &str, tag: Option<El>) -> El {
     let mut r = row().gap(8.0).center_y().child(ui::line(text(name.to_string()).font(k.ty.small_medium).color(k.c.text_muted)));
     if let Some(t) = tag {
@@ -823,20 +854,25 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
     match item.custom_type.as_deref()? {
         "helm-routed" => {
             let d: RoutedDetails = details(item).unwrap_or_default();
-            // A message the router consumed is only in this item: show it as the user's.
-            if d.step == "escalation" || d.rerouted {
-                Some(route_line(k, key, &d))
-            } else {
-                Some(col().key(key.clone()).w_full().gap(4.0).child(user_bubble(s, k, format!("{key}-msg"), &d.text, &d.images)).child(route_line(
-                    k,
-                    format!("{key}-route"),
-                    &d,
-                )))
-            }
+            // A message the router consumed is only in this item: show it as the user's. A split
+            // message is in its first part's item; the other parts are routing lines under it.
+            let message = match &d.split {
+                Some(split) => split.message.clone(),
+                None if d.step == "escalation" || d.rerouted => None,
+                None => Some(d.text.clone()),
+            };
+            let Some(message) = message else {
+                return Some(route_line(k, key, &d));
+            };
+            Some(col().key(key.clone()).w_full().gap(4.0).child(user_bubble(s, k, format!("{key}-msg"), &message, &d.images)).child(route_line(
+                k,
+                format!("{key}-route"),
+                &d,
+            )))
         }
         "helm-reply" => {
             let d: ReplyDetails = details(item).unwrap_or_default();
-            let tag = if d.catch_up { Some(Badge::new("while you were away").variant(BadgeVariant::Subtle).build(k)) } else { None };
+            let tag = reply_tag(&d).map(|t| Badge::new(t).variant(BadgeVariant::Subtle).build(k));
             let mut card = col()
                 .key(key)
                 .w_full()
@@ -846,7 +882,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .radius(12.0)
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
-                .child(row().gap(8.0).center_y().child(avatar(&d.captain_name, k)).child(speaker(k, &d.captain_name, tag)))
+                .child(reply_header(k, &d.captain_name, tag))
                 .child(Markdown::new(if d.text.is_empty() { item.text.clone() } else { d.text.clone() }).selectable(true).build(k));
             if let Some(error) = &d.error {
                 card =
@@ -1724,5 +1760,26 @@ mod tests {
         assert!(answer_entry(k, &apart, 2, &answer).is_some(), "further down: a one-line marker");
         let alone = [Entry::Item(&answer)];
         assert!(answer_entry(k, &alone, 0, &answer).is_some(), "no card (scrolled out of the read): still marked");
+    }
+
+    #[test]
+    fn split_parts_label_their_lines_and_replies() {
+        let routed = |details: serde_json::Value| -> RoutedDetails { serde_json::from_value(details).unwrap() };
+        let first = routed(serde_json::json!({ "text": "fix the wrap.", "captainName": "Board", "step": "address", "delivery": "queue",
+            "split": { "index": 1, "count": 2, "message": "@board fix the wrap. @docs note it." } }));
+        assert_eq!(route_label(&first), "→ Board · part 1 of 2 · addressed");
+        let moved = routed(serde_json::json!({ "text": "note it.", "captainName": "Ops", "step": "command", "delivery": "steer",
+            "rerouted": true, "reroutedFrom": "Docs", "split": { "index": 2, "count": 2 } }));
+        assert_eq!(route_label(&moved), "→ Ops · part 2 of 2 · /to · steer · moved from Docs");
+        let single = routed(serde_json::json!({ "text": "x", "captainName": "Board", "step": "address", "delivery": "queue" }));
+        assert_eq!(route_label(&single), "→ Board · addressed");
+
+        let reply = |details: serde_json::Value| -> ReplyDetails { serde_json::from_value(details).unwrap() };
+        assert_eq!(
+            reply_tag(&reply(serde_json::json!({ "captainName": "Docs", "split": { "index": 2, "count": 2, "replied": 1 } }))).as_deref(),
+            Some("part 2 of 2 · 1 of 2 replied")
+        );
+        assert_eq!(reply_tag(&reply(serde_json::json!({ "captainName": "Docs", "catchUp": true }))).as_deref(), Some("while you were away"));
+        assert_eq!(reply_tag(&reply(serde_json::json!({ "captainName": "Docs" }))), None);
     }
 }

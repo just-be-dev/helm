@@ -327,6 +327,30 @@ pub fn images(s: &mut App) {
     s.draft = rune::TextEdit::new("@b the checkout shows this after the last deploy");
 }
 
+/// A message split across two captains by @mentions: one user bubble, a routing line per part
+/// (with its excerpt), and both replies tagged with how many of the two have answered.
+pub fn split(s: &mut App) {
+    connected(s);
+    let message = "Before the release:\n@board fix the modal wrap on narrow screens. @docs add the wrap fix to the changelog.";
+    s.items = serde_json::from_value(json!([
+        { "entryId": "s1", "timestamp": "2026-11-24T17:50:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board (part 1 of 2)",
+          "details": { "messageId": "m20", "text": "fix the modal wrap on narrow screens.", "captainId": "board", "captainName": "Board",
+                       "step": "address", "delivery": "queue", "split": { "index": 1, "count": 2, "message": message } } },
+        { "entryId": "s2", "timestamp": "2026-11-24T17:50:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Docs (part 2 of 2)",
+          "details": { "messageId": "m20", "text": "add the wrap fix to the changelog.", "captainId": "docs", "captainName": "Docs",
+                       "step": "address", "delivery": "queue", "split": { "index": 2, "count": 2 } } },
+        { "entryId": "s3", "timestamp": "2026-11-24T17:51:00Z", "role": "helm", "customType": "helm-reply", "text": "Docs: …",
+          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "m20",
+                       "text": "Added a line under **Fixed** in the 2.4 changelog; I will link Board's PR once it is up.",
+                       "split": { "index": 2, "count": 2, "replied": 1 } } },
+        { "entryId": "s4", "timestamp": "2026-11-24T17:53:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "m20",
+                       "text": "The modal body had `white-space: nowrap`; crew thread `board-6` is fixing it with a test at 360 px.",
+                       "split": { "index": 1, "count": 2, "replied": 2 } } }
+    ]))
+    .unwrap();
+}
+
 /// An image opened larger from the transcript.
 pub fn viewer(s: &mut App) {
     images(s);

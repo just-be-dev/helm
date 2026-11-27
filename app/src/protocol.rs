@@ -471,6 +471,29 @@ pub struct RoutedDetails {
     pub rerouted_from: Option<String>,
     pub rerouted: bool,
     pub reworded: bool,
+    /// One part of a message split across captains; `text` is then that part.
+    pub split: Option<RoutedSplit>,
+}
+
+/// `HelmRoutedDetails.split`: which part of a split message this routing line is.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoutedSplit {
+    /// 1-based.
+    pub index: u32,
+    pub count: u32,
+    /// The whole message, on the first part's item only (the thread shows it once).
+    pub message: Option<String>,
+}
+
+/// `HelmReplyDetails.split`: a reply to one part of a split message.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReplySplit {
+    pub index: u32,
+    pub count: u32,
+    /// How many captains of the split have replied, this one included.
+    pub replied: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -482,6 +505,7 @@ pub struct ReplyDetails {
     pub text: String,
     pub catch_up: bool,
     pub error: Option<String>,
+    pub split: Option<ReplySplit>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -602,6 +626,29 @@ mod tests {
         let d: RoutedDetails = details(&item).unwrap();
         assert_eq!(d.captain_name, "Board");
         assert_eq!(d.confidence, Some(0.93));
+        assert!(d.split.is_none());
+    }
+
+    #[test]
+    fn split_details_parse() {
+        let item: DispatchItem = serde_json::from_str(
+            r#"{"entryId":"e6","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed",
+                "details":{"messageId":"m","text":"fix it.","captainId":"board","captainName":"Board","step":"address","delivery":"queue",
+                "split":{"index":1,"count":2,"message":"@board fix it. @docs note it."}}}"#,
+        )
+        .unwrap();
+        let d: RoutedDetails = details(&item).unwrap();
+        let split = d.split.unwrap();
+        assert_eq!((split.index, split.count), (1, 2));
+        assert_eq!(split.message.as_deref(), Some("@board fix it. @docs note it."));
+        let reply: DispatchItem = serde_json::from_str(
+            r#"{"entryId":"e7","timestamp":"t","role":"helm","text":"Docs: ok","customType":"helm-reply",
+                "details":{"captainId":"docs","captainName":"Docs","threadId":"t","text":"ok","split":{"index":2,"count":2,"replied":1}}}"#,
+        )
+        .unwrap();
+        let r: ReplyDetails = details(&reply).unwrap();
+        let split = r.split.unwrap();
+        assert_eq!((split.index, split.count, split.replied), (2, 2, 1));
     }
 }
 

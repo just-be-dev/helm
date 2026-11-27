@@ -66,6 +66,7 @@ const SCENES: &[Scene] = &[
     ("charters", sample::charters),
     ("costs", sample::costs),
     ("images", sample::images),
+    ("split", sample::split),
     ("viewer", sample::viewer),
     ("thread", sample::thread),
     ("thread-captain", sample::thread_captain),
