@@ -56,7 +56,7 @@ import {
 } from "./pending.ts";
 import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
-import { errorMessage, settleWithin, withTimeout } from "./util.ts";
+import { errorMessage, settleWithin, withTimeout, withTimeoutUnlessPaused } from "./util.ts";
 
 export interface SupervisorOptions {
 	/** A run longer than this is aborted and the thread set to `error`. Default: config `limits.turnTimeoutMinutes` (3 hours). */
@@ -468,10 +468,11 @@ export class Supervisor {
 			let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
 			try {
 				const prompt = promptFor(this.ctx.paths.attachments, [d]);
-				disposition = await withTimeout(
+				disposition = await withTimeoutUnlessPaused(
 					child.prompt(prompt.text, behavior, prompt.images),
 					this.options.commandTimeoutMs,
 					"Pi did not accept the message in time",
+					() => child.compacting === true,
 				);
 			} catch (error) {
 				// The child is dying or wedged; keep the message for the next run.
@@ -663,10 +664,11 @@ export class Supervisor {
 		let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
 		try {
 			const prompt = promptFor(this.ctx.paths.attachments, all);
-			disposition = await withTimeout(
+			disposition = await withTimeoutUnlessPaused(
 				child.prompt(prompt.text, "followUp", prompt.images),
 				this.options.commandTimeoutMs,
 				"Pi did not accept the prompt in time",
+				() => child.compacting === true,
 			);
 		} catch (error) {
 			if (r.run === run) r.run = undefined;
@@ -819,10 +821,11 @@ export class Supervisor {
 			}
 			try {
 				const prompt = promptFor(this.ctx.paths.attachments, [q]);
-				const disposition = await withTimeout(
+				const disposition = await withTimeoutUnlessPaused(
 					child.prompt(prompt.text, "followUp", prompt.images),
 					this.options.commandTimeoutMs,
 					"Pi did not accept a carried message in time",
+					() => child.compacting === true,
 				);
 				next.deliveries.push(q);
 				if (disposition === "queued") next.queued.push(q);

@@ -333,6 +333,21 @@ describe("supervisor: failures and races", () => {
 		assert.equal(world.children.at(-1)?.options.sessionFile, sessionOf(home, "board", "board-captain"));
 	});
 
+	it("a message sent while Pi compacts longer than commandTimeoutMs waits and is delivered", async () => {
+		const world = new FakePiWorld({ respond: ({ text, child }) => (roleOf(child) === "crew" ? `r:${text}` : "c") });
+		const h = await captainWithCrew(world);
+		await h.client.request("thread.start", { captainId: "board", name: "A", task: "first" });
+		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
+		const crew = world.live().find((c) => roleOf(c) === "crew");
+		assert.ok(crew);
+		crew.compactFor(FAST.commandTimeoutMs * 3);
+		const captain = await h.child("captain", "board-captain");
+		await captain.request("thread.send", { threadId: "board-1", text: "after compaction" });
+		await waitFor(() => crew.received.some((m) => m.text.includes("after compaction")), 5000);
+		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
+		assert.equal(h.supervisor.thread("board-1").error, undefined);
+	});
+
 	it("release holds messages until reclaim", async () => {
 		// "a" runs until the release aborts it; "later" answers at once.
 		const world = new FakePiWorld({

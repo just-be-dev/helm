@@ -184,12 +184,35 @@ export class FakePiChild implements PiChild {
 		this.received.push(images && images.length > 0 ? { text, via, images: [...images] } : { text, via });
 	}
 
+	private compactingUntil = 0;
+	private compactingWaiters = 0;
+
+	/** Simulate Pi compacting for `ms`: `prompt` is held back (as RpcPiChild retries) until it ends. */
+	compactFor(ms: number): void {
+		this.compactingUntil = Date.now() + ms;
+	}
+
+	get compacting(): boolean {
+		return this.compactingWaiters > 0;
+	}
+
 	async prompt(
 		text: string,
 		behavior?: "steer" | "followUp",
 		images?: readonly PromptImage[],
 	): Promise<PromptDisposition> {
 		this.assertReady();
+		if (Date.now() < this.compactingUntil) {
+			this.compactingWaiters++;
+			try {
+				while (Date.now() < this.compactingUntil && this._status === "ready") {
+					await new Promise((resolve) => setTimeout(resolve, 10));
+				}
+			} finally {
+				this.compactingWaiters--;
+			}
+			this.assertReady();
+		}
 		if (this.running) {
 			if (!behavior) throw new Error("pi prompt: Agent is already processing. Specify streamingBehavior.");
 			return behavior === "steer" ? this.steer(text, images) : this.followUp(text, images);
