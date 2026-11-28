@@ -272,6 +272,8 @@ export class Dispatch {
 	private classifierInstance: RouteClassifier | undefined;
 	private ctx: ExtensionContext | undefined;
 	private queue: Promise<unknown> = Promise.resolve();
+	/** Dispatch's own last reply ended with a question; the next unaddressed message answers it. */
+	private pendingQuestion: { text: string; at: number } | undefined;
 	private subscription: Subscription | undefined;
 	private readonly aborter = new AbortController();
 	private savedCursor = 0;
@@ -310,6 +312,23 @@ export class Dispatch {
 	}
 
 	/** The Dispatch model's run settled: Pi has appended every message it held; save a deferred cursor. */
+	/** `agent_end`: remember whether the Dispatch model's last words were a question to the user. */
+	onAgentEnd(messages: readonly unknown[]): void {
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const m = messages[i] as { role?: unknown; content?: unknown } | undefined;
+			if (m?.role !== "assistant") continue;
+			const text = assistantText(m.content);
+			if (!text) continue;
+			this.pendingQuestion = endsWithQuestion(text) ? { text: text.slice(-300), at: this.now() } : undefined;
+			return;
+		}
+	}
+
+	/** An explicitly addressed message (`/to`) ends any open question. */
+	clearPendingQuestion(): void {
+		this.pendingQuestion = undefined;
+	}
+
 	onSettled(ctx: ExtensionContext): void {
 		this.bind(ctx);
 		this.reloader.tryReload();
@@ -762,6 +781,9 @@ export class Dispatch {
 			if (!parseAddress(bare, []).body) text = bare;
 		}
 		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
+		// Any message uses up the open question: it answers it, or it is addressed elsewhere.
+		const asked = this.pendingQuestion;
+		this.pendingQuestion = undefined;
 		let captains: RouteCaptain[];
 		try {
 			captains = (await this.listCaptains()).map((i) => toRouteCaptain(i));
@@ -806,6 +828,7 @@ export class Dispatch {
 			scores,
 			config: this.config.router,
 			hasImages,
+			pendingQuestion: asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS,
 		});
 
 		// More than one captain fits the address: let the user pick, when someone can.
@@ -1274,6 +1297,23 @@ export function splitRequests(split: Pick<MentionSplit, "preamble" | "parts">): 
 		segment: p.segment,
 		mode: p.mode ?? "queue",
 	}));
+}
+
+/** How long Dispatch's open question keeps the next unaddressed message for itself. */
+const PENDING_QUESTION_MS = 30 * 60_000;
+
+function assistantText(content: unknown): string {
+	if (typeof content === "string") return content.trim();
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((c: { type?: unknown; text?: unknown }) => (c?.type === "text" && typeof c.text === "string" ? c.text : ""))
+		.join("\n")
+		.trim();
+}
+
+/** The text ends with "?" (ignoring closing quotes, brackets and markdown emphasis). */
+export function endsWithQuestion(text: string): boolean {
+	return /\?[\s"'”’)\]*_`]*$/u.test(text);
 }
 
 function isTimeout(error: unknown): boolean {

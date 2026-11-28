@@ -268,6 +268,11 @@ wins.
    to the top captain when its probability is at least `router.minConfidence` (default 0.7)
    and leads the runner-up by at least `router.minMargin` (default 0.2). Then the handler
    returns `handled`: no Dispatch model turn runs.
+   **Follow-up (before the classifier's verdict).** `Dispatch` keeps `pendingQuestion`, set on
+   `agent_end` when the last assistant text ends with `?` (cleared when it does not, and by any
+   routed message or `/to`). While it is under 30 minutes old, an unaddressed message escalates
+   with reason `followup` (logged step `escalation`, note "reply to Dispatch's own open
+   question"); the classifier still runs so the hint carries its scores for `helm_route_split`.
 4. **Escalation.** Otherwise the handler returns `continue` and Dispatch's own model takes
    the turn, with the classifier's probabilities attached as a hint. It has tools to route the
    message, create or change captains, read digests and threads, and ask you. This also

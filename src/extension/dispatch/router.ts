@@ -161,6 +161,12 @@ export type EscalationReason =
 	| "unclear"
 	/** Two or more captains scored at least `splitMinScore`: the message may hold parts for each. */
 	| "split"
+	/**
+	 * Dispatch's own last reply ended with a question that is still open (recent, and this message
+	 * is not addressed): the reply is probably the answer, so the Dispatch model takes it. The hint
+	 * still carries the classifier scores, so it can forward other parts to captains.
+	 */
+	| "followup"
 	/** `@ref` or `captain=` fits several captains and the user did not pick one. */
 	| "ambiguous-address"
 	/** The address named no captain, and creating one failed (archived, invalid name, helmd refused). Set by the caller. */
@@ -223,6 +229,8 @@ export interface DecideInput {
 	config: RouterThresholds;
 	/** The message carries images. They go wherever the text goes; only images alone escalate. */
 	hasImages?: boolean;
+	/** Dispatch's own question is open (see `EscalationReason` "followup"). Addressed messages ignore it. */
+	pendingQuestion?: boolean;
 }
 
 /**
@@ -297,6 +305,16 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	if (captains.length === 0) return { action: "escalate", reason: "no-captains", text, ...base, note: "no captains" };
 
 	const scores = input.scores;
+	if (input.pendingQuestion) {
+		return {
+			action: "escalate",
+			reason: "followup",
+			text,
+			...base,
+			...(scores && scores !== "unavailable" ? { scores } : {}),
+			note: "reply to Dispatch's own open question",
+		};
+	}
 	if (scores === undefined || scores === "unavailable") {
 		return {
 			action: "escalate",

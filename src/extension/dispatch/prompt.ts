@@ -68,6 +68,8 @@ const REASONS: Record<string, string> = {
 	images: "it is images without text, so there was nothing to classify (helm_route forwards the images with it)",
 	"send-failed": "sending it to the captain failed",
 	"helm-unavailable": "helmd is unreachable",
+	followup:
+		'your own last reply ended with a question, so this is most likely the answer to it. Act on it yourself first; if it also holds a request for a captain ("yes, and tell Helm X"), forward that part with helm_route_split or helm_route',
 	split: "the classifier scored two or more captains high enough that the message may hold separate requests for each",
 };
 
