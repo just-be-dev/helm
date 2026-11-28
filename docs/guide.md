@@ -368,6 +368,17 @@ after a reroute, and `part i of n` with the part's text for a split message. In 
 
 ### Creating, listing, changing
 
+**Project directories.** The directory you give a captain (`--dir`, Dispatch's `projectDir`,
+`captain.create` / `captain.update`) does not have to exist: helmd creates it (`mkdir -p`) and says so
+("Created ~/Code/shell"; the result carries `projectDirCreated`). `~` is expanded. Refused, with a message:
+a path through an existing file, a relative path while there is no projects root, and a directory that
+cannot be created (permissions). A bare or relative name such as `shell` or `work/shell` resolves under the
+**projects root**: `projects.root` in `config.json`, else `~/Code` when that exists (Settings in the app
+and `helm doctor` show the root in use). Dispatch is told this, so "set it up in shell" gives
+`<root>/shell` and it never asks you to run `mkdir`. If the directory is deleted later, helmd does not
+recreate it (that would hand crew an empty folder instead of your repository): starting crew fails with
+"the project directory … no longer exists"; restore it or set a new one with `/captain set`/`captain.update`.
+
 ```text
 /captain new <Name>: <purpose> [--alias a] [--dir /absolute/path or ~/path]
 /captain list [all]
@@ -1312,6 +1323,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
 | `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more captains each score this much asks the Dispatch model to split it. `0` turns it off. |
+| `projects.root` | unset (`~/Code` if it exists) | Where bare or relative project names resolve (see [Project directories](#creating-listing-changing)). Absolute or `~/…`. Settable in the app's Settings (`settings.setProjectsRoot`, which edits only this key). |
 | `limits.maxRunningThreads` | `6` | Concurrent runs across all threads; more wait. At least 1. |
 | `limits.maxCrewPerCaptain` | `12` | Crew threads (not archived) per captain, unless a captain has its own (`/captain set --max-crew`). At least 1. |
 | `limits.idleStopSeconds` | `300` | Idle seconds after a run before a thread's Pi process is stopped. |
@@ -1790,7 +1802,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Composer | In the Dispatch pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Costs | What the spend went to (click the cost at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top captains and threads (sortable by any column; click a thread to read it, a captain to open it). See [Watching spend](#watching-spend). |
-| Settings | The classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
+| Settings | The projects root (a text field) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
 (the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides),

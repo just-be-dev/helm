@@ -412,9 +412,16 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 			process.env.HOME = realHome;
 		}
 		assert.equal(captain.projectDir, join(home, "user", "code"));
-		await assert.rejects(
-			h.client.request("captain.update", { captainId: captain.id, patch: { projectDir: "relative/x" } }),
-			/absolute path \(or start with ~\/\)/u,
-		);
+		// A relative path needs a projects root (here: none, the home has no ~/Code).
+		mkdirSync(join(home, "empty-home"));
+		process.env.HOME = join(home, "empty-home");
+		try {
+			await assert.rejects(
+				h.client.request("captain.update", { captainId: captain.id, patch: { projectDir: "relative/x" } }),
+				/no projects root/u,
+			);
+		} finally {
+			process.env.HOME = realHome;
+		}
 	});
 });

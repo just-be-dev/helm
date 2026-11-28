@@ -18,6 +18,7 @@ import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { charterAgentDir, readCharters } from "../store/charters.ts";
+import { effectiveProjectsRoot } from "../daemon/projects.ts";
 import { loadConfig } from "../store/config.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
@@ -123,6 +124,14 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		"config",
 		loaded.warnings.length ? "warn" : "ok",
 		`${paths.config}${existsSync(paths.config) ? "" : " (not present; defaults)"}${loaded.warnings.length ? `: ${loaded.warnings.join("; ")}` : ""}`,
+	);
+	const root = effectiveProjectsRoot(config.projects.root);
+	add(
+		"projects root",
+		"ok",
+		root
+			? `${root}${config.projects.root ? "" : " (default)"}`
+			: "not set (config projects.root); relative project names need it",
 	);
 
 	// socket
