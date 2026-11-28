@@ -5,6 +5,10 @@
  */
 
 import type { CredentialField, SettingsGetResult } from "../../protocol/settings.ts";
+import { isAbsolute } from "node:path";
+import { invalidParams } from "../../protocol/errors.ts";
+import { readJson, writeJsonAtomic } from "../../store/fs.ts";
+import { effectiveProjectsRoot, expandHome } from "../projects.ts";
 import type { DaemonPlugin } from "../context.ts";
 import {
 	applyChange,
@@ -45,8 +49,25 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			credentials: credentialStatuses(data, env),
 			classifiers: classifierStatuses(ctx.config().router.classifiers, data, env),
 			authFile: authPath(),
+			projectsRoot: ctx.config().projects.root,
+			projectsRootEffective: effectiveProjectsRoot(ctx.config().projects.root) ?? "",
 		});
 		ctx.handlers.register("settings.get", () => describe(readPiAuth(authPath())));
+		ctx.handlers.register("settings.setProjectsRoot", (params) => {
+			const raw = typeof params.root === "string" ? params.root.trim() : undefined;
+			if (raw === undefined) throw invalidParams("root must be a string");
+			if (raw && !isAbsolute(expandHome(raw))) throw invalidParams("root must be an absolute path (or start with ~/)");
+			// Only `projects.root` changes; the rest of the user's config.json stays as written.
+			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
+			const projects = file.projects && typeof file.projects === "object" ? { ...(file.projects as object) } : {};
+			const next: Record<string, unknown> = { ...projects };
+			if (raw) next.root = raw;
+			else delete next.root;
+			writeJsonAtomic(ctx.paths.config, { ...file, projects: next });
+			ctx.reloadConfig();
+			ctx.log.info(`settings: projects.root ${raw ? `set to ${raw}` : "cleared"}`);
+			return describe(readPiAuth(authPath()));
+		});
 		ctx.handlers.register("settings.setCredentials", async (params) => {
 			const change = validateChange(params);
 			const path = authPath();

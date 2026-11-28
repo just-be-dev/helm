@@ -5,6 +5,7 @@
  * connection only its own thread.
  */
 
+import { ensureProjectDir, expandHome } from "../projects.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -119,11 +120,7 @@ function checkThinking(value: unknown, name: string): ThinkingLevel {
 	return value as ThinkingLevel;
 }
 
-/** `~` and `~/…` mean the user's home directory (helmd runs as the user). */
-export function expandHome(path: string): string {
-	if (path === "~") return homedir();
-	return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
-}
+export { expandHome };
 
 function checkDir(value: unknown, name: string): string {
 	const path = typeof value === "string" ? expandHome(value.trim()) : value;
@@ -141,13 +138,28 @@ function checkDir(value: unknown, name: string): string {
 }
 
 /** A directory to work in (projectDir, cwd): not a bare repository or a place inside a `.git` directory. */
-async function checkWorkDir(value: unknown, name: string): Promise<string> {
-	const dir = checkDir(value, name);
+async function checkWorkDir(
+	value: unknown,
+	name: string,
+	configuredRoot: string | undefined,
+): Promise<{ dir: string; created: boolean }> {
+	if (typeof value !== "string") throw invalidParams(`${name} must be a path`);
+	// A missing directory is created (a bare or relative name goes under projects.root); with no
+	// root given (a thread's cwd) the directory must exist already.
+	let ensured: { dir: string; created: boolean };
+	if (configuredRoot === undefined) ensured = { dir: checkDir(value, name), created: false };
+	else
+		try {
+			ensured = await ensureProjectDir(value, name, configuredRoot);
+		} catch (error) {
+			throw invalidParams((error as Error).message);
+		}
+	const dir = checkDir(ensured.dir, name);
 	if (await insideGitDir(dir))
 		throw invalidParams(
 			`${name} ${dir} is a bare git repository or inside a .git directory; give a checkout (working tree) of the repository`,
 		);
-	return dir;
+	return { dir, created: ensured.created };
 }
 
 /** `limits` of a captain: `maxCrew` a whole number of at least 1 (0 would silently block all crew). */
@@ -306,10 +318,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const purpose = requireString(params.purpose, "purpose");
 		// Checked first: it awaits git, and nothing below may await before the captain is saved
 		// (two creates could get the same id).
-		const projectDir =
+		const checkedDir =
 			params.projectDir !== undefined && params.projectDir !== null
-				? await checkWorkDir(params.projectDir, "projectDir")
+				? await checkWorkDir(params.projectDir, "projectDir", ctx.config().projects.root)
 				: undefined;
+		const projectDir = checkedDir?.dir;
 		const config = ctx.config();
 		const userText = typeof params.firstMessage === "string" ? params.firstMessage.trim() : "";
 		if (!userText && Array.isArray(params.images) && params.images.length > 0)
@@ -375,7 +388,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 		// The first message: helm's setup note, and the user's first message when there is one
 		// (delivered as the user's, so the captain's answer shows in Dispatch).
-		const result: CaptainCreateResult = { captain, thread };
+		const result: CaptainCreateResult = {
+			captain,
+			thread,
+			...(checkedDir?.created ? { projectDirCreated: true } : {}),
+		};
 		try {
 			if (userText) {
 				const sent = await sendToCaptain(captain, firstCaptainMessage(captain, drivePath, userText), {
@@ -416,10 +433,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const patch = params.patch;
 		if (!patch || typeof patch !== "object") throw invalidParams("patch is required");
 		// Awaited before the captain is read, so a concurrent update is not overwritten.
-		const projectDir =
+		const checkedDir =
 			patch.projectDir !== undefined && patch.projectDir !== null
-				? await checkWorkDir(patch.projectDir, "projectDir")
+				? await checkWorkDir(patch.projectDir, "projectDir", ctx.config().projects.root)
 				: undefined;
+		const projectDir = checkedDir?.dir;
 		const captain = writableCaptain(h, params.captainId);
 		const next: Captain = { ...captain, updatedAt: new Date().toISOString() };
 		if (patch.name !== undefined) next.name = requireString(patch.name, "name");
@@ -463,7 +481,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (modelChanged || thinking !== own.thinking) sup.restartBeforeNextRun(own.id);
 		}
 		publishCaptain(next, "updated");
-		return { captain: next };
+		return { captain: next, ...(checkedDir?.created ? { projectDirCreated: true } : {}) };
 	});
 
 	reg.register("captain.archive", async (params, h) => {
@@ -644,12 +662,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				i === 0 ? slug : i === 1 ? `${slug}-${number}` : `${slug}-${number}-${i}`;
 			const MAX_SLUG_TRIES = 100;
 			const captainWorktrees = join(ctx.paths.worktreesDir, captain.id);
+			// A project directory that was deleted since: say so (Helm does not recreate it, which would
+			// silently give crew an empty folder instead of the repository).
+			if (captain.projectDir && !existsSync(captain.projectDir))
+				throw invalidState(
+					`the project directory ${captain.projectDir} of captain ${captain.name} no longer exists; restore it or set a new one with captain.update`,
+				);
 			const repo = captain.projectDir ? await repoInfo(captain.projectDir) : undefined;
 			// The repository the thread works in: the one `cwd` lies in when given, else the
 			// project's. A thread in any git repository (the project, another checkout of it, another
 			// repository) gets its own worktree by default and works in the same place of it: every
 			// checkout belongs to the user. Only `worktree: false` uses the folder as given.
-			const askedCwd = params.cwd !== undefined ? await checkWorkDir(params.cwd, "cwd") : undefined;
+			const askedCwd = params.cwd !== undefined ? (await checkWorkDir(params.cwd, "cwd", undefined)).dir : undefined;
 			const target = askedCwd !== undefined ? await repoInfo(askedCwd) : repo;
 			const useWorktree = params.worktree ?? target !== undefined;
 			let cwd: string;

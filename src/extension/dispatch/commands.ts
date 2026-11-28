@@ -293,7 +293,7 @@ async function captainNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 	} catch (error) {
 		return say(ctx, `Not created: ${errorText(error)}`, "warning");
 	}
-	const { captain } = await client.request("captain.create", params);
+	const { captain, projectDirCreated } = await client.request("captain.create", params);
 	dispatch.state.upsertCaptain({
 		id: captain.id,
 		name: captain.name,
@@ -305,7 +305,7 @@ async function captainNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 		: "";
 	say(
 		ctx,
-		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). Address it with @${captain.alias ?? captain.id}.${charter}`,
+		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). ${projectDirCreated ? ` Created ${captain.projectDir}.` : ""} Address it with @${captain.alias ?? captain.id}.${charter}`,
 	);
 }
 
@@ -385,14 +385,14 @@ async function captainSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 	const problem = checkModels(ctx, change.models);
 	if (problem) return say(ctx, `Not changed: ${problem}.`, "warning");
 	const client = await dispatch.client();
-	const { captain } = await client.request("captain.update", {
+	const { captain, projectDirCreated } = await client.request("captain.update", {
 		captainId: target.captain.captain.id,
 		patch: change.patch,
 	});
 	say(
 		ctx,
 		[
-			`Updated ${captain.name}:`,
+			`Updated ${captain.name}:${projectDirCreated ? ` (created ${captain.projectDir})` : ""}`,
 			...describeCaptainSettings(captain, dispatch.helmConfig().limits.maxCrewPerCaptain).map((l) => `  ${l}`),
 			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
 		].join("\n"),

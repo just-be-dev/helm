@@ -79,6 +79,14 @@ export interface HelmConfigFile {
 		/** Pieces of work kept in the summary; older ones fold into "earlier". Default 12. */
 		maxEntries?: number;
 	};
+	/** Where the user's projects live. */
+	projects?: {
+		/**
+		 * Projects root: a bare or relative `projectDir` ("shell", "work/shell") of a new captain
+		 * resolves under it. Default: unset, which means `~/Code` when that directory exists.
+		 */
+		root?: string;
+	};
 	/** helmd itself. */
 	daemon?: {
 		/**
@@ -228,6 +236,8 @@ export interface HelmConfig {
 	compaction: CompactionConfig;
 	/** `model` empty: `compaction.model`. */
 	recentWork: { enabled: boolean; model: string; minIntervalMinutes: number; maxEntries: number };
+	/** `root` empty: unset (see `HelmConfigFile.projects.root`). */
+	projects: { root: string };
 	daemon: { restartGraceMinutes: number };
 	dev: {
 		liveReload: boolean;
@@ -291,6 +301,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		dispatch: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
+	projects: { root: "" },
 	daemon: { restartGraceMinutes: 5 },
 	dev: {
 		liveReload: true,
@@ -597,6 +608,13 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("recentWork.maxEntries", recentWork.maxEntries, isAtLeastOne, (v) => {
 			r.maxEntries = Math.min(50, Math.floor(v));
+		});
+	}
+
+	const projects = section("projects");
+	if (projects) {
+		take("projects.root", projects.root, isString, (v) => {
+			config.projects.root = v.trim();
 		});
 	}
 

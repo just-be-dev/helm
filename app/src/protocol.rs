@@ -664,6 +664,8 @@ pub struct SettingsGetResult {
     pub credentials: Vec<CredentialStatus>,
     pub classifiers: Vec<ClassifierCandidateStatus>,
     pub auth_file: String,
+    pub projects_root: String,
+    pub projects_root_effective: String,
 }
 
 /// Parse an item's details into its type, if it has them.

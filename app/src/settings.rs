@@ -53,6 +53,8 @@ pub struct Settings {
     pub loading: bool,
     pub edits: HashMap<&'static str, rune::TextEdit>,
     pub show_gateway: bool,
+    /// The projects-root field, filled from helmd the first time settings load.
+    pub root_edit: Option<rune::TextEdit>,
     pub saving: Option<&'static str>,
     pub error: Option<String>,
     pub saved: Option<String>,
@@ -156,7 +158,32 @@ impl App {
         if result.credentials.iter().any(|c| GATEWAY_FIELDS.contains(&c.field.as_str()) && (c.stored || c.environment)) {
             self.settings.show_gateway = true;
         }
+        if self.settings.root_edit.is_none() {
+            self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone()));
+        }
         self.settings.result = Some(result);
+    }
+
+    /// Store the projects root typed into its field (empty removes the setting).
+    pub fn save_projects_root(&mut self) {
+        if !self.connected() {
+            self.settings.error = Some("not connected to helmd".into());
+            return;
+        }
+        let root = self.settings.root_edit.as_ref().map(|e| e.text.trim().to_string()).unwrap_or_default();
+        self.settings.saving = Some("projects-root");
+        self.settings.error = None;
+        self.settings.saved = None;
+        self.settings_call("settings.setProjectsRoot", json!({ "root": root }), |s, _, reply| {
+            s.settings.saving = None;
+            match reply {
+                Ok(v) => {
+                    s.settings.saved = Some("Saved. New captains use it from now on.".into());
+                    s.apply_settings(v);
+                }
+                Err(e) => s.settings.error = Some(settings_error(&e)),
+            }
+        });
     }
 
     /// Store what was typed into a group's fields.
@@ -396,6 +423,56 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
     c
 }
 
+fn projects_root_view(s: &App, k: &Kit) -> El {
+    let effective = s.settings.result.as_ref().map(|r| r.projects_root_effective.clone()).unwrap_or_default();
+    let in_use = if effective.is_empty() {
+        "No projects root in use: relative project names are refused.".to_string()
+    } else {
+        format!("In use: {effective}")
+    };
+    let mut c = col()
+        .key("settings-projects")
+        .w_full()
+        .gap(10.0)
+        .px(16.0)
+        .py(14.0)
+        .radius(10.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, k.c.border_weak)
+        .child(text("Projects root").font(k.ty.body_medium).color(k.c.text_strong))
+        .child(
+            text("Where your projects live. A captain created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(text(in_use).font(k.ty.small).color(k.c.text_muted).wrap_anywhere());
+    if let Some(edit) = &s.settings.root_edit {
+        c = c.child(
+            TextInput::new(edit)
+                .label("Projects root")
+                .placeholder("~/Code".to_string())
+                .width(None)
+                .disabled(!s.connected())
+                .on_edit(|s: &mut App| s.settings.root_edit.get_or_insert_with(|| rune::TextEdit::new("")))
+                .on_submit(|s: &mut App, _: &mut Tx| s.save_projects_root())
+                .build(k)
+                .key("settings-input-projects-root"),
+        );
+    }
+    c.child(
+        row().w_full().justify_end().child(
+            Button::new(if s.settings.saving == Some("projects-root") { "Saving…" } else { "Save" })
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Small)
+                .disabled(s.settings.saving.is_some() || !s.connected())
+                .on_press(|s: &mut App| s.save_projects_root())
+                .build(k)
+                .key("settings-save-projects-root"),
+        ),
+    )
+}
+
 pub fn settings_pane(s: &App, k: &Kit) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
@@ -403,6 +480,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     body = body.child(crate::charters::charters_section(s, k));
+    body = body.child(projects_root_view(s, k));
     body = body.child(
         col()
             .gap(6.0)

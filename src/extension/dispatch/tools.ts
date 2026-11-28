@@ -250,7 +250,12 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			name: Type.String({ description: "Display name, e.g. 'Board'" }),
 			purpose: Type.String({ description: "One or two sentences: what this captain owns. The router's main signal." }),
 			alias: Type.Optional(Type.String({ description: "Short name for @addressing, e.g. 'board'" })),
-			projectDir: Type.Optional(Type.String({ description: "Absolute path of the project its crew works in" })),
+			projectDir: Type.Optional(
+				Type.String({
+					description:
+						"Path of the project its crew works in: absolute, ~/…, or a bare name resolved under the projects root. Helm creates it when missing.",
+				}),
+			),
 			firstMessage: Type.Optional(
 				Type.String({
 					description:
@@ -329,8 +334,9 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				const charter = captain.charter
 					? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}).`
 					: "";
+				const madeDir = created.projectDirCreated ? ` Created the project directory ${captain.projectDir}.` : "";
 				return ok(
-					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${charter}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
+					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${madeDir}${charter}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
 					{ captainId: captain.id },
 				);
 			} catch (error) {
@@ -381,9 +387,15 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				if (params.projectDir !== undefined) patch.projectDir = params.projectDir === "" ? null : params.projectDir;
 				if (Object.keys(patch).length === 0) return fail("nothing to change");
 				const client = await dispatch.client();
-				const { captain } = await client.request("captain.update", { captainId: target.captain.captain.id, patch });
+				const { captain, projectDirCreated } = await client.request("captain.update", {
+					captainId: target.captain.captain.id,
+					patch,
+				});
 				const lines = describeCaptainSettings(captain, dispatch.helmConfig().limits.maxCrewPerCaptain);
-				return ok(`Updated ${captain.name}.\n${lines.join("\n")}`, { captainId: captain.id });
+				return ok(
+					`Updated ${captain.name}.${projectDirCreated ? ` Created ${captain.projectDir}.` : ""}\n${lines.join("\n")}`,
+					{ captainId: captain.id },
+				);
 			} catch (error) {
 				return fail(`could not update the captain: ${errorText(error)}`);
 			}

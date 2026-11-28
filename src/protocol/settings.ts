@@ -73,6 +73,15 @@ export interface SettingsGetResult {
 	classifiers: ClassifierCandidateStatus[];
 	/** Pi's auth.json that holds the stored credentials. */
 	authFile: string;
+	/** `projects.root` as configured ("" when unset). */
+	projectsRoot?: string;
+	/** The root in effect: the configured one, else `~/Code` when it exists, else "". */
+	projectsRootEffective?: string;
+}
+
+export interface SettingsSetProjectsRootParams {
+	/** The new `projects.root` (`~` allowed, absolute after expansion); "" removes the setting. */
+	root: string;
 }
 
 export interface SettingsSetCredentialsParams {

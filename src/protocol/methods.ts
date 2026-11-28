@@ -83,6 +83,7 @@ import type {
 	SettingsGetParams,
 	SettingsGetResult,
 	SettingsSetCredentialsParams,
+	SettingsSetProjectsRootParams,
 	SettingsSetCredentialsResult,
 } from "./settings.ts";
 import type { UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
@@ -274,6 +275,8 @@ export interface CaptainCreateParams {
 }
 export interface CaptainCreateResult {
 	captain: Captain;
+	/** Set when helmd created the missing project directory (`captain.projectDir` is the absolute path). */
+	projectDirCreated?: boolean;
 	thread: Thread;
 	/** Set when `firstMessage` was given: its id (echoed in `captain.message` and `captain.reply`). */
 	messageId?: string;
@@ -326,6 +329,8 @@ export interface CaptainUpdateParams {
 }
 export interface CaptainUpdateResult {
 	captain: Captain;
+	/** Set when helmd created the missing project directory. */
+	projectDirCreated?: boolean;
 }
 
 export interface CaptainArchiveParams {
@@ -861,6 +866,7 @@ export interface HelmMethods {
 	"dispatch.unsubscribe": { params: DispatchUnsubscribeParams; result: DispatchUnsubscribeResult };
 
 	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
+	"settings.setProjectsRoot": { params: SettingsSetProjectsRootParams; result: SettingsGetResult };
 	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
 
 	"charter.list": { params: CharterListParams; result: CharterListResult };
@@ -958,6 +964,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// read or change the user's provider credentials. Dispatch may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
+	"settings.setProjectsRoot": ["cli"],
 
 	// Charters (whose credentials a captain uses). Never captains or crew: agents must not read or
 	// change the user's credentials, or move themselves to another account. Dispatch reads the

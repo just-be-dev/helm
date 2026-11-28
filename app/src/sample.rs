@@ -289,7 +289,7 @@ pub fn charters_waiting(s: &mut App) {
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
 pub fn settings(s: &mut App) {
     dispatch(s);
-    let result = serde_json::from_value(json!({
+    let result: crate::protocol::SettingsGetResult = serde_json::from_value(json!({
         "credentials": [
             { "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false },
             { "field": "cloudflareAccountId", "label": "Cloudflare account ID", "env": "CLOUDFLARE_ACCOUNT_ID", "secret": false, "stored": true, "value": "0123456789abcdef0123456789abcdef", "environment": false },
@@ -304,12 +304,15 @@ pub fn settings(s: &mut App) {
             { "model": "openrouter/cloudflare/clef", "provider": "openrouter", "status": "no-credentials", "missing": ["OpenRouter API key"] },
             { "model": "typesafe/jev-latest", "provider": "typesafe", "status": "no-credentials", "missing": ["TypeSafe API key"] }
         ],
-        "authFile": "/Users/you/.pi/agent/auth.json"
+        "authFile": "/Users/you/.pi/agent/auth.json",
+        "projectsRoot": "",
+        "projectsRootEffective": "/Users/you/Code"
     }))
     .unwrap();
     s.view = View::Settings;
     s.load_settings(); // no client: only fills the empty fields
     s.settings.loading = false;
+    s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone()));
     s.settings.result = Some(result);
     s.settings.show_gateway = true;
     s.settings.saved = Some("Saved. Dispatch uses it from the next message; no restart needed.".into());
