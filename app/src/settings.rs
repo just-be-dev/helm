@@ -479,8 +479,15 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
     if !s.connected() {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
+    body = body.child(
+        col()
+            .key("settings-projects-section")
+            .w_full()
+            .gap(12.0)
+            .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
+            .child(projects_root_view(s, k)),
+    );
     body = body.child(crate::charters::charters_section(s, k));
-    body = body.child(projects_root_view(s, k));
     body = body.child(
         col()
             .gap(6.0)
