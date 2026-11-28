@@ -220,6 +220,69 @@ describe("Dispatch module", () => {
 		assert.deepEqual(logged.scores, { board: 0.55, docs: 0.25, unclear: 0.2 });
 	});
 
+	describe("Dispatch's own open question", () => {
+		const ends = (text: string) =>
+			pi.emit("agent_end", { type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
+		const toHelm = () => scores({ board: 0.1, docs: 0.1, unclear: 0.1, "captain-helm": 0.7 });
+
+		it("sends the reply to Dispatch, not a captain, once; the next message routes normally", async () => {
+			classifier.answer = () => scores({ board: 0.1, docs: 0.1, unclear: 0.8 });
+			await pi.input("You can set it up in ~/Code/shell. Call it Warp Shell.");
+			await ends("~/Code/shell doesn't exist. Should I make the directory first?");
+			classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+			assert.equal((await pi.input("Yes. Also tell Board to handle this case")).action, "continue");
+			assert.equal(world.sends.length, 0, "Dispatch gets it, and sees the scores");
+			const hint = String(pi.messagesOf(ROUTE_HINT).at(-1)?.content);
+			assert.match(hint, /your own last reply ended with a question/u);
+			assert.match(hint, /helm_route_split/u);
+			assert.match(hint, /board 0\.92/u);
+			const logged = await waitFor(() => decisions().find((d) => d.text.startsWith("Yes.")));
+			assert.equal(logged.step, "escalation");
+			assert.match(String(logged.note), /open question/u);
+			// Dispatch answered with a statement: the next message is routed as usual.
+			await ends("Done, I made the directory.");
+			assert.equal((await pi.input("the inspector panel overflows")).action, "handled");
+			assert.equal(world.sends.length, 1);
+		});
+
+		it("is used up by one message even when Dispatch does not answer with a question again", async () => {
+			await ends("Which one?");
+			await pi.input("the first");
+			classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+			assert.equal((await pi.input("go ahead with Warp Shell")).action, "handled");
+			assert.equal(world.sends[0]?.captainId, "board");
+		});
+
+		it("an explicit @mention or /to wins and clears it", async () => {
+			await ends("Should I proceed?");
+			assert.equal((await pi.input("@docs update the changelog")).action, "handled");
+			assert.equal(world.sends[0]?.captainId, "docs");
+			classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+			assert.equal((await pi.input("the inspector panel overflows")).action, "handled", "cleared");
+		});
+
+		it("expires after 30 minutes", async () => {
+			await ends("Should I proceed?");
+			classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+			const real = Date.now;
+			Date.now = () => real() + 31 * 60_000;
+			try {
+				assert.equal((await pi.input("the inspector panel overflows")).action, "handled");
+			} finally {
+				Date.now = real;
+			}
+		});
+
+		it("is not set by a captain's question or a turn without a question", async () => {
+			classifier.answer = toHelm;
+			await pi.emit("agent_end", { type: "agent_end", messages: [{ role: "toolResult", content: [] }] });
+			await ends("All sent.");
+			classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+			assert.equal((await pi.input("yes")).action, "handled");
+			assert.equal(world.sends.length, 1);
+		});
+	});
+
 	it("escalates when the classifier is unavailable, recording why", async () => {
 		assert.equal((await pi.input("fix the thing")).action, "continue");
 		const logged = await waitFor(() => decisions()[0]);

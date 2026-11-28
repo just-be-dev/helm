@@ -125,9 +125,17 @@ first step that decides wins.
 2. **Explicit address**: `@captain …`, or `captain=Name …`. A message that mentions two or more
    captains at the start of sentences or lines is [split](#one-message-for-several-captains)
    between them.
-3. **Classifier**: one fast model call that scores the captains. Only used if one is set up
+   (A message addressed this way also ends step 3's follow-up, below.)
+3. **Follow-up to Dispatch's own question**: when the Dispatch model's last reply ended with a
+   question ("Should I make the directory first?") less than 30 minutes ago, your next
+   unaddressed message goes to the Dispatch model, not a captain: "Yes" answers Dispatch. The
+   classifier still runs and its scores go into the hint, so "Yes, and also tell Helm X" can be
+   split: Dispatch acts on the yes and forwards X (`helm_route_split`). One message uses the
+   question up. A captain's question does not set it (those replies are matched to the captain
+   by the classifier, which knows who spoke last).
+4. **Classifier**: one fast model call that scores the captains. Only used if one is set up
    ([setup](#the-clef-classifier-through-cloudflare-ai-gateway)).
-4. **Escalation**: the Dispatch model takes the turn and decides, with a hidden hint describing why
+5. **Escalation**: the Dispatch model takes the turn and decides, with a hidden hint describing why
    the router didn't.
 
 A wrong confident route costs you more than a question, so every doubt escalates.

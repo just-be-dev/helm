@@ -157,6 +157,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : captainCompletions(dispatch, prefix)),
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
+			dispatch.clearPendingQuestion();
 			const { first, rest } = splitFirst(args);
 			const { mode, text: typed } = takeMode(rest);
 			// Pi hands a command only its text: images come as file paths in it (pasted or dragged in

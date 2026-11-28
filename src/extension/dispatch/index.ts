@@ -119,6 +119,7 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 	});
 
 	// Pi has appended everything it held during the run: a deferred cursor save can go now.
+	pi.on("agent_end", (event) => dispatch.onAgentEnd(event.messages));
 	pi.on("agent_settled", (_event, ctx) => dispatch.onSettled(ctx));
 
 	helm.onShutdown(() => {
