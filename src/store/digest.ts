@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	type CaptainDigest,
+	type CommandProposal,
 	DIGEST_DONE_MAX,
 	DIGEST_HEADLINE_MAX,
 	type Digest,
@@ -24,8 +25,18 @@ export function newDigestItemId(): string {
 	return randomUUID().slice(0, 8);
 }
 
-/** Item fields helmd owns (`askedAt`, `answer`): only taken from a stored digest, never from a captain's input. */
-type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer">>;
+/**
+ * Item fields helmd owns (`askedAt`, `answer`, `command`): only taken from a stored digest, never
+ * from a captain's input.
+ */
+type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command">>;
+
+function copyCommand(command: CommandProposal): CommandProposal {
+	const out: CommandProposal = { ...command };
+	if (command.run) out.run = { ...command.run };
+	if (command.declined) out.declined = { ...command.declined };
+	return out;
+}
 
 function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): DigestItem[] {
 	return (items ?? [])
@@ -41,6 +52,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (item.allowText === false && out.options) out.allowText = false;
 			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
+			if (keepOwned && item.command) out.command = copyCommand(item.command);
 			return out;
 		});
 }
@@ -65,6 +77,8 @@ function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, 
 		if (out.allowText === undefined && prev.allowText === false && out.options) out.allowText = false;
 		if (prev.answer && prev.text === item.text) out.answer = { ...prev.answer };
 		else delete out.answer;
+		// A proposed command stays what it is, whatever the captain's digest says (keyed by id).
+		if (prev.command) out.command = copyCommand(prev.command);
 		return out;
 	});
 }
@@ -131,6 +145,7 @@ export function leftNeedsYou(
 				resolvedAt: now,
 			};
 			if (item.answer) record.answer = { ...item.answer };
+			if (item.command) record.command = copyCommand(item.command);
 			if (item.askedAt) record.askedAt = item.askedAt;
 			return record;
 		});
@@ -143,9 +158,17 @@ export function answerSummary(answer: Pick<NeedsYouAnswer, "option" | "text">): 
 	return answer.option ?? text;
 }
 
+/** " — proposed command", ", running", ", exit 0"; empty for other items. */
+function commandNote(command: CommandProposal | undefined): string {
+	if (!command) return "";
+	const run = command.run;
+	if (!run) return " — proposed command";
+	return run.exitCode === undefined ? " — proposed command, running" : ` — proposed command, exit ${run.exitCode}`;
+}
+
 function renderItem(item: DigestItem): string {
 	const refs = [item.threadId ? `\`${item.threadId}\`` : "", item.link ? `<${item.link}>` : ""].filter(Boolean);
-	const answered = item.answer ? ` — answered: ${answerSummary(item.answer)}` : "";
+	const answered = item.answer ? ` — answered: ${answerSummary(item.answer)}` : commandNote(item.command);
 	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}${answered}`;
 }
 

@@ -313,6 +313,27 @@ describe("captain module", () => {
 		);
 	});
 
+	it("propose_command sends the command verbatim with an absolute cwd, and says it waits for the user", async () => {
+		const { text } = await runTool(api.tools, "propose_command", {
+			command: "mise run cloudflare:profile",
+			why: "Rotate the leaked tokens",
+			cwd: "sub/dir",
+			shareOutput: false,
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			command: "mise run cloudflare:profile",
+			why: "Rotate the leaked tokens",
+			cwd: join(process.cwd(), "sub/dir"),
+			shareOutput: false,
+		});
+		assert.match(text, /Proposed as needs-you item c1/);
+		await runTool(api.tools, "propose_command", { command: "ls", why: "w", cwd: "~/x" });
+		const lastCwd = () => (helm.calls.at(-1)?.params as { cwd?: string } | undefined)?.cwd;
+		assert.equal(lastCwd(), "~/x", "~ is helmd's to expand");
+		await runTool(api.tools, "propose_command", { command: "ls", why: "w" });
+		assert.equal(lastCwd(), process.cwd(), "default: the tool's cwd");
+	});
+
 	it("schedule sets, lists, and cancels", async () => {
 		const set = await runTool(api.tools, "schedule", {
 			action: "set",

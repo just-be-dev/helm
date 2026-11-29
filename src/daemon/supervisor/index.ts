@@ -7,6 +7,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { ActivityTracker } from "./activity.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
 import { registerArtifactHandlers } from "./artifact-handlers.ts";
+import { registerCommandHandlers } from "./commands.ts";
 import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers } from "./handlers.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -19,6 +20,8 @@ export type { Actor, SupervisorOptions } from "./supervisor.ts";
 export { Supervisor } from "./supervisor.ts";
 
 export interface SupervisorPluginOptions extends SupervisorOptions {
+	/** How often proposed commands' result directories are checked (default 1000 ms). */
+	commandPollMs?: number;
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */
 	onReady?: (parts: {
 		supervisor: Supervisor;
@@ -37,8 +40,13 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			now: supervisor.options.now,
 			tickMs: supervisor.options.schedulerTickMs,
 		});
-		registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
+		const handlers = registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
 		registerArtifactHandlers(ctx, supervisor);
+		const offCommands = registerCommandHandlers(ctx, {
+			digests,
+			notify: handlers.notifyThread,
+			...(options.commandPollMs !== undefined ? { pollMs: options.commandPollMs } : {}),
+		});
 		const activity = new ActivityTracker(ctx.store);
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
 		const offActivity = registerActivityHandlers(ctx, activity);
@@ -67,6 +75,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		options.onReady?.({ supervisor, scheduler, digests, activity, ctx });
 		return async (shutdown) => {
 			off();
+			offCommands();
 			offBusy();
 			offRecycle();
 			offDrain();

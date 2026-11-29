@@ -21,6 +21,7 @@ import {
 	type Weekday,
 } from "../../protocol/model.ts";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
+import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
@@ -528,6 +529,7 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		crewArchive(ctx),
 		digestSet(ctx),
 		needsYou(ctx),
+		proposeCommand(ctx),
 		schedule(ctx),
 		captainList(ctx),
 		captainDigest(ctx),
@@ -547,6 +549,7 @@ export const CAPTAIN_TOOL_NAMES = [
 	"crew_archive",
 	"digest_set",
 	"needs_you",
+	COMMAND_TOOL_NAME,
 	"schedule",
 	"captain_list",
 	"captain_digest",

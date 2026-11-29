@@ -8,6 +8,7 @@ import type { ImageRef } from "./attachments.ts";
 import type { PendingRestart } from "./methods.ts";
 import type {
 	Captain,
+	CommandProposal,
 	DeliveryMode,
 	DeliveryOutcome,
 	Digest,
@@ -189,6 +190,22 @@ export interface DigestChangedEvent extends EventBase {
 	resolved?: NeedsYouRecord[];
 }
 
+/**
+ * A proposed command (`DigestItem.command`, DESIGN.md "Proposed commands") changed: proposed by a
+ * thread, started (the user clicked Run), ended (the run's exit status came back), declined by
+ * the user, or cancelled (the terminal could not be opened; the item is open again). The record
+ * of who proposed what, when, and how it ended.
+ */
+export interface CommandChangedEvent extends EventBase {
+	type: "command.changed";
+	captainId: string;
+	/** The proposing thread. */
+	threadId: string;
+	itemId: string;
+	phase: "proposed" | "started" | "ended" | "declined" | "cancelled";
+	command: CommandProposal;
+}
+
 export interface ScheduleFiredEvent extends EventBase {
 	type: "schedule.fired";
 	captainId: string;
@@ -267,7 +284,8 @@ export type HelmEvent =
 	| DevReloadEvent
 	| WorkChangedEvent
 	| ArtifactPublishedEvent
-	| OutputAddedEvent;
+	| OutputAddedEvent
+	| CommandChangedEvent;
 
 export type HelmEventType = HelmEvent["type"];
 
@@ -290,6 +308,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"work.changed",
 	"artifact.published",
 	"output.added",
+	"command.changed",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

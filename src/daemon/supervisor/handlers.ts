@@ -185,7 +185,13 @@ function mergeCrewModels(base: CrewModelPolicy, patch: unknown): CrewModelPolicy
 
 // ------------------------------------------------------------ the handlers
 
-export function registerSupervisorHandlers(ctx: DaemonContext, parts: SupervisorParts): void {
+/** What other handler modules use of these (the proposed commands' notes, `commands.ts`). */
+export interface SupervisorHandlers {
+	/** Deliver a `[helm]` note to a thread: a captain's through `captain.message`, a crew thread's directly. */
+	notifyThread: (thread: Thread, text: string) => Promise<void>;
+}
+
+export function registerSupervisorHandlers(ctx: DaemonContext, parts: SupervisorParts): SupervisorHandlers {
 	const { supervisor: sup, digests, scheduler } = parts;
 	const store = ctx.store;
 	const reg = ctx.handlers;
@@ -1048,6 +1054,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		}
 		const item = store.getDigest(captain.id).needsYou.find((i) => i.id === itemId);
 		if (!item) throw notFound(`needs-you item ${itemId} of captain ${captain.id}`);
+		if (item.command)
+			throw invalidParams(`item ${itemId} is a proposed command: run or decline it (command.run, command.decline)`);
 		const answer = checkNeedsYouAnswer(item, params.option, params.text);
 		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		const messageId = params.messageId || `a-${randomUUID()}`;
@@ -1197,6 +1205,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		}
 		return result;
 	});
+
+	return {
+		notifyThread: async (thread, text) => {
+			if (thread.role === "captain") {
+				await sendToCaptain(captainOrThrow(thread.captainId), text, { fromUser: false });
+				return;
+			}
+			await sup.deliver(thread.id, { text, source: "system" });
+		},
+	};
 }
 
 /** Longest answer text `needsYou.answer` accepts. */

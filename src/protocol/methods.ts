@@ -84,6 +84,8 @@ import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
 	Captain,
 	CaptainDigest,
+	CommandProposal,
+	CommandShell,
 	CaptainLimits,
 	CrewKind,
 	CrewModelPolicy,
@@ -709,6 +711,85 @@ export interface NeedsYouHistoryResult {
 	records: NeedsYouRecord[];
 }
 
+// ---------------------------------------------------------------- proposed commands
+
+/**
+ * Propose a shell command for the user to run (DESIGN.md "Proposed commands"). helmd adds a
+ * needs-you item with `command` to the captain's digest (the proposing thread's captain). Nothing
+ * runs until the user clicks Run (`command.run`). The result (exit status, and the output's last
+ * lines when `shareOutput`) or the user's decline goes back to the proposing thread as a `[helm]`
+ * note, and the item resolves by itself.
+ */
+export interface CommandProposeParams {
+	/** Exactly what runs: one script, may span lines. At most `COMMAND_MAX_CHARS`. */
+	command: string;
+	/** Why it is needed, for the user. At most `COMMAND_WHY_MAX_CHARS`. */
+	why: string;
+	/**
+	 * The directory to run in (absolute, or `~/…`). Default: the proposing thread's directory. A
+	 * directory that does not exist falls back to the home directory with a note on the card.
+	 */
+	cwd?: string;
+	/** The item's one-line text. Default: "Run `<first line of the command>`". */
+	title?: string;
+	/** Whether the output's last lines come back with the exit status. Default true. */
+	shareOutput?: boolean;
+	/** The interpreter. Default `zsh`. */
+	shell?: CommandShell;
+	/** cli only: the thread that proposes (captains and crew always propose as themselves). */
+	threadId?: string;
+}
+export interface CommandProposeResult {
+	captainId: string;
+	item: DigestItem;
+	digest: Digest;
+}
+
+/**
+ * The user clicked Run on a proposed command. `command` is the text the user saw and must equal
+ * the proposal's, so nothing but what was shown runs. helmd records the run, makes a private
+ * result directory, and returns the directory to run in; the caller (the Helm app) opens the
+ * command in the user's terminal with a wrapper that writes the exit status (and, when shared, a
+ * transcript) into `run.resultDir`, which helmd watches. A run already started is refused.
+ */
+export interface CommandRunParams {
+	captainId?: string;
+	itemId: string;
+	command: string;
+}
+export interface CommandRunResult {
+	captainId: string;
+	item: DigestItem;
+	command: CommandProposal;
+}
+
+/**
+ * The run of `command.run` could not start (the terminal would not open): the item is open
+ * again, and the proposer is not told. `error` is logged with the event.
+ */
+export interface CommandCancelParams {
+	captainId?: string;
+	itemId: string;
+	error?: string;
+}
+export interface CommandCancelResult {
+	captainId: string;
+	item: DigestItem;
+}
+
+/** The user declined a proposed command: the proposer gets a `[helm]` note, the item is dropped. */
+export interface CommandDeclineParams {
+	captainId?: string;
+	itemId: string;
+	/** The user's reason, passed on. */
+	text?: string;
+}
+export interface CommandDeclineResult {
+	captainId: string;
+	command: CommandProposal;
+	digest: Digest;
+}
+
 // ---------------------------------------------------------------- schedules
 
 export interface ScheduleSetParams {
@@ -854,6 +935,10 @@ export interface HelmMethods {
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
 	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
 	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
+	"command.propose": { params: CommandProposeParams; result: CommandProposeResult };
+	"command.run": { params: CommandRunParams; result: CommandRunResult };
+	"command.cancel": { params: CommandCancelParams; result: CommandCancelResult };
+	"command.decline": { params: CommandDeclineParams; result: CommandDeclineResult };
 
 	"schedule.set": { params: ScheduleSetParams; result: ScheduleSetResult };
 	"schedule.list": { params: ScheduleListParams; result: ScheduleListResult };
@@ -954,6 +1039,13 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,
 	"needsYou.history": USER_CAPTAIN,
+	// Proposed commands (DESIGN.md "Proposed commands"): agents propose; only the user's own
+	// clients run or decline. Run is the app's (it opens the terminal), never Dispatch's: Dispatch
+	// hosts a model, and nothing may run without the user's click.
+	"command.propose": ["cli", "captain", "crew"],
+	"command.run": ["cli"],
+	"command.cancel": ["cli"],
+	"command.decline": USER,
 
 	"schedule.set": USER_CAPTAIN,
 	"schedule.list": USER_CAPTAIN,
