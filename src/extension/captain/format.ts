@@ -5,6 +5,7 @@
 import { formatModelRef } from "../../protocol/config.ts";
 import type { CaptainInfo, ThreadReadResult } from "../../protocol/methods.ts";
 import type { DeliveryOutcome, Digest, DigestItem, Schedule, ScheduleSpec, Thread } from "../../protocol/model.ts";
+import { formatCostSplit } from "../../protocol/usage.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";
 
 /** Longest tool output text (characters); Pi's own tools stop at 50 KB. */
@@ -59,7 +60,7 @@ export function formatThreadDetail(thread: Thread): string {
 		`state: ${stateText(thread)}`,
 		`model: ${formatModelRef(thread.model)}${thread.kind ? ` (${thread.kind})` : ""}, thinking ${thread.thinking}`,
 		`where: ${placeText(thread)}`,
-		`turns: ${thread.usage.turns}, cost $${thread.usage.costUsd.toFixed(2)}`,
+		`turns: ${thread.usage.turns}, cost ${formatCostSplit(thread.usage.costUsd, thread.usage.subscriptionUsd)}`,
 	];
 	if (thread.lastTurnAt) lines.push(`last turn: ${thread.lastTurnAt}`);
 	return lines.join("\n");

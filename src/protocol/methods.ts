@@ -86,7 +86,7 @@ import type {
 	SettingsSetProjectsRootParams,
 	SettingsSetCredentialsResult,
 } from "./settings.ts";
-import type { UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 import type {
 	CharterChoiceBy,
@@ -882,6 +882,7 @@ export interface HelmMethods {
 	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
 	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
 	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
+	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
 	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
 }
@@ -987,6 +988,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"activity.unsubscribe": USER,
 	// Spend analysis (the app's Costs view, `helm costs`, Dispatch's /costs). The user's views only.
 	"usage.summary": USER,
+	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
+	"usage.limits": USER,
 	// A captain's rolling summary of recent work (the app's captain pane, `helm captain recent`,
 	// Dispatch's /recent). The user's views, and the captain itself (its own only: memory after a
 	// compaction). Never crew.

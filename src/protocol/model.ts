@@ -135,7 +135,10 @@ export interface ThreadUsage {
 	outputTokens: number;
 	cacheReadTokens?: number;
 	cacheWriteTokens?: number;
+	/** At API prices: real spend plus the API-equivalent of calls on a subscription login. */
 	costUsd: number;
+	/** Part of `costUsd` covered by a subscription login (not billed). Absent: none, or an older helmd. */
+	subscriptionUsd?: number;
 }
 
 export interface WorktreeInfo {

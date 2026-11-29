@@ -514,8 +514,13 @@ pub fn costs(s: &mut App) {
     let haiku = "anthropic/claude-haiku-5-5";
     let summary = json!({
         "range": "7d", "since": "2026-11-19T05:00:00.000Z", "until": "2026-11-25T17:20:00.000Z",
-        "total": t(1480, 624_214, 1_091_456, 206_071_914, 6_254_463, 93.57),
+        "total": with(t(1480, 624_214, 1_091_456, 206_071_914, 6_254_463, 93.57), json!({ "subscriptionUsd": 70.48, "apiUsd": 22.41 })),
         "cacheReadShare": 0.968,
+        "byBilling": [
+            with(json!({ "billing": "subscription", "subscriptionUsd": 70.48 }), t(1192, 610_192, 852_776, 158_889_791, 4_597_428, 70.48)),
+            with(json!({ "billing": "api", "apiUsd": 22.41 }), t(271, 9022, 238_680, 47_182_123, 1_657_035, 22.41)),
+            with(json!({ "billing": "other" }), t(17, 0, 0, 0, 0, 0.68))
+        ],
         "byRole": [
             with(json!({ "role": "dispatch" }), t(19, 72, 5365, 87_819, 245_202, 0.68)),
             with(json!({ "role": "captain" }), t(178, 621_246, 88_569, 19_555_431, 2_210_443, 19.22)),
@@ -569,6 +574,17 @@ pub fn costs(s: &mut App) {
     });
     s.view = View::Costs;
     s.costs.apply(serde_json::from_value(summary).unwrap());
+    s.costs.limits = serde_json::from_value(json!({ "logins": [{
+        "charterId": "work", "charterName": "Work", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
+        "account": "me@example.com", "fetchedAt": "2026-11-25T17:20:00.000Z",
+        "windows": [
+            { "id": "five_hour", "label": "5-hour", "utilization": 42,
+              "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 3 * 3_600_000 + 20 * 60_000) },
+            { "id": "seven_day", "label": "weekly", "utilization": 81,
+              "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 4 * 86_400_000 + 6 * 3_600_000) }
+        ]
+    }]}))
+    .ok();
     if let Some(st) = s.status.as_mut() {
         st.usage.cost_usd = 92.89;
     }

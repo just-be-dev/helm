@@ -19,7 +19,7 @@ import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
-import { formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
+import { formatSubscriptionLimits, formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
 import { formatWorkSummary } from "../../protocol/work.ts";
 import { DISPATCH_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";
 import { PiRegistryClassifier } from "./classifier.ts";
@@ -228,7 +228,12 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 			try {
 				const client = await dispatch.client();
 				const summary = await client.request("usage.summary", { range, topThreads: 5 });
-				say(ctx, formatUsageSummary(summary, { captains: 3, threads: 5, trend: false }).trimEnd());
+				const limits = await client.request("usage.limits", {}).catch(() => undefined);
+				const allowance = limits ? formatSubscriptionLimits(limits) : "";
+				say(
+					ctx,
+					`${formatUsageSummary(summary, { captains: 3, threads: 5, trend: false })}${allowance ? `\n${allowance}` : ""}`.trimEnd(),
+				);
 			} catch (error) {
 				say(ctx, `/costs failed: ${errorText(error)}`, "error");
 			}

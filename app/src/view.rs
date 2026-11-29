@@ -180,6 +180,17 @@ fn money(usd: f64) -> String {
     if usd < 0.005 { "$0".into() } else { format!("${usd:.2}") }
 }
 
+/// A thread's cost, saying how much a subscription covers: "$4.10", "$4.10 sub" (all on a
+/// subscription login, API-equivalent), "$0.20 API + $3.90 sub".
+fn usage_money(u: &crate::protocol::Usage) -> String {
+    let sub = u.subscription_usd.clamp(0.0, u.cost_usd.max(0.0));
+    if sub < 0.005 {
+        return money(u.cost_usd);
+    }
+    let api = u.cost_usd - sub;
+    if api < 0.005 { format!("{} sub", money(sub)) } else { format!("{} API + {} sub", money(api), money(sub)) }
+}
+
 // ---------------------------------------------------------------- sidebar
 
 fn sidebar(s: &App, k: &Kit) -> El {
@@ -315,7 +326,7 @@ fn footer(s: &App, k: &Kit) -> El {
                 .gap(4.0)
                 .center_y()
                 .child(ui::line(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint)))
-                .child(cost_counter(s, k, st.usage.cost_usd)),
+                .child(cost_counter(s, k, &st.usage)),
         );
     }
     // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
@@ -342,13 +353,18 @@ fn footer(s: &App, k: &Kit) -> El {
 }
 
 /// The spend so far; a click opens the Costs view.
-fn cost_counter(s: &App, k: &Kit, usd: f64) -> El {
+fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::Usage) -> El {
+    let usd = usage.cost_usd;
     let open = s.view == View::Costs;
     row()
         .key("nav-costs")
         .role("button")
         .label(format!("Cost analysis ({} spent)", money(usd)))
-        .help("Cost analysis: what the spend went to")
+        .help(if usage.subscription_usd >= 0.005 {
+            format!("Cost analysis: what the spend went to; {} of it API-equivalent, covered by subscription", money(usage.subscription_usd))
+        } else {
+            "Cost analysis: what the spend went to".to_string()
+        })
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .gap(4.0)
@@ -1505,7 +1521,7 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     }
     title = title
         .child(el().grow(1.0))
-        .child(ui::line(text(format!("{} · {}", t.state_label(), money(t.usage.cost_usd))).font(k.ty.small).color(k.c.text_faint)));
+        .child(ui::line(text(format!("{} · {}", t.state_label(), usage_money(&t.usage))).font(k.ty.small).color(k.c.text_faint)));
     let sub = t.needs.clone().or_else(|| t.error.clone()).or_else(|| t.last_reply.clone()).or_else(|| t.task.clone()).unwrap_or_default();
     let mut c = col()
         .key(format!("thread-{}", t.id))
@@ -1569,7 +1585,7 @@ fn inspector(s: &App, k: &Kit) -> El {
     let role = thread.map_or("", |t| t.role.as_str());
     let mut meta = col().key("thread-meta").w_full().gap(2.0).px(12.0).pb(8.0);
     if let Some(t) = thread {
-        let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
+        let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, usage_money(&t.usage));
         meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
@@ -1706,6 +1722,14 @@ fn clip(t: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thread_cost_says_what_a_subscription_covers() {
+        let u = |cost_usd, subscription_usd| crate::protocol::Usage { cost_usd, subscription_usd, ..Default::default() };
+        assert_eq!(super::usage_money(&u(4.1, 0.0)), "$4.10");
+        assert_eq!(super::usage_money(&u(4.1, 4.1)), "$4.10 sub");
+        assert_eq!(super::usage_money(&u(4.1, 3.9)), "$0.20 API + $3.90 sub");
+    }
+
     #[test]
     fn one_line_flattens_and_clips_with_an_ellipsis() {
         let t = "a  b\n\nc ".repeat(100);
