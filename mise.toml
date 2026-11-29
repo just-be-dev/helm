@@ -108,8 +108,6 @@ for scene in dispatch mention stream activity needs cards commands captain resta
     size=""; [ "$scene" = cards ] && size="--size 1180x1000"
     # The costs scene is a long page: a tall window shows all of it.
     [ "$scene" = costs ] || [ "$scene" = long-costs ] && size="--size 1180x1500"
-    # Recent work sits below the captain's header: a taller window shows the expanded entry.
-    [ "$scene" = recent ] || [ "$scene" = long-recent ] && size="--size 1180x1400"
     ./target/release/helm-app --scene "$scene" --theme "$theme" $size --settle --snap "target/snaps/$scene-$theme.png" >/dev/null
   done
 done

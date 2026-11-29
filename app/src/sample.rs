@@ -869,76 +869,34 @@ pub fn thread_captain(s: &mut App) {
     s.inspector.set_open(true);
 }
 
-/// Board's "Recent work" (`work.recent` with context): three pieces of work, the first expanded.
+/// Board's "Recent work" (`work.recent`): the recap paragraph of what shipped lately.
 fn recent_work() -> crate::protocol::WorkRecent {
     serde_json::from_value(json!({
         "pending": 1, "running": false,
-        "summary": { "captainId": "board", "updatedAt": "2026-11-24T17:45:00Z", "throughSeq": 120,
-            "earlier": "Set up the shop's e2e suite on CI (board-1) and removed the unused checkout feature flag (merged 4c1d2e0).",
-            "entries": [
-                { "id": "w-3", "title": "Flaky checkout e2e test", "status": "waiting", "outcome": "waiting for your merge call",
-                  "summary": "You reported the checkout e2e test failing about one CI run in five. board-3 found the submit click raced the payment iframe; it now waits for the iframe's load event and retries once. CI passed three times in a row.",
-                  "startedAt": "2026-11-24T17:30:00Z", "updatedAt": "2026-11-24T17:40:00Z", "costUsd": 0.94,
-                  "sources": { "logIds": ["e1", "e2", "e3", "e4"], "messageIds": ["m1"], "threadIds": ["board-3"], "needsYouIds": ["n1"], "commits": ["5be21f0"] },
-                  "context": {
-                    "asks": [{ "id": "e1", "seq": 1, "time": "2026-11-24T17:30:00Z", "kind": "ask", "text": "the checkout e2e test keeps failing on CI, can you look?" }],
-                    "briefs": [{ "id": "e2", "seq": 2, "time": "2026-11-24T17:30:30Z", "kind": "crew_start", "threadId": "board-3", "threadName": "Fix flaky checkout test",
-                                 "text": "Goal: the checkout e2e test fails about one run in five on CI. Find out why and fix it on this branch. Run it 20 times before reporting." }],
-                    "decisions": [{ "id": "e4", "seq": 4, "time": "2026-11-24T17:40:00Z", "kind": "needs_you", "itemId": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green." }],
-                    "latest": { "id": "e3", "seq": 3, "time": "2026-11-24T17:39:00Z", "kind": "crew_report", "threadId": "board-3", "threadName": "Fix flaky checkout test",
-                                "text": "Done: waits for the iframe's load event and retries the submit once; 20 of 20 runs pass. Committed 5be21f0 on helm/board-3." } } },
-                { "id": "w-2", "title": "Date picker upgrade", "status": "in_progress", "outcome": "board-4 running",
-                  "summary": "You asked to move to react-day-picker v9 before the holiday freeze. board-4 is fixing the breaking changes on Sonnet.",
-                  "updatedAt": "2026-11-24T17:20:00Z", "costUsd": 0.31,
-                  "sources": { "logIds": ["e5"], "messageIds": [], "threadIds": ["board-4"], "needsYouIds": [], "commits": [] } },
-                { "id": "w-1", "title": "Cart rounding question", "status": "done", "outcome": "answered: no change needed",
-                  "summary": "You asked whether the cart rounds per line or per order. Per order, as the tax rules require; nothing changed.",
-                  "updatedAt": "2026-11-23T09:10:00Z",
-                  "sources": { "logIds": ["e0"], "messageIds": ["m0"], "threadIds": [], "needsYouIds": [], "commits": [] } }
-            ] }
+        "summary": { "captainId": "board", "updatedAt": "2026-11-24T17:45:00Z",
+            "recap": "The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI passed three runs in a row. Before that the shop's e2e suite moved onto CI and the unused checkout feature flag was removed." }
     }))
     .unwrap()
 }
 
-/// A captain's pane with its "Recent work" section, one entry expanded (no inspector).
+/// A captain's pane with its "Recent work" paragraph (no inspector).
 pub fn recent(s: &mut App) {
     captain(s);
     s.thread = None;
     s.inspector.set_open(false);
     s.recent.by_captain.insert("board".into(), recent_work());
-    s.recent.open.insert("board/w-3".into());
 }
 
-/// Recent work with long titles, outcomes, quotes and ids: everything must wrap or cut.
+/// A recap with long words and a long error: everything must wrap or cut.
 pub fn long_recent(s: &mut App) {
     recent(s);
     let mut r = recent_work();
     if let Some(summary) = r.summary.as_mut() {
-        summary.earlier = format!("{LONG_Q} {LONG_TOKEN}");
-        for e in summary.entries.iter_mut() {
-            e.title = format!("{LONG_Q} {LONG_TOKEN}");
-            e.outcome = Some(LONG_TOKEN.into());
-            e.summary = format!("{LONG_Q} {LONG_TOKEN}");
-            e.sources.thread_ids.push(LONG_TOKEN.into());
-            e.sources.commits.push(LONG_TOKEN.into());
-            if let Some(ctx) = e.context.as_mut() {
-                for q in ctx.asks.iter_mut().chain(ctx.briefs.iter_mut()).chain(ctx.decisions.iter_mut()) {
-                    q.text = format!("{LONG_Q} {LONG_TOKEN}");
-                    q.thread_id = Some(LONG_TOKEN.into());
-                    q.thread_name = Some(LONG_Q.into());
-                }
-            }
-        }
-        // Six entries: the list cuts at five behind "Show 1 more".
-        for n in 4..7 {
-            let mut extra = summary.entries[2].clone();
-            extra.id = format!("w-{n}");
-            summary.entries.push(extra);
-        }
+        summary.recap = Some(format!("{LONG_Q} {LONG_TOKEN} {LONG_Q}"));
     }
+    r.running = true;
     r.last_error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
     s.recent.by_captain.insert("board".into(), r);
-    s.recent.open.insert("board/w-2".into());
 }
 
 /// A captain's own settings page: charter (with its source), models, thinking, facts.
