@@ -12,10 +12,9 @@
  */
 
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
 import { readPid, socketAlive } from "../daemon/lock.ts";
-import { effectiveProjectsRoot } from "../daemon/projects.ts";
+import { join } from "node:path";
 import { MAIN_CHARTER_ID } from "../protocol/charters.ts";
 import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
@@ -23,6 +22,7 @@ import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { charterAgentDir, readCharters } from "../store/charters.ts";
+import { effectiveProjectsRoot } from "../daemon/projects.ts";
 import { loadConfig } from "../store/config.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";

@@ -14,12 +14,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { connectHelm, type HelmClient } from "../../src/client/index.ts";
-import { register as registerCaptain } from "../../src/extension/captain/index.ts";
-import { register as registerCrew } from "../../src/extension/crew/index.ts";
-import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
+import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import { registerDispatch } from "../../src/extension/dispatch/index.ts";
 import type { RouteScores } from "../../src/extension/dispatch/router.ts";
+import { register as registerCaptain } from "../../src/extension/captain/index.ts";
+import { register as registerCrew } from "../../src/extension/crew/index.ts";
 import {
 	HELM_MESSAGE,
 	type HelmNeedsYouDetails,
@@ -31,8 +31,8 @@ import { type FakePiChild, FakePiWorld, type FakeReply } from "../../src/pi-chil
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
 import type { Digest, Thread } from "../../src/protocol/model.ts";
-import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../captain/harness.ts";
 import { FakePi, testHelm } from "../dispatch/helpers.ts";
+import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../captain/harness.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
 

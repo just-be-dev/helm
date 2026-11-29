@@ -4,11 +4,10 @@
  */
 
 export * from "./activity.ts";
-export * from "./artifacts.ts";
 export * from "./attachments.ts";
 export * from "./auto-captain.ts";
-export * from "./config.ts";
 export * from "./dispatch.ts";
+export * from "./config.ts";
 export * from "./env.ts";
 export * from "./errors.ts";
 export * from "./events.ts";
@@ -20,3 +19,4 @@ export * from "./settings.ts";
 export * from "./usage.ts";
 export * from "./version.ts";
 export * from "./work.ts";
+export * from "./artifacts.ts";

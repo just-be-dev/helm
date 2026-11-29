@@ -15,8 +15,8 @@ import { chartersPlugin } from "../../src/daemon/charters/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
+import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 
 // Fake values only; none of these is a real credential.

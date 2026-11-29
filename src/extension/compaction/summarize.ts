@@ -6,8 +6,8 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { parseModelRef } from "../../protocol/config.ts";
-import type { SummaryRequest, SummaryResult } from "./controller.ts";
 import { buildSummaryPrompt, hasTemplate, SUMMARY_SYSTEM_PROMPT, TEMPLATE_NUDGE } from "./prompt.ts";
+import type { SummaryRequest, SummaryResult } from "./controller.ts";
 
 /** What the summariser needs from Pi's ExtensionContext. */
 export interface SummaryContext {

@@ -29,24 +29,24 @@ import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
-import { charterCommand } from "./charters.ts";
-import { cloudflareCommand } from "./cloudflare.ts";
+import { openDispatch } from "./dispatch.ts";
 import {
 	answerCommand,
+	dispatchCommand,
 	captainRecentCommand,
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
 	digestCommand,
-	dispatchCommand,
 	needsCommand,
 	sendCommand,
 	statusCommand,
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
+import { charterCommand } from "./charters.ts";
+import { cloudflareCommand } from "./cloudflare.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
-import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";

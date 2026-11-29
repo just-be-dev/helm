@@ -47,8 +47,8 @@ import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
-import { DispatchReloader } from "./reload.ts";
 import { RestartStatus } from "./restart.ts";
+import { DispatchReloader } from "./reload.ts";
 import {
 	decideRoute,
 	type EscalationReason,

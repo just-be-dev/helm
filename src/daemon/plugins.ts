@@ -2,9 +2,9 @@
  * The plugins helmd's entry point loads, in order. Tests pass their own list to startDaemon().
  */
 
+import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultChartersPlugin } from "./charters/index.ts";
 import type { DaemonPlugin } from "./context.ts";
-import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
