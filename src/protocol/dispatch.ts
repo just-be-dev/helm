@@ -20,6 +20,13 @@ export const DISPATCH_ITEM_TYPES = [
 	"helm-notice",
 ] as const;
 
+/**
+ * Custom message type of a user message the Dispatch extension held while offline: stored in
+ * the session without starting a turn (docs/DESIGN.md "Offline"); `dispatch.read` returns it as a
+ * `user` item.
+ */
+export const DISPATCH_HELD_TYPE = "helm-held";
+
 export type DispatchHostStatus = "stopped" | "starting" | "ready" | "error";
 
 /** A dialog the hosted Dispatch asked (Pi's extension UI `select` / `confirm` / `input` / `editor`). */
@@ -84,6 +91,12 @@ export interface DispatchItem {
 	/** Assistant messages that ended in an error or were aborted. */
 	stopReason?: string;
 	errorMessage?: string;
+	/**
+	 * Assistant messages: the error was a network error (`isNetworkError`). Dispatch retries the
+	 * turn when the network is back; clients show it as a muted note, not as a failure. Consecutive
+	 * ones (Pi's retries) are collapsed into the last.
+	 */
+	network?: true;
 	/** `helm` and `custom` items: the custom type (`helm-routed`, `helm-reply`, `helm-needs-you`, `helm-notice`). */
 	customType?: string;
 	/** `helm` items: the item's details (`HelmRoutedDetails`, … in src/extension/shared/messages.ts). */

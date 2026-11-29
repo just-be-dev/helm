@@ -32,6 +32,7 @@ import { cacheRetentionEnv, compactionSettings } from "../../protocol/config.ts"
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
+import { isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { charterChildEnv, readCharters } from "../../store/charters.ts";
@@ -46,6 +47,7 @@ import {
 	INTERRUPTED_CAPTAIN_NOTE,
 	INTERRUPTED_CREW_NOTE,
 	RESUME_AFTER_CANCELLED_RESTART_NOTE,
+	RESUME_AFTER_NETWORK_NOTE,
 	RESUME_AFTER_RESTART_NOTE,
 	type ReportItem,
 	reportMessage,
@@ -102,6 +104,11 @@ export interface SupervisorOptions {
 	 * charter's auth.json.
 	 */
 	billing?: (thread: Thread) => UsageBilling;
+	/**
+	 * After the network is back, how long to wait before the n-th network resume of a thread in a
+	 * row (the last one repeats). Default 0, 10 s, 30 s, 60 s, 120 s.
+	 */
+	networkResumeDelaysMs?: number[];
 }
 
 /** Delays between checks of a held thread whose holder is gone (the last one repeats). */
@@ -123,6 +130,15 @@ export const FORCE_STOP_MS = 1000;
  * starts in a row without one of its runs settling. Past it, only the user or a schedule wakes it.
  */
 export const MAX_RESTART_WAKES = 2;
+
+/**
+ * Network-resume limit: helm resumes a thread whose run failed on a network error at most this
+ * many times in a row (no run settling cleanly in between). Past it the thread goes to `error`
+ * and its captain is told, as for any other failure (docs/DESIGN.md "Offline").
+ */
+export const MAX_NETWORK_RESUMES = 5;
+
+const NETWORK_RESUME_DELAYS_MS = [0, 10_000, 30_000, 60_000, 120_000];
 
 /** What an interrupted run hands to the run that replaces it. */
 interface RunCarry {
@@ -202,6 +218,8 @@ class ThreadRunner {
 	 * replacement could not start: listed in the thread's next report.
 	 */
 	reportFiles: string[] = [];
+	/** Waits out the backoff before resuming after a network error (the network is back). */
+	networkTimer: NodeJS.Timeout | undefined;
 
 	constructor(id: string, pending: PendingState) {
 		this.id = id;
@@ -333,12 +351,18 @@ export class Supervisor {
 			now: options.now ?? (() => new Date()),
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
 			billing: options.billing ?? defaultBilling(ctx),
+			networkResumeDelaysMs: options.networkResumeDelaysMs ?? NETWORK_RESUME_DELAYS_MS,
 		};
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
 		this.watchdog = setInterval(() => this.checkRuns(), tick);
 		this.watchdog.unref();
+		this.offNetwork = ctx.network.onChange((status) => {
+			if (status.state === "online") this.onNetworkBack();
+		});
 	}
+
+	private offNetwork: (() => void) | undefined;
 
 	get isClosing(): boolean {
 		return this.closing;
@@ -419,6 +443,8 @@ export class Supervisor {
 			if (after.state === "error" && after.error) event.error = after.error;
 			if (after.state === "interrupted" && patch.pausedForRestart) event.restart = "paused";
 			if (after.state === "running" && patch.resumedAfterRestart) event.restart = "resumed";
+			if (after.state === "interrupted" && patch.waitingForNetwork) event.networkWait = "waiting";
+			if (after.state === "running" && before.waitingForNetwork) event.networkWait = "resumed";
 			this.ctx.publish(event);
 		}
 		return after;
@@ -548,6 +574,12 @@ export class Supervisor {
 		}
 
 		// No run in progress.
+		if (!this.ctx.network.online) {
+			// Offline: a run would only fail on the network. The message waits and goes out when it is back.
+			r.pending.inbox.push(d);
+			this.persist(r);
+			return "waiting";
+		}
 		if (r.pending.inbox.length > 0 || this.slots.isWaiting(r.id)) {
 			r.pending.inbox.push(d);
 			this.persist(r);
@@ -606,6 +638,16 @@ export class Supervisor {
 			!r.pending.inbox.some((d) => d.source === "user" || d.source === "schedule")
 		) {
 			// Restart-wake limit reached: reports and helm's own notes wait for the user or a schedule.
+			this.slots.cancel(r.id);
+			return false;
+		}
+
+		const fromUser = r.pending.inbox.some((d) => d.source === "user" || d.source === "schedule");
+		if (!fromUser && (!this.ctx.network.online || (thread.waitingForNetwork && r.networkTimer))) {
+			// Offline, or a resume after a network error waiting out its backoff: reports, resumes and
+			// helm's notes go when the network is back (onNetworkBack). A message from the user or a
+			// schedule goes now: if the network is still down it waits like any run, and if it gets
+			// through (a model on the LAN, a wrong guess) helmd learns it is online (noteSuccess).
 			this.slots.cancel(r.id);
 			return false;
 		}
@@ -715,7 +757,10 @@ export class Supervisor {
 			queuedSince: undefined,
 			pausedForRestart: undefined,
 			resumedAfterRestart: resumed ? new Date().toISOString() : undefined,
+			waitingForNetwork: undefined,
+			networkError: undefined,
 		});
+		this.clearNetworkTimer(r);
 		this.persist(r);
 
 		let disposition: Awaited<ReturnType<PiChild["prompt"]>>;
@@ -936,6 +981,8 @@ export class Supervisor {
 	async stopLocked(r: ThreadRunner, by: Actor, reason: "stop" | "release" = "stop"): Promise<void> {
 		// Stopped or released on purpose: a pause for a restart no longer resumes it by itself.
 		if (this.ctx.store.getThread(r.id)?.pausedForRestart) this.updateThread(r.id, { pausedForRestart: undefined });
+		// Nor does a wait for the network.
+		this.cancelNetworkWait(r);
 		if (this.slots.cancel(r.id) || r.pending.inbox.length > 0) {
 			// A stop keeps waiting messages for the next run; a release delivers them on reclaim.
 			if (reason === "stop") r.pending.deferred.push(...r.pending.inbox.splice(0));
@@ -1419,9 +1466,17 @@ export class Supervisor {
 		// Messages that Pi queued but never ran (a follow-up that raced the end of the run).
 		const stranded = await this.recoverStranded(r, run);
 		if (!r.run) r.pending.inflight = [];
-		// This run answered its user messages (a shutdown that cut it short keeps them for the next start).
+		// The run failed on a network error: it resumes once the network is back (up to the limit).
+		const networkWait =
+			!aborted &&
+			!this.closing &&
+			settled?.errorMessage !== undefined &&
+			isNetworkError(settled.errorMessage) &&
+			(r.pending.networkResumes ?? 0) < MAX_NETWORK_RESUMES;
+		// This run answered its user messages (a shutdown that cut it short keeps them for the next start,
+		// and a run that resumes after a network error answers them then).
 		const paused = run.abortReason === "restart";
-		if (!r.run && !(this.closing && aborted) && !paused) this.setRunUserIds(r, undefined);
+		if (!r.run && !(this.closing && aborted) && !paused && !networkWait) this.setRunUserIds(r, undefined);
 		this.persist(r);
 
 		const newRun = r.run !== undefined;
@@ -1443,10 +1498,30 @@ export class Supervisor {
 			return; // the interrupting message runs next (or failed and set the state itself)
 		}
 		if (this.closing && aborted) return; // shutdown cut it short: stays `running` → interrupted on restart
+		if (networkWait) {
+			// No report and no captain reply for the failed attempt; the resume continues the turn.
+			if (!newRun) {
+				this.slots.release(r.id);
+				r.pending.inbox.unshift(...stranded);
+				if (run.reportFiles.length > 0) r.reportFiles.push(...run.reportFiles.splice(0));
+				if (thread.state !== "archived") this.waitForNetwork(r, settled?.errorMessage ?? "network error");
+				else this.persist(r);
+			}
+			this.armIdleTimer(r);
+			return;
+		}
 		if (r.pending.restartWakes) {
 			delete r.pending.restartWakes; // a run settled: the restart-wake limit starts over
 			this.persist(r);
 		}
+		let networkNote = "";
+		if (r.pending.networkResumes) {
+			// Settled without waiting for the network: the network-resume limit starts over.
+			if (settled?.errorMessage && isNetworkError(settled.errorMessage))
+				networkNote = ` (helm resumed it ${r.pending.networkResumes} times after network errors and stopped there; send it a message to continue)`;
+			delete r.pending.networkResumes;
+			this.persist(r);
+		} else if (!settled?.errorMessage) this.ctx.network.noteSuccess();
 
 		let state: ThreadState;
 		const statePatch: Partial<Thread> = {};
@@ -1456,7 +1531,7 @@ export class Supervisor {
 			statePatch.error = this.timeoutMessage();
 		} else if (settled?.errorMessage && !settled.aborted) {
 			state = "error";
-			statePatch.error = settled.errorMessage;
+			statePatch.error = settled.errorMessage + networkNote;
 		} else if (r.ask) {
 			state = "needs_input";
 			statePatch.needs = r.ask;
@@ -1778,6 +1853,7 @@ export class Supervisor {
 		r.idleCompactTimer = undefined;
 		if (r.wakeRetryTimer) clearTimeout(r.wakeRetryTimer);
 		r.wakeRetryTimer = undefined;
+		this.clearNetworkTimer(r);
 	}
 
 	/** Turn timeouts and stalled children. */
@@ -1860,6 +1936,14 @@ export class Supervisor {
 		}
 		// Threads a draining restart paused resume with a note; their captains are not told.
 		this.resumePaused(RESUME_AFTER_RESTART_NOTE);
+		// Threads that waited for the network keep waiting (their resume note is in the inbox); the
+		// new helmd assumes it is online, so they resume now, and wait again if it is not.
+		for (const thread of this.ctx.store.listThreads()) {
+			if (!thread.waitingForNetwork) continue;
+			const r = this.runner(thread.id);
+			if (thread.heldBy) this.cancelNetworkWait(r);
+			else if (!r.pending.inbox.some((d) => d.network)) this.queueNetworkResume(r);
+		}
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread) continue;
@@ -1998,6 +2082,92 @@ export class Supervisor {
 		}
 	}
 
+	// ------------------------------------------------------------ network errors
+
+	/**
+	 * The thread's run failed on a network error: mark it waiting for the network (`interrupted`,
+	 * `waitingForNetwork`), queue the resume note, and ask the connectivity monitor to check. The
+	 * resume starts when the network is back (`onNetworkBack`, or at once when the check finds it
+	 * online), after the backoff for this attempt. Caller holds the lock.
+	 */
+	private waitForNetwork(r: ThreadRunner, error: string): void {
+		const line = networkErrorLine(error);
+		r.pending.networkResumes = (r.pending.networkResumes ?? 0) + 1;
+		this.queueNetworkResume(r);
+		this.log.warn(
+			`${r.id}: run failed on a network error (${line}); resuming it when the network is back (attempt ${r.pending.networkResumes} of ${MAX_NETWORK_RESUMES})`,
+		);
+		this.updateThread(r.id, {
+			state: "interrupted",
+			waitingForNetwork: new Date().toISOString(),
+			networkError: line,
+		});
+		void this.ctx.network.report(error).then((status) => {
+			if (status.state === "online") this.scheduleNetworkResume(r);
+		});
+	}
+
+	/** Put the network resume note first in the inbox (then what was deferred). */
+	private queueNetworkResume(r: ThreadRunner): void {
+		if (!r.pending.inbox.some((d) => d.network)) {
+			const resume: Delivery = {
+				text: RESUME_AFTER_NETWORK_NOTE,
+				mode: "queue",
+				source: "system",
+				time: new Date().toISOString(),
+				network: true,
+			};
+			r.pending.inbox.unshift(resume, ...r.pending.deferred.splice(0));
+		}
+		this.persist(r);
+	}
+
+	/** Start the resume after this thread's backoff (no-op when one is already scheduled). */
+	private scheduleNetworkResume(r: ThreadRunner): void {
+		if (this.closing || r.networkTimer || r.run) return;
+		if (!this.ctx.store.getThread(r.id)?.waitingForNetwork) return;
+		const delays = this.options.networkResumeDelaysMs;
+		const attempt = Math.max(1, r.pending.networkResumes ?? 1);
+		const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 0;
+		r.networkTimer = setTimeout(() => {
+			r.networkTimer = undefined;
+			this.background(r, "resume after a network error", async () => void (await this.drainLocked(r)));
+		}, delay);
+		r.networkTimer.unref?.();
+	}
+
+	private clearNetworkTimer(r: ThreadRunner): void {
+		if (r.networkTimer) clearTimeout(r.networkTimer);
+		r.networkTimer = undefined;
+	}
+
+	/** A stop, release or hold ends a wait for the network: nothing resumes by itself. */
+	private cancelNetworkWait(r: ThreadRunner): void {
+		this.clearNetworkTimer(r);
+		const before = r.pending.inbox.length;
+		r.pending.inbox = r.pending.inbox.filter((d) => !d.network);
+		const thread = this.ctx.store.getThread(r.id);
+		if (thread?.waitingForNetwork) this.updateThread(r.id, { waitingForNetwork: undefined, networkError: undefined });
+		if (before !== r.pending.inbox.length || r.pending.networkResumes) {
+			delete r.pending.networkResumes;
+			this.persist(r);
+		}
+	}
+
+	/** The connectivity monitor says the network is back: resume what waited for it, start what was held. */
+	private onNetworkBack(): void {
+		if (this.closing || this.draining !== "off") return;
+		for (const thread of this.ctx.store.listThreads()) {
+			if (thread.waitingForNetwork && !thread.heldBy) this.scheduleNetworkResume(this.runner(thread.id));
+		}
+		for (const r of this.runners.values()) {
+			if (r.networkTimer || r.run) continue;
+			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
+				this.background(r, "start after the network came back", async () => void (await this.drainLocked(r)));
+			}
+		}
+	}
+
 	// ------------------------------------------------------------ shutdown
 
 	/**
@@ -2010,6 +2180,7 @@ export class Supervisor {
 			: this.options.stopTimeoutMs;
 		const killWaitMs = options.force ? Math.min(this.options.killWaitMs, FORCE_STOP_MS) : this.options.killWaitMs;
 		this.closing = true;
+		this.offNetwork?.();
 		if (this.watchdog) clearInterval(this.watchdog);
 		this.watchdog = undefined;
 		for (const timer of this.holdChecks.values()) clearTimeout(timer);

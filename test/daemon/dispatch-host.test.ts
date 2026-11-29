@@ -124,6 +124,34 @@ describe("Dispatch host: transcript", () => {
 		assert.equal(result.lastEntryId, "e9");
 	});
 
+	it("network failures: flagged, Pi's retries collapsed to one, held messages read as the user's", () => {
+		const file = join(home, "s.jsonl");
+		const fail = (id: string, error: string) => ({
+			type: "message",
+			id,
+			message: { role: "assistant", content: [], stopReason: "error", errorMessage: error },
+		});
+		writeSession(file, [
+			{ type: "message", id: "n1", message: { role: "user", content: "status?" } },
+			fail("n2", "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com"),
+			fail("n3", "getaddrinfo ENOTFOUND api.anthropic.com"),
+			fail("n4", "ECONNRESET: The socket connection was closed unexpectedly."),
+			{ type: "custom_message", id: "n5", customType: "helm-held", content: "and now?", display: true },
+			{ type: "custom_message", id: "n6", customType: "helm-network-retry", content: "[helm] retry", display: false },
+			fail("n7", "401 invalid x-api-key"),
+		]);
+		const items = readDispatchTranscript(file).items;
+		assert.deepEqual(
+			items.map((i) => [i.entryId, i.role, i.network ?? false, i.text]),
+			[
+				["n1", "user", false, "status?"],
+				["n4", "assistant", true, ""],
+				["n5", "user", false, "and now?"],
+				["n7", "assistant", false, ""],
+			],
+		);
+	});
+
 	it("reads from a cursor, flags an unknown cursor, and survives a torn last line", () => {
 		const file = join(home, "s.jsonl");
 		writeSession(file, SAMPLE);

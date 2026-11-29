@@ -340,6 +340,40 @@ describe("usage limits: Claude subscription allowance", () => {
 		}
 	});
 
+	it("offline: keeps the last numbers and tells helmd's network monitor, quietly", async () => {
+		const { home, cleanup } = tempHome("helm-limoff-");
+		try {
+			const paths = helmPaths(home);
+			const dir = agentDir(home);
+			let offline = false;
+			const mock = mockFetch(() =>
+				offline
+					? new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND api.anthropic.com") })
+					: { status: 200, body: USAGE_ANSWER },
+			);
+			const now = Date.parse("2026-11-25T17:00:00Z");
+			const reported: unknown[] = [];
+			const reader = new SubscriptionLimitsReader(paths, {
+				env: { PI_CODING_AGENT_DIR: dir },
+				fetch: mock.fetch,
+				now: () => now,
+				onNetworkError: (error) => reported.push(error),
+			});
+			write(
+				join(dir, "auth.json"),
+				JSON.stringify({ "pi-sub-anthropic": { type: "oauth", access: FAKE_TOKEN, expires: now + 3_600_000 } }),
+			);
+			assert.equal((await reader.read()).logins[0]?.status, "ok");
+			offline = true;
+			const r = await reader.read({ refresh: true });
+			assert.equal(r.logins[0]?.status, "ok", "the cached numbers, not an error");
+			assert.equal(r.logins[0]?.windows[0]?.utilization, 42);
+			assert.equal(reported.length, 1);
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("covers every charter's logins, once per token", async () => {
 		const { home, cleanup } = tempHome("helm-lim2-");
 		try {

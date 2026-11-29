@@ -33,6 +33,27 @@ pub struct DaemonInfo {
     pub home: String,
     /// A restart helmd was asked for and has not done yet (scheduled, waiting, draining, pausing).
     pub pending_restart: Option<PendingRestart>,
+    /// Whether helmd reaches the network (src/protocol/network.ts); absent from an older helmd.
+    pub network: Option<NetworkStatus>,
+}
+
+/// `NetworkStatus` in src/protocol/network.ts: helmd's connectivity check.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NetworkStatus {
+    /// "online" or "offline".
+    pub state: String,
+    pub since: String,
+    /// The last network error, one line.
+    pub error: Option<String>,
+    /// While offline: when helmd checks again.
+    pub next_check_at: Option<String>,
+}
+
+impl NetworkStatus {
+    pub fn offline(&self) -> bool {
+        self.state == "offline"
+    }
 }
 
 /// `PendingRestart` in src/protocol/methods.ts. `phase`/`mode`/`deadline` are absent from a helmd
@@ -346,6 +367,10 @@ pub struct Thread {
     pub paused_for_restart: Option<String>,
     /// Its latest run began as the resume after such a pause.
     pub resumed_after_restart: Option<String>,
+    /// The last run failed on a network error; helmd resumes it once the network is back.
+    pub waiting_for_network: Option<String>,
+    /// That error, one line.
+    pub network_error: Option<String>,
     pub usage: Usage,
     pub updated_at: String,
 }
@@ -355,6 +380,7 @@ impl Thread {
     pub fn state_label(&self) -> String {
         match self.state.as_str() {
             "interrupted" if self.paused_for_restart.is_some() => "paused for restart".into(),
+            "interrupted" if self.waiting_for_network.is_some() => "waiting for network".into(),
             "running" if self.resumed_after_restart.is_some() => "running (resumed after restart)".into(),
             s => s.replace('_', " "),
         }
@@ -499,10 +525,19 @@ pub struct DispatchItem {
     pub is_error: bool,
     pub stop_reason: Option<String>,
     pub error_message: Option<String>,
+    /// Assistant messages: the error was a network error (Dispatch retries it when the network is back).
+    pub network: bool,
     pub custom_type: Option<String>,
     pub details: Option<Value>,
     /// User messages: their images (references into helmd's attachment store).
     pub images: Vec<ImageRef>,
+}
+
+impl DispatchItem {
+    /// An assistant message that only failed on the network (no words, no tool calls).
+    pub fn network_failure(&self) -> bool {
+        self.role == "assistant" && self.network && self.text.is_empty() && self.tool_calls.as_ref().is_none_or(|t| t.is_empty())
+    }
 }
 
 /// A stored image (src/protocol/attachments.ts `ImageRef`): `<HELM_HOME>/attachments/<id>.<ext>`.
@@ -588,6 +623,8 @@ pub struct HelmEvent {
     pub error: Option<String>,
     /// `digest.changed`: needs-you items that left the open list, as helmd recorded them.
     pub resolved: Vec<NeedsYouRecord>,
+    /// `network.changed`: helmd's connectivity check.
+    pub network: Option<NetworkStatus>,
     /// `artifact.published`: the artifact, at its new version.
     pub artifact: Option<Artifact>,
 }

@@ -15,6 +15,7 @@ import type { RoutingLog } from "../store/routing-log.ts";
 import type { HelmStore } from "../store/store.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { Logger } from "./log.ts";
+import type { NetworkMonitor } from "./network.ts";
 import type { HandlerRegistry } from "./registry.ts";
 
 /** The identified peer of one socket connection. */
@@ -73,6 +74,11 @@ export interface DaemonContext {
 	 * the Dispatch host register what they run; live reload and `daemon.restart` use it.
 	 */
 	readonly lifecycle: Lifecycle;
+	/**
+	 * The connectivity monitor (docs/DESIGN.md "Offline"): whether helmd can reach the provider,
+	 * checked when a call fails on a network error and with backoff while offline.
+	 */
+	readonly network: NetworkMonitor;
 }
 
 export interface RuntimeStats {

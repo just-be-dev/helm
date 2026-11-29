@@ -6,6 +6,7 @@
 import type { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
 import type { ImageRef } from "./attachments.ts";
 import type { PendingRestart } from "./methods.ts";
+import type { NetworkStatus } from "./network.ts";
 import type {
 	Captain,
 	CommandProposal,
@@ -130,6 +131,11 @@ export interface ThreadStateEvent extends EventBase {
 	 * after one (`running`).
 	 */
 	restart?: "paused" | "resumed";
+	/**
+	 * The run failed on a network error and the thread now waits for the network (`interrupted`,
+	 * `Thread.waitingForNetwork`), or its resume after that started (`running`).
+	 */
+	networkWait?: "waiting" | "resumed";
 }
 
 /** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
@@ -266,6 +272,14 @@ export interface WorkChangedEvent extends EventBase {
 	entries: number;
 }
 
+/** helmd's connectivity monitor saw the network go away or come back (docs/DESIGN.md "Offline"). */
+export interface NetworkChangedEvent extends EventBase {
+	type: "network.changed";
+	network: NetworkStatus;
+	/** When it came back: since when it was offline (ISO 8601). */
+	offlineSince?: string;
+}
+
 export type HelmEvent =
 	| DaemonStartedEvent
 	| DaemonStoppingEvent
@@ -283,6 +297,7 @@ export type HelmEvent =
 	| SettingsChangedEvent
 	| DevReloadEvent
 	| WorkChangedEvent
+	| NetworkChangedEvent
 	| ArtifactPublishedEvent
 	| OutputAddedEvent
 	| CommandChangedEvent;
@@ -306,6 +321,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"settings.changed",
 	"dev.reload",
 	"work.changed",
+	"network.changed",
 	"artifact.published",
 	"output.added",
 	"command.changed",

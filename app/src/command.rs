@@ -358,10 +358,27 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
     if let Some(e) = s.commands.error(captain_id, item_id) {
         body = body.child(ui::para(text(e.to_string()).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)));
     }
+    if let Some(note) = run_note(s.connected(), s.offline().is_some(), ph) {
+        body = body.child(ui::para(text(note).key(format!("{key}-offline")).font(k.ty.small).color(k.c.warning.icon)));
+    }
     if matches!(ph, Phase::Proposed | Phase::Running) {
         body = body.child(actions(s, k, key, captain_id, item_id, c, ph));
     }
     body
+}
+
+/// Why Run is off, or what to expect from it, while helmd or the network is away. helmd is local,
+/// so without the network Run still works (the command runs on this Mac); only the proposer's
+/// note waits for the network, and a command that needs it will likely fail.
+pub fn run_note(connected: bool, network_offline: bool, ph: Phase) -> Option<&'static str> {
+    match ph {
+        Phase::Proposed if !connected => Some("Not connected to helmd: Run and Decline wait until the app reconnects (Copy works)."),
+        Phase::Proposed if network_offline => {
+            Some("Offline: Run still works here, but a command that needs the network (a login, a download) will likely fail.")
+        }
+        Phase::Running if network_offline => Some("Offline: the result is recorded; the proposer hears it when the network is back."),
+        _ => None,
+    }
 }
 
 fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &CommandProposal, ph: Phase) -> El {
@@ -525,6 +542,16 @@ mod tests {
         let mut s = app_with(json!({}), true);
         s.run_proposed("ops", "nope");
         assert!(!s.commands.pending("ops", "nope"));
+    }
+
+    #[test]
+    fn run_notes_follow_helmd_and_the_network() {
+        assert_eq!(run_note(true, false, Phase::Proposed), None);
+        assert!(run_note(false, false, Phase::Proposed).unwrap().starts_with("Not connected to helmd"));
+        assert!(run_note(false, true, Phase::Proposed).unwrap().starts_with("Not connected"), "helmd first");
+        assert!(run_note(true, true, Phase::Proposed).unwrap().contains("Run still works"));
+        assert!(run_note(true, true, Phase::Running).unwrap().contains("when the network is back"));
+        assert_eq!(run_note(true, true, Phase::Ended(0)), None);
     }
 
     #[test]
