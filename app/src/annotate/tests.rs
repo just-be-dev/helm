@@ -1,0 +1,357 @@
+use super::*;
+use rune::{Env, Runtime};
+
+/// A document with every kind of block the panel draws text for.
+const DOC: &str = "## Summary\n\nThe *submit* click raced the `iframe` here &amp; [link](https://x.dev).\n\n```mermaid\nsequenceDiagram\n    A->>B: x\n```\n\n## Fix\n\n### Steps\n\n- Wait for the **load** event.\n- Retry once.\n  - nested item\n\n> quoted line\n> second\n\n| a | b |\n|---|---|\n| c1 | d1 |\n\n```js\nlet x = 1;\n```\n\n```diff\n-a\n+b\n```\n\n1. one\n2. two\n   > deep `q` [l](https://y.dev)\n\n- [x] done\n\n![alt text](x.png)\n\n```mermaid\nnot a diagram\n```\n\n---\n\nend *em* **strong** ~~del~~\n";
+
+struct Doc {
+    sel: Option<ArtifactCommentAnchor>,
+}
+
+fn doc_view(_: &Doc, _: &mut rune::Cx<Doc>) -> El {
+    let k = Kit::neutral(true);
+    col().key("root").child(
+        col()
+            .key(DOC_KEY)
+            .on_selection_change(|s: &mut Doc, ch, _| s.sel = ch.selection().and_then(|sel| selection_anchor(DOC, sel)))
+            .child(rune_kit::Markdown::new(DOC).on_link(|_: &mut Doc, _| {}).selectable(true).build(&k)),
+    )
+}
+
+fn frames<S: 'static>(rt: &mut Runtime<S>) {
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// [`slots`] names the texts Rune draws: every selectable text of the rendered document is a
+/// slot with that path and text, and every slot is drawn.
+#[test]
+fn slots_are_the_drawn_texts() {
+    let mut rt = Runtime::new(Doc { sel: None }, doc_view, (800.0, 1400.0), Env::new(true, 1.0));
+    frames(&mut rt);
+    let marker = format!("{DOC_KEY}/");
+    let drawn: Vec<(String, String)> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| {
+            let at = e.path.find(&marker)?;
+            let rel = e.path[at + marker.len()..].to_string();
+            // `#0/b3` → `b3`: the Markdown's own root column.
+            let rel = rel.strip_prefix("#0/").map(str::to_string).unwrap_or(rel);
+            Some((rel, e.text.clone()?))
+        })
+        .collect();
+    let all = slots(DOC);
+    assert!(all.len() > 15, "{all:?}");
+    for s in &all {
+        assert!(drawn.iter().any(|(p, t)| p == &s.path && visible(t) == visible(&s.drawn)), "slot {s:?} is not drawn; drawn: {drawn:#?}");
+    }
+    let r = Rendered::new(DOC);
+    let texts: Vec<&str> = r.texts().collect();
+    for s in &all {
+        let vis = visible(&s.drawn);
+        assert_eq!(texts[s.block].get(s.base..s.base + vis.len()), Some(vis.as_str()), "{s:?}");
+    }
+}
+
+fn select(rt: &mut Runtime<Doc>, key: &str, range: Range<usize>) -> ArtifactCommentAnchor {
+    let key = format!("root/{DOC_KEY}/#0/{key}");
+    rt.update(move |_, tx| tx.select_text(key.clone(), range.clone()));
+    frames(rt);
+    rt.state.sel.clone().expect("a selection")
+}
+
+/// A selection in the rendered document becomes the markdown source it covers.
+#[test]
+fn a_selection_maps_to_its_source() {
+    let mut rt = Runtime::new(Doc { sel: None }, doc_view, (800.0, 1400.0), Env::new(true, 1.0));
+    frames(&mut rt);
+    // "submit click" in "The submit click raced …": the source keeps the emphasis.
+    let a = select(&mut rt, "b1", 4..16);
+    assert_eq!(a.quote, "*submit* click");
+    assert_eq!(&DOC[a.start..a.start + a.quote.len()], a.quote);
+    assert_eq!(a.line, 3);
+    assert_eq!(a.headings, ["Summary"]);
+    assert_eq!(a.text, "submit click");
+    assert!(a.prefix.ends_with("The "), "{:?}", a.prefix);
+    assert!(a.suffix.starts_with(" raced"), "{:?}", a.suffix);
+
+    // Across inline code: the drawn text pads and isolates it; the quote is its source.
+    let drawn = rt.elements().into_iter().find(|e| e.path.ends_with(&format!("{DOC_KEY}/#0/b1"))).and_then(|e| e.text).unwrap();
+    let from = drawn.find("raced").unwrap();
+    let to = drawn.find(" here").unwrap();
+    let a = select(&mut rt, "b1", from..to);
+    assert_eq!(a.quote, "raced the `iframe`");
+    assert_eq!(a.text, "raced the iframe");
+    // Text after the code: offsets in the drawn text are past its marks.
+    let at = drawn.find("here").unwrap();
+    assert_eq!(select(&mut rt, "b1", at..at + 4).quote, "here");
+
+    // A nested list item, under two headings.
+    let a = select(&mut rt, "b5/i1/#1/b1/i0/#1/b0", 0..6);
+    assert_eq!(a.quote, "nested");
+    assert_eq!(a.headings, ["Fix", "Steps"]);
+    assert_eq!(a.line, DOC[..DOC.find("nested").unwrap()].matches('\n').count() as u32 + 1);
+
+    // A table cell and a code block.
+    assert_eq!(select(&mut rt, "b7/r0/c0/#0", 0..2).quote, "c1");
+    assert_eq!(select(&mut rt, "b8/#0", 4..5).quote, "x");
+}
+
+/// Pieces of several texts (a drag across blocks) cover the source from the first to the last.
+#[test]
+fn a_selection_across_blocks_covers_them() {
+    let pieces = [Piece { path: "b0".into(), range: 0..7, text: "Summary".into() }, Piece { path: "b1".into(), range: 0..3, text: "The".into() }];
+    let r = source_range(DOC, &pieces).unwrap();
+    assert_eq!(&DOC[r], "Summary\n\nThe");
+    // A path the parse has no text for falls back to the text.
+    let r = source_range(DOC, &[Piece { path: "zz9".into(), range: 0..4, text: "load".into() }]).unwrap();
+    assert_eq!(&DOC[r], "load");
+    assert_eq!(source_range(DOC, &[Piece { path: "zz9".into(), range: 0..4, text: "nowhere".into() }]), None);
+    assert_eq!(source_range(DOC, &[]), None);
+}
+
+fn anchor(src: &str, quote: &str) -> ArtifactCommentAnchor {
+    let at = src.find(quote).unwrap();
+    anchor_at(src, at..at + quote.len(), quote)
+}
+
+/// An anchor finds its passage again in a version with unrelated edits.
+#[test]
+fn anchors_survive_unrelated_edits() {
+    let v1 = "# Plan\n\nWe ship on Friday.\n\n## Risks\n\nThe cache may go stale.\n";
+    let a = anchor(v1, "cache may go stale");
+    assert_eq!(a.headings, ["Plan", "Risks"]);
+    let v2 = "# Plan\n\nA new intro paragraph that moves everything down.\n\nWe ship on Monday.\n\n## Risks\n\nThe cache may go stale.\n\n## More\n";
+    let r = resolve(&a, v2).unwrap();
+    assert_eq!(&v2[r.clone()], "cache may go stale");
+    assert!(r.start > a.start);
+}
+
+/// Of several copies of the quote, the one whose context matches.
+#[test]
+fn anchors_pick_the_copy_by_context() {
+    let v1 = "- retry: once\n- timeout: once\n";
+    let a = anchor(&v1[v1.find("timeout").unwrap()..], "once");
+    let a = ArtifactCommentAnchor { start: v1.rfind("once").unwrap(), prefix: "- timeout: ".into(), ..a };
+    let v2 = "intro\n- timeout: once\n- retry: once\n";
+    let r = resolve(&a, v2).unwrap();
+    assert_eq!(&v2[..r.start], "intro\n- timeout: ");
+}
+
+/// A quote that is gone resolves to nothing: no highlight, and the list says so.
+#[test]
+fn a_missing_quote_is_handled() {
+    let a = anchor("Keep the cache warm.\n", "cache warm");
+    assert_eq!(resolve(&a, "Everything changed.\n"), None);
+    assert_eq!(resolve(&ArtifactCommentAnchor::default(), "x"), None);
+    let c = ArtifactComment { id: "c1".into(), version: 1, anchor: Some(a), text: "?".into(), ..Default::default() };
+    assert_eq!(located(&c, 2, "Everything changed.\n"), None);
+    assert_eq!(place(&c, 2, false), "on v1 · line 1 · not found in v2");
+}
+
+#[test]
+fn headings_skip_code_fences() {
+    let src = "intro\n# A\n\n```\n# not a heading\n```\n\n## B\n\ntext\n";
+    assert_eq!(headings_at(src, src.find("text").unwrap()), ["A", "B"]);
+    assert_eq!(headings_at(src, src.find("not").unwrap()), ["A"]);
+    assert!(headings_at(src, 0).is_empty());
+}
+
+#[test]
+fn context_is_about_fifty_characters() {
+    let src = format!("{}QUOTE{}", "a".repeat(80), "b".repeat(80));
+    let a = anchor(&src, "QUOTE");
+    assert_eq!(a.prefix.len(), 50);
+    assert_eq!(a.suffix.len(), 50);
+    assert_eq!(a.start, 80);
+}
+
+/// The anchor serializes as helmd's `ArtifactCommentAnchor`.
+#[test]
+fn anchors_serialize_for_helmd() {
+    let a = anchor("# T\n\nhello world\n", "world");
+    let v = serde_json::to_value(&a).unwrap();
+    assert_eq!(v["quote"], "world");
+    assert_eq!(v["start"], 11);
+    assert_eq!(v["line"], 3);
+    assert_eq!(v["headings"], json!(["T"]));
+    let none = serde_json::to_value(anchor("hello world", "world")).unwrap();
+    assert!(none.get("headings").is_none());
+}
+
+// ---------------------------------------------------------------- the panel
+
+fn app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::artifact(&mut s);
+    s.artifacts.panel.as_mut().unwrap().notes.loaded = true;
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    for i in 0..6 {
+        rt.frame(if i == 0 { 0.0 } else { 0.5 });
+    }
+    rt
+}
+
+fn notes(rt: &Runtime<App>) -> &Notes {
+    &rt.state.artifacts.panel.as_ref().unwrap().notes
+}
+
+/// Frames long enough for the panel's growth animations to finish.
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..6 {
+        rt.frame(0.5);
+    }
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    settle(rt);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+/// Select, comment, edit, delete and send, as the user does in the panel.
+#[test]
+fn the_panel_comments_on_a_selection() {
+    let mut rt = app();
+    assert!(rt.find("comment-note").is_some(), "a note on the whole document, with nothing selected");
+    assert!(rt.find("comments-send").is_none(), "nothing to send");
+
+    // Select "submit click" in the first paragraph: the bar offers "Comment".
+    rt.update(|_, tx| tx.select_text(format!("{DOC_KEY}/b1"), 4..16));
+    frames(&mut rt);
+    let sel = notes(&rt).selection.clone().expect("the selection is kept");
+    assert_eq!(sel.quote, "submit click");
+    assert_eq!(sel.headings, ["Summary"]);
+    press(&mut rt, "comment-start");
+    let composer = notes(&rt).composer.clone().expect("the composer opens");
+    assert_eq!(composer.anchor.as_ref().map(|a| a.quote.as_str()), Some("submit click"));
+    assert_eq!(composer.version, 3);
+    assert!(rt.find("comment-hl-new").is_some(), "the passage is highlighted while commenting");
+
+    rt.paste("Which click? Name the test.");
+    frames(&mut rt);
+    press(&mut rt, "comment-add");
+    let n = notes(&rt);
+    assert!(n.composer.is_none());
+    assert_eq!(n.comments.len(), 1);
+    let c = n.comments[0].clone();
+    assert_eq!((c.text.as_str(), c.version, c.sent_at.is_none()), ("Which click? Name the test.", 3, true));
+    assert!(rt.find(&highlight_key(&c.id)).is_some(), "the comment's passage is highlighted");
+    assert!(rt.find("comments-send").is_some());
+
+    // A note on the whole document.
+    rt.update(|s, tx| s.comment_start(tx));
+    frames(&mut rt);
+    assert!(notes(&rt).composer.as_ref().unwrap().anchor.is_none());
+    rt.paste("Add a reproduction section.");
+    frames(&mut rt);
+    rt.update(|s, _| s.comment_submit());
+    frames(&mut rt);
+    assert_eq!(notes(&rt).drafts().count(), 2);
+    assert!(rt.find("comments-send").is_some());
+
+    // Edit the first.
+    press(&mut rt, &format!("comment-{}-edit", c.id));
+    assert_eq!(notes(&rt).composer.as_ref().unwrap().editing.as_deref(), Some(c.id.as_str()));
+    rt.update(|s, _| {
+        let f = &mut s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field;
+        *f = TextEdit::new("Which click? Name the failing test.");
+    });
+    rt.update(|s, _| s.comment_submit());
+    frames(&mut rt);
+    let n = notes(&rt);
+    assert_eq!(n.comments.len(), 2);
+    assert_eq!(n.comments[0].text, "Which click? Name the failing test.");
+    assert_eq!(n.comments[0].id, c.id);
+
+    // Delete the note.
+    let note = n.comments[1].id.clone();
+    press(&mut rt, &format!("comment-{note}-delete"));
+    assert_eq!(notes(&rt).comments.len(), 1);
+
+    // Send: helmd marks them sent; they grey out with the time and leave the drafts.
+    rt.update(|s, _| s.comments_send());
+    // Not connected (no helmd in tests): nothing is sent.
+    assert!(notes(&rt).sending);
+    let mut sent = notes(&rt).comments[0].clone();
+    sent.sent_at = Some("2026-11-24T18:02:00Z".into());
+    let result = ArtifactSendCommentsResult {
+        sent: vec![sent],
+        to: crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None },
+        delivery: "queued".into(),
+    };
+    rt.update(move |s, _| s.on_comments_sent("board", "checkout-flake", result.clone()));
+    frames(&mut rt);
+    let n = notes(&rt);
+    assert!(!n.sending);
+    assert_eq!(n.drafts().count(), 0);
+    assert!(n.sent_note.as_deref().unwrap().contains("busy"), "{:?}", n.sent_note);
+    assert!(rt.find("comments-send").is_none());
+    assert!(rt.find(&format!("comment-{}-sent", c.id)).is_some(), "sent comments show when");
+    assert!(rt.find(&format!("comment-{}-edit", c.id)).is_none(), "and can no longer change");
+}
+
+/// Escape closes the composer; an empty comment is not added.
+#[test]
+fn the_composer_cancels_and_needs_text() {
+    let mut rt = app();
+    press(&mut rt, "comment-note");
+    assert!(notes(&rt).composer.is_some());
+    rt.update(|s, _| s.comment_submit());
+    assert!(notes(&rt).comments.is_empty() && notes(&rt).composer.is_some());
+    press(&mut rt, "comment-cancel");
+    assert!(notes(&rt).composer.is_none());
+}
+
+/// Comments of an older version stay "on v1"; a sent one there is not highlighted.
+#[test]
+fn old_comments_stay_on_their_version() {
+    let mut s = App::default();
+    crate::sample::artifact_comments(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    frames(&mut rt);
+    assert!(rt.find(&highlight_key("c2")).is_some() && rt.find("comment-hl-new").is_some());
+    assert!(rt.find(&highlight_key("c1")).is_none(), "sent on v2: not drawn on v3");
+    let p = rt.state.artifacts.panel.as_ref().unwrap();
+    assert_eq!(place(&p.notes.comments[0], 3, true), "on v2 · Summary · line 3");
+}
+
+/// Where the comments went, as the panel says it.
+#[test]
+fn the_sent_note_names_the_thread_or_the_captain() {
+    let mut s = App::default();
+    crate::sample::artifact(&mut s);
+    let to = |fallback: Option<&str>| crate::protocol::ArtifactCommentTarget {
+        thread_id: "board-captain".into(),
+        captain_id: "board".into(),
+        fallback_from: fallback.map(str::to_string),
+    };
+    let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default(); 2], to: to(None), delivery: "started".into() };
+    assert!(sent_note(&s, &r).starts_with("Sent 2 comments to "), "{}", sent_note(&s, &r));
+    let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default()], to: to(Some("board-3")), delivery: "started".into() };
+    let note = sent_note(&s, &r);
+    assert!(note.starts_with("Sent 1 comment to the captain"), "{note}");
+    assert!(note.contains("archived or gone"), "{note}");
+}
+
+/// The reply of `artifact.sendComments` reads as helmd writes it.
+#[test]
+fn the_send_result_parses() {
+    let v = json!({
+        "sent": [{ "id": "c1", "version": 2, "text": "x", "createdAt": "t", "updatedAt": "t", "sentAt": "2026-11-24T18:02:00Z",
+                   "sentTo": { "threadId": "board-captain", "captainId": "board", "fallbackFrom": "board-3" },
+                   "anchor": { "quote": "q", "prefix": "", "suffix": "", "start": 4, "line": 2, "headings": ["A"] } }],
+        "to": { "threadId": "board-captain", "captainId": "board", "fallbackFrom": "board-3" },
+        "delivery": "queued",
+        "messageId": "m",
+    });
+    let r: ArtifactSendCommentsResult = serde_json::from_value(v).unwrap();
+    assert_eq!(r.to.fallback_from.as_deref(), Some("board-3"));
+    assert_eq!(r.sent[0].anchor.as_ref().unwrap().headings, ["A"]);
+}

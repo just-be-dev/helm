@@ -38,6 +38,7 @@ import {
 	CREW_KINDS,
 	type CrewKind,
 	type CrewModelPolicy,
+	type DeliveryOutcome,
 	type DigestItem,
 	type ModelRef,
 	type NeedsYouAnswer,
@@ -194,6 +195,11 @@ function mergeCrewModels(base: CrewModelPolicy, patch: unknown): CrewModelPolicy
 export interface SupervisorHandlers {
 	/** Deliver a `[helm]` note to a thread: a captain's through `captain.message`, a crew thread's directly. */
 	notifyThread: (thread: Thread, text: string) => Promise<void>;
+	/**
+	 * Deliver the user's message to a thread (queued if busy): a captain's through
+	 * `captain.send` (deduplicated by `messageId`), a crew thread's directly.
+	 */
+	sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
 }
 
 export function registerSupervisorHandlers(ctx: DaemonContext, parts: SupervisorParts): SupervisorHandlers {
@@ -1288,6 +1294,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				return;
 			}
 			await sup.deliver(thread.id, { text, source: "system" });
+		},
+		sendAsUser: async (thread, text, messageId) => {
+			if (thread.role === "captain") {
+				const sent = await sendToCaptain(captainOrThrow(thread.captainId), text, { fromUser: true, messageId });
+				return sent.delivery;
+			}
+			return sup.deliver(thread.id, { text, source: "user", messageId });
 		},
 	};
 }

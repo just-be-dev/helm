@@ -1,0 +1,189 @@
+/**
+ * The user's comments on an artifact (docs/DESIGN.md "Artifacts", Comments):
+ * `drive/artifacts/<id>/comments.json`, `{ comments: ArtifactComment[] }` oldest first. Drafts
+ * until sent, then kept with `sentAt` and `sentTo`. helmd is the only writer.
+ */
+
+import { join } from "node:path";
+import {
+	ARTIFACT_COMMENT_LIMITS,
+	type Artifact,
+	type ArtifactComment,
+	type ArtifactCommentAnchor,
+	type ArtifactCommentTarget,
+} from "../protocol/artifacts.ts";
+import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
+import { artifactDir } from "./artifacts.ts";
+import { readJson, writeJsonAtomic } from "./fs.ts";
+import type { CaptainPaths } from "./paths.ts";
+
+interface CommentsFile {
+	comments: ArtifactComment[];
+}
+
+function commentsJson(cp: CaptainPaths, id: string): string {
+	return join(artifactDir(cp, id), "comments.json");
+}
+
+/** Every comment on the artifact, oldest first (none when the file is missing or unreadable). */
+export function readComments(cp: CaptainPaths, id: string): ArtifactComment[] {
+	try {
+		const file = readJson<CommentsFile>(commentsJson(cp, id));
+		return Array.isArray(file?.comments) ? file.comments : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeComments(cp: CaptainPaths, id: string, comments: ArtifactComment[]): void {
+	writeJsonAtomic(commentsJson(cp, id), { comments } satisfies CommentsFile);
+}
+
+const COMMENT_ID = /^[A-Za-z0-9_-]+$/;
+
+function checkString(value: unknown, name: string, max: number, required: boolean): string {
+	if (typeof value !== "string") throw invalidParams(`${name} must be a string`);
+	if (required && !value.trim()) throw invalidParams(`${name} is required`);
+	if (value.length > max) throw invalidParams(`${name} is longer than ${max} characters`);
+	return value;
+}
+
+/**
+ * Check an anchor against the version's text: its quote must be there. A quote not at `start`
+ * (the app counted differently) is looked up once more, nearest to `start`, and `start` and
+ * `line` follow what was found.
+ */
+export function checkAnchor(value: unknown, text: string | undefined): ArtifactCommentAnchor {
+	if (!value || typeof value !== "object") throw invalidParams("anchor must be an object");
+	const a = value as Record<string, unknown>;
+	const L = ARTIFACT_COMMENT_LIMITS;
+	const quote = checkString(a.quote, "anchor.quote", L.maxQuoteChars, true);
+	const prefix = checkString(a.prefix ?? "", "anchor.prefix", L.maxContextChars, false);
+	const suffix = checkString(a.suffix ?? "", "anchor.suffix", L.maxContextChars, false);
+	if (typeof a.start !== "number" || !Number.isInteger(a.start) || a.start < 0)
+		throw invalidParams("anchor.start must be a whole number");
+	let start = a.start;
+	let line = typeof a.line === "number" && Number.isInteger(a.line) && a.line >= 1 ? a.line : 1;
+	if (text !== undefined) {
+		const bytes = Buffer.from(text, "utf8");
+		const q = Buffer.from(quote, "utf8");
+		if (!bytes.subarray(start, start + q.length).equals(q)) {
+			const found = nearest(bytes, q, start);
+			if (found === undefined) throw invalidParams("anchor.quote is not in this version's text");
+			start = found;
+		}
+		line = lineAt(bytes, start);
+	}
+	const out: ArtifactCommentAnchor = { quote, prefix, suffix, start, line };
+	if (Array.isArray(a.headings)) {
+		out.headings = a.headings
+			.filter((h): h is string => typeof h === "string")
+			.slice(0, 8)
+			.map((h) => h.slice(0, 200));
+	}
+	if (typeof a.text === "string" && a.text) out.text = a.text.slice(0, L.maxQuoteChars);
+	return out;
+}
+
+function nearest(hay: Buffer, needle: Buffer, near: number): number | undefined {
+	let best: number | undefined;
+	for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + 1)) {
+		if (best === undefined || Math.abs(at - near) < Math.abs(best - near)) best = at;
+	}
+	return best;
+}
+
+/** 1-based line of byte `at`. */
+function lineAt(bytes: Buffer, at: number): number {
+	let line = 1;
+	for (let i = 0; i < at && i < bytes.length; i++) if (bytes[i] === 0x0a) line++;
+	return line;
+}
+
+/**
+ * Add a comment, or change a draft's text (same `id`). `versionText` is the text of the version
+ * the comment is on (undefined for non-text kinds, which take whole-document notes only).
+ */
+export function saveComment(
+	cp: CaptainPaths,
+	artifact: Artifact,
+	input: unknown,
+	versionText: (version: number) => string | undefined,
+	now = new Date(),
+): ArtifactComment {
+	if (!input || typeof input !== "object") throw invalidParams("comment must be an object");
+	const c = input as Record<string, unknown>;
+	const L = ARTIFACT_COMMENT_LIMITS;
+	const id = checkString(c.id, "comment.id", L.maxIdChars, true);
+	if (!COMMENT_ID.test(id)) throw invalidParams("comment.id may hold only letters, digits, - and _");
+	const text = checkString(c.text, "comment.text", L.maxTextChars, true).trim();
+	const comments = readComments(cp, artifact.id);
+	const at = comments.findIndex((x) => x.id === id);
+	const time = now.toISOString();
+	if (at >= 0) {
+		const old = comments[at] as ArtifactComment;
+		if (old.sentAt) throw invalidState(`comment ${id} was sent; it can no longer change`);
+		const updated: ArtifactComment = { ...old, text, updatedAt: time };
+		comments[at] = updated;
+		writeComments(cp, artifact.id, comments);
+		return updated;
+	}
+	const version = c.version;
+	if (typeof version !== "number" || !artifact.versions.some((v) => v.version === version))
+		throw invalidParams(`comment.version is not a version of artifact ${artifact.id}`);
+	if (comments.length >= L.maxComments)
+		throw new HelmError(ErrorCode.LimitReached, `artifact ${artifact.id} has ${L.maxComments} comments`);
+	const comment: ArtifactComment = { id, version, text, createdAt: time, updatedAt: time };
+	if (c.anchor !== undefined && c.anchor !== null) {
+		const body = versionText(version);
+		if (body === undefined) throw invalidParams("only a text artifact's comments may quote a passage");
+		comment.anchor = checkAnchor(c.anchor, body);
+	}
+	comments.push(comment);
+	writeComments(cp, artifact.id, comments);
+	return comment;
+}
+
+/** Delete a draft; false when there is none with that id. A sent comment stays. */
+export function deleteComment(cp: CaptainPaths, artifactId: string, commentId: string): boolean {
+	const comments = readComments(cp, artifactId);
+	const at = comments.findIndex((x) => x.id === commentId);
+	if (at < 0) return false;
+	if (comments[at]?.sentAt) throw invalidState(`comment ${commentId} was sent; it stays`);
+	comments.splice(at, 1);
+	writeComments(cp, artifactId, comments);
+	return true;
+}
+
+/** The drafts to send: those named (all must be drafts), or every draft. */
+export function draftsToSend(cp: CaptainPaths, artifactId: string, ids: unknown): ArtifactComment[] {
+	const drafts = readComments(cp, artifactId).filter((c) => !c.sentAt);
+	if (ids === undefined) return drafts;
+	if (!Array.isArray(ids) || ids.some((i) => typeof i !== "string")) throw invalidParams("commentIds must be strings");
+	return (ids as string[]).map((id) => {
+		const found = drafts.find((c) => c.id === id);
+		if (!found) throw notFound(`draft comment ${id}`);
+		return found;
+	});
+}
+
+/** Mark these comments sent to `to` at `now`. */
+export function markSent(
+	cp: CaptainPaths,
+	artifactId: string,
+	ids: readonly string[],
+	to: ArtifactCommentTarget,
+	now = new Date(),
+): ArtifactComment[] {
+	const comments = readComments(cp, artifactId);
+	const sent: ArtifactComment[] = [];
+	const time = now.toISOString();
+	for (const [i, c] of comments.entries()) {
+		if (!ids.includes(c.id) || c.sentAt) continue;
+		const marked = { ...c, sentAt: time, sentTo: to };
+		comments[i] = marked;
+		sent.push(marked);
+	}
+	writeComments(cp, artifactId, comments);
+	return sent;
+}

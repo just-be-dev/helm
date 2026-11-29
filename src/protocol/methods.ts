@@ -28,12 +28,20 @@ import type {
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
 import type {
+	ArtifactCommentsParams,
+	ArtifactCommentsResult,
+	ArtifactDeleteCommentParams,
+	ArtifactDeleteCommentResult,
 	ArtifactGetParams,
 	ArtifactGetResult,
 	ArtifactListParams,
 	ArtifactListResult,
 	ArtifactPublishParams,
 	ArtifactPublishResult,
+	ArtifactSaveCommentParams,
+	ArtifactSaveCommentResult,
+	ArtifactSendCommentsParams,
+	ArtifactSendCommentsResult,
 	OutputAddParams,
 	OutputAddResult,
 	OutputListParams,
@@ -1073,6 +1081,10 @@ export interface HelmMethods {
 	"artifact.publish": { params: ArtifactPublishParams; result: ArtifactPublishResult };
 	"artifact.list": { params: ArtifactListParams; result: ArtifactListResult };
 	"artifact.get": { params: ArtifactGetParams; result: ArtifactGetResult };
+	"artifact.comments": { params: ArtifactCommentsParams; result: ArtifactCommentsResult };
+	"artifact.saveComment": { params: ArtifactSaveCommentParams; result: ArtifactSaveCommentResult };
+	"artifact.deleteComment": { params: ArtifactDeleteCommentParams; result: ArtifactDeleteCommentResult };
+	"artifact.sendComments": { params: ArtifactSendCommentsParams; result: ArtifactSendCommentsResult };
 	"output.add": { params: OutputAddParams; result: OutputAddResult };
 	"output.list": { params: OutputListParams; result: OutputListResult };
 }
@@ -1203,6 +1215,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.publish": ["cli", "captain", "crew"],
 	"artifact.list": ALL,
 	"artifact.get": ALL,
+	// The user's comments on an artifact, sent to the thread that published it. The user's views only.
+	"artifact.comments": USER,
+	"artifact.saveComment": USER,
+	"artifact.deleteComment": USER,
+	"artifact.sendComments": USER,
 	"output.add": ["cli", "captain", "crew"],
 	"output.list": ALL,
 };
