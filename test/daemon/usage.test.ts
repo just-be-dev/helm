@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
 import type { DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import { routingRows, type ScanState, sessionRows } from "../../src/daemon/usage/scan.ts";
 import {
@@ -20,7 +21,6 @@ import {
 	type SummaryLookup,
 	summarize,
 } from "../../src/daemon/usage/summary.ts";
-import { usagePlugin } from "../../src/daemon/usage/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
 	type Captain,

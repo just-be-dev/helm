@@ -12,9 +12,9 @@ import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { RESUME_AFTER_RESTART_NOTE } from "../../src/daemon/supervisor/messages.ts";
 import { loadPending } from "../../src/daemon/supervisor/pending.ts";
+import { restartStatusText } from "../../src/extension/dispatch/restart.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { HelmStore } from "../../src/store/store.ts";
-import { restartStatusText } from "../../src/extension/dispatch/restart.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
 

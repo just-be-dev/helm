@@ -9,9 +9,10 @@
 import { spawn } from "node:child_process";
 import {
 	accountList,
+	authorizeUrl,
+	CLIENT_ID_ENV,
 	type CloudflareAccount,
 	type CloudflareOAuthCredential,
-	CLIENT_ID_ENV,
 	chooseAccount,
 	createPkce,
 	credentialFromTokens,
@@ -22,7 +23,6 @@ import {
 	listenForCallback,
 	loginState,
 	oauthSettings,
-	authorizeUrl,
 	readCloudflareOAuth,
 	removeCloudflareOAuth,
 	revokeToken,

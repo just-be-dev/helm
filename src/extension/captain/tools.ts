@@ -20,6 +20,7 @@ import {
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
+import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
@@ -30,7 +31,6 @@ import {
 	formatThreadRead,
 	MAX_TOOL_OUTPUT,
 } from "./format.ts";
-import { ARTIFACT_TOOL_NAME, artifactPublish } from "./artifact-tool.ts";
 import { type ClientSource, callHelm, clip, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
 
 /** What the tools need from the extension: the shared client and the captain's id. */
@@ -532,6 +532,7 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		captainList(ctx),
 		captainDigest(ctx),
 		artifactPublish(ctx),
+		shareFile(ctx),
 	];
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return tools as unknown as ToolDefinition[];
@@ -550,4 +551,5 @@ export const CAPTAIN_TOOL_NAMES = [
 	"captain_list",
 	"captain_digest",
 	ARTIFACT_TOOL_NAME,
+	SHARE_FILE_TOOL_NAME,
 ] as const;

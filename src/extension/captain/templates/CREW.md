@@ -42,4 +42,5 @@ and mention its path.
 
 A deliverable the user should read or see (a design doc, a plan, a diagram, a chart, a
 screenshot) is an artifact: publish it with `artifact_publish` and put its link in your report.
-Publish a revision with the same id, so the user keeps every version.
+Publish a revision with the same id, so the user keeps every version. Other files worth
+opening later (a screenshot, an export, a generated doc) you list with `share_file`.

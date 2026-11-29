@@ -56,3 +56,28 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 		},
 	});
 }
+
+export const SHARE_FILE_TOOL_NAME = "share_file";
+
+/** `share_file` (captain and crew): list a file the thread made among its output files (`output.add`). */
+export function shareFile(ctx: { client: ClientSource }) {
+	return defineHelmTool({
+		name: SHARE_FILE_TOOL_NAME,
+		label: "Share file",
+		description: `List a file you made (a screenshot, a generated document, an export, a log) among your output files, so the user can open it from the Helm app. The file stays where it is; Helm records its path and does not copy it.
+
+Use it for files worth opening later, not for every file you touch. Reports you write with the report tool and artifacts you publish are listed already.`,
+		promptSnippet: "List a file you made (screenshot, generated doc, export) so the user can open it from the Helm app",
+		parameters: Type.Object({
+			path: Type.String({ description: "The file, relative to your working directory or absolute." }),
+			title: Type.Optional(Type.String({ description: "A short description shown instead of the file name." })),
+		}),
+		async execute(_id, params, _signal, _update, tool) {
+			const path = isAbsolute(params.path) ? params.path : resolve(tool?.cwd ?? process.cwd(), params.path);
+			const request: Parameters<typeof callHelm<"output.add">>[2] = { path };
+			if (params.title !== undefined) request.title = params.title;
+			const result = await callHelm(ctx.client, "output.add", request);
+			return textResult(`Listed ${result.file.path} among your output files.`, result);
+		},
+	});
+}

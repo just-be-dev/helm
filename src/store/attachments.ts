@@ -14,8 +14,8 @@ import { join } from "node:path";
 import {
 	type AttachmentLimits,
 	cleanImageName,
-	type ImageRef,
 	IMAGE_MIME_TYPES,
+	type ImageRef,
 	imageFileName,
 	imageRefFor,
 	isImageId,

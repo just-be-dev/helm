@@ -4,12 +4,12 @@
  * Secret values are never logged, never put in an error, and never returned.
  */
 
-import type { CredentialField, SettingsGetResult } from "../../protocol/settings.ts";
 import { isAbsolute } from "node:path";
 import { invalidParams } from "../../protocol/errors.ts";
+import type { CredentialField, SettingsGetResult } from "../../protocol/settings.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
-import { effectiveProjectsRoot, expandHome } from "../projects.ts";
 import type { DaemonPlugin } from "../context.ts";
+import { effectiveProjectsRoot, expandHome } from "../projects.ts";
 import {
 	applyChange,
 	classifierStatuses,

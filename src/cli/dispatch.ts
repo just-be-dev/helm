@@ -15,13 +15,13 @@
 import { spawn } from "node:child_process";
 import { ensureDaemon, extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
+import { loadConfig } from "../store/config.ts";
 import {
 	type DispatchLaunchState,
 	hasDispatchSession,
 	readDispatchLaunchState,
 	writeDispatchLaunchState,
 } from "../store/dispatch-session.ts";
-import { loadConfig } from "../store/config.ts";
 import { ensureDir } from "../store/fs.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import { claimDispatchFromHost } from "./commands.ts";

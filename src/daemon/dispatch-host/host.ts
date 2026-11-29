@@ -11,6 +11,7 @@ import { basename } from "node:path";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import type { PiChild, PiChildEvent, PiDialogRequest } from "../../pi-child/types.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
+import { cacheRetentionEnv, parseModelRef } from "../../protocol/config.ts";
 import type {
 	DispatchDialog,
 	DispatchDialogAnswer,
@@ -21,7 +22,6 @@ import type {
 	DispatchReadParams,
 	DispatchReadResult,
 } from "../../protocol/dispatch.ts";
-import { cacheRetentionEnv, parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import type { ModelRef, ThinkingLevel } from "../../protocol/model.ts";

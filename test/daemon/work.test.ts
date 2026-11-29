@@ -8,8 +8,10 @@
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { commitsIn, excerpt, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
+import type { CliIO } from "../../src/cli/io.ts";
+import { runCli } from "../../src/cli/main.ts";
 import { type RecentWork, workPlugin } from "../../src/daemon/work/index.ts";
+import { commitsIn, excerpt, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
 import { checkStatus } from "../../src/daemon/work/status.ts";
 import {
 	applyReply,
@@ -21,13 +23,14 @@ import {
 	piModelRunner,
 	withModelHint,
 } from "../../src/daemon/work/summarize.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
 	ErrorCode,
 	formatWorkSummary,
 	type HelmError,
 	type HelmEvent,
-	resolveConfig,
 	METHOD_ROLES,
+	resolveConfig,
 	type Thread,
 	type ThreadState,
 	WORK_LOG_MAX_DAYS,
@@ -36,10 +39,7 @@ import {
 	type WorkSummary,
 } from "../../src/protocol/index.ts";
 import { captainPaths, helmPaths } from "../../src/store/paths.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { emptyUsage } from "../../src/store/store.ts";
-import type { CliIO } from "../../src/cli/io.ts";
-import { runCli } from "../../src/cli/main.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 

@@ -5,7 +5,6 @@
  * connection only its own thread.
  */
 
-import { ensureProjectDir, expandHome } from "../projects.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -52,11 +51,12 @@ import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
+import { ensureProjectDir, expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
+import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
 import { firstCaptainMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
-import { indexReport } from "./artifact-handlers.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";

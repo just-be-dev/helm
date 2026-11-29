@@ -104,6 +104,7 @@ describe("supervisor: artifacts and output files", () => {
 		assert.match(report?.text ?? "", /Report files: \S+notes\.md/);
 		const outputs = await h.client.request("output.list", { captainId: "board" });
 		assert.deepEqual(outputs.files.map((f) => f.kind).sort(), ["artifact", "report"]);
+		await h.event("output.added", (e) => e.file.kind === "report" && e.threadId === crewId);
 	});
 
 	it("captains publish as their own thread; images come from a path", async () => {

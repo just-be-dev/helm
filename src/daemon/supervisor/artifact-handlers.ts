@@ -204,11 +204,12 @@ export function registerArtifactHandlers(ctx: DaemonContext, sup: Supervisor): v
 
 /** crew.report wrote a report: index it as the thread's output. */
 export function indexReport(ctx: DaemonContext, thread: Thread, title: string, path: string): void {
-	addOutput(ctx.store.captainPaths(thread.captainId), {
+	const file = addOutput(ctx.store.captainPaths(thread.captainId), {
 		path,
 		threadId: thread.id,
 		kind: "report",
 		title,
 		time: new Date().toISOString(),
 	});
+	ctx.publish({ type: "output.added", captainId: thread.captainId, threadId: thread.id, file });
 }
