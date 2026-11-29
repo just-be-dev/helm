@@ -184,7 +184,9 @@ describe("supervisor: failures and races", () => {
 		firstReply.resolve();
 		assert.equal(started.delivery, "started");
 		assert.equal(sent.delivery, "queued");
-		await waitFor(() => h0.supervisor.thread("board-1").state === "idle");
+		// Wait for the run's end on the event stream, not in helmd's store: events reach the test's
+		// client over the socket in seq order, so once this one is in, every reply before it is too.
+		await h0.event("thread.state", (e) => e.threadId === "board-1" && e.prev === "running" && e.state === "idle");
 		assert.equal(h0.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length, 1);
 		assert.deepEqual(
 			world.history(sessionOf(home, "board", "board-1")).map((m) => m.text),
