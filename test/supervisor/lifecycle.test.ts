@@ -211,6 +211,23 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(again.thread.id, "board-2");
 	});
 
+	it("counts the part of a thread's cost a subscription login covers", async () => {
+		const world = new FakePiWorld({ respond: () => ({ text: "x", usage: { costUsd: 0.5 } }) });
+		h = await boot(home, {
+			world,
+			plugin: { billing: (t) => (t.role === "crew" ? "subscription" : "api") },
+		});
+		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		assert.equal(h.supervisor.thread("board-1").usage.subscriptionUsd, 0.5);
+		assert.equal(h.supervisor.thread("board-captain").usage.subscriptionUsd, undefined, "an API key: real spend");
+		const status = await h.client.request("status", {});
+		assert.equal(status.usage.subscriptionUsd, 0.5);
+		assert.ok(status.usage.costUsd >= 1);
+	});
+
 	it("crew.ask sets needs_input and the captain gets the question", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });

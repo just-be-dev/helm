@@ -34,6 +34,7 @@ function totalUsage(daemon: DaemonContext): ThreadUsage {
 		usage.cacheReadTokens = (usage.cacheReadTokens ?? 0) + (t.usage.cacheReadTokens ?? 0);
 		usage.cacheWriteTokens = (usage.cacheWriteTokens ?? 0) + (t.usage.cacheWriteTokens ?? 0);
 		usage.costUsd += t.usage.costUsd;
+		if (t.usage.subscriptionUsd) usage.subscriptionUsd = (usage.subscriptionUsd ?? 0) + t.usage.subscriptionUsd;
 	}
 	return usage;
 }

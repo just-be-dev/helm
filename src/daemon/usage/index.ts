@@ -12,7 +12,9 @@ import { invalidParams } from "../../protocol/errors.ts";
 import { isUsageRange } from "../../protocol/usage.ts";
 import { readCharters } from "../../store/charters.ts";
 import type { DaemonPlugin } from "../context.ts";
+import { BillingResolver } from "./billing.ts";
 import { UsageLedger } from "./ledger.ts";
+import { type FetchLike, SubscriptionLimitsReader } from "./limits.ts";
 import { summarize } from "./summary.ts";
 
 export { type OwnedRow, UsageLedger } from "./ledger.ts";
@@ -25,14 +27,21 @@ export interface UsagePluginOptions {
 	intervalMs?: number;
 	/** Rewrite the ledger compactly past this size (tests). */
 	compactBytes?: number;
+	/** Environment for Pi's agent directory (`PI_CODING_AGENT_DIR`). Default `process.env`. */
+	env?: NodeJS.ProcessEnv;
+	/** HTTP for `usage.limits` (tests). Default: global `fetch`. */
+	fetch?: FetchLike;
 	/** Receives the ledger (tests). */
 	onReady?: (ledger: UsageLedger) => void;
 }
 
 export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
+		const env = options.env ?? process.env;
+		const resolver = new BillingResolver(ctx.paths, env, (captainId) => ctx.store.getCaptain(captainId)?.charter);
 		const ledger = new UsageLedger(ctx.paths, {
 			threadRole: (_captainId, threadId) => ctx.store.getThread(threadId)?.role,
+			billing: (captainId, model) => resolver.billing(captainId, model),
 			log: (message) => ctx.log.warn(message),
 			...(options.compactBytes === undefined ? {} : { compactBytes: options.compactBytes }),
 		});
@@ -59,6 +68,15 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		const interval = intervalMs > 0 ? setInterval(scan, intervalMs) : undefined;
 		interval?.unref();
 
+		const limits = new SubscriptionLimitsReader(ctx.paths, {
+			env,
+			...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+		});
+		ctx.handlers.register("usage.limits", async (params) => {
+			const p = params ?? {};
+			if (p.refresh !== undefined && typeof p.refresh !== "boolean") throw invalidParams("refresh must be a boolean");
+			return limits.read({ refresh: p.refresh === true });
+		});
 		ctx.handlers.register("usage.summary", (params) => {
 			const p = params ?? {};
 			if (p.range !== undefined && !isUsageRange(p.range)) throw invalidParams("range must be today, 7d, 30d or all");

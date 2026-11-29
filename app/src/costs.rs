@@ -3,6 +3,11 @@
 //! and by model, and the top captains and threads; a thread opens in the inspector, a captain
 //! opens its pane.
 //!
+//! Spend is split by how it is paid for: calls on a subscription login (Claude Pro/Max) are
+//! priced at API rates but covered by the subscription ("API-equivalent"), calls on an API key
+//! are real spend. A card per Claude subscription login shows how much of its 5-hour and weekly
+//! allowance is left (`usage.limits`).
+//!
 //! helmd reads the numbers out of every Pi session file (threads and Dispatch) into its usage
 //! ledger, so archived threads and Dispatch count; the router's classifier reports no cost.
 
@@ -13,7 +18,7 @@ use rune_kit::{Cell, Kit, SegmentedControl, SortDir, Table, TableColumn, TableSt
 use serde_json::json;
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{UsageByCaptain, UsageByThread, UsageSummary, UsageTotals};
+use crate::protocol::{SubscriptionLimits, UsageByCaptain, UsageByThread, UsageLimits, UsageSummary, UsageTotals};
 use crate::state::{App, View};
 
 /// The ranges `usage.summary` takes, with their labels.
@@ -26,6 +31,8 @@ pub struct Costs {
     /// Index into `RANGES`.
     pub range: usize,
     pub result: Option<UsageSummary>,
+    /// Subscription allowance left; `None` until read, or from an older helmd.
+    pub limits: Option<UsageLimits>,
     pub loading: bool,
     /// Another load was asked for while one ran.
     again: bool,
@@ -46,6 +53,7 @@ impl Default for Costs {
         Costs {
             range: 1,
             result: None,
+            limits: None,
             loading: false,
             again: false,
             error: None,
@@ -168,6 +176,12 @@ impl App {
         let Some(client) = &self.client else { return };
         self.costs.loading = true;
         let range = RANGES[self.costs.range].0;
+        // An older helmd has no usage.limits: the card is left out.
+        client.call("usage.limits", json!({}), |s: &mut App, _: &mut Tx, reply| {
+            if let Ok(v) = reply {
+                s.costs.limits = serde_json::from_value(v).ok();
+            }
+        });
         client.call("usage.summary", json!({ "range": range, "topThreads": TOP_THREADS }), move |s: &mut App, _: &mut Tx, reply| {
             s.costs.loading = false;
             let current = RANGES[s.costs.range].0 == range;
@@ -234,6 +248,43 @@ pub fn percent(part: f64, whole: f64) -> String {
     }
     let p = part / whole * 100.0;
     if p < 1.0 { "<1%".into() } else { format!("{:.0}%", p) }
+}
+
+/// "3h 20m", "2d 4h", "now": time until `resets_at`; "" without one.
+pub fn reset_in(resets_at: Option<&str>, now_ms: i64) -> String {
+    let Some(at) = resets_at.and_then(crate::activity::parse_iso_ms) else { return String::new() };
+    let ms = at - now_ms;
+    if ms <= 60_000 {
+        return "now".into();
+    }
+    let minutes = (ms + 30_000) / 60_000;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = minutes / 60;
+    if hours < 48 {
+        return if minutes % 60 == 0 { format!("{hours}h") } else { format!("{hours}h {}m", minutes % 60) };
+    }
+    let days = hours / 24;
+    if hours % 24 == 0 { format!("{days}d") } else { format!("{days}d {}h", hours % 24) }
+}
+
+/// What a billing mode is, in words: its name and what it means.
+pub fn billing_words(mode: &str) -> (&'static str, &'static str) {
+    match mode {
+        "subscription" => ("subscription", "API-equivalent, covered by subscription"),
+        "api" => ("API key", "billed at API rates"),
+        _ => ("other", "key from the environment or unknown"),
+    }
+}
+
+/// "Claude · you@example.com" and "charter Main · pi-sub-anthropic".
+pub fn login_title(l: &SubscriptionLimits) -> (String, String) {
+    let who = match &l.account {
+        Some(a) => format!("Claude · {a}"),
+        None => "Claude".to_string(),
+    };
+    (who, format!("charter {} · {}", l.charter_name.as_deref().unwrap_or(&l.charter_id), l.provider))
 }
 
 /// Calls that report no tokens and no cost (the router classifier): show "—", not "$0".
@@ -379,7 +430,8 @@ fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
             format!("{:.0}%", r.cache_read_share * 100.0),
             "Cache reads / (input + cache reads + cache writes): caching is what keeps long threads cheap",
         ));
-    col()
+    let split = (!r.by_billing.is_empty() && t.cost_usd > 0.0).then(|| billing_line(k, r));
+    let mut head = col()
         .key("costs-headline")
         .gap(8.0)
         .child(
@@ -390,8 +442,119 @@ fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
                     .mb(5.0),
             ),
         )
-        .child(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint))
-        .child(stats.mt(6.0))
+        .child(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint));
+    if let Some(split) = split {
+        head = head.child(split);
+    }
+    head.child(stats.mt(6.0))
+}
+
+/// "$0.40 billed at API rates · $4.87 API-equivalent, covered by subscription".
+fn billing_line(k: &Kit, r: &UsageSummary) -> El {
+    let cost = |m: &str| r.billing(m).map_or(0.0, |t| t.cost_usd);
+    let stat = |key: &str, value: f64, what: &str, help: &str| {
+        row()
+            .key(key.to_string())
+            .gap(5.0)
+            .items_end()
+            .help(help.to_string())
+            .shrink()
+            .child(text(usd(value)).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(text(what.to_string()).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+    };
+    let mut line = row()
+        .key("costs-billing-line")
+        .w_full()
+        .gap(20.0)
+        .flex_wrap()
+        .child(stat("costs-api", cost("api"), "billed at API rates", "Calls on an API key: real spend"))
+        .child(stat(
+            "costs-subscription",
+            cost("subscription"),
+            "API-equivalent, covered by subscription",
+            "Calls on a subscription login (Claude Pro/Max), priced at API rates; the subscription covers them",
+        ));
+    if cost("other") > 0.0 {
+        line = line.child(stat("costs-other", cost("other"), "other", "Calls whose credential Helm cannot tell (a key from the environment)"));
+    }
+    line
+}
+
+/// Spend by how it is paid for.
+fn billing_card(k: &Kit, r: &UsageSummary) -> El {
+    let total = r.total.cost_usd;
+    let mut c = card(k, "costs-billing").child(label(k, "By billing"));
+    for (i, b) in r.by_billing.iter().filter(|b| b.totals.calls > 0).enumerate() {
+        let (name, blurb) = billing_words(&b.billing);
+        c = c.child(share_row(k, format!("billing-{}", b.billing), palette(k, i + 1), (name.to_string(), blurb.to_string()), &b.totals, total));
+    }
+    c
+}
+
+/// Allowance left per Claude subscription login: a bar per window, filled by what is used.
+fn limits_card(k: &Kit, limits: &UsageLimits, now_ms: i64) -> El {
+    let mut c = card(k, "costs-limits").child(label(k, "Subscription allowance left"));
+    for (i, l) in limits.logins.iter().enumerate() {
+        let (who, whence) = login_title(l);
+        let mut login = col().key(format!("limits-{i}")).w_full().gap(6.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(crate::ui::line(text(who).font(k.ty.ui_medium).color(k.c.text_base)))
+                .child(text(whence).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink()),
+        );
+        let note = match l.status.as_str() {
+            "expired" => Some("login token expired; Pi refreshes it on the next call that uses it".to_string()),
+            "error" => Some(format!("could not read limits: {}", l.error.as_deref().unwrap_or("unknown error"))),
+            _ if l.windows.is_empty() => Some("no active limit windows reported".to_string()),
+            _ => None,
+        };
+        if let Some(note) = note {
+            login = login.child(text(note).font(k.ty.small).color(k.c.text_muted).wrap_anywhere());
+        }
+        for w in &l.windows {
+            let used = w.utilization.clamp(0.0, 100.0);
+            let color = if used >= 90.0 {
+                k.c.danger.icon
+            } else if used >= 75.0 {
+                k.c.warning.icon
+            } else {
+                palette(k, 1)
+            };
+            let reset = reset_in(w.resets_at.as_deref(), now_ms);
+            let detail = if reset.is_empty() { format!("{used:.0}% used") } else { format!("{used:.0}% used · resets in {reset}") };
+            login = login.child(
+                col()
+                    .key(format!("limits-{i}-{}", w.id))
+                    .w_full()
+                    .gap(4.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(crate::ui::line(text(w.label.clone()).font(k.ty.small_medium).color(k.c.text_base)))
+                            .child(text(detail).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink())
+                            .child(
+                                text(format!("{:.0}% left", 100.0 - used))
+                                    .font(k.ty.ui_medium)
+                                    .color(k.c.text_base)
+                                    .w(80.0)
+                                    .shrink()
+                                    .align(Align::End),
+                            ),
+                    )
+                    .child(share_bar(k, used / 100.0, color)),
+            );
+        }
+        if let Some(x) = &l.extra_usage {
+            login = login
+                .child(text(format!("extra usage: {} of {} this month", usd(x.used_usd), usd(x.limit_usd))).font(k.ty.small).color(k.c.text_faint));
+        }
+        c = c.child(login);
+    }
+    c
 }
 
 const CHART_H: f32 = 120.0;
@@ -403,7 +566,17 @@ fn trend_chart(k: &Kit, r: &UsageSummary) -> El {
     let mut labels = row().w_full().gap(if n > 40 { 1.0 } else { 3.0 });
     for (i, p) in r.trend.iter().enumerate() {
         let h = if max > 0.0 { (p.cost_usd / max * CHART_H as f64) as f32 } else { 0.0 };
-        let tip = format!("{}: {} · {} calls", point_label(&p.start), usd(p.cost_usd), group_digits(p.calls));
+        let tip = if p.subscription_usd > 0.0 {
+            format!(
+                "{}: {} ({} covered by subscription) · {} calls",
+                point_label(&p.start),
+                usd(p.cost_usd),
+                usd(p.subscription_usd),
+                group_digits(p.calls)
+            )
+        } else {
+            format!("{}: {} · {} calls", point_label(&p.start), usd(p.cost_usd), group_digits(p.calls))
+        };
         let bar = col().key(format!("bar-{}", p.start)).grow(1.0).h(CHART_H).justify_end().help(tip).child(
             el().w_full().h(if p.cost_usd > 0.0 { h.max(2.0) } else { 1.0 }).radius(2.0).fill(if p.cost_usd > 0.0 {
                 palette(k, 0)
@@ -610,10 +783,17 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
     match &s.costs.result {
         Some(r) => {
             body = body.child(headline(s, k, r));
+            if let Some(limits) = s.costs.limits.as_ref().filter(|l| !l.logins.is_empty()) {
+                body = body.child(limits_card(k, limits, crate::activity::now_ms()));
+            }
             if r.total.calls == 0 {
                 body = body.child(text("Nothing was spent in this range.").font(k.ty.ui).color(k.c.text_muted));
             } else {
-                body = body.child(trend_chart(k, r)).child(roles_card(k, r)).child(models_card(k, r));
+                body = body.child(trend_chart(k, r));
+                if r.by_billing.iter().filter(|b| b.totals.calls > 0).count() > 0 {
+                    body = body.child(billing_card(k, r));
+                }
+                body = body.child(roles_card(k, r)).child(models_card(k, r));
                 if show_charters(r) {
                     body = body.child(charters_card(k, r));
                 }
@@ -747,6 +927,51 @@ mod tests {
         let mut fresh = App::default();
         restored.apply(&mut fresh);
         assert_eq!(fresh.view, View::Costs);
+    }
+
+    #[test]
+    fn spend_splits_by_billing_and_limits_parse() {
+        let mut v: serde_json::Value = serde_json::to_value(json!({
+            "range": "7d", "until": "2026-11-25T17:00:00Z", "total": { "calls": 3, "costUsd": 5.0, "subscriptionUsd": 4.6, "apiUsd": 0.4 },
+            "byBilling": [
+                { "billing": "subscription", "calls": 2, "costUsd": 4.6, "subscriptionUsd": 4.6 },
+                { "billing": "api", "calls": 1, "costUsd": 0.4, "apiUsd": 0.4 },
+                { "billing": "other", "calls": 0, "costUsd": 0.0 }
+            ]
+        }))
+        .unwrap();
+        let s: UsageSummary = serde_json::from_value(v.take()).unwrap();
+        assert_eq!(s.total.subscription_usd, 4.6);
+        assert_eq!(s.billing("api").map(|t| t.cost_usd), Some(0.4));
+        assert_eq!(s.billing("subscription").map(|t| t.calls), Some(2));
+        assert_eq!(billing_words("subscription").1, "API-equivalent, covered by subscription");
+        let old: UsageSummary = serde_json::from_value(json!({ "range": "7d", "total": { "costUsd": 1.0 } })).unwrap();
+        assert!(old.by_billing.is_empty() && old.billing("api").is_none(), "an older helmd has no split");
+
+        let limits: UsageLimits = serde_json::from_value(json!({ "logins": [{
+            "charterId": "main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok", "fetchedAt": "2026-11-25T17:00:00.000Z",
+            "windows": [
+                { "id": "five_hour", "label": "5-hour", "utilization": 42, "resetsAt": "2026-11-25T20:20:00.000Z" },
+                { "id": "seven_day", "label": "weekly", "utilization": 8 }
+            ]
+        }]}))
+        .unwrap();
+        let l = &limits.logins[0];
+        assert_eq!(l.windows[0].utilization, 42.0);
+        assert_eq!(login_title(l), ("Claude".into(), "charter main · pi-sub-anthropic".into()));
+        let now = crate::activity::parse_iso_ms("2026-11-25T17:00:00.000Z").unwrap();
+        assert_eq!(reset_in(l.windows[0].resets_at.as_deref(), now), "3h 20m");
+        assert_eq!(reset_in(None, now), "");
+        assert_eq!(reset_in(Some("2026-11-25T16:00:00.000Z"), now), "now");
+        assert_eq!(reset_in(Some("2026-11-25T17:45:00.000Z"), now), "45m");
+        assert_eq!(reset_in(Some("2026-11-28T21:00:00.000Z"), now), "3d 4h");
+
+        let k = rune_theme_opencode::kit(true);
+        let mut app = App::default();
+        app.view = View::Costs;
+        app.costs.apply(s);
+        app.costs.limits = Some(limits);
+        let _ = costs_pane(&app, k);
     }
 
     #[test]

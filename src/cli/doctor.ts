@@ -5,7 +5,9 @@
  * HELM_HOME and config.json, the socket path, whether helmd answers (and its version), the
  * configured models in `pi --list-models`, and which classifier credentials exist
  * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), and, when
- * charters exist, each charter's readiness for the configured captain and crew models.
+ * charters exist, each charter's readiness for the configured captain and crew models. With
+ * helmd running, it also shows how much of each Claude subscription login's allowance is left
+ * (`usage.limits`).
  */
 
 import { existsSync, statSync } from "node:fs";
@@ -16,6 +18,7 @@ import { MAIN_CHARTER_ID } from "../protocol/charters.ts";
 import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
+import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { charterAgentDir, readCharters } from "../store/charters.ts";
 import { effectiveProjectsRoot } from "../daemon/projects.ts";
@@ -150,7 +153,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 				socketPath: paths.socket,
 				hello: { role: "cli", client: { name: "helm-doctor", version: helmVersion() } },
 				reconnect: false,
-				requestTimeoutMs: 5000,
+				requestTimeoutMs: 15_000,
 			});
 			try {
 				const d = client.hello.daemon;
@@ -160,6 +163,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 					same ? "ok" : "warn",
 					`running, version ${d.version}, pid ${d.pid}, protocol ${PROTOCOL_VERSION}${same ? "" : ` (this helm is ${helmVersion()}; restart helmd: helm daemon stop)`}`,
 				);
+				checks.push(...(await limitChecks(client)));
 			} finally {
 				await client.close();
 			}
@@ -232,6 +236,29 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		io.env.CLOUDFLARE_GATEWAY_ID ? `in use: ${gateway.join(", ")}` : `not configured (${gateway.join(", ")})`,
 	);
 	return checks;
+}
+
+/** One check per Claude subscription login: allowance left in its windows. Nothing from an older helmd. */
+export async function limitChecks(client: Pick<HelmClient, "request">): Promise<Check[]> {
+	let result: UsageLimitsResult;
+	try {
+		result = await client.request("usage.limits", {});
+	} catch {
+		return []; // an older helmd, or the request failed: other checks cover helmd
+	}
+	return result.logins.map((l): Check => {
+		const name = `subscription ${l.provider}${l.charterId === MAIN_CHARTER_ID ? "" : ` (${l.charterName ?? l.charterId})`}`;
+		if (l.status === "expired")
+			return { name, level: "warn", detail: "login token expired; Pi refreshes it on the next call that uses it" };
+		if (l.status === "error") return { name, level: "warn", detail: `could not read limits: ${l.error ?? "unknown"}` };
+		const parts = l.windows.map((w) => {
+			const reset = formatResetIn(w.resetsAt);
+			return `${w.label} ${Math.round(Math.max(0, 100 - w.utilization))}% left${reset ? ` (resets ${reset})` : ""}`;
+		});
+		const tight = l.windows.some((w) => w.utilization >= 90);
+		const who = l.account ? `${l.account}: ` : "";
+		return { name, level: tight ? "warn" : "ok", detail: `${who}${parts.join(", ") || "no active limit windows"}` };
+	});
 }
 
 /** `pi auth check` status of one provider with an agent directory, without refreshing tokens. */

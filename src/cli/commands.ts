@@ -17,8 +17,15 @@ import { findCharter } from "../protocol/charters.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
+import {
+	formatCostSplit,
+	formatSubscriptionLimits,
+	formatUsageSummary,
+	isUsageRange,
+	USAGE_RANGES,
+	type UsageSummaryParams,
+} from "../protocol/usage.ts";
 import { formatWorkSummary } from "../protocol/work.ts";
-import { formatUsageSummary, isUsageRange, USAGE_RANGES, type UsageSummaryParams } from "../protocol/usage.ts";
 import { loadConfig } from "../store/config.ts";
 import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
@@ -129,7 +136,7 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
 		`${plural(n.captains, "captain")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
-		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · $${u.costUsd.toFixed(2)}`,
+		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
 	];
 	if (status.captains.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.captains.map((c) => c.name.length), 4));
@@ -158,17 +165,24 @@ export async function costsCommand(
 ): Promise<number> {
 	const range = opts.range ?? "7d";
 	if (!isUsageRange(range)) throw new CliError(`--range must be one of ${USAGE_RANGES.join(", ")}`);
-	const result = await withClient(
+	const [result, limits] = await withClient(
 		io,
 		async (client) => {
 			const params: UsageSummaryParams = { range, topThreads: 10 };
 			if (ref) params.captainId = (await findCaptain(client, ref)).captain.id;
-			return client.request("usage.summary", params);
+			const summary = await client.request("usage.summary", params);
+			// An older helmd has no usage.limits; the costs still print.
+			const limits = await client.request("usage.limits", {}).catch(() => undefined);
+			return [summary, limits] as const;
 		},
 		{ ensure: false },
 	);
-	if (opts.json) printJson(io, result);
-	else io.stdout(formatUsageSummary(result));
+	if (opts.json) printJson(io, limits ? { ...result, limits: limits.logins } : result);
+	else {
+		io.stdout(formatUsageSummary(result));
+		const text = limits ? formatSubscriptionLimits(limits) : "";
+		if (text) io.stdout(`\n${text}`);
+	}
 	return 0;
 }
 

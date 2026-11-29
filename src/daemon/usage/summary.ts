@@ -6,7 +6,9 @@ import type { Captain, Thread } from "../../protocol/model.ts";
 import {
 	cacheReadShare,
 	emptyUsageTotals,
+	USAGE_BILLING,
 	USAGE_ROLES,
+	type UsageBilling,
 	type UsageByCaptain,
 	type UsageByCharter,
 	type UsageByModel,
@@ -76,13 +78,19 @@ function add(t: UsageTotals, r: OwnedRow): void {
 	t.cacheReadTokens += r.cacheReadTokens;
 	t.cacheWriteTokens += r.cacheWriteTokens;
 	t.costUsd += r.costUsd;
+	if (r.billing === "subscription") t.subscriptionUsd = (t.subscriptionUsd ?? 0) + r.costUsd;
+	else if (r.billing === "api") t.apiUsd = (t.apiUsd ?? 0) + r.costUsd;
 }
 
 const hourStart = (hour: string): number => Date.parse(`${hour}:00:00.000Z`);
 const byCost = <T extends UsageTotals>(a: T, b: T): number => b.costUsd - a.costUsd || b.calls - a.calls;
 
+const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
+
 function round<T extends UsageTotals>(t: T): T {
-	t.costUsd = Math.round(t.costUsd * 1e6) / 1e6;
+	t.costUsd = round6(t.costUsd);
+	t.subscriptionUsd = round6(t.subscriptionUsd ?? 0);
+	t.apiUsd = round6(t.apiUsd ?? 0);
 	return t;
 }
 
@@ -115,6 +123,7 @@ export function summarize(
 	const since = rangeStart(range, now);
 	const total = emptyUsageTotals();
 	const roles = new Map<UsageRole, UsageTotals>(USAGE_ROLES.map((r) => [r, emptyUsageTotals()]));
+	const billings = new Map<UsageBilling, UsageTotals>(USAGE_BILLING.map((b) => [b, emptyUsageTotals()]));
 	const models = new Map<string, UsageByModel>();
 	const captains = new Map<string, UsageByCaptain>();
 	const charters = new Map<string, UsageByCharter>();
@@ -134,12 +143,14 @@ export function summarize(
 		inRange.push(row);
 	}
 	const trendStart = since ?? (first !== undefined ? midnight(first, 0) : midnight(now, 0));
-	for (const key of trendKeys(unit, trendStart, now)) trend.set(key, { start: key, costUsd: 0, calls: 0 });
+	for (const key of trendKeys(unit, trendStart, now))
+		trend.set(key, { start: key, costUsd: 0, subscriptionUsd: 0, calls: 0 });
 
 	for (const row of inRange) {
 		add(total, row);
 		const role = roleOf(row);
 		add(roles.get(role)!, row);
+		add(billings.get(row.billing ?? "other")!, row);
 		if (role === "classifier") classifierCalls += row.calls;
 		let m = models.get(row.model);
 		if (!m) {
@@ -194,10 +205,11 @@ export function summarize(
 		const key = unit === "hour" ? localHour(hourStart(row.hour)) : localDay(hourStart(row.hour));
 		let p = trend.get(key);
 		if (!p) {
-			p = { start: key, costUsd: 0, calls: 0 };
+			p = { start: key, costUsd: 0, subscriptionUsd: 0, calls: 0 };
 			trend.set(key, p);
 		}
 		p.costUsd += row.costUsd;
+		if (row.billing === "subscription") p.subscriptionUsd = (p.subscriptionUsd ?? 0) + row.costUsd;
 		p.calls += row.calls;
 	}
 
@@ -205,6 +217,11 @@ export function summarize(
 	if (classifierCalls > 0) {
 		notes.push(
 			`The router classifier reports no cost: its ${classifierCalls} call${classifierCalls === 1 ? "" : "s"} count as $0.`,
+		);
+	}
+	if ((billings.get("subscription")?.costUsd ?? 0) > 0) {
+		notes.push(
+			"Calls on a subscription login (Claude Pro/Max, ChatGPT) are priced at API rates (API-equivalent); the subscription covers them, so they are not billed.",
 		);
 	}
 	notes.push(
@@ -216,6 +233,7 @@ export function summarize(
 		until: new Date(now).toISOString(),
 		total: round(total),
 		cacheReadShare: cacheReadShare(total),
+		byBilling: USAGE_BILLING.map((billing) => round({ billing, ...billings.get(billing)! })),
 		byRole: USAGE_ROLES.map((role) => round({ role, ...roles.get(role)! })),
 		byModel: [...models.values()].map(round).sort(byCost),
 		byCaptain: [...captains.values()].map(round).sort(byCost),
@@ -231,7 +249,7 @@ export function summarize(
 		trendUnit: unit,
 		trend: [...trend.values()]
 			.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))
-			.map((p) => ({ ...p, costUsd: Math.round(p.costUsd * 1e6) / 1e6 })),
+			.map((p) => ({ ...p, costUsd: round6(p.costUsd), subscriptionUsd: round6(p.subscriptionUsd ?? 0) })),
 		notes,
 	};
 	if (since !== undefined) result.since = new Date(since).toISOString();
