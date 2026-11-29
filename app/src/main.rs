@@ -16,6 +16,7 @@ mod captain_settings;
 mod charters;
 mod client;
 mod costs;
+mod links;
 mod mention;
 mod needs;
 mod protocol;
