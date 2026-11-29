@@ -107,17 +107,29 @@ export function acquirePidLock(path: string, pid = process.pid): () => void {
 	}
 }
 
-/** Whether something accepts connections on the socket path. */
-export function socketAlive(socketPath: string, timeoutMs = 1000): Promise<boolean> {
+/**
+ * What a connection attempt to the socket path found: `alive` (it connected), `dead` (refused, or
+ * no socket file: nothing listens), or `timeout` (no answer either way in time). A timeout is not
+ * proof that nothing listens: a busy process (the caller's own event loop included, e.g. a test
+ * that runs a fake helmd in-process) can miss the deadline although the connect succeeded.
+ */
+export type SocketProbe = "alive" | "dead" | "timeout";
+
+export function probeSocket(socketPath: string, timeoutMs = 1000): Promise<SocketProbe> {
 	return new Promise((resolve) => {
 		const socket = createConnection(socketPath);
-		const done = (alive: boolean): void => {
+		const done = (result: SocketProbe): void => {
 			clearTimeout(timer);
 			socket.destroy();
-			resolve(alive);
+			resolve(result);
 		};
-		const timer = setTimeout(() => done(false), timeoutMs);
-		socket.once("connect", () => done(true));
-		socket.once("error", () => done(false));
+		const timer = setTimeout(() => done("timeout"), timeoutMs);
+		socket.once("connect", () => done("alive"));
+		socket.once("error", () => done("dead"));
 	});
+}
+
+/** Whether something accepts connections on the socket path (a timeout counts as no). */
+export async function socketAlive(socketPath: string, timeoutMs = 1000): Promise<boolean> {
+	return (await probeSocket(socketPath, timeoutMs)) === "alive";
 }

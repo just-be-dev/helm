@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createConnection } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { daemonEntryPath, ensureDaemon } from "../../src/client/ensure-daemon.ts";
@@ -394,6 +395,42 @@ describe("ensureDaemon", () => {
 				}
 			}, 5000);
 			assert.equal(existsSync(first.socket), false);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("does not start a second helmd when the socket probe times out (a busy helmd or event loop)", async () => {
+		// The leak behind a blank app after a reload: a CLI test ran helmd in-process, ensureDaemon's
+		// probe of its socket timed out under load, and it spawned a real, detached helmd that came
+		// up on the temp home once the test had removed it. That helmd followed live reload and
+		// relaunched Helm.app with its own HELM_HOME: Captains 0, and a Dispatch whose pi was gone.
+		const { home, cleanup } = tempHome("helmt-");
+		const marker = join(home, "spawned");
+		const fakeNode = join(home, "fake-node");
+		writeFileSync(fakeNode, `#!/bin/sh\ntouch "${marker}"\nsleep 5\n`, { mode: 0o755 });
+		const env = testEnv(home);
+		try {
+			// A slow answer, then a connect: no spawn.
+			const probes: number[] = [];
+			const result = await ensureDaemon({
+				home,
+				env,
+				node: fakeNode,
+				probe: async (_socket, timeoutMs) => (probes.push(timeoutMs) === 1 ? "timeout" : "alive"),
+			});
+			assert.equal(result.started, false);
+			assert.deepEqual(probes, [1000, 2000], "it probes again, longer");
+			// Never an answer: an error, still no spawn.
+			await assert.rejects(
+				ensureDaemon({ home, env, node: fakeNode, probe: async () => "timeout" }),
+				/accepts no connection in time; not starting a second helmd/,
+			);
+			await sleep(200);
+			assert.equal(existsSync(marker), false, "no second helmd was spawned");
+			// Nothing listens: it does start one.
+			await assert.rejects(ensureDaemon({ home, env, node: fakeNode, timeoutMs: 300, probe: async () => "dead" }));
+			await waitFor(() => existsSync(marker), 3000);
 		} finally {
 			cleanup();
 		}

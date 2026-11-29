@@ -227,7 +227,7 @@ describe("live reload: applying changes in helmd", () => {
 		return failing.has(command) ? { ok: false, tail: `${command}: boom` } : { ok: true, tail: "" };
 	};
 
-	async function boot(dev: Record<string, unknown> = {}): Promise<RunningDaemon> {
+	async function boot(dev: Record<string, unknown> = {}, appHome = home): Promise<RunningDaemon> {
 		writeFileSync(
 			join(home, "config.json"),
 			JSON.stringify({
@@ -244,7 +244,7 @@ describe("live reload: applying changes in helmd", () => {
 			home,
 			env: testEnv(home),
 			logger: createMemoryLogger(),
-			plugins: [liveReloadPlugin({ root, pollMs: 20, run: runner, appInstalled: () => true })],
+			plugins: [liveReloadPlugin({ root, pollMs: 20, run: runner, appInstalled: () => true, appHome })],
 		});
 		d.ctx.onEvent((e) => events.push(e));
 		daemon = d;
@@ -301,6 +301,23 @@ describe("live reload: applying changes in helmd", () => {
 		assert.equal(d.restartRequested, true);
 		assert.equal(existsSync(d.paths.stopped), false, "a restart leaves no stopped marker");
 		assert.equal(d.ctx.info.liveReload?.commit, to);
+	});
+
+	it("leaves the app alone when this helmd is not the one Helm.app connects to (a test's or a second HELM_HOME)", async () => {
+		// The installer relaunches the app with this helmd's environment: a helmd on another home
+		// would take the user's app over (Captains 0, a Dispatch that cannot start).
+		const d = await boot({}, join(root, "the-users-helm"));
+		const to = commit(root, {
+			"app/src/main.rs": "fn main() {   }\n",
+			"src/daemon/server.ts": "export const x = 8;\n",
+		});
+		await waitFor(() => reloads().find((e) => e.phase === "restart_pending" && e.to === to));
+		assert.deepEqual(commands, []);
+		assert.deepEqual(
+			reloads().map((e) => e.phase),
+			["ready", "restart_pending"],
+		);
+		assert.ok(d.ctx.lifecycle.cancelRestart());
 	});
 
 	it("waits for idle instead with dev.restartMode idle", async () => {

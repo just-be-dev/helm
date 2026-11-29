@@ -170,7 +170,12 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 	it("fails start() with a clear error when the command does not exist", async () => {
 		const child = new RpcPiChild({ sessionFile: join(home, "x.jsonl"), cwd: home, command: join(home, "no-such-pi") });
 		made.push(child);
-		await assert.rejects(child.start(), /not running|exited|ENOENT/);
+		// It never ran: the error names the spawn failure, not "pi exited (code=null signal=null)".
+		await assert.rejects(child.start(), (error: Error) => {
+			assert.match(error.message, /^failed to run ".*no-such-pi": spawn .*ENOENT/);
+			assert.doesNotMatch(error.message, /code=null/);
+			return true;
+		});
 		assert.equal(child.status, "exited");
 	});
 });
