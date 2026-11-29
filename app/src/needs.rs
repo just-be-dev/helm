@@ -274,13 +274,15 @@ pub struct Panel {
     pub text: TextEdit,
     pub sending: bool,
     pub error: Option<String>,
+    /// Sent from the feed's pinned strip (`feed::pinned`): no dialog; the strip shows its progress.
+    pub quiet: bool,
 }
 
 impl Panel {
     pub fn new(captain_id: &str, item_id: &str) -> Panel {
         let mut text = TextEdit::new("");
         text.focused = true;
-        Panel { captain_id: captain_id.into(), item_id: item_id.into(), option: None, text, sending: false, error: None }
+        Panel { captain_id: captain_id.into(), item_id: item_id.into(), option: None, text, sending: false, error: None, quiet: false }
     }
 
     /// Pick an option, or unpick it when it is the one picked.

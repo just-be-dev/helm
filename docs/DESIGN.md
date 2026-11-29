@@ -248,15 +248,32 @@ wins.
    captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
    there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
-   the start of a message opens a list of captains in Dispatch's editor (an autocomplete
+   the start of a word anywhere in a message opens a list of captains in Dispatch's editor (an autocomplete
    provider stacked on Pi's, `src/extension/dispatch/mentions.ts`) and in the app's composer
    (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
    `@<alias or id> `; when the router would not resolve what was typed, the last row says that
    sending creates the captain (or that the name is archived). Both lists accept everything
    `matchCaptains` accepts, so the captain a send would reach is always listed. *Decided:* Pi's
    own `@` completion attaches files, so in the TUI the captains come first and Pi's file matches
-   for the same prefix follow; `@` elsewhere in a message, or a path token (`@src/`), is left to
-   Pi alone.
+   for the same prefix follow; an `@` glued to a word (`me@x`), inside backticks or a fence, or a
+   path token (`@src/`) is left to Pi alone.
+   **Mentions anywhere** (after the leading address, `readMentions` over `findMentions` in
+   `split.ts`): without a leading address, an `@name` at any word start (mid-sentence, at the end,
+   after punctuation or a newline, before a closing bracket or quote) addresses the message. It is
+   not glued to a word, path or address before it (`me@ops.com`, `x/@ops`), not in code or a
+   URL, and ends like an address. Only names that fit an active captain count; an unknown `@word`
+   mid-text is plain text and creates nothing (a leading one still creates). One captain
+   (mentioned once or more) routes as an address (step `address`, mode `queue` or a leading
+   `!steer`/`!queue`), skipping the classifier, and the text is sent **as typed**: "can you ask
+   @ops to rotate the keys" reads naturally to Ops, so nothing is stripped (only a leading address
+   is). One name that fits several captains is `ambiguous-address` (the TUI asks which).
+   *Decided:* mentions of two or more different captains mid-text escalate with reason
+   `mentions` and the mentioned captains as candidates; the Dispatch model routes it to one,
+   splits it with `helm_route_split`, or asks. Delivering to each would send "tell @ops that
+   @board is done" to Board, which is only a reference; mid-sentence mentions are references in
+   the split rules too, and a wrong delivery costs more than a model turn. Sentence- and
+   line-start mentions of several captains still split without a model call. The app's hint
+   reads `mentions Ops, Board: Dispatch decides`.
    **Split by mentions** (checked before the single address): two or more different captains
    mentioned at the start of the message, a line or a sentence make a split message (see "Split
    messages" below). It skips the classifier.
@@ -1293,6 +1310,10 @@ they are shown, without taking over the screen: nothing opens unless the user op
   the captain pane; a click opens the answer panel (a sheet): the item, its options as choices
   with descriptions, a note field (absent for pick-one items), Send answer, and Go to the captain
   or Open the linked thread (captain pane plus inspector). It calls `needsYou.answer` directly.
+  In the Dispatch feed (the default view, `app/src/feed.rs`, docs/proposals/dispatch-feed.md) the
+  strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
+  opens it), and open or running proposed commands show their command with Run, Copy, Details…
+  and Decline. The toolbar's *Transcript* button switches back to the chat view.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 

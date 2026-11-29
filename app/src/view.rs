@@ -70,7 +70,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {
-        View::Dispatch => dispatch_pane(s, k),
+        View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
+        View::Dispatch => crate::feed::pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
         View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
@@ -96,7 +97,17 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("toolbar-stop"),
             );
         }
+        let to_feed = s.feed.transcript;
         toolbar = toolbar
+            .trailing(
+                Button::new(if to_feed { "Feed" } else { "Transcript" })
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help(if to_feed { "Show Dispatch as a feed" } else { "Show Dispatch as the full chat transcript" })
+                    .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
+                    .build(k)
+                    .key("toolbar-view"),
+            )
             .trailing(
                 IconButton::new(&TOOLS)
                     .variant(IconButtonVariant::GhostMuted)
@@ -118,7 +129,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
     }
     mention_popup(s, k, &mut layer);
-    image_viewer(s, k, &mut layer);
+    crate::lightbox::layer(s, k, cx, &mut layer);
     for dialog in s.dispatch.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
@@ -128,6 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
         return rune_kit::root(inspector(s, k).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
             if (s.win_w - r[2]).abs() > 0.5 {
                 s.win_w = r[2];
             }
@@ -145,6 +157,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
     rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
+        crate::lightbox::measured(s, r);
         if (s.win_w - r[2]).abs() > 0.5 {
             s.win_w = r[2];
         }
@@ -263,7 +276,7 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     r.build(k).key(format!("nav-{}", c.captain_id))
 }
 
-fn avatar(name: &str, k: &Kit) -> El {
+pub(crate) fn avatar(name: &str, k: &Kit) -> El {
     let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
     let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
     row()
@@ -424,7 +437,7 @@ fn dispatch_pane(s: &App, k: &Kit) -> El {
 
 /// What running threads do now, above the composer: one row each (who, doing now, elapsed and
 /// cost); a row opens its thread in the inspector. Absent when nothing runs.
-fn activity_strip(s: &App, k: &Kit) -> Option<El> {
+pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
     if s.activity.is_empty() {
         return None;
     }
@@ -558,6 +571,9 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
 /// field, Send, and links to the captain and the thread. Esc or Close leaves it.
 fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(panel) = &s.need else { return };
+    if panel.quiet {
+        return;
+    }
     let Some(item) = s.need_item(&panel.captain_id, &panel.item_id) else {
         // Resolved while open: say so instead of a stale question.
         Dialog::new("need-panel", "Resolved")
@@ -711,7 +727,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn empty_dispatch(s: &App, k: &Kit) -> El {
+pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
     let lead = if s.status.as_ref().is_some_and(|st| !st.captains.is_empty()) {
         "Say what you need. Helm sends it to the captain it belongs to, or asks."
     } else {
@@ -774,6 +790,8 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
                     .role("button")
                     .label(format!("Open image {what}"))
                     .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .help(format!("{what} · {}", crate::lightbox::ENLARGE))
                     .on_press(move |s: &mut App| s.view_image(&r));
             }
             None => {
@@ -786,7 +804,7 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
 }
 
 /// "→ Board · part 1 of 2 · addressed · moved from Docs": the routing line's label.
-fn route_label(d: &RoutedDetails) -> String {
+pub(crate) fn route_label(d: &RoutedDetails) -> String {
     let how = match d.step.as_str() {
         "classifier" => match d.confidence {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
@@ -815,7 +833,7 @@ fn route_label(d: &RoutedDetails) -> String {
 }
 
 /// The tag next to a reply's captain: which part it answers and how many have answered, or catch-up.
-fn reply_tag(d: &ReplyDetails) -> Option<String> {
+pub(crate) fn reply_tag(d: &ReplyDetails) -> Option<String> {
     let mut tags = Vec::new();
     if let Some(split) = &d.split {
         tags.push(format!("part {} of {} · {} of {} replied", split.index, split.count, split.replied, split.count));
@@ -905,7 +923,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
 
 /// Copy and Run above a finished shell code block (`run.rs`); other code blocks as they are.
 /// Run opens the block in the terminal, in `project_dir` (else `$HOME`), where it waits for Return.
-fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) -> impl Fn(El, &CodeFrame<'_>) -> El + 'static {
+pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) -> impl Fn(El, &CodeFrame<'_>) -> El + 'static {
     let (k, from) = (k.clone(), from.to_string());
     move |card, cf| {
         let Some(cmd) = (!cf.open).then(|| crate::run::command_of(cf.language, cf.source)).flatten() else {
@@ -1043,7 +1061,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
 }
 
 /// The mark and ink of an item (or card) state.
-fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
+pub(crate) fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
     match state {
         ItemState::Open => ("•", k.c.text_faint),
         ItemState::Answered => ("✓", k.c.text_accent),
@@ -1055,7 +1073,7 @@ fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
 
 /// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
 /// something is open; quiet once nothing is.
-fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
+pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
     let open = card.state == ItemState::Open;
     let (head_ink, border) = match card.state {
         ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
@@ -1137,7 +1155,7 @@ fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::
 
 /// The quiet line a `helm-answer` leaves in the transcript: when the user answered, pointing at
 /// the card (`card_key`) that holds the answer; a click scrolls there.
-fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<String>) -> El {
+pub(crate) fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<String>) -> El {
     let said = [d.option.clone().unwrap_or_default(), d.text.as_deref().map(|t| one_line(t, 120)).unwrap_or_default()]
         .into_iter()
         .filter(|t| !t.is_empty())
@@ -1193,7 +1211,7 @@ fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &DispatchIt
 }
 
 /// The mark of a crew lifecycle notice (Dispatch's renderer uses the same).
-fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
+pub(crate) fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     match lifecycle {
         "started" => ("▸", k.c.text_accent),
         "finished" => ("✓", k.c.success.icon),
@@ -1203,7 +1221,7 @@ fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     }
 }
 
-fn level_color(k: &Kit, level: &str) -> Color {
+pub(crate) fn level_color(k: &Kit, level: &str) -> Color {
     match level {
         "error" => k.c.danger.icon,
         "warning" => k.c.warning.icon,
@@ -1227,7 +1245,7 @@ fn notice_view(k: &Kit, n: &DispatchNotice) -> El {
         .child(body.grow(1.0).shrink())
 }
 
-fn working(k: &Kit, tool: Option<&str>) -> El {
+pub(crate) fn working(k: &Kit, tool: Option<&str>) -> El {
     let label = match tool {
         Some(t) => format!("running {t}…"),
         None => "thinking…".to_string(),
@@ -1240,7 +1258,7 @@ fn working(k: &Kit, tool: Option<&str>) -> El {
         .child(text(label).font(k.ty.small).color(k.c.text_faint))
 }
 
-fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
+pub(crate) fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
     let mut c = col().key("stream").w_full().gap(6.0).child(speaker(k, "Helm", None));
     if body.is_empty() {
         let hint = if thinking.is_empty() { None } else { Some(one_line(thinking.lines().last().unwrap_or(""), 120)) };
@@ -1254,7 +1272,7 @@ fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
     c
 }
 
-fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
+pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     let disabled = !s.connected();
     let field = TextArea::new(&s.draft)
         .label("Message")
@@ -1286,12 +1304,13 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             );
         }
     } else if let Some(address) = s.mention_address() {
-        // A complete leading `@name`: where it goes, or that sending creates a captain.
+        // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates a captain.
         let (hint, color) = match address {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
             Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
             Address::Archived(name) => (format!("@{name} is archived: /captain unarchive it first"), k.c.danger.icon),
             Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
+            Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
         };
         actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
     } else {
@@ -1369,7 +1388,8 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
             .role("button")
             .label(format!("Open image {what}"))
             .focusable(true)
-            .help(format!("{what} · {}", attach::size_label(a.bytes.len())))
+            .cursor(rune::Cursor::Pointer)
+            .help(format!("{what} · {} · {}", attach::size_label(a.bytes.len()), crate::lightbox::ENLARGE))
             .on_press(move |s: &mut App| s.view_attachment(key));
         let remove = IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
@@ -1404,26 +1424,6 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
         r = r.child(chip);
     }
     Some(r)
-}
-
-/// An image opened larger: fitted into a sheet; Esc, the close button or a click outside closes it.
-fn image_viewer(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(v) = &s.viewing else { return };
-    let (w, h) = match v.size {
-        Some((iw, ih)) if iw > 0 && ih > 0 => {
-            let scale = (880.0 / iw as f32).min(560.0 / ih as f32).min(1.0);
-            ((iw as f32 * scale).max(160.0), (ih as f32 * scale).max(120.0))
-        }
-        _ => (720.0, 480.0),
-    };
-    let picture = el().key("viewer-image").size(w, h).radius(8.0).pixels_fit(&v.pixels, rune::SurfaceFit::Fit);
-    Dialog::new("image-viewer", v.title.clone())
-        .open(true)
-        .fit()
-        .width(w + 32.0)
-        .child(col().w_full().items_center().px(16.0).pb(16.0).child(picture))
-        .on_close(|s: &mut App| s.viewing = None)
-        .build(k, layer);
 }
 
 /// The `@` popup above the Dispatch composer (see `mention.rs`). It takes no focus: the field keeps
@@ -1869,7 +1869,7 @@ fn dialog_sheet(s: &App, k: &Kit, d: &DispatchDialog, layer: &mut Vec<El>) {
 
 // ---------------------------------------------------------------- text helpers
 
-fn one_line(t: &str, max: usize) -> String {
+pub(crate) fn one_line(t: &str, max: usize) -> String {
     let flat: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
     clip(&flat, max)
 }

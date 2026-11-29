@@ -191,7 +191,7 @@ pub fn file_name(path: &str) -> String {
     Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path).to_string()
 }
 
-fn spawn_open(args: &[&str]) {
+pub fn spawn_open(args: &[&str]) {
     if !cfg!(test) && !rune::tooling::is_headless() {
         let _ = std::process::Command::new("/usr/bin/open").args(args).spawn();
     }
@@ -467,6 +467,9 @@ fn actions(k: &Kit, p: &Panel) -> El {
             let open = path.clone();
             r = r.child(small_button(k, "Open in browser", "artifact-open", move |_| spawn_open(&[&open])));
         }
+        if p.kind == "image" {
+            r = r.child(crate::lightbox::open_in_preview(k, "artifact-preview", path.clone()));
+        }
         r = r.child(small_button(k, "Reveal in Finder", "artifact-reveal", move |_| reveal(&path)));
     }
     r
@@ -508,21 +511,30 @@ fn body(k: &Kit, p: &Panel) -> El {
         }
         ("text", Some(t)) => source("", t),
         _ => match &p.picture {
-            Some(pic) => picture(k, pic),
+            Some(pic) => picture(k, p, pic),
             None => note(k, "Nothing to show."),
         },
     }
 }
 
-fn picture(k: &Kit, pic: &Picture) -> El {
+fn picture(k: &Kit, p: &Panel, pic: &Picture) -> El {
     if pic.failed() {
         return note(k, "This image cannot be decoded.");
     }
     let Some((px, (w, h))) = pic.shown() else { return note(k, "Loading…") };
     let ratio = w.max(1) as f32 / h.max(1) as f32;
-    // Its own size at 2x at most, up to the panel's width.
+    let what = crate::attach::describe(Some(&p.title()), Some((w, h)));
+    // SVGs open in their rasterized form; the file itself is markup, not a picture for Preview.
+    let path = (p.kind == "image").then(|| p.path().map(str::to_string)).flatten();
+    let viewing = crate::attach::Viewing { title: what.clone(), pixels: px.clone(), size: Some((w, h)), path };
+    // Its own size at 2x at most, up to the panel's width; a click opens it larger.
     el().key("artifact-picture")
-        .role("image")
+        .role("button")
+        .label(format!("Enlarge image {what}"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .help(crate::lightbox::ENLARGE)
+        .on_press(move |s: &mut App| s.show_image(viewing.clone()))
         .w_full()
         .max_w((w as f32 / 2.0).max(64.0))
         .aspect_ratio(ratio)

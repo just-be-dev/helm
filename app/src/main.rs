@@ -18,6 +18,8 @@ mod charters;
 mod client;
 mod command;
 mod costs;
+mod feed;
+mod lightbox;
 mod links;
 mod mention;
 mod needs;
@@ -98,14 +100,19 @@ const SCENES: &[Scene] = &[
     ("artifact", sample::artifact),
     ("artifact-cards", sample::artifact_cards),
     ("artifact-image", sample::artifact_image),
+    ("artifact-zoom", sample::artifact_zoom),
     ("artifact-html", sample::artifact_html),
     ("thread-files", sample::thread_files),
     ("icon", sample::icon),
+    ("feed", sample::feed),
+    ("feed-long", sample::feed_long),
+    ("feed-transcript", sample::feed_transcript),
 ];
 
 fn main() {
     let spec = AppSpec {
         on_key: Some(on_key),
+        poll: Some(lightbox::poll),
         scenes: SCENES,
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,

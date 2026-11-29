@@ -270,6 +270,8 @@ pub struct Viewing {
     pub title: String,
     pub pixels: Pixels,
     pub size: Option<(u32, u32)>,
+    /// The file on disk, for "Open in Preview".
+    pub path: Option<String>,
 }
 
 /// One line about an image: "shot.png · 1280×720".

@@ -105,13 +105,24 @@ pub struct Restore {
     pub draft: String,
     pub sidebar_open: bool,
     pub show_tools: bool,
+    /// Dispatch shows the chat transcript instead of the feed.
+    pub transcript: bool,
     /// Unix seconds when it was written.
     pub written: u64,
 }
 
 impl Default for Restore {
     fn default() -> Self {
-        Restore { view: "dispatch".into(), captain: None, thread: None, draft: String::new(), sidebar_open: true, show_tools: false, written: 0 }
+        Restore {
+            view: "dispatch".into(),
+            captain: None,
+            thread: None,
+            draft: String::new(),
+            sidebar_open: true,
+            show_tools: false,
+            transcript: false,
+            written: 0,
+        }
     }
 }
 
@@ -135,6 +146,7 @@ impl Restore {
             draft: s.draft.text.clone(),
             sidebar_open: s.sidebar.is_open(),
             show_tools: s.show_tools,
+            transcript: s.feed.transcript,
             written: unix_now(),
         }
     }
@@ -158,6 +170,7 @@ impl Restore {
         }
         s.sidebar.set_open(self.sidebar_open);
         s.show_tools = self.show_tools;
+        s.feed.transcript = self.transcript;
     }
 
     /// Read and delete the restore file, if a fresh one is there.
