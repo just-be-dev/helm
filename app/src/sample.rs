@@ -12,7 +12,7 @@ fn status() -> StatusResult {
         "daemon": { "pid": 4242, "version": "0.1.0", "home": "/Users/you/.helm" },
         "headSeq": 120,
         "counts": { "captains": 3, "threads": 7, "running": 2, "needsInput": 1, "waiting": 0, "processes": 3 },
-        "usage": { "turns": 41, "inputTokens": 912000, "outputTokens": 40100, "costUsd": 3.87 },
+        "usage": { "turns": 41, "inputTokens": 912000, "outputTokens": 40100, "costUsd": 3.87, "subscriptionUsd": 3.67 },
         "captains": [
             { "captainId": "board", "name": "Board", "alias": "b", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "idle",
               "digest": { "headline": "Flaky e2e test fixed on a branch; waiting on your merge call",
@@ -57,6 +57,18 @@ fn connected(s: &mut App) {
     s.needs_history = Some(Default::default());
     s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
     s.dispatch.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
+    // The sidebar counter: "Claude 55% left · $0.20 API".
+    s.costs.limits = serde_json::from_value(json!({ "logins": [{
+        "charterId": "main", "charterName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
+        "account": "me@example.com", "fetchedAt": "2026-11-24T17:40:00.000Z",
+        "windows": [
+            { "id": "five_hour", "label": "5-hour", "utilization": 8,
+              "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 2 * 3_600_000) },
+            { "id": "seven_day", "label": "weekly", "utilization": 45,
+              "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 3 * 86_400_000) }
+        ]
+    }]}))
+    .ok();
 }
 
 pub fn dispatch(s: &mut App) {
@@ -272,6 +284,11 @@ pub fn charters_sub(s: &mut App) {
 /// Charters: Personal with an API key (last 4 characters shown), the Replace field open.
 pub fn charters_key(s: &mut App) {
     charters_scene(s, json!([{ "provider": "anthropic", "kind": "api_key", "keyHint": "1234" }, { "provider": "openrouter", "kind": "api_key" }]));
+    // No subscription login: the sidebar counter shows the cost ("$3.87").
+    s.costs.limits = Some(Default::default());
+    if let Some(st) = s.status.as_mut() {
+        st.usage.subscription_usd = 0.0;
+    }
     s.set_add_step("personal", crate::charters::AddStep::Key("anthropic".into()));
 }
 
@@ -595,6 +612,14 @@ pub fn costs(s: &mut App) {
 /// whose excerpt is long, a long answer marker and a long unbroken notice. Check at narrow and wide sizes.
 pub fn long(s: &mut App) {
     connected(s);
+    // The longest sidebar counter: "Claude limits unavailable · $1,204 API".
+    s.costs.limits = None;
+    s.costs.limits_failed = true;
+    if let Some(st) = s.status.as_mut() {
+        st.usage.cost_usd = 1238.17;
+        st.usage.subscription_usd = 33.67;
+        st.counts.waiting = 3;
+    }
     let prose = "I want captains to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work captains use the company key. Right now every captain shares Dispatch's credentials, which means a single rate limit hits everyone. The preset should be chosen per captain when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each captain uses. Does that sound reasonable, or is there a simpler way to get the same result?";
     let url = "https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef";
     s.items = serde_json::from_value(json!([

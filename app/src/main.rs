@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod allowance;
 mod attach;
 mod captain_settings;
 mod charters;
@@ -128,6 +129,7 @@ fn main() {
                 s.reload.restore_path = Some(paths.restore.clone());
                 reload::watch(exe, to_ui.clone());
             }
+            allowance::poll(to_ui.clone());
             s.client = Some(Client::start(paths, to_ui, App::on_link, App::on_notification));
         }
         s

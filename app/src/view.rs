@@ -320,14 +320,9 @@ fn footer(s: &App, k: &Kit) -> El {
         if counts.needs_input > 0 {
             parts.push(format!("{} need input", counts.needs_input));
         }
-        c = c.child(
-            row()
-                .w_full()
-                .gap(4.0)
-                .center_y()
-                .child(ui::line(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint)))
-                .child(cost_counter(s, k, &st.usage)),
-        );
+        c = c
+            .child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate())
+            .child(row().w_full().child(cost_counter(s, k, &st.usage)));
     }
     // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
@@ -352,19 +347,18 @@ fn footer(s: &App, k: &Kit) -> El {
     c
 }
 
-/// The spend so far; a click opens the Costs view.
+/// The subscription allowance left and the API spend, or the cost without a subscription
+/// (`allowance::counter`); a click opens the Costs view.
 fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::Usage) -> El {
-    let usd = usage.cost_usd;
+    let counter = crate::allowance::counter(usage, s.known_limits(), crate::activity::now_ms());
     let open = s.view == View::Costs;
     row()
         .key("nav-costs")
         .role("button")
-        .label(format!("Cost analysis ({} spent)", money(usd)))
-        .help(if usage.subscription_usd >= 0.005 {
-            format!("Cost analysis: what the spend went to; {} of it API-equivalent, covered by subscription", money(usage.subscription_usd))
-        } else {
-            "Cost analysis: what the spend went to".to_string()
-        })
+        .label(format!("Cost analysis ({})", counter.text))
+        .help(counter.help)
+        .min_w(0.0)
+        .shrink()
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .gap(4.0)
@@ -375,7 +369,7 @@ fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::Usage) -> El {
         .fill(if open { k.c.surface_raised_hover } else { Color::TRANSPARENT })
         .hover_fill(k.c.surface_raised_hover)
         .on_press(|s: &mut App| s.open_costs())
-        .child(text(money(usd)).font(k.ty.small_medium).color(if open { k.c.text_base } else { k.c.text_muted }))
+        .child(text(counter.text).font(k.ty.small_medium).color(if open { k.c.text_base } else { k.c.text_muted }).truncate().shrink())
         .child(text("›").font(k.ty.small).color(k.c.text_faint))
 }
 

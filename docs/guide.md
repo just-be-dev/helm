@@ -1446,7 +1446,13 @@ Real projects have bigger prompts and longer crew runs. Token counts from the bu
 
 ### Watching spend
 
-- **Where it went:** the app's **Costs** view (click the cost at the foot of the sidebar),
+- **At a glance:** the counter at the foot of the app's sidebar. On a Claude subscription it
+  shows the allowance left in the tightest window ("Claude 92% left"; hover for each login's
+  windows and reset times), plus real API spend when there is some ("Claude 92% left · $0.20
+  API": calls on an API key or a key from the environment, all time). It never shows the total
+  or the subscription's API-equivalent dollars. When the limits cannot be read it says "Claude
+  limits unavailable". Without a subscription login it shows the cost.
+- **Where it went:** the app's **Costs** view (click the counter at the foot of the sidebar),
   `helm costs [captain] [--range today|7d|30d|all] [--json]`, or `/costs [range]` in Dispatch.
   They show the same breakdown for today, the last 7 or 30 days, or all time: the total with
   input, output, cache-read and cache-write tokens and the share of prompt tokens read from the
@@ -1900,7 +1906,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Captain pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <captain> …` through Dispatch; slash commands go as typed. |
 | Composer | In the Dispatch pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
-| Costs | What the spend went to (click the cost at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top captains and threads (sortable by any column; click a thread to read it, a captain to open it). See [Watching spend](#watching-spend). |
+| Costs | What the spend went to (click the counter at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top captains and threads (sortable by any column; click a thread to read it, a captain to open it). See [Watching spend](#watching-spend). |
 | Settings | The projects root (a text field) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`

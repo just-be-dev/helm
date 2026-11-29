@@ -296,6 +296,9 @@ impl App {
         self.settings.loading = false;
         self.costs.error = None;
         self.costs.loading = false;
+        self.costs.limits_loading = false;
+        // The sidebar's allowance counter is always on screen.
+        self.load_limits();
         self.charters.error = None;
         self.charters.loading = false;
         // The captain pane shows charters too; the list is small.
@@ -356,6 +359,11 @@ impl App {
         }
         if event.kind == "settings.changed" || event.kind == "captain.changed" {
             self.load_charters();
+        }
+        // A finished turn used some allowance: the sidebar reads the limits again (helmd caches
+        // them a minute, so a burst of replies costs one read).
+        if matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {
+            self.refresh_limits(crate::allowance::FRESH);
         }
         // A finished turn spent something: the open Costs view reads the ledger again.
         if self.view == View::Costs && matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {

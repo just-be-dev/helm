@@ -33,6 +33,11 @@ pub struct Costs {
     pub result: Option<UsageSummary>,
     /// Subscription allowance left; `None` until read, or from an older helmd.
     pub limits: Option<UsageLimits>,
+    /// The last read of `usage.limits` failed (the sidebar says so); `limits` keeps the last good one.
+    pub limits_failed: bool,
+    pub limits_loading: bool,
+    /// When `usage.limits` last answered (`App::refresh_limits`).
+    pub limits_at: Option<std::time::Instant>,
     pub loading: bool,
     /// Another load was asked for while one ran.
     again: bool,
@@ -54,6 +59,9 @@ impl Default for Costs {
             range: 1,
             result: None,
             limits: None,
+            limits_failed: false,
+            limits_loading: false,
+            limits_at: None,
             loading: false,
             again: false,
             error: None,
@@ -173,15 +181,13 @@ impl App {
             self.costs.again = true;
             return;
         }
+        if self.client.is_none() {
+            return;
+        }
+        self.load_limits();
         let Some(client) = &self.client else { return };
         self.costs.loading = true;
         let range = RANGES[self.costs.range].0;
-        // An older helmd has no usage.limits: the card is left out.
-        client.call("usage.limits", json!({}), |s: &mut App, _: &mut Tx, reply| {
-            if let Ok(v) = reply {
-                s.costs.limits = serde_json::from_value(v).ok();
-            }
-        });
         client.call("usage.summary", json!({ "range": range, "topThreads": TOP_THREADS }), move |s: &mut App, _: &mut Tx, reply| {
             s.costs.loading = false;
             let current = RANGES[s.costs.range].0 == range;
