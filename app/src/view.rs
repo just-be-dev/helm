@@ -813,6 +813,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
         "escalation" => "Dispatch model".into(),
         "command" => "/to".into(),
         "address" => "addressed".into(),
+        "router" if d.guessed => "guessed".into(),
         other => other.to_string(),
     };
     let mut parts = vec![format!("→ {}", d.captain_name)];

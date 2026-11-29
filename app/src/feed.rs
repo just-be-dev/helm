@@ -78,6 +78,8 @@ pub struct Talk<'a> {
     pub helm: Vec<&'a DispatchItem>,
     /// Latest activity: the feed orders by it, so a late reply brings its talk down.
     pub last: String,
+    /// Your newest message: the one `/reroute` moves (the card's *Move* on a guessed route).
+    pub newest: bool,
 }
 
 impl Talk<'_> {
@@ -91,6 +93,7 @@ impl Talk<'_> {
             replies: Vec::new(),
             helm: Vec::new(),
             last: time.to_string(),
+            newest: false,
         }
     }
 
@@ -192,6 +195,12 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
             Entry::Notice(_) => {}
             Entry::Item(item) => place(&mut out, item, live),
         }
+    }
+    if let Some(t) = out.iter_mut().rev().find_map(|i| match i {
+        Item::Talk(t) if t.message.is_some() => Some(t),
+        _ => None,
+    }) {
+        t.newest = true;
     }
     // Stable: equal times keep their order.
     out.sort_by(|a, b| a.time().cmp(b.time()));
@@ -521,6 +530,12 @@ impl App {
         self.draft = rune::TextEdit::new(format!("@{handle} {rest}"));
         self.draft.focused = true;
     }
+
+    /// *Move* on a guessed route: the composer with `/reroute `, for the captain it should have gone to.
+    pub fn move_last(&mut self) {
+        self.draft = rune::TextEdit::new("/reroute @".to_string());
+        self.draft.focused = true;
+    }
 }
 
 // ---------------------------------------------------------------- the pane
@@ -816,6 +831,16 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
                 .on_press(move |s: &mut App| s.reply_to(&cid))
                 .build(k)
                 .key(format!("{key}-reply-{id}")),
+        );
+    }
+    // The router guessed (the captain you last wrote to): offer to move it, while /reroute can.
+    if t.newest && t.routes.iter().any(|r| r.guessed) {
+        acts = acts.child(
+            small_button("Move…", ButtonVariant::Outline)
+                .help("The router guessed this captain: send the message to another one (/reroute)")
+                .on_press(|s: &mut App| s.move_last())
+                .build(k)
+                .key(format!("{key}-move")),
         );
     }
     if longer {

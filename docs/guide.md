@@ -319,6 +319,26 @@ of what was sent is added only if the model reworded it.
 Cost note: with no classifier, **every unaddressed message is one dispatch-model turn**. Addressing
 with `@alias` is free. See [Models and cost](#models-and-cost).
 
+### The one-call router
+
+`router.mode` (`current` by default) switches on helmd's one-call router, the first phase of
+[docs/proposals/dispatch-routing.md](proposals/dispatch-routing.md). It handles messages with
+no `@address`, mention or `/to`. helmd makes one model call (`router.model`, else
+`models.dispatch`), with no tools and no session. The call gets every captain's purpose, headline,
+open needs-you items and recently finished work, plus the last few turns and recent `/reroute`
+corrections. The model answers a captain, `unclear`, or `new`.
+
+- `shadow`: routing works as before (classifier, then the Dispatch model). The router runs on
+  the side and logs a `suggestion` record to `routing.jsonl` for each message.
+  `helm routing report [--range today|7d|30d|all] [--json]` compares those records with where
+  the messages went. It counts agreement, `unclear` answers, wrong captains, latency and cost.
+  A `/reroute` counts as the correct answer.
+- `direct`: the router decides, and the classifier is skipped. When the model says `unclear`
+  (or its call fails or times out), the message goes to the captain you last wrote to within
+  `router.stickyMinutes`. That route is marked **guessed** (`→ Board · guessed`), and the
+  app's card offers *Move…*, which fills in `/reroute`. With no recent captain, Helm asks you to
+  pick one. `new`, or no captains at all, goes to the Dispatch model, which creates a captain.
+
 ### Images
 
 You can send images to a captain from either Dispatch. They travel with your message wherever the
@@ -1169,6 +1189,8 @@ Usage:
                                 short). --drain: no new turns, running ones finish or pause after
                                 daemon.restartGraceMinutes and resume after it. --when-idle: once
                                 nothing runs. --at: later (draining unless --when-idle).
+  helm routing report           how the one-call router (router.mode shadow/direct) compares with
+       [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -1302,7 +1324,11 @@ that `pi --list-models` doesn't list with `✗`.
     "minMargin": 0.2,
     "timeoutMs": 3000,
     "maxCorrections": 10,
-    "splitMinScore": 0.3
+    "splitMinScore": 0.3,
+    "mode": "current",
+    "model": "",
+    "suggestTimeoutMs": 8000,
+    "stickyMinutes": 30
   },
   "limits": {
     "maxRunningThreads": 6,
@@ -1354,6 +1380,10 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
 | `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more captains each score this much asks the Dispatch model to split it. `0` turns it off. |
+| `router.mode` | `current` | Which router decides a message with no address or mention. `current`: the classifier, escalating to the Dispatch model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
+| `router.model` | `""` (`models.dispatch`) | Model of the one-call router. |
+| `router.suggestTimeoutMs` | `8000` | Budget of one routing call, Pi start included; past it the call counts as failed (the sticky fallback applies). |
+| `router.stickyMinutes` | `30` | A message the one-call router finds `unclear` goes to the captain you last wrote to within this many minutes, marked guessed. |
 | `projects.root` | unset (`~/Code` if it exists) | Where bare or relative project names resolve (see [Project directories](#creating-listing-changing)). Absolute or `~/…`. Settable in the app's Settings (`settings.setProjectsRoot`, which edits only this key). |
 | `limits.maxRunningThreads` | `6` | Concurrent runs across all threads; more wait. At least 1. |
 | `limits.maxCrewPerCaptain` | `12` | Crew threads (not archived) per captain, unless a captain has its own (`/captain set --max-crew`). At least 1. |

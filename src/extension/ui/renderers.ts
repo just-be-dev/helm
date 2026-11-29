@@ -155,6 +155,7 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 		how.push(`${str(d.classifier) || "classifier"}${conf}`);
 	} else if (d?.step === "address") how.push("addressed");
 	else if (d?.step === "escalation") how.push("Dispatch model");
+	else if (d?.step === "router") how.push(d.guessed ? "guessed: last captain · /reroute to move" : "router");
 	if (d?.rerouted) how.push(d.reroutedFrom ? `moved from ${oneLine(d.reroutedFrom)}` : "moved");
 	else if (d?.reroutedFrom) how.push(`rerouted from ${oneLine(d.reroutedFrom)}`);
 	if (d?.delivery && d.delivery !== "queue") how.push(d.delivery);

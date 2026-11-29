@@ -724,6 +724,8 @@ pub struct RoutedDetails {
     pub rerouted_from: Option<String>,
     pub rerouted: bool,
     pub reworded: bool,
+    /// Step "router": no model answer, so it went to the captain you last wrote to.
+    pub guessed: bool,
     /// One part of a message split across captains; `text` is then that part.
     pub split: Option<RoutedSplit>,
 }
