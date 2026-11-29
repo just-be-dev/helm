@@ -1948,8 +1948,19 @@ replies. The window shows the command and runs it only when you press Return (Ct
 whole block runs as one script (`bash` for `bash`, `sh` for `sh`, else `zsh`), `$ ` prompts and a
 console block's output lines removed, and the window then stays on a shell in that directory.
 
+**Commands a captain proposes.** When a captain or crew thread needs you to run something (a login,
+a token rotation), it proposes the command with `propose_command` instead of describing it. It
+shows as a needs-you card: what it is for, the exact command, the directory and who proposed it,
+with **Run**, **Copy** and **Decline**. Run opens it straight away in a new Terminal window (or
+`HELM_TERMINAL`) in that directory: no Return to press, since your click was the go-ahead. You see
+the output there and answer its prompts. When it ends, the window stays on a shell, the captain
+gets the exit status and the output's last lines (untick *Share the output's last lines* to send
+only the status), and the card shows `✓ Ran · exit 0`. Decline tells the captain it did not run;
+*Stop waiting* on a running command stops the card from waiting for its result. Nothing runs
+unless you click Run.
+
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).

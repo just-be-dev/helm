@@ -12,6 +12,12 @@
 //!
 //! The command text is never put into AppleScript or a shell line: it is a file the interpreter
 //! reads, so it needs no escaping. Only paths are quoted (POSIX single quotes) in the wrapper.
+//!
+//! A proposed command the user accepted on its card (`command.rs`) opens the same way, through
+//! [`accepted_wrapper_script`]: it shows the command and runs it at once (the click was the
+//! consent), writes its exit status into the result directory helmd made for the run, and, when
+//! its output is shared, records a transcript there with `script(1)`, which keeps the terminal
+//! interactive (prompts, browser logins, 2FA codes all work).
 
 use std::path::{Path, PathBuf};
 
@@ -120,6 +126,53 @@ pub fn wrapper_script(dir: &Path, shown_dir: &str, body: &Path, scratch: &Path, 
     )
 }
 
+/// Where an accepted proposed command reports: the result directory helmd made for the run, and
+/// whether a transcript goes there too.
+#[derive(Clone, Copy, Debug)]
+pub struct Report<'a> {
+    pub result: &'a Path,
+    pub share_output: bool,
+}
+
+/// The `.command` file for a proposed command the user accepted: in `dir`, show the script at
+/// `body`, run it with `interpreter` straight away (through `script -q <result>/output.log` when
+/// `share_output`, so the end of the transcript can go back), and write its exit status to
+/// `<result>/exit` (atomically: `exit.tmp`, then a rename). An interrupted run or a closed window
+/// writes 130, 129 or 143. Then the window stays on an interactive login shell in `dir`.
+pub fn accepted_wrapper_script(dir: &Path, shown_dir: &str, body: &Path, scratch: &Path, interpreter: &str, from: &str, to: &Report<'_>) -> String {
+    let (dir, body, scratch, result) = (
+        sh_quote(&dir.display().to_string()),
+        sh_quote(&body.display().to_string()),
+        sh_quote(&scratch.display().to_string()),
+        sh_quote(&to.result.display().to_string()),
+    );
+    let title = sh_quote(&format!("Helm: running the command {from} proposed, in {shown_dir}:"));
+    let run = if to.share_output { format!("script -q \"$result/output.log\" {interpreter} {body}") } else { format!("{interpreter} {body}") };
+    format!(
+        "#!/bin/sh\n\
+         # Written by the Helm app for a proposed command you accepted; removed when it ends.\n\
+         result={result}\n\
+         helm_exit() {{ printf '%s\\n' \"$1\" > \"$result/exit.tmp\" 2>/dev/null && mv -f \"$result/exit.tmp\" \"$result/exit\" 2>/dev/null; }}\n\
+         trap 'rm -rf {scratch}' EXIT\n\
+         trap 'helm_exit 130; rm -rf {scratch}; exit 130' INT\n\
+         trap 'helm_exit 129; rm -rf {scratch}; exit 129' HUP\n\
+         trap 'helm_exit 143; rm -rf {scratch}; exit 143' TERM\n\
+         cd {dir} || {{ helm_exit 1; exit 1; }}\n\
+         clear 2>/dev/null\n\
+         printf '\\033[1m%s\\033[0m\\n\\n' {title}\n\
+         cat {body}\n\
+         printf '\\n\\n'\n\
+         {run}\n\
+         rc=$?\n\
+         helm_exit \"$rc\"\n\
+         printf '\\n\\033[2m[Helm: exited with status %s; %s gets the result]\\033[0m\\n' \"$rc\" {who}\n\
+         rm -rf {scratch}\n\
+         trap - EXIT INT HUP TERM\n\
+         exec \"${{SHELL:-/bin/zsh}}\" -l\n",
+        who = sh_quote(from),
+    )
+}
+
 /// The terminal app Run opens: `HELM_TERMINAL` (an app name for `open -a`, e.g. `iTerm`), else
 /// Terminal.
 pub fn terminal_app() -> String {
@@ -142,6 +195,21 @@ fn home() -> Option<PathBuf> {
 
 /// Writes the scripts into a fresh private directory and returns the `.command` file's path.
 pub fn prepare(cmd: &Command, project_dir: Option<&str>, from: &str, temp: &Path) -> std::io::Result<PathBuf> {
+    prepare_with(cmd, project_dir, temp, |dir, shown, body, scratch| wrapper_script(dir, shown, body, scratch, cmd.interpreter, from))
+}
+
+/// [`prepare`] for a proposed command the user accepted: the wrapper runs it at once and reports
+/// to `to` (see [`accepted_wrapper_script`]).
+pub fn prepare_accepted(cmd: &Command, cwd: &str, from: &str, to: &Report<'_>, temp: &Path) -> std::io::Result<PathBuf> {
+    prepare_with(cmd, Some(cwd), temp, |dir, shown, body, scratch| accepted_wrapper_script(dir, shown, body, scratch, cmd.interpreter, from, to))
+}
+
+fn prepare_with(
+    cmd: &Command,
+    project_dir: Option<&str>,
+    temp: &Path,
+    wrapper: impl FnOnce(&Path, &str, &Path, &Path) -> String,
+) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -162,15 +230,25 @@ pub fn prepare(cmd: &Command, project_dir: Option<&str>, from: &str, temp: &Path
         script.push('\n');
     }
     let body = write("command.sh", 0o600, &script)?;
-    let wrapper = wrapper_script(&dir, &tilde(&dir, home.as_deref()), &body, &scratch, cmd.interpreter, from);
-    write("run.command", 0o700, &wrapper)
+    let text = wrapper(&dir, &tilde(&dir, home.as_deref()), &body, &scratch);
+    write("run.command", 0o700, &text)
 }
 
 /// Opens `cmd` in the terminal (see the module docs). The error is for the user.
 pub fn open_in_terminal(cmd: &Command, project_dir: Option<&str>, from: &str) -> Result<(), String> {
-    let app = terminal_app();
     let path = prepare(cmd, project_dir, from, &std::env::temp_dir()).map_err(|e| format!("could not write the command's script: {e}"))?;
-    match std::process::Command::new("/usr/bin/open").arg("-a").arg(&app).arg(&path).status() {
+    open_prepared(&path)
+}
+
+/// Opens an accepted proposed command in the terminal, where it runs at once (see the module docs).
+pub fn open_accepted_in_terminal(cmd: &Command, cwd: &str, from: &str, to: &Report<'_>) -> Result<(), String> {
+    let path = prepare_accepted(cmd, cwd, from, to, &std::env::temp_dir()).map_err(|e| format!("could not write the command's script: {e}"))?;
+    open_prepared(&path)
+}
+
+fn open_prepared(path: &Path) -> Result<(), String> {
+    let app = terminal_app();
+    match std::process::Command::new("/usr/bin/open").arg("-a").arg(&app).arg(path).status() {
         Ok(st) if st.success() => Ok(()),
         Ok(_) | Err(_) => {
             let _ = path.parent().map(std::fs::remove_dir_all);
@@ -288,6 +366,74 @@ mod tests {
         assert!(out.contains(&format!("x=it's pwd={}", dir.parent().unwrap().display())), "{out}");
         assert!(out.contains("exited with status 3"), "{out}");
         assert!(gone);
+    }
+
+    /// Runs an accepted proposed command's `.command` (stdin closed: nothing to press); returns
+    /// its output, the exit status the wrapper wrote, the transcript if any, and whether the
+    /// scratch directory is gone.
+    fn run_accepted(script: &str, dir: &Path, share_output: bool, tag: &str) -> (String, Option<String>, Option<String>, bool) {
+        let temp = std::env::temp_dir().join(format!("helm-run-accepted-{}-{tag}", std::process::id()));
+        let result = temp.join("result");
+        std::fs::create_dir_all(&result).unwrap();
+        let cmd = Command { script: script.to_string(), interpreter: "sh" };
+        let wrapper = prepare_accepted(&cmd, &dir.display().to_string(), "Ops", &Report { result: &result, share_output }, &temp).unwrap();
+        let scratch = wrapper.parent().unwrap().to_path_buf();
+        let out = std::process::Command::new(&wrapper)
+            .env("SHELL", "/usr/bin/true")
+            .env_remove("TERM")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let read = |name: &str| std::fs::read_to_string(result.join(name)).ok();
+        let (exit, log) = (read("exit"), read("output.log"));
+        let gone = !scratch.exists();
+        std::fs::remove_dir_all(&temp).unwrap();
+        (String::from_utf8_lossy(&out.stdout).into_owned(), exit, log, gone)
+    }
+
+    #[test]
+    fn an_accepted_command_runs_at_once_and_writes_its_exit_status() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let (out, exit, log, gone) = run_accepted("echo \"in $(pwd)\"\nexit 3", &dir, false, "plain");
+        assert!(!out.contains("Press Return"), "{out}");
+        assert!(out.contains(&format!("in {}", dir.display())), "{out}");
+        assert!(out.contains("exited with status 3"), "{out}");
+        assert_eq!(exit.as_deref(), Some("3\n"));
+        // Output not shared: no transcript is written.
+        assert_eq!(log, None);
+        assert!(gone);
+    }
+
+    #[test]
+    fn an_accepted_command_with_shared_output_leaves_a_transcript() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let (_, exit, log, gone) = run_accepted("echo HELLO-FROM-RUN\necho oops >&2", &dir, true, "shared");
+        assert_eq!(exit.as_deref(), Some("0\n"));
+        let log = log.expect("script(1) writes output.log");
+        assert!(log.contains("HELLO-FROM-RUN") && log.contains("oops"), "{log}");
+        assert!(gone);
+        let (_, exit, _, _) = run_accepted("exit 7", &dir, true, "shared-fail");
+        assert_eq!(exit.as_deref(), Some("7\n"), "script(1) passes the status through");
+    }
+
+    #[test]
+    fn the_accepted_wrapper_never_inlines_the_command_and_quotes_paths() {
+        let to = Report { result: Path::new("/r/it's"), share_output: true };
+        let w = accepted_wrapper_script(
+            Path::new("/p/it's here"),
+            "~/it's here",
+            Path::new("/t/s/command.sh"),
+            Path::new("/t/s"),
+            "bash",
+            "Ops's thread",
+            &to,
+        );
+        assert!(w.starts_with("#!/bin/sh\n"));
+        assert!(w.contains(r"result='/r/it'\''s'"), "{w}");
+        assert!(w.contains(r"cd '/p/it'\''s here'"), "{w}");
+        assert!(w.contains("script -q \"$result/output.log\" bash '/t/s/command.sh'\n"), "{w}");
+        assert!(!w.lines().any(|l| l.trim_start().starts_with("read ")), "no prompt before running: {w}");
+        assert!(w.contains("exec \"${SHELL:-/bin/zsh}\" -l\n"));
     }
 
     #[test]

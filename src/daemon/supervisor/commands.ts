@@ -169,7 +169,7 @@ export function ranMessage(item: Pick<DigestItem, "id">, command: CommandProposa
 	const lines = [
 		`[helm] The user ran your proposed command ${mention(command.command)} (item \`${item.id}\`) in ${where}: exit ${run.exitCode}${exitHint(run.exitCode)}.`,
 	];
-	if (!command.shareOutput) lines.push("", "Its output was not shared (shareOutput: false).");
+	if (!command.shareOutput) lines.push("", "Its output was not shared.");
 	else if (run.outputTail)
 		lines.push("", "Last lines of its output:", "", "```", run.outputTail.replace(/```/g, "'''"), "```");
 	else lines.push("", "It printed nothing.");
@@ -336,7 +336,12 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		mkdirSync(resultDir, { mode: 0o700 });
 		const run: CommandProposal["run"] = { startedAt: new Date().toISOString(), cwd: where, resultDir };
 		if (h.conn.clientName) run.by = h.conn.clientName;
-		const changed = digests.updateItem(captain.id, item.id, (it) => ({ ...it, command: { ...it.command!, run } }));
+		// The user may keep the output to themselves for this run (never turn sharing on).
+		const shareOutput = command.shareOutput && params.shareOutput !== false;
+		const changed = digests.updateItem(captain.id, item.id, (it) => ({
+			...it,
+			command: { ...it.command!, shareOutput, run },
+		}));
 		if (!changed) throw notFound(`open needs-you item ${item.id}`);
 		publish(captain.id, changed.item, "started");
 		watch({ captainId: captain.id, itemId: item.id, resultDir });

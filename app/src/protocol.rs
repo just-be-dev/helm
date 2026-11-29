@@ -112,6 +112,54 @@ pub struct DigestItem {
     pub asked_at: Option<String>,
     /// Needs-you items: the user's answer; the item waits for its captain to resolve it.
     pub answer: Option<NeedsYouAnswer>,
+    /// Needs-you items: a proposed command (a command card with Run, Copy, Decline; `command.rs`).
+    pub command: Option<CommandProposal>,
+}
+
+/// A command a captain or crew thread proposes for the user to run (src/protocol/model.ts).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CommandProposal {
+    /// Exactly what runs, shown verbatim.
+    pub command: String,
+    pub why: String,
+    /// "zsh", "bash" or "sh".
+    pub shell: String,
+    /// The absolute directory it runs in.
+    pub cwd: String,
+    /// Set when the proposed directory did not exist and `cwd` fell back to home.
+    pub cwd_note: Option<String>,
+    /// Whether the end of the output goes back to the proposer (absent: true).
+    pub share_output: Option<bool>,
+    /// The proposing thread's id.
+    pub proposed_by: String,
+    pub proposed_at: String,
+    pub run: Option<CommandRun>,
+    pub declined: Option<CommandDeclined>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CommandRun {
+    pub started_at: String,
+    pub by: Option<String>,
+    /// The directory it actually runs in.
+    pub cwd: String,
+    /// Where the terminal's wrapper writes `exit` and `output.log` for helmd.
+    pub result_dir: String,
+    pub exit_code: Option<i64>,
+    pub ended_at: Option<String>,
+    pub output_tail: Option<String>,
+    /// The result directory vanished before an exit status was written.
+    pub lost: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CommandDeclined {
+    pub at: String,
+    pub by: Option<String>,
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -144,6 +192,8 @@ pub struct NeedsYouRecord {
     /// "needsYou" or "digest".
     pub via: String,
     pub answer: Option<NeedsYouAnswer>,
+    /// A proposed command's last state (how it ran, or that it was declined).
+    pub command: Option<CommandProposal>,
     pub resolved_at: String,
 }
 

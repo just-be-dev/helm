@@ -755,7 +755,13 @@ export interface CommandProposeResult {
 export interface CommandRunParams {
 	captainId?: string;
 	itemId: string;
+	/** The text the user saw and accepted; refused unless it is the proposal's. */
 	command: string;
+	/**
+	 * `false`: the user keeps this run's output to themselves (only the exit status goes back),
+	 * whatever the proposal asked. The user can only turn sharing off, not on.
+	 */
+	shareOutput?: boolean;
 }
 export interface CommandRunResult {
 	captainId: string;

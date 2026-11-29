@@ -16,6 +16,7 @@ mod attach;
 mod captain_settings;
 mod charters;
 mod client;
+mod command;
 mod costs;
 mod links;
 mod mention;
@@ -64,6 +65,9 @@ const SCENES: &[Scene] = &[
     ("needs", sample::needs),
     ("cards", sample::cards),
     ("commands", sample::commands),
+    ("proposed", sample::proposed),
+    ("proposed-panel", sample::proposed_panel),
+    ("proposed-captain", sample::proposed_captain),
     ("captain", sample::captain),
     ("restart", sample::restart),
     ("recent", sample::recent),

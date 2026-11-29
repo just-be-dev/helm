@@ -495,11 +495,16 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
         let selected = s.need.as_ref().is_some_and(|p| p.captain_id == n.captain_id && p.item_id == n.item.id);
         let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };
-        let right = if n.answered() { format!("answered: {}", needs::answer_text(n.item)) } else { n.state_label(now) };
+        let right = match n.item.command.as_ref().map(crate::command::phase) {
+            Some(crate::command::Phase::Running) => "running".to_string(),
+            None if n.answered() => format!("answered: {}", needs::answer_text(n.item)),
+            _ => n.state_label(now),
+        };
+        let verb = if n.item.command.is_some() { "Review the command from" } else { "Answer" };
         let r = row()
             .key(format!("need-{}-{}", n.captain_id, n.item.id))
             .role("button")
-            .label(format!("Answer {}: {}", n.captain_name, n.item.text))
+            .label(format!("{verb} {}: {}", n.captain_name, n.item.text))
             .focusable(true)
             .w_full()
             .gap(10.0)
@@ -564,6 +569,30 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         a => format!(" · asked {a} ago"),
     };
     let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0).shrink();
+    if let Some(cmd) = &item.command {
+        // A proposed command: its card (Run, Copy, Decline) instead of options and a reply.
+        body = body.child(crate::command::card(s, k, "need-command", &panel.captain_id, &name, &item.id, &item.text, cmd));
+        let cid = panel.captain_id.clone();
+        body = body.child(
+            row().w_full().gap(8.0).center_y().child(
+                Button::new(format!("Go to {name}"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| s.go_to_need(&cid, None))
+                    .build(k)
+                    .key("need-go-captain"),
+            ),
+        );
+        Dialog::new("need-panel", format!("⚑ {name} proposes a command"))
+            .open(true)
+            .fit()
+            .width(560.0)
+            .description(format!("{}{asked}", item.id))
+            .child(body)
+            .on_close(|s: &mut App| s.close_need())
+            .build(k, layer);
+        return;
+    }
     body = body.child(text(item.text.clone()).font(k.ty.body_medium).color(k.c.text_strong).wrap_anywhere().selectable(true));
     let mut refs = Vec::new();
     if let Some(t) = &item.thread_id {
@@ -958,7 +987,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             let card = needs::card(&d, s.needs_live())?;
-            Some(needs_card(k, key, &d, &card))
+            Some(needs_card(s, k, key, &d, &card))
         }
         "helm-answer" => {
             // The answer shows inside its card; this marks when (dispatch_pane hides it right
@@ -1011,7 +1040,7 @@ fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
 
 /// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
 /// something is open; quiet once nothing is.
-fn needs_card(k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
+fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
     let open = card.state == ItemState::Open;
     let (head_ink, border) = match card.state {
         ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
@@ -1019,14 +1048,25 @@ fn needs_card(k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> 
         ItemState::Answered => (k.c.text_accent, k.c.border_weak),
         _ => (k.c.text_faint, k.c.border_weak),
     };
+    // A card of proposed commands only: "Ops proposes a command" while one waits.
+    let commands_only = card.items.iter().all(|i| d.items.iter().any(|x| x.id == i.id && x.command.is_some()));
+    let title = if open && commands_only { format!("{} proposes a command", d.captain_name) } else { card.title.clone() };
     let mut c = col().key(key.clone()).w_full().gap(6.0).px(16.0).py(12.0).radius(12.0).border(1.0, border).child(
-        row().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(card.title.clone()).font(k.ty.ui_medium).color(if open {
+        row().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(title).font(k.ty.ui_medium).color(if open {
             k.c.text_base
         } else {
             k.c.text_muted
         }))),
     );
     for item in &card.items {
+        // A proposed command draws as its command card, with its state now (`command.rs`).
+        let snapshot = d.items.iter().find(|i| i.id == item.id).and_then(|i| i.command.as_ref());
+        if let Some(cmd) =
+            snapshot.and_then(|snap| crate::command::current(s.captain_digests(), s.needs_history.as_ref(), &d.captain_id, &item.id, Some(snap)))
+        {
+            c = c.child(crate::command::card(s, k, &format!("{key}-{}", item.id), &d.captain_id, &d.captain_name, &item.id, &item.text, &cmd));
+            continue;
+        }
         let (mark, ink) = state_mark(k, item.state);
         let waiting = matches!(item.state, ItemState::Open | ItemState::Answered);
         let mut line =
@@ -1500,6 +1540,11 @@ fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::Dige
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
+        if let Some(cmd) = &item.command {
+            let name = captain_name(s, captain_id);
+            c = c.child(crate::command::card(s, k, &format!("captain-need-{}", item.id), captain_id, &name, &item.id, &item.text, cmd));
+            continue;
+        }
         let (cid, iid) = (captain_id.to_string(), item.id.clone());
         let answered = item.answer.is_some();
         let mut line = row()

@@ -1055,7 +1055,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const item = store.getDigest(captain.id).needsYou.find((i) => i.id === itemId);
 		if (!item) throw notFound(`needs-you item ${itemId} of captain ${captain.id}`);
 		if (item.command)
-			throw invalidParams(`item ${itemId} is a proposed command: run or decline it (command.run, command.decline)`);
+			throw invalidParams(
+				`item ${itemId} is a proposed command, not a question: run, copy or decline it on its card in the Helm app`,
+			);
 		const answer = checkNeedsYouAnswer(item, params.option, params.text);
 		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		const messageId = params.messageId || `a-${randomUUID()}`;

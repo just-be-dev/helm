@@ -231,6 +231,25 @@ describe("proposed commands: helmd", () => {
 		assert.doesNotMatch(note, /sk-secret/);
 	});
 
+	it("lets the user keep the output of a run to themselves (never turn sharing on)", async () => {
+		const { h, world, captain, app } = await setup();
+		const { item } = await captain.request("command.propose", { command: "show-keys", why: "w" });
+		assert.equal(item.command?.shareOutput, true);
+		const { command } = await app.request("command.run", { itemId: item.id, command: "show-keys", shareOutput: false });
+		assert.equal(command.shareOutput, false, "the run records the user's choice");
+		writeFileSync(join(command.run!.resultDir, "output.log"), "token=abc123\n");
+		writeFileSync(join(command.run!.resultDir, "exit"), "0");
+		const ended = await h.event("command.changed", (e) => e.phase === "ended");
+		assert.equal(ended.command.run?.outputTail, undefined);
+		const note = await waitFor(() => receivedBy(world, /show-keys/), 3000);
+		assert.match(note, /not shared/);
+		assert.doesNotMatch(note, /abc123/);
+
+		const { item: quiet } = await captain.request("command.propose", { command: "q", why: "w", shareOutput: false });
+		const { command: run } = await app.request("command.run", { itemId: quiet.id, command: "q", shareOutput: true });
+		assert.equal(run.shareOutput, false, "the user's click cannot widen what the proposer asked for");
+	});
+
 	it("declines (the proposer is told, the item dropped) and cancels a run that could not start", async () => {
 		const { h, world, captain, app } = await setup();
 		const { item } = await captain.request("command.propose", { command: "make deploy", why: "ship" });

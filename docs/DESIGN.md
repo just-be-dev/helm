@@ -1245,6 +1245,84 @@ they are shown, without taking over the screen: nothing opens unless the user op
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 
+### Proposed commands
+
+When a captain or crew thread needs the user to run something (a browser login, 2FA, a
+credential rotation, anything on the user's machine), it proposes the exact command instead of
+writing instructions into a needs-you item. The user reads it and clicks Run, Copy or Decline.
+Nothing runs without that click.
+
+- **Tool.** `propose_command { command, why, cwd?, shell?, title?, shareOutput? }` (captain and
+  crew, `src/extension/captain/command-tool.ts`) calls `command.propose`. `command` is at most
+  `COMMAND_MAX_CHARS` (8000), `why` at most `COMMAND_WHY_MAX_CHARS`; `shell` is `zsh` (default),
+  `bash` or `sh`; `cwd` defaults to the thread's directory (a crew thread's worktree), `~`
+  expanded, relative paths against the thread's directory. The tool returns at once; the result
+  comes later as a `[helm]` note.
+- **Item.** helmd adds a needs-you item with `command: CommandProposal` (the text verbatim, minus
+  trailing whitespace; `why`, `shell`, `cwd`, `cwdNote` when the given directory does not exist and
+  `~` is used instead, `shareOutput`, `proposedBy`, `proposedAt`) and the text `title` or
+  ``Run `first line` ``. A crew proposal links its thread (`threadId`). A captain's `digest_set`
+  keeps `command` and cannot add or forge one. `needsYou.answer` refuses command items.
+  `command.changed { phase: proposed | started | ended | declined | cancelled, captainId,
+  threadId, itemId, command }` records each step in the event log (who proposed, when, the run's
+  start, exit status and end).
+- **Run.** The app calls `command.run { itemId, command, shareOutput? }` (CLI role only: only the
+  app runs commands). helmd refuses unless `command` is exactly the stored text (the app sends the
+  text it showed) and the item has not run. It records `run { startedAt, by, cwd, resultDir }`
+  (cwd falls back to `~` if it vanished meanwhile) with a fresh private (0700) result directory
+  under `run/commands/`. `shareOutput: false` keeps this run's output from the proposer; the user
+  can only turn sharing off, never on. The app then opens the command in the user's terminal
+  (`run::open_accepted_in_terminal`; `HELM_TERMINAL` picks the app as for Run on code blocks).
+  The command is written to a private script file and run by the named interpreter in the cwd
+  (no Return prompt: the click was the acceptance). The wrapper shows a header (who proposed it,
+  where), runs it in a visible window so the user can answer prompts, writes the exit status to
+  `<resultDir>/exit` atomically (130/129/143 when interrupted, the window closed, or terminated),
+  and leaves a login shell in the directory. With shared output it runs the script under
+  `script -q <resultDir>/output.log`, which keeps a real tty (interactive prompts still work) and
+  records a transcript. Nothing is added to the command's environment. If the terminal cannot be
+  opened the app calls `command.cancel { itemId, error }`, which clears the run (the item is open
+  again).
+- **Result.** helmd polls running result directories (1 s). When `exit` appears it records
+  `exitCode`, `endedAt` and, when shared, `outputTail` (the transcript's last
+  `COMMAND_TAIL_LINES` lines or `COMMAND_TAIL_CHARS` characters with ANSI and carriage returns
+  removed), deletes the directory, resolves the item (the `NeedsYouRecord` keeps `command`), and
+  tells the proposer: ``[helm] The user ran your proposed command `…` (item `id`) in <dir>: exit
+  0.`` followed by the tail in a code block (or "Its output was not shared"). A directory that
+  disappears without `exit` ends the run as `lost`. After a restart helmd resumes watching runs
+  that have no result yet.
+- **Decline.** `command.decline { itemId, text? }` (Dispatch and CLI) drops the item and tells
+  the proposer ``[helm] The user declined your proposed command `…`; it did not run.``, plus the
+  user's words. While a run is under way the app offers *Stop waiting* (the same call). The
+  proposer then hears the result is unknown.
+- **App.** A command item renders as a command card (`app/src/command.rs`, self-contained so it
+  can become a feed item): title, why, the command in a code block, `in <dir> · from <proposer> ·
+  <age>`, the cwd note, then a *Share the output's last lines* checkbox (only when the proposal
+  shares), **Run**, **Copy** and **Decline** while open, *Running in your terminal* plus Copy and
+  Stop waiting while it runs, and the outcome (`✓ Ran · exit 0` with the output tail, `✗ Ran ·
+  exit 2`, `Declined; it did not run`) after. The card appears in the Dispatch transcript's
+  needs-you card (titled `<captain> proposes a command`), the captain pane's Needs you list, and
+  the answer panel. The needs-you strip shows `running` for a running command. The TUI Dispatch
+  lists command items like other needs-you items but cannot run them; answering one says to use
+  the app.
+
+#### Inline terminal (designed, not built)
+
+An inline run panel in the app would need a PTY (`portable-pty`, about 1 day of wiring: spawn the
+interpreter on a PTY in the cwd, a reader thread feeding `AppHandle::update`, writes from key
+events, resize on layout), a terminal emulator (`alacritty_terminal` or `vt100` for the grid,
+scrollback, alternate screen, colours), and a Rune widget that draws the grid as monospace rich
+text with a cursor and turns focused `on_key` events into terminal input sequences (arrows,
+Ctrl-keys, paste, IME). Rune has focusable elements with `on_key`, rich text spans and
+`AppHandle::update`, but no terminal widget, so the emulator-to-Rune renderer, key mapping,
+selection/copy and performance on large output are new work: about 4–6 days for a usable
+minimal panel and more for full-screen programs (`vim`, `less`), mouse reporting and wide
+characters. It would also put a second interactive shell surface in the app that has to handle
+secrets in scrollback and the app quitting mid-run. v1 therefore runs in the user's own
+terminal, which already handles browser logins, 2FA prompts and full-screen programs. The card's
+actions are built so a *Run inline* button can be added beside Run later: the same
+`command.run`, with the panel writing `exit`/`output.log` to the result directory as the wrapper
+does.
+
 ## Recent work
 
 The digest says where a captain stands; **recent work** says what it has done lately. The user
