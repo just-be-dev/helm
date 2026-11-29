@@ -202,6 +202,54 @@ export class Digests {
 		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
 	}
 
+	/**
+	 * Add a needs-you item that carries a proposed command (`command.propose`). The command is a
+	 * helmd-owned field, so it goes in as stored state, not as a captain's input.
+	 */
+	addCommandItem(captainId: string, item: DigestItem): Digest {
+		const current = this.ctx.store.getDigest(captainId);
+		const needsYou = [...current.needsYou.filter((i) => i.id !== item.id), item];
+		return this.set(captainId, { ...current, needsYou }, false);
+	}
+
+	/**
+	 * Change an open item in place (a command's run): `change` gets a copy of the item and returns the
+	 * new one. Undefined when the item is no longer open.
+	 */
+	updateItem(
+		captainId: string,
+		itemId: string,
+		change: (item: DigestItem) => DigestItem,
+	): { digest: Digest; item: DigestItem } | undefined {
+		const current = this.ctx.store.getDigest(captainId);
+		const index = current.needsYou.findIndex((item) => item.id === itemId);
+		if (index === -1) return undefined;
+		const item = change(structuredClone(current.needsYou[index]!));
+		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
+		const digest = this.set(captainId, { ...current, needsYou }, false);
+		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
+	}
+
+	/**
+	 * Take an open item off the list as stored (helmd-owned fields kept): to `done` unless `drop`.
+	 * Undefined when it is not open.
+	 */
+	closeItem(captainId: string, itemId: string, drop: boolean, last?: DigestItem): Digest | undefined {
+		const current = this.ctx.store.getDigest(captainId);
+		const index = current.needsYou.findIndex((item) => item.id === itemId);
+		if (index === -1) return undefined;
+		// Written as stored first, so the record keeps the item's last state.
+		const item = last ?? current.needsYou[index]!;
+		const before = { ...current, needsYou: current.needsYou.map((it, i) => (i === index ? item : it)) };
+		if (last) this.ctx.store.setDigest(captainId, before, { fromCaptain: false });
+		const next: Digest = {
+			...before,
+			needsYou: before.needsYou.filter((_, i) => i !== index),
+			done: drop ? before.done : [...before.done, item],
+		};
+		return this.set(captainId, next, false, { via: "needsYou", dropped: drop ? new Set([itemId]) : new Set() });
+	}
+
 	get(captainId: string | undefined): DigestGetResult {
 		const store = this.ctx.store;
 		if (captainId) {

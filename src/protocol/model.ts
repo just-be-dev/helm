@@ -229,7 +229,69 @@ export interface DigestItem {
 	 * rewords the item (a new question).
 	 */
 	answer?: NeedsYouAnswer;
+	/**
+	 * Needs-you items only: a shell command a captain or crew thread proposes for the user to run
+	 * (`command.propose`, DESIGN.md "Proposed commands"), set by helmd. Such an item is a command
+	 * card (Run, Copy, Decline) instead of a question; it resolves by itself when the run ends.
+	 */
+	command?: CommandProposal;
 }
+
+/** A command proposed to the user (`DigestItem.command`). helmd owns every field. */
+export interface CommandProposal {
+	/** Exactly what runs, shown verbatim (one script; may span lines). */
+	command: string;
+	/** Why the proposer needs it run. */
+	why: string;
+	/** The interpreter that runs it (found on the terminal's PATH). */
+	shell: CommandShell;
+	/** The absolute directory it runs in (checked to exist when proposed). */
+	cwd: string;
+	/** Set when the proposed directory did not exist and `cwd` fell back to the home directory. */
+	cwdNote?: string;
+	/**
+	 * Whether the last lines of its output go back to the proposer with the exit status (default
+	 * true). False for commands that print secrets: only the exit status goes back.
+	 */
+	shareOutput: boolean;
+	/** The thread that proposed it (the captain's own thread or one of its crew). */
+	proposedBy: string;
+	proposedAt: string;
+	/** Set once the user clicked Run (`command.run`); `exitCode` once it ended. */
+	run?: CommandRun;
+	/** Set when the user declined it (`command.decline`). */
+	declined?: { at: string; by?: string; text?: string };
+}
+
+export interface CommandRun {
+	startedAt: string;
+	/** Who clicked Run: the connection's client name (e.g. "helm-app"). */
+	by?: string;
+	/** The directory it actually ran in (the proposal's, or the home directory when that was gone). */
+	cwd: string;
+	/**
+	 * The private directory where the terminal's wrapper writes `exit` (the status) and `output.log`
+	 * (a transcript, when output is shared); helmd watches it and removes those files.
+	 */
+	resultDir: string;
+	/** The exit status; 129/130/143 when the window was closed or the run interrupted. */
+	exitCode?: number;
+	endedAt?: string;
+	/** The last lines of output (ANSI and control characters removed), when shared. */
+	outputTail?: string;
+	/** Set when the run could not be followed (its result directory vanished without a status). */
+	lost?: boolean;
+}
+
+export type CommandShell = "zsh" | "bash" | "sh";
+export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];
+
+/** Limits of a proposed command. */
+export const COMMAND_MAX_CHARS = 8000;
+export const COMMAND_WHY_MAX_CHARS = 2000;
+/** How much output goes back to the proposer: at most this many lines, and characters. */
+export const COMMAND_TAIL_LINES = 40;
+export const COMMAND_TAIL_CHARS = 3000;
 
 export interface NeedsYouOption {
 	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
@@ -271,6 +333,8 @@ export interface NeedsYouRecord {
 	via: "needsYou" | "digest";
 	/** The user's answer, when they had answered it. */
 	answer?: NeedsYouAnswer;
+	/** A proposed command's item: the proposal as it ended (with its run, or declined). */
+	command?: CommandProposal;
 	askedAt?: string;
 	resolvedAt: string;
 }

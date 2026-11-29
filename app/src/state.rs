@@ -157,6 +157,8 @@ pub struct App {
     pub viewing: Option<crate::attach::Viewing>,
     /// The artifact panel, output files and known artifacts (`artifacts.rs`).
     pub artifacts: crate::artifacts::Artifacts,
+    /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
+    pub commands: crate::command::Commands,
 }
 
 impl Default for App {
@@ -211,6 +213,7 @@ impl Default for App {
             drop_over: false,
             viewing: None,
             artifacts: Default::default(),
+            commands: Default::default(),
         }
     }
 }

@@ -318,6 +318,26 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			}),
 		);
 		h.register(
+			"command.propose",
+			record("command.propose", (p) => {
+				const item = {
+					id: "c1",
+					text: p.title ?? `Run \`${p.command}\``,
+					command: {
+						command: p.command,
+						why: p.why,
+						shell: p.shell ?? "zsh",
+						cwd: p.cwd ?? "/",
+						shareOutput: p.shareOutput !== false,
+						proposedBy: "board-captain",
+						proposedAt: now,
+					},
+				};
+				const d = ctx.store.getDigest("board");
+				return { captainId: "board", item, digest: d };
+			}),
+		);
+		h.register(
 			"schedule.set",
 			record("schedule.set", (p) => {
 				const s: Schedule = {

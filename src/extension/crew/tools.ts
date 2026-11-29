@@ -7,6 +7,7 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "../captain/artifact-tool.ts";
+import { COMMAND_TOOL_NAME, proposeCommand } from "../captain/command-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
 
 export interface CrewToolContext {
@@ -61,7 +62,19 @@ After calling ask_captain, stop working on what depends on the answer and end yo
 
 export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
-	return [report(ctx), askCaptain(ctx), artifactPublish(ctx), shareFile(ctx)] as unknown as ToolDefinition[];
+	return [
+		report(ctx),
+		askCaptain(ctx),
+		artifactPublish(ctx),
+		shareFile(ctx),
+		proposeCommand(ctx),
+	] as unknown as ToolDefinition[];
 }
 
-export const CREW_TOOL_NAMES = ["report", "ask_captain", ARTIFACT_TOOL_NAME, SHARE_FILE_TOOL_NAME] as const;
+export const CREW_TOOL_NAMES = [
+	"report",
+	"ask_captain",
+	ARTIFACT_TOOL_NAME,
+	SHARE_FILE_TOOL_NAME,
+	COMMAND_TOOL_NAME,
+] as const;

@@ -579,6 +579,73 @@ pub fn commands(s: &mut App) {
     .unwrap();
 }
 
+/// Proposed commands (`command.rs`): Ops proposes rotating leaked tokens (open: Run, Copy,
+/// Decline), one of its crew threads has a command running in the terminal (Stop waiting), an
+/// earlier one ran with exit 0 and sent its last lines back, and one was declined.
+pub fn proposed(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    connected(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let rotate = json!({ "command": "mise run cloudflare:profile", "why": "The podcast-studio Cloudflare OAuth tokens leaked into a crew session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
+        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": ago(120) });
+    let migrate = json!({ "command": "set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging", "why": "Apply the two pending migrations to staging so the e2e suite can run against them.",
+        "shell": "bash", "cwd": "/Users/you/.helm/worktrees/ops/ops-1", "shareOutput": true, "proposedBy": "ops-1", "proposedAt": ago(600),
+        "run": { "startedAt": ago(45), "by": "helm-app", "cwd": "/Users/you/.helm/worktrees/ops/ops-1", "resultDir": "/tmp/r1" } });
+    let login = json!({ "command": "gh auth refresh -s workflow", "why": "The release job needs the workflow scope on your GitHub token.",
+        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": ago(3600),
+        "run": { "startedAt": ago(3300), "by": "helm-app", "cwd": "/Users/you/code/podcast-studio", "resultDir": "/tmp/r0", "exitCode": 0, "endedAt": ago(3240),
+                 "outputTail": "! First copy your one-time code: 4F2A-91C3\nOpen this URL to continue in your web browser: https://github.com/login/device\n✓ Authentication complete." } });
+    let wipe = json!({ "command": "rm -rf node_modules .turbo && pnpm install", "why": "A clean install might fix the stale build cache.", "shell": "zsh", "cwd": "/Users/you/code/site",
+        "cwdNote": "~/code/site-old does not exist; it runs in your home directory.", "shareOutput": false, "proposedBy": "docs-captain", "proposedAt": ago(5400),
+        "declined": { "at": ago(5000), "by": "helm-app" } });
+    let status = s.status.as_mut().expect("connected() sets status");
+    if let Some(ops) = status.captains.iter_mut().find(|c| c.captain_id == "ops") {
+        ops.needs_input = 1;
+        ops.digest.needs_you = serde_json::from_value(json!([
+            { "id": "n-7", "text": "Run `mise run cloudflare:profile`", "askedAt": ago(120), "command": rotate.clone() },
+            { "id": "n-6", "text": "Run `set -e` …", "threadId": "ops-1", "askedAt": ago(600), "command": migrate.clone() }
+        ]))
+        .unwrap();
+    }
+    let record = |captain: &str, item: &str, text: &str, outcome: &str, command: &serde_json::Value| -> crate::protocol::NeedsYouRecord {
+        serde_json::from_value(json!({ "captainId": captain, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
+            "command": command, "resolvedAt": ago(3000) }))
+        .unwrap()
+    };
+    crate::needs::remember(
+        s.needs_history.get_or_insert_with(Default::default),
+        [
+            record("ops", "n-3", "Refresh the GitHub token's scopes", "resolved", &login),
+            record("docs", "n-2", "Run `rm -rf node_modules .turbo && pnpm install`", "dropped", &wipe),
+        ],
+    );
+    let card = |id: &str, t: String, captain: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
+        json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-needs-you", "text": format!("{name} needs you"),
+            "details": { "captainId": captain, "captainName": name, "seq": 1, "added": added, "items": items } })
+    };
+    s.items = serde_json::from_value(json!([
+        card("p1", ago(5400), "docs", "Docs", json!([{ "id": "n-2", "text": "Run `rm -rf node_modules .turbo && pnpm install`", "command": wipe }]), json!(["n-2"])),
+        card("p2", ago(3600), "ops", "Ops", json!([{ "id": "n-3", "text": "Refresh the GitHub token's scopes", "command": login }]), json!(["n-3"])),
+        card("p3", ago(600), "ops", "Ops", json!([{ "id": "n-6", "text": "Run `set -e` …", "threadId": "ops-1", "command": migrate }]), json!(["n-6"])),
+        { "entryId": "p4", "timestamp": ago(130), "role": "user", "text": "@ops the podcast-studio tokens leaked, rotate them" },
+        card("p5", ago(120), "ops", "Ops", json!([{ "id": "n-7", "text": "Run `mise run cloudflare:profile`", "command": rotate }]), json!(["n-7"]))
+    ]))
+    .unwrap();
+}
+
+/// The open proposed command of `proposed` in the answer panel.
+pub fn proposed_panel(s: &mut App) {
+    proposed(s);
+    s.open_need("ops", "n-7");
+}
+
+/// The proposed commands of `proposed` in Ops's captain pane.
+pub fn proposed_captain(s: &mut App) {
+    proposed(s);
+    s.view = View::Captain("ops".into());
+}
+
 /// Costs: the last 7 days (numbers shaped like a real week of Helm), sorted by cost.
 pub fn costs(s: &mut App) {
     connected(s);

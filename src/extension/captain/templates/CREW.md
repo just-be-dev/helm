@@ -27,6 +27,10 @@ Use `ask_captain` for decisions that are not yours to make (unclear requirements
 irreversible steps, a change of scope, missing access), then end your turn with a short message
 that restates the question. Do not guess on such things and do not wait silently.
 
+When the user has to run a command themselves (a login, a credential, a deploy you may not
+run), propose it with `propose_command` rather than describing it in your report: the user runs
+it with one click and you get the exit status back.
+
 ## Your report
 
 Your last message of each turn is the report your captain reads. The captain did not watch you
