@@ -278,8 +278,8 @@ pub fn icon(s: &mut App) {
 }
 
 /// Dispatch as a feed (`feed.rs`): yesterday as one-line rows, today as cards (a conversation
-/// with two replies and an artifact, Dispatch's own answer, crew updates rolled up, a split
-/// message one captain has answered), and the pinned strip: a decision with options, an
+/// with two replies and an artifact, Dispatch's own answer, two crew failures rolled up, a failed
+/// app build; crew started/finished lines stay in the transcript), and the pinned strip: a decision with options, an
 /// answered item, and the proposed commands of `proposed` (one open, one running).
 pub fn feed(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
@@ -316,6 +316,8 @@ pub fn feed(s: &mut App) {
         notice("f2", ago(2900), "started", "board-3", "board-3 started: fix the flaky checkout test"),
         notice("f3", ago(1500), "asking", "board-3", "board-3 asked Board: retry the submit, or wait longer?"),
         notice("f4", ago(1300), "finished", "board-3", "board-3 finished: fix pushed to helm/board-3"),
+        notice("f4a", ago(1290), "failed", "board-4", "board-4 failed: the date picker migration hit a type error in checkout.tsx"),
+        notice("f4b", ago(1280), "failed", "board-5", "board-5 failed: pnpm install could not reach the registry"),
         { "entryId": "f5", "timestamp": ago(1270), "role": "helm", "customType": "helm-reply", "text": "Board: …",
           "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "mf1",
                        "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2)." } },
@@ -327,6 +329,8 @@ pub fn feed(s: &mut App) {
         { "entryId": "f9", "timestamp": ago(895), "role": "tool", "toolName": "helm_status", "text": "3 captains, 2 running" },
         { "entryId": "f10", "timestamp": ago(891), "role": "assistant",
           "text": "Two captains are busy: Board is upgrading the date picker (board-4) and Docs is rewriting the install guide.\n\nOps is idle. **Board** is waiting on you to merge the e2e fix." },
+        { "entryId": "f10a", "timestamp": ago(600), "role": "helm", "customType": "helm-notice", "text": "The Helm app did not build",
+          "details": { "level": "warning", "text": "The Helm app did not build (21afb9fd..9d47ca39); the installed app is unchanged. Details: ~/.helm/logs/app-build.log" } },
         { "entryId": "f11", "timestamp": ago(400), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
           "details": { "messageId": "mf2", "text": "@docs mention the new mise tasks too", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } },
         { "entryId": "f12", "timestamp": ago(200), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
@@ -366,14 +370,8 @@ pub fn feed_long(s: &mut App) {
     more.append(&mut s.items);
     more.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
     s.items = more;
-    if let Some(first) = s.items.iter().find(|i| i.custom_type.as_deref() == Some("helm-notice")) {
-        let key = first.entry_id.clone();
-        s.feed.toggle_open(&key);
-    }
-    let crew = s.items.iter().find(|i| i.entry_id == "f2").map(|i| i.entry_id.clone());
-    if let Some(k) = crew {
-        s.feed.toggle_open(&k);
-    }
+    // The crew failures' roll-up, opened (a roll-up is keyed by its first line).
+    s.feed.toggle_open("f4a");
 }
 
 /// The same session as `feed`, in the transcript (the toolbar's Transcript button).
