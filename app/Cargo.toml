@@ -15,7 +15,7 @@ path = "src/main.rs"
 # Rune is pre-release: pin a rev of its dev branch and keep [patch.crates-io] below at the same rev.
 # "tooling" keeps the headless CLI (--snap, --tree, --script, --scene) in release builds too.
 rune = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814e86b065cffe685f9a694606", features = ["tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814e86b065cffe685f9a694606", features = ["markdown"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814e86b065cffe685f9a694606", features = ["markdown", "mermaid"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814e86b065cffe685f9a694606" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -22,11 +22,17 @@ use crate::protocol::{
 pub enum DigestTarget {
     Thread(String),
     Link(String),
+    /// A `helm://artifact/…` link: the deliverable the item is about.
+    Artifact(crate::artifacts::Target),
 }
 
 impl DigestTarget {
-    /// The thread wins over a link; only `http(s)` links open (in the browser).
+    /// An artifact link wins (it is what the item points at), then the thread, then a web link;
+    /// only `http(s)` links open in the browser.
     pub fn of(item: &crate::protocol::DigestItem) -> Option<Self> {
+        if let Some(t) = item.link.as_deref().and_then(crate::artifacts::parse_link) {
+            return Some(Self::Artifact(t));
+        }
         if let Some(id) = item.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             return Some(Self::Thread(id.to_string()));
         }
@@ -147,6 +153,8 @@ pub struct App {
     pub drop_over: bool,
     /// An image opened larger.
     pub viewing: Option<crate::attach::Viewing>,
+    /// The artifact panel, output files and known artifacts (`artifacts.rs`).
+    pub artifacts: crate::artifacts::Artifacts,
 }
 
 impl Default for App {
@@ -199,6 +207,7 @@ impl Default for App {
             media: Default::default(),
             drop_over: false,
             viewing: None,
+            artifacts: Default::default(),
         }
     }
 }
@@ -371,6 +380,12 @@ impl App {
         }
         if event.kind == "dev.reload" {
             self.on_dev_reload(event);
+        }
+        if matches!(event.kind.as_str(), "artifact.published" | "output.added")
+            && let Some(captain) = &event.captain_id
+        {
+            let captain = captain.clone();
+            self.on_artifact_event(&event.kind, &captain, event.artifact.as_ref());
         }
         // A new summary, or a turn that may have started one: the open captain's section reloads.
         if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
@@ -601,6 +616,13 @@ impl App {
                     if !open.scrolled_up.get() {
                         open.seen = len;
                     }
+                    // The inspector lists the thread's output files; its messages' cards want the
+                    // captain's artifacts.
+                    let captain = open.read.as_ref().map(|r| r.thread.captain_id.clone()).filter(|c| !c.is_empty());
+                    if first && let Some(c) = captain {
+                        s.load_outputs(&c);
+                        s.load_artifacts(&c);
+                    }
                 }
                 Err(e) => open.error = Some(e.message),
             }
@@ -625,12 +647,15 @@ impl App {
             let id = id.clone();
             self.load_captain(&id);
             self.load_recent(&id);
+            self.load_outputs(&id);
+            self.load_artifacts(&id);
             if self.charters.list.is_none() {
                 self.load_charters();
             }
         }
         if self.view != view {
             self.thread = None;
+            self.artifacts.panel = None;
             self.inspector.set_open(false);
         }
         self.view = view;
@@ -664,12 +689,14 @@ impl App {
 
     pub fn open_thread(&mut self, id: &str) {
         self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, ..Default::default() });
+        self.artifacts.panel = None;
         self.inspector.set_open(true);
         self.load_thread(id);
     }
 
     pub fn close_thread(&mut self) {
         self.thread = None;
+        self.artifacts.panel = None;
         self.inspector.set_open(false);
     }
 
@@ -1002,6 +1029,7 @@ impl App {
     pub fn open_digest_item(&mut self, target: &DigestTarget) {
         match target {
             DigestTarget::Thread(id) => self.open_thread(id),
+            DigestTarget::Artifact(t) => self.open_artifact(t.clone()),
             DigestTarget::Link(url) => {
                 if !cfg!(test) {
                     let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();

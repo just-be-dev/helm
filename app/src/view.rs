@@ -836,9 +836,18 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     if item.text.is_empty() && !failed && (!s.show_tools || tools.is_empty()) {
         return None;
     }
-    let mut c = col().key(key).w_full().gap(6.0).child(speaker(k, "Helm", None));
+    let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
     if !item.text.is_empty() {
-        c = c.child(Markdown::new(item.text.clone()).selectable(true).code_frame(command_frame(k, None, "Helm")).build(k));
+        c = c.child(
+            Markdown::new(item.text.clone())
+                .selectable(true)
+                .code_frame(command_frame(k, None, "Helm"))
+                .on_link(|s: &mut App, url: &str| s.open_link(url))
+                .build(k),
+        );
+        if let Some(cards) = crate::artifacts::cards(s, k, &key, &item.text) {
+            c = c.child(cards);
+        }
     }
     if s.show_tools && !tools.is_empty() {
         let mut chips = row().gap(6.0);
@@ -927,6 +936,8 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
         "helm-reply" => {
             let d: ReplyDetails = details(item).unwrap_or_default();
             let tag = reply_tag(&d).map(|t| Badge::new(t).variant(BadgeVariant::Subtle).build(k));
+            let body = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
+            let artifacts = crate::artifacts::cards(s, k, &key, &body);
             let mut card = col()
                 .key(key)
                 .w_full()
@@ -938,11 +949,15 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .border(1.0, k.c.border_weak)
                 .child(reply_header(k, &d.captain_name, tag))
                 .child(
-                    Markdown::new(if d.text.is_empty() { item.text.clone() } else { d.text.clone() })
+                    Markdown::new(body)
                         .selectable(true)
                         .code_frame(command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name))
+                        .on_link(|s: &mut App, url: &str| s.open_link(url))
                         .build(k),
                 );
+            if let Some(cards) = artifacts {
+                card = card.child(cards);
+            }
             if let Some(error) = &d.error {
                 card =
                     card.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
@@ -1458,6 +1473,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     } else if !s.connected() {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
     }
+    if let Some(files) = crate::artifacts::captain_files(s, k, id) {
+        body = body.child(files);
+    }
 
     let mut threads: Vec<&Thread> = Vec::new();
     if let Some(d) = detail {
@@ -1568,6 +1586,10 @@ fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::
                 (format!("Open thread {name}"), name)
             }
             DigestTarget::Link(url) => (format!("Open {url}"), format!("{} ↗", link_host(url))),
+            DigestTarget::Artifact(t) => {
+                let title = s.artifacts.known(t).map_or_else(|| t.id.clone(), |a| a.title.clone());
+                (format!("Open artifact {title}"), "artifact".to_string())
+            }
         };
         line = line
             .role("button")
@@ -1634,6 +1656,9 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
 // ---------------------------------------------------------------- inspector
 
 fn inspector(s: &App, k: &Kit) -> El {
+    if let Some(p) = &s.artifacts.panel {
+        return crate::artifacts::panel(s, k, p);
+    }
     let Some(open) = &s.thread else {
         return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a thread to read it.").font(k.ty.ui).color(k.c.text_faint));
     };
@@ -1669,6 +1694,9 @@ fn inspector(s: &App, k: &Kit) -> El {
         meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
+        }
+        if let Some(files) = crate::artifacts::thread_files(s, k, &t.captain_id, &t.id) {
+            meta = meta.child(files.mt(4.0));
         }
     }
     let body = thread::transcript(s, k, open, s.activity_of(&open.id), running, role);

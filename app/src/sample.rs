@@ -957,3 +957,135 @@ pub fn captain_settings(s: &mut App) {
     s.captain_settings.fill(&c, true);
     s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
 }
+
+// ---------------------------------------------------------------- artifacts
+
+fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &str) -> crate::protocol::Artifact {
+    let ext = match kind {
+        "markdown" => "md",
+        "mermaid" => "mmd",
+        "html" => "html",
+        "svg" => "svg",
+        _ => "png",
+    };
+    let versions: Vec<_> = (1..=versions)
+        .map(|v| {
+            json!({ "version": v, "threadId": thread, "title": title, "kind": kind, "file": format!("v{v}.{ext}"), "bytes": 2048,
+                    "mimeType": "text/plain", "createdAt": format!("2026-11-24T1{v}:00:00Z"),
+                    "note": if v > 1 { Some("Reworked the retry section after the CI run.") } else { None } })
+        })
+        .collect();
+    serde_json::from_value(json!({
+        "id": id, "captainId": "board", "threadId": thread, "title": title, "kind": kind, "version": versions.len(),
+        "createdAt": "2026-11-24T11:00:00Z", "updatedAt": "2026-11-24T13:00:00Z", "versions": versions
+    }))
+    .unwrap()
+}
+
+fn sample_outputs() -> Vec<crate::protocol::OutputFile> {
+    serde_json::from_value(json!([
+        { "path": "~/.helm/captains/board/drive/artifacts/checkout-flake/v3.md", "threadId": "board-3", "kind": "artifact", "title": "Why checkout flakes",
+          "artifactId": "checkout-flake", "version": 3, "time": "2026-11-24T13:00:00Z" },
+        { "path": "~/.helm/worktrees/board/board-3/test-results/checkout-retry.png", "threadId": "board-3", "kind": "file",
+          "title": "Checkout after the retry", "time": "2026-11-24T12:40:00Z", "bytes": 182000 },
+        { "path": "~/.helm/captains/board/drive/reports/2026-11-24-board-3-ci-runs.md", "threadId": "board-3", "kind": "report",
+          "title": "CI runs, 20 repeats", "time": "2026-11-24T12:30:00Z" },
+        { "path": "~/.helm/captains/board/drive/artifacts/checkout-sequence/v1.mmd", "threadId": "board-3", "kind": "artifact",
+          "title": "Checkout sequence", "artifactId": "checkout-sequence", "version": 1, "time": "2026-11-24T12:10:00Z" },
+        { "path": "~/.helm/worktrees/board/board-4/upgrade.log", "threadId": "board-4", "kind": "file", "title": "Upgrade log",
+          "time": "2026-11-24T11:50:00Z", "missing": true }
+    ]))
+    .unwrap()
+}
+
+const SAMPLE_DOC: &str = "## Summary\n\nThe submit click raced the payment iframe: on a slow CI runner the click landed before the iframe's `load` event, so the \
+                          form posted without a token.\n\n## The sequence\n\n```mermaid\nsequenceDiagram\n    Test->>Page: click Pay\n    Page->>Iframe: \
+                          request token\n    Iframe-->>Page: token\n    Page->>API: POST /checkout\n```\n\n## Fix\n\n- Wait for the iframe's `load` event \
+                          before the click.\n- Retry the submit once when the token is missing.\n\nCI: 20 of 20 runs pass. See the \
+                          [sequence diagram](helm://artifact/board/checkout-sequence).";
+
+/// A captain's artifact in the panel: its reply links it (a card), the document renders with
+/// its mermaid diagram, and the captain pane lists the output files.
+pub fn artifact(s: &mut App) {
+    captain(s);
+    s.thread = None;
+    for a in [
+        sample_artifact("checkout-flake", "Why checkout flakes", "markdown", 3, "board-3"),
+        sample_artifact("checkout-sequence", "Checkout sequence", "mermaid", 1, "board-3"),
+    ] {
+        s.artifacts.remember(a);
+    }
+    s.artifacts.outputs.insert("board".into(), sample_outputs());
+    let a = s.artifacts.known.get(&("board".into(), "checkout-flake".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { captain_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "markdown".into(),
+        text: Some(SAMPLE_DOC.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/captains/board/drive/artifacts/checkout-flake/v3.md".into(),
+            text: Some(SAMPLE_DOC.into()),
+        }),
+        ..Default::default()
+    });
+    s.inspector.set_open(true);
+}
+
+/// Dispatch with a reply that links two artifacts: a card for each under the reply.
+pub fn artifact_cards(s: &mut App) {
+    dispatch(s);
+    for a in [
+        sample_artifact("checkout-flake", "Why checkout flakes", "markdown", 3, "board-3"),
+        sample_artifact("checkout-sequence", "Checkout sequence", "mermaid", 1, "board-3"),
+    ] {
+        s.artifacts.remember(a);
+    }
+    let more: Vec<DispatchItem> = serde_json::from_value(json!([
+        { "entryId": "a1", "timestamp": "2026-11-24T17:40:00Z", "role": "user", "text": "@b why did checkout flake?" },
+        { "entryId": "a2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 96,
+                       "text": "The submit click raced the payment iframe. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence)." } }
+    ]))
+    .unwrap();
+    s.items.extend(more);
+}
+
+/// An image file a thread declared, in the panel; the inspector would list the rest.
+pub fn artifact_image(s: &mut App) {
+    artifact(s);
+    let file = sample_outputs().into_iter().find(|f| f.kind == "file").unwrap();
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        kind: "image".into(),
+        picture: Some(crate::artifacts::Picture::Sample(crate::attach::sample_pixels(320, 200, [40, 70, 120], [180, 90, 140]), (1280, 800))),
+        file: Some(file),
+        ..Default::default()
+    });
+}
+
+/// An HTML artifact: its source, with "Open in browser".
+pub fn artifact_html(s: &mut App) {
+    artifact(s);
+    let a = sample_artifact("pricing-table", "Pricing table mock", "html", 1, "board-4");
+    let html = "<!doctype html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n<style>table { border-collapse: collapse }</style>\n<table>\n  <tr><th>Plan</th><th>Price</th></tr>\n  <tr><td>Basic</td><td>$9</td></tr>\n</table>\n";
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { captain_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "html".into(),
+        text: Some(html.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            version: a.versions[0].clone(),
+            path: "~/.helm/captains/board/drive/artifacts/pricing-table/v1.html".into(),
+            text: Some(html.into()),
+            artifact: a,
+        }),
+        ..Default::default()
+    });
+}
+
+/// A crew thread in the inspector with its output files open.
+pub fn thread_files(s: &mut App) {
+    captain(s);
+    s.artifacts.outputs.insert("board".into(), sample_outputs());
+    s.artifacts.files_open.insert("board-3".into());
+}

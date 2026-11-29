@@ -826,7 +826,7 @@ Only helmd writes there, like the rest of Helm state.
   links artifacts (title, kind, "Open"). Terminal Dispatch shows it as a plain link. A digest
   item may carry the same link (`link`), and a click on the item opens the artifact.
 - **Reports to the captain.** An artifact a crew thread published during its run is listed in
-  the run's crew report (`Artifacts: [title](link) (v2)`, as `Report files:` lists reports), so
+  the run's crew report (`Artifacts published: [title](link) (v2)`, as `Report files:` lists reports), so
   the captain can pass the link on.
 - **Report or artifact?** (the prompts say this): a *report* is a write-up for the captain
   (findings, logs), read by agents; an *artifact* is something the user is meant to look at
@@ -864,8 +864,10 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 ### The app
 
 - **Artifact panel.** An artifact opens in the inspector's place (closing it returns to the
-  thread that was open). Head: title, kind, version, publisher, time; a row of version buttons
-  (newest selected); "Open file" and "Reveal in Finder". Body by kind:
+  thread that was open). Head: title, kind, "v2 of 3", publisher, time, the version's note;
+  "‹ Older" / "Newer ›" step through versions; "Reveal in Finder" (and "Open in browser" for
+  HTML; "Source" toggles SVG and mermaid to their text). A panel showing the latest version
+  follows `artifact.published`. Body by kind:
   - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
     and links that open artifacts or the browser;
   - `mermaid`: the source drawn by the same native renderer (a fenced block);
@@ -876,7 +878,7 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
   - `html`: **not rendered in-app** (Rune has no web view). The panel shows the source and "Open
     in browser". helmd stores HTML with a Content-Security-Policy `<meta>` it inserts first in
     `<head>`: `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src
-    data:; font-src data:; media-src data:`, so a page runs its own inline code but loads and
+    data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'`, so a page runs its own inline code but loads and
     sends nothing over the network (no CDN scripts, no beacons, no form posts to elsewhere).
     Why allow inline scripts: interactive pages (a chart, a mockup) are a main use, the author is
     the user's own agent, which already runs shell commands on this machine, and a `file://` page
@@ -887,7 +889,8 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
   links artifacts gets a card per artifact under it; the inline link opens it too. The Markdown
   only gains a link handler, so other changes to message rendering stay separate.
 - **Output files.** The inspector lists the open thread's files (collapsed to a "Files (n)" row);
-  the captain pane lists the captain's (newest 8, then "Show all"). A click opens: an artifact in
+  the captain pane lists the captain's (newest 8, then "Show all"); both reload on
+  `output.added` and `artifact.published`. A click opens: an artifact in
   its panel; Markdown and text files and images in the same panel, read from disk (at most 2 MiB);
   anything else is revealed in Finder (`open -R`), never opened, so a declared script or app does
   not run on a click.

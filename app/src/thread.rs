@@ -561,7 +561,7 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
             );
         }
         for b in build_blocks(&tr.items, running) {
-            list = list.child(block(k, open, &b, role));
+            list = list.child(block(s, k, open, &b, role));
         }
     }
     if items.is_none() && open.error.is_none() {
@@ -606,7 +606,7 @@ pub fn running_label(doing: &str) -> String {
     }
 }
 
-fn block(k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
+fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
     match b {
         Block::User { key, text: body } => {
             let who = if role == "crew" { "Captain" } else { "You" };
@@ -623,7 +623,13 @@ fn block(k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
                 .child(para(text(clip_lines(body, 400).0).font(k.ty.ui).color(k.c.text_base)).selectable(true))
         }
         Block::Card { key, title, sub, body } => card(k, open, key, title, sub, body),
-        Block::Assistant { key, text: body } => col().key(key.clone()).w_full().shrink().child(Markdown::new(body.clone()).selectable(true).build(k)),
+        Block::Assistant { key, text: body } => {
+            let mut c = col().key(key.clone()).w_full().shrink().gap(6.0).child(crate::artifacts::markdown(body.clone()).build(k));
+            if let Some(cards) = crate::artifacts::cards(s, k, key, body) {
+                c = c.child(cards);
+            }
+            c
+        }
         Block::Thinking { key, text: body } => thinking(k, open, key, body),
         Block::Tools { key, calls } => tools(k, open, key, calls),
         Block::Divider { key, summary, tokens_before } => divider(k, open, key, summary, *tokens_before),

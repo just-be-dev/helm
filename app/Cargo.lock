@@ -2721,6 +2721,7 @@ dependencies = [
  "pulldown-cmark",
  "rune",
  "rune-highlights",
+ "rune-mermaid",
  "rune-motion",
  "unicode-segmentation",
 ]
@@ -2754,6 +2755,14 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-mermaid"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=1f1d68c4f07f9f814e86b065cffe685f9a694606#1f1d68c4f07f9f814e86b065cffe685f9a694606"
+dependencies = [
+ "rune",
 ]
 
 [[package]]

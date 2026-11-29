@@ -11,6 +11,7 @@
 
 mod activity;
 mod allowance;
+mod artifacts;
 mod attach;
 mod captain_settings;
 mod charters;
@@ -87,6 +88,11 @@ const SCENES: &[Scene] = &[
     ("long-charters", sample::long_charters),
     ("long-costs", sample::long_costs),
     ("long-inspector", sample::long_inspector),
+    ("artifact", sample::artifact),
+    ("artifact-cards", sample::artifact_cards),
+    ("artifact-image", sample::artifact_image),
+    ("artifact-html", sample::artifact_html),
+    ("thread-files", sample::thread_files),
     ("icon", sample::icon),
 ];
 

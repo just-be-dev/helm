@@ -538,6 +538,84 @@ pub struct HelmEvent {
     pub error: Option<String>,
     /// `digest.changed`: needs-you items that left the open list, as helmd recorded them.
     pub resolved: Vec<NeedsYouRecord>,
+    /// `artifact.published`: the artifact, at its new version.
+    pub artifact: Option<Artifact>,
+}
+
+// ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactVersion {
+    pub version: u32,
+    pub thread_id: String,
+    pub title: String,
+    /// `markdown`, `html`, `svg`, `mermaid` or `image`.
+    pub kind: String,
+    /// The file name in the artifact's folder (`v3.md`).
+    pub file: String,
+    pub bytes: u64,
+    pub mime_type: String,
+    pub created_at: String,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Artifact {
+    pub id: String,
+    pub captain_id: String,
+    /// The thread that published the first version.
+    pub thread_id: String,
+    /// Title and kind of the latest version.
+    pub title: String,
+    pub kind: String,
+    /// The latest version.
+    pub version: u32,
+    pub created_at: String,
+    pub updated_at: String,
+    /// Oldest first.
+    pub versions: Vec<ArtifactVersion>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactListResult {
+    pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactGetResult {
+    pub artifact: Artifact,
+    pub version: ArtifactVersion,
+    /// Absolute path of the version's file.
+    pub path: String,
+    /// The body, for text kinds.
+    pub text: Option<String>,
+}
+
+/// A file a thread produced: a report, an artifact (at its latest version) or a declared file.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutputFile {
+    pub path: String,
+    pub thread_id: String,
+    /// `report`, `artifact` or `file`.
+    pub kind: String,
+    pub title: Option<String>,
+    pub artifact_id: Option<String>,
+    pub version: Option<u32>,
+    pub time: String,
+    pub bytes: Option<u64>,
+    pub missing: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutputListResult {
+    /// Newest first.
+    pub files: Vec<OutputFile>,
 }
 
 // ---------------------------------------------------------------- Helm items in the Dispatch thread

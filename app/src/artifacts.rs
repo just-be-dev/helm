@@ -1,0 +1,774 @@
+//! Artifacts and output files (docs/DESIGN.md "Artifacts", The app).
+//!
+//! - The **panel** shows one artifact version, or one output file, in the inspector's place:
+//!   Markdown (with native mermaid), mermaid, SVG (rasterized by Rune's resvg path, no scripts,
+//!   nothing outside the file), images; HTML as its source with "Open in browser" (Rune has no
+//!   web view; helmd stores pages with a no-network CSP).
+//! - **Cards** under a message for every `helm://artifact/…` link in its text.
+//! - **Output files**: the inspector lists the open thread's, the captain pane its captain's
+//!   (`output.list`). A click opens artifacts, Markdown, text and images in the panel and reveals
+//!   anything else in Finder, so a declared script or app never runs on a click.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, glyphs};
+use serde_json::json;
+
+use crate::protocol::{Artifact, ArtifactGetResult, ArtifactListResult, OutputFile, OutputListResult};
+use crate::state::App;
+use crate::ui;
+
+pub const LINK_PREFIX: &str = "helm://artifact/";
+/// Text read from disk for the panel (an output file), as the design caps it.
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// Characters of source shown in the panel (HTML, long text); the file has the rest.
+const MAX_SHOWN_CHARS: usize = 40_000;
+/// Output files a captain pane lists before "Show all".
+pub const CAPTAIN_FILES: usize = 8;
+
+/// Where an artifact link points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub captain_id: String,
+    pub id: String,
+    pub version: Option<u32>,
+}
+
+/// `helm://artifact/<captainId>/<id>` with an optional `?v=<n>` (src/protocol/artifacts.ts
+/// `parseArtifactLink`).
+pub fn parse_link(link: &str) -> Option<Target> {
+    let rest = link.trim().strip_prefix(LINK_PREFIX)?;
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let mut parts = path.split('/');
+    let (captain_id, id) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() || captain_id.is_empty() || !is_id(id) {
+        return None;
+    }
+    let version = match query {
+        "" => None,
+        q => Some(q.strip_prefix("v=")?.parse().ok().filter(|v| *v > 0)?),
+    };
+    Some(Target { captain_id: captain_id.to_string(), id: id.to_string(), version })
+}
+
+fn is_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The artifacts a Markdown text links (`[label](helm://artifact/…)`), each once in the order
+/// of their first link; the label of the first link, the version of the last.
+pub fn links_in(md: &str) -> Vec<(String, Target)> {
+    let mut out: Vec<(String, Target)> = Vec::new();
+    let mut rest = md;
+    while let Some(at) = rest.find(&format!("]({LINK_PREFIX}")) {
+        let label_start = rest[..at].rfind('[').map_or(at, |i| i + 1);
+        let label = rest[label_start..at].trim().to_string();
+        let after = &rest[at + 2..];
+        let end = after.find([')', ' ', '"']).unwrap_or(after.len());
+        if let Some(t) = parse_link(&after[..end]) {
+            match out.iter_mut().find(|(_, o)| o.captain_id == t.captain_id && o.id == t.id) {
+                Some((_, o)) => o.version = t.version,
+                None => out.push((label, t)),
+            }
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// How the panel draws a file it reads from disk, by its extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Markdown,
+    Text,
+    Image,
+    Svg,
+    Html,
+    /// Anything else: revealed in Finder, never opened.
+    Other,
+}
+
+pub fn file_kind(path: &str) -> FileKind {
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "markdown" => FileKind::Markdown,
+        "txt" | "log" | "json" | "jsonl" | "csv" | "tsv" | "yaml" | "yml" | "toml" | "xml" | "diff" | "patch" | "mmd" => FileKind::Text,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => FileKind::Image,
+        "svg" => FileKind::Svg,
+        "html" | "htm" => FileKind::Html,
+        _ => FileKind::Other,
+    }
+}
+
+/// A picture in the panel: decoding (or decoded) in the image cache, or sample pixels.
+#[derive(Clone)]
+pub enum Picture {
+    Image(rune::image::Image),
+    Sample(rune::Pixels, (u32, u32)),
+}
+
+impl Picture {
+    fn shown(&self) -> Option<(rune::Pixels, (u32, u32))> {
+        match self {
+            Picture::Image(i) => {
+                let [w, h] = i.size().filter(|_| i.is_ready() && i.error().is_none())?;
+                Some((i.pixels().clone(), (w, h)))
+            }
+            Picture::Sample(p, size) => Some((p.clone(), *size)),
+        }
+    }
+    fn failed(&self) -> bool {
+        matches!(self, Picture::Image(i) if i.is_ready() && i.error().is_some())
+    }
+}
+
+/// What the panel shows.
+#[derive(Clone, Default)]
+pub struct Panel {
+    /// An artifact (with the version asked for; None is the latest), or None for a plain file.
+    pub target: Option<Target>,
+    /// The artifact version, once `artifact.get` answered.
+    pub got: Option<ArtifactGetResult>,
+    /// A plain output file: its path and title.
+    pub file: Option<OutputFile>,
+    /// `markdown`, `html`, `svg`, `mermaid`, `image` or `text`.
+    pub kind: String,
+    pub text: Option<String>,
+    pub picture: Option<Picture>,
+    pub error: Option<String>,
+    /// SVG and mermaid: the source instead of the drawing.
+    pub show_source: bool,
+}
+
+impl Panel {
+    pub fn title(&self) -> String {
+        if let Some(g) = &self.got {
+            return g.version.title.clone();
+        }
+        if let Some(f) = &self.file {
+            return f.title.clone().unwrap_or_else(|| file_name(&f.path));
+        }
+        self.target.as_ref().map_or_else(String::new, |t| t.id.clone())
+    }
+    pub fn path(&self) -> Option<&str> {
+        self.got.as_ref().map(|g| g.path.as_str()).or_else(|| self.file.as_ref().map(|f| f.path.as_str()))
+    }
+}
+
+#[derive(Default)]
+pub struct Artifacts {
+    pub panel: Option<Panel>,
+    /// Per captain: `output.list`, newest first.
+    pub outputs: HashMap<String, Vec<OutputFile>>,
+    loading: HashSet<String>,
+    /// Captains whose pane lists every output file.
+    pub show_all: HashSet<String>,
+    /// Threads whose "Files" row in the inspector is open.
+    pub files_open: HashSet<String>,
+    /// Artifacts the app has seen (`artifact.list`, `artifact.get`, `artifact.published`), by
+    /// captain and id, for the cards' kind and version.
+    pub known: HashMap<(String, String), Artifact>,
+}
+
+impl Artifacts {
+    pub fn known(&self, t: &Target) -> Option<&Artifact> {
+        self.known.get(&(t.captain_id.clone(), t.id.clone()))
+    }
+    pub fn remember(&mut self, a: Artifact) {
+        self.known.insert((a.captain_id.clone(), a.id.clone()), a);
+    }
+    /// A thread's output files, newest first.
+    pub fn of_thread(&self, captain_id: &str, thread_id: &str) -> Vec<&OutputFile> {
+        self.outputs.get(captain_id).map_or_else(Vec::new, |all| all.iter().filter(|f| f.thread_id == thread_id).collect())
+    }
+}
+
+pub fn file_name(path: &str) -> String {
+    Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path).to_string()
+}
+
+fn spawn_open(args: &[&str]) {
+    if !cfg!(test) && !rune::tooling::is_headless() {
+        let _ = std::process::Command::new("/usr/bin/open").args(args).spawn();
+    }
+}
+
+impl App {
+    /// A link clicked in a message: an artifact opens in the panel, a web link in the browser;
+    /// anything else (file:, javascript:, app schemes) is ignored.
+    pub fn open_link(&mut self, url: &str) {
+        if let Some(t) = parse_link(url) {
+            self.open_artifact(t);
+        } else if url.starts_with("https://") || url.starts_with("http://") {
+            spawn_open(&[url]);
+        }
+    }
+
+    /// Open an artifact (one version, or the latest) in the panel.
+    pub fn open_artifact(&mut self, target: Target) {
+        self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
+        self.inspector.set_open(true);
+        let mut params = json!({ "captainId": target.captain_id, "id": target.id });
+        if let Some(v) = target.version {
+            params["version"] = json!(v);
+        }
+        self.call_public("artifact.get", params, move |s, _, reply| {
+            if s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()) != Some(&target) {
+                return;
+            }
+            match reply {
+                Ok(v) => {
+                    let got: ArtifactGetResult = serde_json::from_value(v).unwrap_or_default();
+                    s.artifacts.remember(got.artifact.clone());
+                    let picture = match got.version.kind.as_str() {
+                        "svg" => {
+                            got.text.as_ref().and_then(|t| s.media.cache.as_ref().map(|c| Picture::Image(c.svg(t.as_bytes().to_vec(), 640.0, 2.0))))
+                        }
+                        "image" => s.media.cache.as_ref().map(|c| Picture::Image(c.file(&got.path, 0.0, 2.0))),
+                        _ => None,
+                    };
+                    let Some(panel) = s.artifacts.panel.as_mut() else { return };
+                    panel.kind = got.version.kind.clone();
+                    panel.text = got.text.clone();
+                    panel.picture = picture;
+                    panel.error = None;
+                    panel.got = Some(got);
+                }
+                Err(e) => {
+                    if let Some(panel) = s.artifacts.panel.as_mut() {
+                        panel.error = Some(e.message);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Another version of the artifact in the panel.
+    pub fn open_version(&mut self, version: u32) {
+        let Some(t) = self.artifacts.panel.as_ref().and_then(|p| p.target.clone()) else { return };
+        self.open_artifact(Target { version: Some(version), ..t });
+    }
+
+    /// A click on an output file (see the module notes).
+    pub fn open_output(&mut self, captain_id: &str, file: &OutputFile) {
+        if file.kind == "artifact"
+            && let Some(id) = &file.artifact_id
+        {
+            return self.open_artifact(Target { captain_id: captain_id.to_string(), id: id.clone(), version: None });
+        }
+        let kind = file_kind(&file.path);
+        let mut panel = Panel { file: Some(file.clone()), ..Default::default() };
+        match kind {
+            FileKind::Other => return reveal(&file.path),
+            FileKind::Image | FileKind::Svg => {
+                panel.kind = if kind == FileKind::Svg { "svg" } else { "image" }.into();
+                match self.media.cache.as_ref() {
+                    Some(c) => panel.picture = Some(Picture::Image(c.file(&file.path, 640.0, 2.0))),
+                    None => panel.error = Some("Images cannot be shown in this run.".into()),
+                }
+            }
+            FileKind::Markdown | FileKind::Text | FileKind::Html => {
+                panel.kind = match kind {
+                    FileKind::Markdown => "markdown",
+                    FileKind::Html => "html",
+                    _ => "text",
+                }
+                .into();
+                match read_text(&file.path) {
+                    Ok(t) => panel.text = Some(t),
+                    Err(e) => panel.error = Some(e),
+                }
+            }
+        }
+        self.artifacts.panel = Some(panel);
+        self.inspector.set_open(true);
+    }
+
+    /// Close the panel: back to the thread that was open, or no inspector.
+    pub fn close_panel(&mut self) {
+        self.artifacts.panel = None;
+        if self.thread.is_none() {
+            self.inspector.set_open(false);
+        }
+    }
+
+    /// A captain's output files (`output.list`).
+    pub fn load_outputs(&mut self, captain_id: &str) {
+        if !self.artifacts.loading.insert(captain_id.to_string()) {
+            return;
+        }
+        let id = captain_id.to_string();
+        self.call_public("output.list", json!({ "captainId": id }), move |s, _, reply| {
+            s.artifacts.loading.remove(&id);
+            if let Ok(v) = reply {
+                let got: OutputListResult = serde_json::from_value(v).unwrap_or_default();
+                s.artifacts.outputs.insert(id, got.files);
+            }
+        });
+    }
+
+    /// A captain's artifacts (`artifact.list`), for the cards.
+    pub fn load_artifacts(&mut self, captain_id: &str) {
+        self.call_public("artifact.list", json!({ "captainId": captain_id }), |s, _, reply| {
+            if let Ok(v) = reply {
+                let got: ArtifactListResult = serde_json::from_value(v).unwrap_or_default();
+                for a in got.artifacts {
+                    s.artifacts.remember(a);
+                }
+            }
+        });
+    }
+
+    /// `artifact.published` and `output.added`: lists of that captain read again, the panel
+    /// follows a new version of the artifact it shows at its latest.
+    pub fn on_artifact_event(&mut self, kind: &str, captain_id: &str, artifact: Option<&Artifact>) {
+        if let Some(a) = artifact {
+            self.artifacts.remember(a.clone());
+        }
+        if self.artifacts.outputs.contains_key(captain_id) || self.view == crate::state::View::Captain(captain_id.to_string()) {
+            self.load_outputs(captain_id);
+        }
+        if kind == "artifact.published"
+            && let Some(a) = artifact
+            && let Some(t) = self.artifacts.panel.as_ref().and_then(|p| p.target.clone())
+            && t.captain_id == captain_id
+            && t.id == a.id
+            && t.version.is_none()
+        {
+            self.open_artifact(t);
+        }
+    }
+}
+
+fn read_text(path: &str) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!("{} is larger than 2 MB: open it from Finder.", file_name(path)));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn reveal(path: &str) {
+    spawn_open(&["-R", path]);
+}
+
+// ---------------------------------------------------------------- view
+
+fn kind_label(kind: &str) -> &str {
+    match kind {
+        "markdown" => "document",
+        "html" => "HTML page",
+        "svg" => "SVG",
+        "mermaid" => "diagram",
+        "image" => "image",
+        "report" => "report",
+        "file" => "file",
+        "artifact" => "artifact",
+        _ => "text",
+    }
+}
+
+fn clipped(t: &str) -> (String, bool) {
+    match t.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((i, _)) => (t[..i].to_string(), true),
+        None => (t.to_string(), false),
+    }
+}
+
+/// A fenced code block whose fence no line of `body` can close.
+fn fenced(lang: &str, body: &str) -> String {
+    let mut fence = "```".to_string();
+    while body.contains(&fence) {
+        fence.push('`');
+    }
+    format!("{fence}{lang}\n{body}\n{fence}")
+}
+
+/// Markdown whose links open artifacts or the browser.
+pub fn markdown(md: String) -> Markdown {
+    Markdown::new(md).selectable(true).on_link(|s: &mut App, url: &str| s.open_link(url))
+}
+
+/// The artifact panel, in the inspector's place.
+pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .child(text(p.title()).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink());
+    if !p.kind.is_empty() {
+        head = head.child(Badge::new(kind_label(&p.kind)).variant(BadgeVariant::Subtle).build(k));
+    }
+    head = head.child(
+        IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(if s.thread.is_some() { "Back to the thread" } else { "Close" })
+            .on_press(|s: &mut App| s.close_panel())
+            .build(k)
+            .key("artifact-close"),
+    );
+
+    let mut meta = col().key("artifact-meta").w_full().gap(6.0).px(12.0).pb(8.0);
+    if let Some(g) = &p.got {
+        let v = &g.version;
+        let mut line = vec![format!("v{} of {}", v.version, g.artifact.version)];
+        if !v.thread_id.is_empty() {
+            line.push(s.thread_name(&g.artifact.captain_id, &v.thread_id));
+        }
+        let day = crate::recent::short_day(&v.created_at);
+        if !day.is_empty() {
+            line.push(day);
+        }
+        meta = meta.child(ui::para(text(line.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
+        if let Some(note) = v.note.as_deref().filter(|n| !n.is_empty()) {
+            meta = meta.child(ui::para(text(note.to_string()).font(k.ty.small).color(k.c.text_muted)));
+        }
+    } else if let Some(f) = &p.file {
+        meta = meta.child(ui::para(text(f.path.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
+    }
+    meta = meta.child(actions(k, p));
+
+    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(k, p));
+    col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head).child(meta).child(
+        col().key("artifact-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(12.0).child(body),
+    )
+}
+
+fn small_button(k: &Kit, label: &str, key: &str, f: impl Fn(&mut App) + 'static) -> El {
+    Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(f).build(k).key(key.to_string())
+}
+
+/// Older / newer, source, open and reveal.
+fn actions(k: &Kit, p: &Panel) -> El {
+    let mut r = row().key("artifact-actions").w_full().gap(4.0).flex_wrap().center_y();
+    if let Some(g) = &p.got {
+        let (v, latest) = (g.version.version, g.artifact.version);
+        if v > 1 {
+            r = r.child(small_button(k, "‹ Older", "artifact-older", move |s| s.open_version(v - 1)));
+        }
+        if v < latest {
+            r = r.child(small_button(k, "Newer ›", "artifact-newer", move |s| s.open_version(v + 1)));
+        }
+    }
+    if matches!(p.kind.as_str(), "svg" | "mermaid") && p.text.is_some() {
+        let label = if p.show_source { "Drawing" } else { "Source" };
+        r = r.child(small_button(k, label, "artifact-source", |s| {
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.show_source = !p.show_source;
+            }
+        }));
+    }
+    if let Some(path) = p.path().map(str::to_string) {
+        // Pages open in the browser; the other kinds are shown here already.
+        if p.kind == "html" {
+            let open = path.clone();
+            r = r.child(small_button(k, "Open in browser", "artifact-open", move |_| spawn_open(&[&open])));
+        }
+        r = r.child(small_button(k, "Reveal in Finder", "artifact-reveal", move |_| reveal(&path)));
+    }
+    r
+}
+
+fn note(k: &Kit, t: impl Into<String>) -> El {
+    ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
+}
+
+fn body(k: &Kit, p: &Panel) -> El {
+    if let Some(e) = &p.error {
+        return ui::para(text(e.clone()).font(k.ty.ui).color(k.c.danger.icon));
+    }
+    if p.target.is_some() && p.got.is_none() {
+        return note(k, "Loading…");
+    }
+    let source = |lang: &str, t: &str| {
+        let (shown, cut) = clipped(t);
+        let mut c = col().w_full().gap(6.0).child(Markdown::new(fenced(lang, &shown)).selectable(true).build(k));
+        if cut {
+            c = c.child(note(k, "Shortened here; the file has the rest."));
+        }
+        c
+    };
+    match (p.kind.as_str(), &p.text) {
+        ("markdown", Some(t)) => {
+            let (shown, cut) = clipped(t);
+            let mut c = col().w_full().gap(6.0).child(markdown(shown).build(k));
+            if cut {
+                c = c.child(note(k, "Shortened here; the file has the rest."));
+            }
+            c
+        }
+        ("mermaid", Some(t)) if p.show_source => source("", t),
+        ("mermaid", Some(t)) => Markdown::new(fenced("mermaid", t)).build(k),
+        ("svg", Some(t)) if p.show_source => source("xml", t),
+        ("html", Some(t)) => {
+            col().w_full().gap(8.0).child(note(k, "HTML pages open in your browser, with no network access. The source:")).child(source("html", t))
+        }
+        ("text", Some(t)) => source("", t),
+        _ => match &p.picture {
+            Some(pic) => picture(k, pic),
+            None => note(k, "Nothing to show."),
+        },
+    }
+}
+
+fn picture(k: &Kit, pic: &Picture) -> El {
+    if pic.failed() {
+        return note(k, "This image cannot be decoded.");
+    }
+    let Some((px, (w, h))) = pic.shown() else { return note(k, "Loading…") };
+    let ratio = w.max(1) as f32 / h.max(1) as f32;
+    // Its own size at 2x at most, up to the panel's width.
+    el().key("artifact-picture")
+        .role("image")
+        .w_full()
+        .max_w((w as f32 / 2.0).max(64.0))
+        .aspect_ratio(ratio)
+        .radius(6.0)
+        .pixels_fit(&px, rune::SurfaceFit::Fit)
+}
+
+/// One card per artifact the text links, or None.
+pub fn cards(s: &App, k: &Kit, key: &str, md: &str) -> Option<El> {
+    let links = links_in(md);
+    if links.is_empty() {
+        return None;
+    }
+    let mut c = col().key(format!("{key}-artifacts")).w_full().gap(6.0);
+    for (i, (label, t)) in links.into_iter().enumerate() {
+        c = c.child(card(s, k, &format!("{key}-artifact-{i}"), &label, t));
+    }
+    Some(c)
+}
+
+fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
+    let known = s.artifacts.known(&t);
+    let title = known.map_or_else(|| if label.is_empty() { t.id.clone() } else { label.to_string() }, |a| a.title.clone());
+    let mut sub = Vec::new();
+    if let Some(a) = known {
+        sub.push(kind_label(&a.kind).to_string());
+    }
+    match (t.version, known.map(|a| a.version)) {
+        (Some(v), Some(latest)) if v < latest => sub.push(format!("v{v} of {latest}")),
+        (Some(v), _) => sub.push(format!("v{v}")),
+        (None, Some(latest)) => sub.push(format!("v{latest}")),
+        (None, None) => {}
+    }
+    let open = s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).is_some_and(|o| o.captain_id == t.captain_id && o.id == t.id);
+    let mut info = col().gap(2.0).grow(1.0).shrink().child(ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
+    if !sub.is_empty() {
+        info = info.child(ui::line(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
+    }
+    row()
+        .key(key.to_string())
+        .role("button")
+        .label(format!("Open artifact {title}"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .w_full()
+        .max_w(420.0)
+        .gap(10.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(if open { k.c.surface_raised_hover } else { k.c.surface_raised_base })
+        .hover_fill(k.c.surface_raised_hover)
+        .border(1.0, k.c.border_weak)
+        .on_press(move |s: &mut App| s.open_artifact(t.clone()))
+        .child(kind_mark(k))
+        .child(info)
+        .child(text("Open").font(k.ty.small_medium).color(k.c.text_accent))
+}
+
+fn kind_mark(k: &Kit) -> El {
+    el().size(8.0, 28.0).radius(3.0).fill(k.c.text_accent)
+}
+
+/// One output file: title (or name), kind and day; a click opens it (see the module notes).
+fn file_row(s: &App, k: &Kit, key: String, captain_id: &str, f: &OutputFile, with_thread: bool) -> El {
+    let name = f.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| file_name(&f.path));
+    let mut sub = vec![kind_label(&f.kind).to_string()];
+    if with_thread {
+        sub.push(s.thread_name(captain_id, &f.thread_id));
+    }
+    let day = crate::recent::short_day(&f.time);
+    if !day.is_empty() {
+        sub.push(day);
+    }
+    if f.missing {
+        sub.push("gone".into());
+    }
+    let reveals = f.kind != "artifact" && file_kind(&f.path) == FileKind::Other;
+    let (cid, file) = (captain_id.to_string(), f.clone());
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{} {name}", if reveals { "Reveal" } else { "Open" }))
+        .help(f.path.clone())
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .px(6.0)
+        .py(3.0)
+        .radius(6.0)
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| s.open_output(&cid, &file))
+        .child(ui::line(text(name).font(k.ty.ui).color(if f.missing { k.c.text_faint } else { k.c.text_base })).grow(1.0))
+        .child(ui::line(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint)).max_w(200.0))
+}
+
+/// The inspector's "Files (n)" row for the open thread, opening to its list; None without files.
+pub fn thread_files(s: &App, k: &Kit, captain_id: &str, thread_id: &str) -> Option<El> {
+    let files = s.artifacts.of_thread(captain_id, thread_id);
+    if files.is_empty() {
+        return None;
+    }
+    let open = s.artifacts.files_open.contains(thread_id);
+    let tid = thread_id.to_string();
+    let mut c = col().key("thread-files").w_full().gap(2.0).child(
+        row()
+            .key("thread-files-toggle")
+            .role("button")
+            .label(if open { "Hide files" } else { "Show files" })
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .gap(6.0)
+            .on_press(move |s: &mut App| {
+                if !s.artifacts.files_open.remove(&tid) {
+                    s.artifacts.files_open.insert(tid.clone());
+                }
+            })
+            .child(text(format!("{} Files ({})", if open { "▾" } else { "▸" }, files.len())).font(k.ty.small_medium).color(k.c.text_muted)),
+    );
+    if open {
+        for (i, f) in files.into_iter().enumerate() {
+            c = c.child(file_row(s, k, format!("thread-file-{i}"), captain_id, f, false));
+        }
+    }
+    Some(c)
+}
+
+/// The captain pane's "Files" section: its threads' output files, newest first.
+pub fn captain_files(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
+    let files = s.artifacts.outputs.get(captain_id).filter(|f| !f.is_empty())?;
+    let all = s.artifacts.show_all.contains(captain_id);
+    let mut c =
+        col().key("captain-files").w_full().gap(6.0).child(text(format!("Files ({})", files.len())).font(k.ty.small_medium).color(k.c.text_faint));
+    for (i, f) in files.iter().take(if all { usize::MAX } else { CAPTAIN_FILES }).enumerate() {
+        c = c.child(file_row(s, k, format!("captain-file-{i}"), captain_id, f, true));
+    }
+    if files.len() > CAPTAIN_FILES {
+        let id = captain_id.to_string();
+        let label = if all { "Show fewer".to_string() } else { format!("Show all {}", files.len()) };
+        c = c.child(small_button(k, &label, "captain-files-all", move |s| {
+            if !s.artifacts.show_all.remove(&id) {
+                s.artifacts.show_all.insert(id.clone());
+            }
+        }));
+    }
+    Some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_artifact_links() {
+        assert_eq!(
+            parse_link("helm://artifact/helm/design-notes"),
+            Some(Target { captain_id: "helm".into(), id: "design-notes".into(), version: None })
+        );
+        assert_eq!(parse_link("helm://artifact/helm/plan?v=3").and_then(|t| t.version), Some(3));
+        for bad in [
+            "helm://artifact/helm",
+            "helm://artifact/helm/Plan",
+            "helm://artifact/helm/a/b",
+            "helm://artifact/helm/a?v=x",
+            "helm://artifact/helm/a?v=0",
+            "https://x.dev/a",
+        ] {
+            assert_eq!(parse_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_each_linked_artifact_once() {
+        let md = "See [Plan](helm://artifact/b/plan) and the [diagram](helm://artifact/b/flow?v=2), then [Plan v2](helm://artifact/b/plan?v=2). [web](https://x.dev)";
+        let links = links_in(md);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].0, "Plan");
+        assert_eq!(links[0].1.version, Some(2), "the last link's version");
+        assert_eq!(links[1].1.id, "flow");
+        assert!(links_in("no links here").is_empty());
+    }
+
+    #[test]
+    fn opens_by_extension_and_reveals_the_rest() {
+        assert_eq!(file_kind("/r/notes.md"), FileKind::Markdown);
+        assert_eq!(file_kind("/r/shot.PNG"), FileKind::Image);
+        assert_eq!(file_kind("/r/chart.svg"), FileKind::Svg);
+        assert_eq!(file_kind("/r/out.log"), FileKind::Text);
+        assert_eq!(file_kind("/r/page.html"), FileKind::Html);
+        for other in ["/r/run.sh", "/r/Tool.app", "/r/x.command", "/r/noext"] {
+            assert_eq!(file_kind(other), FileKind::Other, "{other}");
+        }
+    }
+
+    #[test]
+    fn fences_hold_any_body() {
+        assert_eq!(fenced("html", "<p>"), "```html\n<p>\n```");
+        assert!(fenced("", "a\n```\nb").starts_with("````\n"));
+    }
+
+    #[test]
+    fn clips_long_sources() {
+        let long = "x".repeat(MAX_SHOWN_CHARS + 5);
+        let (shown, cut) = clipped(&long);
+        assert!(cut);
+        assert_eq!(shown.len(), MAX_SHOWN_CHARS);
+        assert!(!clipped("short").1);
+    }
+
+    #[test]
+    fn opening_a_file_by_kind() {
+        let dir = std::env::temp_dir().join(format!("helm-artifacts-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("notes.md");
+        std::fs::write(&md, "# Notes\n").unwrap();
+        let mut s = App::default();
+        let file = OutputFile { path: md.to_string_lossy().into(), thread_id: "b-3".into(), kind: "report".into(), ..Default::default() };
+        s.open_output("b", &file);
+        let p = s.artifacts.panel.as_ref().expect("a panel");
+        assert_eq!((p.kind.as_str(), p.text.as_deref()), ("markdown", Some("# Notes\n")));
+        assert!(s.inspector.is_open());
+        // A script is revealed, not opened, and leaves the panel alone.
+        s.close_panel();
+        assert!(!s.inspector.is_open());
+        s.open_output("b", &OutputFile { path: "/tmp/run.sh".into(), kind: "file".into(), ..Default::default() });
+        assert!(s.artifacts.panel.is_none());
+        // An artifact entry opens the artifact (loading until helmd answers).
+        s.open_output("b", &OutputFile { kind: "artifact".into(), artifact_id: Some("plan".into()), ..Default::default() });
+        assert_eq!(s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).map(|t| t.id.as_str()), Some("plan"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_new_version_refreshes_only_a_panel_on_the_latest() {
+        let mut s = App::default();
+        s.open_artifact(Target { captain_id: "b".into(), id: "plan".into(), version: Some(1) });
+        let a = Artifact { id: "plan".into(), captain_id: "b".into(), version: 2, title: "Plan".into(), ..Default::default() };
+        s.on_artifact_event("artifact.published", "b", Some(&a));
+        assert_eq!(s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).and_then(|t| t.version), Some(1));
+        assert_eq!(s.artifacts.known(&Target { captain_id: "b".into(), id: "plan".into(), version: None }).map(|a| a.version), Some(2));
+    }
+}
