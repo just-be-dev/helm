@@ -1,0 +1,21 @@
+{
+	"name": "helm-infra",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Helm's Cloudflare infrastructure (the OAuth client), as an Alchemy stack. Separate from the helm package so its dependencies stay out of Helm's runtime.",
+	"type": "module",
+	"engines": {
+		"node": ">=24.11.1"
+	},
+	"dependencies": {
+		"@alchemy.run/cloudflare": "2.0.0-beta.87",
+		"@distilled.cloud/cloudflare": "1.0.0-rc.20",
+		"@effect/platform-node": "4.1.7",
+		"alchemy": "2.0.0-beta.87",
+		"effect": "4.1.7"
+	},
+	"devDependencies": {
+		"@types/node": "24.19.2",
+		"typescript": "7.0.2"
+	}
+}

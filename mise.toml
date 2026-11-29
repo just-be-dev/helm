@@ -144,3 +144,30 @@ rune_dir=$(cargo metadata --format-version 1 | python3 -c 'import json,sys,os; m
 "$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns
 echo "installed ~/Applications/Helm.app (open it with: helm app)"
 """
+
+# ---------------------------------------------------------------- infra/ (Alchemy: Helm's Cloudflare OAuth client)
+
+[tasks."infra:install"]
+description = "Install infra/ dependencies (Alchemy), kept out of the helm package"
+dir = "infra"
+run = "npm ci"
+
+[tasks."infra:check"]
+description = "Typecheck infra/ and test the OAuth client resource against a mocked Cloudflare API"
+dir = "infra"
+run = ["./node_modules/.bin/tsc -p tsconfig.json", "node --test --test-reporter=spec --test-timeout=30000 'test/**/*.test.ts'"]
+
+[tasks."infra:plan"]
+description = "Preview changes to Helm's Cloudflare OAuth client (reads the account, changes nothing)"
+dir = "infra"
+run = "./node_modules/.bin/alchemy plan --stage prod"
+
+[tasks."infra:deploy"]
+description = "Create or update Helm's Cloudflare OAuth client; prints its client ID"
+dir = "infra"
+run = "./node_modules/.bin/alchemy deploy --stage prod"
+
+[tasks."infra:destroy"]
+description = "Delete Helm's Cloudflare OAuth client"
+dir = "infra"
+run = "./node_modules/.bin/alchemy destroy --stage prod"
