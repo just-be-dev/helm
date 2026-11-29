@@ -7,6 +7,9 @@ import { randomUUID } from "node:crypto";
 import {
 	type CaptainDigest,
 	type CommandProposal,
+	DEPLOYMENTS_MAX,
+	type Deployment,
+	type DeploymentInput,
 	DIGEST_DONE_MAX,
 	DIGEST_HEADLINE_MAX,
 	type Digest,
@@ -98,13 +101,95 @@ export function normalizeDigest(
 	if (headline.length > DIGEST_HEADLINE_MAX) headline = `${headline.slice(0, DIGEST_HEADLINE_MAX - 1)}…`;
 	const fromStore = previous === undefined;
 	const needsYou = normalizeItems(input.needsYou, fromStore);
-	return {
+	const digest: Digest = {
 		headline,
 		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now),
 		inProgress: normalizeItems(input.inProgress, false),
 		done: normalizeItems(input.done, true).slice(-DIGEST_DONE_MAX),
 		updatedAt: now,
 	};
+	// Deployments are helmd's: a captain's digest never sets them, so they come from `previous`.
+	const deployments = fromStore ? (input as Partial<Digest>).deployments : previous.deployments;
+	if (Array.isArray(deployments) && deployments.length > 0) digest.deployments = deployments.map((d) => ({ ...d }));
+	return digest;
+}
+
+// ------------------------------------------------------------------ deployments
+
+/** The key a deployment replaces by: its label (case-insensitive), else its URL. */
+export function deploymentKey(d: Pick<Deployment, "url" | "label">): string {
+	return d.label ? `label:${d.label.toLowerCase()}` : `url:${d.url}`;
+}
+
+/** Whether `ref` (a label or a URL) names `d`. */
+function names(d: Deployment, ref: string): boolean {
+	const r = ref.trim();
+	return d.url === r || (d.label !== undefined && d.label.toLowerCase() === r.toLowerCase());
+}
+
+/**
+ * `deployments` with `input` set: the entry with the same key is replaced in place (an unlabeled
+ * entry with the same URL is also taken over by a labeled one), a new one goes last, and the
+ * oldest are dropped past `DEPLOYMENTS_MAX`. The input must be validated already.
+ */
+export function setDeployment(
+	deployments: readonly Deployment[] | undefined,
+	input: DeploymentInput,
+	now = new Date().toISOString(),
+): { deployments: Deployment[]; deployment: Deployment } {
+	const deployment: Deployment = { url: input.url, updatedAt: now };
+	if (input.label) deployment.label = input.label;
+	if (input.env) deployment.env = input.env;
+	if (input.note) deployment.note = input.note;
+	const key = deploymentKey(deployment);
+	const replaces = (d: Deployment) => deploymentKey(d) === key || (!d.label && d.url === deployment.url);
+	const list = [...(deployments ?? [])];
+	const at = list.findIndex(replaces);
+	const out = list.filter((d) => !replaces(d));
+	out.splice(at === -1 ? out.length : Math.min(at, out.length), 0, deployment);
+	while (out.length > DEPLOYMENTS_MAX) {
+		const others = out.filter((d) => d !== deployment);
+		const oldest = others.reduce((o, d) => (d.updatedAt < o.updatedAt ? d : o));
+		out.splice(out.indexOf(oldest), 1);
+	}
+	return { deployments: out, deployment };
+}
+
+/** `deployments` without the entries `ref` (a label or a URL) names. */
+export function removeDeployment(
+	deployments: readonly Deployment[] | undefined,
+	ref: string,
+): { deployments: Deployment[]; removed: boolean } {
+	const list = deployments ?? [];
+	const out = list.filter((d) => !names(d, ref));
+	return { deployments: out, removed: out.length !== list.length };
+}
+
+/** "prod: https://… (Cloudflare Workers) — note". */
+export function formatDeployment(d: Deployment): string {
+	const env = d.env ? ` (${d.env})` : "";
+	const note = d.note ? ` — ${d.note}` : "";
+	return `${d.label ? `${d.label}: ` : ""}${d.url}${env}${note}`;
+}
+
+function renderDeployments(deployments: readonly Deployment[] | undefined): string[] {
+	if (!deployments?.length) return [];
+	return [
+		"## Live at",
+		"",
+		...deployments.map((d) => {
+			const env = d.env ? ` (${d.env})` : "";
+			const note = d.note ? ` — ${d.note}` : "";
+			return `- ${d.label ? `${d.label}: ` : ""}<${d.url}>${env}${note}`;
+		}),
+		"",
+	];
+}
+
+/** "Live: prod <url> · docs <url>" for the roll-up line (empty without deployments). */
+export function deploymentsLine(deployments: readonly Deployment[] | undefined): string {
+	if (!deployments?.length) return "";
+	return `Live: ${deployments.map((d) => (d.label ? `${d.label} <${d.url}>` : `<${d.url}>`)).join(" · ")}`;
 }
 
 /** Whether the needs-you lists differ (by id and text). */
@@ -183,6 +268,7 @@ export function renderCaptainDigest(name: string, digest: Digest): string {
 	lines.push(...renderSection("Needs you", digest.needsYou));
 	lines.push(...renderSection("In progress", digest.inProgress));
 	lines.push(...renderSection("Done", digest.done));
+	lines.push(...renderDeployments(digest.deployments));
 	lines.push(`_Updated ${digest.updatedAt}_`, "");
 	return lines.join("\n");
 }
@@ -216,6 +302,8 @@ export function renderGlobalDigest(entries: CaptainDigest[], now = new Date().to
 		].filter(Boolean);
 		lines.push(`## ${entry.name}${entry.alias ? ` (@${entry.alias})` : ""}`, "");
 		lines.push(`${entry.digest.headline || "_No headline yet._"}${counts.length ? ` — ${counts.join(", ")}` : ""}`);
+		const live = deploymentsLine(entry.digest.deployments);
+		if (live) lines.push("", live);
 		if (entry.digest.needsYou.length > 0) {
 			lines.push("", "Needs you:", ...entry.digest.needsYou.map(renderItem));
 		}

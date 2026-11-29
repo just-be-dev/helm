@@ -18,6 +18,7 @@ mod charters;
 mod client;
 mod command;
 mod costs;
+mod deployments;
 mod feed;
 mod lightbox;
 mod links;

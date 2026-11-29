@@ -362,10 +362,37 @@ export interface Digest {
 	/** Recent; helmd keeps the last `DIGEST_DONE_MAX`. */
 	done: DigestItem[];
 	updatedAt: string;
+	/**
+	 * Where the captain's project is live (helmd-owned: set with `digest.deployment`, never by
+	 * `digest.set`, which keeps the stored list). Omitted when there are none.
+	 */
+	deployments?: Deployment[];
 }
 
 export const DIGEST_HEADLINE_MAX = 100;
 export const DIGEST_DONE_MAX = 10;
+
+/**
+ * One place a captain's project is deployed. Keyed by `label` (case-insensitive), or by `url`
+ * when it has no label: setting "prod" again replaces the old prod entry instead of adding one.
+ */
+export interface Deployment {
+	/** An absolute http(s) URL. */
+	url: string;
+	/** Short name, e.g. "prod", "staging", "docs". */
+	label?: string;
+	/** Where it runs, e.g. "Cloudflare Workers (devtools-fm)". */
+	env?: string;
+	/** One line, e.g. "deployed from main at 1a2b3c". */
+	note?: string;
+	updatedAt: string;
+}
+export type DeploymentInput = Omit<Deployment, "updatedAt">;
+/** At most this many deployments per captain; setting one more drops the oldest. */
+export const DEPLOYMENTS_MAX = 8;
+export const DEPLOYMENT_LABEL_MAX = 24;
+export const DEPLOYMENT_URL_MAX = 2000;
+export const DEPLOYMENT_TEXT_MAX = 200;
 
 /** A digest as a captain submits it: item ids are optional and assigned by helmd. */
 export interface DigestInput {

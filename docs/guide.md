@@ -521,6 +521,7 @@ The captain's tools (all talk to `helmd`):
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). |
 | `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
+| `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the captain view, the sidebar, the digest and `/helm`. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
 
@@ -1153,6 +1154,10 @@ Usage:
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
+  helm captain links <captain>  where its project is live (shown in the app and the digest)
+       add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
+                                set a link; the same label replaces the old one
+       remove <label|url>       drop a link
   helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
   helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]

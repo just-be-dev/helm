@@ -173,6 +173,40 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /Board/);
 	});
 
+	it("captain links lists, adds (replacing by label) and removes deployment links", async () => {
+		let io = captureIO(env);
+		assert.equal(await runCli(["captain", "links", "bd"], io), 0);
+		assert.match(io.out.join(""), /Board has no deployment links/);
+
+		io = captureIO(env);
+		await runCli(["captain", "links", "bd", "add", "https://old.workers.dev", "--label", "prod"], io);
+		await runCli(
+			["captain", "links", "bd", "add", "https://board.workers.dev", "--label", "prod", "--env", "Cloudflare Workers"],
+			captureIO(env),
+		);
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			set: { url: "https://board.workers.dev", label: "prod", env: "Cloudflare Workers" },
+		});
+		io = captureIO(env);
+		await runCli(["captain", "links", "board"], io);
+		assert.match(
+			io.out.join(""),
+			/Board is live at:\n {2}prod: https:\/\/board\.workers\.dev \(Cloudflare Workers\)\n$/,
+		);
+
+		io = captureIO(env);
+		await runCli(["captain", "links", "board", "--json"], io);
+		assert.equal(JSON.parse(io.out.join("")).deployments.length, 1);
+
+		await assert.rejects(runCli(["captain", "links", "board", "add", "ftp://x"], captureIO(env)), /http\(s\)/);
+		await assert.rejects(runCli(["captain", "links", "board", "add"], captureIO(env)), /url/);
+
+		io = captureIO(env);
+		await runCli(["captain", "links", "board", "remove", "prod"], io);
+		assert.match(io.out.join(""), /Removed prod\.\n\nBoard has no deployment links/);
+	});
+
 	it("costs prints the breakdown, narrows to a captain, and takes --range and --json", async () => {
 		const now = new Date().toISOString();
 		const [provider, model] = ["anthropic", "claude-opus-5-5"];

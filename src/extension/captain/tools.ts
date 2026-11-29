@@ -10,6 +10,8 @@ import type { ScheduleSetParams, ThreadReadParams, ThreadStartParams } from "../
 import {
 	CREW_KINDS,
 	DELIVERY_MODES,
+	DEPLOYMENT_LABEL_MAX,
+	type DeploymentInput,
 	DIGEST_HEADLINE_MAX,
 	type DigestInput,
 	type DigestItem,
@@ -25,6 +27,8 @@ import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
+	formatDeployment,
+	formatDeployments,
 	formatDigest,
 	formatSchedule,
 	formatThreadDetail,
@@ -387,6 +391,53 @@ When the user answers an item directly you get a message "[helm] The user answer
 	});
 }
 
+// ------------------------------------------------------------------ deployment
+
+function deployment(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "deployment",
+		label: "Deployment",
+		description: `Record or remove a link where your project is live. The user sees these links on your captain view, in the sidebar and in the digest roll-up, so they can open what you shipped.
+
+\`set\`: after a deploy is verified (the URL answers), record its \`url\` (an absolute http(s) URL) with a short \`label\` ("prod", "staging", "docs", "preview"). Setting a label again replaces that entry, so a new prod URL replaces the old one; do not add one entry per deploy. Optional: \`env\` (where it runs, e.g. "Cloudflare Workers (devtools-fm)") and \`note\` (one line, e.g. the commit deployed).
+\`remove\`: drop an entry by its label or URL once that deployment is gone.
+
+Crew threads report deploy URLs in their reports; you record them here. The list is separate from digest_set, which keeps it.`,
+		promptSnippet: "Record (set) or remove a link where your project is deployed",
+		parameters: Type.Object({
+			action: stringEnum(["set", "remove"] as const),
+			url: Type.Optional(Type.String({ description: "For set: the live http(s) URL." })),
+			label: Type.Optional(
+				Type.String({
+					description: `For set: short name, at most ${DEPLOYMENT_LABEL_MAX} characters ("prod", "staging", "docs"); the entry it replaces. For remove: the label (or pass url).`,
+				}),
+			),
+			env: Type.Optional(Type.String({ description: "For set: where it runs, e.g. 'Cloudflare Workers'." })),
+			note: Type.Optional(Type.String({ description: "For set: one line, e.g. the commit or version deployed." })),
+		}),
+		async execute(_id, params) {
+			const captainId = await ctx.captainId();
+			if (params.action === "set") {
+				if (!params.url?.trim()) throw new Error("set needs `url`");
+				const set: DeploymentInput = { url: params.url.trim() };
+				if (params.label?.trim()) set.label = params.label.trim();
+				if (params.env?.trim()) set.env = params.env.trim();
+				if (params.note?.trim()) set.note = params.note.trim();
+				const result = await callHelm(ctx.client, "digest.deployment", { captainId, set });
+				return textResult(
+					`Recorded ${result.deployment ? formatDeployment(result.deployment) : set.url}.\n${formatDeployments(result.digest.deployments)}`,
+					result,
+				);
+			}
+			const ref = params.label?.trim() || params.url?.trim();
+			if (!ref) throw new Error("remove needs `label` or `url`");
+			const result = await callHelm(ctx.client, "digest.deployment", { captainId, remove: ref });
+			const head = result.removed ? `Removed ${ref}.` : `No deployment is labeled or at ${ref}.`;
+			return textResult(`${head}\n${formatDeployments(result.digest.deployments)}`, result);
+		},
+	});
+}
+
 // ------------------------------------------------------------------ schedule
 
 export function scheduleSpecFrom(params: {
@@ -499,7 +550,7 @@ function captainDigest(ctx: CaptainToolContext) {
 		name: "captain_digest",
 		label: "Captain digest",
 		description:
-			"Read a captain's digest (headline, needs-you, in progress, done), yours included, with item ids. Without `captainId`, the global roll-up of all captains. Read-only.",
+			"Read a captain's digest (headline, needs-you, in progress, done, live links), yours included, with item ids. Without `captainId`, the global roll-up of all captains. Read-only.",
 		promptSnippet: "Read a captain's digest or the global roll-up (read-only)",
 		parameters: Type.Object({
 			captainId: Type.Optional(
@@ -529,6 +580,7 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		crewArchive(ctx),
 		digestSet(ctx),
 		needsYou(ctx),
+		deployment(ctx),
 		proposeCommand(ctx),
 		schedule(ctx),
 		captainList(ctx),
@@ -549,6 +601,7 @@ export const CAPTAIN_TOOL_NAMES = [
 	"crew_archive",
 	"digest_set",
 	"needs_you",
+	"deployment",
 	COMMAND_TOOL_NAME,
 	"schedule",
 	"captain_list",

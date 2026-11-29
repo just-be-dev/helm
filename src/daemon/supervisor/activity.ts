@@ -124,6 +124,8 @@ export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?
 			return "updating its digest";
 		case "needs_you":
 			return "updating what needs you";
+		case "deployment":
+			return "recording a deployment link";
 		case "schedule":
 			return "setting a schedule";
 		case "captain_list":

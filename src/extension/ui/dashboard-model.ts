@@ -4,7 +4,7 @@
  * RPC hosts and for message `content`.
  */
 
-import type { CaptainDigest, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
+import type { CaptainDigest, Deployment, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
 import { captainStatus, NETWORK_MARKER, STATUS_MARKER } from "./widget-model.ts";
@@ -72,6 +72,8 @@ export interface DashboardRow {
 	age: string;
 	/** Crew counts for captain rows, e.g. "3 crew · 2 running". */
 	counts: string;
+	/** Captain rows: where the project is live, "live: prod https://… · docs https://…" ("" when nowhere). */
+	links?: string;
 }
 
 const STATUS_ORDER = { needs: 0, trouble: 1, running: 2, idle: 3 } as const;
@@ -138,6 +140,7 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 			summaryTone: needs.length > 0 ? "warning" : headline ? "text" : "dim",
 			age: agoIso(own?.updatedAt ?? c.digest?.updatedAt, nowMs),
 			counts: counts.join(" · "),
+			links: liveLine(c.digest?.deployments),
 		});
 		for (const t of crew) rows.push(crewRow(t, nowMs));
 	}
@@ -145,6 +148,12 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 	const orphans = live.filter((t) => !seen.has(t.captainId) && t.role === "crew").sort(crewOrder);
 	for (const t of orphans) rows.push(crewRow(t, nowMs));
 	return rows;
+}
+
+/** "live: prod https://… · https://…", or "" without deployments. */
+export function liveLine(deployments: readonly Deployment[] | undefined): string {
+	if (!deployments?.length) return "";
+	return `live: ${deployments.map((d) => (d.label ? `${oneLine(d.label)} ${d.url}` : d.url)).join(" · ")}`;
 }
 
 function crewOrder(a: Thread, b: Thread): number {
@@ -254,6 +263,7 @@ export function dashboardText(rows: DashboardRow[]): string[] {
 			lines.push(
 				`${row.marker} ${row.label} — ${row.summary}${row.counts ? ` [${row.counts}]` : ""} (captain ${row.state})`,
 			);
+			if (row.links) lines.push(`  ${row.links}`);
 		} else {
 			const tail = [row.state, row.age, row.summary].filter(Boolean).join(" · ");
 			lines.push(`    ${row.marker} ${row.label}${row.name ? ` ${row.name}` : ""} — ${tail}`);

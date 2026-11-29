@@ -19,7 +19,11 @@ fn status() -> StatusResult {
                           "needsYou": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }],
                           "inProgress": [{ "id": "p1", "text": "Upgrading the date picker", "threadId": "board-4" }],
                           "done": [{ "id": "d1", "text": "Removed the unused feature flag", "link": "https://github.com/acme/shop/pull/412" },
-                                   { "id": "d2", "text": "Fixed the flaky checkout test on a branch", "threadId": "board-3" }], "updatedAt": "2026-11-24T17:40:00Z" } },
+                                   { "id": "d2", "text": "Fixed the flaky checkout test on a branch", "threadId": "board-3" }], "updatedAt": "2026-11-24T17:40:00Z",
+                          "deployments": [
+                              { "url": "https://shop-storefront-prod-qdsmizkik4otp4l5.acme.workers.dev", "label": "prod", "env": "Cloudflare Workers (acme)",
+                                "note": "main at 9d04e77", "updatedAt": "2026-11-24T16:10:00Z" },
+                              { "url": "https://staging.shop.acme.dev/checkout", "label": "staging", "updatedAt": "2026-11-23T11:00:00Z" }] } },
             { "captainId": "docs", "name": "Docs", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "running",
               "digest": { "headline": "Rewriting the install guide for 0.2", "needsYou": [], "inProgress": [{ "id": "p2", "text": "Install guide" }], "done": [], "updatedAt": "2026-11-24T17:41:00Z" } },
             { "captainId": "ops", "name": "Ops", "state": "active", "running": 0, "needsInput": 0, "captainThreadState": "idle",

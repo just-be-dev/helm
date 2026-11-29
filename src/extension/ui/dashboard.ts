@@ -432,6 +432,7 @@ export class HelmDashboard implements Component, Focusable {
 		}
 		const detail = buildThreadDetail(thread, d?.items, this.now());
 		out.push(s.fg("muted", fit(detail.meta, width)));
+		if (sel.kind === "captain" && sel.links) out.push(s.fg("accent", fit(sel.links, width)));
 		if (detail.status) out.push(s.fg(detail.status.tone, fit(detail.status.text, width)));
 		if (d?.error) out.push(s.fg("error", fit(`refresh failed: ${d.error}`, width)));
 		const room = height - out.length;

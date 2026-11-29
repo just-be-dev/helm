@@ -273,6 +273,9 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     } else if c.captain_thread_state == "error" {
         r = r.status(RowStatus::Unread);
     }
+    if let Some(live) = crate::deployments::sidebar_icon(k, &c.captain_id, &c.digest.deployments) {
+        r = r.trailing(live);
+    }
     r.build(k).key(format!("nav-{}", c.captain_id))
 }
 
@@ -1499,6 +1502,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         }
         meta.push(format!("captain {}", d.thread.state_label()));
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
+    }
+    if let Some(live) = digest.and_then(|c| crate::deployments::chips(k, id, &c.digest.deployments)) {
+        head = head.child(live);
     }
     body = body.child(head);
     if let Some(c) = digest {

@@ -17,7 +17,14 @@ import {
 import { findCharter } from "../protocol/charters.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
-import { DELIVERY_MODES, type DeliveryMode, THREAD_STATES, type Thread, type ThreadState } from "../protocol/model.ts";
+import {
+	DELIVERY_MODES,
+	type DeliveryMode,
+	type DeploymentInput,
+	THREAD_STATES,
+	type Thread,
+	type ThreadState,
+} from "../protocol/model.ts";
 import {
 	formatCostSplit,
 	formatSubscriptionLimits,
@@ -28,6 +35,7 @@ import {
 } from "../protocol/usage.ts";
 import { formatWorkSummary } from "../protocol/work.ts";
 import { loadConfig } from "../store/config.ts";
+import { formatDeployment } from "../store/digest.ts";
 import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 
@@ -232,6 +240,43 @@ export async function captainRecentCommand(
 	io.stdout(
 		formatWorkSummary(result, { title: `Recent work: ${name}`, context: opts.context, ...(note ? { note } : {}) }),
 	);
+	return 0;
+}
+
+// ------------------------------------------------------------------ captain links
+
+/** `helm captain links`: list, set (`add`, replacing the same label) or remove a captain's deployment links. */
+export async function captainLinksCommand(
+	io: CliIO,
+	ref: string,
+	opts: { json: boolean; set?: DeploymentInput; remove?: string },
+): Promise<number> {
+	const { name, deployments, note } = await withClient(io, async (client) => {
+		const { captain } = await findCaptain(client, ref);
+		if (opts.set || opts.remove !== undefined) {
+			const result = await client.request("digest.deployment", {
+				captainId: captain.id,
+				...(opts.set ? { set: opts.set } : { remove: opts.remove ?? "" }),
+			});
+			const note = opts.set
+				? `Set ${result.deployment ? formatDeployment(result.deployment) : opts.set.url}`
+				: result.removed
+					? `Removed ${opts.remove}`
+					: `No link of ${captain.name} is labeled or at ${opts.remove}`;
+			return { name: captain.name, deployments: result.digest.deployments ?? [], note };
+		}
+		const got = await client.request("digest.get", { captainId: captain.id });
+		const entry = got.captains.find((c) => c.captainId === captain.id);
+		return { name: captain.name, deployments: entry?.digest.deployments ?? [], note: undefined };
+	});
+	if (opts.json) {
+		printJson(io, { deployments });
+		return 0;
+	}
+	const lines = note ? [`${note}.`, ""] : [];
+	if (deployments.length === 0) lines.push(`${name} has no deployment links.`);
+	else lines.push(`${name} is live at:`, ...deployments.map((d) => `  ${formatDeployment(d)}`));
+	io.stdout(`${lines.join("\n")}\n`);
 	return 0;
 }
 

@@ -8,6 +8,7 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { HandlerContext } from "../../src/daemon/registry.ts";
+import { validateDeploymentInput } from "../../src/daemon/supervisor/digests.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import { summarize } from "../../src/daemon/usage/summary.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
@@ -16,6 +17,7 @@ import type { HelmEnv } from "../../src/protocol/env.ts";
 import { notFound } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
 import type { Captain, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
+import { removeDeployment, setDeployment } from "../../src/store/digest.ts";
 import { captainThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
@@ -315,6 +317,19 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				if (p.resolve) needsYou = needsYou.filter((i) => i.id !== p.resolve);
 				const digest = ctx.store.setDigest(id, { ...d, needsYou });
 				return itemId ? { digest, itemId } : { digest };
+			}),
+		);
+		h.register(
+			"digest.deployment",
+			record("digest.deployment", (p) => {
+				const id = p.captainId ?? "board";
+				const d = ctx.store.getDigest(id);
+				if (p.set) {
+					const { deployments, deployment } = setDeployment(d.deployments, validateDeploymentInput(p.set));
+					return { digest: ctx.store.setDigest(id, { ...d, deployments }), deployment };
+				}
+				const { deployments, removed } = removeDeployment(d.deployments, p.remove ?? "");
+				return { digest: ctx.store.setDigest(id, { ...d, deployments }), removed };
 			}),
 		);
 		h.register(

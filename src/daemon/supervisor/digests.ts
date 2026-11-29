@@ -8,6 +8,11 @@ import { invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { DigestGetResult } from "../../protocol/methods.ts";
 import {
+	DEPLOYMENT_LABEL_MAX,
+	DEPLOYMENT_TEXT_MAX,
+	DEPLOYMENT_URL_MAX,
+	type Deployment,
+	type DeploymentInput,
 	type Digest,
 	type DigestInput,
 	type DigestItem,
@@ -19,7 +24,14 @@ import {
 	type NeedsYouOption,
 	type NeedsYouRecord,
 } from "../../protocol/model.ts";
-import { leftNeedsYou, needsYouChanged, newDigestItemId, renderGlobalDigest } from "../../store/digest.ts";
+import {
+	leftNeedsYou,
+	needsYouChanged,
+	newDigestItemId,
+	removeDeployment,
+	renderGlobalDigest,
+	setDeployment,
+} from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
 
 const GLOBAL_DEBOUNCE_MS = 100;
@@ -95,6 +107,45 @@ export function validateDigestInput(input: unknown): DigestInput {
 		if (!Array.isArray(list)) throw invalidParams(`digest.${key} must be an array`);
 		out[key] = list.map((item, i) => checkItem(item, `digest.${key}[${i}]`, key === "needsYou"));
 	}
+	return out;
+}
+
+/** An absolute http(s) URL, or an `InvalidParams` error saying what is wrong. */
+export function checkDeploymentUrl(value: unknown, where = "url"): string {
+	if (typeof value !== "string" || value.trim().length === 0) throw invalidParams(`${where} is required`);
+	const url = value.trim();
+	if (url.length > DEPLOYMENT_URL_MAX) throw invalidParams(`${where} is longer than ${DEPLOYMENT_URL_MAX} characters`);
+	if (/\s/.test(url)) throw invalidParams(`${where} must not contain spaces`);
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw invalidParams(`${where} must be an absolute http(s) URL, e.g. https://example.com, got "${url}"`);
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+		throw invalidParams(`${where} must be an http(s) URL, got a ${parsed.protocol} URL`);
+	if (!parsed.hostname) throw invalidParams(`${where} has no host`);
+	return url;
+}
+
+function oneLineField(value: unknown, where: string, max: number): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") throw invalidParams(`${where} must be a string`);
+	const text = value.replace(/\s+/g, " ").trim();
+	if (text.length > max) throw invalidParams(`${where} is longer than ${max} characters`);
+	return text || undefined;
+}
+
+export function validateDeploymentInput(input: unknown, where = "set"): DeploymentInput {
+	if (!input || typeof input !== "object") throw invalidParams(`${where} must be an object with a url`);
+	const d = input as Record<string, unknown>;
+	const out: DeploymentInput = { url: checkDeploymentUrl(d.url, `${where}.url`) };
+	const label = oneLineField(d.label, `${where}.label`, DEPLOYMENT_LABEL_MAX);
+	const env = oneLineField(d.env, `${where}.env`, DEPLOYMENT_TEXT_MAX);
+	const note = oneLineField(d.note, `${where}.note`, DEPLOYMENT_TEXT_MAX);
+	if (label) out.label = label;
+	if (env) out.env = env;
+	if (note) out.note = note;
 	return out;
 }
 
@@ -182,6 +233,31 @@ export class Digests {
 		const dropped = new Set(change.resolve && change.drop ? [change.resolve] : []);
 		const digest = this.set(captainId, next, true, { via: "needsYou", dropped });
 		return itemId ? { digest, itemId } : { digest };
+	}
+
+	/** Set (replace by label, else URL) or remove (by label or URL) one deployment. */
+	deployment(
+		captainId: string,
+		change: { set?: unknown; remove?: unknown },
+	): { digest: Digest; deployment?: Deployment; removed?: boolean } {
+		if ((change.set === undefined) === (change.remove === undefined)) throw invalidParams("pass set or remove");
+		const current = this.ctx.store.getDigest(captainId);
+		const next: Digest = { ...current };
+		const result: { deployment?: Deployment; removed?: boolean } = {};
+		if (change.set !== undefined) {
+			const { deployments, deployment } = setDeployment(current.deployments, validateDeploymentInput(change.set));
+			next.deployments = deployments;
+			result.deployment = deployment;
+		} else {
+			if (typeof change.remove !== "string" || !change.remove.trim())
+				throw invalidParams("remove must be a deployment's label or URL");
+			const { deployments, removed } = removeDeployment(current.deployments, change.remove);
+			if (!removed) return { digest: current, removed };
+			next.deployments = deployments;
+			result.removed = true;
+		}
+		if (next.deployments?.length === 0) delete next.deployments;
+		return { digest: this.set(captainId, next, false), ...result };
 	}
 
 	/**

@@ -1108,6 +1108,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return digests.needsYou(captain.id, change);
 	});
 
+	reg.register("digest.deployment", (params, h) => {
+		const captain = writableCaptain(h, params.captainId);
+		return digests.deployment(captain.id, { set: params.set, remove: params.remove });
+	});
+
 	reg.register("needsYou.answer", async (params, h) => {
 		const itemId = requireString(params.itemId, "itemId");
 		let captain: Captain;
