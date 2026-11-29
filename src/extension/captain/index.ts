@@ -19,6 +19,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readText } from "../../store/fs.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
 	buildCaptainPrompt,
 	buildCaptainRulesSection,
@@ -70,6 +71,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	const stateBlock = async (): Promise<string> => fetchStateBlock(await helm.client(), await captainId());
 	/** Set by a compaction; the next run starts with NOTES.md. */
 	let compacted: { byHelm: boolean } | undefined;
+	// A run cut short can leave a tool call without a result; repair it before each model call.
+	registerToolPairing(pi);
 	registerCompaction(pi, helm, {
 		role: "captain",
 		stateBlock,

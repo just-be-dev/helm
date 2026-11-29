@@ -43,6 +43,7 @@ describe("captain module", () => {
 			"agent_before_settle",
 			"agent_settled",
 			"before_agent_start",
+			"context",
 			"session_before_compact",
 			"session_compact",
 			"session_start",

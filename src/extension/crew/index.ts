@@ -18,6 +18,7 @@ import { readText } from "../../store/fs.ts";
 import { loadSelf } from "../captain/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
 	buildCrewPrompt,
 	buildCrewRulesSection,
@@ -32,6 +33,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	const toolContext: Parameters<typeof crewTools>[0] = { client: () => helm.client() };
 	if (helm.env.threadId) toolContext.threadId = helm.env.threadId;
 	for (const tool of crewTools(toolContext)) pi.registerTool(tool);
+	// A run cut short can leave a tool call without a result; repair it before each model call.
+	registerToolPairing(pi);
 	registerCompaction(pi, helm, { role: "crew" });
 
 	pi.on("before_agent_start", async (event) => {
