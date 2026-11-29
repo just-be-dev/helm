@@ -4,7 +4,16 @@
 
 import { formatModelRef } from "../../protocol/config.ts";
 import type { CaptainInfo, ThreadReadResult } from "../../protocol/methods.ts";
-import type { DeliveryOutcome, Digest, DigestItem, Schedule, ScheduleSpec, Thread } from "../../protocol/model.ts";
+import type {
+	DeliveryOutcome,
+	Deployment,
+	Digest,
+	DigestItem,
+	Schedule,
+	ScheduleSpec,
+	Thread,
+} from "../../protocol/model.ts";
+import { formatDeployment } from "../../store/digest.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";
 
@@ -116,12 +125,22 @@ function formatItems(items: DigestItem[]): string {
 }
 
 export function formatDigest(digest: Digest): string {
-	return [
+	const lines = [
 		`headline: ${digest.headline || "(empty)"}`,
 		`needsYou:\n${formatItems(digest.needsYou)}`,
 		`inProgress:\n${formatItems(digest.inProgress)}`,
 		`done:\n${formatItems(digest.done)}`,
-	].join("\n");
+	];
+	if (digest.deployments?.length) lines.push(formatDeployments(digest.deployments));
+	return lines.join("\n");
+}
+
+export { formatDeployment };
+
+/** "live at:" and one line per deployment, or "live at: (none)". */
+export function formatDeployments(deployments: readonly Deployment[] | undefined): string {
+	if (!deployments?.length) return "live at: (none)";
+	return `live at:\n${deployments.map((d) => `  - ${formatDeployment(d)}`).join("\n")}`;
 }
 
 export function formatCaptainInfo(info: CaptainInfo, selfId: string | undefined): string {
@@ -134,6 +153,9 @@ export function formatCaptainInfo(info: CaptainInfo, selfId: string | undefined)
 		`- ${c.name}${you}${archived} (${names})`,
 		`    purpose: ${firstLine(c.purpose, 300)}`,
 		`    headline: ${info.digest.headline || "(none)"}`,
+		...(info.digest.deployments?.length
+			? [`    live at: ${info.digest.deployments.map((d) => (d.label ? `${d.label} ${d.url}` : d.url)).join(" · ")}`]
+			: []),
 		`    crew: ${info.crew.total} threads, ${info.crew.running} running, ${info.crew.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
 	].join("\n");
 }

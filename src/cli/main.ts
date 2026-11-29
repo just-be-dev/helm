@@ -13,6 +13,7 @@
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *   helm captain set <captain> --charter <id>
  *   helm captain recent <captain> [--context] [--update] [--json]
+ *   helm captain links <captain> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
  *   helm charter list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
@@ -27,12 +28,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
+import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { openDispatch } from "./dispatch.ts";
 import {
 	answerCommand,
 	dispatchCommand,
+	captainLinksCommand,
 	captainRecentCommand,
 	captainSetCommand,
 	captainsCommand,
@@ -73,6 +76,10 @@ Usage:
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
+  helm captain links <captain>  where its project is live (shown in the app and the digest)
+       add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
+                                set a link; the same label replaces the old one
+       remove <label|url>       drop a link
   helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
   helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
@@ -140,6 +147,9 @@ const OPTIONS = {
 	account: { type: "string" },
 	"client-id": { type: "string" },
 	"no-browser": { type: "boolean" },
+	label: { type: "string" },
+	env: { type: "string" },
+	note: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -152,7 +162,20 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
-	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter", "context", "update"],
+	captain: [
+		"model",
+		"thinking",
+		"coding",
+		"simple",
+		"trivial",
+		"max-crew",
+		"charter",
+		"context",
+		"update",
+		"label",
+		"env",
+		"note",
+	],
 	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	open: [],
@@ -306,6 +329,29 @@ function daemonCommand(
 	throw new CliError("usage: helm daemon start|stop|restart|status|logs");
 }
 
+const LINKS_USAGE =
+	'usage: helm captain links <captain> [add <url> [--label l] [--env e] [--note "…"] | remove <label|url>] [--json]';
+
+/** `helm captain links <captain> [add <url> | remove <label|url>]`. */
+function captainLinks(
+	io: CliIO,
+	ref: string | undefined,
+	args: string[],
+	values: { label?: string | undefined; env?: string | undefined; note?: string | undefined },
+	json: boolean,
+): Promise<number> {
+	const [sub, target, ...more] = args;
+	if (!ref || more.length > 0) throw new CliError(LINKS_USAGE);
+	if (sub === undefined) return captainLinksCommand(io, ref, { json });
+	if (sub === "remove" && target) return captainLinksCommand(io, ref, { json, remove: target });
+	if (sub !== "add" || !target) throw new CliError(LINKS_USAGE);
+	const set: DeploymentInput = { url: target };
+	if (values.label !== undefined) set.label = values.label;
+	if (values.env !== undefined) set.env = values.env;
+	if (values.note !== undefined) set.note = values.note;
+	return captainLinksCommand(io, ref, { json, set });
+}
+
 export async function runCli(argv: string[], io: CliIO): Promise<number> {
 	// `helm -- <pi args>`: everything after -- goes to pi.
 	const dashDash = argv.indexOf("--");
@@ -372,7 +418,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					update: values.update === true,
 				});
 			}
-			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]`;
+			if (action === "links") return captainLinks(io, ref, extra, values, json);
+			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]\n       helm captain links <captain> [add <url> | remove <label|url>]`;
 			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
 			return captainSetCommand(io, ref, {
 				json,

@@ -233,6 +233,19 @@ pub struct Digest {
     pub in_progress: Vec<DigestItem>,
     pub done: Vec<DigestItem>,
     pub updated_at: String,
+    /// Where the captain's project is live (helmd's `digest.deployment`).
+    pub deployments: Vec<Deployment>,
+}
+
+/// One place a captain's project is deployed (`Deployment` in src/protocol/model.ts).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Deployment {
+    pub url: String,
+    pub label: Option<String>,
+    pub env: Option<String>,
+    pub note: Option<String>,
+    pub updated_at: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

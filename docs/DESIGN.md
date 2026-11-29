@@ -552,6 +552,7 @@ Captain tools (all call `helmd`):
 | `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet captain updated its headline without `needsYou` and so cleared, then re-added, an open question. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. |
+| `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per captain. Shown as link chips on the app's captain view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm captain links`. |
 | `schedule` | Wake the captain later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only). |
 

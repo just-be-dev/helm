@@ -92,6 +92,8 @@ import type {
 	CrewModelPolicy,
 	DeliveryMode,
 	DeliveryOutcome,
+	Deployment,
+	DeploymentInput,
 	Digest,
 	DigestInput,
 	DigestItem,
@@ -678,6 +680,25 @@ export interface DigestNeedsYouParams {
 	resolve?: string;
 	drop?: boolean;
 }
+/**
+ * Set or remove one of a captain's deployments (`Digest.deployments`): the captain's
+ * `deployment` tool, `helm captain links`, the app's captain view. `set` replaces the entry with
+ * the same label (or, without a label, the same URL); `remove` takes a label or a URL. Publishes
+ * `digest.changed`.
+ */
+export interface DigestDeploymentParams {
+	captainId?: string;
+	set?: DeploymentInput;
+	remove?: string;
+}
+export interface DigestDeploymentResult {
+	digest: Digest;
+	/** The stored entry (`set`). */
+	deployment?: Deployment;
+	/** Whether `remove` found an entry. */
+	removed?: boolean;
+}
+
 export interface DigestNeedsYouResult {
 	digest: Digest;
 	/** Id of the added item. */
@@ -955,6 +976,7 @@ export interface HelmMethods {
 	"digest.set": { params: DigestSetParams; result: DigestSetResult };
 	"digest.get": { params: DigestGetParams; result: DigestGetResult };
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
+	"digest.deployment": { params: DigestDeploymentParams; result: DigestDeploymentResult };
 	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
 	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
 	"command.propose": { params: CommandProposeParams; result: CommandProposeResult };
@@ -1059,6 +1081,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.set": USER_CAPTAIN,
 	"digest.get": ALL,
 	"digest.needsYou": USER_CAPTAIN,
+	"digest.deployment": USER_CAPTAIN,
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,
 	"needsYou.history": USER_CAPTAIN,

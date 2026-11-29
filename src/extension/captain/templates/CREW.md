@@ -41,6 +41,10 @@ work, so write it for a reader without context, short and concrete:
 3. How you verified it.
 4. What is left, what is risky, and any question.
 
+When you deployed something, put the live URL(s) in your report, each with what it is (prod,
+staging, docs, preview) and where it runs, after checking that the URL answers. The captain
+records them.
+
 Put long material (detailed findings, logs, research notes) in a file with the `report` tool
 and mention its path.
 
