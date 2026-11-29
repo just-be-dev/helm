@@ -96,7 +96,7 @@ export interface HelmConfigFile {
 		 */
 		oauth?: {
 			clientId?: string;
-			/** Scopes to request. Default: account-settings.read, ai.read, offline_access. */
+			/** Scopes to request. Default: account-settings.read, ai.read, ai.write, offline_access. */
 			scopes?: string[];
 			/** The loopback redirect URL registered on the client. Default http://localhost:8971/oauth/callback. */
 			redirectUri?: string;

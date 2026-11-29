@@ -42,11 +42,12 @@ export const CLIENT_ID_ENV = "HELM_CLOUDFLARE_CLIENT_ID";
 /** Registered as the client's redirect URL. Not wrangler's 8976, so both can log in at once. */
 export const DEFAULT_REDIRECT_URI = "http://localhost:8971/oauth/callback";
 /**
- * `account-settings.read` lists the accounts (`GET /accounts`), `ai.read` runs a Workers AI model
- * (`POST /accounts/{id}/ai/run` accepts Workers AI Read or Write), `offline_access` asks for a
- * refresh token (Cloudflare adds it to a client that has the `refresh_token` grant type).
+ * `account-settings.read` lists the accounts (`GET /accounts`), `ai.read` and `ai.write` run a
+ * Workers AI model (`POST /accounts/{id}/ai/run`; Write too, in case Read alone is refused),
+ * `offline_access` asks for a refresh token (Cloudflare adds it to a client that has the
+ * `refresh_token` grant type). The same set as the client definition the user registers.
  */
-export const DEFAULT_SCOPES: readonly string[] = ["account-settings.read", "ai.read", "offline_access"];
+export const DEFAULT_SCOPES: readonly string[] = ["account-settings.read", "ai.read", "ai.write", "offline_access"];
 
 /** Refresh when less than this is left. */
 export const MIN_VALIDITY_MS = 5 * 60_000;

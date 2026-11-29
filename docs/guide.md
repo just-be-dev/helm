@@ -1365,7 +1365,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `dev.restartMode` | `drain` | How live reload restarts `helmd` on new code: `drain` ([Restarting helmd](#restarting-helmd): new turns wait, running ones get `daemon.restartGraceMinutes`, then pause and resume after it) or `idle` (wait until nothing runs, however long that takes). |
 | `cloudflare.oauth.clientId` | `""` | The Client ID of your Cloudflare OAuth client, for `helm cloudflare login` ([Cloudflare login](#cloudflare-login-instead-of-an-api-key)). `HELM_CLOUDFLARE_CLIENT_ID` overrides it. |
 | `cloudflare.oauth.redirectUri` | `http://localhost:8971/oauth/callback` | The loopback redirect URL registered on that client. Must be `http://localhost`, `127.0.0.1` or `[::1]` with a port. |
-| `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "offline_access"]` | The scopes the login asks for. |
+| `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "ai.write", "offline_access"]` | The scopes the login asks for. |
 | `daemon.restartGraceMinutes` | `5` | How long a [draining restart](#restarting-helmd) lets running turns finish before it pauses them. `0` pauses at once. |
 | `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
@@ -1768,11 +1768,11 @@ Cloudflare's [Create an OAuth client](https://developers.cloudflare.com/fundamen
 | Grant types | `authorization_code` and `refresh_token` (without `refresh_token` the login lasts one hour) |
 | Token endpoint auth method | `none` (a public client: PKCE, no client secret) |
 | Redirect URL | `http://localhost:8971/oauth/callback` (exactly; or set `cloudflare.oauth.redirectUri` to what you register) |
-| Scopes | `account-settings.read` (Account Settings Read: lists your accounts), `ai.read` (Workers AI Read), `offline_access` (refresh token) |
+| Scopes | `account-settings.read` (Account Settings Read: lists your accounts), `ai.read` (Workers AI Read), `ai.write` (Workers AI Write: in case running a model needs it), `offline_access` (refresh token) |
 | Visibility | Private (only members of your account can authorize) |
 
-If running Clef is refused with `ai.read` alone, add `ai.write` (Workers AI Write) to the client
-and to `cloudflare.oauth.scopes`, and log in again.
+The client's scopes must include every scope Helm asks for (`cloudflare.oauth.scopes`), or the
+login is refused; if you register fewer, set `cloudflare.oauth.scopes` to match.
 
 Then put its **Client ID** (not secret) in `~/.helm/config.json`:
 

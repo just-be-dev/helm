@@ -405,6 +405,7 @@ describe("cloudflare oauth: the loopback redirect", () => {
 
 describe("cloudflare oauth: config", () => {
 	it("defaults, config, and the environment variable", () => {
+		assert.deepEqual(DEFAULT_SCOPES, ["account-settings.read", "ai.read", "ai.write", "offline_access"]);
 		assert.deepEqual(oauthSettings(DEFAULT_CONFIG, {}), {
 			clientId: "",
 			scopes: [...DEFAULT_SCOPES],
