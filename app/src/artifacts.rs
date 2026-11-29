@@ -592,6 +592,13 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         .on_press(move |s: &mut App| s.open_artifact(t.clone()))
         .child(kind_mark(k))
         .child(info)
+        // The thread that published it (a crew thread's id; a captain's own thread shows none).
+        .children(
+            known
+                .map(|a| a.thread_id.as_str())
+                .filter(|id| crate::feed::is_crew_thread(id))
+                .map(|id| crate::feed::thread_chip(k, format!("{key}-thread"), id)),
+        )
         .child(text("Open").font(k.ty.small_medium).color(k.c.text_accent))
 }
 
