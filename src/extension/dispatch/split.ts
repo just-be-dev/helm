@@ -52,6 +52,15 @@ const SENTENCE_END = /[.!?]["'”’)\]]*\s+$/u;
 /** Before a mention at the very start: a delivery directive (`!steer @board …`). */
 const LEADING_MODE = /^\s*(?:!queue|!steer)\s+$/iu;
 
+/**
+ * A mention anywhere in the text (`findMentions`): an `@name` token not glued to a word, path or
+ * address before it (so `me@example.com` and `x/@y` are not mentions), ending like an address or
+ * before a closing bracket or quote (`(cc @ops)`). `@board's` is text, as at the start.
+ */
+const ANY_MENTION = /(?<![\p{L}\p{N}_.\-+/\\@=&%#~$])@([\p{L}\p{N}][\p{L}\p{N}_.-]*)(?=[\s,:;!?)\]}"”]|$)/gu;
+/** URLs, blanked like code before looking for mentions: `https://x.dev/@ops` mentions no one. */
+const URL_LIKE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:)\S+/giu;
+
 /** The text with code (fenced blocks, inline backtick spans) blanked out, same length. */
 export function maskCode(text: string): string {
 	const blank = (s: string): string => s.replace(/[^\n]/gu, " ");
@@ -83,6 +92,35 @@ function targetOf(
 	const name = autoCaptainName(ref);
 	if (!name) return undefined;
 	return { target: { kind: "new", ref, name }, key: `new:${name.toLowerCase()}` };
+}
+
+/** One `@name` anywhere in a message that fits at least one active captain. */
+export interface FoundMention {
+	/** Where the `@` is. */
+	at: number;
+	/** The name as typed, trailing punctuation removed. */
+	ref: string;
+	/** The captains it fits (`matchCaptains`): one, or several when it is ambiguous. */
+	captains: RouteCaptain[];
+}
+
+/**
+ * Every mention of a captain in the text, in order: at the start, mid-sentence, at the end, after
+ * punctuation or a newline. Code and URLs are skipped, an email address is no mention, and a name
+ * that fits no captain is plain text (only a leading address creates a captain).
+ */
+export function findMentions(text: string, captains: readonly RouteCaptain[]): FoundMention[] {
+	if (!text.includes("@")) return [];
+	const blank = (s: string): string => s.replace(/[^\n]/gu, " ");
+	const masked = maskCode(text).replace(URL_LIKE, blank);
+	const found: FoundMention[] = [];
+	for (const m of masked.matchAll(ANY_MENTION)) {
+		const ref = m[1]!.replace(/[,:;.!?]+$/u, "");
+		if (!ref) continue;
+		const fits = matchCaptains(ref, captains);
+		if (fits.length > 0) found.push({ at: m.index, ref, captains: fits });
+	}
+	return found;
 }
 
 /** Split a message by its sentence-start mentions. `undefined` when it is not a split message. */

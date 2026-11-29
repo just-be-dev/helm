@@ -1314,6 +1314,21 @@ mod tests {
     }
 
     #[test]
+    fn at_mid_message_opens_the_popup_and_inserts_there() {
+        let mut s = with_captains();
+        type_text(&mut s, "can you ask @do");
+        let (q, rows) = s.mention().expect("popup");
+        assert_eq!(q, "do");
+        assert_eq!(rows[0].label, "@docs");
+        assert!(s.mention_key(&key(rune::Key::Tab)));
+        assert_eq!(s.draft.text, "can you ask @docs ");
+        type_text(&mut s, "can you ask @docs to fix the typo");
+        assert_eq!(s.mention_address(), Some(mention::Address::Match("Docs".into())));
+        type_text(&mut s, "mail me@do");
+        assert!(s.mention().is_none(), "an email is no mention");
+    }
+
+    #[test]
     fn an_unknown_name_offers_to_create_and_esc_dismisses() {
         let mut s = with_captains();
         type_text(&mut s, "@garden");

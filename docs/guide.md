@@ -149,17 +149,25 @@ captain=API add a --verbose flag
 captain="Warp agent" add a --verbose flag
 ```
 
-- The address must be at the **start** of the message. `please ask @api` is not an address.
-- **Mentions popup.** Typing `@` at the start of a message (the terminal Dispatch's editor, and the
+- **A mention anywhere** addresses the message too: `can you ask @api to add a --verbose flag`
+  goes to API as typed (the mention stays in the text; only a leading address is removed). It
+  counts at the start, middle or end, after punctuation or a newline, and inside brackets
+  (`(cc @api)`). Not in an email (`me@api.dev`), a URL, a path, or backticks/code blocks. A
+  mid-text `@word` that fits no captain is plain text and creates nothing. Mentions of **two or
+  more different captains** mid-text (`tell @api that @docs is done`) go to the Dispatch model,
+  which sends it to one, splits it, or asks: such a mention is often only a reference. Sentence-
+  or line-start mentions still [split](#one-message-for-several-captains) right away.
+- **Mentions popup.** Typing `@` at the start of a word anywhere in a message (the terminal Dispatch's editor, and the
   Dispatch pane of the [Helm app](#the-helm-app)) lists the active captains: `@handle`, name, and
   headline or purpose. It filters as you type (start of the alias, id or name, a word of the
   name, then looser matches) with the best match selected; Tab or Enter inserts `@handle `
   (the alias, else the id, which always resolves exactly), ↑/↓ move, Esc closes it. When what
   you typed names no captain, the last row reads `Create captain “name”`: sending creates it
   (below). A name that belongs only to an archived captain shows `@name (archived)` instead.
-  In the terminal, Pi's `@file` completion still works: at the start of a message the captains
-  come first and the matching files follow them; anywhere else `@` completes files only, and a
-  path (`@src/…`) is never taken for a captain. The list comes from helmd (`captain.list`,
+  In the terminal, Pi's `@file` completion still works: the captains come first and the matching
+  files follow them; an `@` glued to a word (`me@x`), inside backticks, or a path (`@src/…`)
+  completes files only. Under the app's composer a hint says where the message goes:
+  `→ API`, `creates captain “name”`, or `mentions API, Docs: Dispatch decides`. The list comes from helmd (`captain.list`,
   refreshed at most every 3 s while you type); without helmd only files are offered.
 - Matching is case-insensitive. An exact **alias**, **id** or full **name** wins outright;
   otherwise the **start of the name** (two characters or more) or a **whole word** of the name
@@ -296,6 +304,7 @@ Reasons:
 | low confidence | Below `minConfidence`, or within `minMargin` of the runner-up. |
 | helm / unclear | The classifier said about Helm itself, or couldn't tell. |
 | ambiguous address | `@x` matches several captains and you did not pick (no UI). |
+| mentions | No leading address, and the message mentions two or more different captains mid-text. |
 | unknown captain | `captain=Name` names nobody. |
 | images | Images with no text and no address: nothing to classify. The model sees them and `helm_route` sends them on. |
 | send failed | The router picked a captain but delivery failed (you get a warning too). For a split message: no part could be sent. |

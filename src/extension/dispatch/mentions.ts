@@ -1,13 +1,15 @@
 /**
- * `@` mentions in Dispatch's editor: typing `@` at the start of a message lists the captains
- * (handle, name, headline or purpose), filtered as you type; Tab or Enter inserts `@handle `.
+ * `@` mentions in Dispatch's editor: typing `@` at the start of a word, anywhere in a message,
+ * lists the captains (handle, name, headline or purpose), filtered as you type; Tab or Enter
+ * inserts `@handle `.
  * When the typed name matches no captain, the last row says that sending creates one
  * (`src/protocol/auto-captain.ts`), or that the name belongs to an archived captain.
  *
- * Pi's own `@` completion attaches files. Only a leading `@` is an address (`parseAddress`), so
- * there the captains come first and the file matches follow them; anywhere else in the message
- * `@` completes files as before. A path (`@src/…`, `@./x`, `@"a b"`) is never a captain token,
- * so it goes straight to the files.
+ * Pi's own `@` completion attaches files. A mention anywhere addresses the message (a leading
+ * one with `parseAddress`, others with `readMentions`), so the captains come first and the file
+ * matches for the same prefix follow them. A path (`@src/…`, `@./x`, `@"a b"`), an `@` glued
+ * to a word (`me@x`) or one inside a backtick span is never a captain token, so it goes straight
+ * to the files.
  *
  * The pure parts (`mentionQuery`, `mentionRows`) are what the tests and the provider share.
  */
@@ -37,15 +39,18 @@ const TOKEN = /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u;
 const DESCRIPTION_CHARS = 72;
 
 /**
- * The mention being typed: the text after a `@` that starts the message (first line, only
- * whitespace before it) and runs up to the cursor. `""` right after the `@`; `undefined` when the
- * cursor is not in a leading address (elsewhere, or a path such as `@src/`).
+ * The mention being typed: the text after a `@` that starts a word (at the start of a line, or
+ * after whitespace or punctuation such as `(` `"` `,`) and runs up to the cursor. `""` right after
+ * the `@`; `undefined` when the cursor is not in one (a path such as `@src/`, an email `me@x`, or
+ * inside a backtick span).
  */
 export function mentionQuery(lines: readonly string[], cursorLine: number, cursorCol: number): string | undefined {
-	if (cursorLine !== 0) return undefined;
-	const before = (lines[0] ?? "").slice(0, cursorCol);
-	const m = /^\s*@(\S*)$/u.exec(before);
+	const before = (lines[cursorLine] ?? "").slice(0, cursorCol);
+	const m = /(?:^|[^\p{L}\p{N}_.\-+/\\@=&%#~$`])@(\S*)$/u.exec(before);
 	if (!m) return undefined;
+	if ((before.match(/`/gu)?.length ?? 0) % 2 === 1) return undefined;
+	const fences = lines.slice(0, cursorLine).filter((l) => /^\s*(?:```|~~~)/u.test(l)).length;
+	if (fences % 2 === 1) return undefined;
 	const query = m[1]!;
 	return query === "" || TOKEN.test(query) ? query : undefined;
 }
@@ -141,8 +146,8 @@ export function mentionRows(query: string, captains: readonly MentionCaptain[]):
 export type MentionSource = (signal: AbortSignal) => Promise<readonly MentionCaptain[] | undefined>;
 
 /**
- * Wrap Pi's provider: captains first for a leading `@`, then Pi's file matches for the same
- * prefix; everything else is Pi's.
+ * Wrap Pi's provider: captains first for a `@` that starts a word, then Pi's file matches for
+ * the same prefix; everything else is Pi's.
  */
 export function createMentionProvider(current: AutocompleteProvider, source: MentionSource): AutocompleteProvider {
 	// What each of our items inserts. The editor preselects the first item whose `value` equals the

@@ -64,6 +64,8 @@ const REASONS: Record<string, string> = {
 	helm: "the classifier says it is about Helm itself",
 	unclear: "the classifier found it unclear",
 	"ambiguous-address": "the address matches more than one captain",
+	mentions:
+		"the message mentions several captains, so it may be for one of them, hold a part for each, or only refer to some (the candidates are the captains it mentions)",
 	"unknown-captain": "the address names no captain, and Helm could not create one",
 	images: "it is images without text, so there was nothing to classify (helm_route forwards the images with it)",
 	"send-failed": "sending it to the captain failed",
@@ -113,7 +115,7 @@ export function routeHintContent(details: RouteHintDetails, captains: readonly R
 			lines.push(`- ${c.id}${alias}: ${c.name}. ${c.purpose}${headline}${needs}`);
 		}
 		lines.push(
-			details.reason === "split"
+			details.reason === "split" || details.reason === "mentions"
 				? `If it holds separate requests for different captains, call helm_route_split with messageId ${details.messageId} and each captain's part in the user's own words. If it is one request, call helm_route with that messageId, or ask the user.`
 				: `To send it to a captain, call helm_route with messageId ${details.messageId}. If unsure, ask the user.`,
 		);
