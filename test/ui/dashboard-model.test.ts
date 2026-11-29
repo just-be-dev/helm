@@ -57,6 +57,7 @@ describe("dashboard rows", () => {
 	it("reads held and queued sub-states", () => {
 		assert.equal(threadLook({ state: "stopped", heldBy: "helm open (pid 4)" }).label, "held");
 		assert.equal(threadLook({ state: "idle", queuedSince: "x" }).label, "queued");
+		assert.equal(threadLook({ state: "interrupted", waitingForNetwork: "x" }).label, "waiting for network");
 		assert.equal(threadLook({ state: "running", queuedSince: "x" }).label, "running");
 	});
 

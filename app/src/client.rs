@@ -45,19 +45,15 @@ pub mod codes {
 #[derive(Clone, Debug)]
 pub enum Link {
     /// Trying to connect (`detail` says why the last try failed, or that helmd is starting).
-    Connecting {
-        detail: String,
-    },
+    Connecting { detail: String },
     Connected {
-        daemon: DaemonInfo,
+        /// Boxed: `DaemonInfo` is much larger than the other variants.
+        daemon: Box<DaemonInfo>,
     },
     /// helmd was stopped on purpose (`helm daemon stop`); the client keeps watching for it.
     Stopped,
     /// Starting helmd failed or timed out; the footer shows this with a Retry button.
-    Failed {
-        command: String,
-        error: String,
-    },
+    Failed { command: String, error: String },
 }
 
 pub type Job<S> = Box<dyn FnOnce(&mut S, &mut Tx) + Send>;
@@ -401,7 +397,7 @@ fn session<S: 'static>(inner: &Arc<Inner<S>>, stream: UnixStream) -> Result<(), 
         break serde_json::from_value::<DaemonInfo>(info).unwrap_or_default();
     };
     *inner.writer.lock().unwrap() = Some(writer);
-    link(inner, Link::Connected { daemon });
+    link(inner, Link::Connected { daemon: Box::new(daemon) });
 
     let result = loop {
         line.clear();

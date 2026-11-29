@@ -19,6 +19,7 @@ import { ENV } from "../../protocol/env.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { Captain } from "../../protocol/model.ts";
+import { isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import {
 	formatWorkSummary,
 	type WorkContext,
@@ -65,6 +66,8 @@ interface CaptainWork {
 	lastAttempt: number;
 	timer?: NodeJS.Timeout;
 	lastError?: string;
+	/** The last run failed on a network error: it runs again when the network is back. */
+	offline?: boolean;
 }
 
 /** The plugin's state, exported for tests. */
@@ -126,6 +129,10 @@ export class RecentWork {
 
 	onEvent(event: HelmEvent): void {
 		if (this.closed) return;
+		if (event.type === "network.changed") {
+			if (event.network.state === "online") this.afterOffline();
+			return;
+		}
 		if (event.type === "captain.changed" && event.change === "deleted") {
 			const s = this.captains.get(event.captainId);
 			if (s?.timer) clearTimeout(s.timer);
@@ -181,6 +188,15 @@ export class RecentWork {
 			s.running = undefined;
 		});
 		return { started: true };
+	}
+
+	/** The network is back: summaries that failed on it run again. */
+	private afterOffline(): void {
+		for (const [captainId, s] of this.captains) {
+			if (!s.offline) continue;
+			s.offline = false;
+			this.trigger(captainId, true);
+		}
 	}
 
 	/** Wait for a running summary (tests). */
@@ -242,7 +258,15 @@ export class RecentWork {
 				next.totalCostUsd = (s.summary?.totalCostUsd ?? 0) + answer.costUsd;
 				this.save(captainId, s, next);
 				s.lastError = undefined;
+				s.offline = false;
 			} catch (error) {
+				if (isNetworkError(error)) {
+					// Quietly: no lastError for the app; the summary runs again when the network is back.
+					s.offline = true;
+					void this.ctx.network.report(errorMessage(error));
+					this.ctx.log.info(`recent work: summary of ${captainId} waits for the network: ${networkErrorLine(error)}`);
+					return;
+				}
 				s.lastError = withModelHint(
 					errorMessage(error),
 					model,

@@ -70,6 +70,7 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 
 		const limits = new SubscriptionLimitsReader(ctx.paths, {
 			env,
+			onNetworkError: (error) => void ctx.network.report(error),
 			...(options.fetch === undefined ? {} : { fetch: options.fetch }),
 		});
 		ctx.handlers.register("usage.limits", async (params) => {

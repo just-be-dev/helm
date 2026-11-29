@@ -971,6 +971,55 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   `MAX_ENABLED_SCHEDULES`; schedules saved before keep firing), and a fire is skipped while the
   same schedule's previous message still waits for a slot or sits unconsumed in Pi's queue.
 
+### Offline
+
+When the host loses its connection, Helm waits for it instead of failing every call.
+
+- **What counts as a network error** (`isNetworkError`, `src/protocol/network.ts`, shared by helmd
+  and the extension): an error code or message naming ENOTFOUND, EAI_AGAIN, ECONNRESET,
+  ECONNREFUSED, ETIMEDOUT, ENETUNREACH and their relatives, "socket connection was closed",
+  "socket hang up", "fetch failed", or an undici connect timeout, looked for in the error, its
+  `code` and its `cause` chain. An OAuth refresh that failed on one of these counts too. A real
+  error wins whenever both appear: an HTTP 4xx, invalid key, quota or billing, model not found,
+  or an `invalid_grant` refresh. Such errors still show as before. 429 and 529 are neither; Pi
+  retries them itself.
+- **Connectivity** (`NetworkMonitor`, `src/daemon/network.ts`, `ctx.network`): it is shared and
+  starts `online`, and nothing polls while online. A call that fails on the network tells it
+  (`network.report { error }` from Pi processes, `ctx.network.report` inside helmd). It then
+  checks with a TCP connect to port 443 of `api.anthropic.com` and of up to three hosts that
+  failing calls named (ENOTFOUND messages carry them). If any connect succeeds, the host is
+  online. The check takes up to 5 s. If it fails, helmd goes `offline` and checks again after 2 s,
+  5 s, 10 s, 20 s, 30 s, then every 60 s, and goes back online on the first success, or when a
+  model call gets through (`noteSuccess`). Each transition publishes `network.changed
+  { network: NetworkStatus }`, and `status()` carries the same object in `DaemonInfo.network`.
+  Pi's own retry (`retry.enabled`, 3 attempts with backoff) still runs first, so helmd only sees
+  a run that Pi gave up on.
+- **Threads** (supervisor): when a captain's or crew run ends with a network error, the thread
+  does not go to `error`. It goes `interrupted` with `waitingForNetwork` (when) and `networkError`
+  (the line). The state event carries `networkWait: "waiting"`. The first item in the inbox becomes
+  a `network: true` resume note ("your last run stopped on a network error … continue where you
+  left off"), in the same session. Messages that were deferred go behind it. Nothing starts while
+  helmd is offline, except a user or schedule message. Once `network.changed` says online, the
+  resume starts after 0 s, 10 s, 30 s, 60 s or 120 s, depending on the attempt (`networkWait:
+  "resumed"`). A failed attempt sends no crew report and no captain reply. After
+  `MAX_NETWORK_RESUMES` (5) resumes in a row the thread goes to `error`. Its error says so, and
+  the captain gets the one report. A clean settle resets the count, and a stop, release or hold
+  cancels the wait. `pending.json` keeps the count and the note, so a helmd restart resumes the
+  wait. The app, `/helm` and the dashboard show the state as "waiting for network".
+- **Dispatch** (`DispatchOffline`, `src/extension/dispatch/offline.ts`): when the Dispatch model's
+  run fails on the network, Dispatch reports it to helmd and replaces the red error with a
+  status line (`OFFLINE_TEXT`, in the terminal footer and in the app, which shows the failed
+  turn as one muted "No network" note; repeats collapse). A message typed while offline does not
+  start another doomed turn. It is held in the session as a visible `helm-held` entry, and the
+  status counts the held messages. Once helmd says online, one hidden `helm-network-retry` note
+  starts one turn that answers the failed message and the held ones. If the run fails while
+  helmd still thinks the host is online (a blip), Dispatch retries 4 times after 2 s, 10 s, 30 s
+  and 60 s, then lets the error show.
+- **Background calls** fail quietly and recover on their own. The Recent work summarizer
+  records no `lastError` and runs again on `network.changed` online. Subscription limits keep
+  the last numbers. The classifier already falls back to the Dispatch model. A Cloudflare OAuth
+  token request reports a one-line network error.
+
 ## Digest
 
 Each captain owns a structured digest (`digest_set`). `helmd` renders:

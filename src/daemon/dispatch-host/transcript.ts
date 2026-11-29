@@ -7,7 +7,13 @@
 
 import { readFileSync } from "node:fs";
 import type { ImageRef } from "../../protocol/attachments.ts";
-import { DISPATCH_ITEM_TYPES, type DispatchItem, type DispatchReadResult } from "../../protocol/dispatch.ts";
+import {
+	DISPATCH_HELD_TYPE,
+	DISPATCH_ITEM_TYPES,
+	type DispatchItem,
+	type DispatchReadResult,
+} from "../../protocol/dispatch.ts";
+import { isNetworkError } from "../../protocol/network.ts";
 import { storePiImage } from "../../store/attachments.ts";
 
 interface Entry {
@@ -64,6 +70,8 @@ function customItem(
 	display: boolean,
 ): DispatchItem | undefined {
 	if (!customType) return undefined;
+	// A message the user sent while Dispatch was offline: theirs, shown as they wrote it.
+	if (customType === DISPATCH_HELD_TYPE) return text ? { ...base, role: "user", text } : undefined;
 	if (HELM_TYPES.has(customType)) {
 		// A hidden Helm message is the model's copy of an item Dispatch already appended as an
 		// entry while its model was running (see `ThreadEmitter`): showing it would repeat the item.
@@ -126,6 +134,7 @@ export function toDispatchItem(entry: Entry, attachmentsDir?: string): DispatchI
 			if (toolCalls.length > 0) item.toolCalls = toolCalls;
 			if (failed && m.stopReason) item.stopReason = m.stopReason;
 			if (failed && m.errorMessage) item.errorMessage = m.errorMessage;
+			if (m.stopReason === "error" && isNetworkError(m.errorMessage)) item.network = true;
 			return item;
 		}
 		case "toolResult": {
@@ -149,6 +158,11 @@ export interface ReadDispatchOptions {
 	maxToolChars?: number;
 	/** Store the images of user messages here and return them as references (`DispatchItem.images`). */
 	attachmentsDir?: string;
+}
+
+/** An assistant message that only failed on the network (no words, no tool calls). */
+export function isNetworkFailure(item: DispatchItem | undefined): boolean {
+	return item?.role === "assistant" && item.network === true && !item.text && !item.toolCalls;
 }
 
 export function readDispatchTranscript(
@@ -185,6 +199,8 @@ export function readDispatchTranscript(
 		const item = toDispatchItem(entry);
 		if (!item) continue;
 		if (item.role === "tool" && item.text.length > maxTool) item.text = `${item.text.slice(0, maxTool - 1)}…`;
+		// Pi's retries of one turn on a network error: one note, the last.
+		if (isNetworkFailure(item) && isNetworkFailure(items.at(-1))) items.pop();
 		items.push(item);
 		sources.set(item, entry);
 	}
@@ -194,7 +210,8 @@ export function readDispatchTranscript(
 	if (options.attachmentsDir) {
 		for (const item of kept) {
 			if (item.role !== "user") continue;
-			const images = contentImages(sources.get(item)?.message?.content, options.attachmentsDir);
+			const source = sources.get(item);
+			const images = contentImages(source?.message?.content ?? source?.content, options.attachmentsDir);
 			if (images.length > 0) item.images = images;
 		}
 	}

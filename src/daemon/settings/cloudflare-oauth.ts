@@ -22,6 +22,7 @@
  * `fetch` so tests need no network. Tokens never reach a log, an error message or a result.
  */
 
+import { networkErrorLine } from "../../protocol/network.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { HelmConfig } from "../../protocol/config.ts";
@@ -158,7 +159,7 @@ async function tokenRequest(fetchFn: FetchLike, form: Record<string, string>, no
 			signal: AbortSignal.timeout(15_000),
 		});
 	} catch (error) {
-		throw new CloudflareOAuthError(`token request failed: ${(error as Error).message}`);
+		throw new CloudflareOAuthError(`token request failed: ${networkErrorLine(error, 300)}`);
 	}
 	let body: Record<string, unknown> = {};
 	try {
@@ -238,7 +239,7 @@ export async function listAccounts(fetchFn: FetchLike, token: string): Promise<C
 				signal: AbortSignal.timeout(15_000),
 			});
 		} catch (error) {
-			throw new CloudflareOAuthError(`GET /accounts failed: ${(error as Error).message}`);
+			throw new CloudflareOAuthError(`GET /accounts failed: ${networkErrorLine(error, 300)}`);
 		}
 		let body: {
 			success?: boolean;

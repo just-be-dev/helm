@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { HelmClient } from "../../src/client/index.ts";
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { NetworkMonitorOptions } from "../../src/daemon/network.ts";
 import {
 	type Digests,
 	type Scheduler,
@@ -51,6 +52,8 @@ export async function boot(
 		plugin?: SupervisorPluginOptions;
 		/** More plugins, after the supervisor. */
 		plugins?: DaemonPlugin[];
+		/** The connectivity monitor's probe and backoff (offline tests). */
+		network?: Pick<NetworkMonitorOptions, "probe" | "backoffMs">;
 	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
@@ -73,6 +76,7 @@ export async function boot(
 		logger,
 		piChildFactory: world.factory,
 		disposeTimeoutMs: 5000,
+		...(options.network ? { network: options.network } : {}),
 	});
 	if (!parts) throw new Error("supervisor did not start");
 	const ready = parts;

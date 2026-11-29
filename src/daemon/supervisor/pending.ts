@@ -28,6 +28,8 @@ export interface Delivery {
 	time: string;
 	/** helm's note that resumes a thread a draining restart paused: the run it starts is marked `resumedAfterRestart`. */
 	resume?: true;
+	/** helm's note that resumes a thread whose run stopped on a network error (docs/DESIGN.md "Offline"). */
+	network?: true;
 }
 
 export interface PendingState {
@@ -47,6 +49,11 @@ export interface PendingState {
 	 * while no run of it settled in between (the restart-wake limit).
 	 */
 	restartWakes?: number;
+	/**
+	 * How many times in a row helm resumed this thread after its run failed on a network error,
+	 * with no run settling cleanly in between (the network-resume limit, `MAX_NETWORK_RESUMES`).
+	 */
+	networkResumes?: number;
 	/**
 	 * User message ids the thread's current run answers (saved while a run is tracked). After helmd
 	 * stopped mid-run, the first run after the restart answers them, so its reply reaches Dispatch.
@@ -74,6 +81,7 @@ export function savePending(store: HelmStore, captainId: string, threadId: strin
 		state.reports.length === 0 &&
 		state.inflight.length === 0 &&
 		!state.restartWakes &&
+		!state.networkResumes &&
 		!state.runUserIds?.length
 	) {
 		rmSync(path, { force: true });
@@ -93,6 +101,7 @@ export function loadPending(store: HelmStore, captainId: string, threadId: strin
 			inflight: Array.isArray(raw.inflight) ? raw.inflight : [],
 		};
 		if (typeof raw.restartWakes === "number" && raw.restartWakes > 0) state.restartWakes = raw.restartWakes;
+		if (typeof raw.networkResumes === "number" && raw.networkResumes > 0) state.networkResumes = raw.networkResumes;
 		if (Array.isArray(raw.runUserIds)) {
 			const ids = raw.runUserIds.filter((id): id is string => typeof id === "string");
 			if (ids.length > 0) state.runUserIds = ids;

@@ -18,6 +18,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { isNetworkError } from "../../protocol/network.ts";
 import type { SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
 import { charterAuthPath, readCharters } from "../../store/charters.ts";
 import type { HelmPaths } from "../../store/paths.ts";
@@ -117,6 +118,8 @@ export interface LimitsOptions {
 	/** HTTP (tests). Default: global `fetch`. */
 	fetch?: FetchLike;
 	now?: () => number;
+	/** A request failed on a network error (helmd's monitor checks the network). */
+	onNetworkError?: (error: unknown) => void;
 }
 
 /** Fetches and caches limits per login. */
@@ -125,6 +128,7 @@ export class SubscriptionLimitsReader {
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly fetch: FetchLike;
 	private readonly now: () => number;
+	private readonly onNetworkError: ((error: unknown) => void) | undefined;
 	/** By charter and provider; keeps the answer of the same token only. */
 	private readonly cache = new Map<string, { access: string; at: number; limits: SubscriptionLimits }>();
 
@@ -135,6 +139,7 @@ export class SubscriptionLimitsReader {
 		// a superset of FetchLike.
 		this.fetch = options.fetch ?? (globalThis.fetch as unknown as FetchLike);
 		this.now = options.now ?? Date.now;
+		this.onNetworkError = options.onNetworkError;
 	}
 
 	/** Every Claude subscription login of every charter. */
@@ -203,6 +208,12 @@ export class SubscriptionLimitsReader {
 				Object.assign(limits, parseClaudeUsage(await res.json()));
 			}
 		} catch (error) {
+			// Offline: the last numbers (their `fetchedAt` says how old) rather than an error, when
+			// there are some; the next read fetches again (errors are not cached).
+			if (isNetworkError(error)) {
+				this.onNetworkError?.(error);
+				if (cached) return cached.limits;
+			}
 			limits.status = "error";
 			// Never include the request (it holds the token); the message of a network error does not.
 			limits.error = error instanceof Error ? error.message : String(error);

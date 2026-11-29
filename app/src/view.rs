@@ -324,6 +324,14 @@ fn footer(s: &App, k: &Kit) -> El {
             .child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate())
             .child(row().w_full().child(cost_counter(s, k, &st.usage)));
     }
+    // No network: one calm line; Dispatch and the threads wait and go on by themselves.
+    if let Some(n) = s.offline() {
+        let mut help = "Helm checks again with backoff; held messages and stopped runs go on when the network is back.".to_string();
+        if let Some(e) = &n.error {
+            help = format!("{e}\n{help}");
+        }
+        c = c.child(ui::para(text("Offline: waiting for the network").key("network-offline").font(k.ty.small).color(k.c.warning.icon).help(help)));
+    }
     // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
         c = c.child(ui::para(
@@ -836,7 +844,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     if item.text.is_empty() && !failed && (!s.show_tools || tools.is_empty()) {
         return None;
     }
-    let mut c = col().key(key).w_full().gap(6.0).child(speaker(k, "Helm", None));
+    let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
     if !item.text.is_empty() {
         c = c.child(Markdown::new(item.text.clone()).selectable(true).code_frame(command_frame(k, None, "Helm")).build(k));
     }
@@ -847,7 +855,14 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
         }
         c = c.child(chips);
     }
-    if failed {
+    if failed && item.network {
+        // A network error: Dispatch answers again once the network is back. A note, not a failure.
+        let why = item.error_message.clone().unwrap_or_default();
+        c = c.child(
+            ui::para(text("No network: Dispatch answers when it is back.").key(format!("{key}-network")).font(k.ty.small).color(k.c.text_faint))
+                .help(why),
+        );
+    } else if failed {
         let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
         let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Dispatch model failed: {why}") };
         c = c.child(ui::para(text(label).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
@@ -1594,7 +1609,11 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     let mut title = row()
         .gap(8.0)
         .center_y()
-        .child(dot(if t.paused_for_restart.is_some() && t.state == "interrupted" { k.c.text_faint } else { state_color(k, &t.state) }))
+        .child(dot(if (t.paused_for_restart.is_some() || t.waiting_for_network.is_some()) && t.state == "interrupted" {
+            k.c.text_faint
+        } else {
+            state_color(k, &t.state)
+        }))
         .child(ui::line(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if t.role == "captain" {
         title = title.child(Badge::new("captain").variant(BadgeVariant::Subtle).build(k));

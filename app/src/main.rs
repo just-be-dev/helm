@@ -67,6 +67,8 @@ const SCENES: &[Scene] = &[
     ("recent", sample::recent),
     ("dialog", sample::dialog),
     ("offline", sample::offline),
+    ("no-network", sample::no_network),
+    ("no-network-captain", sample::no_network_captain),
     ("settings", sample::settings),
     ("charters", sample::charters),
     ("captain-settings", sample::captain_settings),
