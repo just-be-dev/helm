@@ -26,6 +26,7 @@ mod mention;
 mod needs;
 mod protocol;
 mod recent;
+mod refresh;
 mod reload;
 mod run;
 mod sample;
@@ -37,7 +38,7 @@ mod view;
 
 use std::sync::Arc;
 
-use rune::{AppSpec, Chrome, KeyEvent, Tx};
+use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
 
 use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
@@ -55,7 +56,18 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
         s.abort();
         return true;
     }
+    // ⌘R reloads the window (`refresh.rs`); ⇧⌘R and ⌥⌘R stay free.
+    if ev.is_command('r') && !ev.mods.shift && !ev.mods.alt {
+        s.reload_window();
+        return true;
+    }
     false
+}
+
+/// View › Reload (⌘R). `keys_first`: the press reaches fields and `on_key` first, as without it.
+fn reload_menu_item() -> Option<MenuItem<App>> {
+    let key: Shortcut = "mod+r".parse().ok()?;
+    Some(MenuItem::new("Reload", |s: &mut App, _| s.reload_window()).id("reload").menu("View").key_equivalent(key).keys_first())
 }
 
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
@@ -135,6 +147,9 @@ fn main() {
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit);
+    if let Some(item) = reload_menu_item() {
+        app = app.menu_item(item);
+    }
     // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).
     let args: Vec<String> = std::env::args().collect();
     if args.windows(2).any(|w| w[0] == "--scene" && w[1] == "icon") {

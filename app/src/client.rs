@@ -175,6 +175,14 @@ impl<S: 'static> Client<S> {
         self.inner.retry.store(true, Ordering::Relaxed);
     }
 
+    /// Drop the connection (⌘R, `refresh.rs`): the connection thread notices, fails what was in
+    /// flight, reports `Connecting` and connects again at once, as after helmd went away.
+    pub fn reconnect(&self) {
+        if let Some(stream) = self.inner.writer.lock().unwrap().take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     /// Call a helmd method; `done` runs on the UI thread with the result (or an error when offline).
     /// A helmd from before Dispatch was renamed knows its methods by their old names
     /// (`bridge.open`): a `dispatch.*` call it does not know is sent again under the old name.

@@ -1954,7 +1954,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | Dispatch (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it. |
+| Sidebar | Dispatch (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it; ⌘R reloads the window (see Reloading below). |
 | Dispatch pane | Your messages, routing lines (`→ Board · clef 0.93`), the Dispatch model's answers, captain replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The Dispatch model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new Dispatch session. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
@@ -1977,6 +1977,15 @@ with a Retry button. After `helm daemon stop` it waits and says so, as Dispatch 
 while the app is open, so captain replies show up as they arrive; `limits.idleStopSeconds` after
 the app closes (and the Dispatch model is idle) helmd stops it. Its next start catches up like the
 terminal Dispatch.
+
+**Reloading.** ⌘R (View › Reload) reloads the window, as a browser's refresh does: the app drops
+its connection to helmd, connects again, forgets what helmd told it (captains, digests, the open
+thread's transcript, the Dispatch session and feed, needs-you history, costs, recent work,
+artifacts) and fetches it all anew. The process keeps running, and so do the view (Dispatch, a
+captain pane, Settings or Costs), the open thread or artifact, the panes, the feed/Transcript and
+tool-call toggles, and every draft (composer text, selection and images, an open needs-you answer,
+typed Settings fields). The sidebar footer says `Reloading…` until it is back. While a message is
+being sent ⌘R does nothing and the footer says so; when helmd isn't reachable it says that instead.
 
 **The app and the terminal Dispatch.** Two Pi processes must not write the same session file, so
 they take turns. `helm` stops the app's Dispatch if the app is closed, and refuses while it is open:
