@@ -32,12 +32,14 @@ import { cacheRetentionEnv, compactionSettings } from "../../protocol/config.ts"
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
+import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { charterChildEnv, readCharters } from "../../store/charters.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { truncateText } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import type { Logger } from "../log.ts";
+import { BillingResolver } from "../usage/billing.ts";
 import {
 	crashNote,
 	dialogNotice,
@@ -94,6 +96,12 @@ export interface SupervisorOptions {
 	 * holder vanished without `thread.reclaim`). Default: `pi --session <file>` on a command line.
 	 */
 	sessionInUse?: (sessionFile: string) => Promise<boolean>;
+	/**
+	 * How a thread's calls are paid for (subscription login, API key, other), for the
+	 * subscription-covered part of `Thread.usage`. Default: its provider's credential in the
+	 * charter's auth.json.
+	 */
+	billing?: (thread: Thread) => UsageBilling;
 }
 
 /** Delays between checks of a held thread whose holder is gone (the last one repeats). */
@@ -226,9 +234,15 @@ export function promptFor(attachmentsDir: string, deliveries: Delivery[]): { tex
 	return { text: text ? `${text}\n\n${note}` : note, images };
 }
 
-function runUsage(run: SettledRun | undefined): ThreadUsage {
+/** Billing of a thread's calls from its provider's credential in its charter's auth.json. */
+function defaultBilling(ctx: DaemonContext): (thread: Thread) => UsageBilling {
+	const resolver = new BillingResolver(ctx.paths, process.env, (captainId) => ctx.store.getCaptain(captainId)?.charter);
+	return (thread) => resolver.billing(thread.captainId, `${thread.model.provider}/${thread.model.id}`);
+}
+
+function runUsage(run: SettledRun | undefined, billing: UsageBilling): ThreadUsage {
 	const u = run?.usage;
-	return {
+	const usage: ThreadUsage = {
 		turns: 1,
 		inputTokens: u?.inputTokens ?? 0,
 		outputTokens: u?.outputTokens ?? 0,
@@ -236,10 +250,12 @@ function runUsage(run: SettledRun | undefined): ThreadUsage {
 		cacheWriteTokens: u?.cacheWriteTokens ?? 0,
 		costUsd: u?.costUsd ?? 0,
 	};
+	if (billing === "subscription") usage.subscriptionUsd = usage.costUsd;
+	return usage;
 }
 
 function addUsage(a: ThreadUsage, b: ThreadUsage): ThreadUsage {
-	return {
+	const sum: ThreadUsage = {
 		turns: a.turns + b.turns,
 		inputTokens: a.inputTokens + b.inputTokens,
 		outputTokens: a.outputTokens + b.outputTokens,
@@ -247,6 +263,9 @@ function addUsage(a: ThreadUsage, b: ThreadUsage): ThreadUsage {
 		cacheWriteTokens: (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0),
 		costUsd: a.costUsd + b.costUsd,
 	};
+	if (a.subscriptionUsd !== undefined || b.subscriptionUsd !== undefined)
+		sum.subscriptionUsd = (a.subscriptionUsd ?? 0) + (b.subscriptionUsd ?? 0);
+	return sum;
 }
 
 const normalizeText = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
@@ -313,6 +332,7 @@ export class Supervisor {
 			extensionPath: options.extensionPath === undefined ? extensionEntryPath() : options.extensionPath,
 			now: options.now ?? (() => new Date()),
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
+			billing: options.billing ?? defaultBilling(ctx),
 		};
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
@@ -1160,6 +1180,16 @@ export class Supervisor {
 		return child;
 	}
 
+	/** How a thread's calls are paid for; "other" when the lookup fails. */
+	private billingOf(thread: Thread): UsageBilling {
+		try {
+			return this.options.billing(thread);
+		} catch (error) {
+			this.log.warn(`${thread.id}: billing lookup failed`, errorMessage(error));
+			return "other";
+		}
+	}
+
 	/**
 	 * The charter's environment for a thread's Pi process: its captain's charter's agent directory
 	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A charter that no longer exists fails the start
@@ -1367,7 +1397,7 @@ export class Supervisor {
 			return;
 		}
 		// Usage and the reply are recorded for every run, aborted or not.
-		const usage = runUsage(settled);
+		const usage = runUsage(settled, this.billingOf(before));
 		const text = settled?.text ?? "";
 		const patch: Partial<Thread> = {
 			usage: addUsage(before.usage, usage),

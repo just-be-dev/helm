@@ -91,7 +91,10 @@ pub struct Usage {
     pub turns: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// At API prices: real spend plus the API-equivalent of calls on a subscription login.
     pub cost_usd: f64,
+    /// Part of `cost_usd` covered by a subscription login (not billed). 0 from an older helmd.
+    pub subscription_usd: f64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -654,7 +657,7 @@ pub struct ClassifierCandidateStatus {
     /// ready | no-credentials | unchecked | invalid
     pub status: String,
     pub missing: Vec<String>,
-    /// settings | environment | login
+    /// settings | environment | login | oauth (helm cloudflare login)
     pub source: Option<String>,
 }
 
@@ -767,7 +770,21 @@ pub struct UsageTotals {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    /// At API prices, whatever paid for it.
     pub cost_usd: f64,
+    /// Part of `cost_usd` on a subscription login: API-equivalent, not billed. 0 from an older helmd.
+    pub subscription_usd: f64,
+    /// Part of `cost_usd` on an API key: real spend. 0 from an older helmd.
+    pub api_usd: f64,
+}
+
+/// One billing mode's share: "subscription", "api" or "other".
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByBilling {
+    pub billing: String,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -829,6 +846,8 @@ pub struct UsageTrendPoint {
     /// "YYYY-MM-DD", or "YYYY-MM-DDTHH" for hours.
     pub start: String,
     pub cost_usd: f64,
+    /// Part of `cost_usd` covered by a subscription.
+    pub subscription_usd: f64,
     pub calls: u64,
 }
 
@@ -840,6 +859,8 @@ pub struct UsageSummary {
     pub until: String,
     pub total: UsageTotals,
     pub cache_read_share: f64,
+    /// Subscription, API, other, in that order. Empty from an older helmd.
+    pub by_billing: Vec<UsageByBilling>,
     pub by_role: Vec<UsageByRole>,
     pub by_model: Vec<UsageByModel>,
     pub by_captain: Vec<UsageByCaptain>,
@@ -852,6 +873,58 @@ pub struct UsageSummary {
     pub trend: Vec<UsageTrendPoint>,
     pub first_at: Option<String>,
     pub notes: Vec<String>,
+}
+
+impl UsageSummary {
+    /// The totals of one billing mode, when helmd split them.
+    pub fn billing(&self, mode: &str) -> Option<&UsageTotals> {
+        self.by_billing.iter().find(|b| b.billing == mode).map(|b| &b.totals)
+    }
+}
+
+// ---------------------------------------------------------------- usage.limits (src/protocol/usage.ts)
+
+/// One rate-limit window of a subscription.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubscriptionWindow {
+    pub id: String,
+    /// "5-hour", "weekly", "weekly (Opus)".
+    pub label: String,
+    /// Used, 0–100.
+    pub utilization: f64,
+    pub resets_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraUsage {
+    pub used_usd: f64,
+    pub limit_usd: f64,
+    pub utilization: f64,
+}
+
+/// The limits of one subscription login.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubscriptionLimits {
+    pub charter_id: String,
+    pub charter_name: Option<String>,
+    pub provider: String,
+    pub service: String,
+    pub account: Option<String>,
+    /// "ok", "expired" or "error".
+    pub status: String,
+    pub error: Option<String>,
+    pub windows: Vec<SubscriptionWindow>,
+    pub extra_usage: Option<ExtraUsage>,
+    pub fetched_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageLimits {
+    pub logins: Vec<SubscriptionLimits>,
 }
 
 // ---------------------------------------------------------------- recent work (src/protocol/work.ts)

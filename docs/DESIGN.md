@@ -1163,8 +1163,11 @@ write nothing for it.
   word stands. The stored summary keeps the model's status; RECENT.md is rewritten when a thread
   is archived or the digest changes.
 - **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
-  with no tools, extensions, skills, context files or thinking, the summary instructions as
-  `--append-system-prompt`, under the captain's charter. Its session goes to
+  with no tools, skills, context files or thinking, the summary instructions as
+  `--append-system-prompt`, under the captain's charter, with `pi.extraArgs`. Extensions stay on
+  (with `HELM_ROLE` cleared) because a provider can come from one (`pi-sub-anthropic`): with
+  `--no-extensions` Pi reports such a model as not found. That error names the setting
+  (`recentWork.model` or `compaction.model`). Its session goes to
   `captains/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
   `summary`, so `helm costs`, `/costs` and the Costs view count it; the summary also keeps
   `lastCostUsd` and `totalCostUsd`. A batch costs about $0.004 on Haiku.
@@ -1314,7 +1317,7 @@ CLI), `needsYou.history` (Dispatch, CLI, a captain for its own),
 `routing.log|correct|recent`, `dispatch.*` (WP10, below), `settings.get|setCredentials`,
 `charter.list|create|update|delete|setDefault|setCredentials|login` ("Charters" above),
 `daemon.restart { whenIdle?, drain?, at?, graceMinutes?, cancel? }` (Dispatch and CLI), `activity.get|subscribe|unsubscribe`,
-`usage.summary` (Dispatch and CLI).
+`usage.summary|limits` (Dispatch and CLI).
 
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
@@ -1405,6 +1408,29 @@ to `deleted/`). A source that shrank was rewritten
 (`lt`) count. helmd reads after every `thread.reply` and
 `daemon.started` (after 3 s), every 5 minutes, and on each `usage.summary`. Rows outlive their
 sources. The ledger is rewritten (atomically) to one line per source when it passes 4 MB.
+
+*Billing mode:* each row is also tagged with how its calls are paid for (`UsageBilling`,
+`src/daemon/usage/billing.ts`): `subscription` when the provider's credential in the captain's
+charter's auth.json is an `oauth` login (a Claude subscription, `pi-sub-anthropic`; OpenRouter's
+login mints a metered key, so it counts as `api`), `api` for an `api_key` credential, `other` with
+no stored credential (an environment variable, models.json). The tag is the ledger tuple's tenth
+field; rows written before it are resolved when read. Summaries carry `total.subscriptionUsd`,
+`total.apiUsd`, `subscriptionUsd`/`apiUsd` on each breakdown row, `byBilling`, and
+`subscriptionUsd` per trend point. Subscription cost is the API-equivalent price (Pi's table),
+shown as "API-equivalent, covered by subscription" and not real spend. `Thread.usage` keeps
+`subscriptionUsd` the same way (the supervisor asks the same resolver per run), so status lines
+read "$0.20 API + $3.90 sub".
+
+*Subscription allowance:* `usage.limits { refresh? }` (Dispatch and CLI,
+`src/daemon/usage/limits.ts`) finds every Claude subscription login in every charter's auth.json
+(`oauth` credentials of `anthropic`, or holding an `sk-ant-oat` token) and asks
+`GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
+undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,
+`seven_day`, model-specific weekly ones when active) with `utilization` (percent used) and
+`resetsAt`, plus `extraUsage` when enabled. Read-only, cached 60 s per token, 10 s timeout; a token
+past its expiry is reported `expired` (helmd never refreshes it: that would rotate Pi's refresh
+token) and nothing is sent. Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
+the Costs view show it; an older helmd without the method shows costs only.
 
 Not counted: a background summary discarded before the extension saved it (a session switch or
 stop mid-summary), the classifier's cost (no provider reports it to the router), and anything Pi

@@ -5,6 +5,7 @@
  */
 
 import type { CaptainDigest, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
+import { formatCostSplit } from "../../protocol/usage.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
 import { captainStatus, STATUS_MARKER } from "./widget-model.ts";
 
@@ -183,11 +184,6 @@ function formatModel(thread: Thread): string {
 	return thread.model ? thread.model.id : "";
 }
 
-function formatCost(usd: number | undefined): string {
-	if (!usd) return "";
-	return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
-}
-
 export function transcriptLine(item: TranscriptItem): TranscriptLine {
 	switch (item.role) {
 		case "user":
@@ -216,7 +212,7 @@ export function buildThreadDetail(thread: Thread, items: TranscriptItem[] | unde
 		look.label,
 		formatModel(thread),
 		usage?.turns ? `${usage.turns} turn${usage.turns === 1 ? "" : "s"}` : "",
-		formatCost(usage?.costUsd),
+		usage?.costUsd ? formatCostSplit(usage.costUsd, usage.subscriptionUsd) : "",
 		thread.worktree?.branch ?? "",
 		thread.updatedAt ? `updated ${agoIso(thread.updatedAt, nowMs)} ago`.replace("updated now ago", "updated now") : "",
 	].filter(Boolean);

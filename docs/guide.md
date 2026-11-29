@@ -1840,6 +1840,37 @@ its answer (one real classifier call).
 - Settings can only judge the providers it manages; for other candidates (and for whether a call
   really works) use Test or `/helm-doctor --live`.
 
+### Helm's Cloudflare OAuth client (maintainers)
+
+A Cloudflare login for the classifier needs an OAuth client registered with Cloudflare. It is
+defined in code with [Alchemy](https://alchemy.run) in `infra/` (`infra/alchemy.run.ts`, the
+resource in `infra/src/OAuthClient.ts`) rather than set up in the dashboard. Users never run
+this; the maintainer deploys it once and Helm ships the printed client ID (a public PKCE client
+has no secret).
+
+- The client: private, `grant_types` `["authorization_code", "refresh_token"]`, `response_types` `["code"]`,
+  `token_endpoint_auth_method` `"none"`. Deploys never change `visibility` (public is permanent).
+- Credentials: either an Alchemy profile (`cd infra && npx alchemy profile edit --add Cloudflare`)
+  or, with `CI=true`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token needs the
+  account permission **OAuth Clients Write**.
+- Settings (defaults in `infra/alchemy.run.ts`, matching Helm's login): the redirect URI
+  `http://localhost:8971/oauth/callback` exactly (`localhost`, not `127.0.0.1`), and the scopes
+  `account-settings.read`, `ai.read`, `ai.write`, `offline_access`. Override without editing with
+  `HELM_OAUTH_REDIRECT_URIS` and `HELM_OAUTH_SCOPES` (comma-separated). Scope IDs:
+  `GET /client/v4/oauth/scopes`.
+
+```sh
+mise run infra:install   # once: infra/ has its own package.json
+mise run infra:check     # typecheck + tests against a mocked Cloudflare API
+mise run infra:plan      # preview (reads the account, changes nothing)
+mise run infra:deploy    # create or update the client; prints { clientId }
+mise run infra:destroy   # delete it
+```
+
+The tasks use the stage `prod`. State is kept in `infra/.alchemy/` (gitignored: it records the
+account ID); lose it and the next deploy finds the client by name and asks for `--adopt` instead
+of creating a second one.
+
 ## The Helm app
 
 `mise run app:install` builds a native window for Helm and installs it as `~/Applications/Helm.app`

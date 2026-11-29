@@ -32,6 +32,18 @@ export function isUsageRange(value: unknown): value is UsageRange {
 export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "summary", "classifier"] as const;
 export type UsageRole = (typeof USAGE_ROLES)[number];
 
+/**
+ * How a model call is paid for, from the credential its provider had in the charter's `auth.json`
+ * when helmd recorded it:
+ * - `subscription`: a subscription login (`pi auth login`, OAuth: Claude Pro/Max, ChatGPT, …). The
+ *   cost Pi reports is what the call would cost at API prices ("API-equivalent"); the
+ *   subscription covers it.
+ * - `api`: an API key, or a login that bills per call (OpenRouter): real spend at API rates.
+ * - `other`: no stored credential (a key from the environment or `models.json`, a local model).
+ */
+export const USAGE_BILLING = ["subscription", "api", "other"] as const;
+export type UsageBilling = (typeof USAGE_BILLING)[number];
+
 /** Token counts and cost of a group of model calls. */
 export interface UsageTotals {
 	/** Model calls (assistant messages, summaries, classifier calls). */
@@ -41,7 +53,16 @@ export interface UsageTotals {
 	outputTokens: number;
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
+	/** Everything at API prices: real spend and the API-equivalent of subscription calls. */
 	costUsd: number;
+	/** Part of `costUsd` covered by a subscription (API-equivalent, not billed). Absent from an older helmd. */
+	subscriptionUsd?: number;
+	/** Part of `costUsd` billed at API rates (API keys). Absent from an older helmd. */
+	apiUsd?: number;
+}
+
+export interface UsageByBilling extends UsageTotals {
+	billing: UsageBilling;
 }
 
 export interface UsageByRole extends UsageTotals {
@@ -86,6 +107,8 @@ export interface UsageByThread extends UsageTotals {
 export interface UsageTrendPoint {
 	start: string;
 	costUsd: number;
+	/** Part of `costUsd` covered by a subscription. */
+	subscriptionUsd?: number;
 	calls: number;
 }
 
@@ -110,6 +133,8 @@ export interface UsageSummaryResult {
 	 * 0 when there were none.
 	 */
 	cacheReadShare: number;
+	/** Every billing mode, in `USAGE_BILLING` order (zero rows included). Absent from an older helmd. */
+	byBilling?: UsageByBilling[];
 	/** Every role, in `USAGE_ROLES` order (zero rows included). */
 	byRole: UsageByRole[];
 	/** By cost, highest first. */
@@ -135,7 +160,16 @@ export interface UsageSummaryResult {
 }
 
 export function emptyUsageTotals(): UsageTotals {
-	return { calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
+	return {
+		calls: 0,
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+		costUsd: 0,
+		subscriptionUsd: 0,
+		apiUsd: 0,
+	};
 }
 
 /** cacheRead / (input + cacheRead + cacheWrite), 0 without prompt tokens. */
@@ -201,6 +235,31 @@ export interface UsageTextOptions {
 	trend?: boolean;
 }
 
+/**
+ * "billed at API rates: $1.20 · API-equivalent, covered by subscription: $4.87 · other: $0.10":
+ * the split of a summary's cost by how it is paid for. Empty without the split (an older helmd)
+ * or without cost.
+ */
+export function formatBillingLine(s: UsageSummaryResult): string {
+	if (!s.byBilling || s.total.costUsd <= 0) return "";
+	const get = (b: UsageBilling): number => s.byBilling?.find((x) => x.billing === b)?.costUsd ?? 0;
+	const parts = [
+		`billed at API rates: ${formatUsd(get("api"))}`,
+		`API-equivalent, covered by subscription: ${formatUsd(get("subscription"))}`,
+	];
+	if (get("other") > 0) parts.push(`other (key from the environment, unknown): ${formatUsd(get("other"))}`);
+	return parts.join(" · ");
+}
+
+/** A short cost for a status line: "$4.10", or "$0.20 API + $3.90 sub" when part is covered by a subscription. */
+export function formatCostSplit(costUsd: number, subscriptionUsd: number | undefined): string {
+	const sub = subscriptionUsd ?? 0;
+	if (sub <= 0) return formatUsd(costUsd);
+	const rest = Math.max(0, costUsd - sub);
+	if (rest < 0.005) return `${formatUsd(sub)} sub`;
+	return `${formatUsd(rest)} API + ${formatUsd(sub)} sub`;
+}
+
 /** A plain-text breakdown of a summary: `helm costs` and Dispatch's `/costs`. */
 export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOptions = {}): string {
 	const t = s.total;
@@ -212,6 +271,8 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	lines.push(
 		`tokens: ${formatTokenCount(t.inputTokens)} in · ${formatTokenCount(t.outputTokens)} out · ${formatTokenCount(t.cacheReadTokens)} cache read · ${formatTokenCount(t.cacheWriteTokens)} cache write`,
 	);
+	const billing = formatBillingLine(s);
+	if (billing) lines.push(billing);
 	if (t.calls === 0) {
 		lines.push("", "No usage recorded in this range.");
 		return `${lines.join("\n")}\n`;
@@ -276,4 +337,98 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	}
 	if (s.notes.length > 0) lines.push("", ...s.notes.map((n) => `note: ${n}`));
 	return `${lines.map((l) => l.trimEnd()).join("\n")}\n`;
+}
+
+// ---------------------------------------------------------------- subscription limits (usage.limits)
+
+/** One rate-limit window of a subscription: how much of it is used and when it starts over. */
+export interface SubscriptionWindow {
+	/** `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, … (the provider's names). */
+	id: string;
+	/** "5-hour", "weekly", "weekly (Opus)". */
+	label: string;
+	/** Used, 0–100. Left is `100 - utilization`. */
+	utilization: number;
+	/** When the window starts over (ISO); absent when the provider gives none. */
+	resetsAt?: string;
+}
+
+/** The limits of one subscription login (a Claude Pro/Max OAuth credential in a charter's auth.json). */
+export interface SubscriptionLimits {
+	charterId: string;
+	charterName?: string;
+	/** Pi's provider id of the credential (`anthropic`, `pi-sub-anthropic`, …). */
+	provider: string;
+	/** `claude`: the only subscription Helm can read limits of today. */
+	service: "claude";
+	/** The login's account email, when auth.json records it. */
+	account?: string;
+	/** `ok`: windows filled in. `expired`: the access token expired (Pi refreshes it the next time a model call uses it). `error`: the request failed. */
+	status: "ok" | "expired" | "error";
+	error?: string;
+	/** Active windows, shortest first. */
+	windows: SubscriptionWindow[];
+	/** Pay-as-you-go credits past the plan limits, when enabled. */
+	extraUsage?: { usedUsd: number; limitUsd: number; utilization: number };
+	/** When the numbers were fetched (ISO). */
+	fetchedAt: string;
+}
+
+export interface UsageLimitsParams {
+	/** Skip the cache (default: answers up to a minute old are reused). */
+	refresh?: boolean;
+}
+
+export interface UsageLimitsResult {
+	logins: SubscriptionLimits[];
+}
+
+/** "in 3h 20m", "in 2d 4h", "now". */
+export function formatResetIn(resetsAt: string | undefined, now: number = Date.now()): string {
+	if (!resetsAt) return "";
+	const ms = Date.parse(resetsAt) - now;
+	if (Number.isNaN(ms)) return "";
+	if (ms <= 60_000) return "now";
+	const minutes = Math.round(ms / 60_000);
+	if (minutes < 60) return `in ${minutes}m`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 48) return minutes % 60 === 0 ? `in ${hours}h` : `in ${hours}h ${minutes % 60}m`;
+	const days = Math.floor(hours / 24);
+	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
+}
+
+/** Who a login is, for a heading: "Claude (you@example.com) · charter Main · pi-sub-anthropic". */
+export function subscriptionLabel(l: SubscriptionLimits): string {
+	const who = l.account ? `Claude (${l.account})` : "Claude";
+	return `${who} · charter ${l.charterName ?? l.charterId} · ${l.provider}`;
+}
+
+/** Plain-text remaining allowance: `helm costs`, `helm doctor`, Dispatch's /costs. */
+export function formatSubscriptionLimits(r: UsageLimitsResult, now: number = Date.now()): string {
+	if (r.logins.length === 0) return "";
+	const lines = ["Subscription allowance left"];
+	for (const l of r.logins) {
+		lines.push(`  ${subscriptionLabel(l)}`);
+		if (l.status === "expired") {
+			lines.push("    login token expired; Pi refreshes it on the next call that uses it");
+			continue;
+		}
+		if (l.status === "error") {
+			lines.push(`    could not read limits: ${l.error ?? "unknown error"}`);
+			continue;
+		}
+		if (l.windows.length === 0) lines.push("    no active limit windows reported");
+		for (const w of l.windows) {
+			const left = Math.max(0, 100 - w.utilization);
+			const reset = formatResetIn(w.resetsAt, now);
+			lines.push(
+				`    ${padEnd(w.label, 16)} ${padStart(`${Math.round(left)}% left`, 9)}  (${Math.round(w.utilization)}% used${reset ? `, resets ${reset}` : ""})`,
+			);
+		}
+		if (l.extraUsage)
+			lines.push(
+				`    ${padEnd("extra usage", 16)} ${formatUsd(l.extraUsage.usedUsd)} of ${formatUsd(l.extraUsage.limitUsd)} this month`,
+			);
+	}
+	return `${lines.join("\n")}\n`;
 }

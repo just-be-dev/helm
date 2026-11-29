@@ -16,6 +16,25 @@ use crate::protocol::{
     DispatchReadResult, HelmEvent, StatusResult, ThreadReadResult,
 };
 
+/// What clicking a digest item opens: the crew thread it is about, else its web link. Items with
+/// neither are not clickable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DigestTarget {
+    Thread(String),
+    Link(String),
+}
+
+impl DigestTarget {
+    /// The thread wins over a link; only `http(s)` links open (in the browser).
+    pub fn of(item: &crate::protocol::DigestItem) -> Option<Self> {
+        if let Some(id) = item.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            return Some(Self::Thread(id.to_string()));
+        }
+        let link = item.link.as_deref().map(str::trim)?;
+        (link.starts_with("https://") || link.starts_with("http://")).then(|| Self::Link(link.to_string()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
     Dispatch,
@@ -971,6 +990,26 @@ impl App {
         self.open_thread(&thread);
     }
 
+    /// A click on a captain's digest item (see [`DigestTarget::of`]).
+    pub fn open_digest_item(&mut self, target: &DigestTarget) {
+        match target {
+            DigestTarget::Thread(id) => self.open_thread(id),
+            DigestTarget::Link(url) => {
+                if !cfg!(test) {
+                    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+                }
+            }
+        }
+    }
+
+    /// A thread's name, from the captain's loaded thread list (the id until it is loaded).
+    pub fn thread_name(&self, captain_id: &str, thread_id: &str) -> String {
+        self.captains
+            .get(captain_id)
+            .and_then(|d| std::iter::once(&d.thread).chain(d.crew_threads.iter()).find(|t| t.id == thread_id))
+            .map_or_else(|| thread_id.to_string(), |t| t.name.clone())
+    }
+
     pub fn stop_thread(&mut self, id: &str) {
         self.call("thread.stop", json!({ "threadId": id }), |s, _, _| s.refresh_status());
     }
@@ -1057,6 +1096,30 @@ mod tests {
         // In a captain's pane, images alone still go there.
         s.view = View::Captain("board".into());
         assert_eq!(s.outgoing("").trim_end(), "/to board");
+    }
+
+    #[test]
+    fn digest_items_open_their_thread_else_their_web_link() {
+        let item = |v: serde_json::Value| -> crate::protocol::DigestItem { serde_json::from_value(v).unwrap() };
+        let both = item(json!({ "id": "a", "text": "x", "threadId": "board-3", "link": "https://example.com/pr/1" }));
+        assert_eq!(DigestTarget::of(&both), Some(DigestTarget::Thread("board-3".into())), "the thread wins over a link");
+        let link = item(json!({ "id": "b", "text": "x", "link": " https://example.com/pr/1 " }));
+        assert_eq!(DigestTarget::of(&link), Some(DigestTarget::Link("https://example.com/pr/1".into())));
+        assert_eq!(DigestTarget::of(&item(json!({ "id": "c", "text": "x" }))), None);
+        assert_eq!(DigestTarget::of(&item(json!({ "id": "d", "text": "x", "threadId": " " }))), None, "a blank thread id is no thread");
+        assert_eq!(DigestTarget::of(&item(json!({ "id": "e", "text": "x", "link": "docs/plan.md" }))), None, "only web links open");
+
+        let mut s = App::default();
+        crate::sample::captain(&mut s);
+        assert_eq!(s.thread_name("board", "board-3"), "Fix flaky checkout test");
+        assert_eq!(s.thread_name("board", "board-9"), "board-9", "unknown threads show their id");
+        s.close_thread();
+        s.open_digest_item(&DigestTarget::Thread("board-3".into()));
+        assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
+        assert!(s.inspector.is_open(), "the inspector shows it, as from the thread list");
+        // A link leaves the open thread alone (it goes to the browser).
+        s.open_digest_item(&DigestTarget::Link("https://example.com".into()));
+        assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
     }
 
     #[test]

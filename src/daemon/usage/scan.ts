@@ -4,6 +4,8 @@
  * ledger (`ledger.ts`) owns files and cursors.
  */
 
+import type { UsageBilling } from "../../protocol/usage.ts";
+
 /** What a ledger row counts. `classifier` rows carry calls only. */
 export type RowKind = "turn" | "compaction" | "classifier";
 /** Whose session a source is. */
@@ -22,6 +24,8 @@ export interface UsageRow {
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
 	costUsd: number;
+	/** How the calls were paid for, tagged when recorded; absent from rows written before the tag. */
+	billing?: UsageBilling;
 }
 
 /** Per-source state carried from one read to the next. */
@@ -65,12 +69,12 @@ interface PiUsage {
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-/** Rows keyed by hour, model and kind, merged as they are added. */
+/** Rows keyed by hour, model, kind and billing, merged as they are added. */
 export class RowSet {
 	private readonly map = new Map<string, UsageRow>();
 
 	add(row: UsageRow): void {
-		const key = `${row.hour}|${row.model}|${row.kind}`;
+		const key = `${row.hour}|${row.model}|${row.kind}|${row.billing ?? ""}`;
 		const have = this.map.get(key);
 		if (!have) {
 			this.map.set(key, { ...row });

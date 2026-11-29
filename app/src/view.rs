@@ -21,7 +21,7 @@ use crate::protocol::{
     AnswerDetails, CaptainDigest, DispatchDialog, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails,
     RoutedDetails, Thread, details,
 };
-use crate::state::{App, Entry, View};
+use crate::state::{App, DigestTarget, Entry, View};
 use crate::thread;
 use crate::ui::{self, plain};
 
@@ -180,6 +180,17 @@ fn money(usd: f64) -> String {
     if usd < 0.005 { "$0".into() } else { format!("${usd:.2}") }
 }
 
+/// A thread's cost, saying how much a subscription covers: "$4.10", "$4.10 sub" (all on a
+/// subscription login, API-equivalent), "$0.20 API + $3.90 sub".
+fn usage_money(u: &crate::protocol::Usage) -> String {
+    let sub = u.subscription_usd.clamp(0.0, u.cost_usd.max(0.0));
+    if sub < 0.005 {
+        return money(u.cost_usd);
+    }
+    let api = u.cost_usd - sub;
+    if api < 0.005 { format!("{} sub", money(sub)) } else { format!("{} API + {} sub", money(api), money(sub)) }
+}
+
 // ---------------------------------------------------------------- sidebar
 
 fn sidebar(s: &App, k: &Kit) -> El {
@@ -315,7 +326,7 @@ fn footer(s: &App, k: &Kit) -> El {
                 .gap(4.0)
                 .center_y()
                 .child(ui::line(text(format!("{} ·", parts.join(" · "))).font(k.ty.small).color(k.c.text_faint)))
-                .child(cost_counter(s, k, st.usage.cost_usd)),
+                .child(cost_counter(s, k, &st.usage)),
         );
     }
     // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
@@ -342,13 +353,18 @@ fn footer(s: &App, k: &Kit) -> El {
 }
 
 /// The spend so far; a click opens the Costs view.
-fn cost_counter(s: &App, k: &Kit, usd: f64) -> El {
+fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::Usage) -> El {
+    let usd = usage.cost_usd;
     let open = s.view == View::Costs;
     row()
         .key("nav-costs")
         .role("button")
         .label(format!("Cost analysis ({} spent)", money(usd)))
-        .help("Cost analysis: what the spend went to")
+        .help(if usage.subscription_usd >= 0.005 {
+            format!("Cost analysis: what the spend went to; {} of it API-equivalent, covered by subscription", money(usage.subscription_usd))
+        } else {
+            "Cost analysis: what the spend went to".to_string()
+        })
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .gap(4.0)
@@ -1403,10 +1419,10 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         if let Some(recent) = crate::recent::section(s, k, id) {
             body = body.child(recent);
         }
-        body = body.child(needs_list(k, id, &dg.needs_you));
-        body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
+        body = body.child(needs_list(s, k, id, &dg.needs_you));
+        body = body.child(digest_list(s, k, id, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
         if !dg.done.is_empty() {
-            body = body.child(digest_list(k, "Done", &dg.done, k.c.success.icon, ""));
+            body = body.child(digest_list(s, k, id, "Done", &dg.done, k.c.success.icon, ""));
         }
     } else if !s.connected() {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
@@ -1436,8 +1452,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     col().key("captain-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
 }
 
-/// A captain's needs-you items; each opens the answer panel.
-fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
+/// A captain's needs-you items; each opens the answer panel, and the thread chip of an item about
+/// a crew thread opens that thread.
+fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
@@ -1459,6 +1476,26 @@ fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) 
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
             .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
+        if let Some(DigestTarget::Thread(tid)) = DigestTarget::of(item) {
+            let name = s.thread_name(captain_id, &tid);
+            let target = DigestTarget::Thread(tid.clone());
+            line = line.child(
+                row()
+                    .key(format!("captain-need-thread-{}", item.id))
+                    .role("button")
+                    .label(format!("Open thread {name}"))
+                    .help(format!("Open thread {tid}"))
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .px(4.0)
+                    .radius(4.0)
+                    .hover_fill(k.c.surface_raised_hover)
+                    .max_w(180.0)
+                    .shrink()
+                    .on_press(move |s: &mut App| s.open_digest_item(&target))
+                    .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate().shrink()),
+            );
+        }
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
         } else {
@@ -1473,23 +1510,51 @@ fn label(k: &Kit, t: &str) -> El {
     text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
 }
 
-fn digest_list(k: &Kit, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
+/// In progress / Done. An item about a crew thread opens it on a click; one with only a web link
+/// opens that in the browser; the rest are plain lines.
+fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
     let mut c = col().gap(6.0).child(label(k, title));
     if items.is_empty() && !empty.is_empty() {
         c = c.child(text(empty.to_string()).font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
         let mut line = row()
+            .key(format!("captain-digest-{}", item.id))
             .w_full()
             .gap(8.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
             .child(dot(color).mt(6.0))
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
-        if let Some(t) = &item.thread_id {
-            line = line.child(text(t.clone()).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(160.0).shrink());
-        }
+        let Some(target) = DigestTarget::of(item) else {
+            c = c.child(line);
+            continue;
+        };
+        let (what, hint) = match &target {
+            DigestTarget::Thread(tid) => {
+                let name = s.thread_name(captain_id, tid);
+                (format!("Open thread {name}"), name)
+            }
+            DigestTarget::Link(url) => (format!("Open {url}"), format!("{} ↗", link_host(url))),
+        };
+        line = line
+            .role("button")
+            .label(format!("{what}: {}", item.text))
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_digest_item(&target))
+            .child(text(hint).font(k.ty.small).color(k.c.text_muted).truncate().max_w(180.0).shrink());
         c = c.child(line);
     }
     c
+}
+
+/// `https://github.com/a/b/pull/3` → `github.com`.
+fn link_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
@@ -1505,7 +1570,7 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     }
     title = title
         .child(el().grow(1.0))
-        .child(ui::line(text(format!("{} · {}", t.state_label(), money(t.usage.cost_usd))).font(k.ty.small).color(k.c.text_faint)));
+        .child(ui::line(text(format!("{} · {}", t.state_label(), usage_money(&t.usage))).font(k.ty.small).color(k.c.text_faint)));
     let sub = t.needs.clone().or_else(|| t.error.clone()).or_else(|| t.last_reply.clone()).or_else(|| t.task.clone()).unwrap_or_default();
     let mut c = col()
         .key(format!("thread-{}", t.id))
@@ -1569,7 +1634,7 @@ fn inspector(s: &App, k: &Kit) -> El {
     let role = thread.map_or("", |t| t.role.as_str());
     let mut meta = col().key("thread-meta").w_full().gap(2.0).px(12.0).pb(8.0);
     if let Some(t) = thread {
-        let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, money(t.usage.cost_usd));
+        let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, usage_money(&t.usage));
         meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
@@ -1706,6 +1771,14 @@ fn clip(t: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thread_cost_says_what_a_subscription_covers() {
+        let u = |cost_usd, subscription_usd| crate::protocol::Usage { cost_usd, subscription_usd, ..Default::default() };
+        assert_eq!(super::usage_money(&u(4.1, 0.0)), "$4.10");
+        assert_eq!(super::usage_money(&u(4.1, 4.1)), "$4.10 sub");
+        assert_eq!(super::usage_money(&u(4.1, 3.9)), "$0.20 API + $3.90 sub");
+    }
+
     #[test]
     fn one_line_flattens_and_clips_with_an_ellipsis() {
         let t = "a  b\n\nc ".repeat(100);

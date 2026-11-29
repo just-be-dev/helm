@@ -7,7 +7,7 @@
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
  *     {"src":"captains/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
- *      "c":"board","t":"board-3","r":"crew","rows":[["2026-11-25T17","anthropic/claude-opus-5-5","turn",3,in,out,cacheRead,cacheWrite,usd]]}
+ *      "c":"board","t":"board-3","r":"crew","rows":[["2026-11-25T17","anthropic/claude-opus-5-5","turn",3,in,out,cacheRead,cacheWrite,usd,"subscription"]]}
  *
  * `to` is the byte offset read up to (whole lines only); the newest line per source is its
  * cursor. A line is written in one append, so a crash loses at most the read it described (read
@@ -17,19 +17,24 @@
  * and only entries newer than the last counted one (`lt`) count. Rows survive their source: an
  * archived or deleted thread, a rotated log.
  *
- * Every row stays in memory, merged by source, hour, model and kind. When the file passes
+ * The last tuple field is the row's billing mode (`billing.ts`), from the credential the provider
+ * had in the charter's auth.json when the row was recorded; rows written before it existed get
+ * the current one when read.
+ *
+ * Every row stays in memory, merged by source, hour, model, kind and billing. When the file passes
  * `compactBytes` it is rewritten with one line per source.
  */
 
 import { appendFileSync, closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { USAGE_BILLING, type UsageBilling } from "../../protocol/usage.ts";
 import { isNotFound, writeFileAtomic } from "../../store/fs.ts";
 import type { HelmPaths } from "../../store/paths.ts";
 import { archivePath } from "../../store/rotate.ts";
 import {
 	parseLines,
-	RowSet,
 	type RowKind,
+	RowSet,
 	routingRows,
 	type ScanState,
 	type SessionRole,
@@ -60,7 +65,9 @@ export interface SourceRecord extends SourceOwner {
 /** A ledger row with its owner, as summaries read them. */
 export interface OwnedRow extends UsageRow, SourceOwner {}
 
-type RowTuple = [string, string, RowKind, number, number, number, number, number, number];
+type RowTuple =
+	| [string, string, RowKind, number, number, number, number, number, number]
+	| [string, string, RowKind, number, number, number, number, number, number, UsageBilling];
 
 interface LedgerLine {
 	src: string;
@@ -75,7 +82,7 @@ interface LedgerLine {
 }
 
 function toTuple(r: UsageRow): RowTuple {
-	return [
+	const t: RowTuple = [
 		r.hour,
 		r.model,
 		r.kind,
@@ -86,6 +93,8 @@ function toTuple(r: UsageRow): RowTuple {
 		r.cacheWriteTokens,
 		Math.round(r.costUsd * 1e8) / 1e8,
 	];
+	if (r.billing !== undefined) t.push(r.billing);
+	return t;
 }
 
 function fromTuple(t: unknown): UsageRow | undefined {
@@ -93,7 +102,7 @@ function fromTuple(t: unknown): UsageRow | undefined {
 	const kind = t[2];
 	if (kind !== "turn" && kind !== "compaction" && kind !== "classifier") return undefined;
 	const n = (i: number): number => (typeof t[i] === "number" && Number.isFinite(t[i]) ? t[i] : 0);
-	return {
+	const row: UsageRow = {
 		hour: t[0],
 		model: t[1],
 		kind,
@@ -104,6 +113,8 @@ function fromTuple(t: unknown): UsageRow | undefined {
 		cacheWriteTokens: n(7),
 		costUsd: n(8),
 	};
+	if ((USAGE_BILLING as readonly unknown[]).includes(t[9])) row.billing = t[9] as UsageBilling;
+	return row;
 }
 
 function fileSizeOrUndefined(path: string): number | undefined {
@@ -146,6 +157,11 @@ function listJsonl(dir: string): string[] {
 export interface LedgerOptions {
 	/** Role of a thread id (captain or crew), from the store. Default: `-captain` suffix → captain. */
 	threadRole?: (captainId: string, threadId: string) => "captain" | "crew" | undefined;
+	/**
+	 * Billing mode of a call of `model` by a source of `captainId` (none: Dispatch, the router):
+	 * tags new rows, and rows recorded before the tag when they are read. Default: untagged.
+	 */
+	billing?: (captainId: string | undefined, model: string) => UsageBilling;
 	compactBytes?: number;
 	log?: (message: string) => void;
 }
@@ -176,7 +192,10 @@ export class UsageLedger {
 			const owner: SourceOwner = { role: s.role };
 			if (s.captainId !== undefined) owner.captainId = s.captainId;
 			if (s.threadId !== undefined) owner.threadId = s.threadId;
-			for (const row of s.rows.rows()) yield { ...row, ...owner };
+			for (const row of s.rows.rows()) {
+				const billing = row.billing ?? this.options.billing?.(s.captainId, row.model);
+				yield billing === undefined ? { ...row, ...owner } : { ...row, ...owner, billing };
+			}
 		}
 	}
 
@@ -312,9 +331,14 @@ export class UsageLedger {
 			}
 		}
 		const state: ScanState = { ...s.state, seen: [...s.state.seen] };
-		const rows = routing ? routingRows(parseLines(text), state, after) : sessionRows(parseLines(text), state, after);
+		let rows = routing ? routingRows(parseLines(text), state, after) : sessionRows(parseLines(text), state, after);
 		s.state = state;
 		s.offset = from + end;
+		if (this.options.billing) {
+			const tagged = new RowSet();
+			for (const row of rows.rows()) tagged.add({ ...row, billing: this.options.billing(s.captainId, row.model) });
+			rows = tagged;
+		}
 		for (const row of rows.rows()) s.rows.add(row);
 		this.sources.set(src, s);
 		this.append(this.lineOf(s, rows.rows()));
