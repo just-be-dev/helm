@@ -6,6 +6,9 @@
 //! - [`project`] is the pure part: it turns the Dispatch timeline (items and notices) into
 //!   [`Item`]s. Your message and the replies it drew are one [`Talk`]; consecutive crew lifecycle
 //!   notices and Helm notes fold into one [`Lines`] row each; an answer folds into its card.
+//!   Only what matters stays ([`shows_note`], [`shows_needs`]): the in-between status (crew
+//!   started or finished, routine helmd notes, settled needs-you items and commands) is the
+//!   transcript's.
 //! - [`pane`] draws them, with the pinned strip ([`pinned`]) and the composer.
 //!
 //! App-only: everything comes from data the app already receives. The toolbar's view button
@@ -20,7 +23,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner, glyphs};
 use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
-use crate::protocol::{AnswerDetails, CaptainDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, details};
+use crate::protocol::{CaptainDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, details};
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view;
@@ -118,9 +121,10 @@ impl Talk<'_> {
 /// What a [`Lines`] row rolls up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinesKind {
-    /// Crew threads starting, finishing, failing, asking (`helm-notice` with `lifecycle`).
+    /// Crew threads that failed (`helm-notice` with `lifecycle`; started, finished and asking
+    /// lines are the transcript's).
     Crew,
-    /// Helm's own notes: helmd notices, Dispatch notices, "earlier conversation summarized".
+    /// Helm's own notes that warn: helmd and Dispatch notices with level warning or error.
     Notes,
 }
 
@@ -145,8 +149,6 @@ pub enum Item<'a> {
     Talk(Talk<'a>),
     /// A needs-you card (its answers fold into it); open items also show in the pinned strip.
     Needs(&'a DispatchItem, NeedsYouDetails, needs::Card),
-    /// An answer whose card is not in this session.
-    Answer(&'a DispatchItem, AnswerDetails),
     Lines(Lines),
 }
 
@@ -154,7 +156,7 @@ impl Item<'_> {
     pub fn key(&self) -> &str {
         match self {
             Item::Talk(t) => &t.key,
-            Item::Needs(i, ..) | Item::Answer(i, _) => &i.entry_id,
+            Item::Needs(i, ..) => &i.entry_id,
             Item::Lines(l) => l.lines.first().map(|l| l.key.as_str()).unwrap_or(""),
         }
     }
@@ -163,7 +165,7 @@ impl Item<'_> {
     pub fn time(&self) -> &str {
         match self {
             Item::Talk(t) => &t.last,
-            Item::Needs(i, ..) | Item::Answer(i, _) => &i.timestamp,
+            Item::Needs(i, ..) => &i.timestamp,
             Item::Lines(l) => l.lines.last().map(|l| l.time.as_str()).unwrap_or(""),
         }
     }
@@ -176,7 +178,7 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
     let mut out: Vec<Item<'a>> = Vec::new();
     for entry in timeline {
         match entry {
-            Entry::Notice(n) => out.push(line_item(
+            Entry::Notice(n) if shows_note(&n.level, None) => out.push(line_item(
                 LinesKind::Notes,
                 Line {
                     key: format!("notice-{}", n.id),
@@ -187,6 +189,7 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
                     time: n.time.clone(),
                 },
             )),
+            Entry::Notice(_) => {}
             Entry::Item(item) => place(&mut out, item, live),
         }
     }
@@ -241,21 +244,7 @@ fn place<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_>) {
                 }
             }
         }
-        "summary" => out.push(line_item(
-            LinesKind::Notes,
-            Line {
-                key: item.entry_id.clone(),
-                text: "Earlier conversation was summarized.".into(),
-                level: "info".into(),
-                lifecycle: None,
-                thread_id: None,
-                time: time.into(),
-            },
-        )),
-        "custom" if !item.text.trim().is_empty() => out.push(line_item(
-            LinesKind::Notes,
-            Line { key: item.entry_id.clone(), text: item.text.clone(), level: "info".into(), lifecycle: None, thread_id: None, time: time.into() },
-        )),
+        // "Earlier conversation was summarized" and other extensions' messages: the transcript's.
         "helm" => place_helm(out, item, live),
         _ => {}
     }
@@ -334,21 +323,20 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         }
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
-            if let Some(card) = needs::card(&d, live) {
+            if let Some(card) = needs::card(&d, live)
+                && shows_needs(&d, &card, live)
+            {
                 out.push(Item::Needs(item, d, card));
             }
         }
-        "helm-answer" => {
-            let d: AnswerDetails = details(item).unwrap_or_default();
-            let held =
-                out.iter().any(|i| matches!(i, Item::Needs(_, c, _) if c.captain_id == d.captain_id && c.items.iter().any(|n| n.id == d.item_id)));
-            if !held {
-                out.push(Item::Answer(item, d));
-            }
-        }
+        // An answer shows on its conversation and its card leaves the pinned strip: no row.
+        "helm-answer" => {}
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
             let text = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
+            if !shows_note(&d.level, d.lifecycle.as_deref()) {
+                return;
+            }
             let kind = if d.lifecycle.is_some() { LinesKind::Crew } else { LinesKind::Notes };
             out.push(line_item(
                 kind,
@@ -357,6 +345,50 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         }
         _ => {}
     }
+}
+
+/// How much a note asks of the user: its `level`, and a crew lifecycle's own word (a crew
+/// failure is sent as "info", since its captain handles it, but it is still something that went
+/// wrong).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    /// Routine: a crew thread started or finished, helmd reloaded, the app was rebuilt.
+    Info,
+    /// Something went wrong or needs a look: a failed build, a captain that stopped on an error.
+    Attention,
+}
+
+pub fn weight(level: &str, lifecycle: Option<&str>) -> Weight {
+    let wrong = matches!(level, "warning" | "warn" | "error") || matches!(lifecycle, Some("failed" | "error"));
+    if wrong { Weight::Attention } else { Weight::Info }
+}
+
+/// Whether a notice (helmd's, Dispatch's, a crew lifecycle line) is a feed row: only when
+/// something went wrong. The rest stays in the transcript.
+pub fn shows_note(level: &str, lifecycle: Option<&str>) -> bool {
+    weight(level, lifecycle) == Weight::Attention
+}
+
+/// Whether a needs-you card is a feed row: while an item on it waits for the user (it also shows
+/// in the pinned strip), or its command is running or failed. Answered and resolved items, and
+/// commands that ran or were declined, leave the feed: the answer shows on the conversation.
+pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> bool {
+    card.items.iter().any(|ci| {
+        let snapshot = d.items.iter().find(|x| x.id == ci.id).and_then(|x| x.command.as_ref());
+        let command = snapshot.and_then(|snap| match live {
+            Some((digests, history)) => command::current(digests, Some(history), &d.captain_id, &ci.id, Some(snap)),
+            None => Some(snap.clone()),
+        });
+        match command {
+            Some(c) => match command::phase(&c) {
+                Phase::Proposed => ci.state == ItemState::Open,
+                Phase::Running | Phase::Lost => true,
+                Phase::Ended(code) => code != 0,
+                Phase::Declined => false,
+            },
+            None => ci.state == ItemState::Open,
+        }
+    })
 }
 
 // ---------------------------------------------------------------- text and time
@@ -555,7 +587,6 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
         Item::Talk(t) if card => talk_card(s, k, t, offset),
         Item::Talk(t) => talk_line(s, k, t, offset),
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
-        Item::Answer(i, d) => view::answer_marker(k, format!("feed-{}", i.entry_id), d, None),
         Item::Lines(l) => lines_view(k, l, s.feed.is_open(item.key()), offset),
     }
 }
@@ -1152,7 +1183,6 @@ mod tests {
             .map(|i| match i {
                 Item::Talk(t) => format!("talk:{}+{}r+{}h", t.key, t.replies.len(), t.helm.len()),
                 Item::Needs(i, ..) => format!("needs:{}", i.entry_id),
-                Item::Answer(i, _) => format!("answer:{}", i.entry_id),
                 Item::Lines(l) => format!("{:?}:{}", l.kind, l.lines.len()),
             })
             .collect()
@@ -1218,38 +1248,86 @@ mod tests {
         assert_eq!(t.waiting(), [("board", "Board")]);
     }
 
-    #[test]
-    fn crew_notices_and_helm_notes_roll_up() {
-        let items = [
-            notice("n1", "2026-11-24T17:30:00Z", Some("started"), "board-4 started"),
-            notice("n2", "2026-11-24T17:31:00Z", Some("finished"), "board-4 finished"),
-            notice("n3", "2026-11-24T17:32:00Z", None, "The app is rebuilt"),
-            item(json!({ "entryId": "s", "timestamp": "2026-11-24T17:33:00Z", "role": "summary", "text": "" })),
-            item(json!({ "entryId": "u", "timestamp": "2026-11-24T17:34:00Z", "role": "user", "text": "hi" })),
-            notice("n4", "2026-11-24T17:35:00Z", Some("failed"), "board-5 failed"),
-        ];
-        assert_eq!(kinds(&feed(&items)), ["Crew:2", "Notes:2", "talk:u+0r+0h", "Crew:1"]);
+    fn warn(id: &str, t: &str, text: &str) -> DispatchItem {
+        helm(id, t, "helm-notice", json!({ "level": "warning", "text": text }))
     }
 
     #[test]
-    fn an_answer_folds_into_its_card_and_an_emptied_card_is_dropped() {
-        let card = helm(
-            "c",
-            "2026-11-24T17:30:00Z",
-            "helm-needs-you",
-            json!({ "captainId": "board", "captainName": "Board", "items": [{ "id": "m", "text": "Merge?" }] }),
-        );
-        let empty = helm("c2", "2026-11-24T17:30:30Z", "helm-needs-you", json!({ "captainId": "board", "captainName": "Board", "items": [] }));
-        let answer = |id: &str, item: &str| {
-            helm(
-                id,
-                "2026-11-24T17:31:00Z",
-                "helm-answer",
-                json!({ "captainId": "board", "captainName": "Board", "itemId": item, "itemText": "?", "option": "Merge" }),
-            )
+    fn notes_weigh_by_level_and_crew_failures() {
+        assert_eq!(weight("info", None), Weight::Info);
+        assert_eq!(weight("", None), Weight::Info);
+        assert_eq!(weight("info", Some("started")), Weight::Info);
+        assert_eq!(weight("info", Some("finished")), Weight::Info);
+        assert_eq!(weight("info", Some("asking")), Weight::Info);
+        assert_eq!(weight("info", Some("failed")), Weight::Attention, "a crew failure is sent as info");
+        assert_eq!(weight("warning", None), Weight::Attention);
+        assert_eq!(weight("error", None), Weight::Attention);
+    }
+
+    #[test]
+    fn only_what_went_wrong_is_a_row_and_it_rolls_up() {
+        let items = [
+            notice("n1", "2026-11-24T17:30:00Z", Some("started"), "board-4 started"),
+            notice("n2", "2026-11-24T17:31:00Z", Some("finished"), "board-4 finished"),
+            notice("n3", "2026-11-24T17:32:00Z", None, "The Helm app is rebuilt; it relaunches itself once its composer is idle."),
+            item(json!({ "entryId": "s", "timestamp": "2026-11-24T17:33:00Z", "role": "summary", "text": "" })),
+            item(json!({ "entryId": "x", "timestamp": "2026-11-24T17:33:30Z", "role": "custom", "text": "an extension's note" })),
+            item(json!({ "entryId": "u", "timestamp": "2026-11-24T17:34:00Z", "role": "user", "text": "hi" })),
+            notice("n4", "2026-11-24T17:35:00Z", Some("failed"), "board-5 failed"),
+            notice("n5", "2026-11-24T17:35:30Z", Some("failed"), "board-6 failed"),
+            notice("n6", "2026-11-24T17:36:00Z", Some("started"), "board-7 started"),
+            warn("w1", "2026-11-24T17:37:00Z", "The Helm app did not build; the installed app is unchanged."),
+            warn("w2", "2026-11-24T17:38:00Z", "Board stopped with an error. Send it a message to retry."),
+        ];
+        // The routine lines before the talk leave no empty roll-up; the started line between the
+        // failures does not split them.
+        assert_eq!(kinds(&feed(&items)), ["talk:u+0r+0h", "Crew:2", "Notes:2"]);
+    }
+
+    #[test]
+    fn helmd_notices_show_only_when_they_warn() {
+        let n = |id: &str, level: &str, time: &str| crate::protocol::DispatchNotice {
+            id: id.into(),
+            level: level.into(),
+            text: id.into(),
+            time: time.into(),
         };
-        let items = [card, empty, answer("a1", "m"), answer("a2", "gone")];
-        assert_eq!(kinds(&feed(&items)), ["needs:c", "answer:a2"]);
+        let notices = [n("reloaded", "info", "2026-11-24T17:30:00Z"), n("offline", "warning", "2026-11-24T17:31:00Z")];
+        let timeline: Vec<Entry<'_>> = notices.iter().map(Entry::Notice).collect();
+        let f = project(&timeline, None);
+        assert_eq!(kinds(&f), ["Notes:1"]);
+        assert_eq!(f[0].key(), "notice-offline");
+    }
+
+    /// A day of routine lines only has no items, so the pane draws no header for it.
+    #[test]
+    fn a_day_of_routine_lines_is_empty() {
+        let items = [
+            notice("n1", "2026-11-23T17:30:00Z", Some("started"), "board-4 started"),
+            notice("n2", "2026-11-23T18:30:00Z", Some("finished"), "board-4 finished"),
+            item(json!({ "entryId": "u", "timestamp": "2026-11-24T09:00:00Z", "role": "user", "text": "hi" })),
+        ];
+        let f = feed(&items);
+        let days: Vec<_> = f.iter().filter_map(|i| day_of(i.time(), 0)).collect();
+        assert_eq!(days, [day_of("2026-11-24T09:00:00Z", 0).unwrap()]);
+    }
+
+    #[test]
+    fn answered_and_resolved_cards_leave_the_feed() {
+        let card = |id: &str, items: serde_json::Value| {
+            helm(id, "2026-11-24T17:30:00Z", "helm-needs-you", json!({ "captainId": "board", "captainName": "Board", "items": items }))
+        };
+        let open = card("c", json!([{ "id": "m", "text": "Merge?" }]));
+        let answered = card("c1", json!([{ "id": "a", "text": "Deploy?", "answer": { "option": "Yes", "answeredAt": "2026-11-24T17:31:00Z" } }]));
+        let empty = card("c2", json!([]));
+        let answer = helm(
+            "a1",
+            "2026-11-24T17:31:00Z",
+            "helm-answer",
+            json!({ "captainId": "board", "captainName": "Board", "itemId": "gone", "itemText": "?", "option": "Merge" }),
+        );
+        let items = [open, answered, empty, answer];
+        assert_eq!(kinds(&feed(&items)), ["needs:c"]);
     }
 
     #[test]
@@ -1342,6 +1420,8 @@ mod tests {
         assert!(rt.find("need-ops-n-6-decline").is_some(), "the running one with Stop waiting");
         let timeline = rt.state.timeline();
         let items = project(&timeline, rt.state.needs_live());
-        assert!(kinds(&items).contains(&"needs:p2".to_string()), "the command that ran stays as a row");
+        let k = kinds(&items);
+        assert!(!k.contains(&"needs:p1".to_string()) && !k.contains(&"needs:p2".to_string()), "declined and ran commands leave the feed: {k:?}");
+        assert!(k.contains(&"needs:p3".to_string()) && k.contains(&"needs:p5".to_string()), "running and proposed ones stay: {k:?}");
     }
 }
