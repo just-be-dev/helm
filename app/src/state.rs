@@ -155,6 +155,8 @@ pub struct App {
     pub drop_over: bool,
     /// An image opened larger.
     pub viewing: Option<crate::attach::Viewing>,
+    /// The large view's zoom and window (`lightbox.rs`).
+    pub lightbox: crate::lightbox::Lightbox,
     /// The artifact panel, output files and known artifacts (`artifacts.rs`).
     pub artifacts: crate::artifacts::Artifacts,
     /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
@@ -212,6 +214,7 @@ impl Default for App {
             media: Default::default(),
             drop_over: false,
             viewing: None,
+            lightbox: Default::default(),
             artifacts: Default::default(),
             commands: Default::default(),
         }
@@ -810,16 +813,21 @@ impl App {
     pub fn view_image(&mut self, r: &crate::protocol::ImageRef) {
         if let Some(pixels) = self.media.pixels(r) {
             let title = crate::attach::describe(r.name.as_deref(), r.size());
-            self.viewing = Some(crate::attach::Viewing { title, pixels, size: r.size() });
+            let path = self.media.path(r).map(|p| p.to_string_lossy().into_owned());
+            self.show_image(crate::attach::Viewing { title, pixels, size: r.size(), path });
         }
     }
 
     /// Open a composer image larger.
     pub fn view_attachment(&mut self, key: u64) {
-        if let Some(a) = self.attachments.items.iter().find(|a| a.key == key) {
-            let size = a.pixel_size();
-            self.viewing = Some(crate::attach::Viewing { title: crate::attach::describe(Some(&a.name), size), pixels: a.thumb.clone(), size });
-        }
+        let Some(a) = self.attachments.items.iter().find(|a| a.key == key) else { return };
+        let size = a.pixel_size();
+        // The thumbnail until the whole image decodes, so the large view is never a blown-up thumbnail.
+        let full = self.media.cache.as_ref().map(|c| c.load(a.bytes.clone()));
+        let pixels = full.as_ref().map_or_else(|| a.thumb.clone(), |i| i.pixels().clone());
+        let title = crate::attach::describe(Some(&a.name), size);
+        self.show_image(crate::attach::Viewing { title, pixels, size, path: None });
+        self.lightbox.decoding = full;
     }
 
     // ------------------------------------------------------------------ @ mentions

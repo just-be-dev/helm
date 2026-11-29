@@ -1237,6 +1237,22 @@ pub fn artifact_image(s: &mut App) {
     });
 }
 
+/// The panel's image clicked: the large view over the window, the picture fitted to it.
+pub fn artifact_zoom(s: &mut App) {
+    artifact(s);
+    let file = sample_outputs().into_iter().find(|f| f.kind == "file").unwrap();
+    let pixels = crate::attach::sample_pixels(1600, 1000, [40, 70, 120], [180, 90, 140]);
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        kind: "image".into(),
+        picture: Some(crate::artifacts::Picture::Sample(pixels.clone(), (1600, 1000))),
+        file: Some(file.clone()),
+        ..Default::default()
+    });
+    s.show_image(crate::attach::Viewing {
+        title: "checkout-retry.png · 1600×1000".into(), pixels, size: Some((1600, 1000)), path: Some(file.path)
+    });
+}
+
 /// An HTML artifact: its source, with "Open in browser".
 pub fn artifact_html(s: &mut App) {
     artifact(s);

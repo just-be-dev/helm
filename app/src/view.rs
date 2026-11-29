@@ -129,7 +129,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
     }
     mention_popup(s, k, &mut layer);
-    image_viewer(s, k, &mut layer);
+    crate::lightbox::layer(s, k, cx, &mut layer);
     for dialog in s.dispatch.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
@@ -139,6 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
         return rune_kit::root(inspector(s, k).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
             if (s.win_w - r[2]).abs() > 0.5 {
                 s.win_w = r[2];
             }
@@ -156,6 +157,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
     rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
+        crate::lightbox::measured(s, r);
         if (s.win_w - r[2]).abs() > 0.5 {
             s.win_w = r[2];
         }
@@ -788,6 +790,8 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
                     .role("button")
                     .label(format!("Open image {what}"))
                     .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .help(format!("{what} · {}", crate::lightbox::ENLARGE))
                     .on_press(move |s: &mut App| s.view_image(&r));
             }
             None => {
@@ -1383,7 +1387,8 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
             .role("button")
             .label(format!("Open image {what}"))
             .focusable(true)
-            .help(format!("{what} · {}", attach::size_label(a.bytes.len())))
+            .cursor(rune::Cursor::Pointer)
+            .help(format!("{what} · {} · {}", attach::size_label(a.bytes.len()), crate::lightbox::ENLARGE))
             .on_press(move |s: &mut App| s.view_attachment(key));
         let remove = IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
@@ -1418,26 +1423,6 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
         r = r.child(chip);
     }
     Some(r)
-}
-
-/// An image opened larger: fitted into a sheet; Esc, the close button or a click outside closes it.
-fn image_viewer(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(v) = &s.viewing else { return };
-    let (w, h) = match v.size {
-        Some((iw, ih)) if iw > 0 && ih > 0 => {
-            let scale = (880.0 / iw as f32).min(560.0 / ih as f32).min(1.0);
-            ((iw as f32 * scale).max(160.0), (ih as f32 * scale).max(120.0))
-        }
-        _ => (720.0, 480.0),
-    };
-    let picture = el().key("viewer-image").size(w, h).radius(8.0).pixels_fit(&v.pixels, rune::SurfaceFit::Fit);
-    Dialog::new("image-viewer", v.title.clone())
-        .open(true)
-        .fit()
-        .width(w + 32.0)
-        .child(col().w_full().items_center().px(16.0).pb(16.0).child(picture))
-        .on_close(|s: &mut App| s.viewing = None)
-        .build(k, layer);
 }
 
 /// The `@` popup above the Dispatch composer (see `mention.rs`). It takes no focus: the field keeps
