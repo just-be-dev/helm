@@ -57,6 +57,18 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     false
 }
 
+/// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
+/// the moment one changes).
+fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    s.on_frame();
+    lightbox::poll(s, now, tx)
+}
+
+/// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
+fn on_quit(s: &mut App, _: &mut Tx) {
+    s.on_app_quit();
+}
+
 type Scene = (&'static str, fn(&mut App));
 
 const SCENES: &[Scene] = &[
@@ -112,7 +124,7 @@ const SCENES: &[Scene] = &[
 fn main() {
     let spec = AppSpec {
         on_key: Some(on_key),
-        poll: Some(lightbox::poll),
+        poll: Some(poll),
         scenes: SCENES,
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
@@ -120,7 +132,7 @@ fn main() {
         ..AppSpec::new("Helm", (1180.0, 760.0), App::default, view::view)
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    let mut app = rune::App::new(spec).chrome(chrome);
+    let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit);
     // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).
     let args: Vec<String> = std::env::args().collect();
     if args.windows(2).any(|w| w[0] == "--scene" && w[1] == "icon") {
@@ -139,17 +151,24 @@ fn main() {
             let wake = image_handle.clone();
             s.media.cache = Some(rune::image::ImageCache::new(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {}))));
             s.media.dir = Some(paths.attachments.clone());
-            // Relaunched on a new build: the view, the open thread and the draft as they were.
+            // Relaunched on a new build, or reopened after a quit or crash: the drafts (never
+            // sent), and the view and open thread when that was a moment ago.
             if let Some(restore) = reload::Restore::take(&paths.restore) {
                 restore.apply(&mut s);
             }
             let to_ui: ToUi<App> = Arc::new(move |job| handle.update(job));
-            if !rune::tooling::is_headless()
-                && let Ok(exe) = std::env::current_exe()
-                && reload::enabled(&exe, std::env::var("HELM_APP_RELOAD").ok().as_deref())
-            {
+            if !rune::tooling::is_headless() {
                 s.reload.restore_path = Some(paths.restore.clone());
-                reload::watch(exe, to_ui.clone());
+                reload::tick(to_ui.clone());
+                if let Ok(exe) = std::env::current_exe() {
+                    // Rune's installer quits a bundled app; the busy marker holds it while typing.
+                    if reload::bundle_of(&exe).is_some() {
+                        s.reload.busy_marker = reload::busy_marker();
+                    }
+                    if reload::enabled(&exe, std::env::var("HELM_APP_RELOAD").ok().as_deref()) {
+                        reload::watch(exe, to_ui.clone());
+                    }
+                }
             }
             allowance::poll(to_ui.clone());
             s.client = Some(Client::start(paths, to_ui, App::on_link, App::on_notification));

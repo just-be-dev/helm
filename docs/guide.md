@@ -2068,13 +2068,22 @@ fresh process), and docs nothing. In order:
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
 
-**The app.** A running Helm.app looks at its own executable every 3 seconds. When it changed (a
-live-reload build or your own `mise run app:install`), it relaunches as soon as nothing would be
-lost: no message being sent, no dialog open, no unsaved Settings field, and no draft you are
-typing. A draft nobody touched for a minute is carried over. The new process opens the same view
-(Dispatch, captain pane or Settings), the open thread, and the draft. Meanwhile the sidebar footer
-says `New build installed; relaunches when idle (…)`. On only when the app runs from an app bundle;
+**The app.** The installer (`mise run app:install`, which live reload runs) quits the running
+Helm.app, swaps the bundle and opens the new one, but not while the app says it is busy: while a
+message is being sent, a dialog is open, a Settings field is unsaved, or you are typing (a
+non-empty draft that changed in the last 30 seconds). It waits up to 15 minutes, then gives up
+and the build counts as failed. The same rule holds when the app notices a new executable by
+itself (it looks every 3 seconds; then the sidebar footer says `New build installed; relaunches
+when idle (…)`). That watcher is on only when the app runs from an app bundle;
 `HELM_APP_RELOAD=1` turns it on for a `cargo run` build, `HELM_APP_RELOAD=0` off.
+
+Your drafts survive any quit: the Dispatch composer (text, caret and selection, pasted images)
+and an open needs-you answer. The app writes them to `~/.helm/run/app-restore.json` (readable by
+you only; images in `app-restore-images/` beside it) a second after you stop typing and again
+when it quits, so a relaunch, ⌘Q or a crash keeps them. The next start puts them back in their
+fields and deletes the file; nothing is sent. Within 5 minutes it also reopens the same view
+(Dispatch, captain pane, Settings or Costs) and the open thread. Dialog answers and unsaved
+Settings fields are not saved (they hold the relaunch instead).
 
 **Edge cases.**
 
