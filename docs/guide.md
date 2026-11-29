@@ -1928,8 +1928,16 @@ close the app or run `helm dispatch stop`. The app's Dispatch does not start whi
 is connected (the app says so; Retry once you closed it). `helm dispatch status` shows the app's
 Dispatch.
 
+**Running a command from a reply.** A code block tagged `sh`, `bash`, `zsh`, `shell` or `console`
+in a Dispatch reply has Copy and Run above it (other languages, untagged blocks and inline code have
+none). Run opens a new Terminal window (`HELM_TERMINAL=iTerm` or another app name for `open -a`
+picks another terminal) in the replying captain's project directory, or `~` for Dispatch's own
+replies. The window shows the command and runs it only when you press Return (Ctrl-C cancels); the
+whole block runs as one script (`bash` for `bash`, `sh` for `sh`, else `zsh`), `$ ` prompts and a
+console block's output lines removed, and the window then stays on a shell in that directory.
+
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).

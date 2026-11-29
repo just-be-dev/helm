@@ -1010,6 +1010,26 @@ impl App {
         }
     }
 
+    /// A captain's project directory, from its loaded record or the roster.
+    pub fn project_dir_of(&self, captain_id: &str) -> Option<String> {
+        self.captains
+            .get(captain_id)
+            .map(|d| &d.captain)
+            .or_else(|| self.roster.iter().map(|c| &c.captain).find(|c| c.id == captain_id))
+            .and_then(|c| c.project_dir.clone())
+    }
+
+    /// A Run click on a shell block (`run.rs`): open it in the terminal, where it waits for Return.
+    pub fn run_command(&mut self, cmd: &crate::run::Command, project_dir: Option<&str>, from: &str) {
+        if cfg!(test) {
+            return;
+        }
+        match crate::run::open_in_terminal(cmd, project_dir, from) {
+            Ok(()) => self.dispatch_error = None,
+            Err(e) => self.dispatch_error = Some(e),
+        }
+    }
+
     /// A thread's name, from the captain's loaded thread list (the id until it is loaded).
     pub fn thread_name(&self, captain_id: &str, thread_id: &str) -> String {
         self.captains

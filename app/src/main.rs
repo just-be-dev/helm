@@ -21,6 +21,7 @@ mod needs;
 mod protocol;
 mod recent;
 mod reload;
+mod run;
 mod sample;
 mod settings;
 mod state;
@@ -60,6 +61,7 @@ const SCENES: &[Scene] = &[
     ("activity", sample::activity),
     ("needs", sample::needs),
     ("cards", sample::cards),
+    ("commands", sample::commands),
     ("captain", sample::captain),
     ("restart", sample::restart),
     ("recent", sample::recent),

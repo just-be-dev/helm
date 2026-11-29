@@ -509,6 +509,21 @@ pub fn cards(s: &mut App) {
     .unwrap();
 }
 
+/// Shell commands in replies: `sh`, `bash` and `console` fences get Copy and Run; a `ts` fence,
+/// an untagged fence and inline code do not.
+pub fn commands(s: &mut App) {
+    connected(s);
+    s.items = serde_json::from_value(json!([
+        { "entryId": "r1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": "how do I deploy the infra?" },
+        { "entryId": "r2", "timestamp": "2026-11-24T17:31:00Z", "role": "helm", "customType": "helm-reply", "text": "Ops: …",
+          "details": { "captainId": "ops", "captainName": "Ops", "threadId": "ops-captain", "seq": 3,
+                       "text": "Run this from the repo; it reads the token from your keychain:\n\n```sh\nCI=true CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=$(security find-generic-password -s cf-deploy -w) mise run infra:deploy\n```\n\nThen reinstall the app with `mise run app:install`. The config it writes:\n\n```ts\nexport default { name: \"helm\", compatibility_date: \"2026-11-01\" };\n```" } },
+        { "entryId": "r3", "timestamp": "2026-11-24T17:32:00Z", "role": "assistant",
+          "text": "To check it worked:\n\n```console\n$ cd ~/code/infra\n$ mise run infra:status\nworker helm: deployed 2 minutes ago\n```\n\nA multi-line script runs as one:\n\n```bash\nset -e\nfor env in staging prod; do\n  mise run infra:deploy -- --env \"$env\"\ndone\n```\n\nAn untagged block gets no button:\n\n```\nworker helm: deployed\n```" }
+    ]))
+    .unwrap();
+}
+
 /// Costs: the last 7 days (numbers shaped like a real week of Helm), sorted by cost.
 pub fn costs(s: &mut App) {
     connected(s);

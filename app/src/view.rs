@@ -7,8 +7,8 @@
 use rune::{Align, Color, Cx, El, Icon, ScrollPos, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, PopupItem, PopupList, Spinner,
-    TextArea, TextInput, glyphs,
+    Badge, BadgeVariant, Button, ButtonVariant, CodeFrame, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, PopupItem, PopupList,
+    Spinner, TextArea, TextInput, glyphs,
 };
 use serde_json::json;
 
@@ -838,7 +838,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     }
     let mut c = col().key(key).w_full().gap(6.0).child(speaker(k, "Helm", None));
     if !item.text.is_empty() {
-        c = c.child(Markdown::new(item.text.clone()).selectable(true).build(k));
+        c = c.child(Markdown::new(item.text.clone()).selectable(true).code_frame(command_frame(k, None, "Helm")).build(k));
     }
     if s.show_tools && !tools.is_empty() {
         let mut chips = row().gap(6.0);
@@ -853,6 +853,38 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
         c = c.child(ui::para(text(label).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
     }
     Some(c)
+}
+
+/// Copy and Run above a finished shell code block (`run.rs`); other code blocks as they are.
+/// Run opens the block in the terminal, in `project_dir` (else `$HOME`), where it waits for Return.
+fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) -> impl Fn(El, &CodeFrame<'_>) -> El + 'static {
+    let (k, from) = (k.clone(), from.to_string());
+    move |card, cf| {
+        let Some(cmd) = (!cf.open).then(|| crate::run::command_of(cf.language, cf.source)).flatten() else {
+            return card;
+        };
+        let copied = cmd.script.clone();
+        let copy = Button::new("Copy")
+            .icon(&glyphs::COPY)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .help("Copy the command")
+            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+            .build(&k)
+            .key(format!("code-{}-copy", cf.index));
+        let (dir, who) = (project_dir.clone(), from.clone());
+        let app = crate::run::terminal_app();
+        let run = Button::new("Run")
+            .icon(&glyphs::TRIANGLE_RIGHT)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .help(format!("Open in {app}; it runs when you press Return there"))
+            .on_press(move |s: &mut App| s.run_command(&cmd, dir.as_deref(), &who))
+            .build(&k)
+            .key(format!("code-{}-run", cf.index));
+        let bar = row().w_full().gap(4.0).center_y().justify_end().child(copy).child(run);
+        col().key(format!("code-{}", cf.index)).w_full().gap(2.0).child(bar).child(card)
+    }
 }
 
 /// A reply's avatar, name and tag; the tag wraps under the name in a narrow window.
@@ -905,7 +937,12 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
                 .child(reply_header(k, &d.captain_name, tag))
-                .child(Markdown::new(if d.text.is_empty() { item.text.clone() } else { d.text.clone() }).selectable(true).build(k));
+                .child(
+                    Markdown::new(if d.text.is_empty() { item.text.clone() } else { d.text.clone() })
+                        .selectable(true)
+                        .code_frame(command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name))
+                        .build(k),
+                );
             if let Some(error) = &d.error {
                 card =
                     card.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
