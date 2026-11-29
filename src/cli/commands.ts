@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
 import { autoCaptainParams } from "../protocol/auto-captain.ts";
+import { hasFormerAlias } from "../protocol/captain-names.ts";
 import {
 	type CaptainSettingsInput,
 	captainSettingsPatch,
@@ -83,13 +84,14 @@ function formatUptime(seconds: number): string {
 }
 
 /**
- * The captains a reference names: id, alias, or name (case-insensitive), then the start of the
- * name, then a whole word of it. The first tier with a match wins; empty when none matches.
+ * The captains a reference names: id, alias, or name (case-insensitive), then a former name or
+ * alias (from before a rename), then the start of the name, then a whole word of it. The first tier with a match wins; empty when none matches.
  */
 export function matchCaptainInfos(captains: CaptainInfo[], ref: string): CaptainInfo[] {
 	const lower = ref.toLowerCase().replace(/^@/, "");
 	const tiers: Array<(c: CaptainInfo) => boolean> = [
 		(c) => c.captain.id === lower || c.captain.alias?.toLowerCase() === lower || c.captain.name.toLowerCase() === lower,
+		(c) => hasFormerAlias(c.captain, lower),
 		(c) => c.captain.name.toLowerCase().startsWith(lower),
 		(c) =>
 			c.captain.name
@@ -325,6 +327,39 @@ export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boo
 		].join("\n");
 	});
 	io.stdout(`${lines.join("\n\n")}\n`);
+	return 0;
+}
+
+// ------------------------------------------------------------------ captain rename
+
+/** `helm captain rename <captain> <new name…> [--alias a | --alias ""]`. */
+export async function captainRenameCommand(
+	io: CliIO,
+	ref: string,
+	name: string,
+	opts: { json: boolean; alias?: string | undefined },
+): Promise<number> {
+	const result = await withClient(io, async (client) => {
+		const info = await findCaptain(client, ref);
+		return client.request("captain.rename", {
+			captainId: info.captain.id,
+			name,
+			...(opts.alias !== undefined ? { alias: opts.alias.replace(/^@/u, "") || null } : {}),
+		});
+	});
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	const c = result.captain;
+	if (!result.changed) {
+		io.stdout(`${c.name} (${c.id}${c.alias ? ` @${c.alias}` : ""}) already has that name.\n`);
+		return 0;
+	}
+	const former = c.formerAliases?.length ? ` ${c.formerAliases.map((a) => `"${a}"`).join(", ")} still reach it.` : "";
+	io.stdout(
+		`Renamed: ${c.name} (id ${c.id}${c.alias ? `, @${c.alias}` : ""}).${former} Its id, Drive, threads and branches stay as they are.\n`,
+	);
 	return 0;
 }
 

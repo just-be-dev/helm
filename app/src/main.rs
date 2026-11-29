@@ -80,6 +80,7 @@ const SCENES: &[Scene] = &[
     ("settings", sample::settings),
     ("charters", sample::charters),
     ("captain-settings", sample::captain_settings),
+    ("captain-rename", sample::captain_rename),
     ("charters-sub", sample::charters_sub),
     ("charters-key", sample::charters_key),
     ("charters-empty", sample::charters_empty),

@@ -105,6 +105,11 @@ export interface Captain {
 	name: string;
 	/** Short name for addressing, e.g. "mob". */
 	alias?: string;
+	/**
+	 * Names and aliases it had before a rename, newest first: hidden handles that still resolve an
+	 * exact `@old` after every current handle (`src/protocol/captain-names.ts`). Never completed.
+	 */
+	formerAliases?: string[];
 	/** One or two sentences; the router's main signal. */
 	purpose: string;
 	/** Crew threads start from this directory. */

@@ -12,6 +12,7 @@
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *   helm captain set <captain> --charter <id>
+ *   helm captain rename <captain> <new name…> [--alias a] [--json]
  *   helm captain recent <captain> [--context] [--update] [--json]
  *   helm charter list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
@@ -29,24 +30,25 @@ import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
-import { openDispatch } from "./dispatch.ts";
+import { charterCommand } from "./charters.ts";
+import { cloudflareCommand } from "./cloudflare.ts";
 import {
 	answerCommand,
-	dispatchCommand,
 	captainRecentCommand,
+	captainRenameCommand,
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
 	digestCommand,
+	dispatchCommand,
 	needsCommand,
 	sendCommand,
 	statusCommand,
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
-import { charterCommand } from "./charters.ts";
-import { cloudflareCommand } from "./cloudflare.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
+import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
@@ -70,6 +72,9 @@ Usage:
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
        [--charter id]           the charter it sails under (whose credentials it and its crew use)
+  helm captain rename <captain> <new name…>
+                                a new display name; its id, Drive and threads stay, and the old
+                                name and alias still reach it [--alias a] (--alias "" removes it)
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
@@ -102,6 +107,8 @@ Read commands take --json and do not start helmd. helm send takes its options be
 the message; put "--" before a message with words that start with "-".
 Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
 `;
+
+const RENAME_USAGE = 'helm captain rename <captain> <new name…> [--alias a | --alias ""] [--json]';
 
 const OPTIONS = {
 	json: { type: "boolean" },
@@ -138,6 +145,7 @@ const OPTIONS = {
 	"api-key": { type: "string" },
 	clear: { type: "string" },
 	account: { type: "string" },
+	alias: { type: "string" },
 	"client-id": { type: "string" },
 	"no-browser": { type: "boolean" },
 } as const;
@@ -152,7 +160,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
-	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter", "context", "update"],
+	captain: ["model", "thinking", "coding", "simple", "trivial", "max-crew", "charter", "context", "update", "alias"],
 	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	open: [],
@@ -372,7 +380,12 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					update: values.update === true,
 				});
 			}
-			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]`;
+			if (action === "rename") {
+				if (!ref || extra.length === 0) throw new CliError(`usage: ${RENAME_USAGE}`);
+				return captainRenameCommand(io, ref, extra.join(" "), { json, alias: values.alias });
+			}
+			if (values.alias !== undefined) throw new CliError(`--alias is for helm captain rename\nusage: ${RENAME_USAGE}`);
+			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       ${RENAME_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]`;
 			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
 			return captainSetCommand(io, ref, {
 				json,

@@ -28,7 +28,7 @@ import { extractImagePaths } from "./images.ts";
 import type { UserMessagePart } from "./state.ts";
 
 const [CAPTAIN, TO, REROUTE, DOCTOR, COSTS, RECENT] = DISPATCH_COMMANDS;
-const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "archive", "unarchive", "delete"] as const;
+const CAPTAIN_SUBCOMMANDS = ["new", "list", "show", "set", "rename", "archive", "unarchive", "delete"] as const;
 
 function say(ctx: ExtensionCommandContext, text: string, level: "info" | "warning" | "error" = "info"): void {
 	if (ctx.hasUI) ctx.ui.notify(text, level);
@@ -85,6 +85,24 @@ export function parseCaptainNew(args: string): {
 	return out;
 }
 
+/** `/captain rename <captain> <new name…> [--alias a]`; `--alias ""` (or `-`) removes the alias. */
+export function parseCaptainRename(args: string): { ref: string; name: string; alias?: string | null } {
+	const { first: ref, rest } = splitFirst(args);
+	let text = rest;
+	let alias: string | null | undefined;
+	const m = /(?:^|\s)--alias(?:\s+|=)(?:"([^"]*)"|'([^']*)'|(\S+))/u.exec(text);
+	if (m) {
+		const value = (m[1] ?? m[2] ?? m[3] ?? "").replace(/^@/u, "");
+		alias = value === "" || value === "-" ? null : value;
+		text = text.replace(m[0], " ");
+	}
+	const name = text
+		.trim()
+		.replace(/^(?:"([^"]*)"|'([^']*)')$/u, (_, a, b) => a ?? b)
+		.trim();
+	return alias === undefined ? { ref, name } : { ref, name, alias };
+}
+
 const SETTING_FLAGS: Record<string, keyof CaptainSettingsInput> = {
 	"--model": "model",
 	"--thinking": "thinking",
@@ -123,7 +141,7 @@ function captainCompletions(dispatch: Dispatch, prefix: string): AutocompleteIte
 export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): void {
 	pi.registerCommand(CAPTAIN, {
 		description:
-			"Captains: new | list | show <captain> | set <captain> --model … | archive | unarchive | delete <captain>",
+			"Captains: new | list | show <captain> | set <captain> --model … | rename <captain> <new name> [--alias a] | archive | unarchive | delete <captain>",
 		getArgumentCompletions(prefix) {
 			const { first, rest } = splitFirst(prefix);
 			if (!prefix.includes(" ")) {
@@ -142,6 +160,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 				if (sub === "list") return await captainList(dispatch, ctx, rest === "--all" || rest === "all");
 				if (sub === "show") return await captainShow(dispatch, ctx, rest);
 				if (sub === "set") return await captainSet(dispatch, ctx, rest);
+				if (sub === "rename") return await captainRename(dispatch, ctx, rest);
 				if (sub === "archive" || sub === "unarchive" || sub === "delete")
 					return await captainLifecycle(dispatch, ctx, sub, rest);
 				say(ctx, `Unknown subcommand "${sub}". Use: /captain ${CAPTAIN_SUBCOMMANDS.join(" | ")}`, "warning");
@@ -312,6 +331,38 @@ async function captainNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 	say(
 		ctx,
 		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). ${projectDirCreated ? ` Created ${captain.projectDir}.` : ""} Address it with @${captain.alias ?? captain.id}.${charter}`,
+	);
+}
+
+async function captainRename(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
+	const usage = 'Usage: /captain rename <captain> <new name> [--alias a] (--alias "" removes it)';
+	const parsed = parseCaptainRename(args);
+	if (!parsed.ref) return say(ctx, usage, "warning");
+	const target = await dispatch.resolveCaptain(parsed.ref, { includeArchived: true });
+	if (!target.ok) return say(ctx, target.error, "warning");
+	const before = target.captain.captain;
+	let name = parsed.name;
+	if (!name && ctx.hasUI) name = (await ctx.ui.input(`New name for ${before.name}`, before.name))?.trim() ?? "";
+	if (!name) return say(ctx, usage, "warning");
+	const client = await dispatch.client();
+	const { captain, changed } = await client.request("captain.rename", {
+		captainId: before.id,
+		name,
+		...(parsed.alias !== undefined ? { alias: parsed.alias } : {}),
+	});
+	dispatch.state.upsertCaptain({
+		id: captain.id,
+		name: captain.name,
+		needsYou: dispatch.state.captains.get(captain.id)?.needsYou ?? [],
+		...(captain.alias ? { alias: captain.alias } : {}),
+	});
+	if (!changed) return say(ctx, `${captain.name} already has that name.`);
+	const former = captain.formerAliases?.length
+		? ` ${captain.formerAliases.map((a) => `@${a}`).join(", ")} still reach it.`
+		: "";
+	say(
+		ctx,
+		`Renamed ${before.name} to ${captain.name}${captain.alias ? ` (@${captain.alias})` : ""}. Its id (${captain.id}), Drive and threads stay.${former}`,
 	);
 }
 

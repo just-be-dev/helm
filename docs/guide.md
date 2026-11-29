@@ -361,7 +361,7 @@ model's `helm_route`), and the captain's model gets them as images in your messa
 - **`/to <captain> [!steer|!interrupt|!queue] <message>`** sends directly and skips the router
   (logged as step `command`). Use it when `@` is awkward or you need `!interrupt`. Like `@name`,
   `/to` and `/reroute` create a captain that does not exist yet. Reading, changing, archiving or
-  deleting one (`/captain show|set|archive|delete`, `helm digest`, `helm captain set`) never
+  deleting one (`/captain show|set|rename|archive|delete`, `helm digest`, `helm captain set`) never
   creates: those still say "no captain".
 - **Answering a needs-you item**: open it with `/needs` (or `alt+n`) and answer it there: the
   answer goes to the captain that asked, tied to the item (see

@@ -6,7 +6,6 @@
 import type { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
 import type { ImageRef } from "./attachments.ts";
 import type { PendingRestart } from "./methods.ts";
-import type { NetworkStatus } from "./network.ts";
 import type {
 	Captain,
 	CommandProposal,
@@ -19,6 +18,7 @@ import type {
 	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
+import type { NetworkStatus } from "./network.ts";
 
 interface EventBase {
 	seq: number;
@@ -66,6 +66,8 @@ export interface CaptainChangedEvent extends EventBase {
 	change: "created" | "updated" | "archived" | "unarchived" | "deleted";
 	/** The captain after the change (before it, for `deleted`). */
 	captain: Captain;
+	/** Set on an `updated` that changed the name or alias: what they were before. */
+	renamedFrom?: { name: string; alias?: string };
 }
 
 /** A message was delivered to a captain (from the user via Dispatch or CLI, a schedule, or a report). */
