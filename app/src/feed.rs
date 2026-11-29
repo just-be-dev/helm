@@ -819,7 +819,7 @@ pub(crate) fn thread_chips(k: &Kit, key: &str, ids: &[String]) -> Option<El> {
     if ids.is_empty() {
         return None;
     }
-    let mut r = row().key(format!("{key}-threads")).gap(4.0).center_y();
+    let mut r = row().key(format!("{key}-threads")).gap(4.0).center_y().flex_wrap().justify_end().shrink().min_w(0.0);
     for id in ids.iter().take(3) {
         r = r.child(thread_chip(k, format!("{key}-thread-{id}"), id));
     }
@@ -855,13 +855,15 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         what = what.child(you);
     }
     let (arrow, ink) = if t.failed() { ("!", k.c.warning.icon) } else { ("→", k.c.text_accent) };
+    let threads = &t.threads;
     what = what.child(
         row()
             .w_full()
             .gap(6.0)
             .center_y()
             .child(text(arrow).font(k.ty.small_medium).color(ink))
-            .child(ui::line(text(action.clone()).key(format!("{fkey}-action")).font(k.ty.small).color(k.c.text_muted)).grow(1.0)),
+            .child(ui::line(text(action.clone()).key(format!("{fkey}-action")).font(k.ty.small).color(k.c.text_muted)).grow(1.0))
+            .children(thread_chips(k, &fkey, threads)),
     );
     let mut r = row()
         .key(fkey.clone())
@@ -879,10 +881,6 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         .on_press(move |s: &mut App| s.feed.toggle_open(&key))
         .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
         .child(what);
-    let threads = &t.threads;
-    if let Some(chips) = thread_chips(k, &fkey, threads) {
-        r = r.child(chips);
-    }
     let who = text(talk_title(t)).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink();
     let captain_thread = t.replies.iter().map(|(_, d)| d.thread_id.clone()).find(|id| !id.is_empty());
     r = match captain_thread.filter(|_| threads.is_empty()) {
@@ -938,8 +936,8 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
 }
 
 /// The top line of a card: avatar, who, what happened, time; a click on the empty part folds it.
-fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, chips: Option<El>, time: &str) -> El {
-    let mut r = row()
+fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, time: &str) -> El {
+    let r = row()
         .w_full()
         .gap(6.0)
         .center_y()
@@ -947,11 +945,7 @@ fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, chips: Option<El>,
         .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
         .child(text("·").font(k.ty.small).color(k.c.text_faint))
         .child(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink));
-    r = r.child(el().grow(1.0));
-    if let Some(c) = chips {
-        r = r.child(c);
-    }
-    r.child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
+    r.child(el().grow(1.0)).child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
 fn small_button(label: &str, variant: ButtonVariant) -> Button {
@@ -978,8 +972,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         ("sent", k.c.text_faint)
     };
     let thread = t.replies.iter().map(|(_, d)| d.thread_id.as_str()).find(|id| !id.is_empty()).map(str::to_string);
-    let mut body =
-        col().w_full().gap(8.0).child(card_meta(k, &talk_title(t), kind, kind_ink, thread_chips(k, &key, &t.threads), &clock(&t.last, offset)));
+    let mut body = col().w_full().gap(8.0).child(card_meta(k, &talk_title(t), kind, kind_ink, &clock(&t.last, offset)));
     if let Some(m) = &t.message {
         let mut you = row()
             .key(format!("{key}-you"))
@@ -1110,6 +1103,8 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             small_button("Open thread", ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")),
         );
     }
+    // The crew threads it started or reported on, each a chip that opens it.
+    acts = acts.children(thread_chips(k, &key, &t.threads));
     if s.feed.is_open(&t.key) {
         let tk = t.key.clone();
         acts = acts.child(
