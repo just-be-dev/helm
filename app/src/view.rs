@@ -795,7 +795,7 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
                     .on_press(move |s: &mut App| s.view_image(&r));
             }
             None => {
-                tile = tile.center().child(text(format!("🖼 {what}")).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0));
+                tile = tile.center().child(text(what.to_string()).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0));
             }
         }
         r = r.child(tile);
@@ -827,7 +827,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
         parts.push(format!("moved from {from}"));
     }
     if !d.images.is_empty() {
-        parts.push(if d.images.len() == 1 { "🖼 1 image".into() } else { format!("🖼 {} images", d.images.len()) });
+        parts.push(if d.images.len() == 1 { "1 image".into() } else { format!("{} images", d.images.len()) });
     }
     parts.join(" · ")
 }

@@ -76,6 +76,8 @@ pub struct Talk<'a> {
     pub replies: Vec<(&'a DispatchItem, ReplyDetails)>,
     /// Dispatch's own messages and tool output.
     pub helm: Vec<&'a DispatchItem>,
+    /// The crew threads this exchange is about, first seen first ([`talk_threads`]).
+    pub threads: Vec<String>,
     /// Latest activity: the feed orders by it, so a late reply brings its talk down.
     pub last: String,
 }
@@ -90,6 +92,7 @@ impl Talk<'_> {
             routes: Vec::new(),
             replies: Vec::new(),
             helm: Vec::new(),
+            threads: Vec::new(),
             last: time.to_string(),
         }
     }
@@ -110,6 +113,28 @@ impl Talk<'_> {
             }
         }
         out
+    }
+
+    /// Whether it talked with this captain (addressed it, or the captain replied).
+    fn involves(&self, captain_id: &str) -> bool {
+        self.routes.iter().any(|r| r.captain_id == captain_id) || self.replies.iter().any(|(_, d)| d.captain_id == captain_id)
+    }
+
+    fn add_thread(&mut self, id: &str) {
+        if is_crew_thread(id) && !self.threads.iter().any(|t| t == id) {
+            self.threads.push(id.to_string());
+        }
+    }
+
+    /// Its reply has come and nothing went wrong: no captain still to answer, no failed run.
+    pub fn finished(&self) -> bool {
+        let answered = !self.replies.is_empty() || self.helm_said().next().is_some();
+        answered && self.waiting().is_empty() && !self.failed()
+    }
+
+    /// A captain's run failed, or the Dispatch model did (not a lost network).
+    pub fn failed(&self) -> bool {
+        self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network)
     }
 
     /// Dispatch's messages with something to show (text, or a failure).
@@ -295,32 +320,7 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
                 }
             }
         }
-        "helm-reply" => {
-            let d: ReplyDetails = details(item).unwrap_or_default();
-            let target = out.iter_mut().rev().find_map(|i| match i {
-                Item::Talk(t) => {
-                    let fits = match &d.in_reply_to {
-                        Some(id) => t.message_ids.contains(id),
-                        // An older session without `inReplyTo`: the latest message to this
-                        // captain it has not answered yet.
-                        None => !d.catch_up && t.waiting().iter().any(|(c, _)| *c == d.captain_id),
-                    };
-                    fits.then_some(t)
-                }
-                _ => None,
-            });
-            match target {
-                Some(t) => {
-                    t.touch(time);
-                    t.replies.push((item, d));
-                }
-                None => {
-                    let mut t = Talk::new(&item.entry_id, time);
-                    t.replies.push((item, d));
-                    out.push(Item::Talk(t));
-                }
-            }
-        }
+        "helm-reply" => place_reply(out, item),
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             if let Some(card) = needs::card(&d, live)
@@ -334,6 +334,11 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
             let text = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
+            if d.lifecycle.is_some()
+                && let (Some(captain), Some(thread)) = (d.captain_id.as_deref(), d.thread_id.as_deref())
+            {
+                attach_thread(out, captain, thread);
+            }
             if !shows_note(&d.level, d.lifecycle.as_deref()) {
                 return;
             }
@@ -345,6 +350,86 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         }
         _ => {}
     }
+}
+
+fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
+    let time = item.timestamp.as_str();
+    let d: ReplyDetails = details(item).unwrap_or_default();
+    let target = out.iter().rposition(|i| match i {
+        Item::Talk(t) => match &d.in_reply_to {
+            Some(id) => t.message_ids.contains(id),
+            // An older session without `inReplyTo`: the latest message to this captain it has
+            // not answered yet.
+            None => !d.catch_up && t.waiting().iter().any(|(c, _)| *c == d.captain_id),
+        },
+        _ => false,
+    });
+    let at = match target {
+        Some(at) => at,
+        None => {
+            out.push(Item::Talk(Talk::new(&item.entry_id, time)));
+            out.len() - 1
+        }
+    };
+    let Item::Talk(t) = &mut out[at] else { return };
+    t.touch(time);
+    let md = if d.text.is_empty() { item.text.as_str() } else { d.text.as_str() };
+    for id in mentioned_threads(md, &d.captain_id) {
+        t.add_thread(&id);
+    }
+    t.replies.push((item, d));
+}
+
+/// A crew lifecycle notice names its thread: the thread belongs to the latest talk with its
+/// captain at the time, unless an earlier talk already has it (a thread that started for one
+/// request and finished after the next one began stays with the first).
+fn attach_thread(out: &mut [Item<'_>], captain_id: &str, thread_id: &str) {
+    let known = out.iter().any(|i| matches!(i, Item::Talk(t) if t.threads.iter().any(|x| x == thread_id)));
+    if known {
+        return;
+    }
+    let found = out.iter_mut().rev().find_map(|i| match i {
+        Item::Talk(t) if t.involves(captain_id) => Some(t),
+        _ => None,
+    });
+    if let Some(t) = found {
+        t.add_thread(thread_id);
+    }
+}
+
+/// A crew thread's id, not a captain's own thread (`<captain>-captain`).
+pub fn is_crew_thread(id: &str) -> bool {
+    !id.is_empty() && !id.ends_with("-captain")
+}
+
+/// The crew thread ids a captain's reply names: `<captainId>-<n>`, as helmd allocates them
+/// (`allocateThreadId`), standing alone (not inside a longer word or path). In order, once each.
+pub fn mentioned_threads(md: &str, captain_id: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if captain_id.is_empty() {
+        return out;
+    }
+    let prefix = format!("{captain_id}-");
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let mut from = 0;
+    while let Some(i) = md[from..].find(&prefix) {
+        let start = from + i;
+        let after = start + prefix.len();
+        from = after;
+        if md[..start].chars().next_back().is_some_and(word) {
+            continue;
+        }
+        let digits: String = md[after..].chars().take_while(char::is_ascii_digit).collect();
+        let end = after + digits.len();
+        if digits.is_empty() || md[end..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let id = format!("{prefix}{digits}");
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// How much a note asks of the user: its `level`, and a crew lifecycle's own word (a crew
@@ -389,6 +474,82 @@ pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> b
             None => ci.state == ItemState::Open,
         }
     })
+}
+
+// ---------------------------------------------------------------- done or still going
+
+/// What is still going on, from live state: crew threads that run (or wait on an answer) and
+/// open needs-you or command items. [`Work::of`] reads it from the app.
+#[derive(Debug, Default)]
+pub struct Work {
+    /// Crew threads running, queued or waiting on an answer.
+    pub running: HashSet<String>,
+    /// Open items that name a crew thread.
+    pub open_threads: HashSet<String>,
+    /// Captains with an open item that names no thread (it holds the captain's latest talk).
+    pub open_captains: HashSet<String>,
+}
+
+impl Work {
+    pub fn of(s: &App) -> Work {
+        let mut w = Work::default();
+        // `activity` lists every thread that runs now (and queued ones), for all captains.
+        for a in s.activity.iter().filter(|a| a.role != "captain") {
+            w.running.insert(a.thread_id.clone());
+        }
+        // Crew lists of captains the app has loaded (the captain view): their states.
+        for got in s.captains.values() {
+            for t in got.crew_threads.iter().filter(|t| matches!(t.state.as_str(), "running" | "needs_input")) {
+                w.running.insert(t.id.clone());
+            }
+        }
+        for c in s.captain_digests().iter().filter(|c| c.state != "archived") {
+            for item in &c.digest.needs_you {
+                // A command that ran, failed or was declined no longer waits on anyone.
+                let open = item.command.as_ref().is_none_or(|cmd| matches!(command::phase(cmd), Phase::Proposed | Phase::Running));
+                if !open {
+                    continue;
+                }
+                match item.thread_id.as_deref().filter(|t| is_crew_thread(t)) {
+                    Some(t) => w.open_threads.insert(t.to_string()),
+                    None => w.open_captains.insert(c.captain_id.clone()),
+                };
+            }
+        }
+        w
+    }
+
+    /// Whether something of this talk still goes on: one of its crew threads runs or has an open
+    /// item, or `captain_open` (an open item of a captain whose latest talk this is).
+    fn busy(&self, t: &Talk<'_>, captain_open: bool) -> bool {
+        captain_open || t.threads.iter().any(|id| self.running.contains(id) || self.open_threads.contains(id))
+    }
+}
+
+/// The talks that show as one compact row until opened, by key. A talk is *done* when its reply
+/// has come without a failure ([`Talk::finished`]) and nothing of it still goes on ([`Work`]);
+/// done talks are compact. The newest talk stays a full card, and so does one still going on.
+/// On older days a talk that never got its reply is compact too (it is stale, not in progress).
+pub fn compact_talks(items: &[Item<'_>], work: &Work, newest_day: Option<i64>, offset: i64) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut latest_of: HashSet<String> = HashSet::new();
+    let mut newest = true;
+    for item in items.iter().rev() {
+        let Item::Talk(t) = item else { continue };
+        // An open item without a thread holds its captain's latest talk.
+        let mut captain_open = false;
+        for (id, _) in talk_people(t) {
+            if work.open_captains.contains(&id) && latest_of.insert(id) {
+                captain_open = true;
+            }
+        }
+        let today = newest_day.is_none() || day_of(&t.last, offset) == newest_day;
+        if !newest && !work.busy(t, captain_open) && (t.finished() || !today) {
+            out.insert(t.key.clone());
+        }
+        newest = false;
+    }
+    out
 }
 
 // ---------------------------------------------------------------- text and time
@@ -532,6 +693,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
     let offset = local_offset();
     let today = day(needs::now(), offset);
     let newest_day = items.last().and_then(|i| day_of(i.time(), offset));
+    let compact = compact_talks(&items, &Work::of(s), newest_day, offset);
     let mut list = col().key("feed-items").w_full().gap(10.0).px(28.0).py(20.0);
     if items.is_empty() && s.stream.is_none() {
         list = list.child(view::empty_dispatch(s, k));
@@ -543,8 +705,13 @@ pub fn pane(s: &App, k: &Kit) -> El {
             list = list.child(day_header(k, d, today));
             shown = Some(d);
         }
-        // The newest day reads as cards, older days as one-line rows; a click flips one.
-        let card = (d.is_none() || d == newest_day) != s.feed.is_open(item.key());
+        // Talks: done ones are compact rows, the rest cards ([`compact_talks`]). Other items: the
+        // newest day reads as cards, older days as one-line rows. A click flips one.
+        let default_card = match item {
+            Item::Talk(t) => !compact.contains(&t.key),
+            _ => d.is_none() || d == newest_day,
+        };
+        let card = default_card != s.feed.is_open(item.key());
         list = list.child(item_view(s, k, item, card, offset));
     }
     if let Some(stream) = &s.stream {
@@ -585,7 +752,7 @@ fn day_header(k: &Kit, d: i64, today: i64) -> El {
 fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
     match item {
         Item::Talk(t) if card => talk_card(s, k, t, offset),
-        Item::Talk(t) => talk_line(s, k, t, offset),
+        Item::Talk(t) => talk_line(k, t, offset),
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
         Item::Lines(l) => lines_view(k, l, s.feed.is_open(item.key()), offset),
     }
@@ -628,25 +795,130 @@ fn talk_headline(t: &Talk<'_>) -> String {
     }
 }
 
-/// A talk as one line: ↩ who · You: … — headline · time. A click opens it as a card.
-fn talk_line(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
-    let key = t.key.clone();
-    let mut words = String::new();
-    if let Some(m) = &t.message {
-        words.push_str(&format!("You: {} — ", view::one_line(m, 80)));
-    }
-    words.push_str(&talk_headline(t));
-    let (mark, ink) = if t.replies.iter().any(|(_, d)| d.error.is_some()) { ("!", k.c.warning.icon) } else { ("↩", k.c.text_accent) };
-    let _ = s;
-    compact_row(k, format!("feed-{key}"), mark, ink, &talk_title(t), &words, &clock(&t.last, offset))
+/// A crew thread's id as a small chip; a click opens the thread.
+pub(crate) fn thread_chip(k: &Kit, key: String, id: &str) -> El {
+    let tid = id.to_string();
+    row()
+        .key(key)
         .role("button")
-        .label(format!("Open: {}", view::one_line(&words, 80)))
-        .on_press(move |s: &mut App| s.feed.toggle_open(&key))
+        .label(format!("Open thread {id}"))
+        .help(format!("Open thread {id}"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .px(6.0)
+        .py(1.0)
+        .radius(5.0)
+        .border(1.0, k.c.border_weak)
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| s.open_thread(&tid))
+        .child(text(id.to_string()).font(k.ty.small.mono()).color(k.c.text_muted))
 }
 
-/// A one-line row: mark, who, what, time.
-fn compact_row(k: &Kit, key: String, mark: &str, ink: Color, who: &str, what: &str, time: &str) -> El {
+/// Up to three thread chips, then "+2"; None for none.
+pub(crate) fn thread_chips(k: &Kit, key: &str, ids: &[String]) -> Option<El> {
+    if ids.is_empty() {
+        return None;
+    }
+    let mut r = row().key(format!("{key}-threads")).gap(4.0).center_y();
+    for id in ids.iter().take(3) {
+        r = r.child(thread_chip(k, format!("{key}-thread-{id}"), id));
+    }
+    if ids.len() > 3 {
+        r = r.child(text(format!("+{}", ids.len() - 3)).font(k.ty.small).color(k.c.text_faint).help(ids[3..].join(", ")));
+    }
+    Some(r)
+}
+
+/// The action a talk's reply took, in one line: its headline, else what is still awaited.
+fn talk_action(t: &Talk<'_>) -> String {
+    talk_headline(t)
+}
+
+/// A done talk as a compact row: ▸, "You: request" over "→ what was done", the thread chips,
+/// who and when. A click (or the chevron) opens the full card; a chip opens its thread, and with
+/// no crew thread the captain's name opens the captain's thread.
+fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
+    let key = t.key.clone();
+    let fkey = format!("feed-{key}");
+    let action = talk_action(t);
+    let mut what = col().gap(2.0).grow(1.0).shrink().min_w(0.0);
+    if let Some(m) = &t.message {
+        let mut you = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(text("You:").font(k.ty.small_medium).color(k.c.text_faint))
+            .child(ui::line(text(view::one_line(m, 160)).key(format!("{fkey}-request")).font(k.ty.small).color(k.c.text_base)).grow(1.0));
+        if !t.images.is_empty() {
+            you = you.child(images_mark(k, t.images.len()));
+        }
+        what = what.child(you);
+    }
+    let (arrow, ink) = if t.failed() { ("!", k.c.warning.icon) } else { ("→", k.c.text_accent) };
+    what = what.child(
+        row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(text(arrow).font(k.ty.small_medium).color(ink))
+            .child(ui::line(text(action.clone()).key(format!("{fkey}-action")).font(k.ty.small).color(k.c.text_muted)).grow(1.0)),
+    );
+    let mut r = row()
+        .key(fkey.clone())
+        .role("button")
+        .label(format!("Expand: {}", view::one_line(&action, 80)))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .w_full()
+        .gap(8.0)
+        .px(14.0)
+        .py(6.0)
+        .radius(8.0)
+        .center_y()
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| s.feed.toggle_open(&key))
+        .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
+        .child(what);
+    let threads = &t.threads;
+    if let Some(chips) = thread_chips(k, &fkey, threads) {
+        r = r.child(chips);
+    }
+    let who = text(talk_title(t)).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink();
+    let captain_thread = t.replies.iter().map(|(_, d)| d.thread_id.clone()).find(|id| !id.is_empty());
+    r = match captain_thread.filter(|_| threads.is_empty()) {
+        Some(id) => r.child(
+            row()
+                .key(format!("{fkey}-open"))
+                .role("button")
+                .label("Open thread")
+                .help(format!("Open thread {id}"))
+                .cursor(rune::Cursor::Pointer)
+                .px(4.0)
+                .radius(4.0)
+                .hover_fill(k.c.surface_raised_hover)
+                .shrink()
+                .on_press(move |s: &mut App| s.open_thread(&id))
+                .child(who),
+        ),
+        None => r.child(who),
+    };
+    r.child(text(clock(&t.last, offset)).font(k.ty.small).color(k.c.text_faint))
+}
+
+/// "Has 2 images": an image icon and the count (an emoji would need a font the app lacks).
+fn images_mark(k: &Kit, n: usize) -> El {
     row()
+        .gap(3.0)
+        .center_y()
+        .help(if n == 1 { "1 image".to_string() } else { format!("{n} images") })
+        .child(rune::icon(&glyphs::FILE_IMAGE, 12.0).color(k.c.icon_muted))
+        .child(text(n.to_string()).font(k.ty.small).color(k.c.text_faint))
+}
+
+/// A one-line row: mark, who, what, thread chips, time.
+fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what: &str, threads: &[String], time: &str) -> El {
+    let chips = thread_chips(k, &key, threads);
+    let r = row()
         .key(key)
         .w_full()
         .gap(8.0)
@@ -657,12 +929,16 @@ fn compact_row(k: &Kit, key: String, mark: &str, ink: Color, who: &str, what: &s
         .hover_fill(k.c.surface_raised_hover)
         .child(text(mark.to_string()).font(k.ty.small_medium).color(ink).w(12.0))
         .child(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink())
-        .child(ui::line(text(what.to_string()).font(k.ty.small).color(k.c.text_muted)).grow(1.0))
-        .child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
+        .child(ui::line(text(what.to_string()).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
+    let r = match chips {
+        Some(c) => r.child(c),
+        None => r,
+    };
+    r.child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
 /// The top line of a card: avatar, who, what happened, time; a click on the empty part folds it.
-fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, extra: Option<String>, time: &str) -> El {
+fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, chips: Option<El>, time: &str) -> El {
     let mut r = row()
         .w_full()
         .gap(6.0)
@@ -671,10 +947,11 @@ fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, extra: Option<Stri
         .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
         .child(text("·").font(k.ty.small).color(k.c.text_faint))
         .child(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink));
-    if let Some(x) = extra {
-        r = r.child(text("·").font(k.ty.small).color(k.c.text_faint)).child(ui::line(text(x).font(k.ty.small).color(k.c.text_faint)));
+    r = r.child(el().grow(1.0));
+    if let Some(c) = chips {
+        r = r.child(c);
     }
-    r.child(el().grow(1.0)).child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
+    r.child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
 fn small_button(label: &str, variant: ButtonVariant) -> Button {
@@ -688,7 +965,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let full = s.feed.full(&t.key);
     let people = talk_people(t);
     let waiting = t.waiting();
-    let failed = t.replies.iter().any(|(_, d)| d.error.is_some()) || t.helm_said().any(|i| i.stop_reason.is_some() && !i.network);
+    let failed = t.failed();
     let (kind, kind_ink) = if failed {
         ("needs a look", k.c.warning.icon)
     } else if !t.replies.is_empty() {
@@ -701,7 +978,8 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         ("sent", k.c.text_faint)
     };
     let thread = t.replies.iter().map(|(_, d)| d.thread_id.as_str()).find(|id| !id.is_empty()).map(str::to_string);
-    let mut body = col().w_full().gap(8.0).child(card_meta(k, &talk_title(t), kind, kind_ink, None, &clock(&t.last, offset)));
+    let mut body =
+        col().w_full().gap(8.0).child(card_meta(k, &talk_title(t), kind, kind_ink, thread_chips(k, &key, &t.threads), &clock(&t.last, offset)));
     if let Some(m) = &t.message {
         let mut you = row()
             .key(format!("{key}-you"))
@@ -711,7 +989,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .child(text("You:").font(k.ty.small_medium).color(k.c.text_faint))
             .child(ui::line(text(view::one_line(m, 240)).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
         if !t.images.is_empty() {
-            you = you.child(text(format!("�� {}", t.images.len())).font(k.ty.small).color(k.c.text_faint));
+            you = you.child(images_mark(k, t.images.len()));
         }
         body = body.child(you);
         let routed: Vec<String> = t.routes.iter().map(view::route_label).collect();
@@ -899,7 +1177,15 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
         (None, ItemState::Open) => ("⚑", k.c.warning.icon),
         (None, st) => view::state_mark(k, st),
     };
-    compact_row(k, key, mark, ink, &d.captain_name, &format!("{what}{more} — {status}"), &clock(&item.timestamp, offset))
+    let mut threads: Vec<String> = Vec::new();
+    for x in &d.items {
+        if let Some(t) = x.thread_id.as_deref().filter(|t| is_crew_thread(t) && card.items.iter().any(|ci| ci.id == x.id))
+            && !threads.iter().any(|y| y == t)
+        {
+            threads.push(t.to_string());
+        }
+    }
+    compact_row(k, key, (mark, ink), &d.captain_name, &format!("{what}{more} — {status}"), &threads, &clock(&item.timestamp, offset))
         .role("button")
         .label(format!("Show the card: {what}"))
         .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
@@ -920,7 +1206,8 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
         let x = &l.lines[0];
         let (mark, ink) = line_mark(x);
         let who = if l.kind == LinesKind::Crew { "Crew" } else { "Helm" };
-        let mut r = compact_row(k, key, mark, ink, who, &plain(&x.text), &time);
+        let threads: Vec<String> = x.thread_id.iter().filter(|t| is_crew_thread(t)).cloned().collect();
+        let mut r = compact_row(k, key, (mark, ink), who, &plain(&x.text), &threads, &time);
         if let Some(id) = x.thread_id.clone() {
             r = r.role("button").label(format!("Open thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
         }
@@ -934,7 +1221,7 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     };
     let summary = l.lines.iter().rev().take(3).map(|x| view::one_line(&plain(&x.text), 60)).collect::<Vec<_>>().join(" · ");
     let fk = first.clone();
-    let head = compact_row(k, format!("{key}-head"), mark, ink, who, &format!("{} {noun}: {summary}", l.lines.len()), &time)
+    let head = compact_row(k, format!("{key}-head"), (mark, ink), who, &format!("{} {noun}: {summary}", l.lines.len()), &[], &time)
         .role("button")
         .label(format!("{} {noun}", if open { "Hide the" } else { "Show the" }))
         .on_press(move |s: &mut App| s.feed.toggle_open(&fk));
@@ -950,8 +1237,12 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
                 .pr(14.0)
                 .py(2.0)
                 .child(text(m).font(k.ty.small_medium).color(ink).w(12.0))
-                .child(ui::line(text(plain(&x.text)).font(k.ty.small).color(k.c.text_faint)).grow(1.0))
-                .child(text(clock(&x.time, offset)).font(k.ty.small).color(k.c.text_faint));
+                .child(ui::line(text(plain(&x.text)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
+            let ids: Vec<String> = x.thread_id.iter().filter(|t| is_crew_thread(t)).cloned().collect();
+            if let Some(chips) = thread_chips(k, &format!("feed-line-{}", x.key), &ids) {
+                r = r.child(chips);
+            }
+            r = r.child(text(clock(&x.time, offset)).font(k.ty.small).color(k.c.text_faint));
             if let Some(id) = x.thread_id.clone() {
                 r = r.role("button").label(format!("Open thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
             }
@@ -1029,6 +1320,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     .max_lines(2)
                     .grow(1.0),
             )
+            .children(n.item.thread_id.as_deref().filter(|t| is_crew_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
             .child(ui::line(text(age.clone()).font(k.ty.small).color(k.c.text_faint)).max_w(140.0))
     };
     let mut r = col().key(key.clone()).w_full().gap(6.0).px(6.0).py(4.0).radius(8.0);
@@ -1393,6 +1685,159 @@ mod tests {
         s.quick_answer(&cid, &iid, &label);
         let p = s.need.as_ref().unwrap();
         assert!(p.quiet && p.option.as_deref() == Some(label.as_str()));
+    }
+
+    #[test]
+    fn thread_ids_come_from_lifecycle_notices_and_the_reply() {
+        let n = |id: &str, t: &str, l: &str, captain: &str, thread: &str| {
+            helm(id, t, "helm-notice", json!({ "level": "info", "text": id, "captainId": captain, "threadId": thread, "lifecycle": l }))
+        };
+        let items = [
+            routed("r1", "2026-11-24T17:30:00Z", "m1", "board", "fix the test"),
+            n("n1", "2026-11-24T17:31:00Z", "started", "board", "board-4"),
+            routed("r2", "2026-11-24T17:32:00Z", "m2", "docs", "update the guide"),
+            n("n2", "2026-11-24T17:33:00Z", "started", "docs", "docs-2"),
+            // Board's thread finishes after Docs' talk began: it stays with Board's talk.
+            n("n3", "2026-11-24T17:34:00Z", "finished", "board", "board-4"),
+            reply("p1", "2026-11-24T17:35:00Z", "board", Some("m1"), "Fixed in board-4; board-40x is not an id, nor is `docs-2`, but board-5 is."),
+            n("n4", "2026-11-24T17:36:00Z", "started", "ops", "ops-1"),
+        ];
+        let f = feed(&items);
+        let threads: Vec<(&str, Vec<String>)> = f
+            .iter()
+            .filter_map(|i| match i {
+                Item::Talk(t) => Some((t.key.as_str(), t.threads.clone())),
+                _ => None,
+            })
+            .collect();
+        // ops-1 has no talk with Ops to join: no chip anywhere. A captain's thread is no crew thread.
+        assert_eq!(threads, [("r2", vec!["docs-2".to_string()]), ("r1", vec!["board-4".to_string(), "board-5".to_string()])]);
+        assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", "helm"), ["helm-19", "helm-20"]);
+        assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", "helm").is_empty());
+        assert!(!is_crew_thread("board-captain") && is_crew_thread("board-3"));
+    }
+
+    #[test]
+    fn done_talks_are_compact_and_open_work_keeps_a_card() {
+        let items = [
+            routed("r1", "2026-11-24T17:30:00Z", "m1", "board", "fix the test"),
+            notice("n1", "2026-11-24T17:31:00Z", Some("started"), "board-4 started"),
+            reply("p1", "2026-11-24T17:32:00Z", "board", Some("m1"), "Started board-4."),
+            routed("r2", "2026-11-24T17:33:00Z", "m2", "docs", "update the guide"),
+            reply("p2", "2026-11-24T17:34:00Z", "docs", Some("m2"), "Done."),
+            routed("r3", "2026-11-24T17:35:00Z", "m3", "ops", "renew the cert"),
+            reply("p3", "2026-11-24T17:36:00Z", "ops", Some("m3"), "Renewed."),
+            // Not answered yet, today: in progress.
+            routed("r4", "2026-11-24T17:37:00Z", "m4", "docs", "and the changelog"),
+            routed("r5", "2026-11-24T17:38:00Z", "m5", "ops", "thanks"),
+            reply("p5", "2026-11-24T17:39:00Z", "ops", Some("m5"), "You're welcome."),
+        ];
+        let f = feed(&items);
+        let day = day_of("2026-11-24T17:39:00Z", 0);
+        let compact = |w: &Work| {
+            let mut v: Vec<String> = compact_talks(&f, w, day, 0).into_iter().collect();
+            v.sort();
+            v
+        };
+        // Nothing runs: every answered talk but the newest is compact; the waiting one is a card.
+        assert_eq!(compact(&Work::default()), ["r1", "r2", "r3"]);
+        // board-4 still runs, or waits on an open item: its talk stays a card.
+        let running = Work { running: ["board-4".to_string()].into(), ..Default::default() };
+        assert_eq!(compact(&running), ["r2", "r3"]);
+        let asking = Work { open_threads: ["board-4".to_string()].into(), ..Default::default() };
+        assert_eq!(compact(&asking), ["r2", "r3"]);
+        // Ops has an open item with no thread: it holds Ops' latest talk only (the newest, r5).
+        let ops = Work { open_captains: ["ops".to_string()].into(), ..Default::default() };
+        assert_eq!(compact(&ops), ["r1", "r2", "r3"]);
+        let docs = Work { open_captains: ["docs".to_string()].into(), ..Default::default() };
+        assert_eq!(compact(&docs), ["r1", "r2", "r3"], "it holds docs' latest talk, r4, not r2");
+        // A failed reply is no done talk.
+        let failed = [
+            routed("r1", "2026-11-24T17:30:00Z", "m1", "board", "fix"),
+            helm(
+                "p1",
+                "2026-11-24T17:31:00Z",
+                "helm-reply",
+                json!({ "captainId": "board", "captainName": "board", "inReplyTo": "m1", "error": "boom" }),
+            ),
+            routed("r2", "2026-11-24T17:32:00Z", "m2", "docs", "hi"),
+        ];
+        let f2 = feed(&failed);
+        assert!(compact_talks(&f2, &Work::default(), day, 0).is_empty());
+        // On an older day an unanswered talk is stale, not in progress: compact.
+        let old = [routed("r1", "2026-11-20T17:30:00Z", "m1", "board", "fix"), routed("r2", "2026-11-24T17:32:00Z", "m2", "docs", "hi")];
+        let f3 = feed(&old);
+        assert_eq!(compact_talks(&f3, &Work::default(), day, 0).into_iter().collect::<Vec<_>>(), ["r1"]);
+    }
+
+    #[test]
+    fn work_reads_running_threads_and_open_items() {
+        let mut s = App::default();
+        crate::sample::feed(&mut s);
+        let w = Work::of(&s);
+        // n1 asks about board-3; n2 (answered, no thread) still waits on Board.
+        assert!(w.open_threads.contains("board-3"), "{w:?}");
+        assert!(w.open_captains.contains("board"), "{w:?}");
+    }
+
+    fn scene(f: fn(&mut App)) -> rune::Runtime<App> {
+        use rune::{Env, Runtime};
+        let mut s = App::default();
+        f(&mut s);
+        // Tall enough that the whole sample feed is on screen (clicks land on what is drawn).
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 3000.0), Env::new(true, 1.0));
+        for _ in 0..4 {
+            rt.frame(0.5);
+        }
+        rt
+    }
+
+    fn click(rt: &mut rune::Runtime<App>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..3 {
+            rt.frame(1.0 / 30.0);
+        }
+    }
+
+    #[test]
+    fn a_done_talk_is_one_row_that_expands_and_opens_its_thread() {
+        let mut rt = scene(crate::sample::feed);
+        // Docs' changelog talk: done (docs-2 finished, nothing open), so a compact row with its chip.
+        assert!(rt.find("feed-g1-request").is_some() && rt.find("feed-g1-action").is_some(), "compact row");
+        assert!(rt.find("feed-g1-actions").is_none(), "no reply button while compact");
+        assert!(rt.find("feed-g1-thread-docs-2").is_some(), "the thread chip");
+        // Board's talk still has an open item about board-3: a full card, with its chips too.
+        assert!(rt.find("feed-f1-actions").is_some(), "board's talk is a card");
+        assert!(rt.find("feed-f1-thread-board-3").is_some());
+        // The pinned needs-you item names its thread.
+        assert!(rt.find("need-board-n1-chip").is_some());
+        // The newest talk is a card; Docs' answer before it is done, so a row.
+        assert!(rt.find("feed-p4-actions").is_some());
+        assert!(rt.find("feed-f11-action").is_some());
+        // A click on the row expands it into today's card; the chevron is on the row.
+        assert!(rt.find("feed-g1-expand").is_some());
+        click(&mut rt, "feed-g1-action");
+        assert!(rt.find("feed-g1-actions").is_some(), "expanded");
+        assert!(rt.find("feed-g1-request").is_none());
+        // The chip opens the thread.
+        let mut rt = scene(crate::sample::feed);
+        click(&mut rt, "feed-g1-thread-docs-2");
+        assert_eq!(rt.state.thread.as_ref().map(|t| t.id.as_str()), Some("docs-2"));
+        assert!(!rt.state.feed.is_open("g1"), "the chip does not also expand the row");
+    }
+
+    #[test]
+    fn no_glyph_the_font_lacks() {
+        // The image count was an emoji (U+1F5BC) the app's font has no glyph for.
+        for src in [include_str!("feed.rs"), include_str!("view.rs")] {
+            assert!(!src.chars().any(|c| c as u32 > 0xFFFF || c == '\u{FFFD}'), "an astral-plane character (emoji)");
+        }
+        let d = RoutedDetails { captain_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };
+        assert_eq!(view::route_label(&d), "→ Helm · Dispatch model · 1 image");
     }
 
     /// The whole pane, as the user sees it: the sample scenes draw, the pinned strip holds the
