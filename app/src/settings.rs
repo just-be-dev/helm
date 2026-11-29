@@ -349,6 +349,7 @@ fn candidate_text(c: &ClassifierCandidateStatus) -> (String, bool) {
             let from = match c.source.as_deref() {
                 Some("environment") => "helmd's environment",
                 Some("login") => "/login",
+                Some("oauth") => "helm cloudflare login",
                 _ => "Settings",
             };
             (format!("credentials set ({from})"), true)

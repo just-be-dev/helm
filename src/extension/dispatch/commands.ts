@@ -609,6 +609,7 @@ export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandCont
 	const description = await classifier.describe?.();
 	if (description?.model) {
 		lines.push(`classifier: ${description.model} via ${description.endpoint ?? "?"}`);
+		if (description.auth) lines.push(`classifier auth: ${description.auth}`);
 	} else {
 		lines.push("classifier: none available; messages without an @address go to the Dispatch model");
 	}

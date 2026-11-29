@@ -4,7 +4,8 @@
  * Checks: Node for the CLI and for helmd, the `pi` found and its version, the extension entry,
  * HELM_HOME and config.json, the socket path, whether helmd answers (and its version), the
  * configured models in `pi --list-models`, and which classifier credentials exist
- * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), and, when
+ * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), how Workers
+ * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
  * charters exist, each charter's readiness for the configured captain and crew models.
  */
 
@@ -21,6 +22,7 @@ import { charterAgentDir, readCharters } from "../store/charters.ts";
 import { effectiveProjectsRoot } from "../daemon/projects.ts";
 import { loadConfig } from "../store/config.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
+import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
 import { findPi, piVersion, run } from "./pi.ts";
 
@@ -198,6 +200,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 
 		const ready: string[] = [];
 		const missing: string[] = [];
+		const cfMode = cloudflareAuthSummary(io.env).mode;
 		for (const provider of classifierProviders(config.router.classifiers)) {
 			const check = await run(pi, ["auth", "check", "--provider", provider, "--json"], {
 				env: { ...io.env, PI_OFFLINE: "1" },
@@ -209,7 +212,9 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 			} catch {
 				// not JSON: keep unknown
 			}
-			(status === "ready" ? ready : missing).push(`${provider} (${status})`);
+			if (status !== "ready" && provider === "cloudflare-workers-ai" && cfMode === "oauth")
+				status = "ready, OAuth login";
+			(status.startsWith("ready") ? ready : missing).push(`${provider} (${status})`);
 		}
 		add(
 			"classifier credentials",
@@ -218,6 +223,10 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 				? `ready: ${ready.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""}`
 				: `none (${missing.join(", ")}): every message escalates to the Dispatch model`,
 		);
+	}
+	if (classifierProviders(config.router.classifiers).includes("cloudflare-workers-ai")) {
+		const cf = cloudflareAuthSummary(io.env);
+		add("cloudflare auth", cf.ok ? "ok" : "warn", `${cf.mode}: ${cf.detail}`);
 	}
 	if (pi) checks.push(...(await charterChecks(io, pi, config)));
 	const gateway = [

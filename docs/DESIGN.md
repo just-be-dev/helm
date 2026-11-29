@@ -430,7 +430,12 @@ Requests to Clef go through **Cloudflare AI Gateway** when `CLOUDFLARE_GATEWAY_I
 gateway Helm also sends `cf-aig-authorization: Bearer <CLOUDFLARE_GATEWAY_TOKEN>`, or, without
 that variable, the `cf-aig-authorization` header Pi resolves for a stored `cloudflare-ai-gateway`
 credential (Pi's own gateway provider sends that credential's API key there). **Not verified
-live**, like the rest of this path. *Decided in WP3:* no base
+live**, like the rest of this path. *Cloudflare login:* `helm cloudflare login` (Authorization Code
+with PKCE against a user-created public OAuth client, `cloudflare.oauth.clientId`) stores an OAuth
+credential as `helm-cloudflare-oauth` in Pi's `auth.json` with the chosen account; when it is usable
+the classifier passes its access token as the Workers AI request's API key (Bearer) and its account
+as `CLOUDFLARE_ACCOUNT_ID`, refreshing under Pi's lock, and falls back to the API key otherwise
+(`src/daemon/settings/cloudflare-oauth.ts`, guide "Cloudflare login"). *Decided in WP3:* no base
 URL override and no direct client. Pi 1.5.2's Workers AI classifier transport posts
 `{ model, input }` to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`, which
 is AI Gateway's universal endpoint; Cloudflare routes a request through a gateway when it

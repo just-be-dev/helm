@@ -258,7 +258,7 @@ describe("classifier: PiRegistryClassifier", () => {
 			]),
 			"no classifier available: cloudflare-workers-ai/@cf/cloudflare/clef-flash (no credentials), " +
 				"cloudflare-workers-ai/@cf/cloudflare/clef (no credentials), typesafe/jev-latest (no credentials), " +
-				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID, or TYPESAFE_API_KEY " +
+				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login), or TYPESAFE_API_KEY " +
 				"in Dispatch's environment or in the Helm app's Settings",
 		);
 		assert.equal(unavailableReason([]), "no classifier available (router.classifiers is empty)");
@@ -413,5 +413,92 @@ describe("classifier: Pi's Workers AI transport through AI Gateway (recorded sha
 		assert.equal(addClefSelector({ model: "@cf/cloudflare/clef-omni", input: {} }), undefined);
 		assert.equal(addClefSelector({ model: "typesafe/jev", input: {} }), undefined);
 		assert.equal(addClefSelector({ model: "@cf/cloudflare/clef", input: { model: "clef" } }), undefined);
+	});
+});
+
+describe("classifier: Cloudflare OAuth login", () => {
+	const token = { token: "oauth-access-FAKE", accountId: "oauth-acct", expires: Date.now() + 3600_000 };
+
+	it("sends the OAuth token as the request's API key with the login's account, for Workers AI only", async () => {
+		const registry = fakeRegistry(ok);
+		const c = new PiRegistryClassifier({
+			registry,
+			candidates: CANDIDATES,
+			timeoutMs: 1000,
+			env: {},
+			cloudflareOAuth: async () => token,
+		});
+		await c.classify(input("x"), new AbortController().signal);
+		const options = registry.calls[0]![2];
+		assert.equal(options?.apiKey, "oauth-access-FAKE");
+		assert.deepEqual(options?.env, { CLOUDFLARE_ACCOUNT_ID: "oauth-acct" });
+		assert.match((await c.describe()).auth ?? "", /Cloudflare OAuth login \(account oauth-acct\)/u);
+	});
+
+	it("makes Workers AI available with no stored API key", async () => {
+		const registry = fakeRegistry(ok, { available: false });
+		const without = new PiRegistryClassifier({ registry, candidates: CANDIDATES, timeoutMs: 1000, env: {} });
+		assert.equal(await without.classify(input("x"), new AbortController().signal), undefined);
+		const c = new PiRegistryClassifier({
+			registry: fakeRegistry(ok, { available: false }),
+			candidates: CANDIDATES,
+			timeoutMs: 1000,
+			env: {},
+			cloudflareOAuth: async () => token,
+		});
+		assert.equal((await c.classify(input("x"), new AbortController().signal))?.label, "clef");
+	});
+
+	it("falls back to the API key when there is no login or its refresh fails", async () => {
+		for (const cloudflareOAuth of [
+			async () => undefined,
+			async () => {
+				throw new Error("token endpoint answered 400 invalid_grant");
+			},
+		]) {
+			const registry = fakeRegistry(ok);
+			const c = new PiRegistryClassifier({
+				registry,
+				candidates: CANDIDATES,
+				timeoutMs: 1000,
+				env: {},
+				cloudflareOAuth,
+			});
+			assert.equal((await c.classify(input("x"), new AbortController().signal))?.label, "clef");
+			assert.equal(registry.calls[0]![2]?.apiKey, undefined, "Pi's stored API key is used");
+			assert.match((await c.describe()).auth ?? "", /^Cloudflare API key/u);
+		}
+	});
+
+	it("reaches Pi's real Workers AI transport as Authorization: Bearer on the login's account", async () => {
+		const requests: Array<{ url: string; headers: Record<string, string> }> = [];
+		const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+			requests.push({ url: String(url), headers: init?.headers as Record<string, string> });
+			return jsonResponse({
+				success: true,
+				result: {
+					model: "clef-flash",
+					answers: { route: { type: "choice", choice: "board", probabilities: { board: 0.9 }, confidence: 0.9 } },
+				},
+			});
+		}) as typeof fetch;
+		const models = createModels();
+		models.setProvider(cloudflareWorkersAIProvider());
+		const registry: ClassifierRegistry = {
+			findOfType: (_t, provider, id) => models.getModelOfType("classifier", provider, id),
+			getAvailableOfType: async () => [],
+			classify: (model, context, options) => models.classify(model, context, { ...options, fetch: fetchImpl }),
+		};
+		const c = new PiRegistryClassifier({
+			registry,
+			candidates: ["cloudflare-workers-ai/@cf/cloudflare/clef-flash"],
+			timeoutMs: 2000,
+			env: {},
+			cloudflareOAuth: async () => token,
+		});
+		const scores = await c.classify(input("x"), new AbortController().signal);
+		assert.equal(scores?.probabilities.board, 0.9);
+		assert.equal(requests[0]?.url, "https://api.cloudflare.com/client/v4/accounts/oauth-acct/ai/run");
+		assert.equal(requests[0]?.headers.authorization, "Bearer oauth-access-FAKE");
 	});
 });

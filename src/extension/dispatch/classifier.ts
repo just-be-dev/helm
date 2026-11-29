@@ -16,6 +16,12 @@
  * sends that credential's API key there). Unverified live: this machine has no Cloudflare
  * credentials.
  *
+ * Cloudflare OAuth (`helm cloudflare login`, `src/daemon/settings/cloudflare-oauth.ts`): when the
+ * `cloudflareOAuth` option yields a token, Workers AI calls carry it as the request's API key (Pi
+ * sends it as `Authorization: Bearer …`) with the login's account id, and a Workers AI model
+ * counts as available even with no API key stored. Without a login, or when its refresh fails,
+ * Pi's own credentials (API key + account id) are used as before.
+ *
  * Failure is a supported state: no model, no credentials, a timeout, an error answer, or a
  * malformed one all make `classify` return `undefined`, and the router escalates.
  */
@@ -29,6 +35,7 @@ import type {
 	JsonObject,
 	ModelsClassifierOptions,
 } from "@earendil-works/pi-ai";
+import type { FreshToken } from "../../daemon/settings/cloudflare-oauth.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
 import { classifierLabels, type RouteCaptain, type RouteScores } from "./router.ts";
@@ -101,6 +108,8 @@ export interface ClassifierDescription {
 	model?: string;
 	/** Where requests go, e.g. "AI Gateway my-gw (…/ai/run, cf-aig-gateway-id)". */
 	endpoint?: string;
+	/** How the chosen model authenticates, e.g. "Cloudflare OAuth login (account 0123…)". */
+	auth?: string;
 	/** Models tried and why each was skipped. */
 	tried: Array<{ model: string; status: "available" | "no-credentials" | "unknown-model" | "invalid" }>;
 }
@@ -273,7 +282,7 @@ export function addClefSelector(payload: unknown): WorkersAiRunPayload | undefin
 
 /** How a provider's classifier models get credentials in Pi (Pi's docs/models.md, "Use classifier models"). */
 const CREDENTIAL_HINTS: Record<string, string> = {
-	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID",
+	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login)",
 	openrouter: "OPENROUTER_API_KEY or /login openrouter",
 	typesafe: "TYPESAFE_API_KEY",
 	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
@@ -326,6 +335,11 @@ export interface PiRegistryClassifierOptions {
 	env?: NodeJS.ProcessEnv;
 	/** How long the chosen model is reused before availability is checked again. Default 60 s. */
 	resolveTtlMs?: number;
+	/**
+	 * A Cloudflare OAuth access token and account for Workers AI, refreshed when needed
+	 * (`cachedCloudflareToken`); undefined when there is no usable login. Throws when a refresh fails.
+	 */
+	cloudflareOAuth?: () => Promise<FreshToken | undefined>;
 }
 
 interface Resolved {
@@ -385,6 +399,29 @@ export class PiRegistryClassifier implements RouteClassifier {
 		}
 	}
 
+	/** The OAuth login's token, or undefined (no login, or it failed: `oauthError` says why). */
+	private oauthError: string | undefined;
+	private async oauthToken(): Promise<FreshToken | undefined> {
+		if (!this.options.cloudflareOAuth) return undefined;
+		try {
+			const token = await this.options.cloudflareOAuth();
+			this.oauthError = undefined;
+			return token;
+		} catch (error) {
+			this.oauthError = `Cloudflare OAuth login unusable (${errorText(error)}); run helm cloudflare login`;
+			return undefined;
+		}
+	}
+
+	/** Request options that carry the OAuth token for a Workers AI call. */
+	private async addOAuth(model: ClassifierModel<ClassifierApi>, options: ModelsClassifierOptions): Promise<void> {
+		if (model.provider !== WORKERS_AI_PROVIDER) return;
+		const token = await this.oauthToken();
+		if (!token) return;
+		options.apiKey = token.token;
+		options.env = { ...(options.env ?? {}), CLOUDFLARE_ACCOUNT_ID: token.accountId };
+	}
+
 	private async resolve(): Promise<Resolved> {
 		const ttl = this.options.resolveTtlMs ?? 60_000;
 		if (this.resolved && Date.now() - this.resolved.at < ttl) return this.resolved;
@@ -392,6 +429,8 @@ export class PiRegistryClassifier implements RouteClassifier {
 		const tried: ClassifierDescription["tried"] = [];
 		const availableByProvider = new Map<string, Set<string>>();
 		let chosen: ClassifierModel<ClassifierApi> | undefined;
+		let oauth: FreshToken | undefined;
+		let oauthChecked = false;
 		for (const candidate of this.options.candidates) {
 			const ref = parseModelRef(candidate);
 			if (!ref) {
@@ -412,6 +451,13 @@ export class PiRegistryClassifier implements RouteClassifier {
 				}
 				availableByProvider.set(ref.provider, available);
 			}
+			if (!available.has(model.id) && ref.provider === WORKERS_AI_PROVIDER) {
+				if (!oauthChecked) {
+					oauth = await this.oauthToken();
+					oauthChecked = true;
+				}
+				if (oauth) available.add(model.id);
+			}
 			if (!available.has(model.id)) {
 				tried.push({ model: candidate, status: "no-credentials" });
 				continue;
@@ -425,6 +471,10 @@ export class PiRegistryClassifier implements RouteClassifier {
 			description.model = `${chosen.provider}/${chosen.id}`;
 			description.endpoint = chosen.baseUrl;
 			if (chosen.provider === WORKERS_AI_PROVIDER) {
+				if (!oauthChecked) oauth = await this.oauthToken();
+				description.auth = oauth
+					? `Cloudflare OAuth login (account ${oauth.accountId})`
+					: `Cloudflare API key${this.oauthError ? `; ${this.oauthError}` : ""}`;
 				const gateway = await this.gatewayId();
 				if (gateway) {
 					headers[GATEWAY_HEADER] = gateway;
@@ -456,6 +506,7 @@ export class PiRegistryClassifier implements RouteClassifier {
 			const options: ModelsClassifierOptions = { signal: combined, timeoutMs, maxRetries: 0 };
 			if (Object.keys(resolved.headers).length > 0) options.headers = { ...resolved.headers };
 			if (model.provider === WORKERS_AI_PROVIDER) options.onPayload = addClefSelector;
+			await this.addOAuth(model, options);
 			const result = await this.options.registry.classify(model, context, options);
 			const parsed = parseChoice(result, questionId, allowed);
 			if ("error" in parsed) {
@@ -501,6 +552,7 @@ export class PiRegistryClassifier implements RouteClassifier {
 				};
 				if (Object.keys(resolved.headers).length > 0) options.headers = { ...resolved.headers };
 				if (model.provider === WORKERS_AI_PROVIDER) options.onPayload = addClefSelector;
+				await this.addOAuth(model, options);
 				const result = await this.options.registry.classify(model, context, options);
 				const parsed = parseClassifierResult(result, allowed);
 				if ("error" in parsed) {

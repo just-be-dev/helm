@@ -1178,6 +1178,8 @@ model calls), so replies and costs are placeholders.
 | `helm daemon status` | Running or not. Exit code 3 when not running. |
 | `helm daemon logs [-n N] [-f]` | Tail `run/helmd.log` (50 lines by default); `-f` follows until Ctrl+C. |
 | `helm doctor [--json]` | Checks; exit 1 if any check is `✗`. Changes nothing and does not start `helmd`. |
+| `helm cloudflare login [--account id\|name] [--client-id id] [--no-browser] [--timeout s]` | Log the classifier in to Cloudflare in the browser, instead of an API key. See [Cloudflare login](#cloudflare-login-instead-of-an-api-key). |
+| `helm cloudflare status\|account [id\|name]\|logout [--json]` | How the classifier authenticates to Cloudflare / list or choose the login's account / remove (and revoke) the login. |
 
 ```console
 $ helm status
@@ -1361,6 +1363,9 @@ that `pi --list-models` doesn't list with `✗`.
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
 | `dev.quietSeconds` | `10` | A when-idle `helmd` restart waits until nothing has run for this long. |
 | `dev.restartMode` | `drain` | How live reload restarts `helmd` on new code: `drain` ([Restarting helmd](#restarting-helmd): new turns wait, running ones get `daemon.restartGraceMinutes`, then pause and resume after it) or `idle` (wait until nothing runs, however long that takes). |
+| `cloudflare.oauth.clientId` | `""` | The Client ID of your Cloudflare OAuth client, for `helm cloudflare login` ([Cloudflare login](#cloudflare-login-instead-of-an-api-key)). `HELM_CLOUDFLARE_CLIENT_ID` overrides it. |
+| `cloudflare.oauth.redirectUri` | `http://localhost:8971/oauth/callback` | The loopback redirect URL registered on that client. Must be `http://localhost`, `127.0.0.1` or `[::1]` with a port. |
+| `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "offline_access"]` | The scopes the login asks for. |
 | `daemon.restartGraceMinutes` | `5` | How long a [draining restart](#restarting-helmd) lets running turns finish before it pauses them. `0` pauses at once. |
 | `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
@@ -1394,6 +1399,7 @@ settings of captains created later; change existing captains with
 | `HELM_PI_BIN` | The `pi` binary to use everywhere, overriding `pi.command`. |
 | `HELM_NODE` | The Node binary to start `helmd` with when Helm itself is launched from inside Pi. Must be Node 24+. |
 | `CLOUDFLARE_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID`, `CLOUDFLARE_GATEWAY_TOKEN` | The classifier; see [below](#the-clef-classifier-through-cloudflare-ai-gateway). |
+| `HELM_CLOUDFLARE_CLIENT_ID` | The Cloudflare OAuth Client ID for `helm cloudflare login`, overriding `cloudflare.oauth.clientId`. |
 | `HELM_ROLE`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` | Set by Helm for its own Pi processes. Don't set them. The `helm` command removes stale ones before it starts Pi. |
 
 Which `pi` Helm uses: `HELM_PI_BIN`, else `pi.command` if it isn't `pi`, else the first `pi` on
@@ -1680,7 +1686,9 @@ request's input.
 
 **Setup:**
 
-1. In Cloudflare, get an API token that may call Workers AI, and your **account id**.
+1. In Cloudflare, get an API token that may call Workers AI, and your **account id**. Or skip
+   the token and the account id: run `helm cloudflare login` (see
+   [Cloudflare login](#cloudflare-login-instead-of-an-api-key)), then go on with step 4.
 2. Optionally create an **AI Gateway** and note its **gateway id** (its name).
 3. Give Pi the credentials. The easiest way is the Helm app's **Settings** (see
    [Classifier credentials in the app](#classifier-credentials-in-the-app) below). Or store them
@@ -1743,6 +1751,58 @@ Caveats:
   contain slashes). Unknown models show as `unknown-model` in `/helm-doctor`.
 - Tuning: if it escalates too much, lower `router.minConfidence` or `router.minMargin`; if it
   misroutes, raise them and use `/reroute`, which teaches it.
+
+### Cloudflare login instead of an API key
+
+`helm cloudflare login` logs Helm in to Cloudflare with OAuth (Authorization Code with PKCE), so
+the classifier needs no API token and no account id. **Not verified against Cloudflare:** the
+flow is tested against a fake Cloudflare only, because the OAuth client did not exist yet.
+
+**Create the OAuth client once** (Cloudflare dashboard, Manage Account > OAuth clients > Create;
+Cloudflare's [Create an OAuth client](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)):
+
+| Field | Value |
+| --- | --- |
+| Name | `Helm` |
+| Response type | `code` |
+| Grant types | `authorization_code` and `refresh_token` (without `refresh_token` the login lasts one hour) |
+| Token endpoint auth method | `none` (a public client: PKCE, no client secret) |
+| Redirect URL | `http://localhost:8971/oauth/callback` (exactly; or set `cloudflare.oauth.redirectUri` to what you register) |
+| Scopes | `account-settings.read` (Account Settings Read: lists your accounts), `ai.read` (Workers AI Read), `offline_access` (refresh token) |
+| Visibility | Private (only members of your account can authorize) |
+
+If running Clef is refused with `ai.read` alone, add `ai.write` (Workers AI Write) to the client
+and to `cloudflare.oauth.scopes`, and log in again.
+
+Then put its **Client ID** (not secret) in `~/.helm/config.json`:
+
+```json
+{ "cloudflare": { "oauth": { "clientId": "<client id>" } } }
+```
+
+(or export `HELM_CLOUDFLARE_CLIENT_ID`, or pass `--client-id` once) and run `helm cloudflare
+login`. It opens the browser at `https://dash.cloudflare.com/oauth2/auth` (`--no-browser` prints
+the URL instead), waits up to 5 minutes for the redirect on port 8971, exchanges the code at
+`https://dash.cloudflare.com/oauth2/token`, and lists your accounts (`GET /accounts`). With one
+account it is chosen; with several, the one in `CLOUDFLARE_ACCOUNT_ID` or the stored Workers AI
+credential if it is among them, else pass `--account <id|name>` or run `helm cloudflare account
+<id|name>` afterwards (`helm cloudflare account` lists them).
+
+- **Where it goes.** Pi's `auth.json` (as for [the app's Settings](#classifier-credentials-in-the-app)),
+  entry `helm-cloudflare-oauth`, an OAuth credential in Pi's format plus the client id, scopes
+  and chosen account. Pi itself ignores the entry (no Pi provider has that id). Same lock, atomic
+  replace and mode 0600 as Settings.
+- **Refresh.** The access token lasts about an hour. Dispatch refreshes it when less than five
+  minutes are left, under Pi's lock on `auth.json` (so two Dispatches refresh once) and stores the
+  new tokens.
+- **Precedence.** With a usable login (an account chosen, and a refresh token or an unexpired
+  access token), Workers AI calls use it: `Authorization: Bearer <access token>` on the chosen
+  account. Without one, or when a refresh fails, the classifier uses the API key and account id as
+  before. `helm doctor` (`cloudflare auth`), `helm cloudflare status`, `/helm-doctor`
+  (`classifier auth:`) and the app's Settings (Workers AI "credentials set (helm cloudflare login)") show which.
+- **AI Gateway.** The gateway headers work the same with a login; an authenticated gateway still
+  needs `CLOUDFLARE_GATEWAY_TOKEN` or a stored gateway credential.
+- `helm cloudflare logout` removes the entry and asks Cloudflare to revoke the token.
 
 ### Classifier credentials in the app
 

@@ -14,6 +14,9 @@
  * - `openrouter`, `typesafe`: `{ type: "api_key", key }`. An OAuth `openrouter` credential
  *   (`/login openrouter`) is left alone: Settings refuses to overwrite or clear it.
  *
+ * - `helm-cloudflare-oauth`: Helm's Cloudflare OAuth login (`cloudflare-oauth.ts`), a Pi-valid
+ *   `oauth` entry. Settings never write it; a usable one makes Workers AI "ready" (source "oauth").
+ *
  * Other fields of an entry (more `env` values, other providers) are kept as they are.
  *
  * Locking: Pi locks `auth.json` with proper-lockfile, a `<realpath>.lock` directory whose mtime a
@@ -42,6 +45,8 @@ export const WORKERS_AI = "cloudflare-workers-ai";
 export const AI_GATEWAY = "cloudflare-ai-gateway";
 export const OPENROUTER = "openrouter";
 export const TYPESAFE = "typesafe";
+/** Helm's Cloudflare OAuth login (`cloudflare-oauth.ts`); no Pi provider has this id. */
+export const CLOUDFLARE_OAUTH_ENTRY = "helm-cloudflare-oauth";
 
 const ACCOUNT_ENV = "CLOUDFLARE_ACCOUNT_ID";
 const GATEWAY_ENV = "CLOUDFLARE_GATEWAY_ID";
@@ -238,6 +243,13 @@ export function credentialStatuses(data: PiAuthData, env: NodeJS.ProcessEnv): Cr
 	});
 }
 
+/** A Cloudflare OAuth login with an account, refreshable or not yet expired. Pure. */
+function oauthLoginUsable(data: PiAuthData, now = Date.now()): boolean {
+	const entry = data[CLOUDFLARE_OAUTH_ENTRY];
+	if (entry?.type !== "oauth" || typeof entry.access !== "string" || !str(entry.accountId)) return false;
+	return str(entry.refresh) !== undefined || (typeof entry.expires === "number" && entry.expires > now);
+}
+
 /** Each classifier candidate's credential state, as helmd sees it (stored, or helmd's environment). Pure. */
 export function classifierStatuses(
 	candidates: readonly string[],
@@ -252,8 +264,10 @@ export function classifierStatuses(
 		if (!ref) return { model, status: "invalid" };
 		const base = { model, provider: ref.provider };
 		let fields: CredentialField[];
-		if (ref.provider === WORKERS_AI) fields = ["cloudflareApiKey", "cloudflareAccountId"];
-		else if (ref.provider === OPENROUTER) {
+		if (ref.provider === WORKERS_AI) {
+			if (oauthLoginUsable(data)) return { ...base, status: "ready", source: "oauth" };
+			fields = ["cloudflareApiKey", "cloudflareAccountId"];
+		} else if (ref.provider === OPENROUTER) {
 			if (data[OPENROUTER] !== undefined && data[OPENROUTER]?.type !== "api_key")
 				return { ...base, status: "ready", source: "login" };
 			fields = ["openrouterApiKey"];
@@ -308,11 +322,12 @@ function sleep(ms: number): Promise<void> {
 /**
  * Read-modify-write auth.json under Pi's lock. `update` gets the current data and returns the new
  * data, or `undefined` to leave the file alone. Creates the directory (0700) and the file (0600)
- * when missing, as Pi does.
+ * when missing, as Pi does. `update` may be async (an OAuth refresh runs under the lock, as Pi's
+ * does); keep it well under `staleMs`.
  */
 export async function updatePiAuth<T>(
 	path: string,
-	update: (data: PiAuthData) => { data?: PiAuthData; result: T },
+	update: (data: PiAuthData) => { data?: PiAuthData; result: T } | Promise<{ data?: PiAuthData; result: T }>,
 	options: LockOptions = {},
 ): Promise<T> {
 	const dir = join(path, "..");
@@ -350,7 +365,7 @@ export async function updatePiAuth<T>(
 	}
 	try {
 		const current = parsePiAuth(readFileSync(real, "utf8"), real);
-		const { data, result } = update(current);
+		const { data, result } = await update(current);
 		if (data !== undefined) writeFileAtomic(real, JSON.stringify(data, null, 2), { mode: 0o600 });
 		return result;
 	} finally {

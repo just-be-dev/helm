@@ -62,8 +62,8 @@ export interface ClassifierCandidateStatus {
 	status: "ready" | "no-credentials" | "unchecked" | "invalid";
 	/** Labels of the missing fields, for `no-credentials`. */
 	missing?: string[];
-	/** Where the credential comes from, for `ready`. */
-	source?: "settings" | "environment" | "login";
+	/** Where the credential comes from, for `ready`. `oauth`: the `helm cloudflare login` (Workers AI). */
+	source?: "settings" | "environment" | "login" | "oauth";
 }
 
 export type SettingsGetParams = Record<string, never>;

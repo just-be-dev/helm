@@ -18,6 +18,7 @@
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm open <thread>
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
+ *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
  *   helm doctor [--json]
  */
 
@@ -44,6 +45,7 @@ import {
 	worktreesCommand,
 } from "./commands.ts";
 import { charterCommand } from "./charters.ts";
+import { cloudflareCommand } from "./cloudflare.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
@@ -87,6 +89,11 @@ Usage:
                                 short). --drain: no new turns, running ones finish or pause after
                                 daemon.restartGraceMinutes and resume after it. --when-idle: once
                                 nothing runs. --at: later (draining unless --when-idle).
+  helm cloudflare login         log the Dispatch classifier in to Cloudflare (OAuth, instead of an API key)
+       [--account id|name] [--client-id id] [--no-browser] [--timeout <seconds>]
+  helm cloudflare status|logout the login and how the classifier authenticates / remove (and revoke) it
+  helm cloudflare account [id|name]
+                                list the login's accounts, or choose the one the classifier uses
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -130,6 +137,9 @@ const OPTIONS = {
 	default: { type: "boolean" },
 	"api-key": { type: "string" },
 	clear: { type: "string" },
+	account: { type: "string" },
+	"client-id": { type: "string" },
+	"no-browser": { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -148,6 +158,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	open: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
+	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	worktrees: ["remove", "all"],
 	dispatch: [],
 	app: [],
@@ -406,6 +417,16 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "dispatch":
 			expectArgs(rest, 1, "helm dispatch status|stop");
 			return dispatchCommand(io, rest[0], { json });
+		case "cloudflare": {
+			const [action, ...args] = rest;
+			return cloudflareCommand(io, action, args, {
+				json,
+				...(values.account !== undefined ? { account: values.account } : {}),
+				...(values["client-id"] !== undefined ? { clientId: values["client-id"] } : {}),
+				noBrowser: values["no-browser"] === true,
+				timeoutSeconds: positiveNumber(values.timeout, "--timeout", 300),
+			});
+		}
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });

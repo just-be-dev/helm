@@ -87,6 +87,21 @@ export interface HelmConfigFile {
 		 */
 		root?: string;
 	};
+	/** Cloudflare, for the Dispatch classifier (Workers AI). */
+	cloudflare?: {
+		/**
+		 * OAuth login (`helm cloudflare login`), used instead of an API key when present. The Client ID
+		 * is that of an OAuth client the user creates in the Cloudflare dashboard (docs/guide.md,
+		 * "Cloudflare login"); `HELM_CLOUDFLARE_CLIENT_ID` overrides it.
+		 */
+		oauth?: {
+			clientId?: string;
+			/** Scopes to request. Default: account-settings.read, ai.read, offline_access. */
+			scopes?: string[];
+			/** The loopback redirect URL registered on the client. Default http://localhost:8971/oauth/callback. */
+			redirectUri?: string;
+		};
+	};
 	/** helmd itself. */
 	daemon?: {
 		/**
@@ -238,6 +253,8 @@ export interface HelmConfig {
 	recentWork: { enabled: boolean; model: string; minIntervalMinutes: number; maxEntries: number };
 	/** `root` empty: unset (see `HelmConfigFile.projects.root`). */
 	projects: { root: string };
+	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
+	cloudflare: { oauth: { clientId: string; scopes: string[]; redirectUri: string } };
 	daemon: { restartGraceMinutes: number };
 	dev: {
 		liveReload: boolean;
@@ -302,6 +319,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
+	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	daemon: { restartGraceMinutes: 5 },
 	dev: {
 		liveReload: true,
@@ -616,6 +634,28 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("projects.root", projects.root, isString, (v) => {
 			config.projects.root = v.trim();
 		});
+	}
+
+	const cloudflare = section("cloudflare");
+	if (cloudflare) {
+		const oauth = cloudflare.oauth;
+		if (isRecord(oauth)) {
+			unknownKeys("cloudflare.oauth", oauth, Object.keys(DEFAULT_CONFIG.cloudflare.oauth));
+			take("cloudflare.oauth.clientId", oauth.clientId, isString, (v) => {
+				config.cloudflare.oauth.clientId = v.trim();
+			});
+			take("cloudflare.oauth.scopes", oauth.scopes, isStringArray, (v) => {
+				config.cloudflare.oauth.scopes = v.map((s) => s.trim()).filter(Boolean);
+			});
+			take(
+				"cloudflare.oauth.redirectUri",
+				oauth.redirectUri,
+				(v): v is string => isString(v) && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d+\//u.test(v),
+				(v) => {
+					config.cloudflare.oauth.redirectUri = v;
+				},
+			);
+		} else if (oauth !== undefined) warnings.push("config.json: ignoring cloudflare.oauth (expected an object)");
 	}
 
 	const daemon = section("daemon");

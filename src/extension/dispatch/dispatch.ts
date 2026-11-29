@@ -14,6 +14,8 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { HelmClient, Subscription } from "../../client/index.ts";
+import { cachedCloudflareToken } from "../../daemon/settings/cloudflare-oauth.ts";
+import { piAuthPath } from "../../daemon/settings/pi-auth.ts";
 import type { ImageInput, ImageRef } from "../../protocol/attachments.ts";
 import { autoCaptainName, autoCaptainParams, autoCaptainPurpose } from "../../protocol/auto-captain.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
@@ -270,6 +272,8 @@ export class Dispatch {
 	private readonly options: DispatchOptions;
 	private config: HelmConfig = DEFAULT_CONFIG;
 	private classifierInstance: RouteClassifier | undefined;
+	/** The Cloudflare OAuth login (`helm cloudflare login`) for Workers AI; kept across classifier rebuilds. */
+	private readonly cloudflareOAuth = cachedCloudflareToken(piAuthPath(process.env));
 	private ctx: ExtensionContext | undefined;
 	private queue: Promise<unknown> = Promise.resolve();
 	/** Dispatch's own last reply ended with a question; the next unaddressed message answers it. */
@@ -375,6 +379,7 @@ export class Dispatch {
 				registry: context.modelRegistry,
 				candidates: this.config.router.classifiers,
 				timeoutMs: this.config.router.timeoutMs,
+				cloudflareOAuth: this.cloudflareOAuth,
 			});
 		} else {
 			return new NoClassifier();
