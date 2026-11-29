@@ -127,8 +127,8 @@ pub struct App {
     pub captains_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
-    /// PROTOTYPE (feed_proto.rs): which feed mockup the Dispatch pane draws instead, 'a' or 'b'.
-    pub feed_proto: Option<char>,
+    /// Dispatch as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
+    pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
     /// Settings → Charters, also read by the captain pane (`charters.rs`).
@@ -198,7 +198,7 @@ impl Default for App {
             show_tools: false,
             captains_collapsed: false,
             icon_only: false,
-            feed_proto: None,
+            feed: Default::default(),
             settings: Default::default(),
             captain_settings: Default::default(),
             charters: Default::default(),

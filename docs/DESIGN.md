@@ -1293,6 +1293,10 @@ they are shown, without taking over the screen: nothing opens unless the user op
   the captain pane; a click opens the answer panel (a sheet): the item, its options as choices
   with descriptions, a note field (absent for pick-one items), Send answer, and Go to the captain
   or Open the linked thread (captain pane plus inspector). It calls `needsYou.answer` directly.
+  In the Dispatch feed (the default view, `app/src/feed.rs`, docs/proposals/dispatch-feed.md) the
+  strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
+  opens it), and open or running proposed commands show their command with Run, Copy, Details…
+  and Decline. The toolbar's *Transcript* button switches back to the chat view.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 

@@ -756,6 +756,8 @@ pub struct ReplyDetails {
     pub captain_name: String,
     pub thread_id: String,
     pub text: String,
+    /// The `helm-routed` message id this reply answers (absent in older sessions).
+    pub in_reply_to: Option<String>,
     pub catch_up: bool,
     pub error: Option<String>,
     pub split: Option<ReplySplit>,

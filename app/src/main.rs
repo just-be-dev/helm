@@ -18,7 +18,7 @@ mod charters;
 mod client;
 mod command;
 mod costs;
-mod feed_proto;
+mod feed;
 mod links;
 mod mention;
 mod needs;
@@ -102,8 +102,9 @@ const SCENES: &[Scene] = &[
     ("artifact-html", sample::artifact_html),
     ("thread-files", sample::thread_files),
     ("icon", sample::icon),
-    ("feed-a", sample::feed_a),
-    ("feed-b", sample::feed_b),
+    ("feed", sample::feed),
+    ("feed-long", sample::feed_long),
+    ("feed-transcript", sample::feed_transcript),
 ];
 
 fn main() {

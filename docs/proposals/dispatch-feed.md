@@ -1,8 +1,52 @@
-# Dispatch as a feed (proposal)
+# Dispatch as a feed
 
-Status: design proposal for review. Nothing here is built. The mockups are throwaway prototype
-scenes on branch `helm/helm/dispatch-as-a-feed-design-proposal` (`app/src/feed_proto.rs`, scenes
-`feed-a` and `feed-b`).
+Status: **v1 is built** on branch `helm/helm/dispatch-as-a-feed-design-proposal` (`app/src/feed.rs`,
+scenes `feed`, `feed-long`, `feed-transcript`). The sections after "v1 as built" are the original
+proposal; where v1 differs from them (mostly the order), "v1 as built" wins.
+
+## v1 as built
+
+![Feed, dark](dispatch-feed/feed-dark.png)
+![Feed, light](dispatch-feed/feed-light.png)
+
+**Layout: general to specific, top to bottom.** The composer stays at the bottom. Right above it
+is the **pinned strip**: every open needs-you item of every captain, with its options as buttons
+(one click sends `needsYou.answer`; *Other…* opens the answer panel for text), and every proposed
+command that is open or running, showing the exact command with *Run*, *Copy*, *Details…* (the
+full card: why, cwd, share-output) and *Decline* / *Stop waiting*. Answered items stay there,
+quiet ("you answered: … · waiting for Board"), until the captain resolves them. The strip is
+capped at 340 px and scrolls past that. Above the strip is the timeline: the oldest day at the
+top, the newest items right above the strip. The feed opens scrolled to the bottom.
+
+**Items** (`feed::project`, a pure function over the Dispatch timeline, unit-tested):
+
+| Item | Built from | Shows |
+| --- | --- | --- |
+| Conversation (card) | your message (`user` or `helm-routed`) plus the `helm-reply` entries that answer it (`inReplyTo`, else the latest unanswered message to that captain) plus Dispatch's own answers and tool calls | who · replied/answered/working/sent/needs a look · time; "You: …"; the route; each reply's first sentence in bold and two lines (short replies show whole, links work); artifact cards; *Reply* (puts `@captain` in the composer and focuses it), *Show full reply* (full markdown with Run/Copy on shell blocks), *Open thread* |
+| Needs-you (row) | a `helm-needs-you` entry, with its `helm-answer` folded in | ⚑ open ("pinned below"), ✓/– resolved or dropped; a command shows its outcome ("Ran · exit 0", "Declined; it did not run"). Click: the full card |
+| Crew rollup (row) | consecutive crew lifecycle notices | "3 crew updates: …"; click lists them, each opens its thread |
+| Helm notes (row) | consecutive helmd / Dispatch notices, "conversation summarized" | one line, or a rollup |
+
+A conversation's time is its latest activity, so a late reply moves it down to the newest end.
+Items sit under day headers (Today, Yesterday, weekday, then date) in local time. The newest day
+shows cards; older days show one-line rows, and clicking a row opens it as a card (*Fold* closes
+it again).
+
+![A long session: older days as rows](dispatch-feed/feed-long-tall-dark.png)
+
+**Transcript toggle.** The toolbar's *Transcript* button switches to the old chat view and
+*Feed* switches back. The choice survives a live reload.
+
+![The same session in the transcript](dispatch-feed/feed-transcript-dark.png)
+
+**What changed outside `feed.rs`:** the app mirrors `inReplyTo` on `helm-reply` details (already on
+the wire, `#[serde(default)]`); `needs::Panel` has a `quiet` flag (answer sent from the strip, no
+dialog); `reload::Restore` has `transcript`; a few `view.rs` helpers became `pub(crate)`. No helmd
+or protocol change. The prototype (`feed_proto.rs`, scenes `feed-a`/`feed-b`) is gone; its
+mockups below are kept as design history.
+
+**Not in v1** (from the proposal): filter pills and the captain filter, unread dots, the feed
+across Dispatch sessions (v2, helmd `feed.*`), captain-written titles.
 
 ## The problem
 
@@ -129,8 +173,8 @@ Rules that make this a feed and not a chat:
 
 ## Mockups
 
-Both are real app scenes rendered with `app:snap` (window 1180×1000). Their content is
-hard-coded in `app/src/feed_proto.rs` and the buttons do nothing.
+Both were throwaway app scenes rendered with `app:snap` (window 1180×1000), hard-coded
+content, buttons inert. A was picked, with the order flipped (see "v1 as built").
 
 ### A: One feed, newest first, needs-you pinned (recommended)
 

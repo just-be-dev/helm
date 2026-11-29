@@ -70,11 +70,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {
-        View::Dispatch => match s.feed_proto {
-            Some('a') => crate::feed_proto::feed_a(s, k),
-            Some('b') => crate::feed_proto::feed_b(s, k),
-            _ => dispatch_pane(s, k),
-        },
+        View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
+        View::Dispatch => crate::feed::pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
         View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
@@ -100,7 +97,17 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("toolbar-stop"),
             );
         }
+        let to_feed = s.feed.transcript;
         toolbar = toolbar
+            .trailing(
+                Button::new(if to_feed { "Feed" } else { "Transcript" })
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help(if to_feed { "Show Dispatch as a feed" } else { "Show Dispatch as the full chat transcript" })
+                    .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
+                    .build(k)
+                    .key("toolbar-view"),
+            )
             .trailing(
                 IconButton::new(&TOOLS)
                     .variant(IconButtonVariant::GhostMuted)
@@ -267,7 +274,7 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     r.build(k).key(format!("nav-{}", c.captain_id))
 }
 
-fn avatar(name: &str, k: &Kit) -> El {
+pub(crate) fn avatar(name: &str, k: &Kit) -> El {
     let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
     let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
     row()
@@ -428,7 +435,7 @@ fn dispatch_pane(s: &App, k: &Kit) -> El {
 
 /// What running threads do now, above the composer: one row each (who, doing now, elapsed and
 /// cost); a row opens its thread in the inspector. Absent when nothing runs.
-fn activity_strip(s: &App, k: &Kit) -> Option<El> {
+pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
     if s.activity.is_empty() {
         return None;
     }
@@ -562,6 +569,9 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
 /// field, Send, and links to the captain and the thread. Esc or Close leaves it.
 fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(panel) = &s.need else { return };
+    if panel.quiet {
+        return;
+    }
     let Some(item) = s.need_item(&panel.captain_id, &panel.item_id) else {
         // Resolved while open: say so instead of a stale question.
         Dialog::new("need-panel", "Resolved")
@@ -715,7 +725,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn empty_dispatch(s: &App, k: &Kit) -> El {
+pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
     let lead = if s.status.as_ref().is_some_and(|st| !st.captains.is_empty()) {
         "Say what you need. Helm sends it to the captain it belongs to, or asks."
     } else {
@@ -790,7 +800,7 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
 }
 
 /// "→ Board · part 1 of 2 · addressed · moved from Docs": the routing line's label.
-fn route_label(d: &RoutedDetails) -> String {
+pub(crate) fn route_label(d: &RoutedDetails) -> String {
     let how = match d.step.as_str() {
         "classifier" => match d.confidence {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
@@ -819,7 +829,7 @@ fn route_label(d: &RoutedDetails) -> String {
 }
 
 /// The tag next to a reply's captain: which part it answers and how many have answered, or catch-up.
-fn reply_tag(d: &ReplyDetails) -> Option<String> {
+pub(crate) fn reply_tag(d: &ReplyDetails) -> Option<String> {
     let mut tags = Vec::new();
     if let Some(split) = &d.split {
         tags.push(format!("part {} of {} · {} of {} replied", split.index, split.count, split.replied, split.count));
@@ -909,7 +919,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
 
 /// Copy and Run above a finished shell code block (`run.rs`); other code blocks as they are.
 /// Run opens the block in the terminal, in `project_dir` (else `$HOME`), where it waits for Return.
-fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) -> impl Fn(El, &CodeFrame<'_>) -> El + 'static {
+pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) -> impl Fn(El, &CodeFrame<'_>) -> El + 'static {
     let (k, from) = (k.clone(), from.to_string());
     move |card, cf| {
         let Some(cmd) = (!cf.open).then(|| crate::run::command_of(cf.language, cf.source)).flatten() else {
@@ -1047,7 +1057,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
 }
 
 /// The mark and ink of an item (or card) state.
-fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
+pub(crate) fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
     match state {
         ItemState::Open => ("•", k.c.text_faint),
         ItemState::Answered => ("✓", k.c.text_accent),
@@ -1059,7 +1069,7 @@ fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
 
 /// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
 /// something is open; quiet once nothing is.
-fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
+pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
     let open = card.state == ItemState::Open;
     let (head_ink, border) = match card.state {
         ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
@@ -1141,7 +1151,7 @@ fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::
 
 /// The quiet line a `helm-answer` leaves in the transcript: when the user answered, pointing at
 /// the card (`card_key`) that holds the answer; a click scrolls there.
-fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<String>) -> El {
+pub(crate) fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: Option<String>) -> El {
     let said = [d.option.clone().unwrap_or_default(), d.text.as_deref().map(|t| one_line(t, 120)).unwrap_or_default()]
         .into_iter()
         .filter(|t| !t.is_empty())
@@ -1197,7 +1207,7 @@ fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &DispatchIt
 }
 
 /// The mark of a crew lifecycle notice (Dispatch's renderer uses the same).
-fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
+pub(crate) fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     match lifecycle {
         "started" => ("▸", k.c.text_accent),
         "finished" => ("✓", k.c.success.icon),
@@ -1207,7 +1217,7 @@ fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     }
 }
 
-fn level_color(k: &Kit, level: &str) -> Color {
+pub(crate) fn level_color(k: &Kit, level: &str) -> Color {
     match level {
         "error" => k.c.danger.icon,
         "warning" => k.c.warning.icon,
@@ -1231,7 +1241,7 @@ fn notice_view(k: &Kit, n: &DispatchNotice) -> El {
         .child(body.grow(1.0).shrink())
 }
 
-fn working(k: &Kit, tool: Option<&str>) -> El {
+pub(crate) fn working(k: &Kit, tool: Option<&str>) -> El {
     let label = match tool {
         Some(t) => format!("running {t}…"),
         None => "thinking…".to_string(),
@@ -1244,7 +1254,7 @@ fn working(k: &Kit, tool: Option<&str>) -> El {
         .child(text(label).font(k.ty.small).color(k.c.text_faint))
 }
 
-fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
+pub(crate) fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
     let mut c = col().key("stream").w_full().gap(6.0).child(speaker(k, "Helm", None));
     if body.is_empty() {
         let hint = if thinking.is_empty() { None } else { Some(one_line(thinking.lines().last().unwrap_or(""), 120)) };
@@ -1258,7 +1268,7 @@ fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
     c
 }
 
-fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
+pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     let disabled = !s.connected();
     let field = TextArea::new(&s.draft)
         .label("Message")
@@ -1873,7 +1883,7 @@ fn dialog_sheet(s: &App, k: &Kit, d: &DispatchDialog, layer: &mut Vec<El>) {
 
 // ---------------------------------------------------------------- text helpers
 
-fn one_line(t: &str, max: usize) -> String {
+pub(crate) fn one_line(t: &str, max: usize) -> String {
     let flat: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
     clip(&flat, max)
 }

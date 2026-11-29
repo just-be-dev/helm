@@ -277,16 +277,109 @@ pub fn icon(s: &mut App) {
     s.icon_only = true;
 }
 
-/// PROTOTYPE (feed_proto.rs): Dispatch as one feed, newest first, needs-you pinned.
-pub fn feed_a(s: &mut App) {
-    dispatch(s);
-    s.feed_proto = Some('a');
+/// Dispatch as a feed (`feed.rs`): yesterday as one-line rows, today as cards (a conversation
+/// with two replies and an artifact, Dispatch's own answer, crew updates rolled up, a split
+/// message one captain has answered), and the pinned strip: a decision with options, an
+/// answered item, and the proposed commands of `proposed` (one open, one running).
+pub fn feed(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    proposed(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let day = 86_400;
+    s.artifacts.remember(sample_artifact("install-guide", "Install guide 0.2 (draft)", "markdown", 3, "docs-2"));
+    let status = s.status.as_mut().expect("proposed() sets status");
+    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
+          "options": [
+            { "label": "Merge it", "description": "squash into main; board-3's worktree is archived" },
+            { "label": "Wait for the release", "description": "keep the branch; merge on Monday" }
+          ] },
+        { "id": "n2", "text": "Approve $40 of CI minutes for the e2e matrix this week?", "askedAt": ago(3000),
+          "answer": { "text": "yes, but cap it at $40", "answeredAt": ago(240), "messageId": "a-1", "by": "helm-app" } }
+    ]))
+    .unwrap();
+    let notice = |id: &str, t: String, lifecycle: &str, thread: &str, text: &str| {
+        json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-notice", "text": text,
+                "details": { "level": "info", "text": text, "captainId": "board", "threadId": thread, "lifecycle": lifecycle } })
+    };
+    let older: Vec<DispatchItem> = serde_json::from_value(json!([
+        { "entryId": "y1", "timestamp": ago(day + 7200), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
+          "details": { "messageId": "my1", "text": "@docs where do the guide screenshots live?", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } },
+        { "entryId": "y2", "timestamp": ago(day + 7000), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
+          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "my1",
+                       "text": "In `site/assets/guide`, one folder per page. The build picks up any PNG there." } },
+        notice("y3", ago(day + 5000), "finished", "board-2", "board-2 finished: checkout totals refactor merged"),
+        { "entryId": "f1", "timestamp": ago(3000), "role": "helm", "customType": "helm-routed", "text": "→ Board (clef 0.93)",
+          "details": { "messageId": "mf1", "text": "the checkout e2e test keeps failing on CI, can you look?", "captainId": "board", "captainName": "Board",
+                       "step": "classifier", "classifier": "clef", "confidence": 0.93, "delivery": "queue" } },
+        notice("f2", ago(2900), "started", "board-3", "board-3 started: fix the flaky checkout test"),
+        notice("f3", ago(1500), "asking", "board-3", "board-3 asked Board: retry the submit, or wait longer?"),
+        notice("f4", ago(1300), "finished", "board-3", "board-3 finished: fix pushed to helm/board-3"),
+        { "entryId": "f5", "timestamp": ago(1270), "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "mf1",
+                       "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2)." } },
+        { "entryId": "f6", "timestamp": ago(1260), "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
+          "details": { "captainId": "board", "captainName": "Board", "seq": 89, "added": ["n1"],
+                       "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }] } },
+        { "entryId": "f7", "timestamp": ago(900), "role": "user", "text": "what's everyone working on?" },
+        { "entryId": "f8", "timestamp": ago(896), "role": "assistant", "text": "", "toolCalls": ["helm_status"] },
+        { "entryId": "f9", "timestamp": ago(895), "role": "tool", "toolName": "helm_status", "text": "3 captains, 2 running" },
+        { "entryId": "f10", "timestamp": ago(891), "role": "assistant",
+          "text": "Two captains are busy: Board is upgrading the date picker (board-4) and Docs is rewriting the install guide.\n\nOps is idle. **Board** is waiting on you to merge the e2e fix." },
+        { "entryId": "f11", "timestamp": ago(400), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
+          "details": { "messageId": "mf2", "text": "@docs mention the new mise tasks too", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } },
+        { "entryId": "f12", "timestamp": ago(200), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
+          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "mf2",
+                       "text": "Added a Tasks section after Install: `mise run check`, `test` and `app:run`, each with one line on when to use it. The draft is in [Install guide 0.2](helm://artifact/docs/install-guide)." } }
+    ]))
+    .unwrap();
+    s.artifacts.remember(sample_artifact("checkout-flake", "Why checkout flakes", "markdown", 3, "board-3"));
+    let mut items = older;
+    items.append(&mut s.items);
+    // The `proposed` items, a little older than today's talk so the talk sits near the bottom.
+    items.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    s.items = items;
 }
 
-/// PROTOTYPE (feed_proto.rs): Dispatch grouped by captain.
-pub fn feed_b(s: &mut App) {
-    dispatch(s);
-    s.feed_proto = Some('b');
+/// The feed of a long session: many rows on earlier days, crew rollups opened, and long names.
+pub fn feed_long(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let mut more: Vec<DispatchItem> = Vec::new();
+    for d in 2..6 {
+        for i in 0..4 {
+            let t = d * 86_400 + i * 1800;
+            let id = format!("l{d}-{i}");
+            more.extend(serde_json::from_value::<Vec<DispatchItem>>(json!([
+                { "entryId": format!("{id}u"), "timestamp": ago(t), "role": "helm", "customType": "helm-routed", "text": "→ Board",
+                  "details": { "messageId": format!("m{id}"), "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+                               "captainId": "board", "captainName": "Board the extremely long captain name", "step": "address", "delivery": "queue" } },
+                { "entryId": format!("{id}r"), "timestamp": ago(t - 600), "role": "helm", "customType": "helm-reply", "text": "Board: …",
+                  "details": { "captainId": "board", "captainName": "Board the extremely long captain name", "threadId": "board-captain", "inReplyTo": format!("m{id}"),
+                               "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More." } }
+            ])).unwrap());
+        }
+    }
+    more.append(&mut s.items);
+    more.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    s.items = more;
+    if let Some(first) = s.items.iter().find(|i| i.custom_type.as_deref() == Some("helm-notice")) {
+        let key = first.entry_id.clone();
+        s.feed.toggle_open(&key);
+    }
+    let crew = s.items.iter().find(|i| i.entry_id == "f2").map(|i| i.entry_id.clone());
+    if let Some(k) = crew {
+        s.feed.toggle_open(&k);
+    }
+}
+
+/// The same session as `feed`, in the transcript (the toolbar's Transcript button).
+pub fn feed_transcript(s: &mut App) {
+    feed(s);
+    s.feed.transcript = true;
 }
 
 /// Three charters: main (Pi's own login), Personal with a Claude subscription, Work with a key.
