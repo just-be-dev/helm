@@ -1286,12 +1286,13 @@ fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             );
         }
     } else if let Some(address) = s.mention_address() {
-        // A complete leading `@name`: where it goes, or that sending creates a captain.
+        // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates a captain.
         let (hint, color) = match address {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
             Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
             Address::Archived(name) => (format!("@{name} is archived: /captain unarchive it first"), k.c.danger.icon),
             Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
+            Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
         };
         actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
     } else {

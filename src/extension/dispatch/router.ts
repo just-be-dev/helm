@@ -11,7 +11,7 @@
 import type { DeliveryMode } from "../../protocol/model.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
 import type { MentionPart } from "./split.ts";
-import { splitByMentions } from "./split.ts";
+import { findMentions, splitByMentions } from "./split.ts";
 
 /** What the router knows about one active captain. */
 export interface RouteCaptain {
@@ -132,6 +132,40 @@ export function parseAddress(text: string, captains: readonly RouteCaptain[]): A
 	return withMode({ kind: "unknown" as const, body, ref });
 }
 
+export type MentionOutcome =
+	/** No `@name` in the text fits a captain. */
+	| { kind: "none" }
+	/** Every mention is of this one captain. */
+	| { kind: "one"; captain: RouteCaptain; ref: string }
+	/** One name that fits several captains (and nothing else). */
+	| { kind: "ambiguous"; candidates: RouteCaptain[]; ref: string }
+	/** Two or more different captains (or a name that fits several, besides another mention). */
+	| { kind: "several"; candidates: RouteCaptain[]; refs: string[] };
+
+/**
+ * The captains a message mentions anywhere (`findMentions`): what addresses a message that has no
+ * leading address. Only names that fit a captain count; an unknown `@word` is plain text.
+ */
+export function readMentions(text: string, captains: readonly RouteCaptain[]): MentionOutcome {
+	const found = findMentions(text, captains);
+	if (found.length === 0) return { kind: "none" };
+	const candidates = new Map<string, RouteCaptain>();
+	const refs: string[] = [];
+	for (const m of found) {
+		for (const c of m.captains) candidates.set(c.id, c);
+		if (!refs.some((r) => r.toLowerCase() === m.ref.toLowerCase())) refs.push(m.ref);
+	}
+	const unique = new Set(found.filter((m) => m.captains.length === 1).map((m) => m.captains[0]!.id));
+	const ambiguous = found.filter((m) => m.captains.length > 1);
+	if (ambiguous.length === 0 && unique.size === 1) {
+		return { kind: "one", captain: found[0]!.captains[0]!, ref: found[0]!.ref };
+	}
+	if (unique.size === 0 && refs.length === 1) {
+		return { kind: "ambiguous", candidates: ambiguous[0]!.captains, ref: ambiguous[0]!.ref };
+	}
+	return { kind: "several", candidates: [...candidates.values()], refs };
+}
+
 /** Labels the classifier chooses between: one per captain, plus `helm` and `unclear`. */
 export function classifierLabels(captains: readonly RouteCaptain[]): Map<string, string> {
 	const labels = new Map<string, string>(); // label → captain id
@@ -167,6 +201,11 @@ export type EscalationReason =
 	 * still carries the classifier scores, so it can forward other parts to captains.
 	 */
 	| "followup"
+	/**
+	 * The message has no leading address and mentions two or more different captains mid-text
+	 * ("tell @ops that @board is done"): it may be for one of them, for each, or only name some.
+	 */
+	| "mentions"
 	/** `@ref` or `captain=` fits several captains and the user did not pick one. */
 	| "ambiguous-address"
 	/** The address named no captain, and creating one failed (archived, invalid name, helmd refused). Set by the caller. */
@@ -241,7 +280,7 @@ export function needsClassifier(text: string, captains: readonly RouteCaptain[])
 	if (captains.length === 0) return false;
 	if (splitByMentions(text, captains)) return false;
 	const address = parseAddress(text, captains);
-	return address.kind === "none" && address.body.length > 0;
+	return address.kind === "none" && address.body.length > 0 && readMentions(text, captains).kind === "none";
 }
 
 export interface RankedLabel {
@@ -298,6 +337,33 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	if (address.kind === "unknown") {
 		if (empty) return { action: "reject", text, note: `nothing to send to "${address.ref}"` };
 		return { action: "create", step: "address", ref: address.ref, text, mode: mode ?? "queue" };
+	}
+
+	// No leading address: a mention anywhere else addresses the message, which is sent as typed
+	// ("can you ask @ops to rotate the keys" reads fine to Ops).
+	const mentioned = readMentions(input.text, captains);
+	if (mentioned.kind === "one") {
+		return { action: "route", step: "address", captainId: mentioned.captain.id, text, mode: mode ?? "queue" };
+	}
+	if (mentioned.kind === "ambiguous") {
+		return {
+			action: "escalate",
+			reason: "ambiguous-address",
+			text,
+			...base,
+			candidates: mentioned.candidates.map((c) => c.id),
+			note: `"${mentioned.ref}" matches ${mentioned.candidates.map((c) => c.id).join(", ")}`,
+		};
+	}
+	if (mentioned.kind === "several") {
+		return {
+			action: "escalate",
+			reason: "mentions",
+			text,
+			...base,
+			candidates: mentioned.candidates.map((c) => c.id),
+			note: `mentions ${mentioned.refs.map((r) => `@${r}`).join(", ")}`,
+		};
 	}
 
 	if (empty) return { action: "reject", text, note: "empty message" };

@@ -31,12 +31,25 @@ describe("mentionQuery", () => {
 		assert.equal(mentionQuery(["  @bo"], 0, 5), "bo");
 		assert.equal(mentionQuery(["@board hi"], 0, 4), "boa");
 	});
-	it("ignores @ elsewhere, paths, and later lines", () => {
-		assert.equal(mentionQuery(["hi @bo"], 0, 6), undefined);
+	it("reads an @ that starts a word anywhere: middle, end, after punctuation, later lines", () => {
+		assert.equal(mentionQuery(["hi @bo"], 0, 6), "bo");
+		assert.equal(mentionQuery(["ask @bo to fix it"], 0, 7), "bo");
+		assert.equal(mentionQuery(["fix it, @"], 0, 9), "");
+		assert.equal(mentionQuery(["(cc @he"], 0, 7), "he");
+		assert.equal(mentionQuery(['"@he'], 0, 4), "he");
+		assert.equal(mentionQuery(["x", "@bo"], 1, 3), "bo");
+		assert.equal(mentionQuery(["x", "then @cl"], 1, 8), "cl");
+	});
+	it("ignores paths, emails, code and a finished token", () => {
 		assert.equal(mentionQuery(["@src/x"], 0, 6), undefined);
 		assert.equal(mentionQuery(['@"a b'], 0, 5), undefined);
 		assert.equal(mentionQuery(["@board hi"], 0, 9), undefined);
-		assert.equal(mentionQuery(["x", "@bo"], 1, 3), undefined);
+		assert.equal(mentionQuery(["mail me@bo"], 0, 10), undefined);
+		assert.equal(mentionQuery(["see x/@bo"], 0, 9), undefined);
+		assert.equal(mentionQuery(["run `npm i @bo"], 0, 14), undefined);
+		assert.equal(mentionQuery(["run `x` @bo"], 0, 11), "bo");
+		assert.equal(mentionQuery(["```", "@bo"], 1, 3), undefined);
+		assert.equal(mentionQuery(["```", "x", "```", "@bo"], 3, 3), "bo");
 	});
 });
 
@@ -145,8 +158,17 @@ describe("createMentionProvider", () => {
 		const delegated = provider.applyCompletion(["@bo"], 0, 3, s!.items[1]!, s!.prefix);
 		assert.equal(delegated.lines.at(-1), "delegated");
 	});
-	it("leaves @ in the middle of a message to Pi", async () => {
-		const s = await provider.getSuggestions(["see @bo"], 0, 7, { signal });
+	it("lists captains for @ in the middle of a message too, and inserts there", async () => {
+		const s = await provider.getSuggestions(["see @bo now"], 0, 7, { signal });
+		assert.deepEqual(
+			s!.items.map((i) => i.label),
+			["@brd", "board.md"],
+		);
+		const applied = provider.applyCompletion(["see @bo now"], 0, 7, s!.items[0]!, s!.prefix);
+		assert.deepEqual(applied, { lines: ["see @brd now"], cursorLine: 0, cursorCol: 9 });
+	});
+	it("leaves an @ glued to a word to Pi", async () => {
+		const s = await provider.getSuggestions(["me@bo"], 0, 5, { signal });
 		assert.deepEqual(
 			s!.items.map((i) => i.value),
 			["@board.md"],
