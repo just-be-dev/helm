@@ -7,14 +7,15 @@
 use rune::{Align, Color, Cx, El, Icon, ScrollPos, ScrollSpec, Side, Tx, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Badge, BadgeVariant, Button, ButtonVariant, CodeFrame, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Markdown, PopupItem, PopupList,
-    Spinner, TextArea, TextInput, glyphs,
+    Badge, BadgeVariant, Button, ButtonVariant, CodeFrame, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, Spinner,
+    TextArea, TextInput, glyphs,
 };
 use serde_json::json;
 
 use crate::activity;
 use crate::attach;
 use crate::client::Link;
+use crate::links;
 use crate::mention::{Address, RowKind};
 use crate::needs::{self, ItemState};
 use crate::protocol::{
@@ -838,13 +839,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     }
     let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
     if !item.text.is_empty() {
-        c = c.child(
-            Markdown::new(item.text.clone())
-                .selectable(true)
-                .code_frame(command_frame(k, None, "Helm"))
-                .on_link(|s: &mut App, url: &str| s.open_link(url))
-                .build(k),
-        );
+        c = c.child(links::markdown(item.text.clone()).selectable(true).code_frame(command_frame(k, None, "Helm")).build(k));
         if let Some(cards) = crate::artifacts::cards(s, k, &key, &item.text) {
             c = c.child(cards);
         }
@@ -949,11 +944,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .border(1.0, k.c.border_weak)
                 .child(reply_header(k, &d.captain_name, tag))
                 .child(
-                    Markdown::new(body)
-                        .selectable(true)
-                        .code_frame(command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name))
-                        .on_link(|s: &mut App, url: &str| s.open_link(url))
-                        .build(k),
+                    links::markdown(body).selectable(true).code_frame(command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name)).build(k),
                 );
             if let Some(cards) = artifacts {
                 card = card.child(cards);
@@ -1203,7 +1194,7 @@ fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
             c = c.child(text(h).font(k.ty.small.italic()).color(k.c.text_faint).truncate());
         }
     } else {
-        c = c.child(Markdown::new(body.to_string()).streaming(true).build(k));
+        c = c.child(links::markdown(body.to_string()).streaming(true).build(k));
     }
     c
 }

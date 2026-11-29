@@ -13,6 +13,7 @@ import { ENV } from "../../protocol/env.ts";
 import {
 	WORK_EARLIER_MAX,
 	WORK_OUTCOME_MAX,
+	WORK_RECAP_MAX,
 	WORK_STATUSES,
 	WORK_SUMMARY_MAX,
 	WORK_TITLE_MAX,
@@ -44,11 +45,11 @@ const PROMPT_TEXT_MAX: Record<WorkLogEntry["kind"], number> = {
 	done: 300,
 };
 
-export const SUMMARY_SYSTEM_PROMPT = `You keep the "Recent work" summary of a Helm captain: a short, high-level narrative of the work the captain did for its user, newest first. A captain is an agent that owns one purpose for the user; it answers the user's messages, starts crew threads (other agents) with a brief, reads their reports, asks the user to decide things (needs-you items) and lists finished things in its digest.
+export const SUMMARY_SYSTEM_PROMPT = `You keep the "Recent work" summary of a Helm captain: one short paragraph for the user about what shipped lately (the recap), and behind it the pieces of work the captain did, newest first, which the captain reads as its memory. A captain is an agent that owns one purpose for the user; it answers the user's messages, starts crew threads (other agents) with a brief, reads their reports, asks the user to decide things (needs-you items) and lists finished things in its digest.
 
 You get the current summary (JSON) and the new entries of the captain's work log. Update the summary so it covers the new entries too, and reply with JSON only (no prose, no code fence):
 
-{"entries":[ENTRY, ...],"earlier":"..."}
+{"entries":[ENTRY, ...],"earlier":"...","recap":"..."}
 
 ENTRY is either {"id":"w-3"} to keep an existing entry unchanged, or a full entry:
 {"id":"w-3" or "new","title":"...","summary":"...","status":"done|in_progress|waiting|abandoned","outcome":"...","logIds":["e123","e140"],"commits":["9a134ec"]}
@@ -63,6 +64,7 @@ Rules:
 - logIds: the ids (in brackets in the log) of the entries this piece of work covers, at least the user's requests and the crew briefs. For an existing entry give only the new ids; the old ones are kept.
 - Questions the user asked that needed no work can be one short entry, or folded into "earlier" when minor. Leave out Helm's own housekeeping (restarts, empty turns).
 - Order newest activity first. Keep at most MAX_ENTRIES entries; fold the oldest into "earlier": one short paragraph (at most ${WORK_EARLIER_MAX} characters) that compresses older work, updated rather than replaced.
+- recap: what the user reads. One short paragraph of plain prose, 2 to 4 sentences and under 80 words (at most ${WORK_RECAP_MAX} characters), about what shipped: draw it from ALL your entries with status "done" (not only the ones these log entries touched), newest first, and name the three to five most notable (merged, deployed, released, a decision taken), each in a few plain words. Mention nothing in progress or waiting: the user sees that elsewhere. Only when no entry is done, say so in one sentence, optionally naming what is underway. No list, no headings, no Markdown, no statuses, no thread ids, costs, commit hashes or build instructions, no questions that needed no work, no Helm housekeeping. Write it anew each time.
 - Use only what the log and the current summary say. Do not invent outcomes.`;
 
 /** The model's job, as one prompt: the current summary and the new log entries. */
@@ -83,6 +85,7 @@ export function buildPrompt(
 					updatedAt: e.updatedAt.slice(0, 16),
 				})),
 				earlier: previous.earlier,
+				...(previous.recap ? { recap: previous.recap } : {}),
 			}
 		: { entries: [], earlier: "" };
 	const lines = batch.map(formatLogLine);
@@ -94,10 +97,10 @@ export function buildPrompt(
 		"</current-summary>",
 		"",
 		"<new-log-entries>",
-		...lines,
+		...(lines.length > 0 ? lines : ["(none: keep the entries and write the recap)"]),
 		"</new-log-entries>",
 		"",
-		"Reply with the updated summary as JSON only.",
+		'Reply with the updated summary as JSON only. Write "recap" last, from the entries you just wrote whose status is "done": what shipped, not what is in progress.',
 	].join("\n");
 }
 
@@ -315,8 +318,10 @@ export function applyReply(previous: WorkSummary | undefined, reply: string, opt
 	// Newest activity first, however the model ordered them; then the bound.
 	entries.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
 	const earlier = typeof json.earlier === "string" ? clean(json.earlier, WORK_EARLIER_MAX) : (previous?.earlier ?? "");
+	const recap = clean(json.recap, WORK_RECAP_MAX) || previous?.recap;
 	return {
 		captainId: options.captainId,
+		...(recap ? { recap } : {}),
 		entries: entries.slice(0, options.maxEntries),
 		earlier,
 		throughSeq: options.throughSeq,

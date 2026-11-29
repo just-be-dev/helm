@@ -200,11 +200,12 @@ fn spawn_open(args: &[&str]) {
 impl App {
     /// A link clicked in a message: an artifact opens in the panel, a web link in the browser;
     /// anything else (file:, javascript:, app schemes) is ignored.
+    /// A link clicked in rendered Markdown: an artifact opens in the panel; anything else goes
+    /// to [`crate::links::open`] (web and mailto links only).
     pub fn open_link(&mut self, url: &str) {
-        if let Some(t) = parse_link(url) {
-            self.open_artifact(t);
-        } else if url.starts_with("https://") || url.starts_with("http://") {
-            spawn_open(&[url]);
+        match parse_link(url) {
+            Some(t) => self.open_artifact(t),
+            None => crate::links::open(url),
         }
     }
 
@@ -389,11 +390,6 @@ fn fenced(lang: &str, body: &str) -> String {
     format!("{fence}{lang}\n{body}\n{fence}")
 }
 
-/// Markdown whose links open artifacts or the browser.
-pub fn markdown(md: String) -> Markdown {
-    Markdown::new(md).selectable(true).on_link(|s: &mut App, url: &str| s.open_link(url))
-}
-
 /// The artifact panel, in the inspector's place.
 pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
     let mut head = row()
@@ -498,7 +494,7 @@ fn body(k: &Kit, p: &Panel) -> El {
     match (p.kind.as_str(), &p.text) {
         ("markdown", Some(t)) => {
             let (shown, cut) = clipped(t);
-            let mut c = col().w_full().gap(6.0).child(markdown(shown).build(k));
+            let mut c = col().w_full().gap(6.0).child(crate::links::markdown(shown).selectable(true).build(k));
             if cut {
                 c = c.child(note(k, "Shortened here; the file has the rest."));
             }
@@ -770,5 +766,19 @@ mod tests {
         s.on_artifact_event("artifact.published", "b", Some(&a));
         assert_eq!(s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).and_then(|t| t.version), Some(1));
         assert_eq!(s.artifacts.known(&Target { captain_id: "b".into(), id: "plan".into(), version: None }).map(|a| a.version), Some(2));
+    }
+
+    /// One link handler for every message: an artifact link opens the panel, other links never
+    /// do (web and mailto ones go to the browser through `links::open`).
+    #[test]
+    fn artifact_links_open_the_panel_and_others_do_not() {
+        let mut s = App::default();
+        for url in ["https://example.com", "mailto:me@example.com", "javascript:alert(1)", "docs/plan.md"] {
+            s.open_link(url);
+            assert!(s.artifacts.panel.is_none(), "{url}");
+        }
+        s.open_link("helm://artifact/b/plan?v=2");
+        let target = s.artifacts.panel.as_ref().and_then(|p| p.target.clone());
+        assert_eq!(target, Some(Target { captain_id: "b".into(), id: "plan".into(), version: Some(2) }));
     }
 }
