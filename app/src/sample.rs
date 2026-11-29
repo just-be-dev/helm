@@ -234,6 +234,18 @@ pub fn icon(s: &mut App) {
     s.icon_only = true;
 }
 
+/// PROTOTYPE (feed_proto.rs): Dispatch as one feed, newest first, needs-you pinned.
+pub fn feed_a(s: &mut App) {
+    dispatch(s);
+    s.feed_proto = Some('a');
+}
+
+/// PROTOTYPE (feed_proto.rs): Dispatch grouped by captain.
+pub fn feed_b(s: &mut App) {
+    dispatch(s);
+    s.feed_proto = Some('b');
+}
+
 /// Three charters: main (Pi's own login), Personal with a Claude subscription, Work with a key.
 fn sample_charters() -> crate::protocol::CharterListResult {
     sample_charters_with(json!([{ "provider": "anthropic", "kind": "oauth" }]))

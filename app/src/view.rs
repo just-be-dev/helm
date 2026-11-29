@@ -70,7 +70,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {
-        View::Dispatch => dispatch_pane(s, k),
+        View::Dispatch => match s.feed_proto {
+            Some('a') => crate::feed_proto::feed_a(s, k),
+            Some('b') => crate::feed_proto::feed_b(s, k),
+            _ => dispatch_pane(s, k),
+        },
         View::Captain(id) => captain_pane(s, k, id),
         View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id),
         View::Settings => crate::settings::settings_pane(s, k),
