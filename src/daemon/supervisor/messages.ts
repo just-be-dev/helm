@@ -177,6 +177,10 @@ export const RESUME_AFTER_RESTART_NOTE =
 export const RESUME_AFTER_CANCELLED_RESTART_NOTE =
 	"[helm] helm paused your turn between tool calls for a helmd restart that was then cancelled. Continue where you left off.";
 
+/** Sent to a thread whose run stopped on a network error, once the network is back (docs/DESIGN.md "Offline"). */
+export const RESUME_AFTER_NETWORK_NOTE =
+	"[helm] Your last run stopped on a network error (the host lost its internet connection). The network is back: continue where you left off.";
+
 export function crashNote(code: number | null, signal: string | null): string {
 	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
 }

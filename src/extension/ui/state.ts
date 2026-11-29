@@ -142,6 +142,11 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 				else if (event.state !== "needs_input") delete updated.needs;
 				if (event.error !== undefined) updated.error = event.error;
 				else if (event.state !== "error") delete updated.error;
+				if (event.networkWait === "waiting") updated.waitingForNetwork = event.time;
+				else if (event.state !== "interrupted") {
+					delete updated.waitingForNetwork;
+					delete updated.networkError;
+				}
 				return updated;
 			});
 			if (event.state === "archived" && next.threads) {
@@ -152,7 +157,11 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 			const delta = (s: string) => (event.state === s ? 1 : 0) - (event.prev === s ? 1 : 0);
 			c.running = Math.max(0, c.running + delta("running"));
 			c.needsInput = Math.max(0, c.needsInput + delta("needs_input"));
-			if (event.threadId === captainThreadId(c.captainId)) c.captainThreadState = event.state;
+			if (event.threadId === captainThreadId(c.captainId)) {
+				c.captainThreadState = event.state;
+				if (event.networkWait === "waiting") c.captainWaitingForNetwork = true;
+				else if (event.state !== "interrupted") delete c.captainWaitingForNetwork;
+			}
 			next = replaceCaptain(next, captainIndex, c);
 			return { snapshot: next, resync: false, changed: true };
 		}

@@ -47,6 +47,7 @@ import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
+import { DispatchOffline, HELD_MESSAGE_TYPE, NETWORK_RETRY_NOTE, NETWORK_RETRY_TYPE } from "./offline.ts";
 import { RestartStatus } from "./restart.ts";
 import { DispatchReloader } from "./reload.ts";
 import {
@@ -290,6 +291,8 @@ export class Dispatch {
 	readonly reloader: DispatchReloader;
 	/** The footer line on a pending helmd restart (restart.ts). */
 	readonly restartStatus: RestartStatus;
+	/** Waiting for the network after the Dispatch model's run failed on it (offline.ts). */
+	readonly offline: DispatchOffline;
 	/** The Dispatch that helmd hosts for the Helm app (the app shows live-reload notices itself). */
 	readonly hosted: boolean;
 	/** Resolves when the event stream is running (or failed to start). For tests. */
@@ -303,6 +306,33 @@ export class Dispatch {
 		this.emitter = new ThreadEmitter(pi, { hostShowsEntries: this.hosted });
 		this.reloader = new DispatchReloader(pi, { ctx: () => this.ctx, hosted: this.hosted });
 		this.restartStatus = new RestartStatus({ ctx: () => this.ctx, now: () => this.now() });
+		this.offline = new DispatchOffline({
+			report: async (error) => {
+				try {
+					const client = await this.client();
+					return (await client.request("network.report", { error })).network;
+				} catch {
+					return undefined; // helmd not answering (or an older one): the monitor-less backoff
+				}
+			},
+			resume: () =>
+				this.pi.sendMessage(
+					{ customType: NETWORK_RETRY_TYPE, content: NETWORK_RETRY_NOTE, display: false },
+					{ triggerTurn: true },
+				),
+			store: (m) =>
+				this.pi.sendMessage(
+					{
+						customType: HELD_MESSAGE_TYPE,
+						content: m.images?.length ? [{ type: "text", text: m.text }, ...m.images] : m.text,
+						display: true,
+					},
+					{ triggerTurn: false },
+				),
+			status: (text) => this.setStatus(text),
+			idle: () => this.ctx?.isIdle() ?? true,
+			now: () => this.now(),
+		});
 	}
 
 	now(): number {
@@ -318,6 +348,7 @@ export class Dispatch {
 	/** The Dispatch model's run settled: Pi has appended every message it held; save a deferred cursor. */
 	/** `agent_end`: remember whether the Dispatch model's last words were a question to the user. */
 	onAgentEnd(messages: readonly unknown[]): void {
+		this.offline.onRunEnd(messages);
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const m = messages[i] as { role?: unknown; content?: unknown } | undefined;
 			if (m?.role !== "assistant") continue;
@@ -335,6 +366,7 @@ export class Dispatch {
 
 	onSettled(ctx: ExtensionContext): void {
 		this.bind(ctx);
+		this.offline.onSettled();
 		this.reloader.tryReload();
 		if (!this.cursorDeferred || this.stopped) return;
 		this.cursorDeferred = false;
@@ -1028,14 +1060,15 @@ export class Dispatch {
 			record.classifier = { label: this.classifierInstance?.label ?? "classifier", error: classifierError };
 		}
 		if (decision.reason !== "helm-unavailable") this.logDecision(record);
+		const images = input.fromPaths.length > 0 ? [...(event.images ?? []), ...toPiImages(input.fromPaths)] : undefined;
+		// The Dispatch model is offline: the message waits in the thread and is answered when the
+		// network is back (offline.ts), instead of failing once more.
+		const held: { text: string; images?: typeof images } = { text: event.text };
+		if (images ?? event.images?.length) held.images = images ?? event.images;
+		if (this.offline.hold(held)) return { action: "handled" };
 		this.setStatus(`→ Dispatch model (${shortReason(decision.reason)})`);
 		// Image files named in the text: attach them, so the Dispatch model sees them without reading.
-		if (input.fromPaths.length > 0)
-			return {
-				action: "transform",
-				text: event.text,
-				images: [...(event.images ?? []), ...toPiImages(input.fromPaths)],
-			};
+		if (images) return { action: "transform", text: event.text, images };
 		return { action: "continue" };
 	}
 
@@ -1205,6 +1238,7 @@ export class Dispatch {
 			if (event.type === "settings.changed") this.resetClassifier();
 			this.reloader.onEvent(event);
 			this.restartStatus.onEvent(event);
+			this.offline.onEvent(event);
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
 			let displays = interpretEvent(event, this.state, isCatchUp);
 			if (this.hosted && event.type === "dev.reload") displays = [];
@@ -1279,6 +1313,7 @@ export class Dispatch {
 		this.stopped = true;
 		this.reloader.stop();
 		this.restartStatus.stop();
+		this.offline.stop();
 		this.aborter.abort();
 		if (this.cursorTimer) clearTimeout(this.cursorTimer);
 		await this.subscription?.close().catch(() => undefined);

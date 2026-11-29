@@ -146,6 +146,14 @@ describe("digest widget", () => {
 		assert.match(out[2]!, /^○ Quiet {3}no headline yet +idle$/);
 	});
 
+	it("says a captain waits for the network, calmly, instead of interrupted", () => {
+		const c = captain("i", "Intake", digest(""), 0, 0, "interrupted");
+		c.captainWaitingForNetwork = true;
+		const out = lines(snap([c]));
+		assert.match(out[1]!, /^‖ Intake {2}no headline yet +waiting for network$/);
+		assert.doesNotMatch(out.join("\n"), /captain interrupted/);
+	});
+
 	it("respects widgetLines from config, including 1 (header only)", () => {
 		assert.equal(lines(snap(manyCaptains()), 100, 1).length, 1);
 		const s = { ...snap(manyCaptains()), widgetLines: 3 };

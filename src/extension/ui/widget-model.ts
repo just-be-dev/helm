@@ -68,6 +68,9 @@ export function captainStatus(c: CaptainDigest): "needs" | "trouble" | "running"
 	return "idle";
 }
 
+/** A captain whose own thread waits for the network: paused, not failed. */
+export const NETWORK_MARKER = { marker: "‖", tone: "muted" } as const;
+
 export const STATUS_MARKER = {
 	needs: { marker: "⚑", tone: "warning" },
 	trouble: { marker: "✗", tone: "error" },
@@ -150,7 +153,12 @@ function plainRow(c: CaptainDigest, kind: "trouble" | "running" | "idle"): Widge
 	let info = counts.info;
 	let infoShort = counts.infoShort;
 	let infoTone: Tone = "muted";
-	if (kind === "trouble") {
+	if (kind === "trouble" && c.captainWaitingForNetwork) {
+		// Not a failure: helmd resumes the captain once the network is back.
+		info = ["waiting for network", counts.info].filter(Boolean).join(" · ");
+		infoShort = ["no network", counts.infoShort].filter(Boolean).join(" · ");
+		infoTone = "muted";
+	} else if (kind === "trouble") {
 		const what = c.captainThreadState === "error" ? "captain error" : "captain interrupted";
 		info = [what, counts.info].filter(Boolean).join(" · ");
 		infoShort = [c.captainThreadState === "error" ? "error" : "interrupted", counts.infoShort]
@@ -162,11 +170,12 @@ function plainRow(c: CaptainDigest, kind: "trouble" | "running" | "idle"): Widge
 		infoShort = "idle";
 		infoTone = "dim";
 	}
+	const look = kind === "trouble" && c.captainWaitingForNetwork ? NETWORK_MARKER : STATUS_MARKER[kind];
 	return {
 		kind,
 		captainId: c.captainId,
-		marker: STATUS_MARKER[kind].marker,
-		markerTone: STATUS_MARKER[kind].tone,
+		marker: look.marker,
+		markerTone: look.tone,
 		name: displayName(c),
 		text: h.text,
 		textTone: kind === "idle" && h.tone === "text" ? "muted" : h.tone,

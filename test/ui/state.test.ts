@@ -91,6 +91,31 @@ describe("ui state reducer", () => {
 		assert.equal(s.captains.find((c) => c.captainId === "board")?.captainThreadState, "error");
 	});
 
+	it("tracks a captain waiting for the network, and clears it when the captain runs again", () => {
+		const waiting = applyEvent(
+			base(),
+			ev("thread.state", 11, {
+				captainId: "board",
+				threadId: "board-captain",
+				state: "interrupted",
+				prev: "running",
+				networkWait: "waiting",
+			}),
+		).snapshot;
+		assert.equal(waiting.captains.find((c) => c.captainId === "board")?.captainWaitingForNetwork, true);
+		const resumed = applyEvent(
+			waiting,
+			ev("thread.state", 12, {
+				captainId: "board",
+				threadId: "board-captain",
+				state: "running",
+				prev: "interrupted",
+				networkWait: "resumed",
+			}),
+		).snapshot;
+		assert.equal(resumed.captains.find((c) => c.captainId === "board")?.captainWaitingForNetwork, undefined);
+	});
+
 	it("never lets a count go negative", () => {
 		const s = applyEvent(
 			base(),
