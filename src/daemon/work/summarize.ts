@@ -382,7 +382,7 @@ export type ModelRunner = (call: ModelCall, signal: AbortSignal) => Promise<Mode
  */
 export function piModelRunner(
 	factory: PiChildFactory,
-	options: { command: string; timeoutMs?: number; extraArgs?: string[] },
+	options: { command: string; timeoutMs?: number; extraArgs?: string[]; name?: string },
 ): ModelRunner {
 	return async (call, signal) => {
 		const model = parseModelRef(call.model);
@@ -408,7 +408,7 @@ export function piModelRunner(
 				...(options.extraArgs ?? []),
 			],
 			appendSystemPrompt: [call.system],
-			name: "Helm recent work",
+			name: options.name ?? "Helm recent work",
 		});
 		const timeoutMs = options.timeoutMs ?? 180_000;
 		const onAbort = (): void => {

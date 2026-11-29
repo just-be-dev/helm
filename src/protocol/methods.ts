@@ -104,6 +104,7 @@ import type {
 	RoutingCorrectionRecord,
 	RoutingDecisionRecord,
 	RoutingRecord,
+	RoutingSuggestionRecord,
 	Schedule,
 	ScheduleSpec,
 	ThinkingLevel,
@@ -951,6 +952,26 @@ export interface RoutingCorrectResult {
 	fromNotified?: boolean;
 }
 
+/**
+ * helmd's one-call router (docs/proposals/dispatch-routing.md, phase 1): one model call with no
+ * tools and no session picks the captain for a message that names none; `unclear`, an error or a
+ * timeout fall back to the captain the user last wrote to within `router.stickyMinutes`. helmd
+ * appends a `RoutingSuggestionRecord` for every call. It never sends the message: the caller does.
+ */
+export interface RoutingSuggestParams {
+	/** The router's id of the user message (as later passed to `captain.send`). */
+	messageId: string;
+	/** The message without directives. */
+	text: string;
+	/** The message carries images (the model is told, it does not see them). */
+	hasImages?: boolean;
+	/** Written into the record. Default: `router.mode` when that is "shadow" or "direct", else "shadow". */
+	mode?: "shadow" | "direct";
+}
+export interface RoutingSuggestResult {
+	record: RoutingSuggestionRecord;
+}
+
 export interface RoutingRecentParams {
 	/** Default 50. */
 	limit?: number;
@@ -1014,6 +1035,7 @@ export interface HelmMethods {
 	"routing.log": { params: RoutingLogParams; result: RoutingLogResult };
 	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
 	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
+	"routing.suggest": { params: RoutingSuggestParams; result: RoutingSuggestResult };
 
 	"dispatch.state": { params: DispatchStateParams; result: DispatchStateResult };
 	"dispatch.open": { params: DispatchOpenParams; result: DispatchOpenResult };
@@ -1124,6 +1146,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"routing.log": ["dispatch"],
 	"routing.correct": USER,
 	"routing.recent": USER,
+	"routing.suggest": ["dispatch"],
 
 	// The Dispatch host (WP10): clients without a terminal (the Helm app) talk to the hosted Dispatch.
 	// Not the Dispatch role: the hosted Dispatch must not drive itself.

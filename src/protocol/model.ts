@@ -463,7 +463,8 @@ export interface Schedule {
 }
 
 /** Which router step decided (DESIGN.md "The router"). */
-export type RoutingStep = "command" | "address" | "classifier" | "escalation";
+/** `router`: helmd's one-call router decided (`router.mode` "direct", `routing.suggest`). */
+export type RoutingStep = "command" | "address" | "classifier" | "escalation" | "router";
 
 /** Target of a routing decision: a captain id, `helm` (Helm itself), or `unclear`. */
 export type RouteTarget = string;
@@ -495,6 +496,39 @@ export interface RoutingDecisionRecord {
 	part?: number;
 	parts?: number;
 	message?: string;
+	/**
+	 * The router did not know and sent the message to the captain the user last wrote to (step
+	 * "router", `routing.suggest`'s sticky fallback). The feed marks it and offers a move.
+	 */
+	guessed?: boolean;
+}
+
+/**
+ * What helmd's one-call router (`routing.suggest`) answered for a message, written by helmd on every
+ * call: in `router.mode` "shadow" it is only a comparison (`helm routing report` matches it against
+ * where the message went), in "direct" the Dispatch extension also routes by it and logs a decision.
+ */
+export interface RoutingSuggestionRecord {
+	kind: "suggestion";
+	time: string;
+	messageId: string;
+	text: string;
+	/** `router.mode` when it was asked. */
+	mode: "shadow" | "direct";
+	/** Final answer: a captain id (the model's or the sticky one), or `unclear` (the user has to pick). */
+	target: RouteTarget;
+	/** What the model said, before the fallback: a captain id, `unclear`, or absent when the call failed. */
+	modelTarget?: RouteTarget;
+	/** `target` is the sticky captain, not the model's pick. */
+	guessed?: boolean;
+	/** "provider/id". */
+	model: string;
+	/** Wall time of the call, Pi start included. */
+	latencyMs: number;
+	costUsd?: number;
+	error?: string;
+	/** The model's few words of why. */
+	why?: string;
 }
 
 export interface RoutingCorrectionRecord {
@@ -508,7 +542,7 @@ export interface RoutingCorrectionRecord {
 	part?: number;
 }
 
-export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord;
+export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord | RoutingSuggestionRecord;
 
 /** One item of a thread transcript, read from the Pi session file. */
 export interface TranscriptItem {

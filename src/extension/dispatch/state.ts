@@ -5,7 +5,7 @@
  * entries and from helmd on start.
  */
 
-import type { DeliveryMode, DigestItem } from "../../protocol/model.ts";
+import type { DeliveryMode, DigestItem, RoutingStep } from "../../protocol/model.ts";
 import type { ConversationTurn } from "./classifier.ts";
 import type { AttachedImage } from "./images.ts";
 
@@ -23,7 +23,7 @@ export interface UserMessageRecord {
 	at: number;
 	/** Captain it went to, if routed. */
 	routedTo?: string;
-	step: "address" | "classifier" | "escalation" | "command";
+	step: RoutingStep;
 	/** Delivery mode it was sent (or asked to be sent) with. */
 	mode?: DeliveryMode;
 	/** Images that came with it (kept in memory, so helm_route can forward them with an escalation). */

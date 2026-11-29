@@ -55,6 +55,7 @@ import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
+import { routingCommand } from "./routing.ts";
 
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
@@ -106,6 +107,8 @@ Usage:
   helm cloudflare status|logout the login and how the classifier authenticates / remove (and revoke) it
   helm cloudflare account [id|name]
                                 list the login's accounts, or choose the one the classifier uses
+  helm routing report           how the one-call router (router.mode shadow/direct) compares with
+       [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -190,6 +193,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	open: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
+	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	worktrees: ["remove", "all"],
 	dispatch: [],
@@ -488,6 +492,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				timeoutSeconds: positiveNumber(values.timeout, "--timeout", 300),
 			});
 		}
+		case "routing":
+			expectArgs(rest, 1, "helm routing report [--range today|7d|30d|all] [--json]");
+			return routingCommand(io, rest[0], { json, range: values.range });
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });

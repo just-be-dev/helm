@@ -6,6 +6,7 @@ import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultChartersPlugin } from "./charters/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
+import { defaultRouterPlugin } from "./routing/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 import { defaultUsagePlugin } from "./usage/index.ts";
@@ -19,4 +20,5 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultLiveReloadPlugin,
 	defaultUsagePlugin,
 	defaultWorkPlugin,
+	defaultRouterPlugin,
 ];

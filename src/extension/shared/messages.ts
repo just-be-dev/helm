@@ -54,6 +54,11 @@ export interface HelmRoutedDetails {
 	 */
 	reworded?: boolean;
 	/**
+	 * Step "router" only: the router did not know and sent it to the captain the user last wrote
+	 * to. The feed marks it "guessed"; `/reroute` (or the app's Move) moves it.
+	 */
+	guessed?: boolean;
+	/**
 	 * Images that went with the message (references into `<HELM_HOME>/attachments/`; name and pixel
 	 * size for the transcript line "🖼 1 image · screenshot.png 1280×720").
 	 */
