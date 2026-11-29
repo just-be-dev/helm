@@ -217,12 +217,14 @@ export class RpcPiChild implements PiChild {
 
 		this.exitPromise = new Promise<void>((resolve) => {
 			let done = false;
-			const finish = (code: number | null, signal: string | null): void => {
+			const finish = (code: number | null, signal: string | null, spawnError?: string): void => {
 				if (done) return;
 				done = true;
 				this._status = "exited";
+				// A spawn failure (no such binary, not executable) never ran pi: say so, not "exited".
 				const error = new Error(
-					`pi exited (code=${code} signal=${signal})${this.stderrTail ? `: ${this.stderrTail.trim().slice(-500)}` : ""}`,
+					spawnError ??
+						`pi exited (code=${code} signal=${signal})${this.stderrTail ? `: ${this.stderrTail.trim().slice(-500)}` : ""}`,
 				);
 				for (const p of this.pending.values()) p.reject(error);
 				this.pending.clear();
@@ -236,8 +238,9 @@ export class RpcPiChild implements PiChild {
 			};
 			proc.once("exit", (code, signal) => finish(code, signal));
 			proc.once("error", (error) => {
-				this.emit({ type: "error", source: "process", message: `failed to run "${command}": ${error.message}` });
-				finish(null, null);
+				const message = `failed to run "${command}": ${error.message}`;
+				this.emit({ type: "error", source: "process", message });
+				finish(null, null, message);
 			});
 		});
 

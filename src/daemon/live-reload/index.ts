@@ -21,7 +21,7 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelmConfig } from "../../protocol/config.ts";
 import { withoutGitRepoEnv } from "../../protocol/env.ts";
@@ -60,6 +60,11 @@ export interface LiveReloadOptions {
 	run?: CommandRunner;
 	/** Whether the Helm app is installed (only then is it rebuilt). Default: ~/Applications/Helm.app on macOS. */
 	appInstalled?: () => boolean;
+	/**
+	 * The HELM_HOME the installed app uses when opened from the Dock or Finder (no HELM_HOME in its
+	 * environment). Only the helmd on that home and its default socket rebuilds the app. Default: ~/.helm.
+	 */
+	appHome?: string;
 	/** The config to use at each change. Default: config.json read again. */
 	config?: () => HelmConfig;
 	now?: () => number;
@@ -290,6 +295,13 @@ export class LiveReload {
 		}
 	}
 
+	/** Whether this helmd is the one the installed app finds: its default home and socket. */
+	private isAppsHelmd(): boolean {
+		const appHome = resolve(this.options.appHome ?? join(homedir(), ".helm"));
+		const { home, socket } = this.ctx.paths;
+		return resolve(home) === appHome && resolve(socket) === join(appHome, "run", "helm.sock");
+	}
+
 	private async installApp(
 		change: Change,
 		parts: ReloadParts,
@@ -299,10 +311,17 @@ export class LiveReload {
 		range: string,
 	): Promise<void> {
 		const installed = (this.options.appInstalled ?? defaultAppInstalled)();
-		if (!config.dev.appInstall || !installed) {
-			this.ctx.log.info(
-				`live reload: app/ changed; not rebuilding the app (${!config.dev.appInstall ? "dev.appInstall is off" : "Helm.app is not installed"})`,
-			);
+		// The installer quits the running app and relaunches it with this helmd's environment, so
+		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
+		// would take the user's app over: Captains 0 and a Dispatch that cannot start.
+		const appsHelmd = this.isAppsHelmd();
+		if (!config.dev.appInstall || !installed || !appsHelmd) {
+			const why = !config.dev.appInstall
+				? "dev.appInstall is off"
+				: !installed
+					? "Helm.app is not installed"
+					: `this helmd (${this.ctx.paths.socket}) is not the one Helm.app connects to`;
+			this.ctx.log.info(`live reload: app/ changed; not rebuilding the app (${why})`);
 			return;
 		}
 		this.ctx.log.info(`live reload: rebuilding the app: ${config.dev.appInstallCommand}`);

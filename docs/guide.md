@@ -1379,7 +1379,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `cloudflare.oauth.redirectUri` | `http://localhost:8971/oauth/callback` | The loopback redirect URL registered on that client. Must be `http://localhost`, `127.0.0.1` or `[::1]` with a port. |
 | `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "ai.write", "offline_access"]` | The scopes the login asks for. |
 | `daemon.restartGraceMinutes` | `5` | How long a [draining restart](#restarting-helmd) lets running turns finish before it pauses them. `0` pauses at once. |
-| `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists). |
+| `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists, and only by the `helmd` on `~/.helm` and its default socket: the installer relaunches the app with `helmd`'s environment, so a `helmd` on another `HELM_HOME` would take the app over). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
 | `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
 

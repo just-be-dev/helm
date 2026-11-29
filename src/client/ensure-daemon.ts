@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { socketAlive } from "../daemon/lock.ts";
+import { probeSocket, type SocketProbe, socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";
 import { ensureDir } from "../store/fs.ts";
 import { helmPaths, resolveHelmHome } from "../store/paths.ts";
@@ -24,6 +24,8 @@ export interface EnsureDaemonOptions {
 	timeoutMs?: number;
 	/** Extra arguments to main.ts (tests). */
 	args?: string[];
+	/** How the socket is probed before deciding to start helmd (tests). Default `probeSocket`. */
+	probe?: (socketPath: string, timeoutMs: number) => Promise<SocketProbe>;
 }
 
 export interface EnsureDaemonResult {
@@ -79,7 +81,20 @@ async function doEnsure(options: EnsureDaemonOptions): Promise<EnsureDaemonResul
 	const env = options.env ?? process.env;
 	const home = options.home ?? resolveHelmHome(env);
 	const paths = helmPaths(home, env);
-	if (await socketAlive(paths.socket)) return { started: false, socket: paths.socket };
+	// Start helmd only when nothing listens (refused, or no socket file). A probe that times out
+	// proves nothing: under load, or with a busy event loop here, a live helmd can miss the
+	// deadline. Starting a second helmd then is how a test once leaked a real helmd into its temp
+	// HELM_HOME, where it followed live reload and relaunched Helm.app pointed at itself.
+	for (let attempt = 0; ; attempt++) {
+		const probe = await (options.probe ?? probeSocket)(paths.socket, 1000 * (attempt + 1));
+		if (probe === "alive") return { started: false, socket: paths.socket };
+		if (probe === "dead") break;
+		if (attempt >= 2) {
+			throw new Error(
+				`helmd's socket ${paths.socket} accepts no connection in time; not starting a second helmd. Log tail:\n${tail(paths.log)}`,
+			);
+		}
+	}
 
 	ensureDir(paths.runDir, 0o700);
 	const node = resolveNodeBinary({ ...options, env });

@@ -20,7 +20,7 @@ import { HelmStore } from "../store/store.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { acquirePidLock, DaemonAlreadyRunningError, socketAlive } from "./lock.ts";
+import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { HandlerRegistry } from "./registry.ts";
 import { HelmServer } from "./server.ts";
@@ -106,8 +106,13 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 
 	const releaseLock = acquirePidLock(paths.pid);
 	try {
-		if (await socketAlive(paths.socket)) {
-			throw new DaemonAlreadyRunningError(undefined, `socket ${paths.socket} is answering`);
+		// A probe that times out is a listener too slow to answer, not a stale file: never take its socket.
+		const probe = await probeSocket(paths.socket);
+		if (probe !== "dead") {
+			throw new DaemonAlreadyRunningError(
+				undefined,
+				`socket ${paths.socket} is ${probe === "alive" ? "answering" : "held by a process that does not answer in time"}`,
+			);
 		}
 		rmSync(paths.socket, { force: true });
 	} catch (error) {
