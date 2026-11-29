@@ -13,19 +13,18 @@ import { OAuthClient } from "./src/OAuthClient.ts";
 import { providers } from "./src/Providers.ts";
 
 /**
- * TODO(cloudflare-login): the exact loopback redirect URL is settled by the Cloudflare login work
- * in Helm. Cloudflare matches redirect URIs exactly, so the port and path must be the ones the
- * login listens on. Override without editing: HELM_OAUTH_REDIRECT_URIS (comma-separated).
+ * The loopback URL Helm's Cloudflare login listens on. Cloudflare matches redirect URIs exactly:
+ * `localhost`, not `127.0.0.1`. Override without editing: HELM_OAUTH_REDIRECT_URIS (comma-separated).
  */
-const REDIRECT_URIS = ["http://127.0.0.1:8976/oauth/callback"];
+const REDIRECT_URIS = ["http://localhost:8971/oauth/callback"];
 
 /**
- * TODO(cloudflare-login): the minimal scopes are settled by the Cloudflare login work. These are
- * placeholders for running Workers AI models (`ai.read`, `ai.write`) and finding the user's
- * account (`account-settings.read`). Scope IDs: `GET /client/v4/oauth/scopes`. Override without
+ * Scopes of Helm's Cloudflare login: find the user's account (`account-settings.read`), run Workers
+ * AI models (`ai.read`, and `ai.write` in case running a model needs write access), and get a
+ * refresh token (`offline_access`). Scope IDs: `GET /client/v4/oauth/scopes`. Override without
  * editing: HELM_OAUTH_SCOPES (comma-separated).
  */
-const SCOPES = ["account-settings.read", "ai.read", "ai.write"];
+const SCOPES = ["account-settings.read", "ai.read", "ai.write", "offline_access"];
 
 const list = (value: string | undefined, fallback: string[]) => {
 	const items = value
@@ -43,9 +42,7 @@ export default Alchemy.Stack(
 			clientName: "Helm",
 			redirectUris: list(process.env.HELM_OAUTH_REDIRECT_URIS, REDIRECT_URIS),
 			scopes: list(process.env.HELM_OAUTH_SCOPES, SCOPES),
-			// TODO(cloudflare-login): add "refresh_token" if the login keeps a session longer than
-			// one access token (Cloudflare then also grants the `offline_access` scope).
-			grantTypes: ["authorization_code"],
+			grantTypes: ["authorization_code", "refresh_token"],
 			clientUri: "https://github.com/just-be-dev/helm",
 		});
 		return { clientId: client.clientId };

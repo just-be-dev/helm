@@ -68,8 +68,9 @@ export type OAuthClient = Resource<TypeId, OAuthClientProps, OAuthClientAttribut
  * ```ts
  * const client = yield* OAuthClient("HelmOAuthClient", {
  *   clientName: "Helm",
- *   redirectUris: ["http://127.0.0.1:8976/oauth/callback"],
- *   scopes: ["ai.read", "ai.write"],
+ *   redirectUris: ["http://localhost:8971/oauth/callback"],
+ *   scopes: ["ai.read", "ai.write", "offline_access"],
+ *   grantTypes: ["authorization_code", "refresh_token"],
  * });
  * return { clientId: client.clientId };
  * ```
@@ -82,8 +83,9 @@ export const RESPONSE_TYPES = ["code"];
 export const DEFAULT_GRANT_TYPES: GrantType[] = ["authorization_code"];
 
 /**
- * Protocol scopes Cloudflare adds or removes by itself (from `grant_types`/`response_types`), so
- * they are ignored when comparing the live client with the desired one.
+ * Protocol scopes Cloudflare may add by itself (from `grant_types`/`response_types`). An extra one
+ * on the live client that was not asked for is not drift; one that was asked for (e.g.
+ * `offline_access`) is always sent and must be present live.
  */
 const PROTOCOL_SCOPES = new Set(["openid", "offline", "offline_access"]);
 
@@ -203,14 +205,15 @@ const sameSet = (a: readonly string[] | null | undefined, b: readonly string[] |
 	return x.length === y.length && x.every((v, i) => v === y[i]);
 };
 
-const userScopes = (scopes: readonly string[] | null | undefined) =>
-	(scopes ?? []).filter((s) => !PROTOCOL_SCOPES.has(s));
+/** Live scopes minus protocol scopes Cloudflare added that `desired` does not ask for. */
+const comparableScopes = (observed: readonly string[] | null | undefined, desired: readonly string[]) =>
+	(observed ?? []).filter((s) => !PROTOCOL_SCOPES.has(s) || desired.includes(s));
 
 /** Whether the live client differs from the desired fields. Exported for tests. */
 export const needsPatch = (observed: ObservedClient, desired: DesiredFields) =>
 	observed.clientName !== desired.clientName ||
 	!sameSet(observed.redirectUris, desired.redirectUris) ||
-	!sameSet(userScopes(observed.scopes), userScopes(desired.scopes)) ||
+	!sameSet(comparableScopes(observed.scopes, desired.scopes), desired.scopes) ||
 	!sameSet(observed.optionalScopes, desired.optionalScopes) ||
 	!sameSet(observed.grantTypes, desired.grantTypes) ||
 	!sameSet(observed.responseTypes, desired.responseTypes) ||

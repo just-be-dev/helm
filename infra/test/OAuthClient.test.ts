@@ -70,8 +70,9 @@ const mockApi = (handler: Handler) => {
 
 const props: OAuthClientProps = {
 	clientName: "Helm",
-	redirectUris: ["http://127.0.0.1:8976/oauth/callback"],
-	scopes: ["ai.read", "ai.write"],
+	redirectUris: ["http://localhost:8971/oauth/callback"],
+	scopes: ["account-settings.read", "ai.read", "ai.write", "offline_access"],
+	grantTypes: ["authorization_code", "refresh_token"],
 };
 
 /** A client as Cloudflare returns it (snake_case wire format). */
@@ -79,9 +80,9 @@ const wire = (over: Record<string, unknown> = {}) => ({
 	client_id: "client-123",
 	visibility: "private",
 	client_name: "Helm",
-	redirect_uris: ["http://127.0.0.1:8976/oauth/callback"],
-	scopes: ["ai.read", "ai.write"],
-	grant_types: ["authorization_code"],
+	redirect_uris: ["http://localhost:8971/oauth/callback"],
+	scopes: ["account-settings.read", "ai.read", "ai.write", "offline_access"],
+	grant_types: ["authorization_code", "refresh_token"],
 	response_types: ["code"],
 	token_endpoint_auth_method: "none",
 	created_at: "2026-01-01T00:00:00Z",
@@ -95,7 +96,7 @@ const existing: OAuthClientAttributes = {
 	redirectUris: props.redirectUris,
 	scopes: props.scopes,
 	optionalScopes: [],
-	grantTypes: ["authorization_code"],
+	grantTypes: ["authorization_code", "refresh_token"],
 	visibility: "private",
 	createdAt: "2026-01-01T00:00:00Z",
 };
@@ -116,20 +117,23 @@ test("create: POSTs a private PKCE public client and returns its client ID", asy
 	assert.equal(post?.url, BASE);
 	assert.deepEqual(post?.body, {
 		client_name: "Helm",
-		redirect_uris: ["http://127.0.0.1:8976/oauth/callback"],
-		scopes: ["ai.read", "ai.write"],
+		redirect_uris: ["http://localhost:8971/oauth/callback"],
+		scopes: ["account-settings.read", "ai.read", "ai.write", "offline_access"],
 		response_types: ["code"],
-		grant_types: ["authorization_code"],
+		grant_types: ["authorization_code", "refresh_token"],
 		token_endpoint_auth_method: "none",
 	});
 	assert.ok(!("visibility" in (post?.body ?? {})));
 });
 
 test("update: no drift means no PATCH", async () => {
-	// Cloudflare adds protocol scopes by itself; they are not drift.
+	// Same scopes in another order, plus a protocol scope Cloudflare added by itself: not drift.
 	const api = mockApi((call) =>
 		call.method === "GET"
-			? { status: 200, result: wire({ scopes: ["ai.write", "ai.read", "offline_access"] }) }
+			? {
+					status: 200,
+					result: wire({ scopes: ["offline_access", "ai.write", "openid", "ai.read", "account-settings.read"] }),
+				}
 			: { status: 500 },
 	);
 	const attrs = await api.run(reconcileClient(ACCOUNT, props, existing));
@@ -143,7 +147,7 @@ test("update: no drift means no PATCH", async () => {
 test("update: drifted redirect URIs and scopes are PATCHed, without visibility", async () => {
 	const next: OAuthClientProps = {
 		...props,
-		redirectUris: ["http://127.0.0.1:9999/callback"],
+		redirectUris: ["http://localhost:9999/callback"],
 		scopes: ["ai.read"],
 	};
 	const api = mockApi((call) => {
@@ -154,14 +158,28 @@ test("update: drifted redirect URIs and scopes are PATCHed, without visibility",
 	});
 	const attrs = await api.run(reconcileClient(ACCOUNT, next, existing));
 
-	assert.deepEqual(attrs.redirectUris, ["http://127.0.0.1:9999/callback"]);
+	assert.deepEqual(attrs.redirectUris, ["http://localhost:9999/callback"]);
 	assert.deepEqual(attrs.scopes, ["ai.read"]);
 	const patch = api.calls.find((c) => c.method === "PATCH");
 	assert.equal(patch?.url, `${BASE}/client-123`);
-	assert.deepEqual(patch?.body?.redirect_uris, ["http://127.0.0.1:9999/callback"]);
+	assert.deepEqual(patch?.body?.redirect_uris, ["http://localhost:9999/callback"]);
 	assert.deepEqual(patch?.body?.scopes, ["ai.read"]);
 	assert.equal(patch?.body?.token_endpoint_auth_method, "none");
 	assert.ok(!("visibility" in (patch?.body ?? {})));
+});
+
+test("update: a requested offline_access missing live is drift and is PATCHed", async () => {
+	const api = mockApi((call) => {
+		if (call.method === "GET")
+			return { status: 200, result: wire({ scopes: ["account-settings.read", "ai.read", "ai.write"] }) };
+		if (call.method === "PATCH") return { status: 200, result: wire() };
+		return { status: 500 };
+	});
+	await api.run(reconcileClient(ACCOUNT, props, existing));
+	const patch = api.calls.find((c) => c.method === "PATCH");
+	assert.ok(patch, "missing offline_access triggers a PATCH");
+	assert.deepEqual(patch?.body?.scopes, ["account-settings.read", "ai.read", "ai.write", "offline_access"]);
+	assert.deepEqual(patch?.body?.grant_types, ["authorization_code", "refresh_token"]);
 });
 
 test("update: a client deleted outside Alchemy is created again", async () => {
