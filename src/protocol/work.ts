@@ -1,8 +1,8 @@
 /**
  * Recent work (docs/DESIGN.md "Recent work"): helmd keeps a per-captain work log from the events
- * it already publishes, and a cheap model folds the log into a short rolling summary of the
- * captain's recent pieces of work. Each piece links back to the log entries that drove it, so a
- * view can show the user's request and the crew brief behind it.
+ * it already publishes, and a cheap model folds the log into a short rolling summary: one paragraph
+ * for the user (`recap`, what shipped lately) and, behind it, the captain's recent pieces of work.
+ * Each piece links back to the log entries that drove it (the captain's memory and the CLI).
  */
 
 /** What one work-log entry records. */
@@ -124,7 +124,13 @@ export interface WorkContext {
 
 export interface WorkSummary {
 	captainId: string;
-	/** Newest first. At most `recentWork.maxEntries`. */
+	/**
+	 * What the user sees: one short paragraph (2–4 sentences) of what shipped or finished lately, or
+	 * one line saying nothing did. Rewritten by every update; absent in summaries written before it
+	 * existed (helmd writes one on the next update).
+	 */
+	recap?: string;
+	/** Newest first. At most `recentWork.maxEntries`. The detail behind `recap`. */
 	entries: WorkEntry[];
 	/** Older work in one short paragraph ("" when none). */
 	earlier: string;
@@ -145,6 +151,7 @@ export const WORK_TITLE_MAX = 80;
 export const WORK_SUMMARY_MAX = 700;
 export const WORK_OUTCOME_MAX = 80;
 export const WORK_EARLIER_MAX = 1200;
+export const WORK_RECAP_MAX = 600;
 
 export interface WorkRecentParams {
 	/** Omit on a captain connection (its own). Required for the user's clients. */
@@ -206,7 +213,8 @@ const oneLine = (text: string, max: number): string => {
 
 /**
  * A summary as Markdown: the Drive's RECENT.md (`title`), `helm captain recent` and Dispatch's
- * /recent. With `context`, each entry quotes the user's first request and the first crew brief.
+ * /recent. The recap paragraph first, then the pieces of work behind it under "Details". With
+ * `context`, each entry quotes the user's first request and the first crew brief.
  */
 export function formatWorkSummary(
 	result: WorkRecentResult,
@@ -225,9 +233,11 @@ export function formatWorkSummary(
 		if (result.lastError) lines.push(`Last attempt failed: ${result.lastError}`);
 		return `${lines.join("\n")}\n`;
 	}
-	if (summary.entries.length === 0) lines.push("Nothing yet.", "");
+	if (summary.recap) lines.push(summary.recap, "");
+	if (summary.entries.length === 0 && !summary.recap) lines.push("Nothing yet.", "");
+	if (summary.entries.length > 0 || summary.earlier) lines.push("## Details", "");
 	for (const entry of summary.entries) {
-		lines.push(`## ${workEntryHeading(entry)}`, "", entry.summary);
+		lines.push(`### ${workEntryHeading(entry)}`, "", entry.summary);
 		const ctx = options.context ? entry.context : undefined;
 		const ask = ctx?.asks[0];
 		if (ask) lines.push("", `> Asked (${ask.time.slice(0, 10)}): ${oneLine(ask.text, 400)}`);
@@ -237,7 +247,7 @@ export function formatWorkSummary(
 		if (sources) lines.push("", `Sources: ${sources}`);
 		lines.push("");
 	}
-	if (summary.earlier) lines.push("## Earlier", "", summary.earlier, "");
+	if (summary.earlier) lines.push("### Earlier", "", summary.earlier, "");
 	const extra: string[] = [];
 	if (result.pending > 0)
 		extra.push(`${result.pending} newer log entries not summarised yet${result.running ? " (summarising now)" : ""}`);

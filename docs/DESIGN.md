@@ -1121,10 +1121,14 @@ they are shown, without taking over the screen: nothing opens unless the user op
 
 ## Recent work
 
-The digest says where a captain stands; **recent work** says what it has done lately and why: a
-short narrative, newest first, one entry per piece of work (not per thread), each tied to the
-user's request and the crew brief that drove it. helmd keeps it (`src/daemon/work/`); captains
-write nothing for it.
+The digest says where a captain stands; **recent work** says what it has done lately. The user
+sees one short paragraph, the **recap**: what shipped or finished lately (merged, deployed,
+decided), the few most notable things, 2–4 sentences and under ~80 words, or one line saying
+nothing has. Behind it helmd keeps a structured narrative, newest first, one entry per piece of
+work (not per thread), each tied to the user's request and the crew brief that drove it: the
+model needs it to fold new work in accurately (which piece a report belongs to, what is still
+open), and the captain reads it as memory. helmd keeps both (`src/daemon/work/`); captains write
+nothing for it.
 
 - **Work log** (`captains/<id>/work/log.jsonl`, one `WorkLogEntry` per line, oldest first). The
   work plugin turns events helmd publishes anyway into entries, with no model call: the user's
@@ -1138,7 +1142,10 @@ write nothing for it.
 - **Summary** (`captains/<id>/work/summary.json`, `WorkSummary`): at most `recentWork.maxEntries`
   entries (default 12, at most 50), each with a title, a 1–3 sentence summary, a status (`done`,
   `in_progress`, `waiting`, `abandoned`), an outcome ("merged 9a134ec"), and `sources` (log ids,
-  message ids, thread ids, needs-you ids, commits), plus `earlier`, one paragraph for older work.
+  message ids, thread ids, needs-you ids, commits), plus `earlier`, one paragraph for older work,
+  and `recap`, the user's paragraph (at most `WORK_RECAP_MAX` = 600 characters; no list, no
+  statuses, ids or hashes; in-progress work left out). The model rewrites the recap on every run
+  from the updated entries; a reply without one keeps the previous recap.
   A cheap model writes it (`recentWork.model`, default `compaction.model`, Haiku): it gets the
   current summary and the log entries newer than `throughSeq`, and answers JSON in which each
   entry is kept by id, updated, or new, citing the log ids it covers and the commits it produced.
@@ -1175,9 +1182,13 @@ write nothing for it.
   summary, at most once per `recentWork.minIntervalMinutes` (default 30) per captain: a turn inside
   the interval schedules one run at its end. `work.summarize` runs one now; `work.recent` on a
   captain with a backlog and no summary starts the first one. One run per captain at a time.
-  Never one call per event.
-- **Memory.** Each summary is also written as `drive/RECENT.md`; the captain's prompt names it
-  and the post-compaction note points to it next to NOTES.md.
+  Never one call per event. A summary written before recaps existed gets one on its next run even
+  with nothing new in the log (`work.recent` starts it, within the interval; the prompt then has
+  no new entries and the entries stay).
+- **Memory.** Each summary is also written as `drive/RECENT.md`: the recap first, then the
+  entries and "Earlier" under "## Details". The user's paragraph is too thin to resume from, so
+  the captain keeps the detail; its prompt names the file and the post-compaction note points to
+  it next to NOTES.md.
 - **Backfill.** At start, a captain without a log file gets one from what `events.jsonl` still
   holds (events are kept since helmd first ran on that home), then the first summary is written
   after its next turn or when someone reads it.
@@ -1189,11 +1200,11 @@ write nothing for it.
   means its own), crew threads are refused. `work.changed { captainId, updatedAt, entries }` is
   published when a summary lands.
 - **Views.** The app's captain pane (`app/src/recent.rs`) shows "Recent work" under the
-  headline: each entry's title, status dot, outcome and summary, the first five, then "Show N
-  more" and the earlier paragraph; an entry expands to the request(s) quoted, the crew brief, the
-  needs-you decisions, the latest report and the threads, commits and cost. `helm captain recent
-  <captain> [--context] [--update] [--json]` and Dispatch's `/recent <captain> [--update]` print
-  the same as Markdown.
+  headline: the recap paragraph and "as of <day>" (with "updating…" or the last error); it reads
+  only `recap` and asks `work.recent` without context. Before the first recap it shows a one-line
+  note while one is written, else nothing. `helm captain recent <captain> [--context] [--update]
+  [--json]` and Dispatch's `/recent <captain> [--update]` print RECENT.md's Markdown: the recap,
+  then the detail.
 
 ## Dispatch commands and tools
 
