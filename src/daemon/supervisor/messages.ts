@@ -97,7 +97,7 @@ export interface ReportItem {
 	text: string;
 	needs?: string;
 	error?: string;
-	/** Report files the thread wrote during the run (crew.report). */
+	/** Report files the thread wrote during the run (crew.report), and artifacts it published (Markdown links). */
 	files?: string[];
 	/** Free-form note from helmd (restart, crash, loop guard). */
 	note?: string;
@@ -123,6 +123,11 @@ function stateLabel(item: ReportItem): string {
 	}
 }
 
+/** A `Supervisor.noteArtifact` entry among a run's report files. */
+function isArtifactEntry(file: string): boolean {
+	return file.startsWith("[") && file.includes("](helm://artifact/");
+}
+
 export function reportMessage(items: ReportItem[]): string {
 	const header =
 		items.length === 1 ? "[helm] Crew report" : `[helm] Crew reports (${items.length}, batched while you were busy)`;
@@ -140,7 +145,10 @@ export function reportMessage(items: ReportItem[]): string {
 		} else if (item.state === "idle") {
 			lines.push("", "(No reply text.)");
 		}
-		if (item.files && item.files.length > 0) lines.push("", `Report files: ${item.files.join(", ")}`);
+		const artifacts = (item.files ?? []).filter(isArtifactEntry);
+		const files = (item.files ?? []).filter((f) => !isArtifactEntry(f));
+		if (files.length > 0) lines.push("", `Report files: ${files.join(", ")}`);
+		if (artifacts.length > 0) lines.push("", `Artifacts published: ${artifacts.join(", ")}`);
 		return lines.join("\n");
 	});
 	return [header, ...blocks].join("\n\n");

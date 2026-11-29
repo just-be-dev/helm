@@ -6,6 +6,7 @@
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { ActivityTracker } from "./activity.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
+import { registerArtifactHandlers } from "./artifact-handlers.ts";
 import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers } from "./handlers.ts";
 import { Scheduler } from "./scheduler.ts";
@@ -37,6 +38,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			tickMs: supervisor.options.schedulerTickMs,
 		});
 		registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
+		registerArtifactHandlers(ctx, supervisor);
 		const activity = new ActivityTracker(ctx.store);
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
 		const offActivity = registerActivityHandlers(ctx, activity);

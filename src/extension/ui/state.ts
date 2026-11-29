@@ -190,6 +190,8 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 		case "captain.reply":
 		case "captain.message":
 		case "thread.report":
+		case "artifact.published":
+		case "output.added":
 		case "schedule.fired":
 		case "daemon.stopping":
 		case "settings.changed":

@@ -59,6 +59,10 @@ export interface CaptainPaths {
 	skills: string;
 	reports: string;
 	handoffs: string;
+	/** Published artifacts: `<id>/artifact.json` and `v<n>.<ext>` (DESIGN.md "Artifacts"). */
+	artifacts: string;
+	/** The captain's output-file index (`OutputFile[]`, newest last), written by helmd. */
+	outputsJson: string;
 	threadsDir: string;
 	sessionsDir: string;
 	worktreesDir: string;
@@ -135,6 +139,8 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 		workSessions: join(dir, "work", "sessions"),
 		skills: join(drive, "skills"),
 		reports: join(drive, "reports"),
+		artifacts: join(drive, "artifacts"),
+		outputsJson: join(dir, "outputs.json"),
 		handoffs: join(drive, "handoffs"),
 		threadsDir: join(dir, "threads"),
 		sessionsDir: join(dir, "sessions"),

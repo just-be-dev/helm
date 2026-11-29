@@ -134,6 +134,8 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
       DIGEST.md             rendered from the captain's structured digest
       digest.json           the structured digest (source of truth)
       skills/  reports/  handoffs/
+      artifacts/<artifact-id>/   published artifacts: artifact.json + v1.md, v2.md… (see Artifacts)
+    outputs.json            files the captain's threads produced (see Artifacts, Output files)
     threads/<thread-id>.json   thread metadata
     sessions/<thread-id>.jsonl Pi session files of the captain and its crew
     pending/<thread-id>.json   messages not yet inside a Pi process (WP2, see Supervisor)
@@ -770,6 +772,127 @@ terminal Dispatch or the Helm app, a file dragged onto either.
   to draw thumbnails.
 - **Not yet:** captains cannot pass images to crew (`thread.send`, `crew_send`), and the
   classifier does not look at images.
+
+## Artifacts
+
+Two things the user can open from the Helm app besides the chat.
+
+- **Published artifacts** (like Claude.ai's): a captain or crew thread deliberately publishes a
+  document, page, diagram or image to show the user. It has an id, keeps every version, is linked
+  from the chat message (and from digest items) and opens in a panel of the app.
+- **Output files**: files a thread produced (crew reports, artifacts, and files a thread
+  declares: a screenshot, a generated doc). Listed per thread (the inspector) and per captain (the
+  captain pane); each opens from the app.
+
+### Artifact model
+
+`src/protocol/artifacts.ts`.
+
+```text
+Artifact          { id, captainId, threadId (first publisher), title, kind, version (latest),
+                    createdAt, updatedAt, versions: ArtifactVersion[] (oldest first) }
+ArtifactVersion   { version (1, 2, …), threadId, title, kind, file (name in the artifact's
+                    directory), bytes, mimeType, createdAt, note? }
+kind              "markdown" | "html" | "svg" | "mermaid" | "image"
+```
+
+- **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per captain: the captain and its crew
+  share one namespace. `artifact.publish` without an `id` allocates a new one from the title
+  (`design-notes`, then `design-notes-2`); with the `id` of an existing artifact it adds a version.
+  So republishing is explicit: an agent reuses the id the first publish returned.
+- **Versions** are immutable files; the title and kind may change between versions (the
+  artifact's title and kind are its latest version's). Nothing deletes artifacts in v1.
+- **Limits.** Text kinds at most 2 MiB (UTF-8), images at most 10 MiB and PNG/JPEG/GIF/WebP by
+  their header (as Images), 200 versions per artifact. `InvalidParams` / `LimitReached`, nothing
+  stored.
+
+### Storage
+
+In the captain's Drive: `drive/artifacts/<id>/artifact.json` (the `Artifact`, rewritten
+atomically on each version) and `v<n>.<ext>` (`md`, `html`, `svg`, `mmd`, `png`/`jpg`/`gif`/`webp`).
+The Drive is the captain's home, so the captain reads its artifacts with its own file tools, and
+a captain's artifacts go where the captain goes (archived with it, moved to `deleted/` with it).
+Only helmd writes there, like the rest of Helm state.
+
+### Tools and the chat link
+
+- **`artifact_publish`** (captain and crew): `{ title, kind, body? , path?, id?, note? }`. `body` is
+  the text (markdown, HTML, SVG, mermaid source); `path` names a file to copy instead (an image
+  or screenshot, or a large text file; absolute, a regular file). One of the two. It calls
+  `artifact.publish` and returns the artifact, the new version, and its **link**.
+- **The link** is `helm://artifact/<captainId>/<artifactId>` (`?v=<n>` for one version). Agents put
+  it in their message as a Markdown link (`[Design notes](helm://artifact/helm/design-notes)`).
+  The app opens the artifact panel on a click, and draws a card under every message whose text
+  links artifacts (title, kind, "Open"). Terminal Dispatch shows it as a plain link. A digest
+  item may carry the same link (`link`), and a click on the item opens the artifact.
+- **Reports to the captain.** An artifact a crew thread published during its run is listed in
+  the run's crew report (`Artifacts: [title](link) (v2)`, as `Report files:` lists reports), so
+  the captain can pass the link on.
+- **Report or artifact?** (the prompts say this): a *report* is a write-up for the captain
+  (findings, logs), read by agents; an *artifact* is something the user is meant to look at
+  (a design doc to review, a diagram, a mockup, a chart, a screenshot) and may be revised.
+
+### helmd methods and events
+
+- `artifact.publish { captainId?, threadId?, id?, title, kind, body?, path?, note? }` →
+  `{ artifact, version, link }`. Captain and crew (their own thread: the publisher is the calling
+  thread), and the CLI (with `captainId`). Publishes `artifact.published { captainId, threadId,
+  artifact, version }`.
+- `artifact.list { captainId?, threadId? }` → `{ artifacts }` (newest change first; `threadId`:
+  those the thread published a version of). All roles, scoped to the caller's own captain.
+- `artifact.get { captainId?, id, version? }` → `{ artifact, version, path, text? }`: the absolute
+  path of the version's file, and the text for text kinds. All roles, scoped likewise.
+- `output.add { threadId?, path, title? }` → `{ file }`: a thread declares a file it produced.
+  Captain and crew, their own thread only. Publishes `output.added { captainId, threadId, file }`.
+- `output.list { captainId?, threadId? }` → `{ files }`: newest first, each with `bytes` and
+  `missing` (the file is gone) checked at the call. All roles, scoped likewise.
+
+### Output files
+
+No scanning of worktrees: a thread's output files are the ones Helm saw it make.
+
+- `crew.report` adds the report (`kind: "report"`), `artifact.publish` adds the artifact (`kind:
+  "artifact"`, one entry per artifact, moved to the top on each version), `output.add` adds a
+  declared file (`kind: "file"`). The index is `captains/<id>/outputs.json` (`OutputFile { path,
+  threadId, kind, title?, artifactId?, time }`, newest last, at most 1000), written by helmd.
+- **`share_file`** (captain and crew) wraps `output.add`: "list a file you made (screenshot,
+  generated doc, export) so the user can open it". The path stays where it is; helmd records it
+  (absolute, an existing regular file) and does not copy it.
+- Reports written before the index existed are found in `drive/reports/` (that directory is
+  Helm's; the thread id is in each report's header) and merged into `output.list`.
+
+### The app
+
+- **Artifact panel.** An artifact opens in the inspector's place (closing it returns to the
+  thread that was open). Head: title, kind, version, publisher, time; a row of version buttons
+  (newest selected); "Open file" and "Reveal in Finder". Body by kind:
+  - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
+    and links that open artifacts or the browser;
+  - `mermaid`: the source drawn by the same native renderer (a fenced block);
+  - `svg`: rasterized in-app by Rune's resvg path, which resolves nothing outside the SVG's own
+    bytes (no files, no network, raster-only `data:` images; size and node budgets). No scripts:
+    resvg does not run any;
+  - `image`: decoded in-app (Rune's image cache), fit to the panel;
+  - `html`: **not rendered in-app** (Rune has no web view). The panel shows the source and "Open
+    in browser". helmd stores HTML with a Content-Security-Policy `<meta>` it inserts first in
+    `<head>`: `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src
+    data:; font-src data:; media-src data:`, so a page runs its own inline code but loads and
+    sends nothing over the network (no CDN scripts, no beacons, no form posts to elsewhere).
+    Why allow inline scripts: interactive pages (a chart, a mockup) are a main use, the author is
+    the user's own agent, which already runs shell commands on this machine, and a `file://` page
+    in the browser has no more reach than that agent; what the CSP takes away is the network, so
+    a page cannot pull in remote code or leak what it shows. The tool asks for self-contained
+    pages.
+- **Cards in messages.** A message (captain replies in Dispatch, thread transcripts) whose text
+  links artifacts gets a card per artifact under it; the inline link opens it too. The Markdown
+  only gains a link handler, so other changes to message rendering stay separate.
+- **Output files.** The inspector lists the open thread's files (collapsed to a "Files (n)" row);
+  the captain pane lists the captain's (newest 8, then "Show all"). A click opens: an artifact in
+  its panel; Markdown and text files and images in the same panel, read from disk (at most 2 MiB);
+  anything else is revealed in Finder (`open -R`), never opened, so a declared script or app does
+  not run on a click.
+- **Not in v1:** in-app HTML (a sandboxed web view), deleting or renaming artifacts, artifacts
+  in the terminal Dispatch beyond the link, diffs between versions, sharing outside the machine.
 
 ## Compaction
 

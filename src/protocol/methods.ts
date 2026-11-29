@@ -27,6 +27,18 @@ import type {
 	ActivityUnsubscribeParams,
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
+import type {
+	ArtifactGetParams,
+	ArtifactGetResult,
+	ArtifactListParams,
+	ArtifactListResult,
+	ArtifactPublishParams,
+	ArtifactPublishResult,
+	OutputAddParams,
+	OutputAddResult,
+	OutputListParams,
+	OutputListResult,
+} from "./artifacts.ts";
 import type { ImageAttachment, ImageRef } from "./attachments.ts";
 import type {
 	DispatchAbortParams,
@@ -885,6 +897,12 @@ export interface HelmMethods {
 	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
 	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
+
+	"artifact.publish": { params: ArtifactPublishParams; result: ArtifactPublishResult };
+	"artifact.list": { params: ArtifactListParams; result: ArtifactListResult };
+	"artifact.get": { params: ArtifactGetParams; result: ArtifactGetResult };
+	"output.add": { params: OutputAddParams; result: OutputAddResult };
+	"output.list": { params: OutputListParams; result: OutputListResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -995,6 +1013,14 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// compaction). Never crew.
 	"work.recent": USER_CAPTAIN,
 	"work.summarize": USER_CAPTAIN,
+
+	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
+	// their own captain (handlers scope it); everyone reads within their own captain.
+	"artifact.publish": ["cli", "captain", "crew"],
+	"artifact.list": ALL,
+	"artifact.get": ALL,
+	"output.add": ["cli", "captain", "crew"],
+	"output.list": ALL,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

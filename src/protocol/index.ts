@@ -4,6 +4,7 @@
  */
 
 export * from "./activity.ts";
+export * from "./artifacts.ts";
 export * from "./attachments.ts";
 export * from "./auto-captain.ts";
 export * from "./dispatch.ts";

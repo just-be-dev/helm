@@ -56,6 +56,7 @@ import type { HandlerContext } from "../registry.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
 import { firstCaptainMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
+import { indexReport } from "./artifact-handlers.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
@@ -998,6 +999,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (typeof params.body !== "string") throw invalidParams("body must be a string");
 		const path = store.writeReport(thread.captainId, thread.id, title, params.body);
 		sup.noteReportFile(thread.id, path);
+		indexReport(ctx, thread, title, path);
 		ctx.publish({ type: "thread.report", captainId: thread.captainId, threadId: thread.id, title, path });
 		return { path };
 	});

@@ -1,11 +1,12 @@
 /**
- * The crew thread's tools: `report` (leave a write-up in the captain's Drive) and `ask_captain`
- * (set the thread to needs_input with a question). Both write Helm state, so they go through
- * helmd (`crew.report`, `crew.ask`).
+ * The crew thread's tools: `report` (leave a write-up in the captain's Drive), `ask_captain`
+ * (set the thread to needs_input with a question) and `artifact_publish` (shared with captains).
+ * All write Helm state, so they go through helmd (`crew.report`, `crew.ask`, `artifact.publish`).
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { ARTIFACT_TOOL_NAME, artifactPublish } from "../captain/artifact-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
 
 export interface CrewToolContext {
@@ -18,7 +19,7 @@ function report(ctx: CrewToolContext) {
 	return defineHelmTool({
 		name: "report",
 		label: "Report",
-		description: `Save a write-up as a Markdown file in your captain's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. Your captain is not told when you save it: Helm only lists the file's path under the report your captain gets when your turn ends.
+		description: `Save a write-up as a Markdown file in your captain's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. (A deliverable the user should read or see, such as a design doc or a diagram, is an artifact: use artifact_publish.) Your captain is not told when you save it: Helm only lists the file's path under the report your captain gets when your turn ends.
 
 So this does not replace your final message: still end your turn with a short report that says what the file holds and gives its path. Write the file for a reader who did not watch you work.`,
 		promptSnippet: "Save a long write-up (findings, research, logs) to the captain's Drive",
@@ -60,7 +61,7 @@ After calling ask_captain, stop working on what depends on the answer and end yo
 
 export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
-	return [report(ctx), askCaptain(ctx)] as unknown as ToolDefinition[];
+	return [report(ctx), askCaptain(ctx), artifactPublish(ctx)] as unknown as ToolDefinition[];
 }
 
-export const CREW_TOOL_NAMES = ["report", "ask_captain"] as const;
+export const CREW_TOOL_NAMES = ["report", "ask_captain", ARTIFACT_TOOL_NAME] as const;

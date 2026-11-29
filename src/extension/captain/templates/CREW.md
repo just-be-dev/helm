@@ -39,3 +39,7 @@ work, so write it for a reader without context, short and concrete:
 
 Put long material (detailed findings, logs, research notes) in a file with the `report` tool
 and mention its path.
+
+A deliverable the user should read or see (a design doc, a plan, a diagram, a chart, a
+screenshot) is an artifact: publish it with `artifact_publish` and put its link in your report.
+Publish a revision with the same id, so the user keeps every version.
