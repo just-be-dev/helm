@@ -46,10 +46,10 @@ import {
 import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
-import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchOffline, HELD_MESSAGE_TYPE, NETWORK_RETRY_NOTE, NETWORK_RETRY_TYPE } from "./offline.ts";
-import { RestartStatus } from "./restart.ts";
+import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchReloader } from "./reload.ts";
+import { RestartStatus } from "./restart.ts";
 import {
 	decideRoute,
 	type EscalationReason,
@@ -159,6 +159,7 @@ export function toRouteCaptain(info: CaptainInfo): RouteCaptain {
 		needsYou: info.digest.needsYou.map((i) => i.text),
 	};
 	if (info.captain.alias) c.alias = info.captain.alias;
+	if (info.captain.formerAliases?.length) c.formerAliases = info.captain.formerAliases;
 	if (info.digest.headline) c.headline = info.digest.headline;
 	return c;
 }

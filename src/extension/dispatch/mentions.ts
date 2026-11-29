@@ -16,6 +16,7 @@
 
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import { autoCaptainName } from "../../protocol/auto-captain.ts";
+import { hasFormerAlias } from "../../protocol/captain-names.ts";
 import type { CaptainInfo } from "../../protocol/methods.ts";
 import { matchCaptains, type RouteCaptain } from "./router.ts";
 
@@ -90,7 +91,8 @@ function score(query: string, c: RouteCaptain): number | undefined {
 	const words = c.name.toLowerCase().split(/[^\p{L}\p{N}]+/u);
 	if (keys.includes(q)) return 0;
 	if (keys.some((k) => k.startsWith(q))) return 1;
-	if (words.some((w) => w.startsWith(q))) return 2;
+	// An exact former handle (from before a rename) lists the captain, which inserts its current one.
+	if (words.some((w) => w.startsWith(q)) || hasFormerAlias(c, q)) return 2;
 	if (keys.some((k) => k.includes(q))) return 3;
 	if (keys.some((k) => isSubsequence(q, k))) return 4;
 	return undefined;
@@ -199,6 +201,7 @@ export function toMentionCaptain(info: CaptainInfo): MentionCaptain {
 		needsYou: info.digest.needsYou.map((i) => i.text),
 	};
 	if (info.captain.alias) c.alias = info.captain.alias;
+	if (info.captain.formerAliases?.length) c.formerAliases = info.captain.formerAliases;
 	if (info.digest.headline) c.headline = info.digest.headline;
 	if (info.captain.state === "archived") c.archived = true;
 	return c;

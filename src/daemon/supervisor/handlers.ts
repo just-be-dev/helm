@@ -11,6 +11,13 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
+import {
+	ALIAS_PATTERN,
+	ALIAS_RULE,
+	CAPTAIN_NAME_MAX,
+	currentHandles,
+	formerAliasesAfterRename,
+} from "../../protocol/captain-names.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
 import { type CharterChoice, type CharterChoiceBy, MAIN_CHARTER_ID } from "../../protocol/charters.ts";
 import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
@@ -82,7 +89,6 @@ export interface SupervisorParts {
 }
 
 const THINKING_BY_KIND: Record<CrewKind, ThinkingLevel> = { coding: "medium", simple: "low", trivial: "off" };
-const ALIAS_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 
 // ------------------------------------------------------------ validation helpers
 
@@ -279,8 +285,60 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			.some((c) => c.id !== exceptId && (c.id === lower || c.alias?.toLowerCase() === lower));
 	};
 
-	const publishCaptain = (captain: Captain, change: "created" | "updated" | "archived" | "unarchived" | "deleted") =>
-		ctx.publish({ type: "captain.changed", captainId: captain.id, change, captain });
+	const publishCaptain = (
+		captain: Captain,
+		change: "created" | "updated" | "archived" | "unarchived" | "deleted",
+		renamedFrom?: Captain,
+	) =>
+		ctx.publish({
+			type: "captain.changed",
+			captainId: captain.id,
+			change,
+			captain,
+			...(renamedFrom
+				? { renamedFrom: { name: renamedFrom.name, ...(renamedFrom.alias ? { alias: renamedFrom.alias } : {}) } }
+				: {}),
+		});
+
+	/**
+	 * Apply a new name and/or alias to `next` (a copy of `captain`), with the rules of creation plus a
+	 * unique name: no other captain may have it as its name, alias or id. The old name and alias
+	 * become former handles (`src/protocol/captain-names.ts`). Returns whether either changed.
+	 */
+	const applyRename = (captain: Captain, next: Captain, name: unknown, alias: unknown): boolean => {
+		if (name !== undefined) {
+			const value = requireString(name, "name").trim().replace(/\s+/gu, " ");
+			if (value.length > CAPTAIN_NAME_MAX) throw invalidParams(`name is longer than ${CAPTAIN_NAME_MAX} characters`);
+			const lower = value.toLowerCase();
+			const clash =
+				lower !== captain.name.toLowerCase() &&
+				store
+					.listCaptains({ includeArchived: true })
+					.find((c) => c.id !== captain.id && currentHandles(c).includes(lower));
+			if (clash)
+				throw new HelmError(ErrorCode.Conflict, `"${value}" is already captain ${clash.id}'s name, alias or id`);
+			next.name = value;
+		}
+		if (alias === null || alias === "") delete next.alias;
+		else if (alias !== undefined) {
+			const value = requireString(alias, "alias").trim().replace(/^@/u, "");
+			if (!ALIAS_PATTERN.test(value)) throw invalidParams(ALIAS_RULE);
+			if (aliasTaken(value, captain.id)) throw new HelmError(ErrorCode.Conflict, `alias ${value} is taken`);
+			const nameClash =
+				value.toLowerCase() !== captain.alias?.toLowerCase() &&
+				store
+					.listCaptains({ includeArchived: true })
+					.find((c) => c.id !== captain.id && c.name.toLowerCase() === value.toLowerCase());
+			if (nameClash) throw new HelmError(ErrorCode.Conflict, `alias ${value} is captain ${nameClash.id}'s name`);
+			next.alias = value;
+		}
+		const changed = next.name !== captain.name || (next.alias ?? "") !== (captain.alias ?? "");
+		if (!changed) return false;
+		const former = formerAliasesAfterRename(captain, next);
+		if (former) next.formerAliases = former;
+		else delete next.formerAliases;
+		return true;
+	};
 
 	/** A charter id that exists, from a param. */
 	const checkCharter = (value: unknown, what: string): string => {
@@ -351,7 +409,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		let alias: string | undefined;
 		if (params.alias !== undefined && params.alias !== null && params.alias !== "") {
 			alias = requireString(params.alias, "alias");
-			if (!ALIAS_PATTERN.test(alias)) throw invalidParams("alias may hold letters, digits, - and _ (at most 32)");
+			if (!ALIAS_PATTERN.test(alias)) throw invalidParams(ALIAS_RULE);
 			if (aliasTaken(alias, id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
 		}
 		const now = new Date().toISOString();
@@ -447,15 +505,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const projectDir = checkedDir?.dir;
 		const captain = writableCaptain(h, params.captainId);
 		const next: Captain = { ...captain, updatedAt: new Date().toISOString() };
-		if (patch.name !== undefined) next.name = requireString(patch.name, "name");
+		const renamed = applyRename(captain, next, patch.name, patch.alias);
 		if (patch.purpose !== undefined) next.purpose = requireString(patch.purpose, "purpose");
-		if (patch.alias === null || patch.alias === "") delete next.alias;
-		else if (patch.alias !== undefined) {
-			const alias = requireString(patch.alias, "alias");
-			if (!ALIAS_PATTERN.test(alias)) throw invalidParams("alias may hold letters, digits, - and _ (at most 32)");
-			if (aliasTaken(alias, captain.id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
-			next.alias = alias;
-		}
 		if (patch.projectDir === null) delete next.projectDir;
 		else if (projectDir !== undefined) next.projectDir = projectDir;
 		if (patch.model !== undefined) next.model = checkModel(patch.model, "model");
@@ -487,8 +538,26 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (Object.keys(threadPatch).length > 0) sup.updateThread(own.id, threadPatch);
 			if (modelChanged || thinking !== own.thinking) sup.restartBeforeNextRun(own.id);
 		}
-		publishCaptain(next, "updated");
+		if (renamed) store.rewriteCaptainDigestMd(next.id);
+		publishCaptain(next, "updated", renamed ? captain : undefined);
 		return { captain: next, ...(checkedDir?.created ? { projectDirCreated: true } : {}) };
+	});
+
+	reg.register("captain.rename", (params, h) => {
+		const captain = writableCaptain(h, params.captainId);
+		if (params.name === undefined) throw invalidParams("name is required");
+		const next: Captain = { ...captain };
+		if (!applyRename(captain, next, params.name, params.alias)) return { captain, changed: false };
+		next.updatedAt = new Date().toISOString();
+		store.saveCaptain(next);
+		const own = store.getThread(captain.threadId);
+		if (own && own.name !== next.name) sup.updateThread(own.id, { name: next.name });
+		store.rewriteCaptainDigestMd(next.id);
+		ctx.log.info(
+			`captain ${captain.id}: renamed "${captain.name}"${captain.alias ? ` @${captain.alias}` : ""} -> "${next.name}"${next.alias ? ` @${next.alias}` : ""}`,
+		);
+		publishCaptain(next, "updated", captain);
+		return { captain: next, changed: true };
 	});
 
 	reg.register("captain.archive", async (params, h) => {

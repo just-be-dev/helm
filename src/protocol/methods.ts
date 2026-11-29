@@ -40,7 +40,6 @@ import type {
 	OutputListResult,
 } from "./artifacts.ts";
 import type { ImageAttachment, ImageRef } from "./attachments.ts";
-import type { NetworkStatus } from "./network.ts";
 import type {
 	CharterChoiceBy,
 	CharterCreateParams,
@@ -85,9 +84,9 @@ import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
 	Captain,
 	CaptainDigest,
+	CaptainLimits,
 	CommandProposal,
 	CommandShell,
-	CaptainLimits,
 	CrewKind,
 	CrewModelPolicy,
 	DeliveryMode,
@@ -111,6 +110,7 @@ import type {
 	ThreadUsage,
 	TranscriptItem,
 } from "./model.ts";
+import type { NetworkStatus } from "./network.ts";
 import type {
 	SettingsGetParams,
 	SettingsGetResult,
@@ -361,6 +361,25 @@ export interface CaptainUpdateResult {
 	captain: Captain;
 	/** Set when helmd created the missing project directory. */
 	projectDirCreated?: boolean;
+}
+
+/**
+ * Rename a captain (user only): a new display name, and optionally a new alias. The id stays, so
+ * its Drive, threads, worktrees, branches and logs are untouched; the old name and alias stay
+ * as hidden handles (`Captain.formerAliases`). Publishes `captain.changed` (`updated`, with
+ * `renamedFrom`).
+ */
+export interface CaptainRenameParams {
+	captainId: string;
+	/** The new display name (unique among captains, case-insensitive). */
+	name: string;
+	/** The new alias; `null` or `""` removes it; omitted keeps the current one. */
+	alias?: string | null;
+}
+export interface CaptainRenameResult {
+	captain: Captain;
+	/** False when the name and alias were already these (nothing changed, no event). */
+	changed: boolean;
 }
 
 export interface CaptainArchiveParams {
@@ -932,6 +951,7 @@ export interface HelmMethods {
 	"captain.list": { params: CaptainListParams; result: CaptainListResult };
 	"captain.get": { params: CaptainGetParams; result: CaptainGetResult };
 	"captain.update": { params: CaptainUpdateParams; result: CaptainUpdateResult };
+	"captain.rename": { params: CaptainRenameParams; result: CaptainRenameResult };
 	"captain.archive": { params: CaptainArchiveParams; result: CaptainArchiveResult };
 	"captain.unarchive": { params: CaptainUnarchiveParams; result: CaptainUnarchiveResult };
 	"captain.delete": { params: CaptainDeleteParams; result: CaptainDeleteResult };
@@ -1036,6 +1056,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Crew may read only its own captain (the handler scopes it); the crew module reads it each run.
 	"captain.get": ALL,
 	"captain.update": USER,
+	"captain.rename": USER,
 	"captain.archive": USER,
 	"captain.unarchive": USER,
 	"captain.delete": USER,

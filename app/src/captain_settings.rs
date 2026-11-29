@@ -21,6 +21,23 @@ pub struct CaptainSettings {
     pub fields: std::collections::HashMap<&'static str, TextEdit>,
     /// What each field held when filled from helmd (a field is edited when it differs).
     pub orig: std::collections::HashMap<&'static str, String>,
+    /// The name and alias fields, saved together with `captain.rename`.
+    pub name: TextEdit,
+    pub alias: TextEdit,
+    pub orig_name: String,
+    pub orig_alias: String,
+}
+
+/// The `captain.rename` params for the name and alias fields; `None` when the name is blank or
+/// nothing changed. An emptied alias field removes the alias; a leading `@` is dropped.
+pub fn rename_params(id: &str, name: &str, alias: &str, orig_name: &str, orig_alias: &str) -> Option<Value> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let alias = alias.trim().trim_start_matches('@');
+    if name.is_empty() || (name == orig_name && alias == orig_alias) {
+        return None;
+    }
+    let alias = if alias.is_empty() { Value::Null } else { Value::from(alias) };
+    Some(json!({ "captainId": id, "name": name, "alias": alias }))
 }
 
 fn crew_model<'a>(c: &'a Captain, kind: &str) -> &'a ModelRef {
@@ -43,6 +60,18 @@ impl CaptainSettings {
             }
             self.orig.insert(key, value);
         }
+        let alias = c.alias.clone().unwrap_or_default();
+        if force || !self.renaming() {
+            self.name = TextEdit::new(&c.name);
+            self.alias = TextEdit::new(&alias);
+        }
+        self.orig_name = c.name.clone();
+        self.orig_alias = alias;
+    }
+
+    /// Whether the name or alias field differs from what helmd has.
+    pub fn renaming(&self) -> bool {
+        self.name.text.trim() != self.orig_name || self.alias.text.trim().trim_start_matches('@') != self.orig_alias
     }
 
     pub fn edited(&self, key: &str) -> bool {
@@ -87,6 +116,31 @@ impl App {
             Some(patch) => self.captain_patch(id, patch, "Saved. It applies from the next run."),
             None => self.captain_settings.error = Some("A model is written provider/id, e.g. anthropic/claude-sonnet-5-5.".into()),
         }
+    }
+
+    /// Save the name and alias fields (`captain.rename`; helmd checks they are free).
+    pub fn rename_captain(&mut self, id: &str) {
+        let cs = &self.captain_settings;
+        let Some(params) = rename_params(id, &cs.name.text, &cs.alias.text, &cs.orig_name, &cs.orig_alias) else {
+            if self.captain_settings.name.text.trim().is_empty() {
+                self.captain_settings.error = Some("A captain needs a name.".into());
+            }
+            return;
+        };
+        let id = id.to_string();
+        self.captain_settings.error = None;
+        self.captain_settings.saved = None;
+        self.call_public("captain.rename", params, move |s, _, reply| match reply {
+            Ok(_) => {
+                s.captain_settings.saved = Some("Renamed. Its id, Drive and threads stay; the old name still reaches it.".into());
+                // The page shows helmd's copy again (also when helmd tidied the name).
+                s.captain_settings.name.text.clear();
+                s.captain_settings.orig_name.clear();
+                s.load_captain(&id);
+                s.refresh_roster();
+            }
+            Err(e) => s.captain_settings.error = Some(e.message),
+        });
     }
 
     pub fn set_captain_thinking(&mut self, id: &str, level: &str) {
@@ -174,6 +228,50 @@ fn thinking_row(k: &Kit, id: &str, current: &str) -> El {
     r
 }
 
+/// The name and alias, saved together ("Rename"); the id stays.
+fn name_block(s: &App, k: &Kit, id: &str) -> El {
+    let cs = &s.captain_settings;
+    let field = |edit: &TextEdit, which: &'static str, label: &str, placeholder: &str| {
+        let sid = id.to_string();
+        TextInput::new(edit)
+            .label(label.to_string())
+            .placeholder(placeholder.to_string())
+            .width(None)
+            .disabled(!s.connected())
+            .on_edit(move |s: &mut App| if which == "name" { &mut s.captain_settings.name } else { &mut s.captain_settings.alias })
+            .on_submit(move |s: &mut App, _: &mut Tx| s.rename_captain(&sid))
+            .build(k)
+            .key(format!("captain-rename-{which}"))
+            .grow(1.0)
+            .shrink()
+    };
+    let mut alias_row = row().w_full().gap(8.0).items_end().child(field(&cs.alias, "alias", "Alias", "none"));
+    if cs.renaming() {
+        let bid = id.to_string();
+        alias_row = alias_row.child(
+            Button::new("Rename")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.rename_captain(&bid))
+                .build(k)
+                .key("captain-rename-save"),
+        );
+    }
+    col()
+        .key("captain-name")
+        .w_full()
+        .gap(6.0)
+        .child(label(k, "Name"))
+        .child(row().w_full().child(field(&cs.name, "name", "Name", "Board")))
+        .child(label(k, "Alias (for @mentions)"))
+        .child(alias_row)
+        .child(crate::ui::para(
+            text(format!("Renaming keeps the id ({id}), its Drive, threads and branches. Its old name and alias still reach it."))
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        ))
+}
+
 fn charter_block(s: &App, k: &Kit, c: &Captain) -> El {
     let current = c.charter.clone().unwrap_or_else(|| "main".into());
     let mut b = col().key("captain-charter").w_full().gap(6.0).child(label(k, "Charter"));
@@ -243,6 +341,7 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
     if !s.connected() {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
+    body = body.child(name_block(s, k, id));
     body = body.child(charter_block(s, k, c));
 
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
@@ -278,6 +377,9 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
     facts = facts.child(fact(k, "id", &c.id, None));
     if let Some(a) = &c.alias {
         facts = facts.child(fact(k, "alias", &format!("@{a}"), None));
+    }
+    if !c.former_aliases.is_empty() {
+        facts = facts.child(fact(k, "was", &c.former_aliases.join(", "), None));
     }
     if let Some(dir) = &c.project_dir {
         facts = facts.child(fact(k, "project", dir, Some(dir.clone())));
@@ -342,6 +444,31 @@ mod tests {
         assert_eq!(crate::charters::charter_source(&c), "set by you");
         c.charter_choice = Some(crate::protocol::CharterChoice { by: "classifier".into(), reason: "Work 0.88".into() });
         assert_eq!(crate::charters::charter_source(&c), "chosen by the classifier (Work 0.88)");
+    }
+
+    #[test]
+    fn the_name_fields_fill_keep_edits_and_become_rename_params() {
+        let mut c = captain();
+        c.alias = Some("brd".into());
+        let mut cs = CaptainSettings::default();
+        cs.fill(&c, true);
+        assert_eq!((cs.name.text.as_str(), cs.alias.text.as_str()), ("Board", "brd"));
+        assert!(!cs.renaming());
+        cs.name = TextEdit::new("Pinboard");
+        assert!(cs.renaming());
+        // A live reload keeps the name being typed; opening the page resets it.
+        cs.fill(&c, false);
+        assert_eq!(cs.name.text, "Pinboard");
+        cs.fill(&c, true);
+        assert_eq!(cs.name.text, "Board");
+
+        assert_eq!(
+            rename_params("board", "  Pin   board ", "@pin", "Board", "brd"),
+            Some(json!({ "captainId": "board", "name": "Pin board", "alias": "pin" }))
+        );
+        assert_eq!(rename_params("board", "Board", "", "Board", "brd"), Some(json!({ "captainId": "board", "name": "Board", "alias": null })));
+        assert_eq!(rename_params("board", "Board", "brd", "Board", "brd"), None);
+        assert_eq!(rename_params("board", "   ", "x", "Board", "brd"), None);
     }
 
     #[test]

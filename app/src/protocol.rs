@@ -275,6 +275,8 @@ pub struct Captain {
     pub id: String,
     pub name: String,
     pub alias: Option<String>,
+    /// Names and aliases from before a rename: hidden handles that still route an exact `@old`.
+    pub former_aliases: Vec<String>,
     pub purpose: String,
     pub project_dir: Option<String>,
     pub model: ModelRef,

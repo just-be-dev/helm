@@ -541,6 +541,19 @@ thinking restarts the captain's process before its next run; crew models apply t
 afterwards. The captain cannot change its own settings (`captain.update` is USER only) and is
 told to point the user to `/captain set`.
 
+*Rename:* `captain.rename { captainId, name, alias? }` (USER only) changes a captain's display
+name and @alias; its id stays, and with it the Drive, threads, thread ids, worktrees, branches,
+events and logs, so nothing moves on disk while threads run. Name and alias follow the creation
+rules and may not be another captain's id, alias or name. The old name and alias go to
+`Captain.formerAliases` (`src/protocol/captain-names.ts`): hidden handles that still resolve an
+exact `@old` (in the router, the store's `findCaptain`, the CLI and the app's mention list) after
+every current handle, so a captain that takes one later wins. They are never offered as
+completions or shown to the classifier, whose label is the id. helmd publishes `captain.changed`
+(`updated`, with `renamedFrom`), renames the captain's own thread and rewrites DIGEST.md's heading;
+the captain sees the new name on its next turn (`loadSelf` reads it fresh). Ways in: `helm captain
+rename <captain> <new name…> [--alias a]`, `/captain rename …` in Dispatch, and the Name fields on
+the app's captain settings page.
+
 Captain tools (all call `helmd`):
 
 | Tool | Does |

@@ -6,6 +6,7 @@
 
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { hasFormerAlias } from "../protocol/captain-names.ts";
 import type {
 	Captain,
 	CaptainDigest,
@@ -182,12 +183,14 @@ export class HelmStore {
 		for (const [id, thread] of this.threads) if (thread.captainId === captainId) this.threads.delete(id);
 	}
 
-	/** Find a captain by id, alias, or exact name (case-insensitive). */
+	/** Find a captain by id, alias, or exact name (case-insensitive), then by a former name or alias. */
 	findCaptain(ref: string): Captain | undefined {
 		const lower = ref.toLowerCase();
+		const all = [...this.captains.values()];
 		return (
 			this.captains.get(ref) ??
-			[...this.captains.values()].find((c) => c.alias?.toLowerCase() === lower || c.name.toLowerCase() === lower)
+			all.find((c) => c.id === lower || c.alias?.toLowerCase() === lower || c.name.toLowerCase() === lower) ??
+			all.find((c) => hasFormerAlias(c, ref))
 		);
 	}
 
@@ -275,6 +278,16 @@ export class HelmStore {
 		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));
 		this.digests.set(captainId, digest);
 		return digest;
+	}
+
+	/** Re-render the captain's DIGEST.md (its heading is the name, so after a rename). */
+	rewriteCaptainDigestMd(captainId: string): void {
+		const captain = this.captains.get(captainId);
+		if (!captain) return;
+		writeFileAtomic(
+			this.captainPaths(captainId).digestMd,
+			renderCaptainDigest(captain.name, this.getDigest(captainId)),
+		);
 	}
 
 	/** How a captain's needs-you items ended (`NeedsYouRecord`), oldest first. */

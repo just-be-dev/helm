@@ -1129,6 +1129,18 @@ pub fn captain_settings(s: &mut App) {
     s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
 }
 
+/// The settings page mid-rename: the name and alias edited (the Rename button shows), and a
+/// captain renamed before (its old names under About).
+pub fn captain_rename(s: &mut App) {
+    captain_settings(s);
+    if let Some(d) = s.captains.get_mut("board") {
+        d.captain.former_aliases = vec!["Board v1".into(), "brd".into()];
+    }
+    s.captain_settings.saved = None;
+    s.captain_settings.name = rune::TextEdit::new("Pinboard");
+    s.captain_settings.alias = rune::TextEdit::new("pin");
+}
+
 // ---------------------------------------------------------------- artifacts
 
 fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &str) -> crate::protocol::Artifact {
