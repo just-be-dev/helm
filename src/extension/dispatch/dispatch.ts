@@ -23,7 +23,14 @@ import { isHostedDispatch } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
-import type { Captain, DeliveryMode, RoutingDecisionRecord, RoutingStep } from "../../protocol/model.ts";
+import {
+	type Captain,
+	type DeliveryMode,
+	ROUTE_UNCLEAR,
+	type RoutingDecisionRecord,
+	type RoutingStep,
+	type RoutingSuggestionRecord,
+} from "../../protocol/model.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
 import type { HelmExtension } from "../context.ts";
 import {
@@ -46,10 +53,10 @@ import {
 import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
-import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchOffline, HELD_MESSAGE_TYPE, NETWORK_RETRY_NOTE, NETWORK_RETRY_TYPE } from "./offline.ts";
-import { RestartStatus } from "./restart.ts";
+import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchReloader } from "./reload.ts";
+import { RestartStatus } from "./restart.ts";
 import {
 	decideRoute,
 	type EscalationReason,
@@ -99,6 +106,8 @@ export interface SendRequest {
 	images?: AttachedImage[];
 	/** One part of a split message: `text` is then the framed part (src/protocol/split.ts). */
 	split?: SplitSend;
+	/** Step "router": the sticky fallback chose the captain, not the model. */
+	guessed?: boolean;
 }
 
 /** What a send of one part of a split message carries besides the framed text. */
@@ -159,6 +168,7 @@ export function toRouteCaptain(info: CaptainInfo): RouteCaptain {
 		needsYou: info.digest.needsYou.map((i) => i.text),
 	};
 	if (info.captain.alias) c.alias = info.captain.alias;
+	if (info.captain.formerAliases?.length) c.formerAliases = info.captain.formerAliases;
 	if (info.digest.headline) c.headline = info.digest.headline;
 	return c;
 }
@@ -647,6 +657,7 @@ export class Dispatch {
 		if (req.step === "classifier" && req.scores) details.classifier = req.scores.label;
 		if (req.step === "classifier" && req.probability !== undefined) details.confidence = req.probability;
 		if (req.step === "escalation" && req.reworded) details.reworded = true;
+		if (req.guessed) details.guessed = true;
 		if (req.rerouted) details.rerouted = true;
 		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
 		if (images.length > 0) details.images = images;
@@ -706,6 +717,7 @@ export class Dispatch {
 			if (req.scores.latencyMs !== undefined) record.classifier.latencyMs = req.scores.latencyMs;
 		}
 		if (req.note) record.note = req.note;
+		if (req.guessed) record.guessed = true;
 		if (images.length > 0) record.images = images;
 		this.logDecision(record);
 	}
@@ -842,7 +854,19 @@ export class Dispatch {
 		let scores: RouteScores | "unavailable" | undefined;
 		let classifierError: string | undefined;
 		let classifierLabel: string | undefined;
-		if (needsClassifier(input.text, captains)) {
+		const routerMode = this.config.router.mode;
+		const nameless = needsClassifier(input.text, captains);
+		const openQuestion = asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS;
+		// `router.mode` "direct": helmd's one-call router decides what the rules leave (a reply to
+		// Dispatch's own open question still goes to the Dispatch model). It falls back to the
+		// classifier path below when helmd cannot answer at all.
+		if (nameless && routerMode === "direct" && !openQuestion) {
+			const done = await this.routeDirect(ctx, messageId, captains, event, input);
+			if (done) return done;
+		}
+		// "shadow": ask it too, without waiting; helmd logs its answer for `helm routing report`.
+		if (nameless && routerMode === "shadow") this.shadowSuggest(messageId, input.text, hasImages);
+		if (nameless) {
 			this.setStatus("routing…");
 			const classifier = this.classifier(ctx);
 			const routeInput = await this.buildRouteInput(input.text, captains);
@@ -865,7 +889,7 @@ export class Dispatch {
 			scores,
 			config: this.config.router,
 			hasImages,
-			pendingQuestion: asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS,
+			pendingQuestion: openQuestion,
 		});
 
 		// More than one captain fits the address: let the user pick, when someone can.
@@ -955,6 +979,100 @@ export class Dispatch {
 
 		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
 		return this.escalate(decision, messageId, captains, event, input, error);
+	}
+
+	/** Ask helmd's router about a message and forget about it (shadow mode: the answer is only logged). */
+	private shadowSuggest(messageId: string, text: string, hasImages: boolean): void {
+		void this.client()
+			.then((client) =>
+				client.request("routing.suggest", { messageId, text, mode: "shadow", ...(hasImages ? { hasImages } : {}) }),
+			)
+			.catch(() => undefined);
+	}
+
+	/**
+	 * `router.mode` "direct": route by helmd's one model call. A captain (the model's, or the sticky
+	 * one marked `guessed`) is sent to; `helm` (create a captain, or none exist) goes to the Dispatch
+	 * model; `unclear` with nobody to fall back on asks the user, else the Dispatch model.
+	 * Undefined: helmd could not answer at all, route as before.
+	 */
+	private async routeDirect(
+		ctx: ExtensionContext,
+		messageId: string,
+		captains: readonly RouteCaptain[],
+		event: InputEvent,
+		input: RouteInputMessage,
+	): Promise<InputEventResult | undefined> {
+		const parsed = parseAddress(input.text, captains);
+		const text = parsed.body;
+		const mode = parsed.mode ?? "queue";
+		const hasImages = input.images.length > 0;
+		this.setStatus("routing…");
+		let suggestion: RoutingSuggestionRecord;
+		try {
+			const client = await this.client();
+			const timeoutMs = this.config.router.suggestTimeoutMs + 5000;
+			suggestion = (
+				await withTimeout(
+					client.request("routing.suggest", { messageId, text, mode: "direct", ...(hasImages ? { hasImages } : {}) }),
+					timeoutMs,
+					"routing.suggest",
+				)
+			).record;
+		} catch {
+			return undefined;
+		}
+		const why = suggestion.error ? `router failed: ${suggestion.error}` : suggestion.why;
+		let note = `router ${suggestion.model} ${suggestion.latencyMs} ms${why ? `: ${why}` : ""}`;
+		let target = suggestion.target;
+		let guessed = suggestion.guessed === true;
+		if (target === ROUTE_UNCLEAR && ctx.hasUI && captains.length > 0) {
+			const pick = await this.pickCaptain(
+				ctx,
+				captains.map((c) => c.id),
+			);
+			if (pick === "cancelled") {
+				ctx.ui.setEditorText(event.text);
+				this.setStatus("not sent");
+				return { action: "handled" };
+			}
+			if (pick) {
+				target = pick;
+				guessed = false;
+				note += "; unclear, the user picked";
+			}
+		}
+		if (captains.some((c) => c.id === target)) {
+			const req: SendRequest = { captainId: target, text, mode, messageId, step: "router", note };
+			if (guessed) req.guessed = true;
+			if (hasImages) req.images = input.images;
+			try {
+				await this.sendToCaptain(req);
+				return { action: "handled" };
+			} catch (error) {
+				this.emitter.notice({
+					level: "warning",
+					text: `Could not send to ${this.state.captainName(target)} (${errorText(error)}); asking the Dispatch model instead.`,
+					captainId: target,
+				});
+				return this.escalate(
+					{
+						action: "escalate",
+						reason: "send-failed",
+						text,
+						mode,
+						candidates: [target],
+						note: `sending to ${target} failed: ${errorText(error)}`,
+					},
+					messageId,
+					captains,
+					event,
+					input,
+				);
+			}
+		}
+		const reason: EscalationReason = target === ROUTE_UNCLEAR ? "unclear" : "helm";
+		return this.escalate({ action: "escalate", reason, text, mode, note }, messageId, captains, event, input);
 	}
 
 	/** A message split by its mentions: send every part; escalate only when none could be sent. */

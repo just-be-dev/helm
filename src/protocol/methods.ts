@@ -99,6 +99,8 @@ import type {
 	CrewModelPolicy,
 	DeliveryMode,
 	DeliveryOutcome,
+	Deployment,
+	DeploymentInput,
 	Digest,
 	DigestInput,
 	DigestItem,
@@ -110,6 +112,7 @@ import type {
 	RoutingCorrectionRecord,
 	RoutingDecisionRecord,
 	RoutingRecord,
+	RoutingSuggestionRecord,
 	Schedule,
 	ScheduleSpec,
 	ThinkingLevel,
@@ -369,6 +372,25 @@ export interface CaptainUpdateResult {
 	captain: Captain;
 	/** Set when helmd created the missing project directory. */
 	projectDirCreated?: boolean;
+}
+
+/**
+ * Rename a captain (user only): a new display name, and optionally a new alias. The id stays, so
+ * its Drive, threads, worktrees, branches and logs are untouched; the old name and alias stay
+ * as hidden handles (`Captain.formerAliases`). Publishes `captain.changed` (`updated`, with
+ * `renamedFrom`).
+ */
+export interface CaptainRenameParams {
+	captainId: string;
+	/** The new display name (unique among captains, case-insensitive). */
+	name: string;
+	/** The new alias; `null` or `""` removes it; omitted keeps the current one. */
+	alias?: string | null;
+}
+export interface CaptainRenameResult {
+	captain: Captain;
+	/** False when the name and alias were already these (nothing changed, no event). */
+	changed: boolean;
 }
 
 export interface CaptainArchiveParams {
@@ -686,6 +708,25 @@ export interface DigestNeedsYouParams {
 	resolve?: string;
 	drop?: boolean;
 }
+/**
+ * Set or remove one of a captain's deployments (`Digest.deployments`): the captain's
+ * `deployment` tool, `helm captain links`, the app's captain view. `set` replaces the entry with
+ * the same label (or, without a label, the same URL); `remove` takes a label or a URL. Publishes
+ * `digest.changed`.
+ */
+export interface DigestDeploymentParams {
+	captainId?: string;
+	set?: DeploymentInput;
+	remove?: string;
+}
+export interface DigestDeploymentResult {
+	digest: Digest;
+	/** The stored entry (`set`). */
+	deployment?: Deployment;
+	/** Whether `remove` found an entry. */
+	removed?: boolean;
+}
+
 export interface DigestNeedsYouResult {
 	digest: Digest;
 	/** Id of the added item. */
@@ -919,6 +960,26 @@ export interface RoutingCorrectResult {
 	fromNotified?: boolean;
 }
 
+/**
+ * helmd's one-call router (docs/proposals/dispatch-routing.md, phase 1): one model call with no
+ * tools and no session picks the captain for a message that names none; `unclear`, an error or a
+ * timeout fall back to the captain the user last wrote to within `router.stickyMinutes`. helmd
+ * appends a `RoutingSuggestionRecord` for every call. It never sends the message: the caller does.
+ */
+export interface RoutingSuggestParams {
+	/** The router's id of the user message (as later passed to `captain.send`). */
+	messageId: string;
+	/** The message without directives. */
+	text: string;
+	/** The message carries images (the model is told, it does not see them). */
+	hasImages?: boolean;
+	/** Written into the record. Default: `router.mode` when that is "shadow" or "direct", else "shadow". */
+	mode?: "shadow" | "direct";
+}
+export interface RoutingSuggestResult {
+	record: RoutingSuggestionRecord;
+}
+
 export interface RoutingRecentParams {
 	/** Default 50. */
 	limit?: number;
@@ -940,6 +1001,7 @@ export interface HelmMethods {
 	"captain.list": { params: CaptainListParams; result: CaptainListResult };
 	"captain.get": { params: CaptainGetParams; result: CaptainGetResult };
 	"captain.update": { params: CaptainUpdateParams; result: CaptainUpdateResult };
+	"captain.rename": { params: CaptainRenameParams; result: CaptainRenameResult };
 	"captain.archive": { params: CaptainArchiveParams; result: CaptainArchiveResult };
 	"captain.unarchive": { params: CaptainUnarchiveParams; result: CaptainUnarchiveResult };
 	"captain.delete": { params: CaptainDeleteParams; result: CaptainDeleteResult };
@@ -963,6 +1025,7 @@ export interface HelmMethods {
 	"digest.set": { params: DigestSetParams; result: DigestSetResult };
 	"digest.get": { params: DigestGetParams; result: DigestGetResult };
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
+	"digest.deployment": { params: DigestDeploymentParams; result: DigestDeploymentResult };
 	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
 	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
 	"command.propose": { params: CommandProposeParams; result: CommandProposeResult };
@@ -980,6 +1043,7 @@ export interface HelmMethods {
 	"routing.log": { params: RoutingLogParams; result: RoutingLogResult };
 	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
 	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
+	"routing.suggest": { params: RoutingSuggestParams; result: RoutingSuggestResult };
 
 	"dispatch.state": { params: DispatchStateParams; result: DispatchStateResult };
 	"dispatch.open": { params: DispatchOpenParams; result: DispatchOpenResult };
@@ -1048,6 +1112,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Crew may read only its own captain (the handler scopes it); the crew module reads it each run.
 	"captain.get": ALL,
 	"captain.update": USER,
+	"captain.rename": USER,
 	"captain.archive": USER,
 	"captain.unarchive": USER,
 	"captain.delete": USER,
@@ -1071,6 +1136,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.set": USER_CAPTAIN,
 	"digest.get": ALL,
 	"digest.needsYou": USER_CAPTAIN,
+	"digest.deployment": USER_CAPTAIN,
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,
 	"needsYou.history": USER_CAPTAIN,
@@ -1092,6 +1158,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"routing.log": ["dispatch"],
 	"routing.correct": USER,
 	"routing.recent": USER,
+	"routing.suggest": ["dispatch"],
 
 	// The Dispatch host (WP10): clients without a terminal (the Helm app) talk to the hosted Dispatch.
 	// Not the Dispatch role: the hosted Dispatch must not drive itself.

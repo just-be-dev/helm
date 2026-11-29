@@ -273,6 +273,9 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     } else if c.captain_thread_state == "error" {
         r = r.status(RowStatus::Unread);
     }
+    if let Some(live) = crate::deployments::sidebar_icon(k, &c.captain_id, &c.digest.deployments) {
+        r = r.trailing(live);
+    }
     r.build(k).key(format!("nav-{}", c.captain_id))
 }
 
@@ -355,6 +358,11 @@ fn footer(s: &App, k: &Kit) -> El {
                 .color(k.c.text_faint)
                 .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
         ));
+    }
+    // ⌘R (`refresh.rs`): "Reloading…", or why it did not.
+    if let Some((note, error)) = crate::refresh::footer_note(s) {
+        let color = if error { k.c.danger.icon } else { k.c.text_muted };
+        c = c.child(text(note).key("refresh-note").font(k.ty.small).color(color).wrap());
     }
     if s.reload.ready {
         let why = s.reload.waiting.unwrap_or("relaunching");
@@ -795,7 +803,7 @@ fn image_row(s: &App, k: &Kit, key: &str, images: &[ImageRef]) -> El {
                     .on_press(move |s: &mut App| s.view_image(&r));
             }
             None => {
-                tile = tile.center().child(text(format!("🖼 {what}")).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0));
+                tile = tile.center().child(text(what.to_string()).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0));
             }
         }
         r = r.child(tile);
@@ -813,6 +821,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
         "escalation" => "Dispatch model".into(),
         "command" => "/to".into(),
         "address" => "addressed".into(),
+        "router" if d.guessed => "guessed".into(),
         other => other.to_string(),
     };
     let mut parts = vec![format!("→ {}", d.captain_name)];
@@ -827,7 +836,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
         parts.push(format!("moved from {from}"));
     }
     if !d.images.is_empty() {
-        parts.push(if d.images.len() == 1 { "🖼 1 image".into() } else { format!("🖼 {} images", d.images.len()) });
+        parts.push(if d.images.len() == 1 { "1 image".into() } else { format!("{} images", d.images.len()) });
     }
     parts.join(" · ")
 }
@@ -1499,6 +1508,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         }
         meta.push(format!("captain {}", d.thread.state_label()));
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
+    }
+    if let Some(live) = digest.and_then(|c| crate::deployments::chips(k, id, &c.digest.deployments)) {
+        head = head.child(live);
     }
     body = body.child(head);
     if let Some(c) = digest {

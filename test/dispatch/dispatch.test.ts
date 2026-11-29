@@ -1400,3 +1400,143 @@ describe("dispatch catch-up", () => {
 		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
 	});
 });
+
+/**
+ * `router.mode` (docs/proposals/dispatch-routing.md phase 1): "current" never asks helmd's router,
+ * "shadow" asks without waiting and routes as before, "direct" routes on its answer. helmd's
+ * `routing.suggest` is stubbed here; test/daemon/routing.test.ts covers the router itself.
+ */
+describe("Dispatch router.mode", () => {
+	let home: string;
+	let cleanup: () => void;
+	let daemon: RunningDaemon | undefined;
+	let world: FakeCaptains;
+	let pi: FakePi;
+	let helm: ReturnType<typeof testHelm>;
+	let classifier: ScriptedClassifier;
+	let asked: Array<{ messageId: string; text: string; mode?: string; hasImages?: boolean }>;
+	let answer: { target: string; modelTarget?: string; guessed?: boolean; error?: string };
+
+	async function start(mode: "current" | "shadow" | "direct"): Promise<void> {
+		({ home, cleanup } = tempHome("helm-rm-"));
+		writeFileSync(join(home, "config.json"), JSON.stringify({ router: { mode } }));
+		world = new FakeCaptains();
+		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
+		world.add("docs", "Docs", "User documentation and the changelog");
+		asked = [];
+		answer = { target: "docs", modelTarget: "docs" };
+		const suggestStub: DaemonPlugin = (ctx) => {
+			ctx.handlers.register("routing.suggest", (params) => {
+				asked.push(params);
+				return {
+					record: {
+						kind: "suggestion",
+						time: new Date().toISOString(),
+						messageId: params.messageId,
+						text: params.text,
+						mode: params.mode ?? "direct",
+						model: "anthropic/claude-sonnet-5-5",
+						latencyMs: 900,
+						why: "docs work",
+						...answer,
+					},
+				};
+			});
+			return () => undefined;
+		};
+		daemon = await startDaemon({
+			home,
+			env: testEnv(home),
+			plugins: [world.plugin, suggestStub],
+			logger: createMemoryLogger(),
+			piChildFactory: new FakePiWorld().factory,
+		});
+		classifier = new ScriptedClassifier();
+		classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
+		pi = new FakePi();
+		helm = testHelm(home);
+		registerDispatch(pi.api, helm, {
+			createClassifier: () => classifier,
+			catchUpTimeoutMs: 300,
+			connectTimeoutMs: 1000,
+		});
+		await pi.emit("session_start", { type: "session_start", reason: "startup" });
+		await sleep(50);
+	}
+
+	function decisions(): RoutingDecisionRecord[] {
+		return daemon!.ctx.routing.recent(100, "decision") as RoutingDecisionRecord[];
+	}
+
+	afterEach(async () => {
+		await helm.dispose();
+		await daemon?.shutdown("test end");
+		daemon = undefined;
+		cleanup();
+	});
+
+	it("current (the default): never asks the router", async () => {
+		await start("current");
+		await pi.input("the inspector panel overflows");
+		assert.equal(world.sends[0]?.captainId, "board");
+		await sleep(50);
+		assert.equal(asked.length, 0);
+	});
+
+	it("shadow: routes by the classifier as before and asks the router on the side", async () => {
+		await start("shadow");
+		assert.equal((await pi.input("the inspector panel overflows")).action, "handled");
+		assert.equal(world.sends[0]?.captainId, "board", "the current routing decides");
+		const call = await waitFor(() => asked[0]);
+		assert.equal(call.mode, "shadow");
+		assert.equal(call.messageId, world.sends[0]?.messageId, "same message id, so the report can pair them");
+		// An address is decided by the rules: the router is not asked.
+		await pi.input("@docs update the changelog");
+		await sleep(50);
+		assert.equal(asked.length, 1);
+	});
+
+	it("direct: sends where the router says, skipping the classifier, and logs step router", async () => {
+		await start("direct");
+		assert.equal((await pi.input("the inspector panel overflows")).action, "handled");
+		assert.equal(classifier.inputs.length, 0);
+		assert.equal(asked[0]?.mode, "direct");
+		assert.equal(world.sends[0]?.captainId, "docs");
+		const logged = await waitFor(() => decisions()[0]);
+		assert.equal(logged.step, "router");
+		assert.equal(logged.target, "docs");
+		assert.equal(logged.guessed, undefined);
+		assert.match(String(logged.note), /router anthropic\/claude-sonnet-5-5 900 ms: docs work/);
+	});
+
+	it("direct: a sticky guess is marked guessed in the log and the routed item", async () => {
+		await start("direct");
+		answer = { target: "board", modelTarget: "unclear", guessed: true };
+		await pi.input("and that one too");
+		assert.equal(world.sends[0]?.captainId, "board");
+		const logged = await waitFor(() => decisions()[0]);
+		assert.equal(logged.guessed, true);
+		const routed = pi.messagesOf(HELM_MESSAGE.routed)[0];
+		assert.ok(routed);
+		assert.equal((routed.details as { guessed?: boolean }).guessed, true);
+	});
+
+	it("direct: unclear with nobody to fall back on asks the user which captain", async () => {
+		await start("direct");
+		answer = { target: "unclear", modelTarget: "unclear" };
+		pi.selectAnswer = "Docs (docs)";
+		assert.equal((await pi.input("what about it")).action, "handled");
+		assert.equal(world.sends[0]?.captainId, "docs");
+		const logged = await waitFor(() => decisions()[0]);
+		assert.match(String(logged.note), /the user picked/);
+	});
+
+	it("direct: helm (create a captain) goes to the Dispatch model", async () => {
+		await start("direct");
+		answer = { target: "helm", modelTarget: "helm" };
+		assert.equal((await pi.input("start a garden planner project")).action, "continue");
+		assert.equal(world.sends.length, 0);
+		const logged = await waitFor(() => decisions()[0]);
+		assert.equal(logged.step, "escalation");
+	});
+});

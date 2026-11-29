@@ -105,6 +105,11 @@ export interface Captain {
 	name: string;
 	/** Short name for addressing, e.g. "mob". */
 	alias?: string;
+	/**
+	 * Names and aliases it had before a rename, newest first: hidden handles that still resolve an
+	 * exact `@old` after every current handle (`src/protocol/captain-names.ts`). Never completed.
+	 */
+	formerAliases?: string[];
 	/** One or two sentences; the router's main signal. */
 	purpose: string;
 	/** Crew threads start from this directory. */
@@ -357,10 +362,37 @@ export interface Digest {
 	/** Recent; helmd keeps the last `DIGEST_DONE_MAX`. */
 	done: DigestItem[];
 	updatedAt: string;
+	/**
+	 * Where the captain's project is live (helmd-owned: set with `digest.deployment`, never by
+	 * `digest.set`, which keeps the stored list). Omitted when there are none.
+	 */
+	deployments?: Deployment[];
 }
 
 export const DIGEST_HEADLINE_MAX = 100;
 export const DIGEST_DONE_MAX = 10;
+
+/**
+ * One place a captain's project is deployed. Keyed by `label` (case-insensitive), or by `url`
+ * when it has no label: setting "prod" again replaces the old prod entry instead of adding one.
+ */
+export interface Deployment {
+	/** An absolute http(s) URL. */
+	url: string;
+	/** Short name, e.g. "prod", "staging", "docs". */
+	label?: string;
+	/** Where it runs, e.g. "Cloudflare Workers (devtools-fm)". */
+	env?: string;
+	/** One line, e.g. "deployed from main at 1a2b3c". */
+	note?: string;
+	updatedAt: string;
+}
+export type DeploymentInput = Omit<Deployment, "updatedAt">;
+/** At most this many deployments per captain; setting one more drops the oldest. */
+export const DEPLOYMENTS_MAX = 8;
+export const DEPLOYMENT_LABEL_MAX = 24;
+export const DEPLOYMENT_URL_MAX = 2000;
+export const DEPLOYMENT_TEXT_MAX = 200;
 
 /** A digest as a captain submits it: item ids are optional and assigned by helmd. */
 export interface DigestInput {
@@ -431,7 +463,8 @@ export interface Schedule {
 }
 
 /** Which router step decided (DESIGN.md "The router"). */
-export type RoutingStep = "command" | "address" | "classifier" | "escalation";
+/** `router`: helmd's one-call router decided (`router.mode` "direct", `routing.suggest`). */
+export type RoutingStep = "command" | "address" | "classifier" | "escalation" | "router";
 
 /** Target of a routing decision: a captain id, `helm` (Helm itself), or `unclear`. */
 export type RouteTarget = string;
@@ -463,6 +496,39 @@ export interface RoutingDecisionRecord {
 	part?: number;
 	parts?: number;
 	message?: string;
+	/**
+	 * The router did not know and sent the message to the captain the user last wrote to (step
+	 * "router", `routing.suggest`'s sticky fallback). The feed marks it and offers a move.
+	 */
+	guessed?: boolean;
+}
+
+/**
+ * What helmd's one-call router (`routing.suggest`) answered for a message, written by helmd on every
+ * call: in `router.mode` "shadow" it is only a comparison (`helm routing report` matches it against
+ * where the message went), in "direct" the Dispatch extension also routes by it and logs a decision.
+ */
+export interface RoutingSuggestionRecord {
+	kind: "suggestion";
+	time: string;
+	messageId: string;
+	text: string;
+	/** `router.mode` when it was asked. */
+	mode: "shadow" | "direct";
+	/** Final answer: a captain id (the model's or the sticky one), or `unclear` (the user has to pick). */
+	target: RouteTarget;
+	/** What the model said, before the fallback: a captain id, `unclear`, or absent when the call failed. */
+	modelTarget?: RouteTarget;
+	/** `target` is the sticky captain, not the model's pick. */
+	guessed?: boolean;
+	/** "provider/id". */
+	model: string;
+	/** Wall time of the call, Pi start included. */
+	latencyMs: number;
+	costUsd?: number;
+	error?: string;
+	/** The model's few words of why. */
+	why?: string;
 }
 
 export interface RoutingCorrectionRecord {
@@ -476,7 +542,7 @@ export interface RoutingCorrectionRecord {
 	part?: number;
 }
 
-export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord;
+export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord | RoutingSuggestionRecord;
 
 /** One item of a thread transcript, read from the Pi session file. */
 export interface TranscriptItem {

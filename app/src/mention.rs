@@ -12,6 +12,8 @@ pub struct MentionCaptain {
     pub id: String,
     pub name: String,
     pub alias: Option<String>,
+    /// Hidden handles from before a rename: an exact one still resolves, but is never listed.
+    pub former_aliases: Vec<String>,
     /// Headline, else purpose.
     pub about: String,
     pub needs_you: usize,
@@ -110,8 +112,9 @@ fn words(name: &str) -> impl Iterator<Item = &str> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
-/// The router's `matchCaptains`: an exact alias, id or name wins; else the start of the name (two
-/// characters or more) or a whole word of it, case-insensitive.
+/// The router's `matchCaptains`: an exact alias, id or name wins; then a former name or alias
+/// (from before a rename); else the start of the name (two characters or more) or a whole word
+/// of it, case-insensitive.
 pub fn match_captains<'a>(reference: &str, captains: impl IntoIterator<Item = &'a MentionCaptain> + Clone) -> Vec<&'a MentionCaptain> {
     let needle = reference.trim().to_lowercase();
     if needle.is_empty() {
@@ -126,6 +129,10 @@ pub fn match_captains<'a>(reference: &str, captains: impl IntoIterator<Item = &'
         .collect();
     if !exact.is_empty() {
         return exact;
+    }
+    let former: Vec<_> = captains.clone().into_iter().filter(|c| c.former_aliases.iter().any(|a| a.to_lowercase() == needle)).collect();
+    if !former.is_empty() {
+        return former;
     }
     captains
         .into_iter()
@@ -156,7 +163,7 @@ fn score(query: &str, c: &MentionCaptain) -> Option<u8> {
         Some(0)
     } else if keys.iter().any(|k| k.starts_with(&q)) {
         Some(1)
-    } else if words(&name).any(|w| w.starts_with(&q)) {
+    } else if words(&name).any(|w| w.starts_with(&q)) || c.former_aliases.iter().any(|a| a.to_lowercase() == q) {
         Some(2)
     } else if keys.iter().any(|k| k.contains(&q)) {
         Some(3)
@@ -390,6 +397,20 @@ mod tests {
             cap("helm", "Helm", None),
             MentionCaptain { archived: true, ..cap("old", "Oldie", None) },
         ]
+    }
+
+    #[test]
+    fn a_former_handle_still_resolves_but_a_current_one_wins() {
+        let renamed = MentionCaptain { former_aliases: vec!["Board".into(), "zed".into()], ..cap("board", "Pinboard", Some("pin")) };
+        let list = [renamed.clone(), cap("clef", "Clef music app", None)];
+        assert_eq!(match_captains("zed", list.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["board"]);
+        // Another captain that now has the old handle takes it.
+        let list2 = [renamed, cap("zed", "Zed", None)];
+        assert_eq!(match_captains("zed", list2.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["zed"]);
+        // Typing the exact old handle lists the captain under its current handle; a prefix of it does not.
+        assert!(score("zed", &list[0]).is_some());
+        assert!(score("ze", &list[0]).is_none());
+        assert_eq!(handle(&list[0]), "pin");
     }
 
     #[test]

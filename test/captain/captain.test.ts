@@ -66,6 +66,9 @@ describe("captain module", () => {
 		assert.match(prompt, /Anything that does not start with `\[helm\]` is from the user/);
 		assert.match(prompt, /Whenever you need something from the user[^.]*add it as a needs-you item/);
 		assert.match(prompt, /write the steps into CREW.md once/);
+		// Deployment links: recorded with the tool after a verified deploy; crew report them.
+		assert.match(prompt, /record where with the `deployment` tool: after a deploy is verified/);
+		assert.match(prompt, /a new prod URL replaces the old one/);
 		assert.match(prompt, /start of its final message, cut after 2000 characters/);
 		assert.doesNotMatch(prompt, /the end of its last message/);
 		// Worktrees: briefs name files and goals, not the main checkout; merging is the captain's step.
@@ -282,6 +285,34 @@ describe("captain module", () => {
 		assert.equal(third.needsYou[0].id, id);
 		await runTool(api.tools, "digest_set", { headline: "Header done", needsYou: [] });
 		assert.deepEqual(JSON.parse(readFileSync(digestPath, "utf8")).needsYou, [], "an empty list clears it");
+	});
+
+	it("deployment sets, replaces by label and removes links", async () => {
+		const url = "https://podcast-studio-app-prod.devtools-fm.workers.dev";
+		const set = await runTool(api.tools, "deployment", {
+			action: "set",
+			url,
+			label: "prod",
+			env: "Cloudflare Workers",
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			set: { url, label: "prod", env: "Cloudflare Workers" },
+		});
+		assert.match(set.text, /Recorded prod: https:\/\/podcast-studio/);
+		const replaced = await runTool(api.tools, "deployment", {
+			action: "set",
+			url: "https://new.workers.dev",
+			label: "prod",
+		});
+		assert.match(replaced.text, /live at:\n {2}- prod: https:\/\/new\.workers\.dev\n?$/);
+		const digest = JSON.parse(readFileSync(join(drive, "digest.json"), "utf8"));
+		assert.equal(digest.deployments.length, 1);
+		assert.match(readFileSync(join(drive, "DIGEST.md"), "utf8"), /## Live at/);
+		await assert.rejects(runTool(api.tools, "deployment", { action: "set", url: "ftp://x" }), /http\(s\)/);
+		await assert.rejects(runTool(api.tools, "deployment", { action: "set" }), /needs `url`/);
+		const removed = await runTool(api.tools, "deployment", { action: "remove", label: "prod" });
+		assert.match(removed.text, /Removed prod\.\nlive at: \(none\)/);
 	});
 
 	it("needs_you adds and resolves an item", async () => {

@@ -319,6 +319,26 @@ of what was sent is added only if the model reworded it.
 Cost note: with no classifier, **every unaddressed message is one dispatch-model turn**. Addressing
 with `@alias` is free. See [Models and cost](#models-and-cost).
 
+### The one-call router
+
+`router.mode` (`current` by default) switches on helmd's one-call router, the first phase of
+[docs/proposals/dispatch-routing.md](proposals/dispatch-routing.md). It handles messages with
+no `@address`, mention or `/to`. helmd makes one model call (`router.model`, else
+`models.dispatch`), with no tools and no session. The call gets every captain's purpose, headline,
+open needs-you items and recently finished work, plus the last few turns and recent `/reroute`
+corrections. The model answers a captain, `unclear`, or `new`.
+
+- `shadow`: routing works as before (classifier, then the Dispatch model). The router runs on
+  the side and logs a `suggestion` record to `routing.jsonl` for each message.
+  `helm routing report [--range today|7d|30d|all] [--json]` compares those records with where
+  the messages went. It counts agreement, `unclear` answers, wrong captains, latency and cost.
+  A `/reroute` counts as the correct answer.
+- `direct`: the router decides, and the classifier is skipped. When the model says `unclear`
+  (or its call fails or times out), the message goes to the captain you last wrote to within
+  `router.stickyMinutes`. That route is marked **guessed** (`→ Board · guessed`), and the
+  app's card offers *Move…*, which fills in `/reroute`. With no recent captain, Helm asks you to
+  pick one. `new`, or no captains at all, goes to the Dispatch model, which creates a captain.
+
 ### Images
 
 You can send images to a captain from either Dispatch. They travel with your message wherever the
@@ -361,7 +381,7 @@ model's `helm_route`), and the captain's model gets them as images in your messa
 - **`/to <captain> [!steer|!interrupt|!queue] <message>`** sends directly and skips the router
   (logged as step `command`). Use it when `@` is awkward or you need `!interrupt`. Like `@name`,
   `/to` and `/reroute` create a captain that does not exist yet. Reading, changing, archiving or
-  deleting one (`/captain show|set|archive|delete`, `helm digest`, `helm captain set`) never
+  deleting one (`/captain show|set|rename|archive|delete`, `helm digest`, `helm captain set`) never
   creates: those still say "no captain".
 - **Answering a needs-you item**: open it with `/needs` (or `alt+n`) and answer it there: the
   answer goes to the captain that asked, tied to the item (see
@@ -521,6 +541,7 @@ The captain's tools (all talk to `helmd`):
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). |
 | `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
+| `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the captain view, the sidebar, the digest and `/helm`. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
 
@@ -1153,6 +1174,10 @@ Usage:
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
+  helm captain links <captain>  where its project is live (shown in the app and the digest)
+       add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
+                                set a link; the same label replaces the old one
+       remove <label|url>       drop a link
   helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
   helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
@@ -1169,6 +1194,8 @@ Usage:
                                 short). --drain: no new turns, running ones finish or pause after
                                 daemon.restartGraceMinutes and resume after it. --when-idle: once
                                 nothing runs. --at: later (draining unless --when-idle).
+  helm routing report           how the one-call router (router.mode shadow/direct) compares with
+       [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -1302,7 +1329,11 @@ that `pi --list-models` doesn't list with `✗`.
     "minMargin": 0.2,
     "timeoutMs": 3000,
     "maxCorrections": 10,
-    "splitMinScore": 0.3
+    "splitMinScore": 0.3,
+    "mode": "current",
+    "model": "",
+    "suggestTimeoutMs": 8000,
+    "stickyMinutes": 30
   },
   "limits": {
     "maxRunningThreads": 6,
@@ -1354,6 +1385,10 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
 | `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more captains each score this much asks the Dispatch model to split it. `0` turns it off. |
+| `router.mode` | `current` | Which router decides a message with no address or mention. `current`: the classifier, escalating to the Dispatch model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
+| `router.model` | `""` (`models.dispatch`) | Model of the one-call router. |
+| `router.suggestTimeoutMs` | `8000` | Budget of one routing call, Pi start included; past it the call counts as failed (the sticky fallback applies). |
+| `router.stickyMinutes` | `30` | A message the one-call router finds `unclear` goes to the captain you last wrote to within this many minutes, marked guessed. |
 | `projects.root` | unset (`~/Code` if it exists) | Where bare or relative project names resolve (see [Project directories](#creating-listing-changing)). Absolute or `~/…`. Settable in the app's Settings (`settings.setProjectsRoot`, which edits only this key). |
 | `limits.maxRunningThreads` | `6` | Concurrent runs across all threads; more wait. At least 1. |
 | `limits.maxCrewPerCaptain` | `12` | Crew threads (not archived) per captain, unless a captain has its own (`/captain set --max-crew`). At least 1. |
@@ -1919,7 +1954,7 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | Dispatch (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it. |
+| Sidebar | Dispatch (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each captain (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it; ⌘R reloads the window (see Reloading below). |
 | Dispatch pane | Your messages, routing lines (`→ Board · clef 0.93`), the Dispatch model's answers, captain replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and crew lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The Dispatch model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results; + starts a new Dispatch session. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any captain needs you: `⚑ 2 need you · 1 answered, waiting for the captain`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
@@ -1942,6 +1977,15 @@ with a Retry button. After `helm daemon stop` it waits and says so, as Dispatch 
 while the app is open, so captain replies show up as they arrive; `limits.idleStopSeconds` after
 the app closes (and the Dispatch model is idle) helmd stops it. Its next start catches up like the
 terminal Dispatch.
+
+**Reloading.** ⌘R (View › Reload) reloads the window, as a browser's refresh does: the app drops
+its connection to helmd, connects again, forgets what helmd told it (captains, digests, the open
+thread's transcript, the Dispatch session and feed, needs-you history, costs, recent work,
+artifacts) and fetches it all anew. The process keeps running, and so do the view (Dispatch, a
+captain pane, Settings or Costs), the open thread or artifact, the panes, the feed/Transcript and
+tool-call toggles, and every draft (composer text, selection and images, an open needs-you answer,
+typed Settings fields). The sidebar footer says `Reloading…` until it is back. While a message is
+being sent ⌘R does nothing and the footer says so; when helmd isn't reachable it says that instead.
 
 **The app and the terminal Dispatch.** Two Pi processes must not write the same session file, so
 they take turns. `helm` stops the app's Dispatch if the app is closed, and refuses while it is open:

@@ -8,6 +8,7 @@
  * of the Dispatch model.
  */
 
+import { hasFormerAlias } from "../../protocol/captain-names.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
 import type { MentionPart } from "./split.ts";
@@ -18,6 +19,8 @@ export interface RouteCaptain {
 	id: string;
 	name: string;
 	alias?: string;
+	/** Hidden handles from before a rename (`src/protocol/captain-names.ts`). */
+	formerAliases?: string[];
 	purpose: string;
 	headline?: string;
 	/** Open needs-you items (text). */
@@ -62,8 +65,9 @@ export type AddressOutcome =
 const TRAILING_PUNCTUATION = /[,:;.!?]+$/u;
 
 /**
- * Captains a reference names. An exact alias, id, or full name wins outright; otherwise the start
- * of the name (two characters or more) or a whole word of it (case-insensitive).
+ * Captains a reference names. An exact alias, id, or full name wins outright; then a former name
+ * or alias (from before a rename); otherwise the start of the name (two characters or more) or a
+ * whole word of it (case-insensitive).
  */
 export function matchCaptains(ref: string, captains: readonly RouteCaptain[]): RouteCaptain[] {
 	const needle = ref.trim().toLowerCase();
@@ -72,6 +76,8 @@ export function matchCaptains(ref: string, captains: readonly RouteCaptain[]): R
 		(c) => c.alias?.toLowerCase() === needle || c.id.toLowerCase() === needle || c.name.toLowerCase() === needle,
 	);
 	if (exact.length > 0) return exact;
+	const former = captains.filter((c) => hasFormerAlias(c, needle));
+	if (former.length > 0) return former;
 	return captains.filter((c) => {
 		const name = c.name.toLowerCase();
 		// A one-letter prefix is too easy to hit by accident ("@a").

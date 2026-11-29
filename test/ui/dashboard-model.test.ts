@@ -4,6 +4,7 @@ import {
 	buildDashboardRows,
 	buildThreadDetail,
 	dashboardText,
+	liveLine,
 	threadLook,
 	threadText,
 } from "../../src/extension/ui/dashboard-model.ts";
@@ -52,6 +53,25 @@ describe("dashboard rows", () => {
 		assert.equal(rows[4]!.state, "queued");
 		assert.equal(rows[4]!.summary, "Tests green.");
 		assert.equal(rows[6]!.summary, "provider overloaded");
+	});
+
+	it("carries a captain's deployment links as a live line", () => {
+		const captains = designCaptains();
+		const board = captains.find((c) => c.captainId === "board");
+		assert.ok(board);
+		board.digest = {
+			...board.digest,
+			deployments: [
+				{ url: "https://board.workers.dev", label: "prod", updatedAt: "2025-01-01T12:00:00Z" },
+				{ url: "https://docs.board.dev", updatedAt: "2025-01-01T12:00:00Z" },
+			],
+		};
+		const rows = buildDashboardRows(captains, threads(), NOW);
+		const row = rows.find((r) => r.threadId === "board-captain");
+		assert.equal(row?.links, "live: prod https://board.workers.dev · https://docs.board.dev");
+		assert.equal(rows.find((r) => r.threadId === "warp-captain")?.links, "");
+		assert.ok(dashboardText(rows).includes("  live: prod https://board.workers.dev · https://docs.board.dev"));
+		assert.equal(liveLine(undefined), "");
 	});
 
 	it("reads held and queued sub-states", () => {

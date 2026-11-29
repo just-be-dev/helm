@@ -30,6 +30,21 @@ export interface HelmConfigFile {
 		 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
 		 */
 		splitMinScore?: number;
+		/**
+		 * Which router decides an unaddressed message (docs/proposals/dispatch-routing.md, phase 1):
+		 * - `current` (default): the classifier, escalating to the Dispatch model;
+		 * - `shadow`: as `current`, and helmd's one-call router (`routing.suggest`) also runs and logs
+		 *   what it would have done (`helm routing report` compares);
+		 * - `direct`: the one-call router decides; `unclear` goes to the captain you last wrote to
+		 *   (within `stickyMinutes`, marked guessed), else you pick.
+		 */
+		mode?: string;
+		/** Model of the one-call router, "provider/id". Default: `models.dispatch`. */
+		model?: string;
+		/** How long the one-call router may take (Pi start included) before it counts as failed. Default 8000. */
+		suggestTimeoutMs?: number;
+		/** An `unclear` message goes to the captain you last wrote to within this many minutes. Default 30. */
+		stickyMinutes?: number;
 	};
 	limits?: {
 		maxRunningThreads?: number;
@@ -209,6 +224,10 @@ export interface CompactionSettings {
 	idleCompactMinTokens: number;
 }
 
+/** `router.mode`: see `HelmConfigFile.router.mode`. */
+export const ROUTER_MODES = ["current", "shadow", "direct"] as const;
+export type RouterMode = (typeof ROUTER_MODES)[number];
+
 export const COMPACTION_ROLES = ["captain", "crew", "dispatch"] as const;
 export type CompactionRole = (typeof COMPACTION_ROLES)[number];
 
@@ -227,6 +246,11 @@ export interface HelmConfig {
 		timeoutMs: number;
 		maxCorrections: number;
 		splitMinScore: number;
+		mode: RouterMode;
+		/** Empty: `models.dispatch`. */
+		model: string;
+		suggestTimeoutMs: number;
+		stickyMinutes: number;
 	};
 	limits: {
 		maxRunningThreads: number;
@@ -290,6 +314,10 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		timeoutMs: 3000,
 		maxCorrections: 10,
 		splitMinScore: 0.3,
+		mode: "current",
+		model: "",
+		suggestTimeoutMs: 8000,
+		stickyMinutes: 30,
 	},
 	limits: {
 		maxRunningThreads: 6,
@@ -467,6 +495,23 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("router.splitMinScore", router.splitMinScore, isNumber, (v) => {
 			config.router.splitMinScore = v;
+		});
+		take(
+			"router.mode",
+			router.mode,
+			(v): v is RouterMode => ROUTER_MODES.includes(v as RouterMode),
+			(v) => {
+				config.router.mode = v;
+			},
+		);
+		take("router.model", router.model, isModel, (v) => {
+			config.router.model = v;
+		});
+		take("router.suggestTimeoutMs", router.suggestTimeoutMs, isPositive, (v) => {
+			config.router.suggestTimeoutMs = v;
+		});
+		take("router.stickyMinutes", router.stickyMinutes, isNumber, (v) => {
+			config.router.stickyMinutes = v;
 		});
 	}
 
