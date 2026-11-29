@@ -328,6 +328,8 @@ export interface CaptainDigest {
 	needsInput: number;
 	/** State of the captain's own thread. */
 	captainThreadState: ThreadState;
+	/** The captain's own thread is `interrupted` waiting for the network (`Thread.waitingForNetwork`). */
+	captainWaitingForNetwork?: true;
 }
 
 /** How a message is delivered to a thread (see DESIGN.md "Delivery"). */

@@ -8,10 +8,11 @@
 //! them. What is open is kept in `OpenThread::toggled` (the keys flipped from their default).
 
 use rune::{El, Icon, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, Spinner, glyphs};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner, glyphs};
 use serde_json::Value;
 
 use crate::activity::ThreadActivity;
+use crate::links;
 use crate::protocol::{ToolCall, TranscriptItem, TurnUsage};
 use crate::state::{App, OpenThread};
 use crate::ui::{line, para, plain};
@@ -561,7 +562,7 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
             );
         }
         for b in build_blocks(&tr.items, running) {
-            list = list.child(block(k, open, &b, role));
+            list = list.child(block(s, k, open, &b, role));
         }
     }
     if items.is_none() && open.error.is_none() {
@@ -606,7 +607,7 @@ pub fn running_label(doing: &str) -> String {
     }
 }
 
-fn block(k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
+fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
     match b {
         Block::User { key, text: body } => {
             let who = if role == "crew" { "Captain" } else { "You" };
@@ -623,7 +624,13 @@ fn block(k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
                 .child(para(text(clip_lines(body, 400).0).font(k.ty.ui).color(k.c.text_base)).selectable(true))
         }
         Block::Card { key, title, sub, body } => card(k, open, key, title, sub, body),
-        Block::Assistant { key, text: body } => col().key(key.clone()).w_full().shrink().child(Markdown::new(body.clone()).selectable(true).build(k)),
+        Block::Assistant { key, text: body } => {
+            let mut c = col().key(key.clone()).w_full().shrink().gap(6.0).child(links::markdown(body.clone()).selectable(true).build(k));
+            if let Some(cards) = crate::artifacts::cards(s, k, key, body) {
+                c = c.child(cards);
+            }
+            c
+        }
         Block::Thinking { key, text: body } => thinking(k, open, key, body),
         Block::Tools { key, calls } => tools(k, open, key, calls),
         Block::Divider { key, summary, tokens_before } => divider(k, open, key, summary, *tokens_before),
@@ -672,7 +679,7 @@ fn card(k: &Kit, open: &OpenThread, key: &str, title: &str, sub: &str, body: &st
         .border(1.0, k.c.border_weak)
         .child(head.key(format!("{key}-head")).on_press(toggle(key)));
     c = if expanded {
-        c.child(Markdown::new(body.to_string()).selectable(true).build(k))
+        c.child(links::markdown(body.to_string()).selectable(true).build(k))
     } else {
         c.child(line(text(flat(&plain(body), 200)).font(k.ty.small).color(k.c.text_faint)))
     };
@@ -729,7 +736,7 @@ fn divider(k: &Kit, open: &OpenThread, key: &str, summary: &str, tokens_before: 
                 .py(8.0)
                 .radius(8.0)
                 .fill(k.c.surface_weak)
-                .child(Markdown::new(summary.to_string()).selectable(true).build(k)),
+                .child(links::markdown(summary.to_string()).selectable(true).build(k)),
         );
     }
     c

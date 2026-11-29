@@ -5,7 +5,6 @@
  * connection only its own thread.
  */
 
-import { ensureProjectDir, expandHome } from "../projects.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -52,7 +51,9 @@ import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
+import { ensureProjectDir, expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
+import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
 import { validateDigestInput } from "./digests.ts";
 import { firstCaptainMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
@@ -998,6 +999,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (typeof params.body !== "string") throw invalidParams("body must be a string");
 		const path = store.writeReport(thread.captainId, thread.id, title, params.body);
 		sup.noteReportFile(thread.id, path);
+		indexReport(ctx, thread, title, path);
 		ctx.publish({ type: "thread.report", captainId: thread.captainId, threadId: thread.id, title, path });
 		return { path };
 	});

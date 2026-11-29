@@ -169,7 +169,8 @@ export class RecentWork {
 		if (!config.enabled) return { started: false, reason: "recentWork.enabled is false" };
 		const s = this.state(captainId);
 		if (s.running) return { started: true };
-		if (this.pending(captainId).length === 0) return { started: false, reason: "nothing new since the last summary" };
+		if (this.pending(captainId).length === 0 && !needsRecap(s))
+			return { started: false, reason: "nothing new since the last summary" };
 		const wait = s.lastAttempt + config.minIntervalMinutes * 60_000 - this.now();
 		if (!force && wait > 0) {
 			if (!s.timer) {
@@ -225,10 +226,13 @@ export class RecentWork {
 		const sessions = captainPaths(this.ctx.paths, captainId).workSessions;
 		pruneSessions(sessions, this.now());
 		const byId = new Map(s.log.all().map((e) => [e.id, e]));
-		for (const batch of batches(this.pending(captainId))) {
+		const list = batches(this.pending(captainId));
+		// A summary from before recaps existed, with nothing new: one call writes its recap.
+		if (list.length === 0 && needsRecap(s)) list.push([]);
+		for (const batch of list) {
 			if (this.closed) return;
-			const last = batch[batch.length - 1];
-			if (!last) continue;
+			const throughSeq = batch[batch.length - 1]?.seq ?? s.summary?.throughSeq;
+			if (throughSeq === undefined) continue;
 			try {
 				const answer = await runner(
 					{
@@ -250,7 +254,7 @@ export class RecentWork {
 					captainId,
 					maxEntries: config.recentWork.maxEntries,
 					log: byId,
-					throughSeq: last.seq,
+					throughSeq,
 					now: new Date(this.now()).toISOString(),
 				});
 				next.model = model;
@@ -328,8 +332,9 @@ export class RecentWork {
 	recent(captainId: string, withContext: boolean): WorkRecentResult {
 		const s = this.state(captainId);
 		const pending = this.pending(captainId).length;
-		// Someone is looking at a captain whose backlog was never summarised (a backfill): start one.
-		if (!s.summary && pending > 0 && !s.running) this.trigger(captainId, false);
+		// Someone is looking at a captain whose backlog was never summarised (a backfill), or whose
+		// summary predates the recap: start one (within the interval).
+		if (((!s.summary && pending > 0) || needsRecap(s)) && !s.running) this.trigger(captainId, false);
 		const result: WorkRecentResult = { pending, running: s.running !== undefined };
 		if (s.lastError) result.lastError = s.lastError;
 		if (s.summary) {
@@ -365,6 +370,11 @@ export class RecentWork {
 		this.abort.abort();
 		for (const s of this.captains.values()) if (s.timer) clearTimeout(s.timer);
 	}
+}
+
+/** A summary written before recaps existed (it gets one on the next run, even with nothing new). */
+function needsRecap(s: CaptainWork): boolean {
+	return s.summary !== undefined && !s.summary.recap;
 }
 
 /** Summary sessions are kept this long: the usage ledger reads them within minutes, and its rows outlive them. */

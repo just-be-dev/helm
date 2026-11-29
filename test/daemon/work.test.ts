@@ -19,6 +19,7 @@ import {
 	type ModelCall,
 	type ModelRunner,
 	piModelRunner,
+	SUMMARY_SYSTEM_PROMPT,
 	withModelHint,
 } from "../../src/daemon/work/summarize.ts";
 import {
@@ -384,6 +385,7 @@ describe("work summary: the model's reply", () => {
 		assert.equal(flaky.updatedAt, log.get("e4")?.time);
 		assert.ok(s.entries[0]!.summary.length <= 700);
 		assert.equal(s.earlier, "Before that, nothing.");
+		assert.equal(s.recap, undefined, "no recap in the reply, none before: none");
 		assert.equal(s.throughSeq, 5);
 		assert.equal(s.nextId, 3);
 	});
@@ -423,6 +425,23 @@ describe("work summary: the model's reply", () => {
 		assert.deepEqual(merged.entries[0]?.sources.logIds, ["e1", "e2"]);
 	});
 
+	it("keeps the model's recap as one cut paragraph, and the previous one when the reply has none", () => {
+		const reply = (recap?: unknown) =>
+			JSON.stringify({
+				...(recap === undefined ? {} : { recap }),
+				entries: [{ id: "new", title: "A", summary: "a", status: "done", logIds: ["e1"] }],
+			});
+		const first = applyReply(undefined, reply("Fixed the flaky\n\ncheckout test."), options);
+		assert.equal(first.recap, "Fixed the flaky checkout test.");
+		assert.equal(applyReply(first, reply(), options).recap, first.recap);
+		assert.equal(applyReply(first, reply(""), options).recap, first.recap);
+		assert.ok((applyReply(first, reply("w ".repeat(1000)), options).recap?.length ?? 0) <= 600);
+		const prompt = buildPrompt(first, [], 12);
+		assert.match(prompt, /"recap": "Fixed the flaky checkout test\."/, "the model sees the current recap");
+		assert.match(prompt, /\(none: keep the entries and write the recap\)/);
+		assert.match(SUMMARY_SYSTEM_PROMPT, /under 80 words/);
+	});
+
 	it("refuses replies without JSON or without entries", () => {
 		assert.throws(() => applyReply(undefined, "sorry", options), /no JSON/);
 		assert.throws(() => applyReply(undefined, '{"earlier":"x"}', options), /no entries/);
@@ -438,10 +457,11 @@ describe("work summary: the model's reply", () => {
 		assert.equal(parts[2]?.at(-1)?.seq, 100, "the newest entries are kept when the backlog is cut");
 	});
 
-	it("formats a summary with the request and brief behind each entry", () => {
+	it("formats a summary: the recap first, then the request and brief behind each entry", () => {
 		const s = applyReply(
 			undefined,
 			JSON.stringify({
+				recap: "The flaky test is fixed.",
 				entries: [{ id: "new", title: "Flaky test", summary: "Fixed.", status: "done", logIds: ["e1", "e2"] }],
 			}),
 			options,
@@ -452,8 +472,10 @@ describe("work summary: the model's reply", () => {
 			{ summary: s, pending: 0, running: false },
 			{ title: "Recent work: Board", context: true },
 		);
-		assert.match(text, /^# Recent work: Board/);
-		assert.match(text, /## Flaky test \(done, 2026-11-25\)/);
+		assert.match(
+			text,
+			/^# Recent work: Board\n\nThe flaky test is fixed\.\n\n## Details\n\n### Flaky test \(done, 2026-11-25\)/,
+		);
 		assert.match(text, /> Asked \(2026-11-25\): the e2e test fails/);
 		assert.match(text, /> Brief to board-3: Goal: fix it/);
 		assert.match(formatWorkSummary({ pending: 3, running: false }), /No summary yet \(3 log entries waiting\)/);
@@ -482,6 +504,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		const ids = [...call.prompt.matchAll(/^\[(e[\d.]+)\]/gm)].map((m) => m[1]);
 		return {
 			text: JSON.stringify({
+				recap: `Shipped work ${calls.length}.`,
 				entries: [{ id: "new", title: `Work ${calls.length}`, summary: "Did things.", status: "done", logIds: ids }],
 				earlier: "",
 			}),
@@ -540,7 +563,8 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.ok(recent.summary?.entries[0]?.sources.messageIds.length);
 		const md = readFileSync(captainPaths(h.daemon.paths, "board").recentMd, "utf8");
 		assert.match(md, /^# Recent work: Board/);
-		assert.match(md, /## Work 1/);
+		assert.match(md, /Shipped work 1\./);
+		assert.match(md, /### Work 1/);
 
 		// A second turn inside the interval: logged, not summarised yet.
 		await h.client.request("captain.send", { captainId: "board", text: "and the cart test" });
@@ -649,6 +673,34 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.match(calls.at(-1)?.prompt ?? "", /crew_start \(board-\d+ "Dig"\): Goal: dig into it/);
 	});
 
+	it("writes the recap of a summary from before recaps, with nothing new in the log", async () => {
+		const first = await bootBoard();
+		await waitFor(() => calls.length === 1);
+		await work!.idle("board");
+		await first.close();
+		h = undefined;
+		const paths = captainPaths(helmPaths(home), "board");
+		const old = JSON.parse(readFileSync(paths.workSummary, "utf8")) as WorkSummary;
+		delete old.recap;
+		writeFileSync(paths.workSummary, JSON.stringify(old));
+
+		clock += 60 * 60_000;
+		h = await boot(home, {
+			plugins: [workPlugin({ runner: fakeRunner, now: () => clock, onReady: (w) => (work = w) })],
+		});
+		// Reading it starts the run (outside the interval), with no new log entries.
+		const read = await h.client.request("work.recent", { captainId: "board" });
+		assert.equal(read.pending, 0);
+		await waitFor(() => calls.length === 2);
+		await work!.idle("board");
+		assert.match(calls[1]?.prompt ?? "", /\(none: keep the entries and write the recap\)/);
+		const after = await h.client.request("work.recent", { captainId: "board" });
+		assert.equal(after.summary?.recap, "Shipped work 2.");
+		assert.equal(after.summary?.throughSeq, old.throughSeq);
+		const again = await h.client.request("work.summarize", { captainId: "board" });
+		assert.deepEqual(again, { started: false, reason: "nothing new since the last summary" });
+	});
+
 	it("helm captain recent prints the summary with its context, and --update starts one", async () => {
 		const h = await bootBoard();
 		await waitFor(() => calls.length === 1);
@@ -663,7 +715,8 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.equal(await runCli(["captain", "recent", "board", "--context"], io), 0);
 		const text = out.join("");
 		assert.match(text, /^# Recent work: Board\n/);
-		assert.match(text, /## Work 1 \(done, /);
+		assert.match(text, /Shipped work 1\./);
+		assert.match(text, /### Work 1 \(done, /);
 		assert.match(text, /> Asked \([0-9-]+\): fix the e2e test/);
 		out.length = 0;
 		assert.equal(await runCli(["captain", "recent", "board", "--update", "--json"], io), 0);

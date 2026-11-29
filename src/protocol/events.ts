@@ -3,6 +3,7 @@
  * helmd assigns `seq` (monotonic, starting at 1, never reused) and `time` when it appends.
  */
 
+import type { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
 import type { ImageRef } from "./attachments.ts";
 import type { PendingRestart } from "./methods.ts";
 import type { NetworkStatus } from "./network.ts";
@@ -157,6 +158,24 @@ export interface ThreadReportEvent extends EventBase {
 	path: string;
 }
 
+/** A thread published an artifact version (`artifact.publish`). */
+export interface ArtifactPublishedEvent extends EventBase {
+	type: "artifact.published";
+	captainId: string;
+	threadId: string;
+	artifact: Artifact;
+	version: ArtifactVersion;
+	link: string;
+}
+
+/** A thread declared a file it produced (`output.add`). */
+export interface OutputAddedEvent extends EventBase {
+	type: "output.added";
+	captainId: string;
+	threadId: string;
+	file: OutputFile;
+}
+
 export interface ThreadArchivedEvent extends EventBase {
 	type: "thread.archived";
 	captainId: string;
@@ -261,7 +280,9 @@ export type HelmEvent =
 	| SettingsChangedEvent
 	| DevReloadEvent
 	| WorkChangedEvent
-	| NetworkChangedEvent;
+	| NetworkChangedEvent
+	| ArtifactPublishedEvent
+	| OutputAddedEvent;
 
 export type HelmEventType = HelmEvent["type"];
 
@@ -283,6 +304,8 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"dev.reload",
 	"work.changed",
 	"network.changed",
+	"artifact.published",
+	"output.added",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

@@ -27,8 +27,38 @@ import type {
 	ActivityUnsubscribeParams,
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
+import type {
+	ArtifactGetParams,
+	ArtifactGetResult,
+	ArtifactListParams,
+	ArtifactListResult,
+	ArtifactPublishParams,
+	ArtifactPublishResult,
+	OutputAddParams,
+	OutputAddResult,
+	OutputListParams,
+	OutputListResult,
+} from "./artifacts.ts";
 import type { ImageAttachment, ImageRef } from "./attachments.ts";
 import type { NetworkStatus } from "./network.ts";
+import type {
+	CharterChoiceBy,
+	CharterCreateParams,
+	CharterCreateResult,
+	CharterDeleteParams,
+	CharterDeleteResult,
+	CharterListParams,
+	CharterListResult,
+	CharterLoginParams,
+	CharterLoginResult,
+	CharterSetCredentialsParams,
+	CharterSetCredentialsResult,
+	CharterSetDefaultParams,
+	CharterSetDefaultResult,
+	CharterUpdateParams,
+	CharterUpdateResult,
+} from "./charters.ts";
+import type { HelmConfig, RestartMode } from "./config.ts";
 import type {
 	DispatchAbortParams,
 	DispatchAbortResult,
@@ -51,7 +81,6 @@ import type {
 	DispatchUnsubscribeParams,
 	DispatchUnsubscribeResult,
 } from "./dispatch.ts";
-import type { HelmConfig, RestartMode } from "./config.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
 import type {
 	Captain,
@@ -84,28 +113,11 @@ import type {
 	SettingsGetParams,
 	SettingsGetResult,
 	SettingsSetCredentialsParams,
-	SettingsSetProjectsRootParams,
 	SettingsSetCredentialsResult,
+	SettingsSetProjectsRootParams,
 } from "./settings.ts";
 import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
-import type {
-	CharterChoiceBy,
-	CharterCreateParams,
-	CharterCreateResult,
-	CharterDeleteParams,
-	CharterDeleteResult,
-	CharterListParams,
-	CharterListResult,
-	CharterLoginParams,
-	CharterLoginResult,
-	CharterSetCredentialsParams,
-	CharterSetCredentialsResult,
-	CharterSetDefaultParams,
-	CharterSetDefaultResult,
-	CharterUpdateParams,
-	CharterUpdateResult,
-} from "./charters.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 export const PROTOCOL_VERSION = 1;
@@ -902,6 +914,12 @@ export interface HelmMethods {
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
 	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
 	"network.report": { params: NetworkReportParams; result: NetworkReportResult };
+
+	"artifact.publish": { params: ArtifactPublishParams; result: ArtifactPublishResult };
+	"artifact.list": { params: ArtifactListParams; result: ArtifactListResult };
+	"artifact.get": { params: ArtifactGetParams; result: ArtifactGetResult };
+	"output.add": { params: OutputAddParams; result: OutputAddResult };
+	"output.list": { params: OutputListParams; result: OutputListResult };
 }
 
 export type HelmMethod = keyof HelmMethods;
@@ -1014,6 +1032,14 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"work.summarize": USER_CAPTAIN,
 	// Any Pi process whose model call failed on the network (Dispatch first of all).
 	"network.report": ALL,
+
+	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
+	// their own captain (handlers scope it); everyone reads within their own captain.
+	"artifact.publish": ["cli", "captain", "crew"],
+	"artifact.list": ALL,
+	"artifact.get": ALL,
+	"output.add": ["cli", "captain", "crew"],
+	"output.list": ALL,
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

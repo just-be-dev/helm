@@ -962,13 +962,24 @@ flicker once when an old card changes.
 
 ### Recent work
 
-The headline says where a captain stands. **Recent work** says what it did lately and why: a few
-entries, newest first, one per piece of work rather than per thread, each with what you asked,
-what was done (threads, the decisions you made on needs-you items) and how it ended. Older work
-folds into one "Earlier" paragraph.
+The headline says where a captain stands. **Recent work** says what shipped lately: one short
+paragraph (two to four sentences) naming the few most notable things that were merged, deployed
+or decided, or one line saying nothing has finished lately. Work still underway is in the digest,
+not here.
 
 ```text
-Flaky checkout e2e test (waiting: waiting for your merge call, 2026-11-24)
+The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI
+passed three runs in a row. Before that the shop's e2e suite moved onto CI and the unused
+checkout feature flag was removed.
+```
+
+Behind the paragraph Helm keeps the detail: a few entries, newest first, one per piece of work
+rather than per thread, each with what you asked, what was done (threads, the decisions you made
+on needs-you items) and how it ended, and older work in one "Earlier" paragraph. The captain reads
+that detail (it is its memory), and the terminal and shell commands below print it:
+
+```text
+### Flaky checkout e2e test (waiting: waiting for your merge call, 2026-11-24)
 You reported the checkout e2e test failing about one CI run in five. board-3 found the submit
 click raced the payment iframe; it now waits for the iframe's load event and retries once.
 > Asked (2026-11-24): the checkout e2e test keeps failing on CI, can you look?
@@ -989,11 +1000,12 @@ all archived is done, an open needs-you item makes it waiting, a running thread 
 
 Where to see it:
 
-- **Helm app:** the captain pane, under the headline. Click an entry to see the request it came
-  from, the crew brief, the decisions and the latest report, with threads, commits and cost.
-- **Terminal:** `/recent <captain>` in Dispatch (`--update` folds in new work now).
-- **Shell:** `helm captain recent <captain> [--context] [--update] [--json]`.
-- **The captain itself:** `RECENT.md` in its Drive, which it reads after a compaction.
+- **Helm app:** the captain pane, under the headline: the paragraph only.
+- **Terminal:** `/recent <captain>` in Dispatch (`--update` folds in new work now): the
+  paragraph, then the detail.
+- **Shell:** `helm captain recent <captain> [--context] [--update] [--json]`: the same.
+- **The captain itself:** `RECENT.md` in its Drive (the paragraph, then the detail), which it reads
+  after a compaction.
 
 When Helm first runs with this, it fills each captain's log from `~/.helm/events.jsonl` (as far
 back as that goes; at most the last 30 days and 1000 entries), and writes the first summary after

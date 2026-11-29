@@ -575,6 +575,84 @@ pub struct HelmEvent {
     pub resolved: Vec<NeedsYouRecord>,
     /// `network.changed`: helmd's connectivity check.
     pub network: Option<NetworkStatus>,
+    /// `artifact.published`: the artifact, at its new version.
+    pub artifact: Option<Artifact>,
+}
+
+// ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactVersion {
+    pub version: u32,
+    pub thread_id: String,
+    pub title: String,
+    /// `markdown`, `html`, `svg`, `mermaid` or `image`.
+    pub kind: String,
+    /// The file name in the artifact's folder (`v3.md`).
+    pub file: String,
+    pub bytes: u64,
+    pub mime_type: String,
+    pub created_at: String,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Artifact {
+    pub id: String,
+    pub captain_id: String,
+    /// The thread that published the first version.
+    pub thread_id: String,
+    /// Title and kind of the latest version.
+    pub title: String,
+    pub kind: String,
+    /// The latest version.
+    pub version: u32,
+    pub created_at: String,
+    pub updated_at: String,
+    /// Oldest first.
+    pub versions: Vec<ArtifactVersion>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactListResult {
+    pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactGetResult {
+    pub artifact: Artifact,
+    pub version: ArtifactVersion,
+    /// Absolute path of the version's file.
+    pub path: String,
+    /// The body, for text kinds.
+    pub text: Option<String>,
+}
+
+/// A file a thread produced: a report, an artifact (at its latest version) or a declared file.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutputFile {
+    pub path: String,
+    pub thread_id: String,
+    /// `report`, `artifact` or `file`.
+    pub kind: String,
+    pub title: Option<String>,
+    pub artifact_id: Option<String>,
+    pub version: Option<u32>,
+    pub time: String,
+    pub bytes: Option<u64>,
+    pub missing: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutputListResult {
+    /// Newest first.
+    pub files: Vec<OutputFile>,
 }
 
 // ---------------------------------------------------------------- Helm items in the Dispatch thread
@@ -982,62 +1060,9 @@ pub struct WorkRecent {
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkSummary {
     pub captain_id: String,
-    /// Newest first.
-    pub entries: Vec<WorkEntry>,
-    /// Older work in one paragraph ("" when none).
-    pub earlier: String,
+    /// What shipped lately, one short paragraph: all the app shows. Absent in summaries written
+    /// before it existed (helmd writes one on the next update). The structured entries behind it
+    /// are for the captain and the CLI; the app does not read them.
+    pub recap: Option<String>,
     pub updated_at: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WorkEntry {
-    pub id: String,
-    pub title: String,
-    pub summary: String,
-    /// done, in_progress, waiting, abandoned.
-    pub status: String,
-    pub outcome: Option<String>,
-    pub started_at: Option<String>,
-    pub updated_at: String,
-    pub sources: WorkSources,
-    pub cost_usd: Option<f64>,
-    /// The driving context (`work.recent` with `context: true`).
-    pub context: Option<WorkContext>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WorkSources {
-    pub message_ids: Vec<String>,
-    pub thread_ids: Vec<String>,
-    pub needs_you_ids: Vec<String>,
-    pub commits: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WorkContext {
-    /// The user's requests and answers, oldest first.
-    pub asks: Vec<WorkLogEntry>,
-    /// Crew briefs.
-    pub briefs: Vec<WorkLogEntry>,
-    /// Needs-you items and how they ended.
-    pub decisions: Vec<WorkLogEntry>,
-    /// The newest crew report or captain reply.
-    pub latest: Option<WorkLogEntry>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WorkLogEntry {
-    pub id: String,
-    pub time: String,
-    pub kind: String,
-    pub text: String,
-    pub thread_id: Option<String>,
-    pub thread_name: Option<String>,
-    pub item_id: Option<String>,
-    pub outcome: Option<String>,
-    pub answer: Option<String>,
 }

@@ -20,6 +20,7 @@ import {
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
+import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
@@ -50,7 +51,9 @@ const digestItemSchema = Type.Object({
 	),
 	text: Type.String({ description: "One line." }),
 	threadId: Type.Optional(Type.String({ description: "The crew thread this item is about." })),
-	link: Type.Optional(Type.String({ description: "A URL, e.g. a pull request." })),
+	link: Type.Optional(
+		Type.String({ description: "A URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+	),
 });
 
 const WEEKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -339,7 +342,9 @@ When the user answers an item directly you get a message "[helm] The user answer
 			action: stringEnum(["add", "resolve"] as const),
 			text: Type.Optional(Type.String({ description: "For add: the item, one line." })),
 			threadId: Type.Optional(Type.String({ description: "For add: the crew thread it is about." })),
-			link: Type.Optional(Type.String({ description: "For add: a URL, e.g. a pull request." })),
+			link: Type.Optional(
+				Type.String({ description: "For add: a URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+			),
 			options: Type.Optional(
 				Type.Array(
 					Type.Object({
@@ -526,6 +531,8 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		schedule(ctx),
 		captainList(ctx),
 		captainDigest(ctx),
+		artifactPublish(ctx),
+		shareFile(ctx),
 	];
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return tools as unknown as ToolDefinition[];
@@ -543,4 +550,6 @@ export const CAPTAIN_TOOL_NAMES = [
 	"schedule",
 	"captain_list",
 	"captain_digest",
+	ARTIFACT_TOOL_NAME,
+	SHARE_FILE_TOOL_NAME,
 ] as const;

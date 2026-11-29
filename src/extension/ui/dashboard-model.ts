@@ -7,7 +7,7 @@
 import type { CaptainDigest, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
-import { captainStatus, STATUS_MARKER } from "./widget-model.ts";
+import { captainStatus, NETWORK_MARKER, STATUS_MARKER } from "./widget-model.ts";
 
 export interface StateLook {
 	marker: string;
@@ -104,7 +104,16 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 		const own = captainThreadOf(c, live);
 		const status = captainStatus(c);
 		const crew = live.filter((t) => t.captainId === c.captainId && t.role === "crew").sort(crewOrder);
-		const look = own ? threadLook(own) : threadLook({ state: c.captainThreadState });
+		const look = own
+			? threadLook(own)
+			: threadLook({
+					state: c.captainThreadState,
+					...(c.captainWaitingForNetwork ? { waitingForNetwork: "yes" } : {}),
+				});
+		const marker =
+			status === "trouble" && (c.captainWaitingForNetwork || own?.waitingForNetwork)
+				? NETWORK_MARKER
+				: STATUS_MARKER[status];
 		const needs = c.digest?.needsYou ?? [];
 		const headline = oneLine(c.digest?.headline);
 		const counts = [
@@ -116,8 +125,8 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 			kind: "captain",
 			captainId: c.captainId,
 			threadId: own?.id ?? `${c.captainId}-captain`,
-			marker: STATUS_MARKER[status].marker,
-			markerTone: STATUS_MARKER[status].tone,
+			marker: marker.marker,
+			markerTone: marker.tone,
 			label: `${oneLine(c.name) || c.captainId}${c.alias ? ` @${c.alias}` : ""}`,
 			name: "captain",
 			state: look.label,

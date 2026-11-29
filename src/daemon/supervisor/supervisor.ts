@@ -1711,6 +1711,20 @@ export class Supervisor {
 		(r.run ?? r).reportFiles.push(path);
 	}
 
+	/**
+	 * artifact.publish: list the artifact in the thread's next report, as a Markdown link
+	 * (`[title](helm://artifact/…) (v2)`, see `reportMessage`). A newer version of the same
+	 * artifact replaces the entry.
+	 */
+	noteArtifact(threadId: string, title: string, link: string, version: number): void {
+		const r = this.runners.get(threadId);
+		if (!r) return;
+		const files = (r.run ?? r).reportFiles;
+		const mark = `](${link})`;
+		for (let i = files.length - 1; i >= 0; i--) if (files[i]?.includes(mark)) files.splice(i, 1);
+		files.push(`[${title.replace(/[[\]]/g, "")}](${link}) (v${version})`);
+	}
+
 	/** crew.ask: the thread waits on its captain. */
 	async ask(threadId: string, question: string): Promise<Thread> {
 		const r = this.runner(threadId);

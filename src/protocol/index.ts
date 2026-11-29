@@ -20,3 +20,4 @@ export * from "./settings.ts";
 export * from "./usage.ts";
 export * from "./version.ts";
 export * from "./work.ts";
+export * from "./artifacts.ts";
