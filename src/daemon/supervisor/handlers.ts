@@ -7,7 +7,6 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
