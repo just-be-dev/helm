@@ -140,6 +140,8 @@ pub struct App {
     pub recent: crate::recent::Recent,
     /// Relaunching on a new build (`reload.rs`).
     pub reload: crate::reload::Reload,
+    /// ⌘R reloading the window in place (`refresh.rs`).
+    pub refresh: crate::refresh::Refresh,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
     /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
@@ -207,6 +209,7 @@ impl Default for App {
             costs: Default::default(),
             recent: Default::default(),
             reload: Default::default(),
+            refresh: Default::default(),
             need: None,
             need_sent: None,
             needs_history: None,
@@ -256,6 +259,8 @@ impl App {
 
     pub fn on_link(s: &mut App, tx: &mut Tx, link: Link) {
         let up = matches!(link, Link::Connected { .. });
+        // ⌘R (`refresh.rs`): back from the reconnect it asked for, drop all helmd told us first.
+        s.on_reload_link(&link);
         s.link = link;
         if !up {
             s.sending = false;

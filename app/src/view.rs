@@ -359,6 +359,11 @@ fn footer(s: &App, k: &Kit) -> El {
                 .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
         ));
     }
+    // ⌘R (`refresh.rs`): "Reloading…", or why it did not.
+    if let Some((note, error)) = crate::refresh::footer_note(s) {
+        let color = if error { k.c.danger.icon } else { k.c.text_muted };
+        c = c.child(text(note).key("refresh-note").font(k.ty.small).color(color).wrap());
+    }
     if s.reload.ready {
         let why = s.reload.waiting.unwrap_or("relaunching");
         c = c.child(
