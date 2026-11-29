@@ -307,6 +307,9 @@ describe("live reload: applying changes in helmd", () => {
 		// The installer relaunches the app with this helmd's environment: a helmd on another home
 		// would take the user's app over (Captains 0, a Dispatch that cannot start).
 		const d = await boot({}, join(root, "the-users-helm"));
+		// Hold the restart (a busy thread) so it cannot happen before the assertions below.
+		let busy = ["board-captain"];
+		d.ctx.lifecycle.addBusyCheck("test", () => busy);
 		const to = commit(root, {
 			"app/src/main.rs": "fn main() {   }\n",
 			"src/daemon/server.ts": "export const x = 8;\n",
@@ -317,7 +320,12 @@ describe("live reload: applying changes in helmd", () => {
 			reloads().map((e) => e.phase),
 			["ready", "restart_pending"],
 		);
-		assert.ok(d.ctx.lifecycle.cancelRestart());
+		assert.equal(d.restartRequested, false);
+		// helmd itself still restarts onto the new code; only the app is left alone.
+		busy = [];
+		await d.closed;
+		assert.equal(d.restartRequested, true);
+		assert.deepEqual(commands, []);
 	});
 
 	it("waits for idle instead with dev.restartMode idle", async () => {
