@@ -1232,6 +1232,55 @@ pub fn artifact(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// The artifact panel with comments: two drafts (a passage, a note on the whole document), one
+/// sent on an older version, and the composer open on a selected passage.
+pub fn artifact_comments(s: &mut App) {
+    artifact(s);
+    let doc = SAMPLE_DOC;
+    let at = |q: &str| {
+        let start = doc.find(q).unwrap();
+        crate::annotate::anchor_at(doc, start..start + q.len(), &q.replace('`', ""))
+    };
+    let comment = |id: &str, version: u32, anchor: Option<crate::protocol::ArtifactCommentAnchor>, text: &str, sent: Option<&str>| {
+        crate::protocol::ArtifactComment {
+            id: id.into(),
+            version,
+            anchor,
+            text: text.into(),
+            created_at: "2026-11-24T17:50:00Z".into(),
+            updated_at: "2026-11-24T17:50:00Z".into(),
+            sent_at: sent.map(str::to_string),
+            sent_to: sent.map(|_| crate::protocol::ArtifactCommentTarget {
+                thread_id: "board-3".into(),
+                captain_id: "board".into(),
+                fallback_from: None,
+            }),
+        }
+    };
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.loaded = true;
+    p.notes.comments = vec![
+        comment(
+            "c1",
+            2,
+            Some(at("so the form posted without a token")),
+            "Say how we know: link the failing run's trace.",
+            Some("2026-11-24T18:02:00Z"),
+        ),
+        comment(
+            "c2",
+            3,
+            Some(at("Retry the submit once when the token is missing.")),
+            "Is a retry safe here? A second POST could charge twice.",
+            None,
+        ),
+        comment("c3", 3, None, "Add a short \"How to reproduce\" section at the end.", None),
+    ];
+    let mut field = rune::TextEdit::new("Which runner was this, and how slow?");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field });
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);

@@ -11,6 +11,7 @@
 
 mod activity;
 mod allowance;
+mod annotate;
 mod artifacts;
 mod attach;
 mod captain_settings;
@@ -70,6 +71,12 @@ fn reload_menu_item() -> Option<MenuItem<App>> {
     Some(MenuItem::new("Reload", |s: &mut App, _| s.reload_window()).id("reload").menu("View").key_equivalent(key).keys_first())
 }
 
+/// Edit › Comment (⌥⌘M): a comment on the passage selected in the artifact panel (`annotate.rs`).
+fn comment_menu_item() -> Option<MenuItem<App>> {
+    let key: Shortcut = "mod+alt+m".parse().ok()?;
+    Some(MenuItem::new("Comment", |s: &mut App, tx| s.comment_start(tx)).id("comment").menu("Edit").key_equivalent(key))
+}
+
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
 /// the moment one changes).
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -124,6 +131,7 @@ const SCENES: &[Scene] = &[
     ("long-costs", sample::long_costs),
     ("long-inspector", sample::long_inspector),
     ("artifact", sample::artifact),
+    ("artifact-comments", sample::artifact_comments),
     ("artifact-cards", sample::artifact_cards),
     ("artifact-image", sample::artifact_image),
     ("artifact-zoom", sample::artifact_zoom),
@@ -148,6 +156,9 @@ fn main() {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit);
     if let Some(item) = reload_menu_item() {
+        app = app.menu_item(item);
+    }
+    if let Some(item) = comment_menu_item() {
         app = app.menu_item(item);
     }
     // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).

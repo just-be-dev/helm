@@ -142,6 +142,8 @@ pub struct Panel {
     pub error: Option<String>,
     /// SVG and mermaid: the source instead of the drawing.
     pub show_source: bool,
+    /// A markdown artifact's comments (`annotate.rs`).
+    pub notes: crate::annotate::Notes,
 }
 
 impl Panel {
@@ -237,7 +239,9 @@ impl App {
                     panel.text = got.text.clone();
                     panel.picture = picture;
                     panel.error = None;
+                    panel.notes = Default::default();
                     panel.got = Some(got);
+                    s.load_comments();
                 }
                 Err(e) => {
                     if let Some(panel) = s.artifacts.panel.as_mut() {
@@ -431,8 +435,15 @@ pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
     }
     meta = meta.child(actions(k, p));
 
-    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(k, p));
-    col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head).child(meta).child(
+    let mut body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(k, p));
+    if let Some(list) = crate::annotate::list(s, k, p) {
+        body = body.child(list);
+    }
+    let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head).child(meta);
+    if let Some(bar) = crate::annotate::bar(s, k, p) {
+        panel = panel.child(bar);
+    }
+    panel.child(
         col().key("artifact-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(12.0).child(body),
     )
 }
@@ -497,7 +508,16 @@ fn body(k: &Kit, p: &Panel) -> El {
     match (p.kind.as_str(), &p.text) {
         ("markdown", Some(t)) => {
             let (shown, cut) = clipped(t);
-            let mut c = col().w_full().gap(6.0).child(crate::links::markdown(shown).selectable(true).build(k));
+            let mut md = crate::links::markdown(shown).selectable(true);
+            if p.got.is_some() {
+                md = md.highlights(crate::annotate::highlights(k, p));
+            }
+            let doc = col()
+                .key(crate::annotate::DOC_KEY)
+                .w_full()
+                .on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change))
+                .child(md.build(k));
+            let mut c = col().w_full().gap(6.0).child(doc);
             if cut {
                 c = c.child(note(k, "Shortened here; the file has the rest."));
             }

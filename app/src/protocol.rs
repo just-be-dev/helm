@@ -697,6 +697,72 @@ pub struct ArtifactGetResult {
     pub text: Option<String>,
 }
 
+/// Where a comment's passage is in its version's markdown source (`ArtifactCommentAnchor`).
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCommentAnchor {
+    /// The passage's markdown source, exactly as in the version's text.
+    pub quote: String,
+    pub prefix: String,
+    pub suffix: String,
+    /// UTF-8 byte offset of `quote` in the version's text.
+    pub start: usize,
+    /// 1-based line of `start`.
+    pub line: u32,
+    /// The headings the passage is under, outermost first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub headings: Vec<String>,
+    /// The passage as the panel drew it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCommentTarget {
+    pub thread_id: String,
+    pub captain_id: String,
+    /// The publishing thread it fell back from (archived or gone).
+    pub fallback_from: Option<String>,
+}
+
+/// The user's comment on a markdown artifact (`ArtifactComment`), kept by helmd in the artifact's
+/// `comments.json`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactComment {
+    pub id: String,
+    pub version: u32,
+    /// None: a note on the whole document.
+    pub anchor: Option<ArtifactCommentAnchor>,
+    pub text: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub sent_at: Option<String>,
+    pub sent_to: Option<ArtifactCommentTarget>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCommentsResult {
+    pub comments: Vec<ArtifactComment>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactSaveCommentResult {
+    pub comment: ArtifactComment,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactSendCommentsResult {
+    pub sent: Vec<ArtifactComment>,
+    pub to: ArtifactCommentTarget,
+    /// `started`, `queued`, `steered`, `interrupted` or `waiting`.
+    pub delivery: String,
+}
+
 /// A file a thread produced: a report, an artifact (at its latest version) or a declared file.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
