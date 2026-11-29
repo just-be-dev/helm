@@ -18,6 +18,8 @@ import {
 	entryCommits,
 	type ModelCall,
 	type ModelRunner,
+	piModelRunner,
+	withModelHint,
 } from "../../src/daemon/work/summarize.ts";
 import {
 	ErrorCode,
@@ -34,6 +36,7 @@ import {
 	type WorkSummary,
 } from "../../src/protocol/index.ts";
 import { captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { emptyUsage } from "../../src/store/store.ts";
 import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
@@ -651,5 +654,32 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.equal(calls.length, 0);
 		const summary: WorkSummary | undefined = (await h.client.request("work.recent", { captainId: "board" })).summary;
 		assert.equal(summary, undefined);
+	});
+});
+
+describe("work summary: the Pi child", () => {
+	it("keeps extensions on, so extension-provided models resolve like in crew children", async () => {
+		const world = new FakePiWorld({ respond: () => '{"entries":[]}' });
+		const runner = piModelRunner(world.factory, { command: "pi", extraArgs: ["--no-mcp"] });
+		const answer = await runner(
+			{ system: "s", prompt: "p", model: "pi-sub-anthropic/claude-haiku-4-5" },
+			new AbortController().signal,
+		);
+		assert.equal(answer.text, '{"entries":[]}');
+		const options = world.children[0]?.options;
+		assert.ok(options);
+		assert.deepEqual(options.model, { provider: "pi-sub-anthropic", id: "claude-haiku-4-5" });
+		assert.ok(!options.extraArgs?.includes("--no-extensions"), "--no-extensions hides extension providers");
+		assert.ok(options.extraArgs?.includes("--no-tools"));
+		assert.ok(options.extraArgs?.includes("--no-mcp"), "pi.extraArgs are passed on");
+		assert.equal(options.env?.HELM_ROLE, "", "a global Helm install registers nothing");
+	});
+
+	it("names the setting when Pi does not know the model", () => {
+		const pi = 'Error: Model "x/y" not found. Use --list-models to see available models.';
+		const hinted = withModelHint(pi, "x/y", "compaction.model");
+		assert.match(hinted, /compaction\.model/);
+		assert.ok(hinted.startsWith(pi));
+		assert.equal(withModelHint("timeout", "x/y", "compaction.model"), "timeout");
 	});
 });

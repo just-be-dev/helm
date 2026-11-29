@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PiChildFactory } from "../../pi-child/types.ts";
 import { parseModelRef } from "../../protocol/config.ts";
+import { ENV } from "../../protocol/env.ts";
 import {
 	WORK_EARLIER_MAX,
 	WORK_OUTCOME_MAX,
@@ -352,13 +353,27 @@ export interface ModelAnswer {
 	costUsd: number;
 }
 
+/**
+ * Pi's "Model … not found" with the Helm setting that chose the model, so the reader knows what to
+ * change. Other errors pass through.
+ */
+export function withModelHint(message: string, model: string, setting: string): string {
+	if (!/model .* not found/i.test(message)) return message;
+	return `${message} (the model is "${model}" from ${setting} in Helm's config.json; set it to a model \`pi --list-models\` lists)`;
+}
+
 /** Runs one prompt on a model; helmd's default is a short-lived Pi child (`piModelRunner`). */
 export type ModelRunner = (call: ModelCall, signal: AbortSignal) => Promise<ModelAnswer>;
 
 /**
- * One prompt through a fresh `pi --mode rpc` with no tools, extensions, skills, context files or
- * thinking, in `call.sessionFile` (helmd's usage ledger counts it there), else in a temporary file
- * removed afterwards.
+ * One prompt through a fresh `pi --mode rpc` with no tools, skills, context files or thinking, in
+ * `call.sessionFile` (helmd's usage ledger counts it there), else in a temporary file removed
+ * afterwards.
+ *
+ * Extensions stay on, like in captain and crew children: a provider can come from an extension
+ * (`pi-sub-anthropic`), and with `--no-extensions` Pi does not know its models ("Model … not
+ * found"). `--no-tools` keeps extension tools off; `HELM_ROLE` is cleared so a global Helm install
+ * registers nothing in the call.
  */
 export function piModelRunner(
 	factory: PiChildFactory,
@@ -376,11 +391,10 @@ export function piModelRunner(
 			cwd: tmpdir(),
 			model,
 			thinking: "off",
-			env: call.env ?? {},
+			env: { [ENV.role]: "", ...(call.env ?? {}) },
 			command: options.command,
 			extraArgs: [
 				"--no-tools",
-				"--no-extensions",
 				"--no-skills",
 				"--no-context-files",
 				"--no-prompt-templates",

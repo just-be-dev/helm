@@ -1158,8 +1158,11 @@ write nothing for it.
   word stands. The stored summary keeps the model's status; RECENT.md is rewritten when a thread
   is archived or the digest changes.
 - **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
-  with no tools, extensions, skills, context files or thinking, the summary instructions as
-  `--append-system-prompt`, under the captain's charter. Its session goes to
+  with no tools, skills, context files or thinking, the summary instructions as
+  `--append-system-prompt`, under the captain's charter, with `pi.extraArgs`. Extensions stay on
+  (with `HELM_ROLE` cleared) because a provider can come from one (`pi-sub-anthropic`): with
+  `--no-extensions` Pi reports such a model as not found. That error names the setting
+  (`recentWork.model` or `compaction.model`). Its session goes to
   `captains/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
   `summary`, so `helm costs`, `/costs` and the Costs view count it; the summary also keeps
   `lastCostUsd` and `totalCostUsd`. A batch costs about $0.004 on Haiku.

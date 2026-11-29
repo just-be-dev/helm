@@ -43,6 +43,7 @@ import {
 	type ModelRunner,
 	piModelRunner,
 	SUMMARY_SYSTEM_PROMPT,
+	withModelHint,
 } from "./summarize.ts";
 
 export { WorkLog, WorkLogExtractor } from "./log.ts";
@@ -203,6 +204,7 @@ export class RecentWork {
 			this.runner ??
 			piModelRunner(this.ctx.piChildFactory, {
 				command: piBin && piBin.length > 0 ? piBin : config.pi.command,
+				extraArgs: [...config.pi.extraArgs],
 			});
 		const sessions = captainPaths(this.ctx.paths, captainId).workSessions;
 		pruneSessions(sessions, this.now());
@@ -241,7 +243,11 @@ export class RecentWork {
 				this.save(captainId, s, next);
 				s.lastError = undefined;
 			} catch (error) {
-				s.lastError = errorMessage(error);
+				s.lastError = withModelHint(
+					errorMessage(error),
+					model,
+					config.recentWork.model ? "recentWork.model" : "compaction.model",
+				);
 				this.ctx.log.warn(`recent work: summary of ${captainId} failed: ${s.lastError}`);
 				return;
 			}
