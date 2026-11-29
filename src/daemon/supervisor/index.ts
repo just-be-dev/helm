@@ -41,7 +41,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			tickMs: supervisor.options.schedulerTickMs,
 		});
 		const handlers = registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
-		registerArtifactHandlers(ctx, supervisor);
+		registerArtifactHandlers(ctx, supervisor, handlers);
 		const offCommands = registerCommandHandlers(ctx, {
 			digests,
 			notify: handlers.notifyThread,

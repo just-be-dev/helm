@@ -4,17 +4,20 @@
  * listed in its next report to the captain.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
 	ARTIFACT_LIMITS,
 	type Artifact,
+	type ArtifactCommentTarget,
 	artifactLink,
 	isArtifactId,
 	type OutputFile,
 } from "../../protocol/artifacts.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Captain, Thread } from "../../protocol/model.ts";
+import { deleteComment, draftsToSend, markSent, readComments, saveComment } from "../../store/artifact-comments.ts";
 import {
 	addOutput,
 	artifactVersionPath,
@@ -28,9 +31,16 @@ import {
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
+import type { SupervisorHandlers } from "./handlers.ts";
+import { artifactCommentsMessage } from "./messages.ts";
+import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
 
-export function registerArtifactHandlers(ctx: DaemonContext, sup: Supervisor): void {
+export function registerArtifactHandlers(
+	ctx: DaemonContext,
+	sup: Supervisor,
+	send: Pick<SupervisorHandlers, "sendAsUser">,
+): void {
 	const store = ctx.store;
 	const reg = ctx.handlers;
 
@@ -172,6 +182,81 @@ export function registerArtifactHandlers(ctx: DaemonContext, sup: Supervisor): v
 			...(text !== undefined ? { text } : {}),
 		};
 	});
+
+	// ------------------------------------------------------------ comments (the user's)
+
+	/** One lock for every artifact's comments: a send and an edit never interleave. */
+	const commentsLock = new Mutex();
+
+	const commentedArtifact = (params: {
+		captainId?: unknown;
+		id?: unknown;
+	}): { captain: Captain; artifact: Artifact } => {
+		if (typeof params.captainId !== "string" || !params.captainId) throw invalidParams("captainId is required");
+		const captain = captainOrThrow(params.captainId);
+		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
+		const artifact = readArtifact(store.captainPaths(captain.id), params.id);
+		if (!artifact) throw notFound(`artifact ${params.id}`);
+		return { captain, artifact };
+	};
+
+	reg.register("artifact.comments", (params) => {
+		const { captain, artifact } = commentedArtifact(params);
+		return { comments: readComments(store.captainPaths(captain.id), artifact.id) };
+	});
+
+	reg.register("artifact.saveComment", (params) =>
+		commentsLock.run(() => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			const textOf = (n: number): string | undefined => {
+				const version = artifact.versions.find((v) => v.version === n);
+				return version && version.kind === "markdown" ? readArtifactText(cp, artifact, version) : undefined;
+			};
+			return { comment: saveComment(cp, artifact, params.comment, textOf) };
+		}),
+	);
+
+	reg.register("artifact.deleteComment", (params) =>
+		commentsLock.run(() => {
+			const { captain, artifact } = commentedArtifact(params);
+			if (typeof params.commentId !== "string") throw invalidParams("commentId is required");
+			return { deleted: deleteComment(store.captainPaths(captain.id), artifact.id, params.commentId) };
+		}),
+	);
+
+	reg.register("artifact.sendComments", (params) =>
+		commentsLock.run(async () => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			const drafts = draftsToSend(cp, artifact.id, params.commentIds);
+			if (drafts.length === 0) throw invalidParams("no draft comments to send");
+			// The thread that published the latest version; its captain when it is archived or gone.
+			const publisherId = artifact.versions[artifact.versions.length - 1]?.threadId ?? artifact.threadId;
+			const publisher = store.getThread(publisherId);
+			const live = publisher && publisher.state !== "archived" && publisher.captainId === captain.id;
+			const target = live ? publisher : store.getThread(captain.threadId);
+			if (!target) throw notFound(`thread ${captain.threadId}`);
+			const to: ArtifactCommentTarget = { threadId: target.id, captainId: captain.id };
+			const fellBack = publisherId !== target.id;
+			if (fellBack) to.fallbackFrom = publisherId;
+			const text = artifactCommentsMessage({
+				artifact,
+				comments: drafts,
+				...(fellBack ? { fallbackFrom: { id: publisherId, name: publisher?.name ?? publisherId } } : {}),
+			});
+			// One id per set of comments: a retry of the same send is recognized by the captain's dedup.
+			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
+			const delivery = await send.sendAsUser(target, text, messageId);
+			const sent = markSent(
+				cp,
+				artifact.id,
+				drafts.map((c) => c.id),
+				to,
+			);
+			return { sent, to, delivery, messageId };
+		}),
+	);
 
 	reg.register("output.add", (params, h) => {
 		const agent = h.conn.role === "captain" || h.conn.role === "crew";

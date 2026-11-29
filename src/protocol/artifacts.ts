@@ -8,6 +8,8 @@
  *   thread declared (`output.add`). helmd keeps the index; nothing scans worktrees.
  */
 
+import type { DeliveryOutcome } from "./model.ts";
+
 export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image"] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 
@@ -195,4 +197,114 @@ export interface OutputListParams {
 export interface OutputListResult {
 	/** Newest first. */
 	files: OutputFile[];
+}
+
+// ---------------------------------------------------------------- comments
+
+/**
+ * The user's comments on a markdown artifact (DESIGN.md "Artifacts", Comments): drafts the app
+ * keeps in `drive/artifacts/<id>/comments.json` until they are sent to the thread that published
+ * the artifact, then kept there marked sent.
+ */
+export const ARTIFACT_COMMENT_LIMITS = {
+	/** Comments kept per artifact (sent ones included). */
+	maxComments: 500,
+	/** Characters of a comment's text. */
+	maxTextChars: 8000,
+	/** Characters of an anchor's quote (the passage), prefix and suffix. */
+	maxQuoteChars: 4000,
+	maxContextChars: 200,
+	maxIdChars: 64,
+} as const;
+
+/**
+ * Where a comment's passage is in the version's markdown source, so the agent (and the app,
+ * after the text moved) can find it again: the exact source text, a little of the text around
+ * it, and its offset.
+ */
+export interface ArtifactCommentAnchor {
+	/** The passage's markdown source, exactly as it is in the version's text. */
+	quote: string;
+	/** Source text just before the passage (up to a few dozen characters). */
+	prefix: string;
+	/** Source text just after the passage. */
+	suffix: string;
+	/** UTF-8 byte offset of `quote` in the version's text. */
+	start: number;
+	/** 1-based line of the passage's first character. */
+	line: number;
+	/** The headings the passage is under, outermost first (`["Design", "Storage"]`). */
+	headings?: string[];
+	/** The passage as the panel drew it (no markup), for display. */
+	text?: string;
+}
+
+export interface ArtifactCommentTarget {
+	/** The thread the comments went to. */
+	threadId: string;
+	captainId: string;
+	/** Sent to the captain instead of the publishing thread, which was archived or gone. */
+	fallbackFrom?: string;
+}
+
+export interface ArtifactComment {
+	/** Unique within the artifact (`[A-Za-z0-9_-]`, at most 64); the app makes it. */
+	id: string;
+	/** The version the comment was made on. */
+	version: number;
+	/** None: a note on the whole document. */
+	anchor?: ArtifactCommentAnchor;
+	text: string;
+	createdAt: string;
+	updatedAt: string;
+	/** Set when sent; a sent comment can no longer be edited. */
+	sentAt?: string;
+	sentTo?: ArtifactCommentTarget;
+}
+
+export interface ArtifactCommentsParams {
+	captainId: string;
+	/** The artifact. */
+	id: string;
+}
+
+export interface ArtifactCommentsResult {
+	/** Oldest first. */
+	comments: ArtifactComment[];
+}
+
+export interface ArtifactSaveCommentParams {
+	captainId: string;
+	id: string;
+	/** A new comment, or a draft's new text (same `id`); helmd sets the times. */
+	comment: { id: string; version: number; anchor?: ArtifactCommentAnchor; text: string };
+}
+
+export interface ArtifactSaveCommentResult {
+	comment: ArtifactComment;
+}
+
+export interface ArtifactDeleteCommentParams {
+	captainId: string;
+	id: string;
+	commentId: string;
+}
+
+export interface ArtifactDeleteCommentResult {
+	deleted: boolean;
+}
+
+export interface ArtifactSendCommentsParams {
+	captainId: string;
+	id: string;
+	/** Default every draft. */
+	commentIds?: string[];
+}
+
+export interface ArtifactSendCommentsResult {
+	/** The comments sent, now marked sent. */
+	sent: ArtifactComment[];
+	to: ArtifactCommentTarget;
+	delivery: DeliveryOutcome;
+	messageId: string;
 }

@@ -6,6 +6,7 @@
  * too (scheduler.ts).
  */
 
+import { type Artifact, type ArtifactComment, artifactLink } from "../../protocol/artifacts.ts";
 import type { Captain, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
@@ -183,4 +184,56 @@ export const RESUME_AFTER_NETWORK_NOTE =
 
 export function crashNote(code: number | null, signal: string | null): string {
 	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
+}
+
+/** Longest quoted passage of a comment in the message (the agent has the whole text). */
+const COMMENT_QUOTE_CHARS = 1200;
+
+/**
+ * The user's comments on an artifact (`artifact.sendComments`), delivered as the user's message
+ * to the thread that published it (or, when that thread is archived or gone, to its captain:
+ * `fallbackFrom` names it). Each comment: its version, where the passage is (headings and line),
+ * the passage as a quote of its markdown source, and the comment.
+ */
+export function artifactCommentsMessage(input: {
+	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	comments: readonly Pick<ArtifactComment, "version" | "anchor" | "text">[];
+	fallbackFrom?: Pick<Thread, "id" | "name">;
+}): string {
+	const { artifact, comments } = input;
+	const n = comments.length;
+	const link = artifactLink(artifact.captainId, artifact.id);
+	const lines = [
+		`[helm] The user left ${n === 1 ? "a comment" : `${n} comments`} on the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link}).`,
+	];
+	if (input.fallbackFrom) {
+		lines.push(
+			"",
+			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the comments came to you: revise it yourself or hand them to a crew thread.`,
+		);
+	}
+	for (const [i, c] of comments.entries()) {
+		const old = c.version !== artifact.version ? ` (the latest is v${artifact.version})` : "";
+		lines.push("");
+		if (!c.anchor) {
+			lines.push(`${i + 1}. On the whole document, v${c.version}${old}:`);
+		} else {
+			const where = c.anchor.headings?.length ? `under "${c.anchor.headings.join(" › ")}", ` : "";
+			lines.push(`${i + 1}. On v${c.version}${old}, ${where}line ${c.anchor.line}:`);
+			const quote = truncateText(c.anchor.quote.trim(), COMMENT_QUOTE_CHARS);
+			lines.push(...quote.split("\n").map((line) => (line ? `   > ${line}` : "   >")));
+		}
+		lines.push(
+			"",
+			...c.text
+				.trim()
+				.split("\n")
+				.map((line) => (line ? `   ${line}` : "")),
+		);
+	}
+	lines.push(
+		"",
+		`Revise the document for these comments, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
+	);
+	return lines.join("\n");
 }
