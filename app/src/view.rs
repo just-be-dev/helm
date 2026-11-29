@@ -21,7 +21,7 @@ use crate::protocol::{
     AnswerDetails, CaptainDigest, DispatchDialog, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails,
     RoutedDetails, Thread, details,
 };
-use crate::state::{App, Entry, View};
+use crate::state::{App, DigestTarget, Entry, View};
 use crate::thread;
 use crate::ui::{self, plain};
 
@@ -1419,10 +1419,10 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         if let Some(recent) = crate::recent::section(s, k, id) {
             body = body.child(recent);
         }
-        body = body.child(needs_list(k, id, &dg.needs_you));
-        body = body.child(digest_list(k, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
+        body = body.child(needs_list(s, k, id, &dg.needs_you));
+        body = body.child(digest_list(s, k, id, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
         if !dg.done.is_empty() {
-            body = body.child(digest_list(k, "Done", &dg.done, k.c.success.icon, ""));
+            body = body.child(digest_list(s, k, id, "Done", &dg.done, k.c.success.icon, ""));
         }
     } else if !s.connected() {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
@@ -1452,8 +1452,9 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     col().key("captain-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
 }
 
-/// A captain's needs-you items; each opens the answer panel.
-fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
+/// A captain's needs-you items; each opens the answer panel, and the thread chip of an item about
+/// a crew thread opens that thread.
+fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
@@ -1475,6 +1476,26 @@ fn needs_list(k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) 
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
             .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
+        if let Some(DigestTarget::Thread(tid)) = DigestTarget::of(item) {
+            let name = s.thread_name(captain_id, &tid);
+            let target = DigestTarget::Thread(tid.clone());
+            line = line.child(
+                row()
+                    .key(format!("captain-need-thread-{}", item.id))
+                    .role("button")
+                    .label(format!("Open thread {name}"))
+                    .help(format!("Open thread {tid}"))
+                    .focusable(true)
+                    .cursor(rune::Cursor::Pointer)
+                    .px(4.0)
+                    .radius(4.0)
+                    .hover_fill(k.c.surface_raised_hover)
+                    .max_w(180.0)
+                    .shrink()
+                    .on_press(move |s: &mut App| s.open_digest_item(&target))
+                    .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate().shrink()),
+            );
+        }
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
         } else {
@@ -1489,23 +1510,51 @@ fn label(k: &Kit, t: &str) -> El {
     text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
 }
 
-fn digest_list(k: &Kit, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
+/// In progress / Done. An item about a crew thread opens it on a click; one with only a web link
+/// opens that in the browser; the rest are plain lines.
+fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
     let mut c = col().gap(6.0).child(label(k, title));
     if items.is_empty() && !empty.is_empty() {
         c = c.child(text(empty.to_string()).font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
         let mut line = row()
+            .key(format!("captain-digest-{}", item.id))
             .w_full()
             .gap(8.0)
+            .px(6.0)
+            .py(3.0)
+            .radius(6.0)
             .child(dot(color).mt(6.0))
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
-        if let Some(t) = &item.thread_id {
-            line = line.child(text(t.clone()).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(160.0).shrink());
-        }
+        let Some(target) = DigestTarget::of(item) else {
+            c = c.child(line);
+            continue;
+        };
+        let (what, hint) = match &target {
+            DigestTarget::Thread(tid) => {
+                let name = s.thread_name(captain_id, tid);
+                (format!("Open thread {name}"), name)
+            }
+            DigestTarget::Link(url) => (format!("Open {url}"), format!("{} ↗", link_host(url))),
+        };
+        line = line
+            .role("button")
+            .label(format!("{what}: {}", item.text))
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.open_digest_item(&target))
+            .child(text(hint).font(k.ty.small).color(k.c.text_muted).truncate().max_w(180.0).shrink());
         c = c.child(line);
     }
     c
+}
+
+/// `https://github.com/a/b/pull/3` → `github.com`.
+fn link_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
