@@ -22,6 +22,7 @@ import { registerCoreHandlers } from "./core-handlers.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
+import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";
 import { HandlerRegistry } from "./registry.ts";
 import { HelmServer } from "./server.ts";
 
@@ -39,6 +40,8 @@ export interface StartDaemonOptions {
 	handleSignals?: boolean;
 	/** Time each plugin disposer gets on shutdown. Default 15 s (with `force`, at most 5 s). */
 	disposeTimeoutMs?: number;
+	/** The connectivity monitor's probe and backoff (tests inject a fake probe). */
+	network?: Pick<NetworkMonitorOptions, "probe" | "backoffMs">;
 }
 
 export interface RunningDaemon {
@@ -161,6 +164,18 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			schedulePath: paths.restartSchedule,
 		});
 
+		const network = new NetworkMonitor({
+			...options.network,
+			log,
+			onChange: (status, offlineSince) => {
+				try {
+					ctx.publish({ type: "network.changed", network: status, ...(offlineSince ? { offlineSince } : {}) });
+				} catch (error) {
+					log.error("could not publish network.changed", error);
+				}
+			},
+		});
+
 		const ctx: DaemonContext = {
 			info,
 			paths,
@@ -199,10 +214,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 				statsProvider = provider;
 			},
 			lifecycle,
+			network,
 			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
 					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);
 					lifecycle.dispose();
+					network.dispose();
 					if (shutdownOptions.restart) restartRequested = true;
 					// Stopped on purpose: connected Dispatch instances must not start helmd again on their own (that
 					// would wake every interrupted captain right after `helm daemon stop`). A crash leaves

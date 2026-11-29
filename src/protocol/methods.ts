@@ -40,6 +40,7 @@ import type {
 	OutputListResult,
 } from "./artifacts.ts";
 import type { ImageAttachment, ImageRef } from "./attachments.ts";
+import type { NetworkStatus } from "./network.ts";
 import type {
 	CharterChoiceBy,
 	CharterCreateParams,
@@ -154,6 +155,8 @@ export interface DaemonInfo {
 	pendingRestart?: PendingRestart;
 	/** Live reload: the checkout and commit helmd follows, when it is on (docs/guide.md "Live reload"). */
 	liveReload?: { checkout: string; branch: string; commit?: string };
+	/** The network as helmd's connectivity monitor sees it (docs/DESIGN.md "Offline"). Absent from older helmd. */
+	network?: NetworkStatus;
 }
 
 /**
@@ -233,6 +236,19 @@ export interface StatusResult {
 	usage: ThreadUsage;
 	/** Per captain roll-up, needs-you first (same order as the global DIGEST.md). */
 	captains: CaptainDigest[];
+}
+
+/**
+ * `network.report`: a client's model call failed with what looks like a network error
+ * (`isNetworkError`). helmd checks the network now (instead of on its own backoff) and returns
+ * what it found; while offline it keeps checking and publishes `network.changed` when it is back.
+ */
+export interface NetworkReportParams {
+	/** The error text, one line. */
+	error: string;
+}
+export interface NetworkReportResult {
+	network: NetworkStatus;
 }
 
 export type ConfigGetParams = Record<string, never>;
@@ -897,6 +913,7 @@ export interface HelmMethods {
 	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
 	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
+	"network.report": { params: NetworkReportParams; result: NetworkReportResult };
 
 	"artifact.publish": { params: ArtifactPublishParams; result: ArtifactPublishResult };
 	"artifact.list": { params: ArtifactListParams; result: ArtifactListResult };
@@ -1013,6 +1030,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// compaction). Never crew.
 	"work.recent": USER_CAPTAIN,
 	"work.summarize": USER_CAPTAIN,
+	// Any Pi process whose model call failed on the network (Dispatch first of all).
+	"network.report": ALL,
 
 	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
 	// their own captain (handlers scope it); everyone reads within their own captain.

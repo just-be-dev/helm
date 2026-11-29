@@ -585,6 +585,36 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.ok(existsSync(captainPaths(h.daemon.paths, "board").workSummary));
 	});
 
+	it("offline: a summary that fails on the network leaves no error and runs again when the network is back", async () => {
+		let up = false;
+		const offlineRunner: ModelRunner = async (call, signal) => {
+			if (!up) throw new Error("getaddrinfo ENOTFOUND api.anthropic.com");
+			return fakeRunner(call, signal);
+		};
+		h = await boot(home, {
+			config: { recentWork: { minIntervalMinutes: 30 }, compaction: { model: "anthropic/claude-haiku-5-5" } },
+			plugins: [workPlugin({ runner: offlineRunner, now: () => clock, onReady: (w) => (work = w) })],
+			network: {
+				probe: async () => {
+					if (!up) throw new Error("getaddrinfo ENOTFOUND api.anthropic.com");
+				},
+				backoffMs: [20],
+			},
+		});
+		const board = h;
+		await board.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
+		await board.event("network.changed", (e) => e.network.state === "offline");
+		await work!.idle("board");
+		const failed = await board.client.request("work.recent", { captainId: "board" });
+		assert.equal(failed.lastError, undefined, "no error for the app");
+		assert.equal(calls.length, 0);
+		up = true;
+		await waitFor(() => calls.length === 1, 2000);
+		await board.event("work.changed");
+		const ok = await board.client.request("work.recent", { captainId: "board" });
+		assert.equal(ok.summary?.entries[0]?.title, "Work 1");
+	});
+
 	it("lets the user's clients and the captain itself read, not other captains or crew", async () => {
 		assert.deepEqual([...METHOD_ROLES["work.recent"]].sort(), ["captain", "cli", "dispatch"]);
 		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["captain", "cli", "dispatch"]);

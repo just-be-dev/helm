@@ -353,6 +353,12 @@ impl App {
     }
 
     fn on_helm_event(&mut self, event: &HelmEvent) {
+        // helmd's connectivity check: the sidebar's offline line follows at once (before `status`).
+        if event.kind == "network.changed"
+            && let (Some(st), Some(network)) = (&mut self.status, &event.network)
+        {
+            st.daemon.network = Some(network.clone());
+        }
         // Counts, headlines and needs-you lists come from `status`; one refresh covers a burst.
         self.refresh_status();
         if !event.resolved.is_empty()
@@ -538,6 +544,11 @@ impl App {
         });
     }
 
+    /// helmd cannot reach the network (its last check failed).
+    pub fn offline(&self) -> Option<&crate::protocol::NetworkStatus> {
+        self.status.as_ref()?.daemon.network.as_ref().filter(|n| n.offline())
+    }
+
     pub fn read_dispatch(&mut self) {
         if self.reading {
             self.read_again = true;
@@ -569,6 +580,10 @@ impl App {
         } else {
             for item in read.items {
                 if !self.items.iter().any(|i| i.entry_id == item.entry_id) {
+                    // Another network failure right after one: one note (helmd collapses within a read).
+                    if item.network_failure() && self.items.last().is_some_and(|l| l.network_failure()) {
+                        self.items.pop();
+                    }
                     self.items.push(item);
                 }
             }

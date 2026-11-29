@@ -52,7 +52,9 @@ fn items() -> Vec<DispatchItem> {
 }
 
 fn connected(s: &mut App) {
-    s.link = Link::Connected { daemon: DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into(), ..Default::default() } };
+    s.link = Link::Connected {
+        daemon: Box::new(DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into(), ..Default::default() }),
+    };
     s.status = Some(status());
     s.needs_history = Some(Default::default());
     s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
@@ -224,6 +226,47 @@ pub fn restart(s: &mut App) {
         read.thread.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
     }
 }
+
+/// No network: helmd's check fails, the Dispatch model's last run failed on it (one muted note,
+/// Pi's retries collapsed), a message typed since waits in the thread, and the footer says so.
+pub fn no_network(s: &mut App) {
+    dispatch(s);
+    let error = "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com";
+    s.status.as_mut().expect("dispatch() sets status").daemon.network = Some(crate::protocol::NetworkStatus {
+        state: "offline".into(),
+        since: "2026-11-24T17:41:00Z".into(),
+        error: Some(error.into()),
+        next_check_at: Some("2026-11-24T17:42:30Z".into()),
+    });
+    for item in [
+        json!({ "entryId": "o1", "timestamp": "2026-11-24T17:41:00Z", "role": "user", "text": "what did Board change in the checkout test?" }),
+        json!({ "entryId": "o2", "timestamp": "2026-11-24T17:41:05Z", "role": "assistant", "text": "", "stopReason": "error", "errorMessage": error, "network": true }),
+        json!({ "entryId": "o3", "timestamp": "2026-11-24T17:41:40Z", "role": "user", "text": "and is it merged yet?" }),
+    ] {
+        s.items.push(serde_json::from_value(item).unwrap());
+    }
+    s.dispatch.status_lines.insert("helm-router".into(), format!("{} (1 message held)", OFFLINE_LINE));
+}
+
+/// No network, a captain's page: one crew thread waits for the network (helmd resumes it).
+pub fn no_network_captain(s: &mut App) {
+    captain(s);
+    s.status.as_mut().expect("captain() sets status").daemon.network = Some(crate::protocol::NetworkStatus {
+        state: "offline".into(),
+        since: "2026-11-24T17:41:00Z".into(),
+        error: Some("getaddrinfo ENOTFOUND api.anthropic.com".into()),
+        next_check_at: None,
+    });
+    let detail = s.captains.get_mut("board").expect("captain() adds board");
+    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-4") {
+        t.state = "interrupted".into();
+        t.waiting_for_network = Some("2026-11-24T17:41:00Z".into());
+        t.network_error = Some("getaddrinfo ENOTFOUND api.anthropic.com".into());
+    }
+}
+
+/// src/protocol/network.ts `OFFLINE_TEXT`.
+const OFFLINE_LINE: &str = "Offline: waiting for the network; your message will be sent when it's back.";
 
 pub fn offline(s: &mut App) {
     s.link = Link::Connecting { detail: "helmd is not answering (No such file or directory)".into() };

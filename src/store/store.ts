@@ -317,6 +317,7 @@ export class HelmStore {
 			captainThreadState: own?.state ?? "idle",
 		};
 		if (captain.alias) entry.alias = captain.alias;
+		if (own?.state === "interrupted" && own.waitingForNetwork) entry.captainWaitingForNetwork = true;
 		return entry;
 	}
 

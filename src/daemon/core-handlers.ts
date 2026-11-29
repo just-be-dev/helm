@@ -1,6 +1,6 @@
 /**
  * Handlers the skeleton implements itself: status, config.get, shutdown, events.subscribe,
- * events.unsubscribe, routing.log, routing.recent. (`hello` is handled by the server because it
+ * events.unsubscribe, routing.log, routing.recent, network.report. (`hello` is handled by the server because it
  * identifies the connection.)
  */
 
@@ -49,6 +49,7 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?:
 		daemon: {
 			...daemon.info,
 			...(pendingRestart ? { pendingRestart } : {}),
+			network: daemon.network.status(),
 			uptimeSeconds: Math.round((Date.now() - started) / 1000),
 		},
 		headSeq: daemon.events.headSeq,
@@ -119,6 +120,12 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 	registry.register("status", (params, ctx) =>
 		status(daemon, params.includeArchived === true, ctx.conn.role === "crew" ? (ctx.conn.captainId ?? "") : undefined),
 	);
+
+	// A Pi process's model call failed on what looks like a network error: check the network now.
+	registry.register("network.report", async (params) => {
+		const error = typeof params?.error === "string" ? params.error.slice(0, 500) : "network error";
+		return { network: await daemon.network.report(error) };
+	});
 
 	registry.register("config.get", () => ({
 		config: daemon.config(),

@@ -70,7 +70,9 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  *   A message to it starts a run and clears `needs`.
  * - `interrupted`: it was `running` when helmd stopped; its captain is told. A message resumes it.
  *   Also a thread a draining restart paused (`Thread.pausedForRestart` set): it resumes by itself
- *   after the restart, and its captain is not told.
+ *   after the restart, and its captain is not told. Also a thread whose run failed on a network
+ *   error (`Thread.waitingForNetwork` set): helmd resumes it once the network is back, with a
+ *   `[helm]` note, and its captain is not told about the failed attempt.
  * - `error`: the last run failed (provider error after retries, or the child crashed);
  *   `Thread.error` says why. A message starts a new run.
  * - `stopped`: `thread.stop` aborted the run, or `thread.release` handed the session file to
@@ -187,6 +189,13 @@ export interface Thread {
 	pausedForRestart?: string;
 	/** ISO time the thread's latest run began as the resume after such a pause; cleared when another run starts. */
 	resumedAfterRestart?: string;
+	/**
+	 * ISO time the thread's last run failed on a network error (state `interrupted`): helmd resumes
+	 * it by itself once the network is back (docs/DESIGN.md "Offline"). Cleared when a run starts.
+	 */
+	waitingForNetwork?: string;
+	/** The network error that stopped it, one line (with `waitingForNetwork`). */
+	networkError?: string;
 	usage: ThreadUsage;
 	createdAt: string;
 	updatedAt: string;
@@ -319,6 +328,8 @@ export interface CaptainDigest {
 	needsInput: number;
 	/** State of the captain's own thread. */
 	captainThreadState: ThreadState;
+	/** The captain's own thread is `interrupted` waiting for the network (`Thread.waitingForNetwork`). */
+	captainWaitingForNetwork?: true;
 }
 
 /** How a message is delivered to a thread (see DESIGN.md "Delivery"). */
