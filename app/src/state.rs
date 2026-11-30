@@ -161,6 +161,8 @@ pub struct App {
     pub lightbox: crate::lightbox::Lightbox,
     /// The artifact panel, output files and known artifacts (`artifacts.rs`).
     pub artifacts: crate::artifacts::Artifacts,
+    /// Find in the artifact panel's document (`find.rs`).
+    pub find: crate::find::Find,
     /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
     pub commands: crate::command::Commands,
 }
@@ -219,6 +221,7 @@ impl Default for App {
             viewing: None,
             lightbox: Default::default(),
             artifacts: Default::default(),
+            find: Default::default(),
             commands: Default::default(),
         }
     }
