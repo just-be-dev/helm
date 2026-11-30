@@ -22,6 +22,7 @@ mod costs;
 mod deployments;
 mod feed;
 mod find;
+mod fullscreen;
 mod lightbox;
 mod links;
 mod mention;
@@ -50,6 +51,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.find_key(ev, tx) {
         return true;
     }
+    // ⇧⌘F expands the artifact panel's document, or brings it back; Esc too (`fullscreen.rs`).
+    if s.expand_key(ev) {
+        return true;
+    }
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
@@ -74,6 +79,16 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn reload_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+r".parse().ok()?;
     Some(MenuItem::new("Reload", |s: &mut App, _| s.reload_window()).id("reload").menu("View").key_equivalent(key).keys_first())
+}
+
+/// View › Expand Document (⇧⌘F): the artifact panel's document fills the window, or goes back
+/// to the panel (`fullscreen.rs`). `keys_first`, as Reload.
+fn expand_menu_item() -> Option<MenuItem<App>> {
+    let key: Shortcut = "mod+shift+f".parse().ok()?;
+    let item = MenuItem::new("Expand Document", |s: &mut App, _| {
+        s.toggle_expanded();
+    });
+    Some(item.id("expand-document").menu("View").key_equivalent(key).keys_first())
 }
 
 /// Edit › Comment (⌥⌘M): a comment on the passage selected in the artifact panel (`annotate.rs`).
@@ -110,6 +125,7 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 /// the moment one changes).
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
+    fullscreen::poll(s, tx);
     lightbox::poll(s, now, tx)
 }
 
@@ -169,6 +185,8 @@ const SCENES: &[Scene] = &[
     ("artifact-image", sample::artifact_image),
     ("artifact-zoom", sample::artifact_zoom),
     ("artifact-html", sample::artifact_html),
+    ("artifact-full", sample::artifact_full),
+    ("artifact-full-find", sample::artifact_full_find),
     ("thread-files", sample::thread_files),
     ("icon", sample::icon),
     ("feed", sample::feed),
@@ -189,6 +207,9 @@ fn main() {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit);
     if let Some(item) = reload_menu_item() {
+        app = app.menu_item(item);
+    }
+    if let Some(item) = expand_menu_item() {
         app = app.menu_item(item);
     }
     if let Some(item) = comment_menu_item() {

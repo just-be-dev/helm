@@ -344,11 +344,17 @@ fn new_id() -> String {
     format!("c{:x}{:x}", crate::activity::now_ms(), N.fetch_add(1, Ordering::Relaxed))
 }
 
-/// The artifact a panel shows, when it takes comments: a markdown version that has loaded.
+/// The artifact a panel shows, when it takes comments: a markdown version that has loaded,
+/// rendered (its source has no highlights to anchor to).
 fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
     let g = p.got.as_ref()?;
     let t = p.text.as_deref()?;
-    (p.kind == "markdown").then_some((g.artifact.captain_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
+    (p.kind == "markdown" && !p.show_source).then_some((g.artifact.captain_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
+}
+
+/// Whether the panel's document takes comments (and so draws the margin when wide).
+pub fn takes_comments(p: &Panel) -> bool {
+    commentable(p).is_some()
 }
 
 /// "Sent 2 comments to …", with where they went and whether they wait.
@@ -663,6 +669,8 @@ pub const MARGIN_MIN_W: f32 = 620.0;
 /// The margin's width.
 const MARGIN_W: f32 = 232.0;
 const MARGIN_GAP: f32 = 14.0;
+/// What the margin adds to the document's width: its cards and the gap before them.
+pub const MARGIN_SPAN: f32 = MARGIN_W + MARGIN_GAP;
 const CARD_GAP: f32 = 8.0;
 /// A card's height before it has been laid out once.
 const CARD_GUESS_H: f32 = 96.0;

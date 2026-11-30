@@ -137,6 +137,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         need_sheet(s, k, &mut layer);
     }
+    // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
+    if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
+        return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
         return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {

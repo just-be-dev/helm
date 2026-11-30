@@ -1,0 +1,280 @@
+//! The artifact panel's document, expanded to the whole window (⇧⌘F, View › Expand Document,
+//! or the panel's expand button).
+//!
+//! It is the panel, laid out again: the same [`crate::artifacts::body`] in the same
+//! [`crate::annotate::document`], under the same find bar and comment bar, in a scroll view
+//! with the same key (`artifact-scroll`). So find, the margin comments, the composer's draft and
+//! the floating "Comment" work as in the panel, on the same state (`App::find`, `Panel::notes`):
+//! nothing is copied in or out. The document reads in a centred column at most [`READ_W`]
+//! wide, with the comment margin to its right (at the window's minimum width the
+//! cards still sit beside their passages).
+//!
+//! A title bar replaces the toolbar: the artifact's title, its version (older / newer), the
+//! Source toggle and an exit button. Esc exits, after whatever else wants it first: a focused
+//! find field or comment composer, an open find bar (Esc closes it), the image lightbox or a
+//! dialog. ⇧⌘F toggles back.
+//!
+//! The scroll position carries over as a fraction of the document: the two layouts wrap the
+//! text at different widths, so the same offset in points would land elsewhere. The scroll view
+//! reports where it is ([`Seen`]); a toggle notes the fraction and the frame after the new
+//! layout reports in, `poll` scrolls there.
+//!
+//! It does not enter macOS full screen: that moves the window to its own Space, an animation
+//! and a context switch the user did not ask for, and leaving would have to remember whether
+//! the window was in full screen before. The window's own ⌃⌘F (or the green button) does it
+//! when wanted; the expanded document then fills the screen. Expanded survives ⌘R
+//! (`refresh.rs`): the panel reloads its artifact in the expanded layout.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use rune::{Cx, El, Icon, Key, KeyEvent, ScrollPos, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl};
+
+use crate::artifacts::Panel;
+use crate::state::App;
+
+/// The reading column's widest text.
+pub const READ_W: f32 = 760.0;
+/// The document's padding on either side (as in the panel).
+const PAD: f32 = 12.0;
+/// The scroll view, in the panel and here.
+pub const SCROLL_KEY: &str = "artifact-scroll";
+
+static EXPAND: Icon = Icon {
+    name: "helm-expand",
+    view: 16.0,
+    body: r#"<path d="M9.5 3.5H12.5V6.5M12.5 3.5L9 7M6.5 12.5H3.5V9.5M3.5 12.5L7 9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+static COLLAPSE: Icon = Icon {
+    name: "helm-collapse",
+    view: 16.0,
+    body: r#"<path d="M12.5 6.5H9.5V3.5M9.5 6.5L13 3M3.5 9.5H6.5V12.5M6.5 9.5L3 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Where the scroll view was last: which layout drew it, and its offset and extent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub full: bool,
+    pub offset: f32,
+    pub max: f32,
+}
+
+#[derive(Default)]
+pub struct Full {
+    /// The document fills the window.
+    pub on: bool,
+    /// The scroll view's last report (set from `on_scroll_offset`, which cannot touch state).
+    pub seen: Rc<Cell<Seen>>,
+    /// A toggle's scroll fraction, for the first frame of the other layout.
+    pub restore: Option<f32>,
+}
+
+/// Whether the panel shows a document that expands: anything but an image (images have the
+/// lightbox). An artifact still loading counts, so ⌘R does not drop back to the panel.
+pub fn expandable(p: &Panel) -> bool {
+    p.kind != "image"
+}
+
+/// The (rendered, source) labels of the Source toggle, for kinds that have one.
+pub fn source_labels(p: &Panel) -> Option<[&'static str; 2]> {
+    p.text.as_ref()?;
+    match p.kind.as_str() {
+        "markdown" => Some(["Rendered", "Source"]),
+        "svg" | "mermaid" => Some(["Drawing", "Source"]),
+        _ => None,
+    }
+}
+
+impl App {
+    /// The panel's document is expanded now.
+    pub fn is_expanded(&self) -> bool {
+        self.artifacts.full.on && self.artifacts.panel.as_ref().is_some_and(expandable)
+    }
+
+    /// ⇧⌘F, the expand button, the exit button: switch layouts, keeping the scroll's place.
+    /// `false` when the panel shows nothing that expands.
+    pub fn toggle_expanded(&mut self) -> bool {
+        if !self.is_expanded() && !self.artifacts.panel.as_ref().is_some_and(expandable) {
+            return false;
+        }
+        let seen = self.artifacts.full.seen.get();
+        self.artifacts.full.restore = Some(if seen.max > 0.5 { (seen.offset / seen.max).clamp(0.0, 1.0) } else { 0.0 });
+        self.artifacts.full.on = !self.is_expanded();
+        true
+    }
+
+    /// The window's keys: ⇧⌘F toggles, Esc exits. Runs after the find bar had its Esc.
+    pub fn expand_key(&mut self, ev: &KeyEvent) -> bool {
+        if ev.is_command('f') && ev.mods.shift && !ev.mods.alt {
+            return self.toggle_expanded();
+        }
+        // The lightbox (an SVG's drawing, enlarged) and a dialog over it take their own Esc.
+        if ev.key == Key::Escape && self.is_expanded() && self.viewing.is_none() && self.dispatch.dialogs.is_empty() {
+            return self.toggle_expanded();
+        }
+        false
+    }
+}
+
+/// Every frame: once the other layout's scroll view reports in, scroll it to the noted place.
+pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(frac) = s.artifacts.full.restore else { return false };
+    let seen = s.artifacts.full.seen.get();
+    if seen.full != s.is_expanded() {
+        // Not drawn yet (or the panel closed meanwhile: then nothing will report).
+        if s.artifacts.panel.is_none() {
+            s.artifacts.full.restore = None;
+        }
+        return false;
+    }
+    s.artifacts.full.restore = None;
+    if frac > 0.0 && seen.max > 0.0 {
+        tx.scroll_to_y(SCROLL_KEY, (frac * seen.max).round());
+    }
+    false
+}
+
+/// The document's scroll view, in the panel or expanded, reporting where it is.
+pub fn scroller(s: &App, body: El) -> El {
+    let seen = s.artifacts.full.seen.clone();
+    let full = s.is_expanded();
+    col()
+        .key(SCROLL_KEY)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .on_scroll_offset(move |at: ScrollPos| seen.set(Seen { full, offset: at.offset[1], max: at.max[1] }))
+        .child(body)
+}
+
+/// The panel header's expand button.
+pub fn expand_button(k: &Kit) -> El {
+    IconButton::new(&EXPAND)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Expand to the whole window")
+        .shortcut("cmd+shift+f")
+        .on_press(|s: &mut App| {
+            s.toggle_expanded();
+        })
+        .build(k)
+        .key("artifact-expand")
+}
+
+/// The reading column for `child`: [`READ_W`] of text, with room for the margin when the
+/// document takes comments (`margin`). With room to spare, a gap as wide as the margin on the
+/// left keeps the text itself centred.
+fn column(s: &App, child: El, margin: bool, is_doc: bool) -> El {
+    let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+    let w = READ_W + 2.0 * PAD + span;
+    let lead = if margin && s.win_w >= w + span + 48.0 { span } else { 0.0 };
+    let inner = if margin && !is_doc { row().w_full().child(child.grow(1.0).shrink()).child(el().w(span).min_w(span)) } else { child };
+    col().w_full().max_w(w + lead).pl(lead).child(inner)
+}
+
+fn centred(c: El) -> El {
+    col().w_full().items_center().child(c)
+}
+
+/// The expanded document, in the window's place (the view's layers still go over it).
+pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
+    // The margin shows when the scroll view (the window's width) has room (`annotate::wide`).
+    let margin = crate::annotate::takes_comments(p) && s.win_w >= crate::annotate::MARGIN_MIN_W;
+    let doc = crate::annotate::document(k, cx, p, crate::artifacts::body(s, k, p));
+    let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(48.0).child(doc);
+    let mut page = col().key("artifact-full").w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
+    // After the document is built: the counter reads its matches (`find.rs`).
+    let bars: Vec<El> = [crate::find::bar(s, k, p), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
+    if !bars.is_empty() {
+        page = page.child(centred(column(s, col().w_full().pt(10.0).children(bars), margin, false)));
+    }
+    page.child(scroller(s, centred(column(s, body, margin, true))))
+}
+
+/// Title, version, Source toggle and exit, clear of the traffic lights; it moves the window.
+fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
+    let mut info = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(p.title()).key("artifact-full-title").font(k.ty.ui_medium).color(k.c.text_base).truncate());
+    let mut sub = Vec::new();
+    if let Some(g) = &p.got {
+        if !g.version.thread_id.is_empty() {
+            sub.push(s.thread_name(&g.artifact.captain_id, &g.version.thread_id));
+        }
+        let day = crate::recent::short_day(&g.version.created_at);
+        if !day.is_empty() {
+            sub.push(day);
+        }
+    } else if let Some(f) = &p.file {
+        sub.push(f.path.clone());
+    }
+    if !sub.is_empty() {
+        info = info.child(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
+    }
+    let mut bar = row()
+        .key("artifact-full-bar")
+        .w_full()
+        .h(52.0)
+        .gap(8.0)
+        .center_y()
+        .pl(cx.titlebar_inset() + 16.0)
+        .pr(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
+        .window_drag()
+        .child(info);
+    if let Some(g) = &p.got {
+        let (v, latest) = (g.version.version, g.artifact.version);
+        let step = |label: &str, key: &str, help: &str, to: u32, enabled: bool| {
+            Button::new(label)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help(help.to_string())
+                .disabled(!enabled)
+                .on_press(move |s: &mut App| s.open_version(to))
+                .build(k)
+                .key(key.to_string())
+        };
+        bar = bar.child(
+            row()
+                .key("artifact-full-version")
+                .gap(2.0)
+                .center_y()
+                .child(step("‹", "artifact-full-older", "Older version", v.saturating_sub(1), v > 1))
+                .child(text(format!("v{v} of {latest}")).font(k.ty.small).color(k.c.text_muted).nowrap())
+                .child(step("›", "artifact-full-newer", "Newer version", v + 1, v < latest)),
+        );
+    }
+    if let Some(labels) = source_labels(p) {
+        bar = bar.child(
+            SegmentedControl::new(&labels, Some(usize::from(p.show_source)))
+                .label("Show")
+                .fit()
+                .on_pick(|s: &mut App, i: usize, _: &mut Tx| {
+                    if let Some(p) = s.artifacts.panel.as_mut() {
+                        p.show_source = i == 1;
+                    }
+                })
+                .build(k)
+                .key("artifact-full-source"),
+        );
+    }
+    bar.child(
+        IconButton::new(&COLLAPSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label("Back to the panel")
+            .shortcut("escape")
+            .on_press(|s: &mut App| {
+                s.toggle_expanded();
+            })
+            .build(k)
+            .key("artifact-full-exit"),
+    )
+}
+
+#[cfg(test)]
+mod tests;

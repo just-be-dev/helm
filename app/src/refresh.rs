@@ -130,6 +130,8 @@ impl App {
         // The artifact panel stays open and is read again below; the lists are fetched anew.
         s.artifacts.show_all = old.artifacts.show_all;
         s.artifacts.files_open = old.artifacts.files_open;
+        // The expanded document stays expanded (`fullscreen.rs`).
+        s.artifacts.full.on = old.artifacts.full.on;
         if let Some(panel) = old.artifacts.panel {
             match (panel.target, panel.file) {
                 (Some(target), _) => s.open_artifact(target),

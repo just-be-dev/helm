@@ -1,0 +1,203 @@
+use super::*;
+use rune::{Env, Mods, Runtime, TextEdit};
+
+fn key(k: Key, mods: Mods) -> KeyEvent {
+    KeyEvent { key: k, mods }
+}
+fn esc() -> KeyEvent {
+    key(Key::Escape, Mods::default())
+}
+fn toggle() -> KeyEvent {
+    key(Key::Command('f'), Mods { cmd: true, shift: true, ..Default::default() })
+}
+fn find() -> KeyEvent {
+    key(Key::Command('f'), Mods { cmd: true, ..Default::default() })
+}
+
+/// The sample artifact, with its comments and a long tail so the document scrolls anywhere.
+fn app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::artifact_comments(&mut s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    let mut long = p.text.clone().unwrap();
+    for i in 0..60 {
+        long.push_str(&format!("\nParagraph {i}: the retry waits for the token before it posts again.\n"));
+    }
+    p.text = Some(long.clone());
+    p.got.as_mut().unwrap().text = Some(long);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for i in 0..6 {
+        rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.5 });
+    }
+}
+
+fn press(rt: &mut Runtime<App>, k: &str) {
+    let (x, y) = rt.find(k).unwrap_or_else(|| panic!("no {k}"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn expanded(rt: &Runtime<App>) -> bool {
+    rt.state.is_expanded() && rt.find("artifact-full").is_some()
+}
+
+/// The expand button, ⇧⌘F and the menu item's action enter; the exit button, Esc and ⇧⌘F leave.
+#[test]
+fn enters_and_exits() {
+    let mut rt = app();
+    assert!(!expanded(&rt) && rt.find("artifact-expand").is_some(), "the panel offers to expand");
+    assert!(rt.find("nav-dispatch").is_some());
+
+    press(&mut rt, "artifact-expand");
+    assert!(expanded(&rt), "the button expands");
+    assert!(rt.find("nav-dispatch").is_none() && rt.find("artifact-expand").is_none(), "the document has the window");
+    for k in ["artifact-full-title", "artifact-full-version", "artifact-full-source", "artifact-full-exit"] {
+        assert!(rt.find(k).is_some(), "the title bar has {k}");
+    }
+    let r = rt.elements().into_iter().find(|e| e.path.ends_with("artifact-body")).unwrap().rect;
+    assert!(r[2] <= READ_W + 2.0 * PAD + crate::annotate::MARGIN_SPAN + 1.0, "a reading column, not the window: {r:?}");
+    assert!(rt.find(crate::annotate::MARGIN_KEY).is_some(), "the comments sit in the margin");
+
+    press(&mut rt, "artifact-full-exit");
+    assert!(!expanded(&rt) && rt.find("artifact-expand").is_some(), "the exit button goes back");
+
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(expanded(&rt), "⇧⌘F expands");
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(!expanded(&rt), "⇧⌘F goes back");
+
+    rt.update(|s, _| {
+        s.toggle_expanded();
+    });
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!expanded(&rt), "Esc goes back");
+    assert!(rt.state.artifacts.panel.is_some(), "with the panel still open");
+
+    // Images have the lightbox instead.
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().kind = "image".into());
+    settle(&mut rt);
+    assert!(rt.find("artifact-expand").is_none());
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(!expanded(&rt));
+}
+
+/// Esc goes to the find field, then the open find bar, then the composer, before it exits.
+#[test]
+fn escape_goes_to_find_and_the_composer_first() {
+    let mut rt = app();
+    rt.key(toggle());
+    settle(&mut rt);
+
+    rt.key(find());
+    settle(&mut rt);
+    assert!(rt.state.find.open && rt.state.find.field.focused);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!rt.state.find.open, "the first Esc closes find");
+    assert!(expanded(&rt), "and stays expanded");
+
+    rt.update(|s, tx| s.comment_note(tx));
+    settle(&mut rt);
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_some());
+    rt.paste("Draft");
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_none(), "Esc cancels the composer");
+    assert!(expanded(&rt), "and stays expanded");
+
+    // The lightbox over it takes its own Esc.
+    rt.update(|s, _| {
+        s.viewing = Some(crate::attach::Viewing { title: "x".into(), pixels: rune::Pixels::default(), size: Some((10, 10)), path: None })
+    });
+    assert!(!rt.state.expand_key(&esc()), "not while an image is open");
+    rt.update(|s, _| s.close_image());
+
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!expanded(&rt), "then Esc exits");
+}
+
+/// Find, the comments' drafts and the composer, Source and the scroll position are the same
+/// state in both layouts.
+#[test]
+fn state_carries_over() {
+    let mut rt = app();
+    // Find in the panel.
+    rt.key(find());
+    settle(&mut rt);
+    rt.paste("retry");
+    settle(&mut rt);
+    rt.key(key(Key::Enter, Mods::default()));
+    settle(&mut rt);
+    let current = rt.state.find.current();
+    assert_eq!(current, Some(1));
+    // A composer with a draft in it.
+    rt.update(|s, tx| s.comment_note(tx));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field = TextEdit::new("Half a thought");
+    });
+    // Scrolled halfway.
+    rt.update(|_, tx| tx.scroll_to_instant(SCROLL_KEY, 0.0, 0.0));
+    settle(&mut rt);
+    let seen = rt.state.artifacts.full.seen.get();
+    assert!(!seen.full && seen.max > 200.0, "the panel scrolls: {seen:?}");
+    let half = (seen.max / 2.0).round();
+    rt.update(move |_, tx| tx.scroll_to_instant(SCROLL_KEY, 0.0, half));
+    settle(&mut rt);
+    let before = rt.state.artifacts.full.seen.get();
+    let frac = before.offset / before.max;
+    assert!((frac - 0.5).abs() < 0.02, "{before:?}");
+
+    press(&mut rt, "artifact-expand");
+    assert!(expanded(&rt));
+    let after = rt.state.artifacts.full.seen.get();
+    assert!(after.full, "the expanded scroll view reported in");
+    assert!((after.offset / after.max - frac).abs() < 0.05, "the same place in the document: {before:?} → {after:?}");
+    assert!(rt.find("find-bar").is_some() && rt.state.find.current() == current, "find carries over");
+    assert!(rt.find(&crate::find::match_key(1)).is_some(), "with its highlights");
+    let n = &rt.state.artifacts.panel.as_ref().unwrap().notes;
+    assert_eq!(n.composer.as_ref().unwrap().field.text, "Half a thought", "the composer carries over");
+    assert!(rt.find("comment-c2").is_some(), "the drafts show");
+
+    // Source, toggled here, shows in the panel too.
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().show_source = true);
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!rt.state.find.open && expanded(&rt), "Esc closes find first");
+    rt.key(esc()); // the composer waits hidden under Source, so Esc exits
+    settle(&mut rt);
+    assert!(!expanded(&rt));
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_some(), "the draft is kept");
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().show_source);
+}
+
+/// ⌘R keeps the document expanded.
+#[test]
+fn survives_reload() {
+    let mut rt = app();
+    rt.key(toggle());
+    settle(&mut rt);
+    rt.update(|s, _| s.reset_for_reload());
+    settle(&mut rt);
+    assert!(rt.state.artifacts.full.on, "still expanded");
+    assert!(rt.find("artifact-full").is_some(), "while the artifact loads again");
+}

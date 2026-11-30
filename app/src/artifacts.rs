@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Cx, El, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, glyphs};
 use serde_json::json;
 
@@ -140,7 +140,7 @@ pub struct Panel {
     pub text: Option<String>,
     pub picture: Option<Picture>,
     pub error: Option<String>,
-    /// SVG and mermaid: the source instead of the drawing.
+    /// Markdown, SVG and mermaid: the source instead of the rendered document or the drawing.
     pub show_source: bool,
     /// A markdown artifact's comments (`annotate.rs`).
     pub notes: crate::annotate::Notes,
@@ -174,6 +174,8 @@ pub struct Artifacts {
     /// Artifacts the app has seen (`artifact.list`, `artifact.get`, `artifact.published`), by
     /// captain and id, for the cards' kind and version.
     pub known: HashMap<(String, String), Artifact>,
+    /// The panel's document expanded to the whole window (`fullscreen.rs`).
+    pub full: crate::fullscreen::Full,
 }
 
 impl Artifacts {
@@ -296,6 +298,7 @@ impl App {
     /// Close the panel: back to the thread that was open, or no inspector.
     pub fn close_panel(&mut self) {
         self.artifacts.panel = None;
+        self.artifacts.full.on = false;
         if self.thread.is_none() {
             self.inspector.set_open(false);
         }
@@ -406,6 +409,9 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if !p.kind.is_empty() {
         head = head.child(Badge::new(kind_label(&p.kind)).variant(BadgeVariant::Subtle).build(k));
     }
+    if crate::fullscreen::expandable(p) {
+        head = head.child(crate::fullscreen::expand_button(k));
+    }
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
@@ -445,9 +451,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if let Some(bar) = crate::annotate::bar(s, k, p) {
         panel = panel.child(bar);
     }
-    panel.child(
-        col().key("artifact-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(12.0).child(body),
-    )
+    panel.child(crate::fullscreen::scroller(s, body))
 }
 
 fn small_button(k: &Kit, label: &str, key: &str, f: impl Fn(&mut App) + 'static) -> El {
@@ -466,8 +470,8 @@ fn actions(k: &Kit, p: &Panel) -> El {
             r = r.child(small_button(k, "Newer ›", "artifact-newer", move |s| s.open_version(v + 1)));
         }
     }
-    if matches!(p.kind.as_str(), "svg" | "mermaid") && p.text.is_some() {
-        let label = if p.show_source { "Drawing" } else { "Source" };
+    if let Some([drawn, _]) = crate::fullscreen::source_labels(p) {
+        let label = if p.show_source { drawn } else { "Source" };
         r = r.child(small_button(k, label, "artifact-source", |s| {
             if let Some(p) = s.artifacts.panel.as_mut() {
                 p.show_source = !p.show_source;
@@ -492,7 +496,7 @@ fn note(k: &Kit, t: impl Into<String>) -> El {
     ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
 }
 
-fn body(s: &App, k: &Kit, p: &Panel) -> El {
+pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
     if let Some(e) = &p.error {
         return ui::para(text(e.clone()).font(k.ty.ui).color(k.c.danger.icon));
     }
@@ -510,6 +514,7 @@ fn body(s: &App, k: &Kit, p: &Panel) -> El {
         c
     };
     match (p.kind.as_str(), &p.text) {
+        ("markdown", Some(t)) if p.show_source => source("markdown", t),
         ("markdown", Some(t)) => {
             let (shown, cut) = clipped(t);
             let comments = if p.got.is_some() { crate::annotate::highlights(k, p) } else { Vec::new() };

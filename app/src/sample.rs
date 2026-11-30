@@ -1333,6 +1333,22 @@ pub fn artifact_find_margin(s: &mut App) {
     s.find.current = 1;
 }
 
+/// The panel's document expanded to the whole window (⇧⌘F): the reading column, its comments
+/// in the margin beside their passages, the title bar with the version and Source toggle.
+pub fn artifact_full(s: &mut App) {
+    artifact_comments(s);
+    s.artifacts.full.on = true;
+}
+
+/// Expanded, with the find bar open over the reading column.
+pub fn artifact_full_find(s: &mut App) {
+    artifact_full(s);
+    s.find.open = true;
+    s.find.field = rune::TextEdit::new("the");
+    s.find.field.focused = true;
+    s.find.current = 1;
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);
