@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{Cx, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, glyphs};
 use serde_json::json;
 
@@ -395,7 +395,7 @@ fn fenced(lang: &str, body: &str) -> String {
 }
 
 /// The artifact panel, in the inspector's place.
-pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
+pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     let mut head = row()
         .w_full()
         .gap(8.0)
@@ -435,10 +435,7 @@ pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
     }
     meta = meta.child(actions(k, p));
 
-    let mut body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(k, p));
-    if let Some(list) = crate::annotate::list(s, k, p) {
-        body = body.child(list);
-    }
+    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(k, cx, p, body(k, p)));
     let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head).child(meta);
     if let Some(bar) = crate::annotate::bar(s, k, p) {
         panel = panel.child(bar);

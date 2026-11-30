@@ -54,10 +54,12 @@ describe("supervisor: artifact comments", () => {
 		});
 		assert.equal(first.comment.anchor?.line, 5, "helmd counts the line");
 		await h.client.request("artifact.saveComment", { ...base, comment: { id: "c2", version: 1, text: "Shorter." } });
-		await h.client.request("artifact.saveComment", {
+		const edited = await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "c1", version: 1, text: "Why not in helmd?" },
 		});
+		assert.deepEqual(edited.comment.anchor, first.comment.anchor, "an edit keeps the passage");
+		assert.equal(edited.comment.createdAt, first.comment.createdAt);
 		const file = JSON.parse(readFileSync(join(home, "captains/board/drive/artifacts/plan/comments.json"), "utf8"));
 		assert.deepEqual(
 			file.comments.map((c: { id: string; text: string }) => [c.id, c.text]),

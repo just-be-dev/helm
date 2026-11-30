@@ -20,7 +20,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rune::{El, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
+use rune::{Cx, El, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
 use rune_kit::markdown::{Block, Case, Highlight, Rendered, parse_cached};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 use serde_json::json;
@@ -304,8 +304,16 @@ pub struct Notes {
     pub error: Option<String>,
     /// What the last send did ("Sent 2 comments to …").
     pub sent_note: Option<String>,
-    /// The comment last pressed in the list: its passage draws as the current highlight.
+    /// The comment last pressed (its card or its passage): its passage draws as the current
+    /// highlight and its card stands out.
     pub current: Option<String>,
+    /// A press is still making the document's selection: the floating "Comment" waits.
+    pub selecting: bool,
+    /// The sent comments' group is open.
+    pub show_earlier: bool,
+    /// Where the pointer last was over the document, in its own points: a press there on a
+    /// highlighted passage opens that passage's comment. Not drawn.
+    pub pointer: Option<[f32; 2]>,
 }
 
 /// A comment being written or edited.
@@ -389,6 +397,15 @@ impl App {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         let anchor = commentable(p).zip(change.selection()).and_then(|((.., src), sel)| selection_anchor(src, sel));
         p.notes.selection = anchor;
+        p.notes.selecting = change.dragging();
+    }
+
+    /// "Note on document": a comment on the whole document, whatever is selected.
+    pub fn comment_note(&mut self, tx: &mut Tx) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        p.notes.selection = None;
+        tx.clear_text_selection();
+        self.comment_start(tx);
     }
 
     /// "Comment" (⌘⌥M): a comment on the selected passage, or on the whole document when
@@ -539,11 +556,31 @@ impl App {
         notes.sent_note = Some(note);
     }
 
-    /// A comment pressed in the list: its passage becomes the current highlight, scrolled to.
+    /// A comment's card pressed: its passage becomes the current highlight, scrolled to.
     pub fn comment_show(&mut self, id: &str, tx: &mut Tx) {
         if let Some(p) = self.artifacts.panel.as_mut() {
             p.notes.current = Some(id.to_string());
             tx.scroll_into_view(highlight_key(id));
+        }
+    }
+
+    /// A highlighted passage pressed: its comment's card becomes the current one, scrolled to.
+    pub fn comment_focus(&mut self, id: &str, tx: &mut Tx) {
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.notes.current = Some(id.to_string());
+            tx.scroll_into_view(format!("comment-{id}"));
+        }
+    }
+
+    /// A press on the document at the pointer's last place: on a comment's passage (and not
+    /// the end of a drag that selected text), that comment becomes the current one.
+    fn doc_press(&mut self, hits: &[(String, [f32; 4])], tx: &mut Tx) {
+        if tx.text_selection().is_some_and(|t| t.texts().iter().any(|x| x.is_selected())) {
+            return;
+        }
+        let Some([x, y]) = self.artifacts.panel.as_ref().and_then(|p| p.notes.pointer) else { return };
+        if let Some(id) = hit(hits, x, y) {
+            self.comment_focus(&id, tx);
         }
     }
 }
@@ -619,97 +656,104 @@ fn place(c: &ArtifactComment, shown: u32, found: bool) -> String {
     parts.join(" · ")
 }
 
-/// The bar between the panel's actions and the document: "Comment" for the selection or a
-/// note on the document, the composer, and "Send N comments".
+/// Panel width (of its scrolling body) from which the comments sit in a margin beside the
+/// document, each card level with its passage, as a word processor shows them. A narrower panel
+/// lists them under the document, in the document's order.
+pub const MARGIN_MIN_W: f32 = 620.0;
+/// The margin's width.
+const MARGIN_W: f32 = 232.0;
+const MARGIN_GAP: f32 = 14.0;
+const CARD_GAP: f32 = 8.0;
+/// A card's height before it has been laid out once.
+const CARD_GUESS_H: f32 = 96.0;
+/// The margin beside the document.
+pub const MARGIN_KEY: &str = "comment-margin";
+/// The document as the comments see it: highlight rects are read relative to it.
+const DOC_WRAP_KEY: &str = "comment-doc";
+/// The column that holds the document and its comments (the narrow composer floats in it).
+const BODY_KEY: &str = "comment-body";
+/// The whole-document notes, above the margin's cards (or the document, when narrow).
+const TOP_KEY: &str = "comment-top";
+/// The card of a new comment on a passage.
+pub const NEW_KEY: &str = "comment-new";
+const NEW_HL_KEY: &str = "comment-hl-new";
+
+/// The comments sit in the margin: the panel is wide enough.
+pub fn wide(cx: &Cx<App>) -> bool {
+    cx.layout_with("artifact-scroll", |r| r[2] >= MARGIN_MIN_W).unwrap_or(false)
+}
+
+/// Card tops in the margin, for cards whose passages start at `desired` (in order) and that
+/// are `heights` tall: each level with its passage unless the card above pushes it down, none
+/// above `floor`. The `focus` card (the one being written, edited or pressed) stays level with
+/// its passage when the cards before it can move up to make room.
+pub fn stack(desired: &[f32], heights: &[f32], floor: f32, focus: Option<usize>) -> Vec<f32> {
+    let down = |top: &mut Vec<f32>, from: usize, mut y: f32| {
+        for i in from..desired.len() {
+            top[i] = desired[i].max(y);
+            y = top[i] + heights[i] + CARD_GAP;
+        }
+    };
+    let mut top = vec![0.0; desired.len()];
+    down(&mut top, 0, floor);
+    if let Some(f) = focus.filter(|f| *f < desired.len() && top[*f] > desired[*f] + 0.5) {
+        let mut moved = top.clone();
+        moved[f] = desired[f];
+        for i in (0..f).rev() {
+            moved[i] = moved[i].min(moved[i + 1] - heights[i] - CARD_GAP);
+        }
+        if moved[..=f].iter().all(|t| *t >= floor - 0.5) {
+            let below = moved[f] + heights[f] + CARD_GAP;
+            down(&mut moved, f + 1, below);
+            top = moved;
+        }
+    }
+    top
+}
+
+/// The comment whose passage's rect (in the document's points) holds `x, y`; the smallest
+/// when they nest.
+fn hit(hits: &[(String, [f32; 4])], x: f32, y: f32) -> Option<String> {
+    hits.iter()
+        .filter(|(_, r)| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])
+        .min_by(|(_, a), (_, b)| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))
+        .map(|(id, _)| id.clone())
+}
+
+/// The compact header between the panel's actions and the document: "Note on document", how
+/// many drafts wait, "Send N comments", and what went wrong or what the last send did.
 pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     let (..) = commentable(p)?;
     let n = &p.notes;
-    let mut c = col().key("comment-bar").w_full().gap(6.0).px(12.0).pb(8.0);
-    if let Some(composer) = &n.composer {
-        let what = match &composer.anchor {
-            Some(a) => quoted(if a.text.is_empty() { &a.quote } else { &a.text }),
-            None => "On the whole document".into(),
-        };
-        let editing = composer.editing.is_some();
-        let has_text = !composer.field.text.trim().is_empty();
-        let field = TextArea::new(&composer.field)
-            .label("Comment")
-            .placeholder("Your comment (⌘↩ to add)")
-            .width(None)
-            .auto_grow(2, 8)
-            .on_edit(|s: &mut App| {
-                &mut s.artifacts.panel.as_mut().expect("panel open while commenting").notes.composer.as_mut().expect("composer open").field
-            })
-            .on_submit(|s: &mut App, _: &mut Tx| s.comment_submit())
-            .on_key(|s: &mut App, ev, _| {
-                if ev.key == rune::Key::Escape {
-                    s.comment_cancel();
-                    return true;
-                }
-                false
-            })
-            .build(k)
-            .key(INPUT_KEY);
-        let buttons = row()
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(el_grow())
-            .child(small("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.comment_cancel()).build(k).key("comment-cancel"))
-            .child(
-                small(if editing { "Save" } else { "Add comment" }, ButtonVariant::Submit)
-                    .disabled(!has_text)
-                    .shortcut("cmd+enter")
-                    .on_press(|s: &mut App| s.comment_submit())
-                    .build(k)
-                    .key("comment-add"),
-            );
-        c = c.child(ui::line(text(what).key("comment-quote").font(k.ty.small).color(k.c.text_muted))).child(field).child(buttons);
-    } else {
-        let mut r = row().key("comment-actions").w_full().gap(6.0).center_y();
-        if let Some(a) = &n.selection {
-            r = r
-                .child(
-                    small("Comment", ButtonVariant::Outline)
-                        .shortcut("cmd+alt+m")
-                        .help("Comment on the selected passage")
-                        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_start(tx))
-                        .build(k)
-                        .key("comment-start")
-                        .keeps_text_selection(),
-                )
-                .child(ui::line(text(quoted(&a.text)).key("comment-selection").font(k.ty.small).color(k.c.text_faint)).grow(1.0));
-        } else {
-            r = r
-                .child(
-                    small("Note on document", ButtonVariant::Ghost)
-                        .help("A comment on the whole document; select text to comment on a passage")
-                        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_start(tx))
-                        .build(k)
-                        .key("comment-note"),
-                )
-                .child(el_grow());
-        }
-        let drafts = n.drafts().count();
-        if drafts > 0 {
-            let label = if n.sending {
-                "Sending…".to_string()
-            } else if drafts == 1 {
-                "Send 1 comment".to_string()
-            } else {
-                format!("Send {drafts} comments")
-            };
-            r = r.child(
-                small(&label, ButtonVariant::Submit)
-                    .disabled(n.sending || !s.connected())
-                    .help("Send the comments to the thread that published this, as one message")
-                    .on_press(|s: &mut App| s.comments_send())
-                    .build(k)
-                    .key("comments-send"),
-            );
-        }
-        c = c.child(r);
+    let drafts = n.drafts().count();
+    let mut note = small("Note on document", ButtonVariant::Ghost)
+        .help("A comment on the whole document; select text to comment on a passage")
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
+    // ⌘⌥M comments on the selection when there is one (the floating "Comment" has it then).
+    if n.selection.is_none() {
+        note = note.shortcut("cmd+alt+m");
     }
+    let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(note.build(k).key("comment-note")).child(el_grow());
+    if drafts > 0 {
+        let what = if drafts == 1 { "1 draft".to_string() } else { format!("{drafts} drafts") };
+        r = r.child(text(what).key("comment-count").font(k.ty.small).color(k.c.text_faint));
+        let label = if n.sending {
+            "Sending…".to_string()
+        } else if drafts == 1 {
+            "Send 1 comment".to_string()
+        } else {
+            format!("Send {drafts} comments")
+        };
+        r = r.child(
+            small(&label, ButtonVariant::Submit)
+                .disabled(n.sending || !s.connected())
+                .help("Send the comments to the thread that published this, as one message")
+                .on_press(|s: &mut App| s.comments_send())
+                .build(k)
+                .key("comments-send"),
+        );
+    }
+    let mut c = col().key("comment-bar").w_full().gap(6.0).px(12.0).pb(8.0).child(r);
     if let Some(e) = &n.error {
         c = c.child(ui::para(text(e.clone()).key("comment-error").font(k.ty.small).color(k.c.danger.icon)));
     }
@@ -723,74 +767,288 @@ fn el_grow() -> El {
     rune::el().grow(1.0)
 }
 
-/// The comments under the document: drafts first, then sent ones greyed with when they went.
-pub fn list(s: &App, k: &Kit, p: &Panel) -> Option<El> {
-    let (.., shown, src) = commentable(p)?;
-    let n = &p.notes;
-    if n.comments.is_empty() {
+/// The composer's field and its Cancel and Add (or Save) buttons.
+fn composer_fields(k: &Kit, composer: &Composer) -> El {
+    let editing = composer.editing.is_some();
+    let has_text = !composer.field.text.trim().is_empty();
+    let field = TextArea::new(&composer.field)
+        .label("Comment")
+        .placeholder(if editing { "Your comment (⌘↩ to save, Esc to cancel)" } else { "Your comment (⌘↩ to add)" })
+        .width(None)
+        .auto_grow(2, 8)
+        .on_edit(|s: &mut App| {
+            &mut s.artifacts.panel.as_mut().expect("panel open while commenting").notes.composer.as_mut().expect("composer open").field
+        })
+        .on_submit(|s: &mut App, _: &mut Tx| s.comment_submit())
+        .on_key(|s: &mut App, ev, _| {
+            if ev.key == rune::Key::Escape {
+                s.comment_cancel();
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key(INPUT_KEY);
+    let buttons = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(el_grow())
+        .child(small("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.comment_cancel()).build(k).key("comment-cancel"))
+        .child(
+            small(if editing { "Save" } else { "Add comment" }, ButtonVariant::Submit)
+                .disabled(!has_text)
+                .shortcut("cmd+enter")
+                .on_press(|s: &mut App| s.comment_submit())
+                .build(k)
+                .key("comment-add"),
+        );
+    col().w_full().gap(6.0).child(field).child(buttons)
+}
+
+/// A card's frame: raised and outlined when it is the current one.
+fn frame(k: &Kit, key: String, current: bool, muted: bool) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .gap(4.0)
+        .px(10.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(if current && !muted { k.c.surface_raised_hover } else { k.c.surface_weak })
+        .border(1.0, if current && !muted { k.c.border_focus } else { k.c.border_weak })
+}
+
+/// The passage a card is about, one line, with a marker in the highlight's colour.
+fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
+    let shown = if a.text.is_empty() { &a.quote } else { &a.text };
+    row()
+        .w_full()
+        .gap(6.0)
+        .child(rune::el().w(2.0).h(16.0).radius(1.0).fill(if muted { k.c.border_weak } else { k.c.warning.icon }))
+        .child(ui::line(text(quoted(shown)).key("comment-quote").font(k.ty.small).color(k.c.text_muted)).grow(1.0))
+}
+
+/// The card of a new comment: its passage (or "On the whole document") and the composer.
+fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
+    let what = match &composer.anchor {
+        Some(a) => passage(k, a, false),
+        None => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
+    };
+    frame(k, key.to_string(), true, false).shadow(4.0, 14.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)).child(what).child(composer_fields(k, composer))
+}
+
+/// A comment's card. A draft's text opens it for editing (as its Edit does) and the card then
+/// holds the composer, prefilled; a sent one is greyed with when it went.
+fn card(k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
+    let sent = cm.sent_at.is_some();
+    let found = located(cm, shown, src).is_some();
+    let key = format!("comment-{}", cm.id);
+    let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()));
+    let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
+    let mut card = frame(k, key.clone(), current, sent);
+    if found && editing.is_none() {
+        let id = cm.id.clone();
+        card = card.hover_fill(k.c.surface_raised_hover).on_press_tx(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
+    }
+    if let Some(a) = &cm.anchor {
+        card = card.child(passage(k, a, sent));
+    }
+    if let Some(c) = editing {
+        return card.child(composer_fields(k, c));
+    }
+    let fg = if sent { k.c.text_faint } else { k.c.text_base };
+    let words = ui::para(text(cm.text.clone()).font(k.ty.ui).color(fg));
+    card = if sent {
+        card.child(words)
+    } else {
+        let id = cm.id.clone();
+        card.child(col().key(format!("{key}-text")).w_full().label("Edit this comment").on_press(move |s: &mut App| s.comment_edit(&id)).child(words))
+    };
+    let mut meta = row().w_full().gap(4.0).center_y().child(ui::line(text(place(cm, shown, found)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
+    if let Some(at) = &cm.sent_at {
+        let offset = crate::feed::local_offset();
+        let when = format!("sent {} {}", crate::recent::short_day(at), crate::feed::clock(at, offset));
+        meta = meta.child(text(when.trim_end().to_string()).key(format!("{key}-sent")).font(k.ty.small).color(k.c.text_faint));
+    } else {
+        let (edit, delete) = (cm.id.clone(), cm.id.clone());
+        meta = meta
+            .child(small("Edit", ButtonVariant::Outline).on_press(move |s: &mut App| s.comment_edit(&edit)).build(k).key(format!("{key}-edit")))
+            .child(
+                small("Delete", ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut App| s.comment_delete(&delete))
+                    .build(k)
+                    .key(format!("{key}-delete")),
+            );
+    }
+    card.child(meta)
+}
+
+/// The sent comments, under the document: one line that opens them.
+fn earlier(k: &Kit, n: &Notes, cards: Vec<El>) -> Option<El> {
+    if cards.is_empty() {
         return None;
     }
-    let _ = s;
-    let drafts = n.drafts().count();
-    let title = match (drafts, n.comments.len() - drafts) {
-        (d, 0) => format!("Comments · {d} not sent"),
-        (0, sent) => format!("Comments · {sent} sent"),
-        (d, sent) => format!("Comments · {d} not sent, {sent} sent"),
-    };
-    let mut c = col().key("comments").w_full().gap(8.0).pt(8.0).child(text(title).font(k.ty.small).color(k.c.text_faint));
-    let offset = crate::feed::local_offset();
-    let ordered = n.comments.iter().filter(|c| c.sent_at.is_none()).chain(n.comments.iter().filter(|c| c.sent_at.is_some()).rev());
-    for cm in ordered {
-        let sent = cm.sent_at.is_some();
-        let found = located(cm, shown, src).is_some();
-        let current = n.current.as_deref() == Some(cm.id.as_str());
-        let (fg, muted) = if sent { (k.c.text_faint, k.c.text_faint) } else { (k.c.text_base, k.c.text_muted) };
-        let key = format!("comment-{}", cm.id);
-        let mut card = col()
-            .key(key.clone())
-            .w_full()
-            .gap(4.0)
-            .px(10.0)
-            .py(8.0)
-            .radius(8.0)
-            .fill(if current && !sent { k.c.surface_raised_hover } else { k.c.surface_weak })
-            .border(1.0, k.c.border_weak);
-        if found {
-            let id = cm.id.clone();
-            card = card.hover_fill(k.c.surface_raised_hover).on_press_tx(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
-        }
-        if let Some(a) = &cm.anchor {
-            let shown_text = if a.text.is_empty() { &a.quote } else { &a.text };
-            card = card.child(
-                row()
-                    .w_full()
-                    .gap(6.0)
-                    .child(rune::el().w(2.0).h(16.0).radius(1.0).fill(if sent { k.c.border_weak } else { k.c.warning.icon }))
-                    .child(ui::line(text(quoted(shown_text)).font(k.ty.small).color(muted)).grow(1.0)),
-            );
-        }
-        card = card.child(ui::para(text(cm.text.clone()).font(k.ty.ui).color(fg)));
-        let mut meta =
-            row().w_full().gap(6.0).center_y().child(ui::line(text(place(cm, shown, found)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
-        if let Some(at) = &cm.sent_at {
-            let when = format!("sent {} {}", crate::recent::short_day(at), crate::feed::clock(at, offset));
-            meta = meta.child(text(when.trim_end().to_string()).key(format!("{key}-sent")).font(k.ty.small).color(k.c.text_faint));
-        } else {
-            let (edit, delete) = (cm.id.clone(), cm.id.clone());
-            meta = meta
-                .child(
-                    small("Edit", ButtonVariant::GhostMuted).on_press(move |s: &mut App| s.comment_edit(&edit)).build(k).key(format!("{key}-edit")),
-                )
-                .child(
-                    small("Delete", ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut App| s.comment_delete(&delete))
-                        .build(k)
-                        .key(format!("{key}-delete")),
-                );
-        }
-        c = c.child(card.child(meta));
+    let label = format!("{} Earlier · {} sent", if n.show_earlier { "▾" } else { "▸" }, cards.len());
+    let toggle = small(&label, ButtonVariant::GhostMuted)
+        .on_press(|s: &mut App| {
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.notes.show_earlier = !p.notes.show_earlier;
+            }
+        })
+        .build(k)
+        .key("comments-earlier-toggle");
+    let mut c = col().key("comments-earlier").w_full().gap(CARD_GAP).pt(8.0).child(row().w_full().child(toggle));
+    if n.show_earlier {
+        c = c.children(cards);
     }
     Some(c)
+}
+
+/// A card of the margin (or the list under the document): where its passage starts in the
+/// source, the key of its passage's highlight, and whether it is the focused one.
+struct Placed {
+    start: usize,
+    hl: String,
+    key: String,
+    focus: bool,
+    el: El,
+}
+
+/// The document with its comments. In a wide panel the cards sit in a margin to the right, each
+/// level with its passage and pushed down by the one above; whole-document notes (and drafts
+/// whose passage this version has not) head the margin. In a narrow one they follow the
+/// document in its order, the notes head it, and a new comment's composer floats under its
+/// passage. Sent comments wait, folded, at the end. A press on a highlighted passage makes its
+/// comment the current one. `doc` is the rendered document; other panels pass through.
+pub fn document(k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
+    let Some((.., shown, src)) = commentable(p) else { return doc };
+    let n = &p.notes;
+    let wide = wide(cx);
+    let composer = n.composer.as_ref().filter(|c| c.editing.is_none());
+
+    let mut top = Vec::new();
+    let mut placed = Vec::new();
+    let mut sent = Vec::new();
+    if let Some(c) = composer.filter(|c| c.anchor.is_none()) {
+        top.push(new_card(k, c, NEW_KEY));
+    }
+    for cm in n.comments.iter().filter(|c| c.sent_at.is_none()) {
+        let el = card(k, n, cm, shown, src);
+        match located(cm, shown, src) {
+            Some(r) => {
+                let focus =
+                    n.current.as_deref() == Some(cm.id.as_str()) || n.composer.as_ref().and_then(|c| c.editing.as_deref()) == Some(cm.id.as_str());
+                placed.push(Placed { start: r.start, hl: highlight_key(&cm.id), key: format!("comment-{}", cm.id), focus, el })
+            }
+            None => top.push(el),
+        }
+    }
+    for cm in n.comments.iter().filter(|c| c.sent_at.is_some()).rev() {
+        sent.push(card(k, n, cm, shown, src));
+    }
+    let floating = composer.and_then(|c| c.anchor.as_ref()).map(|a| (a.start, new_card(k, composer.expect("composer"), NEW_KEY)));
+
+    // Highlights, in the document's points: a press on one opens its comment.
+    let doc_at = cx.layout(DOC_WRAP_KEY);
+    let hits: Vec<(String, [f32; 4])> = n
+        .comments
+        .iter()
+        .filter_map(|c| {
+            let (d, r) = (doc_at?, cx.layout(&highlight_key(&c.id))?);
+            Some((c.id.clone(), [r[0] - d[0], r[1] - d[1], r[2], r[3]]))
+        })
+        .collect();
+    let doc = col()
+        .key(DOC_WRAP_KEY)
+        .w_full()
+        .on_pointer_move_local(|s: &mut App, e, tx: &mut Tx| {
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.notes.pointer = Some([e.x, e.y]);
+            }
+            tx.live_only();
+        })
+        .on_background_press_tx(move |s: &mut App, tx: &mut Tx| s.doc_press(&hits, tx))
+        .child(doc);
+    let top = (!top.is_empty()).then(|| col().key(TOP_KEY).w_full().gap(CARD_GAP).children(top));
+    let sent = earlier(k, n, sent);
+
+    if wide {
+        let mut placed = placed;
+        if let Some((start, el)) = floating {
+            placed.push(Placed { start, hl: NEW_HL_KEY.into(), key: NEW_KEY.into(), focus: true, el });
+        }
+        let margin_y = cx.layout(MARGIN_KEY).map_or(0.0, |r| r[1]);
+        let mut rows: Vec<(f32, Placed)> = placed.into_iter().map(|c| (cx.layout(&c.hl).map_or(f32::MAX / 4.0, |r| r[1] - margin_y), c)).collect();
+        rows.sort_by(|(a, x), (b, y)| a.total_cmp(b).then(x.start.cmp(&y.start)));
+        let desired: Vec<f32> = rows.iter().map(|(d, _)| d.min(1.0e6)).collect();
+        let heights: Vec<f32> = rows.iter().map(|(_, c)| cx.layout_size(&c.key).map_or(CARD_GUESS_H, |s| s[1])).collect();
+        let floor = top.as_ref().map_or(0.0, |_| cx.layout_size(TOP_KEY).map_or(0.0, |s| s[1]) + CARD_GAP);
+        let focus = rows.iter().position(|(_, c)| c.focus);
+        let tops = stack(&desired, &heights, floor, focus);
+        let bottom = tops.iter().zip(&heights).map(|(t, h)| t + h).fold(floor, f32::max);
+        let mut margin = col().key(MARGIN_KEY).w(MARGIN_W).min_w(MARGIN_W).min_h(bottom);
+        if let Some(top) = top {
+            margin = margin.child(top);
+        }
+        for ((_, c), y) in rows.into_iter().zip(tops) {
+            margin = margin.child(c.el.absolute(0.0, y).w(MARGIN_W));
+        }
+        let mut body = col().key(BODY_KEY).w_full().gap(8.0).child(row().w_full().gap(MARGIN_GAP).child(doc.grow(1.0).shrink()).child(margin));
+        if let Some(sent) = sent {
+            body = body.child(sent);
+        }
+        return body;
+    }
+
+    let mut body = col().key(BODY_KEY).w_full().gap(10.0);
+    if let Some(top) = top {
+        body = body.child(top);
+    }
+    body = body.child(doc);
+    if !placed.is_empty() {
+        placed.sort_by_key(|c| c.start);
+        body = body.child(col().key("comments").w_full().gap(CARD_GAP).children(placed.into_iter().map(|c| c.el)));
+    }
+    if let Some(sent) = sent {
+        body = body.child(sent);
+    }
+    // The new comment's composer floats over the document, just under its passage.
+    if let Some((_, el)) = floating {
+        let at = cx.layout(BODY_KEY).zip(cx.layout(NEW_HL_KEY)).map_or(0.0, |(b, h)| h[1] + h[3] - b[1] + 6.0);
+        let h = cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]);
+        body = body.min_h(at + h).child(el.pin(Some(0.0), Some(at), Some(0.0), None));
+    }
+    body
+}
+
+/// The floating "Comment" by the end of the document's selection (window points), once the
+/// press that makes it lets go; ⌘⌥M is its shortcut. None when nothing is selected in the
+/// document or the selection's end is scrolled out of sight.
+pub fn floating(s: &App, k: &Kit, cx: &Cx<App>) -> Option<El> {
+    let p = s.artifacts.panel.as_ref()?;
+    commentable(p)?;
+    if p.notes.selection.is_none() || p.notes.selecting {
+        return None;
+    }
+    let last = *cx.selection_rects().last()?;
+    let view = cx.window_layout("artifact-scroll")?;
+    let y = last[1] + last[3] + 4.0;
+    if y < view[1] || y > view[1] + view[3] - 24.0 {
+        return None;
+    }
+    let x = (last[0] + last[2] - 40.0).clamp(view[0], (view[0] + view[2] - 96.0).max(view[0]));
+    Some(
+        small("Comment", ButtonVariant::Submit)
+            .shortcut("cmd+alt+m")
+            .help("Comment on the selected passage (⌥⌘M)")
+            .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_start(tx))
+            .build(k)
+            .key("comment-start")
+            .keeps_text_selection()
+            .shadow(4.0, 12.0, rune::oklcha(0.0, 0.0, 0.0, 0.3))
+            .absolute(x, y),
+    )
 }
 
 #[cfg(test)]

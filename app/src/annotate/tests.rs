@@ -293,8 +293,94 @@ fn the_panel_comments_on_a_selection() {
     assert_eq!(n.drafts().count(), 0);
     assert!(n.sent_note.as_deref().unwrap().contains("busy"), "{:?}", n.sent_note);
     assert!(rt.find("comments-send").is_none());
+    assert!(rt.find(&format!("comment-{}-sent", c.id)).is_none(), "sent comments wait, folded");
+    press(&mut rt, "comments-earlier-toggle");
     assert!(rt.find(&format!("comment-{}-sent", c.id)).is_some(), "sent comments show when");
+    assert!(rt.find(&format!("comment-{}-text", c.id)).is_none(), "their text opens nothing");
     assert!(rt.find(&format!("comment-{}-edit", c.id)).is_none(), "and can no longer change");
+}
+
+fn wide_app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::artifact_comments(&mut s);
+    s.inspector.set_width(720.0);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1100.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+/// A wide panel puts the cards in a margin beside the document, each level with its passage;
+/// a narrow one lists them under it.
+#[test]
+fn wide_panels_show_comments_in_the_margin() {
+    let rt = wide_app();
+    assert!(rt.find(MARGIN_KEY).is_some(), "the margin is there");
+    let (doc_x, _) = rt.find(DOC_KEY).unwrap();
+    let (card_x, card_y) = rt.find("comment-c2").unwrap();
+    let (_, hl_y) = rt.find(&highlight_key("c2")).unwrap();
+    assert!(card_x > doc_x, "the card is beside the document");
+    assert!((card_y - hl_y).abs() < 60.0, "the card is level with its passage: {card_y} vs {hl_y}");
+
+    let mut rt = app();
+    rt.update(|s, tx| s.comment_note(tx));
+    frames(&mut rt);
+    assert!(rt.find(MARGIN_KEY).is_none(), "a narrow panel has no margin");
+}
+
+/// Pressing a draft's text opens it for editing, prefilled with Save; Save keeps it, edited, on
+/// the same passage; Escape leaves it as it was.
+#[test]
+fn a_drafts_text_opens_it_for_editing() {
+    let mut rt = wide_app();
+    let before = notes(&rt).comments.iter().find(|c| c.id == "c2").cloned().unwrap();
+    press(&mut rt, "comment-c2-text");
+    let composer = notes(&rt).composer.clone().expect("the composer opens");
+    assert_eq!(composer.editing.as_deref(), Some("c2"));
+    assert_eq!(composer.field.text, before.text, "prefilled");
+    assert!(rt.find("comment-c2-edit").is_none(), "the card holds the composer");
+    assert!(rt.find(INPUT_KEY).is_some() && rt.find("comment-add").is_some());
+
+    // Escape: nothing changes.
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() });
+    frames(&mut rt);
+    assert!(notes(&rt).composer.is_none());
+    assert_eq!(notes(&rt).comments.iter().find(|c| c.id == "c2").unwrap().text, before.text);
+
+    // Edit and save.
+    press(&mut rt, "comment-c2-edit");
+    rt.update(|s, _| {
+        let f = &mut s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field;
+        *f = TextEdit::new("Retry only when no POST went out.");
+    });
+    frames(&mut rt);
+    press(&mut rt, "comment-add");
+    let after = notes(&rt).comments.iter().find(|c| c.id == "c2").cloned().unwrap();
+    assert_eq!(after.text, "Retry only when no POST went out.");
+    assert_eq!((after.anchor, after.version, after.sent_at), (before.anchor, before.version, None), "same passage, still a draft");
+    assert!(rt.find(&highlight_key("c2")).is_some(), "still highlighted");
+    assert!(rt.find("comment-c2-edit").is_some());
+}
+
+/// Pressing a highlighted passage makes its comment the current one.
+#[test]
+fn pressing_a_passage_focuses_its_card() {
+    let mut rt = wide_app();
+    assert_ne!(notes(&rt).current.as_deref(), Some("c2"));
+    press(&mut rt, &highlight_key("c2"));
+    assert_eq!(notes(&rt).current.as_deref(), Some("c2"));
+}
+
+/// Margin cards keep their passage's level unless the one above pushes them down; the card
+/// being written stays level when the ones above can make room.
+#[test]
+fn margin_cards_stack() {
+    assert_eq!(stack(&[10.0, 200.0], &[50.0, 50.0], 0.0, None), [10.0, 200.0]);
+    assert_eq!(stack(&[10.0, 20.0], &[50.0, 50.0], 0.0, None), [10.0, 68.0]);
+    assert_eq!(stack(&[100.0, 120.0], &[50.0, 50.0], 0.0, Some(1)), [62.0, 120.0]);
+    assert_eq!(stack(&[10.0, 20.0], &[50.0, 50.0], 0.0, Some(1)), [10.0, 68.0], "no room above");
+    assert_eq!(stack(&[0.0], &[50.0], 40.0, None), [40.0], "under the notes");
 }
 
 /// Escape closes the composer; an empty comment is not added.

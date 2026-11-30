@@ -132,6 +132,8 @@ const SCENES: &[Scene] = &[
     ("long-inspector", sample::long_inspector),
     ("artifact", sample::artifact),
     ("artifact-comments", sample::artifact_comments),
+    ("artifact-margin", sample::artifact_margin),
+    ("artifact-edit", sample::artifact_edit),
     ("artifact-cards", sample::artifact_cards),
     ("artifact-image", sample::artifact_image),
     ("artifact-zoom", sample::artifact_zoom),

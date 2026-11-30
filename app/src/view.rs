@@ -130,6 +130,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     mention_popup(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
+    layer.extend(crate::annotate::floating(s, k, cx));
     for dialog in s.dispatch.dialogs.iter().take(1) {
         dialog_sheet(s, k, dialog, &mut layer);
     }
@@ -138,7 +139,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
-        return rune_kit::root(inspector(s, k).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+        return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
             crate::lightbox::measured(s, r);
             if (s.win_w - r[2]).abs() > 0.5 {
                 s.win_w = r[2];
@@ -147,7 +148,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let shell = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
-        .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k))
+        .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k, cx))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
@@ -1722,9 +1723,9 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
 
 // ---------------------------------------------------------------- inspector
 
-fn inspector(s: &App, k: &Kit) -> El {
+fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     if let Some(p) = &s.artifacts.panel {
-        return crate::artifacts::panel(s, k, p);
+        return crate::artifacts::panel(s, k, cx, p);
     }
     let Some(open) = &s.thread else {
         return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a thread to read it.").font(k.ty.ui).color(k.c.text_faint));

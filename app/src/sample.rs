@@ -1281,6 +1281,23 @@ pub fn artifact_comments(s: &mut App) {
     p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field });
 }
 
+/// [`artifact_comments`] in a wide panel: the comments sit in a margin beside the document,
+/// each level with its passage, the composer's card level with the selected one.
+pub fn artifact_margin(s: &mut App) {
+    artifact_comments(s);
+    s.inspector.set_width(720.0);
+}
+
+/// A draft being edited in the margin: its card holds the composer, prefilled, with Save.
+pub fn artifact_edit(s: &mut App) {
+    artifact_margin(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let c = p.notes.comments.iter().find(|c| c.id == "c2").cloned().unwrap();
+    let mut field = rune::TextEdit::new(c.text.clone());
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field });
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);
