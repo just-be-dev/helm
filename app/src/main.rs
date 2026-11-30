@@ -21,6 +21,7 @@ mod command;
 mod costs;
 mod deployments;
 mod feed;
+mod find;
 mod lightbox;
 mod links;
 mod mention;
@@ -44,7 +45,11 @@ use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
 use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
 
-fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
+fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // ⌘F, ⌘G, ⇧⌘G and Esc in the artifact panel's document (`find.rs`); unclaimed elsewhere.
+    if s.find_key(ev, tx) {
+        return true;
+    }
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
@@ -75,6 +80,30 @@ fn reload_menu_item() -> Option<MenuItem<App>> {
 fn comment_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+alt+m".parse().ok()?;
     Some(MenuItem::new("Comment", |s: &mut App, tx| s.comment_start(tx)).id("comment").menu("Edit").key_equivalent(key))
+}
+
+/// Edit › Find (⌘F), Find Next (⌘G), Find Previous (⇧⌘G): in the artifact panel's document
+/// (`find.rs`). `keys_first`: a field or `on_key` sees the chord first; the item only runs if
+/// nothing took it, and does nothing when the panel shows nothing to search.
+fn find_menu_items() -> Vec<MenuItem<App>> {
+    let item = |title: &str, id: &str, key: &str, f: fn(&mut App, &mut Tx)| -> Option<MenuItem<App>> {
+        let key: Shortcut = key.parse().ok()?;
+        Some(MenuItem::new(title, f).id(id).menu("Edit").key_equivalent(key).keys_first())
+    };
+    [
+        item("Find…", "find", "mod+f", |s, _| {
+            s.find_open();
+        }),
+        item("Find Next", "find-next", "mod+g", |s, tx| {
+            s.find_step(true, tx);
+        }),
+        item("Find Previous", "find-previous", "mod+shift+g", |s, tx| {
+            s.find_step(false, tx);
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
@@ -132,6 +161,7 @@ const SCENES: &[Scene] = &[
     ("long-inspector", sample::long_inspector),
     ("artifact", sample::artifact),
     ("artifact-comments", sample::artifact_comments),
+    ("artifact-find", sample::artifact_find),
     ("artifact-cards", sample::artifact_cards),
     ("artifact-image", sample::artifact_image),
     ("artifact-zoom", sample::artifact_zoom),
@@ -159,6 +189,9 @@ fn main() {
         app = app.menu_item(item);
     }
     if let Some(item) = comment_menu_item() {
+        app = app.menu_item(item);
+    }
+    for item in find_menu_items() {
         app = app.menu_item(item);
     }
     // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).

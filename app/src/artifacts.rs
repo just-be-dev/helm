@@ -435,11 +435,16 @@ pub fn panel(s: &App, k: &Kit, p: &Panel) -> El {
     }
     meta = meta.child(actions(k, p));
 
-    let mut body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(k, p));
+    let mut body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(body(s, k, p));
     if let Some(list) = crate::annotate::list(s, k, p) {
         body = body.child(list);
     }
-    let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head).child(meta);
+    let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head);
+    // After the document is built: the counter reads its matches (`find.rs`).
+    if let Some(bar) = crate::find::bar(s, k, p) {
+        panel = panel.child(bar);
+    }
+    panel = panel.child(meta);
     if let Some(bar) = crate::annotate::bar(s, k, p) {
         panel = panel.child(bar);
     }
@@ -490,7 +495,7 @@ fn note(k: &Kit, t: impl Into<String>) -> El {
     ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
 }
 
-fn body(k: &Kit, p: &Panel) -> El {
+fn body(s: &App, k: &Kit, p: &Panel) -> El {
     if let Some(e) = &p.error {
         return ui::para(text(e.clone()).font(k.ty.ui).color(k.c.danger.icon));
     }
@@ -499,7 +504,9 @@ fn body(k: &Kit, p: &Panel) -> El {
     }
     let source = |lang: &str, t: &str| {
         let (shown, cut) = clipped(t);
-        let mut c = col().w_full().gap(6.0).child(Markdown::new(fenced(lang, &shown)).selectable(true).build(k));
+        let doc = fenced(lang, &shown);
+        let found = crate::find::highlights(s, k, &doc, Vec::new());
+        let mut c = col().w_full().gap(6.0).child(Markdown::new(doc).selectable(true).highlights(found).build(k));
         if cut {
             c = c.child(note(k, "Shortened here; the file has the rest."));
         }
@@ -508,10 +515,8 @@ fn body(k: &Kit, p: &Panel) -> El {
     match (p.kind.as_str(), &p.text) {
         ("markdown", Some(t)) => {
             let (shown, cut) = clipped(t);
-            let mut md = crate::links::markdown(shown).selectable(true);
-            if p.got.is_some() {
-                md = md.highlights(crate::annotate::highlights(k, p));
-            }
+            let comments = if p.got.is_some() { crate::annotate::highlights(k, p) } else { Vec::new() };
+            let md = crate::links::markdown(shown.clone()).selectable(true).highlights(crate::find::highlights(s, k, &shown, comments));
             let doc = col()
                 .key(crate::annotate::DOC_KEY)
                 .w_full()

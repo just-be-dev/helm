@@ -1281,6 +1281,30 @@ pub fn artifact_comments(s: &mut App) {
     p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field });
 }
 
+/// Find in the document (⌘F): "the submit" matches across inline formatting and a comment's
+/// passage, the second match current (blue, ringed) over the comment's yellow.
+pub fn artifact_find(s: &mut App) {
+    artifact(s);
+    let doc = SAMPLE_DOC;
+    let q = "Retry the submit once";
+    let start = doc.find(q).unwrap();
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.loaded = true;
+    p.notes.comments = vec![crate::protocol::ArtifactComment {
+        id: "c2".into(),
+        version: 3,
+        anchor: Some(crate::annotate::anchor_at(doc, start..start + q.len(), q)),
+        text: "Is a retry safe here?".into(),
+        created_at: "2026-11-24T17:50:00Z".into(),
+        updated_at: "2026-11-24T17:50:00Z".into(),
+        ..Default::default()
+    }];
+    s.find.open = true;
+    s.find.field = rune::TextEdit::new("the submit");
+    s.find.field.focused = true;
+    s.find.current = 1;
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);
