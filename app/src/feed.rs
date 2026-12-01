@@ -17,8 +17,8 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner, glyphs};
+use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner, glyphs};
 
 use crate::command::{self, Phase};
 use crate::links;
@@ -950,17 +950,61 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
     r.child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
-/// The top line of a card: avatar, who, what happened, time; a click on the empty part folds it.
-fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, time: &str) -> El {
-    let r = row()
+/// The top line of a card: avatar, who, what happened, its icon actions, time.
+fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El, time: &str) -> El {
+    row()
         .w_full()
         .gap(6.0)
         .center_y()
         .child(view::avatar(who, k))
         .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
         .child(text("·").font(k.ty.small).color(k.c.text_faint))
-        .child(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink));
-    r.child(el().grow(1.0)).child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
+        .child(ui::line(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink)))
+        .child(el().grow(1.0))
+        .child(acts)
+        .child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
+}
+
+// ---------------------------------------------------------------- card icon actions
+//
+// A card's common, low-risk actions (Reply, Open thread, Show full reply, Fold, Copy) are muted
+// icon buttons on the right of its header, each with a tooltip and an accessible name. They
+// rest at reduced opacity and light up while the pointer is on the card or keyboard focus is in
+// it (`hover_group`), so a feed of many cards stays quiet but the actions are always visible.
+// Primary or consequential actions (Run, Decline, an option of a needs-you item, Move…, Send)
+// stay text buttons, where an icon would be ambiguous.
+
+/// Reply: an arrow curving back.
+pub(crate) static REPLY: Icon = Icon {
+    name: "helm-reply",
+    view: 16.0,
+    body: r#"<path d="M6.5 4L3 7.5L6.5 11M3.5 7.5H9.5C11.43 7.5 13 9.07 13 11V12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+/// Open thread: an arrow out of a box.
+pub(crate) static OPEN: Icon = Icon {
+    name: "helm-open",
+    view: 16.0,
+    body: r#"<path d="M9 3H13V7M13 3L7.5 8.5M11.5 9.5V12C11.5 12.55 11.05 13 10.5 13H4C3.45 13 3 12.55 3 12V5.5C3 4.95 3.45 4.5 4 4.5H6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+/// Fold back to one line: two arrows meeting at a line.
+pub(crate) static FOLD: Icon = Icon {
+    name: "helm-fold",
+    view: 16.0,
+    body: r#"<path d="M5.5 2.5L8 5L10.5 2.5M5.5 13.5L8 11L10.5 13.5M3 8H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// Opacity of a card's icon actions at rest; 1 while the card is hovered or focused within.
+const ICONS_AT_REST: f32 = 0.6;
+
+/// A card's icon action: a small muted ghost square named `label` with `help` as its tooltip.
+pub(crate) fn icon_action(icon: &'static Icon, label: impl Into<String>, help: impl Into<String>) -> IconButton {
+    IconButton::new(icon).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
+}
+
+/// The row that holds a card header's icon actions, dimmed until its card (a `hover_group`) is
+/// hovered or has focus.
+pub(crate) fn header_actions(key: impl Into<String>) -> El {
+    row().key(key.into()).gap(2.0).center_y().group_opacity(ICONS_AT_REST, 1.0)
 }
 
 fn small_button(label: &str, variant: ButtonVariant) -> Button {
@@ -987,7 +1031,17 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         ("sent", k.c.text_faint)
     };
     let thread = t.replies.iter().map(|(_, d)| d.thread_id.as_str()).find(|id| !id.is_empty()).map(str::to_string);
-    let mut body = col().w_full().gap(8.0).child(card_meta(k, &talk_title(t), kind, kind_ink, &clock(&t.last, offset)));
+    let reply = |id: &str, name: &str| {
+        let cid = id.to_string();
+        let label = if people.len() > 1 { format!("Reply to {name}") } else { "Reply".to_string() };
+        icon_action(&REPLY, label, format!("Reply: address your next message to {name}"))
+            .on_press(move |s: &mut App| s.reply_to(&cid))
+            .build(k)
+            .key(format!("{key}-reply-{id}"))
+    };
+    // With several captains, each one's Reply sits on its own name line; the rest go up top.
+    let mut replied_inline: Vec<&str> = Vec::new();
+    let mut body = col().w_full().gap(8.0);
     if let Some(m) = &t.message {
         let mut you = row()
             .key(format!("{key}-you"))
@@ -1012,7 +1066,13 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         let ikey = format!("{key}-{}", item.entry_id);
         let mut part = col().key(ikey.clone()).w_full().gap(6.0).pl(26.0);
         if many {
-            part = part.child(ui::line(text(d.captain_name.clone()).font(k.ty.small_medium).color(k.c.text_muted)));
+            let mut name =
+                row().w_full().gap(4.0).center_y().child(ui::line(text(d.captain_name.clone()).font(k.ty.small_medium).color(k.c.text_muted)));
+            if people.len() > 1 && !d.captain_id.is_empty() && !replied_inline.contains(&d.captain_id.as_str()) {
+                replied_inline.push(&d.captain_id);
+                name = name.child(header_actions(format!("{ikey}-actions")).child(reply(&d.captain_id, &d.captain_name)));
+            }
+            part = part.child(name);
         }
         let (head, rest) = headline(&md);
         let short = is_short(&md);
@@ -1091,22 +1151,13 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             body = body.child(ui::line(text(format!("↳ {}", tools.join(", "))).font(k.ty.small.mono()).color(k.c.text_faint)).pl(26.0));
         }
     }
-    // Actions: Reply to each captain, Show full reply / less, Open thread.
-    let mut acts = row().key(format!("{key}-actions")).gap(6.0).pl(26.0).flex_wrap().center_y();
-    for (id, name) in people.iter().take(3) {
-        let cid = id.clone();
-        let label = if people.len() > 1 { format!("Reply to {name}") } else { "Reply".to_string() };
-        acts = acts.child(
-            small_button(&label, ButtonVariant::Outline)
-                .help(format!("Address your next message to {name}"))
-                .on_press(move |s: &mut App| s.reply_to(&cid))
-                .build(k)
-                .key(format!("{key}-reply-{id}")),
-        );
-    }
+    // Below the reply: Move… (consequential, so a text button) and the crew thread chips.
+    let mut extras = row().key(format!("{key}-extras")).gap(6.0).pl(26.0).flex_wrap().center_y();
+    let mut has_extras = !t.threads.is_empty();
     // The router guessed (the captain you last wrote to): offer to move it, while /reroute can.
     if t.newest && t.routes.iter().any(|r| r.guessed) {
-        acts = acts.child(
+        has_extras = true;
+        extras = extras.child(
             small_button("Move…", ButtonVariant::Outline)
                 .help("The router guessed this captain: send the message to another one (/reroute)")
                 .on_press(|s: &mut App| s.move_last())
@@ -1114,35 +1165,48 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
                 .key(format!("{key}-move")),
         );
     }
+    // The crew threads it started or reported on, each a chip that opens it.
+    extras = extras.children(thread_chips(k, &key, &t.threads));
+    if has_extras {
+        body = body.child(extras);
+    }
+    // The header's icon actions: Reply (to the captains without one on their name line), Show
+    // full reply / less, Open thread, Fold.
+    let mut acts = header_actions(format!("{key}-actions"));
+    for (id, name) in people.iter().filter(|(id, _)| !replied_inline.contains(&id.as_str())).take(3) {
+        acts = acts.child(reply(id, name));
+    }
+    acts = acts.children(talk_icons(s, k, t, &key, longer, thread));
+    let meta = card_meta(k, &talk_title(t), kind, kind_ink, acts, &clock(&t.last, offset));
+    let body = col().w_full().gap(8.0).child(meta).child(body);
+    let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
+    col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)
+}
+
+/// A talk card's header icons after Reply: Show full reply / less (when a reply is longer than
+/// its headline), Open thread (the captain's thread), Fold (when the user opened a done talk).
+fn talk_icons(s: &App, k: &Kit, t: &Talk<'_>, key: &str, longer: bool, thread: Option<String>) -> Vec<El> {
+    let mut out = Vec::new();
     if longer {
+        let full = s.feed.full(&t.key);
         let tk = t.key.clone();
-        acts = acts.child(
-            small_button(if full { "Show less" } else { "Show full reply" }, ButtonVariant::Ghost)
-                .on_press(move |s: &mut App| s.feed.toggle_full(&tk))
-                .build(k)
-                .key(format!("{key}-full")),
-        );
+        let (icon, label) = if full { (&glyphs::CHEVRON_UP, "Show less") } else { (&glyphs::CHEVRON_DOWN, "Show full reply") };
+        out.push(icon_action(icon, label, label).on_press(move |s: &mut App| s.feed.toggle_full(&tk)).build(k).key(format!("{key}-full")));
     }
     if let Some(id) = thread {
-        acts = acts.child(
-            small_button("Open thread", ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")),
-        );
+        let help = format!("Open thread {id}");
+        out.push(icon_action(&OPEN, "Open thread", help).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")));
     }
-    // The crew threads it started or reported on, each a chip that opens it.
-    acts = acts.children(thread_chips(k, &key, &t.threads));
     if s.feed.is_open(&t.key) {
         let tk = t.key.clone();
-        acts = acts.child(
-            small_button("Fold", ButtonVariant::GhostMuted)
-                .help("Back to one line")
+        out.push(
+            icon_action(&FOLD, "Fold", "Fold back to one line")
                 .on_press(move |s: &mut App| s.feed.toggle_open(&tk))
                 .build(k)
                 .key(format!("{key}-fold")),
         );
     }
-    body = body.child(acts);
-    let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
-    col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).child(body)
+    out
 }
 
 /// A needs-you card in the timeline: one line saying where it is; open items point down at the
@@ -1152,14 +1216,12 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
     let ek = item.entry_id.clone();
     let opened = s.feed.is_open(&item.entry_id);
     if opened {
-        let fold =
-            small_button("Fold", ButtonVariant::GhostMuted).on_press(move |s: &mut App| s.feed.toggle_open(&ek)).build(k).key(format!("{key}-fold"));
-        return col()
-            .key(key.clone())
-            .w_full()
-            .gap(4.0)
-            .child(view::needs_card(s, k, format!("{key}-card"), d, card))
-            .child(row().w_full().justify_end().child(fold));
+        let fold = icon_action(&FOLD, "Fold", "Fold back to one line")
+            .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
+            .build(k)
+            .key(format!("{key}-fold"));
+        let acts = header_actions(format!("{key}-actions")).child(fold);
+        return col().key(key.clone()).w_full().child(view::needs_card(s, k, format!("{key}-card"), d, card, Some(acts)));
     }
     let _ = open;
     let first = card.items.first();
@@ -1328,7 +1390,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     let quiet = s.need.as_ref().filter(|p| p.quiet && p.captain_id == n.captain_id && p.item_id == n.item.id);
     let sending = quiet.is_some_and(|p| p.sending);
     let age = n.state_label(now);
-    let head = |mark: &'static str, ink: Color| {
+    let head = |mark: &'static str, ink: Color, acts: Vec<El>| {
         row()
             .w_full()
             .gap(8.0)
@@ -1341,13 +1403,19 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     .grow(1.0),
             )
             .children(n.item.thread_id.as_deref().filter(|t| is_crew_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+            .child(header_actions(format!("{key}-icons")).children(acts))
             .child(ui::line(text(age.clone()).font(k.ty.small).color(k.c.text_faint)).max_w(140.0))
     };
-    let mut r = col().key(key.clone()).w_full().gap(6.0).px(6.0).py(4.0).radius(8.0);
+    let mut r = col().key(key.clone()).w_full().gap(6.0).px(6.0).py(4.0).radius(8.0).hover_group();
     if let Some(cmd) = &n.item.command {
         // A proposed command: the exact command, and the card's buttons (`command.rs`).
         let ph = command::phase(cmd);
-        r = r.child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent })).child(
+        let copied = cmd.command.clone();
+        let copy = icon_action(&glyphs::COPY, "Copy", "Copy the command")
+            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+            .build(k)
+            .key(format!("{key}-copy"));
+        r = r.child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, vec![copy])).child(
             text(cmd.command.clone())
                 .key(format!("{key}-code"))
                 .font(k.ty.small.mono())
@@ -1378,14 +1446,6 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         } else if let Some((mark, words, _)) = command::outcome(cmd) {
             acts = acts.child(ui::line(text(format!("{mark} {words}")).font(k.ty.small).color(k.c.text_accent)));
         }
-        let copied = cmd.command.clone();
-        acts = acts.child(
-            small_button("Copy", ButtonVariant::Ghost)
-                .icon(&glyphs::COPY)
-                .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
-                .build(k)
-                .key(format!("{key}-copy")),
-        );
         let (c2, i2) = (cid.clone(), iid.clone());
         acts = acts.child(
             small_button("Details…", ButtonVariant::Ghost)
@@ -1410,11 +1470,18 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     }
     if n.answered() {
         let said = needs::answer_text(n.item);
-        return r.child(head("✓", k.c.success.icon)).child(
+        return r.child(head("✓", k.c.success.icon, Vec::new())).child(
             ui::line(text(format!("you answered: {said} · waiting for {}", n.captain_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0),
         );
     }
-    r = r.child(head("⚑", k.c.warning.icon));
+    // Open thread as an icon, unless the thread's chip (a crew thread) already opens it.
+    let open = n.item.thread_id.clone().filter(|t| !is_crew_thread(t)).map(|thread| {
+        icon_action(&OPEN, "Open thread", format!("Open thread {thread}"))
+            .on_press(move |s: &mut App| s.open_thread(&thread))
+            .build(k)
+            .key(format!("{key}-thread"))
+    });
+    r = r.child(head("⚑", k.c.warning.icon, open.into_iter().collect()));
     let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
     for (i, o) in n.item.options.iter().enumerate().take(4) {
         let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
@@ -1431,14 +1498,6 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     if needs::allows_text(n.item) || n.item.options.is_empty() || n.item.options.len() > 4 {
         acts = acts.child(
             small_button(answer, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
-        );
-    }
-    if let Some(thread) = n.item.thread_id.clone() {
-        acts = acts.child(
-            small_button("Open thread", ButtonVariant::Ghost)
-                .on_press(move |s: &mut App| s.open_thread(&thread))
-                .build(k)
-                .key(format!("{key}-thread")),
         );
     }
     r = r.child(acts);

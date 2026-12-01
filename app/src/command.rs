@@ -275,7 +275,7 @@ pub enum Tone {
 }
 
 /// The command card: `title` (the item's text), why, the command verbatim, where it runs, who
-/// proposed it, its outcome, and Run / Copy / Decline while it is open. `key` keys its elements.
+/// proposed it, its outcome, Copy in its header, and Run / Decline while it is open. `key` keys its elements.
 #[allow(clippy::too_many_arguments)]
 pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, item_id: &str, title: &str, c: &CommandProposal) -> El {
     let ph = phase(c);
@@ -289,7 +289,15 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
         .py(10.0)
         .radius(10.0)
         .fill(k.c.surface_raised_base)
-        .border(1.0, if open { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak });
+        .border(1.0, if open { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak })
+        .hover_group();
+    // Copy is safe at any phase, so it is a header icon (`feed::icon_action`); Run and Decline
+    // stay text buttons below.
+    let copied = c.command.clone();
+    let copy = crate::feed::icon_action(&glyphs::COPY, "Copy", "Copy the command")
+        .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+        .build(k)
+        .key(format!("{key}-copy"));
     let head = row()
         .w_full()
         .gap(8.0)
@@ -297,7 +305,8 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
         .flex_wrap()
         .child(text("$").font(k.ty.ui_medium.mono()).color(if open { k.c.warning.icon } else { k.c.text_faint }))
         .child(ui::line(text(title.to_string()).font(k.ty.ui_medium).color(if open { k.c.text_base } else { k.c.text_muted })).grow(1.0).shrink())
-        .child(Badge::new(interpreter(&c.shell)).variant(BadgeVariant::Neutral).build(k));
+        .child(Badge::new(interpreter(&c.shell)).variant(BadgeVariant::Neutral).build(k))
+        .child(crate::feed::header_actions(format!("{key}-icons")).child(copy));
     body = body.child(head);
     if !c.why.trim().is_empty() {
         body = body.child(ui::para(text(c.why.trim().to_string()).font(k.ty.small).color(k.c.text_muted)).selectable(true));
@@ -384,7 +393,6 @@ pub fn run_note(connected: bool, network_offline: bool, ph: Phase) -> Option<&'s
 fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &CommandProposal, ph: Phase) -> El {
     let busy = s.commands.pending(captain_id, item_id);
     let offline = !s.connected();
-    let copied = c.command.clone();
     let mut bar = row().w_full().gap(6.0).center_y().flex_wrap();
     let mut bar_share: Option<El> = None;
     if ph == Phase::Proposed && c.share_output != Some(false) {
@@ -415,16 +423,6 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
                 .key(format!("{key}-run")),
         );
     }
-    bar = bar.child(
-        Button::new("Copy")
-            .icon(&glyphs::COPY)
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .help("Copy the command")
-            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
-            .build(k)
-            .key(format!("{key}-copy")),
-    );
     bar = bar.child(el().grow(1.0));
     let (cid, iid) = (captain_id.to_string(), item_id.to_string());
     let (label, help) = if ph == Phase::Running {

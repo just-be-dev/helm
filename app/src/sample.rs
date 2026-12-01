@@ -390,6 +390,15 @@ pub fn feed_long(s: &mut App) {
     s.feed.toggle_open("f4a");
 }
 
+/// Today's cards of `feed` only, with the needs-you row opened into its card: a conversation
+/// card (Reply / Show full reply / Open thread in its header), a needs-you card (Fold) and the
+/// pinned command cards (Copy). Snapped tall so the whole talk card shows.
+pub fn feed_cards(s: &mut App) {
+    feed(s);
+    s.items.retain(|i| i.entry_id.starts_with('f') && !["f7", "f8", "f9", "f10", "f10a", "f11", "f12"].contains(&i.entry_id.as_str()));
+    s.feed.toggle_open("f6");
+}
+
 /// The same session as `feed`, in the transcript (the toolbar's Transcript button).
 pub fn feed_transcript(s: &mut App) {
     feed(s);

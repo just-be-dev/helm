@@ -195,6 +195,7 @@ const SCENES: &[Scene] = &[
     ("icon", sample::icon),
     ("feed", sample::feed),
     ("feed-long", sample::feed_long),
+    ("feed-cards", sample::feed_cards),
     ("feed-transcript", sample::feed_transcript),
 ];
 

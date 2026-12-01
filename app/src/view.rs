@@ -1048,7 +1048,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             let card = needs::card(&d, s.needs_live())?;
-            Some(needs_card(s, k, key, &d, &card))
+            Some(needs_card(s, k, key, &d, &card, None))
         }
         "helm-answer" => {
             // The answer shows inside its card; this marks when (dispatch_pane hides it right
@@ -1100,8 +1100,8 @@ pub(crate) fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
 }
 
 /// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
-/// something is open; quiet once nothing is.
-pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card) -> El {
+/// something is open; quiet once nothing is. `acts` (the feed's Fold) sits right of the title.
+pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card, acts: Option<El>) -> El {
     let open = card.state == ItemState::Open;
     let (head_ink, border) = match card.state {
         ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
@@ -1112,13 +1112,10 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
     // A card of proposed commands only: "Ops proposes a command" while one waits.
     let commands_only = card.items.iter().all(|i| d.items.iter().any(|x| x.id == i.id && x.command.is_some()));
     let title = if open && commands_only { format!("{} proposes a command", d.captain_name) } else { card.title.clone() };
-    let mut c = col().key(key.clone()).w_full().gap(6.0).px(16.0).py(12.0).radius(12.0).border(1.0, border).child(
-        row().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(title).font(k.ty.ui_medium).color(if open {
-            k.c.text_base
-        } else {
-            k.c.text_muted
-        }))),
-    );
+    let ink = if open { k.c.text_base } else { k.c.text_muted };
+    let head =
+        row().w_full().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(title).font(k.ty.ui_medium).color(ink)).grow(1.0)).children(acts);
+    let mut c = col().key(key.clone()).w_full().gap(6.0).px(16.0).py(12.0).radius(12.0).border(1.0, border).hover_group().child(head);
     for item in &card.items {
         // A proposed command draws as its command card, with its state now (`command.rs`).
         let snapshot = d.items.iter().find(|i| i.id == item.id).and_then(|i| i.command.as_ref());
