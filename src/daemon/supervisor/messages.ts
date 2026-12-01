@@ -91,6 +91,11 @@ export function movedPartNote(part: string, to: Pick<Captain, "name">): string {
 }
 
 export interface ReportItem {
+	/**
+	 * `tasks`: not a crew report but helmd telling the captain that tasks became ready (`text` is
+	 * the list); `threadId` is then the captain's own thread. Absent: a crew report.
+	 */
+	kind?: "tasks";
 	threadId: string;
 	name: string;
 	state: ThreadState;
@@ -102,6 +107,8 @@ export interface ReportItem {
 	files?: string[];
 	/** Free-form note from helmd (restart, crash, loop guard). */
 	note?: string;
+	/** The thread's task: how many tasks wait on it, and how to mark it done (docs/design/tasks.md). */
+	task?: string;
 	/** Set by the report loop guard: this report does not wake the captain by itself. */
 	quiet?: boolean;
 	time: string;
@@ -130,29 +137,37 @@ function isArtifactEntry(file: string): boolean {
 }
 
 export function reportMessage(items: ReportItem[]): string {
+	const crew = items.filter((item) => item.kind !== "tasks").length;
 	const header =
-		items.length === 1 ? "[helm] Crew report" : `[helm] Crew reports (${items.length}, batched while you were busy)`;
-	const blocks = items.map((item) => {
-		const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
-		if (item.note) lines.push(`Note: ${item.note}`);
-		if (item.needs) lines.push(`Question: ${item.needs}`);
-		if (item.error) lines.push(`Error: ${item.error}`);
-		if (item.text) {
-			const text = truncateText(item.text, REPORT_REPLY_MAX_CHARS);
-			lines.push("", text);
-			if (text.length < item.text.length) {
-				lines.push("", `(Truncated: ${item.text.length} characters. Use crew_read on ${item.threadId} for the rest.)`);
-			}
-		} else if (item.state === "idle") {
-			lines.push("", "(No reply text.)");
-		}
-		const artifacts = (item.files ?? []).filter(isArtifactEntry);
-		const files = (item.files ?? []).filter((f) => !isArtifactEntry(f));
-		if (files.length > 0) lines.push("", `Report files: ${files.join(", ")}`);
-		if (artifacts.length > 0) lines.push("", `Artifacts published: ${artifacts.join(", ")}`);
-		return lines.join("\n");
-	});
+		crew === 0
+			? "[helm] Tasks"
+			: crew === 1 && items.length === 1
+				? "[helm] Crew report"
+				: `[helm] Crew reports (${items.length}, batched while you were busy)`;
+	const blocks = items.map((item) => (item.kind === "tasks" ? `## Tasks now ready\n\n${item.text}` : crewBlock(item)));
 	return [header, ...blocks].join("\n\n");
+}
+
+function crewBlock(item: ReportItem): string {
+	const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
+	if (item.note) lines.push(`Note: ${item.note}`);
+	if (item.needs) lines.push(`Question: ${item.needs}`);
+	if (item.error) lines.push(`Error: ${item.error}`);
+	if (item.text) {
+		const text = truncateText(item.text, REPORT_REPLY_MAX_CHARS);
+		lines.push("", text);
+		if (text.length < item.text.length) {
+			lines.push("", `(Truncated: ${item.text.length} characters. Use crew_read on ${item.threadId} for the rest.)`);
+		}
+	} else if (item.state === "idle") {
+		lines.push("", "(No reply text.)");
+	}
+	const artifacts = (item.files ?? []).filter(isArtifactEntry);
+	const files = (item.files ?? []).filter((f) => !isArtifactEntry(f));
+	if (files.length > 0) lines.push("", `Report files: ${files.join(", ")}`);
+	if (artifacts.length > 0) lines.push("", `Artifacts published: ${artifacts.join(", ")}`);
+	if (item.task) lines.push("", item.task);
+	return lines.join("\n");
 }
 
 export function dialogNotice(thread: Thread, title: string): string {

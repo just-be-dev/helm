@@ -18,6 +18,8 @@
  *   helm charter list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
+ *   helm tasks [captain] [--all] [--json]
+ *   helm task <id> [--json]
  *   helm open <thread>
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
@@ -47,6 +49,8 @@ import {
 	needsCommand,
 	sendCommand,
 	statusCommand,
+	taskCommand,
+	tasksCommand,
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
@@ -93,6 +97,8 @@ Usage:
                                 log it into a subscription with Pi's own login (default anthropic)
   helm charter default|rm <charter>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
+  helm tasks [captain]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
+  helm task <id>                one task: brief, dependencies both ways, its thread
   helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
@@ -190,6 +196,8 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	],
 	charter: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
+	tasks: ["all"],
+	task: [],
 	open: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
@@ -420,6 +428,15 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "threads":
 			expectArgs(rest, 1, "helm threads [captain] [--state s,…] [--all] [--json]");
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
+		case "tasks":
+			expectArgs(rest, 1, "helm tasks [captain] [--all] [--json]");
+			return tasksCommand(io, rest[0], { json, all });
+		case "task": {
+			expectArgs(rest, 1, "helm task <id> [--json]");
+			const [taskId] = rest;
+			if (!taskId) throw new CliError("usage: helm task <id> [--json]");
+			return taskCommand(io, taskId, { json });
+		}
 		case "captain": {
 			const [action, ref, ...extra] = rest;
 			if (action === "recent") {

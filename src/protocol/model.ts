@@ -8,6 +8,7 @@
 
 import type { ImageRef } from "./attachments.ts";
 import type { CharterChoice } from "./charters.ts";
+import type { TaskCounts } from "./tasks.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -426,6 +427,8 @@ export interface CaptainDigest {
 	captainThreadState: ThreadState;
 	/** The captain's own thread is `interrupted` waiting for the network (`Thread.waitingForNetwork`). */
 	captainWaitingForNetwork?: true;
+	/** The captain's tasks by phase, done and cancelled left out (docs/design/tasks.md). Absent when it has none. */
+	taskCounts?: TaskCounts;
 }
 
 /** How a message is delivered to a thread (see DESIGN.md "Delivery"). */

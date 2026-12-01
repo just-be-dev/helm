@@ -41,6 +41,14 @@ const ROLLUP_EVENTS = new Set<HelmEvent["type"]>([
 	"thread.archived",
 	"digest.changed",
 	"captain.changed",
+	"task.changed",
+]);
+/** Events after which a captain's derived "In progress" (its active tasks) may have changed. */
+const IN_PROGRESS_EVENTS = new Set<HelmEvent["type"]>([
+	"thread.state",
+	"thread.created",
+	"thread.archived",
+	"task.changed",
 ]);
 
 function checkItem(item: unknown, where: string, needsYou = false): DigestItemInput {
@@ -153,11 +161,40 @@ export class Digests {
 	private readonly ctx: DaemonContext;
 	private timer: NodeJS.Timeout | undefined;
 	private readonly off: () => void;
+	/** Captains whose "In progress" is re-derived on the next microtask. */
+	private readonly stale = new Set<string>();
 
 	constructor(ctx: DaemonContext) {
 		this.ctx = ctx;
 		this.off = ctx.onEvent((event) => {
 			if (ROLLUP_EVENTS.has(event.type)) this.scheduleGlobal();
+			if (IN_PROGRESS_EVENTS.has(event.type) && "captainId" in event && event.captainId)
+				this.refreshInProgress(event.captainId);
+		});
+	}
+
+	/**
+	 * Re-derive a captain's "In progress" from its tasks (or every captain's) and publish
+	 * `digest.changed` when it differs. Batched: an event burst writes the digest once.
+	 */
+	refreshInProgress(captainId?: string): void {
+		const ids = captainId ? [captainId] : this.ctx.store.listCaptains().map((c) => c.id);
+		const first = this.stale.size === 0;
+		for (const id of ids) this.stale.add(id);
+		if (!first) return;
+		queueMicrotask(() => {
+			const due = [...this.stale];
+			this.stale.clear();
+			for (const id of due) {
+				try {
+					if (!this.ctx.store.getCaptain(id)) continue;
+					const current = this.ctx.store.getDigest(id);
+					const next = this.ctx.store.derivedInProgress(id);
+					if (JSON.stringify(next) !== JSON.stringify(current.inProgress)) this.set(id, current, false);
+				} catch (error) {
+					this.ctx.log.error(`could not refresh the digest of ${id}`, error);
+				}
+			}
 		});
 	}
 

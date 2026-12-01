@@ -64,6 +64,8 @@ export interface CaptainPaths {
 	/** The captain's output-file index (`OutputFile[]`, newest last), written by helmd. */
 	outputsJson: string;
 	threadsDir: string;
+	/** One `<task-id>.json` per task (docs/design/tasks.md). */
+	tasksDir: string;
 	sessionsDir: string;
 	worktreesDir: string;
 }
@@ -143,6 +145,7 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 		outputsJson: join(dir, "outputs.json"),
 		handoffs: join(drive, "handoffs"),
 		threadsDir: join(dir, "threads"),
+		tasksDir: join(dir, "tasks"),
 		sessionsDir: join(dir, "sessions"),
 		worktreesDir: join(paths.worktreesDir, captainId),
 	};
@@ -150,6 +153,10 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 
 export function threadJsonPath(paths: HelmPaths, captainId: string, threadId: string): string {
 	return join(captainPaths(paths, captainId).threadsDir, `${threadId}.json`);
+}
+
+export function taskJsonPath(paths: HelmPaths, captainId: string, taskId: string): string {
+	return join(captainPaths(paths, captainId).tasksDir, `${taskId}.json`);
 }
 
 /** Session file of a thread: `captains/<slug>/sessions/<thread-id>.jsonl`. */

@@ -536,11 +536,12 @@ The captain's tools (all talk to `helmd`):
 
 | Tool | Does |
 | --- | --- |
-| `crew_start` | Start a crew thread: name, a complete task brief, `kind` (`coding`/`simple`/`trivial`) or an explicit `model`, optional thinking level, `worktree`, `baseBranch`, `cwd`. |
+| `crew_start` | Start a crew thread: name, a complete task brief, `kind` (`coding`/`simple`/`trivial`) or an explicit `model`, optional thinking level, `worktree`, `baseBranch`, `cwd`. With `taskId` it starts a planned task (title and brief come from the task; a blocked one needs `force`). Every thread runs a task under its own id. |
 | `crew_send` | Message a crew thread, `queue` / `steer` / `interrupt`. |
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
-| `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). |
-| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
+| `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
+| `task_plan`, `task_list`, `task_update` | Plan tasks with `blockedBy` dependencies in one call (cycles refused; nothing starts); list them by phase; mark one done (accept) or cancelled, reopen it, or edit it. When a done task unblocks others the captain is told which are ready; it starts them itself. See `docs/design/tasks.md`. |
+| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are; "In progress" is derived from its active tasks, not written); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
 | `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the captain view, the sidebar, the digest and `/helm`. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
@@ -1185,6 +1186,8 @@ Usage:
                                 log it into a subscription with Pi's own login (default anthropic)
   helm charter default|rm <charter>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
+  helm tasks [captain]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
+  helm task <id>                one task: brief, dependencies both ways, its thread
   helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
@@ -1218,6 +1221,7 @@ model calls), so replies and costs are placeholders.
 | `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. `--charter` moves it to another charter. |
 | `helm charter …` | Charters, the accounts captains run on; see [Charters](#charters-which-account-a-captain-runs-on). |
 | `helm threads [captain] [--state s,…] [--all]` | Threads, captain threads included. States: `idle`, `running`, `needs_input`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes a captain, not a thread id. |
+| `helm tasks [captain] [--all]` / `helm task <id>` | Tasks grouped by phase (needs attention, running, ready, blocked, and with `--all` done and cancelled), with what each waits on; one task in full (brief, blocked by, blocks, its thread). Task ids are thread ids: `helm-34` is a task and its thread. |
 | `helm send <captain> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the captain's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
 | `helm worktrees [captain] [--remove] [--all]` | Crew worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
 | `helm open <thread>` | See [Talking to a crew thread yourself](#talking-to-a-crew-thread-yourself). |

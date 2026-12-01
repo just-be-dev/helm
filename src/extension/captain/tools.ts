@@ -7,6 +7,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
 import type { ScheduleSetParams, ThreadReadParams, ThreadStartParams } from "../../protocol/methods.ts";
+import { formatTaskList, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import {
 	CREW_KINDS,
 	DELIVERY_MODES,
@@ -71,6 +72,8 @@ function crewStart(ctx: CaptainToolContext) {
 		label: "Start crew thread",
 		description: `Start a crew thread: a separate agent session that does one piece of project work and reports back to you.
 
+To start a planned task (task_plan), pass its \`taskId\`: the thread gets the task's id, title and brief (plus a "Depends on" section about its blockers), so \`name\` and \`task\` can be left out. A blocked task is refused unless \`force\` is true. Without \`taskId\`, a new task is created for the thread.
+
 The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, what to work on (files, modules, documents), what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
 
 \`kind\` picks the model from your crew policy: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Use the cheapest kind that will do the job well.
@@ -78,9 +81,23 @@ The thread sees nothing of your conversation, so \`task\` must be a complete bri
 In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. A \`cwd\` inside any git repository (another repository included) likewise gets its own worktree of that repository. Without a project or \`cwd\`, it gets an empty scratch directory. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
 		promptSnippet: "Start a crew thread for one piece of work (complete task brief, kind picks the model)",
 		parameters: Type.Object({
-			name: Type.String({ description: 'Short human name, e.g. "Fix login redirect".' }),
-			task: Type.String({ description: "The complete task brief. This is all the thread knows." }),
-			kind: stringEnum(CREW_KINDS, { description: "Kind of work; picks the model from your crew policy." }),
+			taskId: Type.Optional(Type.String({ description: 'A planned task to start, e.g. "helm-41" (see task_list).' })),
+			force: Type.Optional(
+				Type.Boolean({ description: "Start the task even though some of its blockers are not done. Default false." }),
+			),
+			name: Type.Optional(
+				Type.String({ description: 'Short human name, e.g. "Fix login redirect". Default: the task\'s title.' }),
+			),
+			task: Type.Optional(
+				Type.String({
+					description: "The complete task brief. This is all the thread knows. Default: the planned task's brief.",
+				}),
+			),
+			kind: Type.Optional(
+				stringEnum(CREW_KINDS, {
+					description: "Kind of work; picks the model from your crew policy. Default: the task's kind, else coding.",
+				}),
+			),
 			model: Type.Optional(
 				Type.String({
 					description: 'Explicit model "provider/id", only when your rules or the user ask for one. Overrides `kind`.',
@@ -110,12 +127,14 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			),
 		}),
 		async execute(_id, params) {
-			const request: ThreadStartParams = {
-				captainId: await ctx.captainId(),
-				name: params.name,
-				task: params.task,
-				kind: params.kind,
-			};
+			if (!params.taskId && (!params.name || !params.task))
+				throw new Error("pass taskId (a planned task), or name and task (a new one)");
+			const request: ThreadStartParams = { captainId: await ctx.captainId() };
+			if (params.taskId) request.taskId = params.taskId;
+			if (params.force) request.force = true;
+			if (params.name) request.name = params.name;
+			if (params.task) request.task = params.task;
+			if (params.kind) request.kind = params.kind;
 			if (params.model) {
 				const model = parseModelRef(params.model);
 				if (!model) throw new Error(`model must look like "provider/id", got "${params.model}"`);
@@ -236,7 +255,7 @@ function crewArchive(ctx: CaptainToolContext) {
 		name: "crew_archive",
 		label: "Archive crew thread",
 		description:
-			"Archive a crew thread whose work is finished (merged, abandoned, or reported and no longer needed). It disappears from crew_list and can no longer be messaged. Its worktree and branch are kept unless `removeWorktree` is true; remove the worktree only when its branch is merged or the work is discarded.",
+			"Archive a crew thread whose work is finished (merged, abandoned, or reported and no longer needed). Its task becomes done, which unblocks the tasks that wait on it (to record an outcome, use task_update status done instead). It disappears from crew_list and can no longer be messaged. Its worktree and branch are kept unless `removeWorktree` is true; remove the worktree only when its branch is merged or the work is discarded.",
 		promptSnippet: "Archive a finished crew thread",
 		parameters: Type.Object({
 			threadId: threadIdParam,
@@ -249,7 +268,115 @@ function crewArchive(ctx: CaptainToolContext) {
 				threadId: params.threadId,
 				removeWorktree: params.removeWorktree === true,
 			});
-			return textResult(`Archived ${result.thread.id}.`, result);
+			return textResult(`Archived ${result.thread.id}; its task is done.`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ task_plan / task_list / task_update
+
+const taskPlanItemSchema = Type.Object({
+	key: Type.Optional(
+		Type.String({
+			description: 'A name for this task within the plan, so others can list it in blockedBy, e.g. "api".',
+		}),
+	),
+	title: Type.String({ description: 'Short human title, e.g. "Add OAuth callback". Becomes the thread\'s name.' }),
+	brief: Type.String({
+		description:
+			"The complete brief the task's thread will get, as for crew_start: goal, what to work on, what done means, how to verify, what to report.",
+	}),
+	kind: Type.Optional(stringEnum(CREW_KINDS, { description: "Kind of work (picks the model when it starts)." })),
+	blockedBy: Type.Optional(
+		Type.Array(Type.String(), {
+			description: "Tasks this one needs done first: ids of existing tasks, or keys of tasks in this plan.",
+		}),
+	),
+	parent: Type.Optional(Type.String({ description: "A task (id or key) this one belongs under, for grouping." })),
+});
+
+function taskPlan(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "task_plan",
+		label: "Plan tasks",
+		description: `Add tasks to your plan, many in one call: one task per piece of work a single crew thread can finish, each with a complete brief, and \`blockedBy\` where one piece needs another's result. Nothing starts: start ready tasks with crew_start taskId when you choose. The user sees your tasks, including the ones not started, so the plan is how they follow a large project.
+
+Use \`key\` to let tasks of the same plan depend on each other before they have ids. Dependency cycles, self-dependencies and other captains' tasks are refused; nothing is created then. Returns the new ids and which tasks are ready now.`,
+		promptSnippet: "Plan work as tasks with dependencies (nothing starts until crew_start taskId)",
+		parameters: Type.Object({ tasks: Type.Array(taskPlanItemSchema, { minItems: 1 }) }),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "task.plan", {
+				captainId: await ctx.captainId(),
+				tasks: params.tasks as TaskPlanItem[],
+			});
+			const lines = result.tasks.map(
+				(t) =>
+					`${t.id} "${t.title}"${t.blockedBy.length > 0 ? ` after ${t.blockedBy.join(", ")}` : ""}${result.ready.includes(t.id) ? " (ready)" : ""}`,
+			);
+			const ready = result.ready.length > 0 ? `Ready now: ${result.ready.join(", ")}.` : "None is ready yet.";
+			return textResult(`Planned ${result.tasks.length} task(s):\n${lines.join("\n")}\n${ready}`, result);
+		},
+	});
+}
+
+function taskList(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "task_list",
+		label: "List tasks",
+		description:
+			"List your tasks grouped by phase: needs attention (needs input, failed, reported: review and mark done), running, ready (start with crew_start taskId), blocked (and on what), and with includeDone the done and cancelled ones. Use it to get your bearings, for example after your conversation was compacted.",
+		promptSnippet: "List your tasks by phase (ready, blocked, running, …)",
+		parameters: Type.Object({
+			includeDone: Type.Optional(Type.Boolean({ description: "Also done and cancelled tasks. Default false." })),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "task.list", {
+				captainId: await ctx.captainId(),
+				includeDone: params.includeDone === true,
+			});
+			return textResult(clip(formatTaskList(result.tasks), MAX_TOOL_OUTPUT), result);
+		},
+	});
+}
+
+function taskUpdate(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "task_update",
+		label: "Update task",
+		description: `Change one of your tasks.
+
+- \`status: "done"\`: you accept the work (verified, and merged if your rules say so). Archives its thread, keeping the worktree. Only done tasks unblock the tasks that wait on them; the result lists what became ready.
+- \`status: "cancelled"\`: no longer needed; stops and archives its thread. Tasks blocked by it stay blocked: re-plan them.
+- \`status: "pending"\`: reopen a done or cancelled task that never started.
+- Edit \`title\`, \`brief\`, \`kind\`, \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
+- \`outcome\`: one line on what came of it, with done or cancelled.`,
+		promptSnippet: "Mark a task done or cancelled, or edit it and its dependencies",
+		parameters: Type.Object({
+			taskId: Type.String({ description: 'The task, e.g. "helm-41".' }),
+			status: Type.Optional(stringEnum(["done", "cancelled", "pending"] as const, { description: "New status." })),
+			outcome: Type.Optional(Type.String({ description: "One line: what came of it." })),
+			title: Type.Optional(Type.String()),
+			brief: Type.Optional(Type.String({ description: "A new complete brief (only before it starts matters)." })),
+			kind: Type.Optional(stringEnum(CREW_KINDS)),
+			parent: Type.Optional(Type.String({ description: 'A task id, or "" to remove the parent.' })),
+			addBlockedBy: Type.Optional(Type.Array(Type.String())),
+			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
+		}),
+		async execute(_id, params) {
+			const request: TaskUpdateParams = { taskId: params.taskId };
+			if (params.status) request.status = params.status;
+			if (params.outcome) request.outcome = params.outcome;
+			if (params.title) request.title = params.title;
+			if (params.brief) request.brief = params.brief;
+			if (params.kind) request.kind = params.kind;
+			if (params.parent !== undefined) request.parent = params.parent === "" ? null : params.parent;
+			if (params.addBlockedBy) request.addBlockedBy = params.addBlockedBy;
+			if (params.removeBlockedBy) request.removeBlockedBy = params.removeBlockedBy;
+			const result = await callHelm(ctx.client, "task.update", request);
+			const t = result.task;
+			const ready =
+				result.ready.length > 0 ? `\nNow ready: ${result.ready.join(", ")}. Start them with crew_start taskId.` : "";
+			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}`, result);
 		},
 	});
 }
@@ -281,15 +408,15 @@ function digestSet(ctx: CaptainToolContext) {
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
 - \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Dispatch.
-- \`inProgress\`: one line per active piece of work, with its threadId.
 - \`done\`: recent outcomes worth knowing; Helm keeps the last 10.
 
+"In progress" is not yours to write: Helm fills it from your active tasks.
+
 Keep the \`id\` of items that stay; an item without an id whose text matches an existing item keeps that item's id.`,
-		promptSnippet: "Replace your digest (headline, needsYou, inProgress, done)",
+		promptSnippet: "Replace your digest (headline, needsYou, done)",
 		parameters: Type.Object({
 			headline: Type.String({ description: `One line, at most ${DIGEST_HEADLINE_MAX} characters.` }),
 			needsYou: Type.Optional(Type.Array(digestItemSchema)),
-			inProgress: Type.Optional(Type.Array(digestItemSchema)),
 			done: Type.Optional(Type.Array(digestItemSchema)),
 		}),
 		async execute(_id, params) {
@@ -300,7 +427,7 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 				);
 			}
 			const captainId = await ctx.captainId();
-			let current: { needsYou: DigestItem[]; inProgress: DigestItem[]; done: DigestItem[] } | undefined;
+			let current: { needsYou: DigestItem[]; done: DigestItem[] } | undefined;
 			try {
 				const got = await callHelm(ctx.client, "digest.get", { captainId });
 				current = got.captains.find((c) => c.captainId === captainId)?.digest;
@@ -317,10 +444,8 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 			): DigestItemInput[] | undefined =>
 				given === undefined ? now?.map((i) => ({ ...i })) : keepItemIds(given, now ?? []);
 			const needsYou = keep(params.needsYou, current?.needsYou);
-			const inProgress = keep(params.inProgress, current?.inProgress);
 			const done = keep(params.done, current?.done);
 			if (needsYou) digest.needsYou = needsYou;
-			if (inProgress) digest.inProgress = inProgress;
 			if (done) digest.done = done;
 			const result = await callHelm(ctx.client, "digest.set", { captainId, digest });
 			return textResult(`Digest updated.\n${formatDigest(result.digest)}`, result);
@@ -578,6 +703,9 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		crewList(ctx),
 		crewStop(ctx),
 		crewArchive(ctx),
+		taskPlan(ctx),
+		taskList(ctx),
+		taskUpdate(ctx),
 		digestSet(ctx),
 		needsYou(ctx),
 		deployment(ctx),
@@ -599,6 +727,9 @@ export const CAPTAIN_TOOL_NAMES = [
 	"crew_list",
 	"crew_stop",
 	"crew_archive",
+	"task_plan",
+	"task_list",
+	"task_update",
 	"digest_set",
 	"needs_you",
 	"deployment",

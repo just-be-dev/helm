@@ -68,6 +68,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			} catch (error) {
 				ctx.log.error("restart recovery failed", error);
 			}
+			digests.refreshInProgress();
 			digests.writeGlobal();
 			scheduler.start();
 		});

@@ -33,6 +33,7 @@ import {
 	USAGE_RANGES,
 	type UsageSummaryParams,
 } from "../protocol/usage.ts";
+import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import { formatWorkSummary } from "../protocol/work.ts";
 import { loadConfig } from "../store/config.ts";
 import { formatDeployment } from "../store/digest.ts";
@@ -502,6 +503,60 @@ export async function threadsCommand(
 		return 0;
 	}
 	io.stdout(`${result.threads.map(formatThreadRow).join("\n")}\n`);
+	return 0;
+}
+
+// ------------------------------------------------------------------ tasks
+
+/** `helm tasks [captain]`: tasks grouped by phase (`--all`: with done and cancelled). */
+export async function tasksCommand(
+	io: CliIO,
+	ref: string | undefined,
+	opts: { json: boolean; all: boolean },
+): Promise<number> {
+	const { result, names } = await withClient(
+		io,
+		async (client) => {
+			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			const result = await client.request("task.list", {
+				...(captainId ? { captainId } : {}),
+				includeDone: opts.all,
+			});
+			const { captains } = await client.request("captain.list", {});
+			return { result, names: new Map(captains.map((c) => [c.captain.id, c.captain.name])) };
+		},
+		{ ensure: false },
+	);
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	if (result.tasks.length === 0) {
+		io.stdout(opts.all ? "No tasks.\n" : "No open tasks (--all shows done ones).\n");
+		return 0;
+	}
+	const byCaptain = new Map<string, TaskInfo[]>();
+	for (const info of result.tasks) {
+		const list = byCaptain.get(info.task.captainId) ?? [];
+		list.push(info);
+		byCaptain.set(info.task.captainId, list);
+	}
+	const blocks = [...byCaptain].map(([id, infos]) => {
+		const body = formatTaskList(infos);
+		return ref ? body : `# ${names.get(id) ?? id}\n\n${body}`;
+	});
+	io.stdout(`${blocks.join("\n\n")}\n`);
+	return 0;
+}
+
+/** `helm task <id>`: one task in full. */
+export async function taskCommand(io: CliIO, taskId: string, opts: { json: boolean }): Promise<number> {
+	const result = await withClient(io, (client) => client.request("task.get", { taskId }), { ensure: false });
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	io.stdout(`${formatTaskDetail(result.task)}\n`);
 	return 0;
 }
 

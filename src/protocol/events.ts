@@ -19,6 +19,7 @@ import type {
 	ThreadUsage,
 } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
+import type { Task } from "./tasks.ts";
 
 interface EventBase {
 	seq: number;
@@ -199,6 +200,18 @@ export interface DigestChangedEvent extends EventBase {
 }
 
 /**
+ * Tasks of a captain were created or changed (docs/design/tasks.md). `tasks` holds each changed
+ * task as it is now; `ready` the ids this change made ready to start (a last blocker became done).
+ * A thread's state changes are `thread.state` events; they do not repeat here.
+ */
+export interface TaskChangedEvent extends EventBase {
+	type: "task.changed";
+	captainId: string;
+	tasks: Task[];
+	ready?: string[];
+}
+
+/**
  * A proposed command (`DigestItem.command`, DESIGN.md "Proposed commands") changed: proposed by a
  * thread, started (the user clicked Run), ended (the run's exit status came back), declined by
  * the user, or cancelled (the terminal could not be opened; the item is open again). The record
@@ -295,6 +308,7 @@ export type HelmEvent =
 	| ThreadReportEvent
 	| ThreadArchivedEvent
 	| DigestChangedEvent
+	| TaskChangedEvent
 	| ScheduleFiredEvent
 	| SettingsChangedEvent
 	| DevReloadEvent
@@ -319,6 +333,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"thread.report",
 	"thread.archived",
 	"digest.changed",
+	"task.changed",
 	"schedule.fired",
 	"settings.changed",
 	"dev.reload",

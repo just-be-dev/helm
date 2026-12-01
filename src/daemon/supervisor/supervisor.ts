@@ -1642,6 +1642,8 @@ export class Supervisor {
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
 		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];
+		const taskNote = this.taskReportNote?.(thread.id, state);
+		if (taskNote) item.task = taskNote;
 		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
 	}
 
@@ -1689,6 +1691,12 @@ export class Supervisor {
 			time: new Date().toISOString(),
 		});
 	}
+
+	/**
+	 * A line for a crew report about the thread's task (set by the tasks module): e.g. that two
+	 * tasks wait on it and the captain should mark it done once it accepts the work.
+	 */
+	taskReportNote: ((threadId: string, state: ThreadState) => string | undefined) | undefined;
 
 	/** Queue a report for a captain; it wakes the captain unless it is busy (then it is batched). */
 	addReport(captainId: string, item: ReportItem): void {

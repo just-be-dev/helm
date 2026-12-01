@@ -68,6 +68,7 @@ import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
+import { registerTaskHandlers, Tasks } from "./tasks.ts";
 import { errorMessage } from "./util.ts";
 import {
 	branchExists,
@@ -208,6 +209,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	const reg = ctx.handlers;
 	/** Serializes thread creation per captain (id allocation, crew limit, worktree). */
 	const creating = new Map<string, Mutex>();
+	// archiveThread is defined with thread.archive below; Tasks only calls it from a handler.
+	const tasks = new Tasks(ctx, sup, { archive: (thread) => archiveThread(thread, false) });
+	registerTaskHandlers(ctx, tasks);
 	/** User message ids already delivered, per captain (captain.send is idempotent on messageId). */
 	const seen = new SeenMessages();
 	seen.seedFromLog(ctx.events);
@@ -266,6 +270,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	};
 
 	const actorOf = (h: HandlerContext): Actor => (h.conn.role === "captain" ? "captain" : "user");
+	const taskActor = (h: HandlerContext): "captain" | "user" => (h.conn.role === "captain" ? "captain" : "user");
 
 	const captainInfo = (captain: Captain): CaptainInfo => {
 		const crew = store.listThreads({ captainId: captain.id, role: "crew" });
@@ -714,9 +719,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	reg.register("thread.start", async (params, h) => {
 		const captain = writableCaptain(h, params.captainId);
 		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
-		const name = requireString(params.name, "name");
-		const task = requireString(params.task, "task");
-		const kind: CrewKind = params.kind ?? "coding";
+		const taskId = params.taskId !== undefined ? requireString(params.taskId, "taskId") : undefined;
+		const planned = taskId !== undefined ? tasks.checkStart(captain, taskId, params.force === true) : undefined;
+		const name = planned && params.name === undefined ? planned.title : requireString(params.name, "name");
+		const task = planned && params.task === undefined ? planned.brief : requireString(params.task, "task");
+		const kind: CrewKind = params.kind ?? planned?.kind ?? "coding";
 		if (!CREW_KINDS.includes(kind)) throw invalidParams(`kind must be one of ${CREW_KINDS.join(", ")}`);
 		const model = params.model !== undefined ? checkModel(params.model, "model") : captain.crewModels[kind];
 		const thinking =
@@ -735,7 +742,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					`captain ${captain.id} has ${crew.length} crew threads (limit ${max}); archive finished ones first`,
 				);
 			}
-			const id = store.allocateThreadId(captain.id);
+			// Checked again under the lock: two starts of the same task race here.
+			if (planned) tasks.checkStart(captain, planned.id, true);
+			const id = planned ? planned.id : store.allocateThreadId(captain.id);
 			const number = id.slice(captain.id.length + 1);
 			const slug = slugify(name, 40);
 			// Worktree and scratch names: the slug, then `<slug>-<n>`, then `<slug>-<n>-2`, …
@@ -838,10 +847,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (worktree) created.worktree = worktree;
 			store.saveThread(created);
 			ctx.publish({ type: "thread.created", captainId: captain.id, threadId: id, thread: created });
+			tasks.started(created, taskActor(h), planned);
 			return created;
 		});
 		const delivery = await sup.deliver(thread.id, {
-			text: task,
+			text: planned ? await tasks.startBrief(planned, task) : task,
 			source: h.conn.role === "captain" ? "captain" : "user",
 		});
 		return { thread: sup.thread(thread.id), delivery };
@@ -904,9 +914,17 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.role === "captain") throw invalidParams("archive the captain with captain.archive");
 		if (thread.state === "archived") return { thread };
+		const archived = await archiveThread(thread, params.removeWorktree === true);
+		// Archiving is how a captain accepts work: the thread's active task is done.
+		await tasks.archived(archived, taskActor(h));
+		return { thread: archived };
+	});
+
+	/** Stop and archive a crew thread (optionally removing its worktree), publish `thread.archived`. */
+	async function archiveThread(thread: Thread, dropWorktree: boolean): Promise<Thread> {
 		const { dropped } = await sup.retire(thread.id, "helm");
 		if (dropped.length > 0) ctx.log.info(`${thread.id}: archived with ${dropped.length} undelivered message(s)`);
-		if (params.removeWorktree && thread.worktree) {
+		if (dropWorktree && thread.worktree) {
 			try {
 				await removeWorktree(thread.worktree.repo, thread.worktree.path);
 			} catch (error) {
@@ -926,8 +944,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		});
 		ctx.publish({ type: "thread.archived", captainId: thread.captainId, threadId: thread.id, thread: archived });
 		sup.forget(thread.id);
-		return { thread: archived };
-	});
+		return archived;
+	}
 
 	// ------------------------------------------------------------ crew worktrees
 

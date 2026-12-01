@@ -74,7 +74,8 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 			digest: { headline: "Restyle in progress", inProgress: [{ text: "Inspector" }] },
 		});
 		assert.equal(set.digest.headline, "Restyle in progress");
-		assert.ok(set.digest.inProgress[0]?.id);
+		// In progress is derived from the captain's active tasks (none yet), not written by it.
+		assert.deepEqual(set.digest.inProgress, []);
 		const changed = await h.event("digest.changed", (e) => e.captainId === "board");
 		assert.equal(changed.needsYouChanged, false);
 

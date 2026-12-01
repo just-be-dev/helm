@@ -130,6 +130,16 @@ import type {
 	SettingsSetProjectsRootParams,
 } from "./settings.ts";
 import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import type {
+	TaskGetParams,
+	TaskGetResult,
+	TaskListParams,
+	TaskListResult,
+	TaskPlanParams,
+	TaskPlanResult,
+	TaskUpdateParams,
+	TaskUpdateResult,
+} from "./tasks.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
@@ -474,9 +484,11 @@ export interface CaptainSendResult {
 export interface ThreadStartParams {
 	/** Implied for a captain connection. */
 	captainId?: string;
-	name: string;
-	task: string;
-	/** Picks the model from the captain's crew policy. Default `coding`. Ignored when `model` is set. */
+	/** Required unless `taskId` is given (then the task's title). */
+	name?: string;
+	/** The brief. Required unless `taskId` is given (then the task's brief). */
+	task?: string;
+	/** Picks the model from the captain's crew policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
 	kind?: CrewKind;
 	model?: ModelRef;
 	thinking?: ThinkingLevel;
@@ -494,6 +506,15 @@ export interface ThreadStartParams {
 	 * projectDir (or its place in the worktree; a scratch directory when the captain has no project).
 	 */
 	cwd?: string;
+	/**
+	 * Start this task (docs/design/tasks.md): the thread gets the task's id, and `name`/`task`
+	 * default to its title and brief (a "Depends on" section about its blockers is appended). A
+	 * blocked task is refused unless `force`; a task that already has a thread is refused.
+	 * Without it, a task is created for the new thread on the fly.
+	 */
+	taskId?: string;
+	/** Start the task even though some of its blockers are not done. */
+	force?: boolean;
 }
 export interface ThreadStartResult {
 	thread: Thread;
@@ -1075,6 +1096,10 @@ export interface HelmMethods {
 	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
 	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
+	"task.plan": { params: TaskPlanParams; result: TaskPlanResult };
+	"task.update": { params: TaskUpdateParams; result: TaskUpdateResult };
+	"task.list": { params: TaskListParams; result: TaskListResult };
+	"task.get": { params: TaskGetParams; result: TaskGetResult };
 	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
 	"network.report": { params: NetworkReportParams; result: NetworkReportResult };
 
@@ -1207,6 +1232,12 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// compaction). Never crew.
 	"work.recent": USER_CAPTAIN,
 	"work.summarize": USER_CAPTAIN,
+	// Tasks (docs/design/tasks.md): a captain plans and updates its own; the user reads all and may
+	// cancel or edit. Never crew.
+	"task.plan": USER_CAPTAIN,
+	"task.update": USER_CAPTAIN,
+	"task.list": USER_CAPTAIN,
+	"task.get": USER_CAPTAIN,
 	// Any Pi process whose model call failed on the network (Dispatch first of all).
 	"network.report": ALL,
 

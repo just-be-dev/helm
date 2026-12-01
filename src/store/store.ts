@@ -11,6 +11,7 @@ import type {
 	Captain,
 	CaptainDigest,
 	Digest,
+	DigestItem,
 	DigestInput,
 	NeedsYouRecord,
 	Schedule,
@@ -19,9 +20,17 @@ import type {
 	ThreadUsage,
 } from "../protocol/model.ts";
 import { LAST_REPLY_MAX_CHARS, NEEDS_YOU_HISTORY_MAX } from "../protocol/model.ts";
+import { phaseLabel, type Task, type TaskCounts, taskPhase } from "../protocol/tasks.ts";
 import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
-import { type CaptainPaths, captainPaths, type HelmPaths, threadJsonPath, threadSessionPath } from "./paths.ts";
+import {
+	type CaptainPaths,
+	captainPaths,
+	type HelmPaths,
+	taskJsonPath,
+	threadJsonPath,
+	threadSessionPath,
+} from "./paths.ts";
 import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
 
 export function emptyUsage(): ThreadUsage {
@@ -50,6 +59,12 @@ export function captainThreadId(captainId: string): string {
 	return `${captainId}-captain`;
 }
 
+/** The number after the last hyphen of an id (`helm-34` → 34), or 0. */
+function idNumber(id: string): number {
+	const n = Number(id.slice(id.lastIndexOf("-") + 1));
+	return Number.isInteger(n) ? n : 0;
+}
+
 function listDir(path: string): string[] {
 	try {
 		return readdirSync(path);
@@ -68,6 +83,7 @@ export class HelmStore {
 	readonly paths: HelmPaths;
 	private readonly captains = new Map<string, Captain>();
 	private readonly threads = new Map<string, Thread>();
+	private readonly tasks = new Map<string, Task>();
 	private readonly digests = new Map<string, Digest>();
 	/** Per captain, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
 	private readonly needsHistory = new Map<string, NeedsYouRecord[]>();
@@ -87,6 +103,7 @@ export class HelmStore {
 	load(): void {
 		this.captains.clear();
 		this.threads.clear();
+		this.tasks.clear();
 		this.digests.clear();
 		this.needsHistory.clear();
 		this.loadIssues.length = 0;
@@ -102,6 +119,46 @@ export class HelmStore {
 				if (!file.endsWith(".json")) continue;
 				const thread = this.tryRead<Thread>(join(cp.threadsDir, file));
 				if (thread) this.threads.set(thread.id, thread);
+			}
+			for (const file of listDir(cp.tasksDir)) {
+				if (!file.endsWith(".json")) continue;
+				const task = this.tryRead<Task>(join(cp.tasksDir, file));
+				if (task && typeof task.id === "string") this.tasks.set(task.id, { ...task, blockedBy: task.blockedBy ?? [] });
+			}
+		}
+		this.backfillTasks();
+	}
+
+	/**
+	 * Every crew thread has a task under its id (docs/design/tasks.md "Migration"): a thread from
+	 * before tasks gets one, `active` while the thread lives, `done` once it is archived (an
+	 * archive did not say whether the work was finished, so it counts as done). Idempotent.
+	 */
+	private backfillTasks(): void {
+		for (const thread of this.threads.values()) {
+			if (thread.role !== "crew" || this.tasks.has(thread.id) || !this.captains.has(thread.captainId)) continue;
+			const archived = thread.state === "archived";
+			const task: Task = {
+				id: thread.id,
+				captainId: thread.captainId,
+				title: thread.name,
+				brief: thread.task ?? "",
+				status: archived ? "done" : "active",
+				blockedBy: [],
+				createdBy: "migration",
+				createdAt: thread.createdAt,
+				updatedAt: thread.updatedAt,
+				startedAt: thread.createdAt,
+			};
+			if (thread.kind) task.kind = thread.kind;
+			if (archived) task.endedAt = thread.archivedAt ?? thread.updatedAt;
+			try {
+				this.saveTask(task);
+			} catch (error) {
+				this.loadIssues.push({
+					path: taskJsonPath(this.paths, task.captainId, task.id),
+					error: (error as Error).message,
+				});
 			}
 		}
 	}
@@ -181,6 +238,7 @@ export class HelmStore {
 		this.digests.delete(captainId);
 		this.needsHistory.delete(captainId);
 		for (const [id, thread] of this.threads) if (thread.captainId === captainId) this.threads.delete(id);
+		for (const [id, task] of this.tasks) if (task.captainId === captainId) this.tasks.delete(id);
 	}
 
 	/** Find a captain by id, alias, or exact name (case-insensitive), then by a former name or alias. */
@@ -214,16 +272,67 @@ export class HelmStore {
 		return this.threads.get(threadId);
 	}
 
-	/** Next crew thread id for a captain: `<captainId>-<n>`, n one more than the highest used. */
+	/**
+	 * Next task (and crew thread) id for a captain: `<captainId>-<n>`, n one more than the highest
+	 * used by its threads and tasks. A task's thread gets the task's id, so they share one space.
+	 */
 	allocateThreadId(captainId: string): string {
 		const prefix = `${captainId}-`;
 		let max = 0;
-		for (const thread of this.threads.values()) {
-			if (thread.captainId !== captainId || !thread.id.startsWith(prefix)) continue;
-			const n = Number(thread.id.slice(prefix.length));
+		const consider = (owner: string, id: string): void => {
+			if (owner !== captainId || !id.startsWith(prefix)) return;
+			const n = Number(id.slice(prefix.length));
 			if (Number.isInteger(n) && n > max) max = n;
-		}
+		};
+		for (const thread of this.threads.values()) consider(thread.captainId, thread.id);
+		for (const task of this.tasks.values()) consider(task.captainId, task.id);
 		return `${prefix}${max + 1}`;
+	}
+
+	/** Same as `allocateThreadId`: tasks and threads share the id space. */
+	allocateTaskId(captainId: string): string {
+		return this.allocateThreadId(captainId);
+	}
+
+	// ------------------------------------------------------------ tasks
+
+	/** A captain's tasks (or every captain's), oldest first. */
+	listTasks(filter: { captainId?: string } = {}): Task[] {
+		return [...this.tasks.values()]
+			.filter((t) => !filter.captainId || t.captainId === filter.captainId)
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || idNumber(a.id) - idNumber(b.id));
+	}
+
+	getTask(taskId: string): Task | undefined {
+		return this.tasks.get(taskId);
+	}
+
+	saveTask(task: Task): Task {
+		writeJsonAtomic(taskJsonPath(this.paths, task.captainId, task.id), task);
+		this.tasks.set(task.id, task);
+		return task;
+	}
+
+	/** Shallow-merge a patch into a task (an `undefined` value removes the field), bump `updatedAt`, save. */
+	updateTask(taskId: string, patch: Partial<Omit<Task, "id" | "captainId">>): Task {
+		const task = this.tasks.get(taskId);
+		if (!task) throw new Error(`task ${taskId} not found`);
+		const next: Task = { ...task, ...patch, updatedAt: new Date().toISOString() };
+		for (const key of Object.keys(next) as (keyof Task)[]) if (next[key] === undefined) delete next[key];
+		return this.saveTask(next);
+	}
+
+	/** A captain's open tasks counted by phase (done and cancelled left out), or undefined when none. */
+	taskCounts(captainId: string): TaskCounts | undefined {
+		const counts: TaskCounts = {};
+		let any = false;
+		for (const task of this.tasks.values()) {
+			if (task.captainId !== captainId || task.status === "done" || task.status === "cancelled") continue;
+			const phase = taskPhase(task, (id) => this.tasks.get(id), this.threads.get(task.id));
+			counts[phase] = (counts[phase] ?? 0) + 1;
+			any = true;
+		}
+		return any ? counts : undefined;
 	}
 
 	/** Session file path for a thread (the directory is created; Pi creates the file). */
@@ -273,11 +382,27 @@ export class HelmStore {
 		const digest = options.fromCaptain
 			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId))
 			: normalizeDigest(input);
+		// In progress is helmd's: the captain's active tasks (docs/design/tasks.md §5).
+		digest.inProgress = this.derivedInProgress(captainId);
 		const cp = this.captainPaths(captainId);
 		writeJsonAtomic(cp.digestJson, digest);
 		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));
 		this.digests.set(captainId, digest);
 		return digest;
+	}
+
+	/** The digest's "In progress": one item per active task (title, phase unless running, task id). */
+	derivedInProgress(captainId: string): DigestItem[] {
+		return this.listTasks({ captainId })
+			.filter((t) => t.status === "active")
+			.map((t) => {
+				const phase = taskPhase(t, (id) => this.tasks.get(id), this.threads.get(t.id));
+				return {
+					id: `task-${t.id}`,
+					text: phase === "running" ? t.title : `${t.title} (${phaseLabel(phase)})`,
+					threadId: t.id,
+				};
+			});
 	}
 
 	/** Re-render the captain's DIGEST.md (its heading is the name, so after a rename). */
@@ -331,6 +456,8 @@ export class HelmStore {
 		};
 		if (captain.alias) entry.alias = captain.alias;
 		if (own?.state === "interrupted" && own.waitingForNetwork) entry.captainWaitingForNetwork = true;
+		const taskCounts = this.taskCounts(captain.id);
+		if (taskCounts) entry.taskCounts = taskCounts;
 		return entry;
 	}
 
