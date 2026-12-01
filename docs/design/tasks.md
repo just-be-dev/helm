@@ -7,10 +7,10 @@ tasks will be available for the captain to pick up. I should be able to see task
 started yet."
 
 **Recommendation.** A **task** is a unit of crew work that helmd stores, and its id is the id
-threads have today (`helm-34`). A task has at most one thread, under the same id, and the id
-never changes: a retry is a new **attempt** of the same task (a fresh session in a new worktree
-that starts from the previous attempt's branch), not a new id. Tasks are per captain. A task's dependencies are other tasks
-of the same captain, and only **done** unblocks them. The captain, not the crew, marks a task
+threads have today (`helm-34`). A task has at most one thread, under the same id. Helm has no
+retry mechanism: when work goes wrong, the captain tells the thread what to do with crew_send
+(for example, reset its worktree and start over). Tasks are per captain. A task's dependencies
+are other tasks of the same captain, and only **done** unblocks them. The captain, not the crew, marks a task
 done, after accepting (and merging, if its rules say so) the work. The captain gets three new
 tools (`task_plan`, `task_update`, `task_list`), and `crew_start` gains `taskId`. helmd never
 starts work by itself in the MVP. The digest's `inProgress` is derived from active tasks. The
@@ -65,23 +65,15 @@ interface Task {
   blockedBy: string[];      // task ids of the same captain
   parent?: string;          // grouping: a task with children (an "epic"); display only in the MVP
   kind?: CrewKind; model?: ModelRef; thinking?: ThinkingLevel;   // hints for the run
-  attempts: Attempt[];      // oldest first; empty until started. The last one is current.
   outcome?: string;         // one line, set on done/cancelled
   createdBy: "captain" | "user" | "migration";
   createdAt: string; updatedAt: string; startedAt?: string; endedAt?: string;
 }
-interface Attempt {
-  n: number;                // 1, 2, …: shown as "attempt 2", never part of an id
-  worktree?: WorktreeInfo;  // this attempt's worktree and branch
-  sessionFile: string;      // this attempt's Pi session
-  startedAt: string; endedAt?: string;
-  endState?: ThreadState;   // how it ended: error, interrupted, stopped, …
-}
 ```
 
-The crew thread `helm-34` is the task's live execution: its `worktree` and `sessionFile` are the
-current attempt's. The id stays the same across attempts, so `Thread` needs no `taskId`. A crew
-thread's id *is* its task id.
+A task is started when a crew thread with its id exists. That thread holds what it does today
+(worktree, branch, session, state), so `Task` does not copy it and `Thread` needs no `taskId`: a
+crew thread's id *is* its task id.
 
 Helm stores only four statuses. What the user sees is a **phase** that helmd derives from the
 dependencies and from the state of the task's thread, so the two never disagree:
@@ -92,7 +84,7 @@ dependencies and from the state of the task's thread, so the two never disagree:
 | `pending` | `ready` | Every `blockedBy` task is `done`, or there are none. |
 | `active` | `running`, `needs_input`, `stopped` | From the thread (`interrupted` counts as running). |
 | `active` | `reported` | The thread is `idle` after a report, so the captain should review it. |
-| `active` | `failed` | The thread is `error`. The captain retries it or cancels the task. |
+| `active` | `failed` | The thread is `error`. The captain sends it a message or cancels the task. |
 | `done` / `cancelled` | the same | Terminal, until the task is reopened. |
 
 ```mermaid
@@ -102,14 +94,14 @@ stateDiagram-v2
     blocked --> ready: last blocker done
     ready --> blocked: blocker added or reopened
   }
-  pending --> active: crew_start taskId (thread helm-34, attempt 1)
+  pending --> active: crew_start taskId (thread helm-34)
   state active {
     running --> reported: run settles
     running --> needs_input: ask_captain
     running --> failed: error
     needs_input --> running: crew_send
     reported --> running: crew_send
-    failed --> running: crew_send, or retry (attempt 2, new worktree)
+    failed --> running: crew_send
   }
   active --> done: task_update done / crew_archive
   pending --> cancelled: task_update cancelled
@@ -120,20 +112,16 @@ stateDiagram-v2
 
 **Decisions.**
 
-- **One id per task, retries are attempts.** A task has one thread with the same id, so
-  `crew_send helm-34` works as it does now. A retry (`crew_start { taskId, retry: true }`) keeps
-  the id and adds an attempt. helmd stops the old Pi child if one is left, keeps the old worktree
-  untouched, and creates a new worktree on branch `helm/<captain>/<slug>-2`. That branch starts
-  from the last commit of the previous attempt's branch (or `baseBranch` with `fromScratch:
-  true`). The attempt gets a fresh session (`sessions/helm-34.attempt-2.jsonl`; the file name is
-  internal, and the old session file stays readable). Its first message is the task brief plus a
-  `[helm]` note: which attempt this is, how the previous one ended, its branch, and the path of
-  its old worktree, so it can salvage uncommitted changes. `worktree: "continue"` reuses the
-  current worktree instead, for when only the session broke and the checkout is fine. This covers
-  the helm-24 → helm-27 case without a new id or a hand-written resume brief. We rejected two
-  alternatives. Fractional run ids (`helm-34.2`) add a second kind of id that every parser and
-  chip has to know. A new task that supersedes the old one spends a new id on the same piece of
-  work.
+- **One task, one thread, no retry machinery.** `crew_send helm-34` works as it does now. A
+  thread that failed, was interrupted, or went the wrong way still takes messages, and helmd
+  already resumes interrupted threads after a restart. So the captain handles it in words: "your
+  last run hit an error, continue", or "reset your worktree to the branch head and start over
+  with this approach". The thread keeps its worktree, branch and context, and the model decides
+  what to keep. In the rare case where a thread cannot go on at all (its session is broken, as
+  with helm-24), the captain cancels the task and plans a replacement, pointing the dependents at
+  the new task with `task_update`. That is what happened with helm-24 → helm-27, and it is rare
+  enough to stay manual. The attempts of v2 (a new worktree per retry under the same id) were
+  dropped as more mechanism than the problem needs.
 - **Captains do not share tasks.** A task belongs to one captain, and its `blockedBy` ids must be
   that captain's. Ids are globally unique anyway (prefixed by the captain), so cross-captain
   dependencies can come later without migration.
@@ -145,7 +133,7 @@ stateDiagram-v2
   Only `done` unblocks. A `cancelled` blocker keeps its dependents blocked, and helmd tells the
   captain to re-plan.
 - **Ids.** `allocateTaskId` = the highest integer suffix over the captain's tasks *and* crew
-  threads, plus one. Attempts never allocate an id. Ids keep their current shape
+  threads, plus one. Ids keep their current shape
   (`<captain>-<n>`), so `THREAD_ID` in `src/daemon/work/summarize.ts:197`, mention parsing and the
   app's chips need no change. Tasks are never deleted (cancel instead).
 
@@ -156,8 +144,7 @@ stateDiagram-v2
   (ids, cycles, limits), then writes the files. If helmd crashes in the middle, the plan is
   partial but every file in it is valid. The tool result lists what was created.
 - **Backfill.** On every start, `Store.load` makes sure each crew thread has a task (idempotent):
-  `id = thread.id`, `title = name`, `brief = task`, `kind`, one attempt from the
-  thread's `worktree` and `sessionFile`, `createdBy: "migration"`. A non-archived thread becomes `active`. An archived one
+  `id = thread.id`, `title = name`, `brief = task`, `kind`, `createdBy: "migration"`. A non-archived thread becomes `active`. An archived one
   becomes `done` with `endedAt = archivedAt`. Today's archive does not say whether work was
   finished or abandoned, so treating it as done is the safe reading. helm-24 and helm-27
   stay two tasks.
@@ -165,8 +152,7 @@ stateDiagram-v2
   `thread.*` method takes the same ids. A `crew_start` without `taskId` creates an `active`
   task on the fly, so a captain that never plans still gets a task per thread. `DigestItem.threadId`
   and the app's thread chips work as before, because the thread's id is the task id. An older
-  helmd ignores `tasks/`, so a downgrade is safe (a thread on its second attempt then simply
-  shows the current attempt's worktree and session). Protocol changes are additive
+  helmd ignores `tasks/`, so a downgrade is safe. Protocol changes are additive
   (new methods, optional fields), so there is no `PROTOCOL_VERSION` bump.
 
 ## 3. Captain tools and wake-ups
@@ -174,9 +160,9 @@ stateDiagram-v2
 | Tool → method | Does |
 | --- | --- |
 | `task_plan` → `task.plan` | Creates many tasks in one call: `[{ key?, title, brief, kind?, blockedBy?: (id or key)[], parent? }]`. `key` lets tasks in the same plan refer to each other before they have ids. Rejects unknown ids, other captains' ids, self-dependencies and cycles (a DFS over existing tasks plus the new edges). Returns the ids, and which tasks are ready. |
-| `task_update` → `task.update` | Edits title, brief, hints, `parent`, `addBlockedBy` / `removeBlockedBy` (cycle-checked), or sets `status` (`done`, `cancelled`, `pending` to reopen) with an `outcome`. `done` archives the task's thread (its worktrees are kept). `cancelled` stops it. Returns the tasks this made ready. |
-| `task_list` → `task.list` | The captain's tasks grouped by phase, with blockers, attempts and branches. Done and cancelled tasks only with `includeDone`. |
-| `crew_start { taskId }` → `thread.start { taskId }` | Starts the task's thread (attempt 1). Its brief is the task brief plus a helmd-written "Depends on" section that lists each blocker's title, branch, merged or not, and report file. Refuses to start a blocked task unless `force` is set. `retry: true` starts the next attempt under the same id (new worktree from the last branch; `worktree: "continue"` or `fromScratch: true` to change that). Without `taskId` it creates a task on the fly, as above. |
+| `task_update` → `task.update` | Edits title, brief, hints, `parent`, `addBlockedBy` / `removeBlockedBy` (cycle-checked), or sets `status` (`done`, `cancelled`, `pending` to reopen) with an `outcome`. `done` archives the task's thread (its worktree is kept). `cancelled` stops it. Returns the tasks this made ready. |
+| `task_list` → `task.list` | The captain's tasks grouped by phase, with blockers and branches. Done and cancelled tasks only with `includeDone`. |
+| `crew_start { taskId }` → `thread.start { taskId }` | Starts the task's thread, under the task's id. Its brief is the task brief plus a helmd-written "Depends on" section that lists each blocker's title, branch, merged or not, and report file. Refuses to start a blocked task unless `force` is set. A task that already has a thread is refused: use crew_send. Without `taskId` it creates a task on the fly, as above. |
 | `crew_archive` | Unchanged for the caller. It now also sets the task done, or cancelled with `outcome: "cancelled"`. |
 
 **"Available for the captain to pick up".** helmd recomputes readiness on every change to a
@@ -218,13 +204,12 @@ tasks for work items.
 
 **Phase 1, CLI.** `helm tasks [captain] [--all] [--json]` groups tasks by phase: needs attention
 (needs_input, failed, reported), running, ready, blocked (`after helm-40, helm-41`), and recently
-done. `helm task <id>` shows the brief, dependencies (both directions) and attempts.
+done. `helm task <id>` shows the brief, dependencies (both directions) and its thread.
 
 **Phase 2, app.** In the captain pane, a **Tasks** section replaces "In progress" and the flat
 "Threads" list (the captain's own thread moves into the header):
 
-- Groups as in the CLI. Each row shows an id chip, title, phase dot, kind, and "attempt 2"
-  when there was a retry. A blocked row has "after helm-40" chips, colored by the blocker's phase.
+- Groups as in the CLI. Each row shows an id chip, title, phase dot and kind. A blocked row has "after helm-40" chips, colored by the blocker's phase.
   Clicking a chip scrolls to the blocker. Children of a `parent` are indented under it. Done
   tasks are collapsed to the last 10.
 - Clicking a started task opens its thread, as thread chips do today. Clicking one not started opens
@@ -240,7 +225,7 @@ screen (the list with chips scales better and is cheaper to build). Adding, edit
 to reorder in the app (needs an `order` field). Cross-captain dependencies. Auto-start.
 
 **Protocol.** New methods `task.plan`, `task.update`, `task.list`, `task.get` (captain: its own
-tasks; cli: all; crew: none), optional `taskId`, `retry`, `worktree` and `fromScratch` on `ThreadStartParams`, and an event
+tasks; cli: all; crew: none), optional `taskId` and `force` on `ThreadStartParams`, and an event
 `task.changed { captainId, tasks, ready? }` that the app and Dispatch subscribe to. The app mirrors
 `Task` in `app/src/protocol.rs` with `#[serde(default)]`.
 
@@ -264,29 +249,24 @@ freely.
 
 | Phase | Scope | Size |
 | --- | --- | --- |
-| **1. Core (MVP)** | `Task` types, `tasks/` store and backfill, id allocator, `task.*` handlers with cycle check, `thread.start { taskId, retry, force }` with attempts (new worktree from the last branch) and the "Depends on" section, done on archive, report lines and the `tasks` wake item, derived `inProgress`, the three captain tools, prompt and template, `helm tasks` / `helm task`. Tests with `FakePiWorld`. | ~1,800 lines with tests. One coding thread, 2–3 days. |
+| **1. Core (MVP)** | `Task` types, `tasks/` store and backfill, id allocator, `task.*` handlers with cycle check, `thread.start { taskId, force }` with the "Depends on" section, done on archive, report lines and the `tasks` wake item, derived `inProgress`, the three captain tools, prompt and template, `helm tasks` / `helm task`. Tests with `FakePiWorld`. | ~1,500 lines with tests. One coding thread, about 2 days. |
 | **2. App** | Tasks section, task sheet, blocker chips, sidebar counts, Start and Cancel, `task.changed` handling, sample scene. | ~800 lines of Rust. 1–2 days. |
 | 3. Later | Auto-start with `maxActive`, a global view, graph, add/edit/reorder in the app, cross-captain dependencies, parent roll-up (a parent is done when its children are). | — |
 
 Risks: captains forget to mark tasks done, which stalls plans (mitigated by the report line and
 the "reported" phase in the UI). The digest's `inProgress` stops being something the captain
-controls. A retry's new worktree costs disk space and leaves the old one for `helm worktrees
---remove` to clean up.
+controls.
 
 ## Open questions for the user
 
 1. **What makes a task "done"?** *Recommended: the captain accepts it* (`task_update done` or
    `crew_archive`). The alternative is "the crew run reported", which is automatic but unblocks
    dependents on unreviewed or unmerged work.
-2. **Retries.** *Recommended: same id, new attempt.* By default the retry gets a new worktree
-   that starts from the previous attempt's branch, and the old worktree is kept for salvage.
-   The alternatives: continue in the same worktree (available as an option), or start a new
-   task that supersedes the old one.
-3. **Should helmd start ready tasks by itself?** *Recommended: not in the MVP.* The captain is
+2. **Should helmd start ready tasks by itself?** *Recommended: not in the MVP.* The captain is
    told and chooses. A per-captain auto-start with a limit on active tasks comes in phase 3.
-4. **What can the user do from the app in phase 2?** *Recommended: view, Start and Cancel.*
+3. **What can the user do from the app in phase 2?** *Recommended: view, Start and Cancel.*
    Adding, editing and reordering go through the captain in chat until phase 3.
-5. **Should the digest's "In progress" come from tasks?** *Recommended: yes*, derived by helmd,
+4. **Should the digest's "In progress" come from tasks?** *Recommended: yes*, derived by helmd,
    with the captain keeping the headline, needs-you items and done.
-6. **Dependencies across captains?** *Recommended: not now.* Ids are already global, so they can
+5. **Dependencies across captains?** *Recommended: not now.* Ids are already global, so they can
    be added later without migration.
