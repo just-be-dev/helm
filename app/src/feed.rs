@@ -993,6 +993,36 @@ pub(crate) static FOLD: Icon = Icon {
     body: r#"<path d="M5.5 2.5L8 5L10.5 2.5M5.5 13.5L8 11L10.5 13.5M3 8H13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// A needs-you item's design doc (an artifact link): a page with a folded corner and two lines.
+pub(crate) static DOC: Icon = Icon {
+    name: "helm-doc",
+    view: 16.0,
+    body: r#"<path d="M9.5 2.5H4.5C4.22 2.5 4 2.72 4 3V13C4 13.28 4.22 13.5 4.5 13.5H11.5C11.78 13.5 12 13.28 12 13V5L9.5 2.5ZM9.5 2.5V5H12M6 8.5H10M6 11H10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+/// A needs-you item's web link (a PR, say): an arrow leaving a square, for the browser.
+pub(crate) static EXTERNAL: Icon = Icon {
+    name: "helm-external",
+    view: 16.0,
+    body: r#"<path d="M6.5 3H3.5C3.22 3 3 3.22 3 3.5V12.5C3 12.78 3.22 13 3.5 13H12.5C12.78 13 13 12.78 13 12.5V9.5M9.5 3H13V6.5M13 3L7.5 8.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The icon action that opens a needs-you item's `link`, or None when it has none that opens: a
+/// `helm://artifact/…` link opens the artifact panel (a document icon, "Open design doc: <title>"
+/// once the artifact's title is known), an http(s) link the browser (an external-link icon). The
+/// same path as a link clicked in a message (`App::open_link`).
+pub(crate) fn link_action(s: &App, k: &Kit, key: impl Into<String>, link: Option<&str>) -> Option<El> {
+    let url = link.map(str::trim).filter(|l| !l.is_empty())?.to_string();
+    let (icon, label, help) = if let Some(t) = crate::artifacts::parse_link(&url) {
+        let label = s.artifacts.known(&t).map_or_else(|| "Open link".to_string(), |a| format!("Open design doc: {}", a.title));
+        (&DOC, label.clone(), label)
+    } else if url.starts_with("https://") || url.starts_with("http://") {
+        (&EXTERNAL, "Open link".to_string(), format!("Open link: {url}"))
+    } else {
+        return None;
+    };
+    Some(icon_action(icon, label, help).on_press(move |s: &mut App| s.open_link(&url)).build(k).key(key.into()))
+}
+
 /// Opacity of a card's icon actions at rest; 1 while the card is hovered or focused within.
 const ICONS_AT_REST: f32 = 0.6;
 
@@ -1220,8 +1250,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
             .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
             .build(k)
             .key(format!("{key}-fold"));
-        let acts = header_actions(format!("{key}-actions")).child(fold);
-        return col().key(key.clone()).w_full().child(view::needs_card(s, k, format!("{key}-card"), d, card, Some(acts)));
+        return col().key(key.clone()).w_full().child(view::needs_card(s, k, format!("{key}-card"), d, card, vec![fold]));
     }
     let _ = open;
     let first = card.items.first();
@@ -1387,6 +1416,8 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     let quiet = s.need.as_ref().filter(|p| p.quiet && p.captain_id == n.captain_id && p.item_id == n.item.id);
     let sending = quiet.is_some_and(|p| p.sending);
     let age = n.state_label(now);
+    // The item's design doc or web link, first among the header icons.
+    let link = link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
     let head = |mark: &'static str, ink: Color, acts: Vec<El>| {
         row()
             .w_full()
@@ -1412,7 +1443,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key(format!("{key}-copy"));
-        r = r.child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, vec![copy])).child(
+        r = r.child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, link.into_iter().chain([copy]).collect())).child(
             text(cmd.command.clone())
                 .key(format!("{key}-code"))
                 .font(k.ty.small.mono())
@@ -1467,7 +1498,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     }
     if n.answered() {
         let said = needs::answer_text(n.item);
-        return r.child(head("✓", k.c.success.icon, Vec::new())).child(
+        return r.child(head("✓", k.c.success.icon, link.into_iter().collect())).child(
             ui::line(text(format!("you answered: {said} · waiting for {}", n.captain_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0),
         );
     }
@@ -1478,7 +1509,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .build(k)
             .key(format!("{key}-thread"))
     });
-    r = r.child(head("⚑", k.c.warning.icon, open.into_iter().collect()));
+    r = r.child(head("⚑", k.c.warning.icon, link.into_iter().chain(open).collect()));
     let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
     for (i, o) in n.item.options.iter().enumerate().take(4) {
         let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
@@ -1904,6 +1935,31 @@ mod tests {
         click(&mut rt, "feed-g1-thread-docs-2");
         assert_eq!(rt.state.thread.as_ref().map(|t| t.id.as_str()), Some("docs-2"));
         assert!(!rt.state.feed.is_open("g1"), "the chip does not also expand the row");
+    }
+
+    /// A needs-you item with a design doc: a document icon in the pinned row's header and in the
+    /// opened card's, named after the artifact, that opens the artifact panel; a web link gets an
+    /// external-link icon that opens the browser.
+    #[test]
+    fn a_needs_you_link_is_a_header_icon_that_opens_it() {
+        let mut rt = scene(crate::sample::feed_cards);
+        for key in ["need-board-n1-link", "feed-f6-card-link-n1", "need-board-n2-link"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.matches("Open design doc: Why checkout flakes").count() >= 2, "both icons are named after the doc (label and tooltip)");
+        assert!(a11y.contains("\"Open link\""), "the answered item's PR");
+        assert!(rt.find("need-ops-n-7-link").is_none(), "a proposed command has no link");
+        click(&mut rt, "feed-f6-card-link-n1");
+        let t = rt.state.artifacts.panel.as_ref().and_then(|p| p.target.clone()).expect("the artifact panel opened");
+        assert_eq!((t.captain_id.as_str(), t.id.as_str()), ("board", "checkout-flake"));
+        assert!(rt.find("feed-f6-card").is_some(), "the click is the icon's own: the card stays open");
+        let mut rt = scene(crate::sample::feed);
+        click(&mut rt, "need-board-n1-link");
+        assert!(rt.state.artifacts.panel.is_some(), "the pinned row's icon opens the panel too");
+        let mut rt = scene(crate::sample::feed);
+        click(&mut rt, "need-board-n2-link");
+        assert_eq!(crate::links::take_opened(), ["https://github.com/acme/shop/pull/12"]);
     }
 
     #[test]

@@ -295,11 +295,13 @@ pub fn feed(s: &mut App) {
     let status = s.status.as_mut().expect("proposed() sets status");
     status.captains[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
+          "link": "helm://artifact/board/checkout-flake",
           "options": [
             { "label": "Merge it", "description": "squash into main; board-3's worktree is archived" },
             { "label": "Wait for the release", "description": "keep the branch; merge on Monday" }
           ] },
         { "id": "n2", "text": "Approve $40 of CI minutes for the e2e matrix this week?", "askedAt": ago(3000),
+          "link": "https://github.com/acme/shop/pull/12",
           "answer": { "text": "yes, but cap it at $40", "answeredAt": ago(240), "messageId": "a-1", "by": "helm-app" } }
     ]))
     .unwrap();
@@ -339,7 +341,8 @@ pub fn feed(s: &mut App) {
                        "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2)." } },
         { "entryId": "f6", "timestamp": ago(1260), "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
           "details": { "captainId": "board", "captainName": "Board", "seq": 89, "added": ["n1"],
-                       "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }] } },
+                       "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3",
+                                   "link": "helm://artifact/board/checkout-flake" }] } },
         { "entryId": "f7", "timestamp": ago(900), "role": "user", "text": "what's everyone working on?" },
         { "entryId": "f8", "timestamp": ago(896), "role": "assistant", "text": "", "toolCalls": ["helm_status"] },
         { "entryId": "f9", "timestamp": ago(895), "role": "tool", "toolName": "helm_status", "text": "3 captains, 2 running" },
@@ -391,8 +394,8 @@ pub fn feed_long(s: &mut App) {
 }
 
 /// Today's cards of `feed` only, with the needs-you row opened into its card: a conversation
-/// card (Reply / Show full reply / Open thread in its header), a needs-you card (Fold) and the
-/// pinned command cards (Copy). Snapped tall so the whole talk card shows.
+/// card (Reply / Show full reply / Open thread in its header), a needs-you card (its design doc
+/// and Fold) and the pinned cards (the items' design doc and PR links, Copy). Snapped tall so the whole talk card shows.
 pub fn feed_cards(s: &mut App) {
     feed(s);
     s.items.retain(|i| i.entry_id.starts_with('f') && !["f7", "f8", "f9", "f10", "f10a", "f11", "f12"].contains(&i.entry_id.as_str()));

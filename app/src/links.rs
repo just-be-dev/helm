@@ -52,6 +52,12 @@ pub fn open(url: &str) {
     }
 }
 
+/// The destinations [`open`] was given in this test thread since the last call.
+#[cfg(test)]
+pub(crate) fn take_opened() -> Vec<String> {
+    OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
 #[cfg(test)]
 thread_local! {
     static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -85,7 +91,7 @@ mod tests {
     }
 
     fn opened() -> Vec<String> {
-        OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))
+        take_opened()
     }
 
     /// A few frames, so the transcript has scrolled to its newest message.

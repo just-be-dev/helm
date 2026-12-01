@@ -546,10 +546,13 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
             _ => n.state_label(now),
         };
         let verb = if n.item.command.is_some() { "Review the command from" } else { "Answer" };
+        let key = format!("need-{}-{}", n.captain_id, n.item.id);
+        let link = crate::feed::link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
         let r = row()
-            .key(format!("need-{}-{}", n.captain_id, n.item.id))
+            .key(key.clone())
             .role("button")
             .label(format!("{verb} {}: {}", n.captain_name, n.item.text))
+            .hover_group()
             .focusable(true)
             .w_full()
             .gap(10.0)
@@ -570,6 +573,7 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
                     .grow(1.0)
                     .shrink(),
             )
+            .children(link.map(|l| crate::feed::header_actions(format!("{key}-icons")).child(l)))
             .child(
                 text(one_line(&right, 48))
                     .font(k.ty.small)
@@ -718,6 +722,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .build(k)
             .key("need-go-captain"),
     );
+    actions = actions.children(crate::feed::link_action(s, k, "need-link", item.link.as_deref()));
     if tid.is_some() {
         actions = actions.child(
             Button::new("Open thread")
@@ -1042,7 +1047,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             let card = needs::card(&d, s.needs_live())?;
-            Some(needs_card(s, k, key, &d, &card, None))
+            Some(needs_card(s, k, key, &d, &card, Vec::new()))
         }
         "helm-answer" => {
             // The answer shows inside its card; this marks when (dispatch_pane hides it right
@@ -1094,8 +1099,10 @@ pub(crate) fn state_mark(k: &Kit, state: ItemState) -> (&'static str, Color) {
 }
 
 /// A `helm-needs-you` card: each item with its state now (`needs::card`). Bordered and loud while
-/// something is open; quiet once nothing is. `acts` (the feed's Fold) sits right of the title.
-pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card, acts: Option<El>) -> El {
+/// something is open; quiet once nothing is. Right of the title, the header icons: one per
+/// distinct link of its items (a design doc or a web page, `feed::link_action`), then `acts` (the
+/// feed's Fold).
+pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, card: &needs::Card, acts: Vec<El>) -> El {
     let open = card.state == ItemState::Open;
     let (head_ink, border) = match card.state {
         ItemState::Open => (k.c.warning.icon, k.c.warning.icon.alpha(0.5)),
@@ -1107,8 +1114,12 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
     let commands_only = card.items.iter().all(|i| d.items.iter().any(|x| x.id == i.id && x.command.is_some()));
     let title = if open && commands_only { format!("{} proposes a command", d.captain_name) } else { card.title.clone() };
     let ink = if open { k.c.text_base } else { k.c.text_muted };
-    let head =
-        row().w_full().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(title).font(k.ty.ui_medium).color(ink)).grow(1.0)).children(acts);
+    let mut icons = needs_links(s, k, &key, d, card);
+    icons.extend(acts);
+    let mut head = row().w_full().gap(8.0).center_y().child(dot(head_ink)).child(ui::line(text(title).font(k.ty.ui_medium).color(ink)).grow(1.0));
+    if !icons.is_empty() {
+        head = head.child(crate::feed::header_actions(format!("{key}-actions")).children(icons));
+    }
     let mut c = col().key(key.clone()).w_full().gap(6.0).px(16.0).py(12.0).radius(12.0).border(1.0, border).hover_group().child(head);
     for item in &card.items {
         // A proposed command draws as its command card, with its state now (`command.rs`).
@@ -1170,6 +1181,20 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
         c = c.child(block);
     }
     c
+}
+
+/// A needs-you card's link icons: one per distinct link of its items, in their order.
+fn needs_links(s: &App, k: &Kit, key: &str, d: &NeedsYouDetails, card: &needs::Card) -> Vec<El> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut icons = Vec::new();
+    for item in &card.items {
+        let link = d.items.iter().find(|x| x.id == item.id).and_then(|x| x.link.as_deref()).map(str::trim);
+        if let Some(l) = link.filter(|l| !seen.contains(l)) {
+            seen.push(l);
+            icons.extend(crate::feed::link_action(s, k, format!("{key}-link-{}", item.id), Some(l)));
+        }
+    }
+    icons
 }
 
 /// The quiet line a `helm-answer` leaves in the transcript: when the user answered, pointing at
@@ -1615,7 +1640,8 @@ fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::Dige
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
             .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
-        if let Some(DigestTarget::Thread(tid)) = DigestTarget::of(item) {
+        // The thread's chip even when a link wins the item's own click (`DigestTarget::of`).
+        if let Some(tid) = item.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string) {
             let name = s.thread_name(captain_id, &tid);
             let target = DigestTarget::Thread(tid.clone());
             line = line.child(
@@ -1634,6 +1660,9 @@ fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::Dige
                     .on_press(move |s: &mut App| s.open_digest_item(&target))
                     .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate().shrink()),
             );
+        }
+        if let Some(l) = crate::feed::link_action(s, k, format!("captain-need-link-{}", item.id), item.link.as_deref()) {
+            line = line.hover_group().child(crate::feed::header_actions(format!("captain-need-icons-{}", item.id)).child(l));
         }
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
