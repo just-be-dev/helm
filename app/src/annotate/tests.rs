@@ -291,7 +291,7 @@ fn the_panel_comments_on_a_selection() {
     let n = notes(&rt);
     assert!(!n.sending);
     assert_eq!(n.drafts().count(), 0);
-    assert!(n.sent_note.as_deref().unwrap().contains("busy"), "{:?}", n.sent_note);
+    assert!(n.sent_note.as_ref().unwrap().text.contains("busy"), "{:?}", n.sent_note);
     assert!(rt.find("comments-send").is_none());
     assert!(rt.find(&format!("comment-{}-sent", c.id)).is_none(), "sent comments wait, folded");
     press(&mut rt, "comments-earlier-toggle");

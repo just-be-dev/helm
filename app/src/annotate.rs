@@ -302,8 +302,8 @@ pub struct Notes {
     pub composer: Option<Composer>,
     pub sending: bool,
     pub error: Option<String>,
-    /// What the last send did ("Sent 2 comments to …").
-    pub sent_note: Option<String>,
+    /// What the last send did ("Sent 2 comments to …"), for a few seconds (`notice.rs`).
+    pub sent_note: Option<crate::notice::Notice>,
     /// The comment last pressed (its card or its passage): its passage draws as the current
     /// highlight and its card stands out.
     pub current: Option<String>,
@@ -559,7 +559,7 @@ impl App {
         for c in r.sent {
             notes.upsert(c);
         }
-        notes.sent_note = Some(note);
+        notes.sent_note = Some(crate::notice::Notice::success(note));
     }
 
     /// A comment's card pressed: its passage becomes the current highlight, scrolled to.
@@ -766,7 +766,11 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
         c = c.child(ui::para(text(e.clone()).key("comment-error").font(k.ty.small).color(k.c.danger.icon)));
     }
     if let Some(note) = &n.sent_note {
-        c = c.child(ui::para(text(note.clone()).key("comment-sent").font(k.ty.small).color(k.c.text_muted)));
+        c = c.child(crate::notice::line(k, "comment-sent", note, |s: &mut App| {
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.notes.sent_note = None;
+            }
+        }));
     }
     Some(c)
 }

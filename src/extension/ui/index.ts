@@ -359,7 +359,7 @@ async function answerNeed(
 	const result = await ui.client().request("needsYou.answer", params);
 	// The overlay and the widget update from the digest.changed event that follows.
 	const kept = result.send.delivery === "waiting" ? " (kept for its next run)" : "";
-	return `Sent to ${entry.captainName}${kept}. It shows as answered until ${entry.captainName} resolves it.`;
+	return `Sent to ${entry.captainName}${kept}.`;
 }
 
 /**

@@ -172,7 +172,7 @@ mod tests {
         s.attachments.add("shot.png", std::sync::Arc::from(png), Some((4, 3)), None).unwrap();
         // What came from helmd, to be dropped.
         s.captains.insert("board".into(), Default::default());
-        s.need_sent = Some("Sent to Board".into());
+        s.notice = Some(crate::notice::Notice::success("Sent to Board."));
 
         assert!(crate::on_key(&mut s, &cmd_r(), &mut tx), "⌘R is taken");
         assert_eq!(crate::refresh::footer_note(&s), Some(("Reloading…".into(), false)));
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(s.need.as_ref().map(|p| p.item_id.as_str()), Some("n1"));
         assert_eq!(s.attachments.len(), 1);
         assert!(s.captains.is_empty(), "caches are dropped");
-        assert!(s.need_sent.is_none());
+        assert!(s.notice.is_none());
     }
 
     #[test]

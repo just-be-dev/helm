@@ -27,6 +27,7 @@ mod lightbox;
 mod links;
 mod mention;
 mod needs;
+mod notice;
 mod protocol;
 mod recent;
 mod refresh;
@@ -127,7 +128,8 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
     fullscreen::poll(s, tx);
-    lightbox::poll(s, now, tx)
+    let expired = notice::poll(s, now, tx);
+    lightbox::poll(s, now, tx) || expired
 }
 
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
@@ -143,6 +145,7 @@ const SCENES: &[Scene] = &[
     ("stream", sample::stream),
     ("activity", sample::activity),
     ("needs", sample::needs),
+    ("sent", sample::sent),
     ("cards", sample::cards),
     ("commands", sample::commands),
     ("proposed", sample::proposed),

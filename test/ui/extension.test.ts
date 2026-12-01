@@ -216,7 +216,7 @@ describe("ui module in a Dispatch", () => {
 		assert.match(listed, /⚑ Board \(@board\) needs you[\s\S]*merge #41\?[\s\S]*- Merge: CI is green\n {2}- Wait/);
 		await pi.commands.get("needs")!.handler("n0 merge", c.ctx);
 		assert.match(world.calls.at(-1)!, /^needsYou.answer:\{"captainId":"board","itemId":"n0","option":"Merge"\}$/);
-		assert.match(c.notes.at(-1)!.text, /Sent to Board\. It shows as answered until Board resolves it\./);
+		assert.match(c.notes.at(-1)!.text, /^Sent to Board\.$/);
 		await pi.commands.get("needs")!.handler("n0 after the release", c.ctx);
 		assert.match(world.calls.at(-1)!, /"text":"after the release"/);
 		await pi.commands.get("needs")!.handler("nope yes", c.ctx);

@@ -517,6 +517,15 @@ pub fn settings(s: &mut App) {
 /// Needs you: two open items (one with options) and one answered, in the attention strip above
 /// the composer and the sidebar; the transcript has the ⚑ card and an answer line; the answer
 /// panel is open on the item with options, an option picked.
+/// Just after answering a needs-you item: the confirmation above the composer, nothing else open.
+pub fn sent(s: &mut App) {
+    dispatch(s);
+    for c in &mut s.status.as_mut().expect("dispatch() sets status").captains {
+        c.digest.needs_you.clear();
+    }
+    s.set_notice(crate::notice::Notice::success("Sent to podcast-studio."));
+}
+
 pub fn needs(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
     dispatch(s);

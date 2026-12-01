@@ -340,7 +340,7 @@ export async function answerCommand(
 	else {
 		const name = result.captainId;
 		io.stdout(
-			`Answered ${itemId} for ${name} (${result.send.delivery}). It shows as answered until the captain resolves it.\n`,
+			`Answered ${itemId} for ${name} (${result.send.delivery}).\n`,
 		);
 	}
 	return 0;

@@ -513,8 +513,8 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
 /// and waiting for its captain); a row opens the answer panel. Absent when nothing is asked.
 fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     let list = needs::entries(s.captain_digests());
-    // Nothing open or answered: no strip (only a leftover "sent" note keeps it, without a title).
-    if list.is_empty() && s.need_sent.is_none() {
+    // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
+    if list.is_empty() {
         return None;
     }
     let now = needs::now();
@@ -534,10 +534,7 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         .child(text("⚑").font(k.ty.small_medium).color(if open > 0 { k.c.warning.icon } else { k.c.success.icon }))
         .child(text(title.join(" · ")).font(k.ty.small_medium).color(k.c.text_muted).truncate().grow(1.0).shrink())
         .child(ui::line(text(if open > 0 { "click one to answer" } else { "" }).font(k.ty.small).color(k.c.text_faint)));
-    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0);
-    if !title.is_empty() {
-        c = c.child(head);
-    }
+    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0).child(head);
     const MAX_ROWS: usize = 4;
     for n in list.iter().take(MAX_ROWS) {
         let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
@@ -585,9 +582,6 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     }
     if list.len() > MAX_ROWS {
         c = c.child(text(format!("{} more", list.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
-    }
-    if let Some(sent) = &s.need_sent {
-        c = c.child(text(sent.clone()).key("need-sent").font(k.ty.small).color(k.c.success.icon).px(6.0).truncate());
     }
     let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
     let boxed = c.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, tint);
@@ -1328,6 +1322,10 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
                     .key("retry"),
             );
         }
+    } else if let Some(n) = s.notice.as_ref().filter(|n| n.is_error()) {
+        // A failure stays until dismissed (`notice.rs`).
+        actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
+        actions = actions.child(el().grow(1.0));
     } else if let Some(address) = s.mention_address() {
         // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates a captain.
         let (hint, color) = match address {
@@ -1338,6 +1336,10 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
         };
         actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
+    } else if let Some(n) = &s.notice {
+        // "Sent to Board.": a few seconds, then the usual hint again (`notice.rs`).
+        actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
+        actions = actions.child(el().grow(1.0));
     } else {
         let hint = match &s.view {
             View::Captain(id) => format!("sends /to {id}"),

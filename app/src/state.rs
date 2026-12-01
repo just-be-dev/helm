@@ -144,8 +144,9 @@ pub struct App {
     pub refresh: crate::refresh::Refresh,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
-    /// The last answer sent from the panel ("Sent to Board …"), shown in the attention strip.
-    pub need_sent: Option<String>,
+    /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
+    /// seconds; an error until dismissed.
+    pub notice: Option<crate::notice::Notice>,
     /// How needs-you items ended (`needsYou.history`, then `digest.changed`), so the transcript's
     /// cards show each item's state now. None until loaded.
     pub needs_history: Option<crate::needs::History>,
@@ -215,7 +216,7 @@ impl Default for App {
             reload: Default::default(),
             refresh: Default::default(),
             need: None,
-            need_sent: None,
+            notice: None,
             needs_history: None,
             attachments: Default::default(),
             media: Default::default(),
@@ -676,6 +677,7 @@ impl App {
     // ------------------------------------------------------------------ actions
 
     pub fn select(&mut self, view: View) {
+        self.acted();
         if let View::CaptainSettings(id) = &view {
             let id = id.clone();
             if let Some(d) = self.captains.get(&id) {
@@ -734,6 +736,7 @@ impl App {
     }
 
     pub fn open_thread(&mut self, id: &str) {
+        self.acted();
         self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, ..Default::default() });
         self.artifacts.panel = None;
         self.inspector.set_open(true);
@@ -760,6 +763,7 @@ impl App {
         if typed.is_empty() && self.attachments.is_empty() {
             return;
         }
+        self.acted();
         if self.client.is_none() || !self.connected() {
             self.dispatch_error = Some("not connected to helmd".into());
             return;
@@ -1011,7 +1015,7 @@ impl App {
     /// Open the answer panel on one item (the user clicked it).
     pub fn open_need(&mut self, captain_id: &str, item_id: &str) {
         self.need = Some(crate::needs::Panel::new(captain_id, item_id));
-        self.need_sent = None;
+        self.acted();
     }
 
     pub fn close_need(&mut self) {
@@ -1024,7 +1028,7 @@ impl App {
         let Some(panel) = self.need.as_ref() else { return };
         let Some(item) = self.need_item(&panel.captain_id, &panel.item_id) else {
             self.need = None;
-            self.need_sent = Some("That item was resolved by its captain.".into());
+            self.set_notice(crate::notice::Notice::error("That item was resolved by its captain."));
             return;
         };
         let Some(params) = panel.params(item) else { return };
@@ -1050,10 +1054,8 @@ impl App {
             match reply {
                 Ok(v) => {
                     let kept = v.pointer("/send/delivery").and_then(Value::as_str) == Some("waiting");
-                    s.need_sent = Some(format!(
-                        "Sent to {name}{}. It shows as answered until {name} resolves it.",
-                        if kept { " (kept for its next run)" } else { "" }
-                    ));
+                    // Short: the item itself now shows as answered.
+                    s.set_notice(crate::notice::Notice::success(format!("Sent to {name}{}.", if kept { " (kept for its next run)" } else { "" })));
                     if same {
                         s.need = None;
                     }
@@ -1407,7 +1409,7 @@ mod tests {
         s.status = Some(serde_json::from_value(json!({ "captains": [{ "captainId": "board", "name": "Board", "state": "active" }] })).unwrap());
         s.send_need();
         assert!(s.need.is_none());
-        assert_eq!(s.need_sent.as_deref(), Some("That item was resolved by its captain."));
+        assert_eq!(s.notice, Some(crate::notice::Notice::error("That item was resolved by its captain.")));
         s.go_to_need("board", Some("board-3"));
         assert_eq!(s.view, View::Captain("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));

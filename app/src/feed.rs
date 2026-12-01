@@ -1341,7 +1341,7 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
 /// captain resolves them. None when nothing needs you.
 pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     let list = needs::entries(s.captain_digests());
-    if list.is_empty() && s.need_sent.is_none() {
+    if list.is_empty() {
         return None;
     }
     let now = needs::now();
@@ -1365,9 +1365,6 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     }
     for n in &list {
         c = c.child(pinned_row(s, k, n, now));
-    }
-    if let Some(sent) = &s.need_sent {
-        c = c.child(ui::line(text(sent.clone()).key("need-sent").font(k.ty.small).color(k.c.success.icon)));
     }
     let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
     // Capped: with many open items the strip scrolls instead of pushing the feed away.
