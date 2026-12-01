@@ -339,9 +339,7 @@ export async function answerCommand(
 	if (opts.json) printJson(io, result);
 	else {
 		const name = result.captainId;
-		io.stdout(
-			`Answered ${itemId} for ${name} (${result.send.delivery}).\n`,
-		);
+		io.stdout(`Answered ${itemId} for ${name} (${result.send.delivery}).\n`);
 	}
 	return 0;
 }
