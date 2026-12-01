@@ -1443,20 +1443,22 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key(format!("{key}-copy"));
-        r = r.child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, link.into_iter().chain([copy]).collect())).child(
-            text(cmd.command.clone())
-                .key(format!("{key}-code"))
-                .font(k.ty.small.mono())
-                .color(k.c.text_strong)
-                .wrap_anywhere()
-                .max_lines(4)
-                .selectable(true)
-                .px(10.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(k.c.surface_raised_base)
-                .ml(20.0),
-        );
+        r = r
+            .child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, link.into_iter().chain([copy]).collect()))
+            .child(
+                text(cmd.command.clone())
+                    .key(format!("{key}-code"))
+                    .font(k.ty.small.mono())
+                    .color(k.c.text_strong)
+                    .wrap_anywhere()
+                    .max_lines(4)
+                    .selectable(true)
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(k.c.surface_raised_base)
+                    .ml(20.0),
+            );
         let busy = s.commands.pending(n.captain_id, &n.item.id);
         let offline = !s.connected();
         let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
