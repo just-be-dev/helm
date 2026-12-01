@@ -259,6 +259,61 @@ pub struct CaptainDigest {
     pub running: u32,
     pub needs_input: u32,
     pub captain_thread_state: String,
+    /// Open tasks by phase ("running", "ready", "blocked", …); empty without tasks.
+    pub task_counts: std::collections::HashMap<String, u32>,
+}
+
+/// A task (src/protocol/tasks.ts): crew work under the id its thread gets (`helm-34`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Task {
+    pub id: String,
+    pub captain_id: String,
+    pub title: String,
+    /// The full text its thread gets as the first message.
+    pub brief: String,
+    /// Stored: "pending", "active", "done" or "cancelled" (people see `TaskInfo::phase`).
+    pub status: String,
+    pub blocked_by: Vec<String>,
+    pub parent: Option<String>,
+    pub kind: Option<String>,
+    pub outcome: Option<String>,
+    /// "captain", "user" or "migration".
+    pub created_by: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+}
+
+/// The part of a task's thread that task views show.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskThreadInfo {
+    pub state: String,
+    pub branch: Option<String>,
+    pub needs: Option<String>,
+    pub error: Option<String>,
+}
+
+/// A task with what helmd derives for it (`task.list`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskInfo {
+    pub task: Task,
+    /// needs_input, failed, reported, stopped, running, ready, blocked, done, cancelled.
+    pub phase: String,
+    /// Blockers not done yet.
+    pub waiting_on: Vec<String>,
+    /// Tasks that wait on this one.
+    pub dependents: Vec<String>,
+    pub thread: Option<TaskThreadInfo>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskListResult {
+    pub tasks: Vec<TaskInfo>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

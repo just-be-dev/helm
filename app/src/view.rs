@@ -137,6 +137,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         need_sheet(s, k, &mut layer);
     }
+    if s.dispatch.dialogs.is_empty() && s.need.as_ref().is_none_or(|p| p.quiet) {
+        crate::tasks::sheet(s, k, &mut layer);
+    }
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
     if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
         return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
@@ -269,6 +272,12 @@ fn sidebar(s: &App, k: &Kit) -> El {
 fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     let id = c.captain_id.clone();
     let headline = if c.digest.headline.is_empty() { "no digest yet".to_string() } else { c.digest.headline.clone() };
+    // Open tasks first ("2 running · 3 ready"), then the headline.
+    let headline = match crate::tasks::counts_line(&c.task_counts) {
+        Some(counts) if c.digest.headline.is_empty() => counts,
+        Some(counts) => format!("{counts} · {headline}"),
+        None => headline,
+    };
     let mut r = SidebarRow::new(c.name.clone())
         .avatar(avatar(&c.name, k))
         .subtitle(headline)
@@ -1534,7 +1543,12 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
             body = body.child(recent);
         }
         body = body.child(needs_list(s, k, id, &dg.needs_you));
-        body = body.child(digest_list(s, k, id, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
+        // With tasks (helmd derives "In progress" from them), the Tasks section takes its place.
+        if let Some(tasks) = crate::tasks::section(s, k, id) {
+            body = body.child(tasks);
+        } else {
+            body = body.child(digest_list(s, k, id, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
+        }
         if !dg.done.is_empty() {
             body = body.child(digest_list(s, k, id, "Done", &dg.done, k.c.success.icon, ""));
         }
@@ -1545,13 +1559,17 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         body = body.child(files);
     }
 
+    // With tasks, crew threads are reached through their task rows: the list keeps the captain's
+    // own thread and any crew thread without a task.
+    let tasks = s.tasks.by_captain.get(id);
     let mut threads: Vec<&Thread> = Vec::new();
     if let Some(d) = detail {
         threads.push(&d.thread);
-        threads.extend(d.crew_threads.iter());
+        threads.extend(d.crew_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))));
     }
     if !threads.is_empty() {
-        let mut list = col().key("threads").gap(6.0).child(label(k, &format!("Threads ({})", threads.len())));
+        let title = if tasks.is_some() && threads.len() == 1 { "Captain thread".to_string() } else { format!("Threads ({})", threads.len()) };
+        let mut list = col().key("threads").gap(6.0).child(label(k, &title));
         for t in threads {
             list = list.child(thread_row(s, k, t));
         }

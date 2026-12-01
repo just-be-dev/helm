@@ -1421,3 +1421,145 @@ pub fn thread_files(s: &mut App) {
     s.artifacts.outputs.insert("board".into(), sample_outputs());
     s.artifacts.files_open.insert("board-3".into());
 }
+
+/// Board's tasks (`task.list`): a plan in every phase, two waiting on others, children under a parent.
+fn board_tasks() -> Vec<crate::protocol::TaskInfo> {
+    let t = |id: &str,
+             title: &str,
+             status: &str,
+             phase: &str,
+             kind: &str,
+             blocked: &[&str],
+             waiting: &[&str],
+             deps: &[&str],
+             parent: Option<&str>,
+             extra: serde_json::Value| {
+        let mut task = json!({ "id": id, "captainId": "board", "title": title, "status": status, "kind": kind,
+            "brief": format!("{title}.\n\nWork on a branch, keep CI green, and report what changed and how you verified it."),
+            "blockedBy": blocked, "parent": parent, "createdBy": "captain", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z" });
+        let mut info = json!({ "phase": phase, "waitingOn": waiting, "dependents": deps });
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            if k == "thread" {
+                info["thread"] = v;
+            } else {
+                task[k] = v;
+            }
+        }
+        info["task"] = task;
+        serde_json::from_value(info).unwrap()
+    };
+    vec![
+        t(
+            "board-3",
+            "Fix flaky checkout test",
+            "active",
+            "reported",
+            "coding",
+            &[],
+            &[],
+            &["board-6"],
+            None,
+            json!({ "startedAt": "2026-11-24T15:10:00Z", "thread": { "state": "idle", "branch": "helm/board-3" } }),
+        ),
+        t(
+            "board-4",
+            "Upgrade the date picker",
+            "active",
+            "running",
+            "coding",
+            &[],
+            &[],
+            &["board-7"],
+            None,
+            json!({ "startedAt": "2026-11-24T16:00:00Z", "thread": { "state": "running", "branch": "helm/board-4" } }),
+        ),
+        t("board-5", "Checkout redesign", "pending", "ready", "simple", &[], &[], &[], None, json!({})),
+        t(
+            "board-6",
+            "Move the payment step into its own page",
+            "pending",
+            "blocked",
+            "coding",
+            &["board-3"],
+            &["board-3"],
+            &["board-8"],
+            Some("board-5"),
+            json!({}),
+        ),
+        t("board-7", "Restyle the delivery-date field", "pending", "blocked", "coding", &["board-4"], &["board-4"], &[], Some("board-5"), json!({})),
+        t(
+            "board-8",
+            "Run the e2e suite against the new checkout",
+            "pending",
+            "blocked",
+            "simple",
+            &["board-6", "board-7"],
+            &["board-6", "board-7"],
+            &[],
+            Some("board-5"),
+            json!({}),
+        ),
+        t("board-9", "Write the release notes", "pending", "ready", "trivial", &[], &[], &[], None, json!({})),
+        t(
+            "board-2",
+            "Remove the unused feature flag",
+            "done",
+            "done",
+            "simple",
+            &[],
+            &[],
+            &[],
+            None,
+            json!({ "startedAt": "2026-11-23T10:00:00Z", "endedAt": "2026-11-23T11:00:00Z", "outcome": "Merged as #412." }),
+        ),
+        t(
+            "board-1",
+            "Move the e2e suite onto CI",
+            "cancelled",
+            "cancelled",
+            "coding",
+            &[],
+            &[],
+            &[],
+            None,
+            json!({ "endedAt": "2026-11-22T11:00:00Z", "outcome": "Done by hand instead." }),
+        ),
+    ]
+}
+
+/// A captain's pane with its Tasks section: what runs, what is ready, what waits on what.
+pub fn tasks(s: &mut App) {
+    captain(s);
+    s.thread = None;
+    s.inspector.set_open(false);
+    s.tasks.by_captain.insert("board".into(), board_tasks());
+    if let Some(st) = s.status.as_mut() {
+        st.captains[0].task_counts =
+            [("running", 1), ("reported", 1), ("ready", 2), ("blocked", 3)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    }
+}
+
+/// The task sheet of a blocked task: its brief, what it waits on, Start anyway and Cancel.
+pub fn task_sheet(s: &mut App) {
+    tasks(s);
+    s.open_task("board", "board-8");
+}
+
+/// Long titles, briefs, branch names and errors in the Tasks section and the sheet.
+pub fn long_tasks(s: &mut App) {
+    tasks(s);
+    if let Some(list) = s.tasks.by_captain.get_mut("board") {
+        for t in list.iter_mut() {
+            t.task.title = format!("{} {LONG_Q}", t.task.title);
+            t.task.brief = format!("{LONG_Q}\n\n{LONG_TOKEN}\n\n{LONG_Q} {LONG_Q} {LONG_Q}");
+            t.task.outcome = t.task.outcome.as_ref().map(|_| format!("{LONG_Q} {LONG_TOKEN}"));
+            if let Some(th) = t.thread.as_mut() {
+                th.branch = Some(LONG_TOKEN.into());
+                th.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
+            }
+        }
+    }
+    s.tasks.error = Some(("board-8".into(), format!("{LONG_Q} {LONG_TOKEN}")));
+    s.open_task("board", "board-8");
+    s.tasks.error = Some(("board-8".into(), format!("{LONG_Q} {LONG_TOKEN}")));
+}

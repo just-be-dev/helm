@@ -165,6 +165,8 @@ pub struct App {
     pub find: crate::find::Find,
     /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
     pub commands: crate::command::Commands,
+    /// Captains' tasks and the task sheet (`tasks.rs`).
+    pub tasks: crate::tasks::Tasks,
 }
 
 impl Default for App {
@@ -223,6 +225,7 @@ impl Default for App {
             artifacts: Default::default(),
             find: Default::default(),
             commands: Default::default(),
+            tasks: Default::default(),
         }
     }
 }
@@ -307,6 +310,7 @@ impl App {
         s.read_dispatch();
         if let View::Captain(id) = s.view.clone() {
             s.load_captain(&id);
+            s.load_tasks(&id);
         }
         if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
             s.load_thread(&id);
@@ -417,6 +421,14 @@ impl App {
         {
             let id = id.clone();
             self.load_recent(&id);
+        }
+        // A task or one of its threads changed: the open captain's Tasks section reads them again.
+        if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
+            && id == captain
+            && matches!(event.kind.as_str(), "task.changed" | "thread.created" | "thread.state" | "thread.archived")
+        {
+            let id = id.clone();
+            self.load_tasks(&id);
         }
         if let (View::Captain(id) | View::CaptainSettings(id), Some(captain)) = (&self.view, &event.captain_id)
             && id == captain
@@ -679,6 +691,7 @@ impl App {
             let id = id.clone();
             self.load_captain(&id);
             self.load_recent(&id);
+            self.load_tasks(&id);
             self.load_outputs(&id);
             self.load_artifacts(&id);
             if self.charters.list.is_none() {
@@ -686,6 +699,7 @@ impl App {
             }
         }
         if self.view != view {
+            self.tasks.sheet = None;
             self.thread = None;
             self.artifacts.panel = None;
             self.inspector.set_open(false);

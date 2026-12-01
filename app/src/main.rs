@@ -35,6 +35,7 @@ mod run;
 mod sample;
 mod settings;
 mod state;
+mod tasks;
 mod thread;
 mod ui;
 mod view;
@@ -150,6 +151,9 @@ const SCENES: &[Scene] = &[
     ("captain", sample::captain),
     ("restart", sample::restart),
     ("recent", sample::recent),
+    ("tasks", sample::tasks),
+    ("task-sheet", sample::task_sheet),
+    ("long-tasks", sample::long_tasks),
     ("dialog", sample::dialog),
     ("offline", sample::offline),
     ("no-network", sample::no_network),
