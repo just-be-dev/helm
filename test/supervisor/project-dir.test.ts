@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { defaultSettingsPlugin } from "../../src/daemon/settings/index.ts";
 import { HelmClient } from "../../src/client/index.ts";
+import { defaultSettingsPlugin } from "../../src/daemon/settings/index.ts";
 import { tempHome } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 

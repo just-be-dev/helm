@@ -10,7 +10,7 @@
  */
 
 import { readText } from "../store/fs.ts";
-import { type CliIO, CliError, cliPaths, printJson } from "./io.ts";
+import { CliError, type CliIO, cliPaths, printJson } from "./io.ts";
 
 interface Suggestion {
 	time: string;

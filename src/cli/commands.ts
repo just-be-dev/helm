@@ -25,6 +25,7 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../protocol/model.ts";
+import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import {
 	formatCostSplit,
 	formatSubscriptionLimits,
@@ -33,7 +34,6 @@ import {
 	USAGE_RANGES,
 	type UsageSummaryParams,
 } from "../protocol/usage.ts";
-import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import { formatWorkSummary } from "../protocol/work.ts";
 import { loadConfig } from "../store/config.ts";
 import { formatDeployment } from "../store/digest.ts";

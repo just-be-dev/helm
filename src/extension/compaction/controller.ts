@@ -27,13 +27,13 @@
 
 import { ACTIVITY_SUMMARISING, COMPACTION_STATUS_KEY } from "../../protocol/activity.ts";
 import type { CompactionRole, CompactionSettings } from "../../protocol/config.ts";
-import { type EntryLike, estimateEntriesTokens, planSummary, type ProjectedLike, checkHeld } from "./plan.ts";
+import { checkHeld, type EntryLike, estimateEntriesTokens, type ProjectedLike, planSummary } from "./plan.ts";
 import { stripStateBlock, withStateBlock } from "./prompt.ts";
 
 /** Custom entry type of a held summary saved in the session. */
 export const HELD_ENTRY_TYPE = "helm-compaction";
 /** Status key and text while a background summary runs (helmd's activity view reads them). */
-export { COMPACTION_STATUS_KEY, ACTIVITY_SUMMARISING as STATUS_SUMMARISING };
+export { ACTIVITY_SUMMARISING as STATUS_SUMMARISING, COMPACTION_STATUS_KEY };
 
 /** What a summary request carries. */
 export interface SummaryRequest {

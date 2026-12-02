@@ -7,7 +7,6 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
 import type { ScheduleSetParams, ThreadReadParams, ThreadStartParams } from "../../protocol/methods.ts";
-import { formatTaskList, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import {
 	CREW_KINDS,
 	DELIVERY_MODES,
@@ -23,6 +22,7 @@ import {
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
+import { formatTaskList, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {

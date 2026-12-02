@@ -10,6 +10,7 @@ import { registerArtifactHandlers } from "./artifact-handlers.ts";
 import { registerCommandHandlers } from "./commands.ts";
 import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers } from "./handlers.ts";
+import { defaultHtmlPreviewRenderer, type HtmlPreviewRenderer } from "./html-preview.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
 
@@ -20,6 +21,11 @@ export type { Actor, SupervisorOptions } from "./supervisor.ts";
 export { Supervisor } from "./supervisor.ts";
 
 export interface SupervisorPluginOptions extends SupervisorOptions {
+	/**
+	 * Renders HTML artifacts' previews (html-preview.ts). Default: Quick Look on macOS, none
+	 * elsewhere; null turns previews off (the test harness does, unless a test passes a fake).
+	 */
+	htmlPreview?: HtmlPreviewRenderer | null;
 	/** How often proposed commands' result directories are checked (default 1000 ms). */
 	commandPollMs?: number;
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */
@@ -41,7 +47,12 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			tickMs: supervisor.options.schedulerTickMs,
 		});
 		const handlers = registerSupervisorHandlers(ctx, { supervisor, digests, scheduler });
-		registerArtifactHandlers(ctx, supervisor, handlers);
+		const offArtifacts = registerArtifactHandlers(
+			ctx,
+			supervisor,
+			handlers,
+			options.htmlPreview === undefined ? defaultHtmlPreviewRenderer() : options.htmlPreview,
+		);
 		const offCommands = registerCommandHandlers(ctx, {
 			digests,
 			notify: handlers.notifyThread,
@@ -82,6 +93,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			offDrain();
 			offChildren();
 			offActivity();
+			offArtifacts();
 			scheduler.stop();
 			await supervisor.dispose(shutdown);
 			digests.dispose();

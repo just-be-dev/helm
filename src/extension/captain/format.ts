@@ -13,8 +13,8 @@ import type {
 	ScheduleSpec,
 	Thread,
 } from "../../protocol/model.ts";
-import { formatDeployment } from "../../store/digest.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
+import { formatDeployment } from "../../store/digest.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";
 
 /** Longest tool output text (characters); Pi's own tools stop at 50 KB. */

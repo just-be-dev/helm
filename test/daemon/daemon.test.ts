@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { createConnection } from "node:net";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { daemonEntryPath, ensureDaemon } from "../../src/client/ensure-daemon.ts";
 import { HelmClient } from "../../src/client/index.ts";

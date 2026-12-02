@@ -11,6 +11,7 @@ import {
 	ARTIFACT_LIMITS,
 	type Artifact,
 	type ArtifactCommentTarget,
+	type ArtifactVersion,
 	artifactLink,
 	isArtifactId,
 	type OutputFile,
@@ -20,6 +21,7 @@ import type { Captain, Thread } from "../../protocol/model.ts";
 import { deleteComment, draftsToSend, markSent, readComments, saveComment } from "../../store/artifact-comments.ts";
 import {
 	addOutput,
+	artifactPreviewPaths,
 	artifactVersionPath,
 	legacyReports,
 	listArtifacts,
@@ -28,10 +30,13 @@ import {
 	readArtifactText,
 	readOutputs,
 	withFileState,
+	withPreview,
+	withPreviews,
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
+import { type HtmlPreviewRenderer, HtmlPreviews } from "./html-preview.ts";
 import { artifactCommentsMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -40,9 +45,33 @@ export function registerArtifactHandlers(
 	ctx: DaemonContext,
 	sup: Supervisor,
 	send: Pick<SupervisorHandlers, "sendAsUser">,
-): void {
+	renderPreview: HtmlPreviewRenderer | null = null,
+): () => void {
 	const store = ctx.store;
 	const reg = ctx.handlers;
+	const previews = renderPreview ? new HtmlPreviews(renderPreview) : undefined;
+
+	/** Render an HTML version's preview unless it exists or failed; `artifact.preview` follows. */
+	const wantPreview = (captainId: string, artifact: Artifact, version: ArtifactVersion | undefined): void => {
+		if (!previews || version?.kind !== "html") return;
+		const htmlPath = artifactVersionPath(store.captainPaths(captainId), artifact, version);
+		const { png, failed } = artifactPreviewPaths(htmlPath);
+		previews.request({
+			htmlPath,
+			pngPath: png,
+			failedPath: failed,
+			done: (ok) => {
+				if (!ok) ctx.log.warn(`no preview for artifact ${artifact.id} v${version.version}`);
+				ctx.publish({
+					type: "artifact.preview",
+					captainId,
+					artifactId: artifact.id,
+					version: version.version,
+					...(ok ? { preview: png } : { failed: true }),
+				});
+			},
+		});
+	};
 
 	const captainOrThrow = (id: string): Captain => {
 		const captain = store.getCaptain(id);
@@ -153,6 +182,7 @@ export function registerArtifactHandlers(
 			version: published.version,
 			link,
 		});
+		wantPreview(captain.id, published.artifact, published.version);
 		return { artifact: published.artifact, version: published.version, link };
 	});
 
@@ -160,7 +190,10 @@ export function registerArtifactHandlers(
 		const captain = readable(h, params.captainId);
 		let artifacts = listArtifacts(store.captainPaths(captain.id));
 		if (params.threadId) artifacts = artifacts.filter((a) => a.versions.some((v) => v.threadId === params.threadId));
-		return { artifacts };
+		// Older pages get their preview now: the latest version of each.
+		for (const a of artifacts) wantPreview(captain.id, a, a.versions[a.versions.length - 1]);
+		const cp = store.captainPaths(captain.id);
+		return { artifacts: artifacts.map((a) => withPreviews(cp, a)) };
 	});
 
 	reg.register("artifact.get", (params, h) => {
@@ -175,9 +208,10 @@ export function registerArtifactHandlers(
 				: artifact.versions.find((v) => v.version === params.version);
 		if (!version) throw notFound(`version ${params.version} of artifact ${params.id}`);
 		const text = readArtifactText(cp, artifact, version);
+		wantPreview(captain.id, artifact, version);
 		return {
-			artifact,
-			version,
+			artifact: withPreviews(cp, artifact),
+			version: withPreview(cp, artifact, version),
 			path: artifactVersionPath(cp, artifact, version),
 			...(text !== undefined ? { text } : {}),
 		};
@@ -285,6 +319,8 @@ export function registerArtifactHandlers(
 		files.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 		return { files: withFileState(files) };
 	});
+
+	return () => previews?.dispose();
 }
 
 /** crew.report wrote a report: index it as the thread's output. */

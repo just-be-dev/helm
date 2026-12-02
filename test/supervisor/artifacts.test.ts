@@ -162,4 +162,46 @@ describe("supervisor: artifacts and output files", () => {
 			[[file, "Output", 5]],
 		);
 	});
+
+	it("renders an HTML version's preview once, next to the version, and says so", async () => {
+		const rendered: string[] = [];
+		let fail = false;
+		h = await boot(home, {
+			world: new FakePiWorld(),
+			plugin: {
+				htmlPreview: async (htmlPath, pngPath) => {
+					rendered.push(htmlPath);
+					if (fail) throw new Error("no renderer");
+					writeFileSync(pngPath, png(4, 4));
+				},
+			},
+		});
+		const harness = h;
+		await harness.client.request("captain.create", { name: "Board", purpose: "p" });
+		await waitFor(() => harness.supervisor.thread("board-captain").state === "idle");
+		const captain = await harness.child("captain", "board-captain");
+		const page = await captain.request("artifact.publish", { title: "Dash", kind: "html", body: "<h1>Hi</h1>" });
+		const ev = await harness.event("artifact.preview", (e) => e.artifactId === page.artifact.id);
+		assert.equal(ev.version, 1);
+		assert.match(ev.preview ?? "", /artifacts\/dash\/v1\.preview\.png$/);
+		const got = await harness.client.request("artifact.get", { captainId: "board", id: "dash" });
+		assert.equal(got.version.preview, ev.preview);
+		assert.equal(got.artifact.versions[0]?.preview, ev.preview);
+		const { artifacts } = await harness.client.request("artifact.list", { captainId: "board" });
+		assert.equal(artifacts[0]?.versions[0]?.preview, ev.preview);
+		assert.equal(rendered.length, 1, "rendered once, not again on get or list");
+		// Markdown has no preview.
+		await captain.request("artifact.publish", { title: "Notes", kind: "markdown", body: "# x" });
+		const notes = await harness.client.request("artifact.get", { captainId: "board", id: "notes" });
+		assert.equal(notes.version.preview, undefined);
+		// A failed render is recorded and not tried again.
+		fail = true;
+		await captain.request("artifact.publish", { id: "dash", title: "Dash", kind: "html", body: "<h1>Two</h1>" });
+		const failed = await harness.event("artifact.preview", (e) => e.version === 2);
+		assert.equal(failed.failed, true);
+		const v2 = await harness.client.request("artifact.get", { captainId: "board", id: "dash" });
+		assert.equal(v2.version.previewFailed, true);
+		assert.equal(v2.version.preview, undefined);
+		assert.equal(rendered.length, 2);
+	});
 });

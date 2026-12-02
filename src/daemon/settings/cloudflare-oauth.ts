@@ -22,10 +22,10 @@
  * `fetch` so tests need no network. Tokens never reach a log, an error message or a result.
  */
 
-import { networkErrorLine } from "../../protocol/network.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { HelmConfig } from "../../protocol/config.ts";
+import { networkErrorLine } from "../../protocol/network.ts";
 import { CLOUDFLARE_OAUTH_ENTRY, type LockOptions, type PiAuthData, readPiAuth, updatePiAuth } from "./pi-auth.ts";
 
 export { CLOUDFLARE_OAUTH_ENTRY };

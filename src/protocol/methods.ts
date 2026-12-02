@@ -129,7 +129,6 @@ import type {
 	SettingsSetCredentialsResult,
 	SettingsSetProjectsRootParams,
 } from "./settings.ts";
-import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type {
 	TaskGetParams,
 	TaskGetResult,
@@ -140,6 +139,7 @@ import type {
 	TaskUpdateParams,
 	TaskUpdateResult,
 } from "./tasks.ts";
+import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */

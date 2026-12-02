@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { DaemonPlugin } from "../../src/daemon/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import { registerDispatch } from "../../src/extension/dispatch/index.ts";
 import {
 	DispatchOffline,
@@ -18,7 +19,6 @@ import {
 	networkFailure,
 	type OfflineHooks,
 } from "../../src/extension/dispatch/offline.ts";
-import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import type { RouteScores } from "../../src/extension/dispatch/router.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { NetworkStatus } from "../../src/protocol/network.ts";

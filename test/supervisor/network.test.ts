@@ -7,8 +7,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { MAX_NETWORK_RESUMES } from "../../src/daemon/supervisor/supervisor.ts";
 import { RESUME_AFTER_NETWORK_NOTE } from "../../src/daemon/supervisor/messages.ts";
+import { MAX_NETWORK_RESUMES } from "../../src/daemon/supervisor/supervisor.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";

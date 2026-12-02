@@ -18,12 +18,12 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import {
+	type Captain,
 	COMMAND_MAX_CHARS,
 	COMMAND_SHELLS,
 	COMMAND_TAIL_CHARS,
 	COMMAND_TAIL_LINES,
 	COMMAND_WHY_MAX_CHARS,
-	type Captain,
 	type CommandProposal,
 	type CommandShell,
 	type DigestItem,

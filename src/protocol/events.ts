@@ -172,6 +172,19 @@ export interface ArtifactPublishedEvent extends EventBase {
 	link: string;
 }
 
+/**
+ * helmd finished rendering an HTML artifact version's preview (`ArtifactVersion.preview`): `preview`
+ * is the PNG's absolute path, or `failed` is set when it could not render one.
+ */
+export interface ArtifactPreviewEvent extends EventBase {
+	type: "artifact.preview";
+	captainId: string;
+	artifactId: string;
+	version: number;
+	preview?: string;
+	failed?: boolean;
+}
+
 /** A thread declared a file it produced (`output.add`). */
 export interface OutputAddedEvent extends EventBase {
 	type: "output.added";
@@ -315,6 +328,7 @@ export type HelmEvent =
 	| WorkChangedEvent
 	| NetworkChangedEvent
 	| ArtifactPublishedEvent
+	| ArtifactPreviewEvent
 	| OutputAddedEvent
 	| CommandChangedEvent;
 
@@ -340,6 +354,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"work.changed",
 	"network.changed",
 	"artifact.published",
+	"artifact.preview",
 	"output.added",
 	"command.changed",
 ];

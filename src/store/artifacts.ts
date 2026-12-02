@@ -96,6 +96,39 @@ export function artifactVersionPath(cp: CaptainPaths, artifact: Artifact, versio
 	return join(artifactDir(cp, artifact.id), version.file);
 }
 
+/**
+ * Where an HTML version's rendered preview goes, next to the version file: `v2.preview.png`, and
+ * `v2.preview.failed` (empty) when rendering failed, so helmd does not try again.
+ */
+export function artifactPreviewPaths(versionPath: string): { png: string; failed: string } {
+	const base = versionPath.replace(/\.[^./]+$/, "");
+	return { png: `${base}.preview.png`, failed: `${base}.preview.failed` };
+}
+
+/** Preview state of one version: "ready" (with its path), "failed", or "missing". */
+export function artifactPreviewState(
+	cp: CaptainPaths,
+	artifact: Artifact,
+	version: ArtifactVersion,
+): { state: "ready"; path: string } | { state: "failed" | "missing" } {
+	const paths = artifactPreviewPaths(artifactVersionPath(cp, artifact, version));
+	if (existsSync(paths.png)) return { state: "ready", path: paths.png };
+	return { state: existsSync(paths.failed) ? "failed" : "missing" };
+}
+
+/** The artifact for a reply: each HTML version with its `preview` or `previewFailed`. */
+export function withPreviews(cp: CaptainPaths, artifact: Artifact): Artifact {
+	if (!artifact.versions.some((v) => v.kind === "html")) return artifact;
+	return { ...artifact, versions: artifact.versions.map((v) => withPreview(cp, artifact, v)) };
+}
+
+export function withPreview(cp: CaptainPaths, artifact: Artifact, version: ArtifactVersion): ArtifactVersion {
+	if (version.kind !== "html") return version;
+	const p = artifactPreviewState(cp, artifact, version);
+	if (p.state === "ready") return { ...version, preview: p.path };
+	return p.state === "failed" ? { ...version, previewFailed: true } : version;
+}
+
 /** A new artifact id from the title: `design-notes`, then `design-notes-2`, … */
 export function allocateArtifactId(cp: CaptainPaths, title: string): string {
 	const base = slugify(title, 48);

@@ -47,6 +47,14 @@ export interface ArtifactVersion {
 	createdAt: string;
 	/** What changed, from the publisher. */
 	note?: string;
+	/**
+	 * HTML versions, in `artifact.list`/`artifact.get` replies only (never stored in
+	 * artifact.json): the absolute path of the page's rendered preview (a PNG next to the version,
+	 * `v2.preview.png`) once helmd made one. Absent while it is being made or when it failed.
+	 */
+	preview?: string;
+	/** HTML versions, in replies only: helmd could not render a preview (it does not retry). */
+	previewFailed?: boolean;
 }
 
 export interface Artifact {
