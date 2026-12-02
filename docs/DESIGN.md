@@ -906,8 +906,15 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
     bytes (no files, no network, raster-only `data:` images; size and node budgets). No scripts:
     resvg does not run any;
   - `image`: decoded in-app (Rune's image cache), fit to the panel;
-  - `html`: **not rendered in-app** (Rune has no web view). The panel shows the source and "Open
-    in browser". helmd stores HTML with a Content-Security-Policy `<meta>` it inserts first in
+  - `html`: **not rendered in-app** (Rune has no web view) and its source is never shown. A
+    click on an HTML artifact (a message link, a card, a needs-you link icon, an output entry)
+    opens the page in the browser (`open <path>` on the version file); the panel keeps an HTML
+    version only when it follows a new latest version, showing its preview. Cards show the
+    preview with "Open in browser". The preview is a PNG helmd renders once per version with
+    macOS Quick Look (`qlmanage -t`, WebKit, offline), at publish and lazily for older versions
+    on `artifact.list`/`artifact.get`, one at a time; it is stored as `v<n>.preview.png` next to
+    the version (`v<n>.preview.failed` marks a failure, never retried). `ArtifactVersion.preview`
+    / `previewFailed` carry it, and `artifact.preview` announces it. helmd stores HTML with a Content-Security-Policy `<meta>` it inserts first in
     `<head>`: `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src
     data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'`, so a page runs its own inline code but loads and
     sends nothing over the network (no CDN scripts, no beacons, no form posts to elsewhere).

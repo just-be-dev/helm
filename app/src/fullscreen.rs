@@ -73,7 +73,7 @@ pub struct Full {
 /// Whether the panel shows a document that expands: anything but an image (images have the
 /// lightbox). An artifact still loading counts, so ⌘R does not drop back to the panel.
 pub fn expandable(p: &Panel) -> bool {
-    p.kind != "image"
+    p.kind != "image" && p.kind != "html"
 }
 
 /// The (rendered, source) labels of the Source toggle, for kinds that have one.

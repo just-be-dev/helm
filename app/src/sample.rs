@@ -1417,19 +1417,96 @@ pub fn artifact_zoom(s: &mut App) {
     });
 }
 
-/// An HTML artifact: its source, with "Open in browser".
+/// A rendered page for the headless scenes: what Quick Look makes of a pricing-table mock (a
+/// header band, a title, three plan cards), 1600×1600 like helmd's previews.
+pub fn sample_page_pixels() -> rune::Pixels {
+    let (w, h) = (800u32, 800u32);
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    let in_box = |x: u32, y: u32, x0: u32, y0: u32, x1: u32, y1: u32| x >= x0 && x < x1 && y >= y0 && y < y1;
+    for y in 0..h {
+        for x in 0..w {
+            let mut c = [246u8, 244, 239];
+            if y < 64 {
+                c = [32, 44, 72];
+                if in_box(x, y, 40, 26, 160, 38) {
+                    c = [236, 238, 244];
+                }
+            } else if in_box(x, y, 40, 104, 420, 130) {
+                c = [40, 40, 48];
+            } else if in_box(x, y, 40, 146, 560, 156) || in_box(x, y, 40, 166, 480, 176) {
+                c = [150, 150, 158];
+            } else {
+                for (i, accent) in [[90u8, 120, 220], [220, 120, 70], [70, 160, 120]].iter().enumerate() {
+                    let x0 = 40 + i as u32 * 245;
+                    if in_box(x, y, x0, 210, x0 + 225, 470) {
+                        c = [255, 255, 255];
+                        if in_box(x, y, x0, 210, x0 + 225, 216) {
+                            c = *accent;
+                        } else if in_box(x, y, x0 + 20, 240, x0 + 110, 256) {
+                            c = [60, 60, 70];
+                        } else if in_box(x, y, x0 + 20, 276, x0 + 140, 306) {
+                            c = *accent;
+                        } else if (0..4).any(|r| in_box(x, y, x0 + 20, 330 + r * 24, x0 + 190 - r * 18, 338 + r * 24)) {
+                            c = [180, 180, 188];
+                        } else if in_box(x, y, x0 + 20, 428, x0 + 205, 452) {
+                            c = *accent;
+                        }
+                    }
+                }
+            }
+            data.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    let p = rune::Pixels::new();
+    p.set(w, h, data);
+    p
+}
+
+const PAGE_PREVIEW: &str = "~/.helm/captains/board/drive/artifacts/pricing-table/v2.preview.png";
+
+/// The pricing-table page: two versions, the latest with its preview rendered.
+fn sample_page(s: &mut App) -> crate::protocol::Artifact {
+    let mut a = sample_artifact("pricing-table", "Pricing table mock", "html", 2, "board-4");
+    a.versions[1].preview = Some(PAGE_PREVIEW.into());
+    a.versions[0].preview_failed = true;
+    s.media.samples.insert(PAGE_PREVIEW.into(), sample_page_pixels());
+    s.artifacts.remember(a.clone());
+    a
+}
+
+/// HTML artifact cards under a reply: the page's preview with "Open in browser", one whose
+/// preview is still rendering, and one helmd could not render (title and Open in browser only).
+pub fn artifact_page_cards(s: &mut App) {
+    dispatch(s);
+    sample_page(s);
+    let mut wip = sample_artifact("onboarding-flow", "Onboarding flow prototype", "html", 1, "board-4");
+    wip.versions[0].preview = None;
+    s.artifacts.remember(wip);
+    let mut none = sample_artifact("launch-checklist", "Launch checklist", "html", 1, "board-4");
+    none.versions[0].preview_failed = true;
+    s.artifacts.remember(none);
+    let more: Vec<DispatchItem> = serde_json::from_value(json!([
+        { "entryId": "p1", "timestamp": "2026-11-24T17:40:00Z", "role": "user", "text": "@b show me the pricing page" },
+        { "entryId": "p2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 97,
+                       "text": "Here is the [pricing page](helm://artifact/board/pricing-table), the [onboarding prototype](helm://artifact/board/onboarding-flow) and the [launch checklist](helm://artifact/board/launch-checklist)." } }
+    ]))
+    .unwrap();
+    s.items.extend(more);
+}
+
+/// The panel following an HTML artifact's latest version: the page's preview (a click opens
+/// the browser) with "Open in browser"; never its source.
 pub fn artifact_html(s: &mut App) {
     artifact(s);
-    let a = sample_artifact("pricing-table", "Pricing table mock", "html", 1, "board-4");
-    let html = "<!doctype html>\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n<style>table { border-collapse: collapse }</style>\n<table>\n  <tr><th>Plan</th><th>Price</th></tr>\n  <tr><td>Basic</td><td>$9</td></tr>\n</table>\n";
+    let a = sample_page(s);
     s.artifacts.panel = Some(crate::artifacts::Panel {
         target: Some(crate::artifacts::Target { captain_id: "board".into(), id: a.id.clone(), version: None }),
         kind: "html".into(),
-        text: Some(html.into()),
         got: Some(crate::protocol::ArtifactGetResult {
-            version: a.versions[0].clone(),
-            path: "~/.helm/captains/board/drive/artifacts/pricing-table/v1.html".into(),
-            text: Some(html.into()),
+            version: a.versions[1].clone(),
+            path: "~/.helm/captains/board/drive/artifacts/pricing-table/v2.html".into(),
+            text: None,
             artifact: a,
         }),
         ..Default::default()

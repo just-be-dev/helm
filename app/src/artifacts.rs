@@ -2,12 +2,16 @@
 //!
 //! - The **panel** shows one artifact version, or one output file, in the inspector's place:
 //!   Markdown (with native mermaid), mermaid, SVG (rasterized by Rune's resvg path, no scripts,
-//!   nothing outside the file), images; HTML as its source with "Open in browser" (Rune has no
-//!   web view; helmd stores pages with a no-network CSP).
+//!   nothing outside the file), images. HTML pages are never shown as source: a link, card or
+//!   output entry of an HTML artifact opens the page in the browser (Rune has no web view;
+//!   helmd stores pages with a no-network CSP). Cards and the panel (reached only when a panel
+//!   following an artifact's latest version gets an HTML version) show the page's preview, a
+//!   PNG helmd renders with Quick Look (`ArtifactVersion.preview`).
 //! - **Cards** under a message for every `helm://artifact/…` link in its text.
 //! - **Output files**: the inspector lists the open thread's, the captain pane its captain's
 //!   (`output.list`). A click opens artifacts, Markdown, text and images in the panel and reveals
-//!   anything else in Finder, so a declared script or app never runs on a click.
+//!   anything else in Finder (a plain HTML file too: it has no CSP), so a declared script or app
+//!   never runs on a click.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -16,7 +20,7 @@ use rune::{Cx, El, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, glyphs};
 use serde_json::json;
 
-use crate::protocol::{Artifact, ArtifactGetResult, ArtifactListResult, OutputFile, OutputListResult};
+use crate::protocol::{Artifact, ArtifactGetResult, ArtifactListResult, ArtifactVersion, HelmEvent, OutputFile, OutputListResult};
 use crate::state::App;
 use crate::ui;
 
@@ -196,16 +200,39 @@ pub fn file_name(path: &str) -> String {
 }
 
 pub fn spawn_open(args: &[&str]) {
+    #[cfg(test)]
+    SPAWNED.with(|o| o.borrow_mut().push(args.join(" ")));
     if !cfg!(test) && !rune::tooling::is_headless() {
         let _ = std::process::Command::new("/usr/bin/open").args(args).spawn();
     }
 }
 
+/// What [`spawn_open`] was given in this test thread since the last call.
+#[cfg(test)]
+pub(crate) fn take_spawned() -> Vec<String> {
+    SPAWNED.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
+#[cfg(test)]
+thread_local! {
+    static SPAWNED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The version a link points at (the pinned one, or the latest) among the artifact's versions.
+pub fn linked_version<'a>(a: &'a Artifact, t: &Target) -> Option<&'a ArtifactVersion> {
+    let v = t.version.unwrap_or(a.version);
+    a.versions.iter().find(|x| x.version == v)
+}
+
+/// Whether a link points at an HTML page, as far as the app knows (the pinned version's kind,
+/// else the latest's).
+pub fn is_page(a: &Artifact, t: &Target) -> bool {
+    linked_version(a, t).map_or(a.kind.as_str(), |v| v.kind.as_str()) == "html"
+}
+
 impl App {
-    /// A link clicked in a message: an artifact opens in the panel, a web link in the browser;
-    /// anything else (file:, javascript:, app schemes) is ignored.
-    /// A link clicked in rendered Markdown: an artifact opens in the panel; anything else goes
-    /// to [`crate::links::open`] (web and mailto links only).
+    /// A link clicked in rendered Markdown: an artifact opens (see [`App::open_artifact`]);
+    /// anything else goes to [`crate::links::open`] (web and mailto links only).
     pub fn open_link(&mut self, url: &str) {
         match parse_link(url) {
             Some(t) => self.open_artifact(t),
@@ -213,38 +240,41 @@ impl App {
         }
     }
 
-    /// Open an artifact (one version, or the latest) in the panel.
+    /// Open an artifact (one version, or the latest): an HTML page in the browser, anything else
+    /// in the panel. A page the app does not know yet as one finds out from `artifact.get` and
+    /// then leaves the panel for the browser.
     pub fn open_artifact(&mut self, target: Target) {
+        if self.artifacts.known(&target).is_some_and(|a| is_page(a, &target)) {
+            return self.open_page(target);
+        }
+        self.load_panel(target, false);
+    }
+
+    /// An HTML artifact version in the browser, never in the panel.
+    pub fn open_page(&mut self, target: Target) {
+        self.call_public("artifact.get", get_params(&target), |s, _, reply| {
+            if let Ok(v) = reply {
+                let got: ArtifactGetResult = serde_json::from_value(v).unwrap_or_default();
+                s.artifacts.remember(got.artifact.clone());
+                if got.version.kind == "html" {
+                    spawn_open(&[&got.path]);
+                }
+            }
+        });
+    }
+
+    /// Load a version into the panel. `follow`: the panel follows a new latest version (no click
+    /// asked for it), so an HTML page stays in the panel as its preview instead of opening the
+    /// browser by itself.
+    fn load_panel(&mut self, target: Target, follow: bool) {
         self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
         self.inspector.set_open(true);
-        let mut params = json!({ "captainId": target.captain_id, "id": target.id });
-        if let Some(v) = target.version {
-            params["version"] = json!(v);
-        }
-        self.call_public("artifact.get", params, move |s, _, reply| {
+        self.call_public("artifact.get", get_params(&target), move |s, _, reply| {
             if s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()) != Some(&target) {
                 return;
             }
             match reply {
-                Ok(v) => {
-                    let got: ArtifactGetResult = serde_json::from_value(v).unwrap_or_default();
-                    s.artifacts.remember(got.artifact.clone());
-                    let picture = match got.version.kind.as_str() {
-                        "svg" => {
-                            got.text.as_ref().and_then(|t| s.media.cache.as_ref().map(|c| Picture::Image(c.svg(t.as_bytes().to_vec(), 640.0, 2.0))))
-                        }
-                        "image" => s.media.cache.as_ref().map(|c| Picture::Image(c.file(&got.path, 0.0, 2.0))),
-                        _ => None,
-                    };
-                    let Some(panel) = s.artifacts.panel.as_mut() else { return };
-                    panel.kind = got.version.kind.clone();
-                    panel.text = got.text.clone();
-                    panel.picture = picture;
-                    panel.error = None;
-                    panel.notes = Default::default();
-                    panel.got = Some(got);
-                    s.load_comments();
-                }
+                Ok(v) => s.on_artifact_got(serde_json::from_value(v).unwrap_or_default(), follow),
                 Err(e) => {
                     if let Some(panel) = s.artifacts.panel.as_mut() {
                         panel.error = Some(e.message);
@@ -254,10 +284,35 @@ impl App {
         });
     }
 
+    /// `artifact.get` answered for the panel.
+    pub(crate) fn on_artifact_got(&mut self, got: ArtifactGetResult, follow: bool) {
+        let s = self;
+        s.artifacts.remember(got.artifact.clone());
+        if got.version.kind == "html" && !follow {
+            // A click asked for it: the page opens in the browser and the panel goes away.
+            spawn_open(&[&got.path]);
+            return s.close_panel();
+        }
+        let picture = match got.version.kind.as_str() {
+            "svg" => got.text.as_ref().and_then(|t| s.media.cache.as_ref().map(|c| Picture::Image(c.svg(t.as_bytes().to_vec(), 640.0, 2.0)))),
+            "image" => s.media.cache.as_ref().map(|c| Picture::Image(c.file(&got.path, 0.0, 2.0))),
+            _ => None,
+        };
+        let Some(panel) = s.artifacts.panel.as_mut() else { return };
+        panel.kind = got.version.kind.clone();
+        // A page's source is never shown: the panel draws its preview.
+        panel.text = if got.version.kind == "html" { None } else { got.text.clone() };
+        panel.picture = picture;
+        panel.error = None;
+        panel.notes = Default::default();
+        panel.got = Some(got);
+        s.load_comments();
+    }
+
     /// Another version of the artifact in the panel.
     pub fn open_version(&mut self, version: u32) {
         let Some(t) = self.artifacts.panel.as_ref().and_then(|p| p.target.clone()) else { return };
-        self.open_artifact(Target { version: Some(version), ..t });
+        self.load_panel(Target { version: Some(version), ..t }, true);
     }
 
     /// A click on an output file (see the module notes).
@@ -270,7 +325,8 @@ impl App {
         let kind = file_kind(&file.path);
         let mut panel = Panel { file: Some(file.clone()), ..Default::default() };
         match kind {
-            FileKind::Other => return reveal(&file.path),
+            // A plain HTML file has no CSP: Finder, like anything that could run.
+            FileKind::Other | FileKind::Html => return reveal(&file.path),
             FileKind::Image | FileKind::Svg => {
                 panel.kind = if kind == FileKind::Svg { "svg" } else { "image" }.into();
                 match self.media.cache.as_ref() {
@@ -278,13 +334,8 @@ impl App {
                     None => panel.error = Some("Images cannot be shown in this run.".into()),
                 }
             }
-            FileKind::Markdown | FileKind::Text | FileKind::Html => {
-                panel.kind = match kind {
-                    FileKind::Markdown => "markdown",
-                    FileKind::Html => "html",
-                    _ => "text",
-                }
-                .into();
+            FileKind::Markdown | FileKind::Text => {
+                panel.kind = if kind == FileKind::Markdown { "markdown" } else { "text" }.into();
                 match read_text(&file.path) {
                     Ok(t) => panel.text = Some(t),
                     Err(e) => panel.error = Some(e),
@@ -347,9 +398,39 @@ impl App {
             && t.id == a.id
             && t.version.is_none()
         {
-            self.open_artifact(t);
+            self.load_panel(t, true);
         }
     }
+
+    /// `artifact.preview`: helmd rendered (or failed to render) a page's preview.
+    pub fn on_artifact_preview(&mut self, event: &HelmEvent) {
+        let (Some(captain), Some(id), Some(version)) =
+            (&event.captain_id, &event.artifact_id, event.version.as_ref().and_then(|v| v.as_u64()).map(|v| v as u32))
+        else {
+            return;
+        };
+        let set = |v: &mut ArtifactVersion| {
+            if v.version == version {
+                v.preview = event.preview.clone();
+                v.preview_failed = event.failed || event.preview.is_none();
+            }
+        };
+        if let Some(a) = self.artifacts.known.get_mut(&(captain.clone(), id.clone())) {
+            a.versions.iter_mut().for_each(set);
+        }
+        if let Some(g) = self.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()).filter(|g| &g.artifact.captain_id == captain && &g.artifact.id == id) {
+            set(&mut g.version);
+            g.artifact.versions.iter_mut().for_each(set);
+        }
+    }
+}
+
+fn get_params(t: &Target) -> serde_json::Value {
+    let mut params = json!({ "captainId": t.captain_id, "id": t.id });
+    if let Some(v) = t.version {
+        params["version"] = json!(v);
+    }
+    params
 }
 
 fn read_text(path: &str) -> Result<String, String> {
@@ -533,9 +614,13 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
         ("mermaid", Some(t)) if p.show_source => source("", t),
         ("mermaid", Some(t)) => Markdown::new(fenced("mermaid", t)).build(k),
         ("svg", Some(t)) if p.show_source => source("xml", t),
-        ("html", Some(t)) => {
-            col().w_full().gap(8.0).child(note(k, "HTML pages open in your browser, with no network access. The source:")).child(source("html", t))
-        }
+        ("html", _) => match (&p.got, p.target.clone()) {
+            (Some(g), Some(t)) => match page_preview(s, k, "artifact-page-preview", &g.version, &g.version.title, t) {
+                Some(preview) => preview,
+                None => note(k, "No preview of this page. It opens in your browser, with no network access."),
+            },
+            _ => note(k, "Nothing to show."),
+        },
         ("text", Some(t)) => source("", t),
         _ => match &p.picture {
             Some(pic) => picture(k, p, pic),
@@ -582,8 +667,63 @@ pub fn cards(s: &App, k: &Kit, key: &str, md: &str) -> Option<El> {
     Some(c)
 }
 
+/// Aspect ratio of a page preview (the top of the page, as wide as Quick Look laid it out).
+const PREVIEW_RATIO: f32 = 16.0 / 10.0;
+
+/// What a page's preview shows now.
+#[derive(Clone)]
+pub enum PreviewShown {
+    /// helmd is rendering it, or the PNG is decoding.
+    Pending,
+    Ready(rune::Pixels),
+    /// No preview: rendering failed, or images cannot be shown in this run.
+    None,
+}
+
+pub fn preview_of(s: &App, v: &ArtifactVersion) -> PreviewShown {
+    if v.kind != "html" || v.preview_failed {
+        return PreviewShown::None;
+    }
+    let Some(path) = &v.preview else { return PreviewShown::Pending };
+    match s.media.file(path) {
+        Some(crate::attach::FileImage::Ready(px)) => PreviewShown::Ready(px),
+        Some(crate::attach::FileImage::Loading) => PreviewShown::Pending,
+        None => PreviewShown::None,
+    }
+}
+
+/// A page's preview, the top of the page; a click opens it in the browser. A placeholder while
+/// it is being rendered, None when there is none.
+fn page_preview(s: &App, k: &Kit, key: &str, v: &ArtifactVersion, title: &str, t: Target) -> Option<El> {
+    let frame = el()
+        .key(key.to_string())
+        .role("button")
+        .label(format!("Open {title} in browser"))
+        .help(format!("Open {title} in browser"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut App| s.open_page(t.clone()))
+        .w_full()
+        .aspect_ratio(PREVIEW_RATIO)
+        .radius(6.0)
+        .border(1.0, k.c.border_weak);
+    Some(match preview_of(s, v) {
+        PreviewShown::Ready(px) => {
+            frame.pixels_fit(&px, rune::SurfaceFit::Fill).surface_anchor(rune::Align::Start, rune::Align::Start)
+        }
+        PreviewShown::Pending => frame
+            .fill(k.c.surface_raised_hover)
+            .center()
+            .child(text("Rendering preview…").font(k.ty.small).color(k.c.text_faint)),
+        PreviewShown::None => return None,
+    })
+}
+
 fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
     let known = s.artifacts.known(&t);
+    if let Some(a) = known.filter(|a| is_page(a, &t)) {
+        return page_card(s, k, key, a, t);
+    }
     let title = known.map_or_else(|| if label.is_empty() { t.id.clone() } else { label.to_string() }, |a| a.title.clone());
     let mut sub = Vec::new();
     if let Some(a) = known {
@@ -627,6 +767,51 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
                 .map(|id| crate::feed::thread_chip(k, format!("{key}-thread"), id)),
         )
         .child(text("Open").font(k.ty.small_medium).color(k.c.text_accent))
+}
+
+/// An HTML artifact's card: its preview (or none), title, and "Open in browser"; a click
+/// anywhere opens the page in the browser.
+fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
+    let v = linked_version(a, &t).cloned().unwrap_or_default();
+    let title = if v.title.is_empty() { a.title.clone() } else { v.title.clone() };
+    let mut sub = vec![kind_label("html").to_string()];
+    match t.version {
+        Some(n) if n < a.version => sub.push(format!("v{n} of {}", a.version)),
+        _ => sub.push(format!("v{}", t.version.unwrap_or(a.version))),
+    }
+    let info = col()
+        .gap(2.0)
+        .grow(1.0)
+        .shrink()
+        .child(ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
+        .child(ui::line(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
+    let foot = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(kind_mark(k))
+        .child(info)
+        .children(Some(a.thread_id.as_str()).filter(|id| crate::feed::is_crew_thread(id)).map(|id| crate::feed::thread_chip(k, format!("{key}-thread"), id)))
+        .child(text("Open in browser").font(k.ty.small_medium).color(k.c.text_accent));
+    let open = t.clone();
+    col()
+        .key(key.to_string())
+        .role("button")
+        .label(format!("Open {title} in browser"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .w_full()
+        .max_w(420.0)
+        .gap(8.0)
+        .px(8.0)
+        .py(8.0)
+        .radius(10.0)
+        .fill(k.c.surface_raised_base)
+        .hover_fill(k.c.surface_raised_hover)
+        .border(1.0, k.c.border_weak)
+        .on_press(move |s: &mut App| s.open_page(open.clone()))
+        .children(page_preview(s, k, &format!("{key}-preview"), &v, &title, t))
+        .child(foot.px(4.0))
 }
 
 fn kind_mark(k: &Kit) -> El {
@@ -826,5 +1011,117 @@ mod tests {
         s.open_link("helm://artifact/b/plan?v=2");
         let target = s.artifacts.panel.as_ref().and_then(|p| p.target.clone());
         assert_eq!(target, Some(Target { captain_id: "b".into(), id: "plan".into(), version: Some(2) }));
+    }
+
+    fn page(id: &str, versions: u32) -> Artifact {
+        let versions = (1..=versions)
+            .map(|v| ArtifactVersion { version: v, kind: "html".into(), title: "Pricing".into(), file: format!("v{v}.html"), ..Default::default() })
+            .collect();
+        Artifact { id: id.into(), captain_id: "b".into(), kind: "html".into(), title: "Pricing".into(), version: 2, versions, ..Default::default() }
+    }
+
+    /// An HTML page never reaches the panel from a click: a known page goes straight to the
+    /// browser, and one the app learns is a page from `artifact.get` opens there and closes the
+    /// panel. A panel following the latest version keeps it, as its preview (never the source).
+    #[test]
+    fn html_artifact_links_open_the_browser_not_the_panel() {
+        let mut s = App::default();
+        s.artifacts.remember(page("pricing", 2));
+        for url in ["helm://artifact/b/pricing", "helm://artifact/b/pricing?v=1"] {
+            s.open_link(url);
+            assert!(s.artifacts.panel.is_none(), "{url}");
+            assert!(!s.inspector.is_open(), "{url}");
+        }
+        // Not known yet: the panel starts loading, then the reply says it is a page.
+        take_spawned();
+        s.open_link("helm://artifact/b/landing");
+        assert!(s.artifacts.panel.is_some());
+        let a = page("landing", 2);
+        let got = ArtifactGetResult { version: a.versions[1].clone(), artifact: a, path: "/d/landing/v2.html".into(), text: Some("<p>".into()) };
+        s.on_artifact_got(got.clone(), false);
+        assert_eq!(take_spawned(), ["/d/landing/v2.html"]);
+        assert!(s.artifacts.panel.is_none() && !s.inspector.is_open());
+        // Following a new latest version: the panel keeps the page, without its source.
+        s.artifacts.panel = Some(Panel { target: Some(Target { captain_id: "b".into(), id: "landing".into(), version: None }), ..Default::default() });
+        s.on_artifact_got(got, true);
+        assert!(take_spawned().is_empty());
+        let p = s.artifacts.panel.as_ref().unwrap();
+        assert_eq!((p.kind.as_str(), p.text.as_deref()), ("html", None));
+        assert!(!crate::find::searchable(p) && !crate::fullscreen::expandable(p));
+    }
+
+    /// The needs-you link icon of a page says it opens the browser.
+    #[test]
+    fn a_page_link_icon_opens_the_browser() {
+        let mut s = App::default();
+        s.artifacts.remember(page("pricing", 2));
+        s.artifacts.remember(Artifact { id: "plan".into(), captain_id: "b".into(), kind: "markdown".into(), title: "Plan".into(), version: 1, ..Default::default() });
+        let view = |s: &App, cx: &mut rune::Cx<App>| {
+            let k = rune_theme_opencode::kit(cx.system_dark());
+            row()
+                .children(crate::feed::link_action(s, &k, "page-link", Some("helm://artifact/b/pricing")))
+                .children(crate::feed::link_action(s, &k, "doc-link", Some("helm://artifact/b/plan")))
+        };
+        let mut rt = rune::Runtime::new(s, view, (400.0, 100.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let tree = rt.a11y_json();
+        assert!(tree.contains("Open Pricing in browser"), "{tree}");
+        assert!(tree.contains("Open design doc: Plan"), "{tree}");
+        let (x, y) = rt.find("page-link").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.artifacts.panel.is_none(), "the page did not open in the panel");
+    }
+
+    /// A page's card shows its preview once the PNG is there, a placeholder while helmd renders
+    /// it, and only the title and Open in browser when there is none; a click opens the browser.
+    #[test]
+    fn page_cards_show_the_preview_or_fall_back() {
+        let mut s = App::default();
+        let mut ready = page("ready", 2);
+        ready.versions[1].preview = Some("/d/ready/v2.preview.png".into());
+        s.media.samples.insert("/d/ready/v2.preview.png".into(), crate::attach::sample_pixels(16, 10, [0, 0, 0], [255, 255, 255]));
+        let pending = page("pending", 2);
+        let mut failed = page("failed", 2);
+        failed.versions[1].preview_failed = true;
+        for a in [ready, pending, failed] {
+            s.artifacts.remember(a);
+        }
+        let view = |s: &App, cx: &mut rune::Cx<App>| {
+            let md = "[a](helm://artifact/b/ready) [b](helm://artifact/b/pending) [c](helm://artifact/b/failed)";
+            let k = rune_theme_opencode::kit(cx.system_dark());
+            col().w(600.0).child(cards(s, &k, "m", md).unwrap())
+        };
+        let mut rt = rune::Runtime::new(s, view, (600.0, 1400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(matches!(preview_of(&rt.state, &rt.state.artifacts.known[&("b".into(), "ready".into())].versions[1]), PreviewShown::Ready(_)));
+        assert!(rt.find("m-artifact-0-preview").is_some(), "the rendered preview");
+        assert!(rt.find("m-artifact-1-preview").is_some(), "a placeholder while rendering");
+        assert!(rt.find("m-artifact-2-preview").is_none(), "no preview: title and Open in browser");
+        assert!(rt.find("m-artifact-2").is_some());
+        let (x, y) = rt.find("m-artifact-0-preview").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.artifacts.panel.is_none(), "a click goes to the browser, not the panel");
+    }
+
+    #[test]
+    fn a_preview_event_updates_the_known_version() {
+        let mut s = App::default();
+        s.artifacts.remember(page("pricing", 2));
+        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "captainId": "b", "artifactId": "pricing",
+            "version": 2, "preview": "/d/pricing/v2.preview.png" }))
+        .unwrap();
+        s.on_artifact_preview(&event);
+        let a = &s.artifacts.known[&("b".into(), "pricing".into())];
+        assert_eq!(a.versions[1].preview.as_deref(), Some("/d/pricing/v2.preview.png"));
+        assert!(a.versions[0].preview.is_none());
+        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "captainId": "b", "artifactId": "pricing",
+            "version": 1, "failed": true }))
+        .unwrap();
+        s.on_artifact_preview(&event);
+        assert!(s.artifacts.known[&("b".into(), "pricing".into())].versions[0].preview_failed);
     }
 }

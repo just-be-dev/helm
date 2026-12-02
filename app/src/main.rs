@@ -192,6 +192,7 @@ const SCENES: &[Scene] = &[
     ("artifact-image", sample::artifact_image),
     ("artifact-zoom", sample::artifact_zoom),
     ("artifact-html", sample::artifact_html),
+    ("artifact-page-cards", sample::artifact_page_cards),
     ("artifact-full", sample::artifact_full),
     ("artifact-full-find", sample::artifact_full_find),
     ("thread-files", sample::thread_files),

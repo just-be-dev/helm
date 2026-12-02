@@ -262,6 +262,28 @@ impl Media {
         loaded.insert(r.id.clone(), image);
         Some(pixels)
     }
+
+    /// An image file by its path (an HTML artifact's preview), decoded off the UI thread by the
+    /// image cache and kept: `Loading` until it decodes, `None` when it cannot be shown.
+    pub fn file(&self, path: &str) -> Option<FileImage> {
+        if let Some(p) = self.samples.get(path) {
+            return Some(FileImage::Ready(p.clone()));
+        }
+        let cache = self.cache.as_ref()?;
+        let mut loaded = self.loaded.borrow_mut();
+        let image = loaded.entry(format!("file:{path}")).or_insert_with(|| cache.file(path, 0.0, 2.0));
+        if !image.is_ready() {
+            return Some(FileImage::Loading);
+        }
+        (image.error().is_none()).then(|| FileImage::Ready(image.pixels().clone()))
+    }
+}
+
+/// [`Media::file`]: decoding still, or its pixels.
+#[derive(Clone)]
+pub enum FileImage {
+    Loading,
+    Ready(Pixels),
 }
 
 /// An image opened larger (click on a thumbnail).

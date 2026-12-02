@@ -697,6 +697,14 @@ pub struct HelmEvent {
     pub network: Option<NetworkStatus>,
     /// `artifact.published`: the artifact, at its new version.
     pub artifact: Option<Artifact>,
+    /// `artifact.preview`: whose preview is ready (or failed).
+    pub artifact_id: Option<String>,
+    /// `artifact.preview`: the version number (`artifact.published` has the version object).
+    pub version: Option<serde_json::Value>,
+    /// `artifact.preview`: the PNG's path.
+    pub preview: Option<String>,
+    /// `artifact.preview`: rendering failed.
+    pub failed: bool,
 }
 
 // ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)
@@ -715,6 +723,10 @@ pub struct ArtifactVersion {
     pub mime_type: String,
     pub created_at: String,
     pub note: Option<String>,
+    /// HTML versions: the rendered preview (a PNG next to the version), once helmd made one.
+    pub preview: Option<String>,
+    /// HTML versions: helmd could not render a preview; none is coming.
+    pub preview_failed: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

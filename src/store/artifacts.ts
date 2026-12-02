@@ -116,17 +116,25 @@ export function artifactPreviewState(
 	return { state: existsSync(paths.failed) ? "failed" : "missing" };
 }
 
-/** The artifact for a reply: each HTML version with its `preview` or `previewFailed`. */
-export function withPreviews(cp: CaptainPaths, artifact: Artifact): Artifact {
+/**
+ * The artifact for a reply: each HTML version with its `preview` or `previewFailed`. Without a
+ * renderer (`canRender` false) a missing preview counts as failed: none is coming.
+ */
+export function withPreviews(cp: CaptainPaths, artifact: Artifact, canRender: boolean): Artifact {
 	if (!artifact.versions.some((v) => v.kind === "html")) return artifact;
-	return { ...artifact, versions: artifact.versions.map((v) => withPreview(cp, artifact, v)) };
+	return { ...artifact, versions: artifact.versions.map((v) => withPreview(cp, artifact, v, canRender)) };
 }
 
-export function withPreview(cp: CaptainPaths, artifact: Artifact, version: ArtifactVersion): ArtifactVersion {
+export function withPreview(
+	cp: CaptainPaths,
+	artifact: Artifact,
+	version: ArtifactVersion,
+	canRender: boolean,
+): ArtifactVersion {
 	if (version.kind !== "html") return version;
 	const p = artifactPreviewState(cp, artifact, version);
 	if (p.state === "ready") return { ...version, preview: p.path };
-	return p.state === "failed" ? { ...version, previewFailed: true } : version;
+	return p.state === "failed" || !canRender ? { ...version, previewFailed: true } : version;
 }
 
 /** A new artifact id from the title: `design-notes`, then `design-notes-2`, … */

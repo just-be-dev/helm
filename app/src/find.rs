@@ -103,11 +103,12 @@ impl Find {
     }
 }
 
-/// Whether the panel shows text find can search (HTML pages and SVG drawings are not).
+/// Whether the panel shows text find can search (HTML pages, shown as a preview, and SVG
+/// drawings are not).
 pub fn searchable(p: &Panel) -> bool {
     p.text.is_some()
         && match p.kind.as_str() {
-            "markdown" | "text" | "html" => true,
+            "markdown" | "text" => true,
             "svg" | "mermaid" => p.show_source,
             _ => false,
         }

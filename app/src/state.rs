@@ -409,6 +409,9 @@ impl App {
         if event.kind == "dev.reload" {
             self.on_dev_reload(event);
         }
+        if event.kind == "artifact.preview" {
+            self.on_artifact_preview(event);
+        }
         if matches!(event.kind.as_str(), "artifact.published" | "output.added")
             && let Some(captain) = &event.captain_id
         {

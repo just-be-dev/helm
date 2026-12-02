@@ -1008,13 +1008,25 @@ pub(crate) static EXTERNAL: Icon = Icon {
 
 /// The icon action that opens a needs-you item's `link`, or None when it has none that opens: a
 /// `helm://artifact/…` link opens the artifact panel (a document icon, "Open design doc: <title>"
-/// once the artifact's title is known), an http(s) link the browser (an external-link icon). The
+/// once the artifact's title is known) or, for an HTML page, the browser (an external-link icon,
+/// "Open <title> in browser"); an http(s) link the browser (an external-link icon). The
 /// same path as a link clicked in a message (`App::open_link`).
 pub(crate) fn link_action(s: &App, k: &Kit, key: impl Into<String>, link: Option<&str>) -> Option<El> {
     let url = link.map(str::trim).filter(|l| !l.is_empty())?.to_string();
     let (icon, label, help) = if let Some(t) = crate::artifacts::parse_link(&url) {
-        let label = s.artifacts.known(&t).map_or_else(|| "Open link".to_string(), |a| format!("Open design doc: {}", a.title));
-        (&DOC, label.clone(), label)
+        match s.artifacts.known(&t) {
+            // An HTML page opens in the browser, never in the panel.
+            Some(a) if crate::artifacts::is_page(a, &t) => {
+                let title = crate::artifacts::linked_version(a, &t).map_or(a.title.as_str(), |v| v.title.as_str());
+                let label = format!("Open {title} in browser");
+                (&EXTERNAL, label.clone(), label)
+            }
+            Some(a) => {
+                let label = format!("Open design doc: {}", a.title);
+                (&DOC, label.clone(), label)
+            }
+            None => (&DOC, "Open link".to_string(), "Open link".to_string()),
+        }
     } else if url.starts_with("https://") || url.starts_with("http://") {
         (&EXTERNAL, "Open link".to_string(), format!("Open link: {url}"))
     } else {

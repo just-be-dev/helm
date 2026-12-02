@@ -174,26 +174,22 @@ export function registerArtifactHandlers(
 		const link = artifactLink(captain.id, published.artifact.id);
 		addOutput(cp, outputOfArtifact(captain, published.artifact, thread.id));
 		if (thread.role === "crew") sup.noteArtifact(thread.id, published.artifact.title, link, published.version.version);
-		ctx.publish({
-			type: "artifact.published",
-			captainId: captain.id,
-			threadId: thread.id,
-			artifact: published.artifact,
-			version: published.version,
-			link,
-		});
+		const canRender = previews !== undefined;
+		const artifact = withPreviews(cp, published.artifact, canRender);
+		const version = withPreview(cp, published.artifact, published.version, canRender);
+		ctx.publish({ type: "artifact.published", captainId: captain.id, threadId: thread.id, artifact, version, link });
 		wantPreview(captain.id, published.artifact, published.version);
-		return { artifact: published.artifact, version: published.version, link };
+		return { artifact, version, link };
 	});
 
 	reg.register("artifact.list", (params, h) => {
 		const captain = readable(h, params.captainId);
 		let artifacts = listArtifacts(store.captainPaths(captain.id));
 		if (params.threadId) artifacts = artifacts.filter((a) => a.versions.some((v) => v.threadId === params.threadId));
-		// Older pages get their preview now: the latest version of each.
-		for (const a of artifacts) wantPreview(captain.id, a, a.versions[a.versions.length - 1]);
+		// Pages published before previews existed get theirs now (in the background, one at a time).
+		for (const a of artifacts) for (const v of a.versions) wantPreview(captain.id, a, v);
 		const cp = store.captainPaths(captain.id);
-		return { artifacts: artifacts.map((a) => withPreviews(cp, a)) };
+		return { artifacts: artifacts.map((a) => withPreviews(cp, a, previews !== undefined)) };
 	});
 
 	reg.register("artifact.get", (params, h) => {
@@ -210,8 +206,8 @@ export function registerArtifactHandlers(
 		const text = readArtifactText(cp, artifact, version);
 		wantPreview(captain.id, artifact, version);
 		return {
-			artifact: withPreviews(cp, artifact),
-			version: withPreview(cp, artifact, version),
+			artifact: withPreviews(cp, artifact, previews !== undefined),
+			version: withPreview(cp, artifact, version, previews !== undefined),
 			path: artifactVersionPath(cp, artifact, version),
 			...(text !== undefined ? { text } : {}),
 		};
