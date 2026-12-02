@@ -4,7 +4,8 @@
 //! then dropped from the field (a secure `TextEdit`).
 //!
 //! A subscription login (Claude Pro/Max) is Pi's own `pi auth login`, which needs a terminal: the
-//! app opens Terminal.app on `helm charter login <id> <provider>`.
+//! app opens the user's terminal (`run::open_script`: the default app for `.command` files, or
+//! `HELM_TERMINAL`) on `helm charter login <id> <provider>`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -22,7 +23,7 @@ const NOT_IMPLEMENTED: i64 = -32000;
 /// How a credential is obtained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
-    /// Pi's own `pi auth login` in Terminal.
+    /// Pi's own `pi auth login` in the terminal.
     Login,
     /// A pasted API key.
     Key,
@@ -240,7 +241,13 @@ pub fn charter_source(captain: &Captain) -> String {
     }
 }
 
-/// The script Terminal runs for a login: `helm charter login <id> <provider>`, quoted for sh.
+/// `s` with its first letter in upper case ("your terminal" starting a sentence).
+fn capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The script the terminal runs for a login: `helm charter login <id> <provider>`, quoted for sh.
 pub fn login_script(helm: &Path, charter: &str, provider: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     format!(
@@ -414,7 +421,7 @@ impl App {
         );
     }
 
-    /// Open Terminal.app on `helm charter login <id> <provider>` (Pi's login needs a terminal).
+    /// Open the terminal on `helm charter login <id> <provider>` (Pi's login needs a terminal).
     pub fn login_charter(&mut self, id: &str, provider: &str) {
         let script = login_script(&crate::client::helm_bin(), id, provider);
         let path = std::env::temp_dir().join(format!("helm-charter-login-{id}.command"));
@@ -423,15 +430,17 @@ impl App {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
             })
-            .and_then(|()| std::process::Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&path).status());
+            .map_err(|e| e.to_string())
+            .and_then(|()| crate::run::open_script(&path));
         match opened {
-            Ok(st) if st.success() => {
+            Ok(()) => {
                 self.charters.error = None;
                 self.charters.saved = None;
                 self.charters.waiting = Some(Waiting { charter: id.to_string(), provider: provider.to_string() });
             }
-            Ok(_) | Err(_) => {
-                self.charters.error = Some(format!("could not open Terminal; run this in a terminal: helm charter login {id} {provider}"));
+            Err(_) => {
+                let app = crate::run::terminal_name();
+                self.charters.error = Some(format!("could not open {app}; run this in a terminal: helm charter login {id} {provider}"));
             }
         }
     }
@@ -529,7 +538,11 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
                                 .grow(1.0)
                                 .shrink()
                                 .child(crate::ui::para(text(provider_name(&w.provider)).font(k.ty.ui_medium).color(k.c.text_base)))
-                                .child(crate::ui::para(text("Waiting for login in Terminal\u{2026}").font(k.ty.small).color(k.c.warning.icon))),
+                                .child(crate::ui::para(
+                                    text(format!("Waiting for login in {}\u{2026}", crate::run::terminal_name()))
+                                        .font(k.ty.small)
+                                        .color(k.c.warning.icon),
+                                )),
                         )
                         .child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-wait-cancel-{}", c.id), move |s| {
                             let _ = &cid;
@@ -538,9 +551,13 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
                 )
                 .child(
                     crate::ui::para(
-                        text(format!("Terminal is running Pi's login, which stores it in {}/auth.json. This updates when it finishes.", c.agent_dir))
-                            .font(k.ty.small)
-                            .color(k.c.text_faint),
+                        text(format!(
+                            "{} is running Pi's login, which stores it in {}/auth.json. This updates when it finishes.",
+                            capitalized(&crate::run::terminal_name()),
+                            c.agent_dir
+                        ))
+                        .font(k.ty.small)
+                        .color(k.c.text_faint),
                     )
                     .px(15.0),
                 ),

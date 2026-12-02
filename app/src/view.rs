@@ -966,7 +966,7 @@ pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) ->
             .build(&k)
             .key(format!("code-{}-copy", cf.index));
         let (dir, who) = (project_dir.clone(), from.clone());
-        let app = crate::run::terminal_app();
+        let app = crate::run::terminal_name();
         let run = Button::new("Run")
             .icon(&glyphs::TRIANGLE_RIGHT)
             .variant(ButtonVariant::Ghost)

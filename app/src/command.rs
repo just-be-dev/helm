@@ -410,7 +410,7 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
     }
     if ph == Phase::Proposed {
         let (cid, iid) = (captain_id.to_string(), item_id.to_string());
-        let app = crate::run::terminal_app();
+        let app = crate::run::terminal_name();
         bar = bar.child(
             Button::new(if busy { "Opening…" } else { "Run" })
                 .icon(&glyphs::TRIANGLE_RIGHT)

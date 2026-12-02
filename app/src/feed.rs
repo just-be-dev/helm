@@ -1480,7 +1480,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                 small_button(if busy { "Opening…" } else { "Run" }, ButtonVariant::Submit)
                     .icon(&glyphs::TRIANGLE_RIGHT)
                     .disabled(busy || offline)
-                    .help(format!("Run it now in {}", crate::run::terminal_app()))
+                    .help(format!("Run it now in {}", crate::run::terminal_name()))
                     .on_press(move |s: &mut App| s.run_proposed(&c2, &i2))
                     .build(k)
                     .key(format!("{key}-run")),

@@ -650,7 +650,7 @@ thread of the captain before its next run. `thread.release` returns the same `en
 the app). Captains and crew can call none of them, and `captain.update` is not theirs either, so
 an agent can neither read credentials nor move itself to another account. `charter.login`
 prepares the directory and answers `{ env, args: ["auth","login",provider] }`; the CLI runs Pi
-with it in the terminal, the app opens Terminal on `helm charter login`. Changes publish
+with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`) on `helm charter login`. Changes publish
 `settings.changed { fields: ["charter:<id>"] }`.
 
 *Choosing for a new captain* (`decideCharter`, `pickCharter`; Dispatch's

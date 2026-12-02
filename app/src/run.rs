@@ -3,12 +3,18 @@
 //! A fenced code block tagged `sh`, `bash`, `zsh`, `shell` or `console` gets Copy and Run above
 //! it (other languages, untagged fences and inline code get nothing). Run never runs anything in
 //! the background: it writes the block to a script in a private temp directory and opens a
-//! `.command` file in the user's terminal (`open -a Terminal`, or the app named by
-//! `HELM_TERMINAL`, e.g. `iTerm`). That window `cd`s to the captain's project directory (else
+//! `.command` file in the user's terminal: whatever app macOS opens `.command` files with (`open
+//! <file>`, the default terminal: Terminal.app, or e.g. Rex Launcher), or the app named by
+//! `HELM_TERMINAL` (`open -a <app> <file>`, e.g. `iTerm`). That window `cd`s to the captain's project directory (else
 //! `$HOME`), shows the command, and waits for Return before it runs it; Ctrl-C cancels. The whole
 //! block runs as one script with the interpreter its tag names (`bash` for bash, `sh` for sh,
 //! `zsh` otherwise), so multi-line blocks keep their state. Afterwards the window stays on an
-//! interactive login shell in that directory.
+//! interactive login shell in that directory. (A launcher such as Rex Launcher, which runs the file
+//! with `rex run --keep-open`, keeps the block on screen once that shell exits too, as
+//! Terminal.app's "[Process completed]" does; the shell is still what the user gets first.)
+//!
+//! The UI names the terminal ([`terminal_name`]): `HELM_TERMINAL`, else the app NSWorkspace says
+//! opens `.command` files ("Rex Launcher" shown as "Rex"), else "your terminal".
 //!
 //! The command text is never put into AppleScript or a shell line: it is a file the interpreter
 //! reads, so it needs no escaping. Only paths are quoted (POSIX single quotes) in the wrapper.
@@ -173,10 +179,124 @@ pub fn accepted_wrapper_script(dir: &Path, shown_dir: &str, body: &Path, scratch
     )
 }
 
-/// The terminal app Run opens: `HELM_TERMINAL` (an app name for `open -a`, e.g. `iTerm`), else
-/// Terminal.
-pub fn terminal_app() -> String {
-    std::env::var("HELM_TERMINAL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "Terminal".into())
+/// How Run opens a `.command` file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opener {
+    /// The system's default app for `.command` files (`open <file>`): the user's default terminal.
+    Default,
+    /// An app named by `HELM_TERMINAL` (`open -a <app> <file>`).
+    App(String),
+}
+
+/// The [`Opener`] for a `HELM_TERMINAL` value: a non-blank one names the app, else the default.
+pub fn opener_from(helm_terminal: Option<&str>) -> Opener {
+    match helm_terminal.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(app) => Opener::App(app.to_string()),
+        None => Opener::Default,
+    }
+}
+
+/// The [`Opener`] this process uses (`HELM_TERMINAL`, else the default terminal).
+pub fn opener() -> Opener {
+    opener_from(std::env::var("HELM_TERMINAL").ok().as_deref())
+}
+
+/// The arguments of `/usr/bin/open` that open `path` with `opener`.
+pub fn open_args(opener: &Opener, path: &Path) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    if let Opener::App(app) = opener {
+        args.push("-a".into());
+        args.push(app.into());
+    }
+    args.push(path.into());
+    args
+}
+
+/// What the UI calls the terminal when nothing better is known.
+pub const FALLBACK_NAME: &str = "your terminal";
+
+/// The name to show for an app bundle at `app`: its file name without `.app`, and without a
+/// trailing " Launcher" ("Rex Launcher" is the applet that runs scripts in Rex, so "Rex").
+pub fn app_display_name(app: &Path) -> Option<String> {
+    let stem = app.file_stem()?.to_str()?.trim();
+    let name = stem.strip_suffix(" Launcher").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(stem);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The terminal's name for `opener`: the `HELM_TERMINAL` app as written, else the display name of
+/// `default_app` (the default handler of `.command` files), else "your terminal".
+pub fn name_for(opener: &Opener, default_app: Option<&Path>) -> String {
+    match opener {
+        Opener::App(app) => app.clone(),
+        Opener::Default => default_app.and_then(app_display_name).unwrap_or_else(|| FALLBACK_NAME.into()),
+    }
+}
+
+/// The app macOS opens `.command` files with (LaunchServices), cached for a few seconds since the
+/// UI asks on every frame. None off macOS, when no handler is set, and in headless runs (snaps
+/// stay the same on every machine).
+fn default_terminal_app() -> Option<PathBuf> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Option<PathBuf>)>> = Mutex::new(None);
+    if cfg!(test) || rune::tooling::is_headless() {
+        return None;
+    }
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match &*cache {
+        Some((at, app)) if at.elapsed() < Duration::from_secs(5) => app.clone(),
+        _ => {
+            let app = launch_services::default_app_for(&std::env::temp_dir().join("helm-terminal-probe.command"));
+            *cache = Some((Instant::now(), app.clone()));
+            app
+        }
+    }
+}
+
+/// The terminal Run opens, for the UI: `HELM_TERMINAL`, else the default terminal's name ("Rex",
+/// "Terminal", "iTerm"), else "your terminal".
+pub fn terminal_name() -> String {
+    let opener = opener();
+    match opener {
+        Opener::App(_) => name_for(&opener, None),
+        Opener::Default => name_for(&opener, default_terminal_app().as_deref()),
+    }
+}
+
+/// Opens the executable script at `path` (a `.command` file) in the terminal. The error names the
+/// terminal, for the user.
+pub fn open_script(path: &Path) -> Result<(), String> {
+    match std::process::Command::new("/usr/bin/open").args(open_args(&opener(), path)).status() {
+        Ok(st) if st.success() => Ok(()),
+        Ok(_) | Err(_) => Err(format!("could not open {}", terminal_name())),
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod launch_services {
+    //! NSWorkspace's answer to "which app opens this file", through objc2's safe bindings.
+    use std::path::{Path, PathBuf};
+
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+
+    /// The path of the app `open <file>` would use for `file`. LaunchServices answers only for a
+    /// file that exists, so an empty one is created when missing (its extension decides).
+    pub fn default_app_for(file: &Path) -> Option<PathBuf> {
+        if !file.exists() {
+            std::fs::write(file, "").ok()?;
+        }
+        let url = NSURL::fileURLWithPath(&NSString::from_str(file.to_str()?));
+        let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
+        Some(PathBuf::from(app.path()?.to_string()))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod launch_services {
+    pub fn default_app_for(_file: &std::path::Path) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// The directory a command runs in: `project_dir` when it is a directory, else `$HOME`.
@@ -247,14 +367,10 @@ pub fn open_accepted_in_terminal(cmd: &Command, cwd: &str, from: &str, to: &Repo
 }
 
 fn open_prepared(path: &Path) -> Result<(), String> {
-    let app = terminal_app();
-    match std::process::Command::new("/usr/bin/open").arg("-a").arg(&app).arg(path).status() {
-        Ok(st) if st.success() => Ok(()),
-        Ok(_) | Err(_) => {
-            let _ = path.parent().map(std::fs::remove_dir_all);
-            Err(format!("could not open {app}; use Copy and run the command in a terminal"))
-        }
-    }
+    open_script(path).map_err(|e| {
+        let _ = path.parent().map(std::fs::remove_dir_all);
+        format!("{e}; use Copy and run the command in a terminal")
+    })
 }
 
 #[cfg(test)]
@@ -445,6 +561,75 @@ mod tests {
         assert_eq!(out.matches("RAN-IT").count(), 1, "{out}");
         assert!(!out.contains("exited with status"), "{out}");
         assert!(gone);
+    }
+
+    #[test]
+    fn without_helm_terminal_open_uses_the_default_handler() {
+        let path = Path::new("/t/s/run.command");
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(opener_from(unset), Opener::Default, "{unset:?}");
+        }
+        assert_eq!(open_args(&Opener::Default, path), vec![std::ffi::OsString::from("/t/s/run.command")]);
+        assert_eq!(opener_from(Some(" iTerm ")), Opener::App("iTerm".into()));
+        let args: Vec<_> = open_args(&opener_from(Some("iTerm")), path).into_iter().map(|a| a.into_string().unwrap()).collect();
+        assert_eq!(args, ["-a", "iTerm", "/t/s/run.command"]);
+    }
+
+    #[test]
+    fn the_terminal_is_named_after_the_override_or_the_default_app() {
+        let rex = Path::new("/Users/me/Applications/Rex Launcher.app");
+        let term = Path::new("/System/Applications/Utilities/Terminal.app");
+        assert_eq!(name_for(&Opener::Default, Some(rex)), "Rex");
+        assert_eq!(name_for(&Opener::Default, Some(term)), "Terminal");
+        assert_eq!(name_for(&Opener::Default, Some(Path::new("/Applications/iTerm.app"))), "iTerm");
+        assert_eq!(name_for(&Opener::Default, None), "your terminal");
+        assert_eq!(name_for(&Opener::Default, Some(Path::new("/"))), "your terminal");
+        assert_eq!(app_display_name(Path::new("/Applications/Launcher.app")).as_deref(), Some("Launcher"));
+        // HELM_TERMINAL wins, named as written.
+        assert_eq!(name_for(&Opener::App("Ghostty".into()), Some(rex)), "Ghostty");
+    }
+
+    /// Opens a real terminal (the default one, or `HELM_TERMINAL`) on an accepted command and
+    /// waits for the exit status it reports: `cargo test real_terminal -- --ignored`. Close the
+    /// window it leaves open afterwards.
+    #[test]
+    #[ignore = "opens a terminal window"]
+    fn real_terminal_runs_an_accepted_command_and_reports() {
+        let result = std::env::temp_dir().join(format!("helm-run-real-{}", std::process::id()));
+        std::fs::create_dir_all(&result).unwrap();
+        let cmd = Command { script: "echo helm-run-test; exit 0".into(), interpreter: "sh" };
+        open_accepted_in_terminal(&cmd, "/tmp", "helm-run-test", &Report { result: &result, share_output: true }).unwrap();
+        let exit = result.join("exit");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !exit.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let status = std::fs::read_to_string(&exit).expect("the wrapper wrote its exit status");
+        let log = std::fs::read_to_string(result.join("output.log")).unwrap_or_default();
+        std::fs::remove_dir_all(&result).unwrap();
+        assert_eq!(status, "0\n");
+        assert!(log.contains("helm-run-test"), "{log}");
+    }
+
+    /// Opens a real terminal on a Run-button command, which waits for Return there:
+    /// `cargo test real_terminal -- --ignored`. Close the window afterwards.
+    #[test]
+    #[ignore = "opens a terminal window"]
+    fn real_terminal_shows_a_run_button_command() {
+        let cmd = Command { script: "echo helm-run-test; exit 0".into(), interpreter: "sh" };
+        open_in_terminal(&cmd, Some("/tmp"), "helm-run-test").unwrap();
+    }
+
+    #[test]
+    fn the_script_is_an_executable_dot_command_file() {
+        let temp = std::env::temp_dir().join(format!("helm-run-kind-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let wrapper = prepare(&command_of(Some("sh"), "true").unwrap(), None, "Helm", &temp).unwrap();
+        // `.command` is what LaunchServices maps to com.apple.terminal.shell-script, the type a
+        // default terminal (Terminal.app, Rex Launcher) claims; the handler executes the file.
+        assert_eq!(wrapper.extension().and_then(|e| e.to_str()), Some("command"));
+        assert!(std::fs::read_to_string(&wrapper).unwrap().starts_with("#!/bin/sh\n"));
+        std::fs::remove_dir_all(&temp).unwrap();
     }
 
     #[test]

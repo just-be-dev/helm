@@ -472,7 +472,7 @@ pub fn charters_empty(s: &mut App) {
     s.set_add_step("personal", crate::charters::AddStep::Choose);
 }
 
-/// Charters: Personal waiting for a login in Terminal.
+/// Charters: Personal waiting for a login in the terminal.
 pub fn charters_waiting(s: &mut App) {
     charters_scene(s, json!([]));
     s.charters.waiting = Some(crate::charters::Waiting { charter: "personal".into(), provider: "anthropic".into() });

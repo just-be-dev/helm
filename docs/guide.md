@@ -626,8 +626,9 @@ The Helm app does the same under **Settings → Charters**. Each charter card ha
 else "API key"), a status dot, and one action ("Sign out" or "Remove"), plus a quiet "Replace…" /
 "Use a key instead". **Add credentials…** lists only providers not yet set, by their valid methods
 (Anthropic: Claude Pro/Max login or key; OpenAI: ChatGPT Plus/Pro login (`openai-codex`) or key;
-Gemini and OpenRouter: key); the key field appears only after choosing a key. A login opens Terminal
-on `helm charter login <id> <provider>`, and the card shows "Waiting for login in Terminal…" (Cancel
+Gemini and OpenRouter: key); the key field appears only after choosing a key. A login opens your default terminal
+(see below) on `helm charter login <id> <provider>`, and the card shows "Waiting for login in Rex…"
+(named after that terminal; Cancel
 stops waiting, not the login) until the charter's auth.json shows it. helmd checks each charter's
 auth.json (mtime and size, once a second, never the content) and publishes `settings.changed` with
 `charter:<id>`, so a login, a sign-out or an edit with the CLI shows in the app within a second.
@@ -2016,8 +2017,10 @@ Dispatch.
 
 **Running a command from a reply.** A code block tagged `sh`, `bash`, `zsh`, `shell` or `console`
 in a Dispatch reply has Copy and Run above it (other languages, untagged blocks and inline code have
-none). Run opens a new Terminal window (`HELM_TERMINAL=iTerm` or another app name for `open -a`
-picks another terminal) in the replying captain's project directory, or `~` for Dispatch's own
+none). Run opens a new window of your default terminal: the app macOS opens `.command` files with
+(`open <file>`; Terminal.app unless you changed it, e.g. Rex through Rex Launcher), or
+`HELM_TERMINAL=iTerm` (another app name for `open -a`). Buttons and messages name it ("Rex",
+"Terminal", else "your terminal"). It opens in the replying captain's project directory, or `~` for Dispatch's own
 replies. The window shows the command and runs it only when you press Return (Ctrl-C cancels); the
 whole block runs as one script (`bash` for `bash`, `sh` for `sh`, else `zsh`), `$ ` prompts and a
 console block's output lines removed, and the window then stays on a shell in that directory.
@@ -2025,8 +2028,8 @@ console block's output lines removed, and the window then stays on a shell in th
 **Commands a captain proposes.** When a captain or crew thread needs you to run something (a login,
 a token rotation), it proposes the command with `propose_command` instead of describing it. It
 shows as a needs-you card: what it is for, the exact command, the directory and who proposed it,
-with **Run**, **Copy** and **Decline**. Run opens it straight away in a new Terminal window (or
-`HELM_TERMINAL`) in that directory: no Return to press, since your click was the go-ahead. You see
+with **Run**, **Copy** and **Decline**. Run opens it straight away in a new window of your default terminal
+(or `HELM_TERMINAL`) in that directory: no Return to press, since your click was the go-ahead. You see
 the output there and answer its prompts. When it ends, the window stays on a shell, the captain
 gets the exit status and the output's last lines (untick *Share the output's last lines* to send
 only the status), and the card shows `✓ Ran · exit 0`. Decline tells the captain it did not run;

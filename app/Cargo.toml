@@ -20,6 +20,12 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "1f1d68
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Which app opens `.command` files (the user's default terminal), via NSWorkspace's safe bindings
+# (the app forbids unsafe code). Both are already in the tree through Rune's winit.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
+
 # Cargo does not inherit patches from a dependency: Rune's list, at the same rev (see Rune's
 # Cargo.toml when bumping).
 [patch.crates-io]
