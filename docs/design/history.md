@@ -158,8 +158,8 @@ Reading the seven `helm-captain` summaries in order:
 - **Cross-session facts are unreachable.** The cantrip captain spent a turn grepping branches and
   `~/code` for "Oracle" and then asked the user "Which repo, branch, PR or session is it in?" In
   the prototype index below, `oracle` hits in 34 entries (including that captain's own earlier
-  search). Whether the original lives in a Helm session or in the user's non-Helm Pi sessions is
-  open question 2.
+  search). History search finds it only if the original lives in a Helm session: the user's
+  non-Helm Pi sessions stay out of the index (decided, §5).
 
 RECENT.md (helmd's rolling "Recent work" summary from the work log) partly covers the first
 point: it has a paragraph per piece of work with thread ids and commits. It is an L1 index, and
@@ -219,7 +219,8 @@ cache**: deleting it rebuilds it from the session files at the next start.
 
 Not indexed: thinking (4.7 MB. It is reasoning, often noisy, and agents never see other threads'
 thinking today; phase 3 may add it behind `kind`), images, system messages, the compaction entry's
-stored system message, custom entries, and the user's non-Helm Pi sessions (open question 2).
+stored system message, custom entries, and the user's non-Helm Pi sessions. The last is
+decided, not deferred: Helm agents never search histories unrelated to Helm (§5).
 
 **Schema** (sketch):
 
@@ -379,7 +380,7 @@ template and the prompt change to:
 - The prompt drops "Update it after every change of plan" in favour of "Update it when something
   you will need on most turns changes. Everything else is in the history."
 
-This is phase 2, after phase 1 has shown that captains actually search. If NOTES.md is slimmed
+This is phase 2 (decided with the user, §5), after phase 1 has shown that captains actually search. If NOTES.md is slimmed
 before agents can search, information is lost.
 
 ### 3.5 Compaction
@@ -450,16 +451,19 @@ prompt (§3.4). Compaction summaries with refs (§3.5). Decided with phase 1's n
 captains searching, and do hits get read?
 
 **Phase 3: if the data asks for it.** Scoped read-only SQL (`history_query`), thinking in the
-index, a trigram table for code identifiers, hybrid embeddings, indexing the user's non-Helm Pi
-sessions, and per-task episode summaries as an explicit L1 (which RECENT.md mostly is already).
+index, a trigram table for code identifiers, hybrid embeddings, and per-task episode summaries as an explicit L1 (which RECENT.md mostly is already).
 
-## 5. Open questions for the user
+## 5. Decisions and open questions
+
+Decided (user, on v1):
+
+- **No unrelated histories.** The user's non-Helm Pi sessions (`~/.pi/agent/sessions`) are never
+  indexed or searchable by Helm agents, in any phase. The index holds only Helm's own sessions
+  and Drives.
+- **NOTES.md slimming waits for phase 2**, after phase 1's usage data shows that captains search.
+
+Open:
 
 1. **Crew scope.** Should crew threads search their captain's whole history (including the
    captain's conversation with you), or only other crew threads, task briefs and reports?
    Recommended: the whole captain. Cross-captain search stays captain-only and read-only.
-2. **Your non-Helm Pi sessions** (`~/.pi/agent/sessions`, 2.2 GB): should captains be able to
-   search them too, for cases like cantrip's "Oracle" lookup? Recommended: not in phase 1 (size,
-   and they are not Helm's). Maybe later as an opt-in source.
-3. **NOTES.md slimming:** do it in phase 2 after usage data (recommended), or right away together with
-   phase 1?
