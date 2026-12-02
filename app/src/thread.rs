@@ -1066,7 +1066,9 @@ mod tests {
             item(json!({ "entryId": "a", "role": "assistant", "model": "m", "usage": usage(4, 11169, 83411, 213), "stopReason": "toolUse",
                          "toolCalls": [{ "id": "1", "name": "bash", "args": {} }] })),
             item(json!({ "entryId": "b", "role": "tool", "toolName": "bash", "toolCallId": "1", "text": "x" })),
-            item(json!({ "entryId": "c", "role": "assistant", "text": "done", "model": "m", "usage": usage(4, 189382, 1074, 158), "stopReason": "stop" })),
+            item(
+                json!({ "entryId": "c", "role": "assistant", "text": "done", "model": "m", "usage": usage(4, 189382, 1074, 158), "stopReason": "stop" }),
+            ),
         ];
         let blocks = build_blocks(&items, false);
         let Some(Block::Footer { text, .. }) = blocks.last() else { panic!("{blocks:?}") };
