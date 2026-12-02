@@ -79,6 +79,16 @@ export interface HelmConfigFile {
 		/** Arguments for crew children only, after `extraArgs`. */
 		crewArgs?: string[];
 		/**
+		 * Tools crew children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
+		 * keep their fixed prompt small. Default {@link DEFAULT_CREW_EXCLUDE_TOOLS}; `[]` keeps every tool.
+		 */
+		crewExcludeTools?: string[];
+		/**
+		 * Skills crew children leave out of their prompt (names or `*` patterns). Default
+		 * {@link DEFAULT_CREW_EXCLUDE_SKILLS}; `[]` keeps every skill.
+		 */
+		crewExcludeSkills?: string[];
+		/**
 		 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
 		 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
 		 * "default" leaves the variable alone. Defaults: captain and dispatch "long", crew "default".
@@ -276,6 +286,8 @@ export interface HelmConfig {
 		extraArgs: string[];
 		captainArgs: string[];
 		crewArgs: string[];
+		crewExcludeTools: string[];
+		crewExcludeSkills: string[];
 		cacheRetention: Record<"captain" | "crew" | "dispatch", CacheRetention>;
 	};
 	compaction: CompactionConfig;
@@ -297,6 +309,27 @@ export interface HelmConfig {
 		installCommand: string;
 	};
 }
+
+/**
+ * Tools crew leave out by default. Across 81 crew sessions (May 2026), `todo` and `lens_diagnostics`
+ * (3.4k and 2.7k characters of schema) were used in about one session in seven, and context-mode's
+ * maintenance tools never (they are for the user asking about context-mode itself). Names that no
+ * loaded extension registers match nothing.
+ */
+export const DEFAULT_CREW_EXCLUDE_TOOLS: readonly string[] = [
+	"todo",
+	"lens_diagnostics",
+	"ctx_stats",
+	"ctx_doctor",
+	"ctx_upgrade",
+	"ctx_purge",
+];
+
+/**
+ * Skills crew leave out by default: pi-lens's skills lean on its tools, which crew leave out or
+ * have inactive (`lens_diagnostics`, `lsp_navigation`, `ast_grep_*`), and no crew read them.
+ */
+export const DEFAULT_CREW_EXCLUDE_SKILLS: readonly string[] = ["pi-lens-*"];
 
 export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
@@ -341,6 +374,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		extraArgs: [],
 		captainArgs: [],
 		crewArgs: [],
+		crewExcludeTools: [...DEFAULT_CREW_EXCLUDE_TOOLS],
+		crewExcludeSkills: [...DEFAULT_CREW_EXCLUDE_SKILLS],
 		cacheRetention: { captain: "long", crew: "default", dispatch: "long" },
 	},
 	compaction: {
@@ -588,6 +623,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("pi.crewArgs", pi.crewArgs, isStringArray, (v) => {
 			config.pi.crewArgs = v;
 		});
+		take("pi.crewExcludeTools", pi.crewExcludeTools, isStringArray, (v) => {
+			config.pi.crewExcludeTools = v;
+		});
+		take("pi.crewExcludeSkills", pi.crewExcludeSkills, isStringArray, (v) => {
+			config.pi.crewExcludeSkills = v;
+		});
 		const retention = pi.cacheRetention;
 		if (isRecord(retention)) {
 			unknownKeys("pi.cacheRetention", retention, ["captain", "crew", "dispatch"]);
@@ -810,6 +851,21 @@ export function compactionSettings(config: HelmConfig, role: CompactionRole): Co
 export function cacheRetentionEnv(config: HelmConfig, role: "captain" | "crew" | "dispatch"): Record<string, string> {
 	const value = config.pi.cacheRetention?.[role] ?? DEFAULT_CONFIG.pi.cacheRetention[role] ?? "default";
 	return value === "default" ? {} : { [ENV.cacheRetention]: value };
+}
+
+/** Pi arguments that leave `pi.crewExcludeTools` out of a crew child (none when the list is empty). */
+export function crewExcludeToolArgs(config: HelmConfig): string[] {
+	const names = (config.pi.crewExcludeTools ?? DEFAULT_CREW_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
+	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
+}
+
+/** Whether `name` matches one of `patterns` (exact names, `*` matches any characters). */
+export function matchesNamePattern(name: string, patterns: readonly string[]): boolean {
+	return patterns.some((pattern) => {
+		if (!pattern.includes("*")) return pattern === name;
+		const escaped = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+		return new RegExp(`^${escaped.join(".*")}$`).test(name);
+	});
 }
 
 /** The crew model policy from config. */

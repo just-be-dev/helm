@@ -3,8 +3,11 @@
  *
  * - On every run (`before_agent_start`), the system prompt gets: who this thread works for and
  *   that its final message is the captain's report (`helm_crew`), its original task
- *   (`crew_task`, so it survives compaction), and the captain's CREW.md (`crew_rules`), re-read
- *   each time. Pi only sends a section again when it changed.
+ *   (`crew_task`, only once a compaction dropped the first message that carries it, so it is not
+ *   sent twice), and the captain's CREW.md (`crew_rules`), re-read each time. Pi only sends a
+ *   section again when it changed.
+ * - Skills matching `pi.crewExcludeSkills` leave the prompt (tools: helmd passes
+ *   `pi.crewExcludeTools` to Pi as `--exclude-tools`).
  * - Tools: `report` and `ask_captain` (`tools.ts`).
  * - Background compaction (`../compaction/`). The sections above are part of the system prompt, which
  *   Pi keeps through a compaction, so the task and the rules survive it.
@@ -14,6 +17,7 @@
 
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_CREW_EXCLUDE_SKILLS, matchesNamePattern } from "../../protocol/config.ts";
 import { readText } from "../../store/fs.ts";
 import { loadSelf } from "../captain/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
@@ -26,6 +30,7 @@ import {
 	CREW_RULES_SECTION,
 	CREW_SECTION,
 	CREW_TASK_SECTION,
+	taskInContext,
 } from "./prompt.ts";
 import { crewTools } from "./tools.ts";
 
@@ -37,8 +42,17 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	registerToolPairing(pi);
 	registerCompaction(pi, helm, { role: "crew" });
 
-	pi.on("before_agent_start", async (event) => {
+	const excludedSkills = crewExcludedSkills(helm);
+	pi.on("before_agent_start", async (event, ctx) => {
 		const sections = event.systemPromptOptions.sections;
+		const skills = event.systemPromptOptions.skills;
+		if (skills && skills.length > 0) {
+			const patterns = await excludedSkills();
+			if (patterns.length > 0) {
+				const kept = skills.filter((skill) => !matchesNamePattern(skill.name, patterns));
+				skills.splice(0, skills.length, ...kept);
+			}
+		}
 		const self = await loadSelf(helm);
 		if (!self) {
 			sections[CREW_SECTION] =
@@ -46,7 +60,11 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 			return;
 		}
 		sections[CREW_SECTION] = buildCrewPrompt(self);
-		if (self.thread.task?.trim()) sections[CREW_TASK_SECTION] = buildCrewTaskSection(self.thread.task);
+		const task = self.thread.task?.trim();
+		// `ctx` is Pi's ExtensionContext; tests may pass none.
+		const entries = ctx?.sessionManager?.buildContextEntries?.() ?? [];
+		const prompt = event.messageType === "user" ? event.prompt : undefined;
+		if (task && !taskInContext(task, prompt, entries)) sections[CREW_TASK_SECTION] = buildCrewTaskSection(task);
 		else delete sections[CREW_TASK_SECTION];
 
 		const crewPath = join(self.drivePath, "CREW.md");
@@ -54,4 +72,24 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		if (crewMd?.trim()) sections[CREW_RULES_SECTION] = buildCrewRulesSection(crewMd, crewPath);
 		else delete sections[CREW_RULES_SECTION];
 	});
+}
+
+const CONFIG_TTL_MS = 5 * 60_000;
+
+/** `pi.crewExcludeSkills` from helmd's config, cached; the default while helmd cannot be reached. */
+function crewExcludedSkills(helm: Pick<HelmExtension, "client">): () => Promise<string[]> {
+	let cached: { at: number; value: string[] } | undefined;
+	return async () => {
+		if (cached && Date.now() - cached.at < CONFIG_TTL_MS) return cached.value;
+		try {
+			const client = await helm.client();
+			const value = (await client.request("config.get", {})).config.pi.crewExcludeSkills ?? [
+				...DEFAULT_CREW_EXCLUDE_SKILLS,
+			];
+			cached = { at: Date.now(), value };
+			return value;
+		} catch {
+			return cached?.value ?? [...DEFAULT_CREW_EXCLUDE_SKILLS];
+		}
+	};
 }

@@ -30,7 +30,7 @@ A fresh worktree holds only the files git tracks: installed dependencies (\`node
 		: `Your working directory is ${thread.cwd}.`;
 	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${captain.name}, whose purpose is: ${captain.purpose.trim()}
 
-The captain gave you a task (your first message, repeated below in <${CREW_TASK_SECTION}>) and may send follow-ups. ${where}
+The captain gave you a task (your first message; once a compaction drops that message, Helm keeps it in <${CREW_TASK_SECTION}>) and may send follow-ups. ${where}
 
 No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked. Messages that start with \`[helm]\` come from Helm itself (for example, a notice that a dialog was cancelled); everything else comes from your captain, or now and then from the user directly.
 
@@ -51,6 +51,37 @@ export function buildCrewRulesSection(crewMd: string, path: string): string {
 			? `${crewMd.slice(0, MAX_RULES_CHARS)}\n\n[CREW.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
 			: crewMd;
 	return `Rules from your captain, ${path} (re-read before every turn):\n\n${body.trim()}`;
+}
+
+/** The part of the task looked for in the conversation: its first message starts with the task. */
+const TASK_NEEDLE_CHARS = 200;
+
+/** A message's text, whatever shape its content has (a string, or text and image parts). */
+function messageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) =>
+			part && typeof part === "object" && "text" in part && typeof part.text === "string" ? part.text : "",
+		)
+		.join("\n");
+}
+
+/**
+ * Whether the model still sees the task as a message: the prompt starting this run, or a user message
+ * among the context entries (Pi's `buildContextEntries()`). Then `<crew_task>` would only send it a
+ * second time; after a compaction summarised the first message away, it is needed.
+ */
+export function taskInContext(task: string, prompt: string | undefined, entries: readonly unknown[]): boolean {
+	const needle = task.trim().slice(0, TASK_NEEDLE_CHARS);
+	if (!needle) return true;
+	if (prompt?.includes(needle)) return true;
+	return entries.some((entry) => {
+		if (!entry || typeof entry !== "object" || !("message" in entry)) return false;
+		const message = entry.message;
+		if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user") return false;
+		return "content" in message && messageText(message.content).includes(needle);
+	});
 }
 
 export function buildCrewTaskSection(task: string): string {

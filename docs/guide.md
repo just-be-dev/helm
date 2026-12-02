@@ -848,6 +848,8 @@ Captains and crew threads are full Pi sessions running as you, in the background
   looked at. To run captains (or crew) lean, set `pi.captainArgs` (or `pi.crewArgs`) in
   `config.json`, for example `["--no-extensions", "--no-mcp", "--no-skills",
   "--no-prompt-templates"]`; Helm's own extension still loads. A `helmd` restart applies it.
+  For a finer cut, `pi.crewExcludeTools` and `pi.crewExcludeSkills` drop single tools and
+  skills from crew threads (some are dropped by default).
 - **They are not sandboxed.** Their shell and file tools run model-written commands as you, with
   your files, SSH keys, git credentials and network. Crew are told to stay in their worktree and
   captains to delegate, and both mostly do; nothing enforces it. A thread can also connect to
@@ -1368,6 +1370,8 @@ that `pi --list-models` doesn't list with `✗`.
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": {
     "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
+    "crewExcludeTools": ["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"],
+    "crewExcludeSkills": ["pi-lens-*"],
     "cacheRetention": { "captain": "long", "crew": "default", "dispatch": "long" }
   },
   "compaction": {
@@ -1425,6 +1429,8 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: Dispatch and all children. |
 | `pi.captainArgs` | `[]` | Appended after `extraArgs`, captain children only. |
 | `pi.crewArgs` | `[]` | Appended after `extraArgs`, crew children only. |
+| `pi.crewExcludeTools` | `["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"]` | Tools crew children leave out (names or `*` patterns), passed to Pi as `--exclude-tools` before `crewArgs`, to keep each crew thread's fixed prompt small: tool schemas are resent on every call. Defaults: the tools crew used least (about one session in seven for `todo` and `lens_diagnostics`, never for context-mode's maintenance tools). `[]` keeps every tool; an `--exclude-tools` in `crewArgs` replaces the list. A `helmd` restart applies it. |
+| `pi.crewExcludeSkills` | `["pi-lens-*"]` | Skills crew children leave out of the skills list in their prompt (names or `*` patterns); the crew module filters them on each run, within 5 minutes of a change. `[]` keeps every skill. |
 | `pi.cacheRetention.captain` / `.crew` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |

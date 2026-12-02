@@ -11,6 +11,7 @@ import {
 	CREW_TASK_SECTION,
 } from "../../src/extension/crew/prompt.ts";
 import { CREW_TOOL_NAMES } from "../../src/extension/crew/tools.ts";
+import { resolveConfig } from "../../src/protocol/config.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/errors.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "../captain/harness.ts";
 
@@ -70,6 +71,53 @@ describe("crew module", () => {
 		const next = beforeAgentStart();
 		await api.fire("before_agent_start", next);
 		assert.match(next.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
+	});
+
+	it("leaves <crew_task> out while the task is still a message, so it is not sent twice", async () => {
+		const task = "Find why the e2e login test flakes and fix it.";
+		// The first run: the task is the prompt.
+		const first = { ...beforeAgentStart(), prompt: task };
+		await api.fire("before_agent_start", first);
+		assert.equal(first.systemPromptOptions.sections[CREW_TASK_SECTION], undefined);
+		assert.match(first.systemPromptOptions.sections[CREW_SECTION] ?? "", /your first message/);
+		// A later run: the task is a user message in the context.
+		const entries = [{ type: "message", message: { role: "user", content: [{ type: "text", text: task }] } }];
+		const later = beforeAgentStart();
+		await api.fire("before_agent_start", later, { sessionManager: { buildContextEntries: () => entries } });
+		assert.equal(later.systemPromptOptions.sections[CREW_TASK_SECTION], undefined);
+		// After a compaction summarised it away: the section brings it back.
+		const compacted = beforeAgentStart();
+		await api.fire("before_agent_start", compacted, {
+			sessionManager: { buildContextEntries: () => [{ type: "compaction", summary: "…" }] },
+		});
+		assert.match(compacted.systemPromptOptions.sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
+	});
+
+	it("drops the skills pi.crewExcludeSkills names from the prompt", async () => {
+		const { config } = resolveConfig({ pi: { crewExcludeSkills: ["effect*", "web-perf"] } });
+		// SAFETY: the crew module only calls `request`; config.get answers from the config above.
+		const stub = {
+			request: async (method: string, params: unknown) =>
+				method === "config.get" ? { config } : client.request(method as never, params as never),
+		} as unknown as HelmClient;
+		const own = fakePi();
+		register(
+			own.pi,
+			fakeHelm("crew", helm.home, async () => stub, { captainId: "board", threadId: "board-1" }),
+		);
+		const skill = (name: string) => ({ name, description: name, filePath: `/s/${name}/SKILL.md` });
+		const event = {
+			...beforeAgentStart(),
+			systemPromptOptions: {
+				...beforeAgentStart().systemPromptOptions,
+				skills: [skill("effect"), skill("effect-setup"), skill("web-perf"), skill("diagnosing-bugs")],
+			},
+		};
+		await own.fire("before_agent_start", event);
+		assert.deepEqual(
+			event.systemPromptOptions.skills.map((s) => s.name),
+			["diagnosing-bugs"],
+		);
 	});
 
 	it("keeps a thread with a worktree out of the user's checkout and explains [helm] messages", () => {

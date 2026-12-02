@@ -28,7 +28,7 @@ import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
 import { MAIN_CHARTER_ID } from "../../protocol/charters.ts";
-import { cacheRetentionEnv, compactionSettings } from "../../protocol/config.ts";
+import { cacheRetentionEnv, compactionSettings, crewExcludeToolArgs } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
@@ -1197,7 +1197,14 @@ export class Supervisor {
 			thinking: thread.thinking,
 			env,
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-			extraArgs: [...config.pi.extraArgs, ...(thread.role === "captain" ? config.pi.captainArgs : config.pi.crewArgs)],
+			// Crew leave out `pi.crewExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
+			// `crewArgs` replaces it.
+			extraArgs: [
+				...config.pi.extraArgs,
+				...(thread.role === "captain"
+					? config.pi.captainArgs
+					: [...crewExcludeToolArgs(config), ...config.pi.crewArgs]),
+			],
 			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],
 			name: `${thread.name} (${thread.id})`,
 			startTimeoutMs: this.options.startTimeoutMs,
