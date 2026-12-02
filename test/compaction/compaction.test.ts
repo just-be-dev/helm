@@ -7,7 +7,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CompactionController, HELD_ENTRY_TYPE } from "../../src/extension/compaction/controller.ts";
-import { checkHeld, estimateMessageTokens, isCutPoint, planSummary } from "../../src/extension/compaction/plan.ts";
+import {
+	checkHeld,
+	estimateEntriesTokens,
+	estimateMessageTokens,
+	isCutPoint,
+	planCatchUp,
+	planSummary,
+} from "../../src/extension/compaction/plan.ts";
 import {
 	buildSummaryPrompt,
 	hasTemplate,
@@ -28,7 +35,7 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: captain 120k/160k, crew 70k/100k, haiku, 25k kept", () => {
+	it("has absolute per-role defaults: captain 120k/160k (25k kept), crew 115k/130k (20k kept), haiku", () => {
 		const captain = compactionSettings(DEFAULT_CONFIG, "captain");
 		assert.deepEqual(captain, {
 			enabled: true,
@@ -42,8 +49,9 @@ describe("compaction config", () => {
 			idleCompactMinTokens: 60_000,
 		});
 		const crew = compactionSettings(DEFAULT_CONFIG, "crew");
-		assert.equal(crew.startTokens, 70_000);
-		assert.equal(crew.swapTokens, 100_000);
+		assert.equal(crew.startTokens, 115_000);
+		assert.equal(crew.swapTokens, 130_000);
+		assert.equal(crew.keepRecentTokens, 20_000);
 		assert.equal(crew.idleCompactMinutes, 0, "only captains compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
 	});
@@ -71,7 +79,7 @@ describe("compaction config", () => {
 		assert.equal(crew.enabled, false);
 		assert.equal(crew.keepRecentTokens, 40_000);
 		assert.equal(crew.model, "openai/gpt-mini");
-		assert.equal(crew.swapTokens, 100_000, "unset role values keep their defaults");
+		assert.equal(crew.swapTokens, 130_000, "unset role values keep their defaults");
 	});
 
 	it("a role may turn itself on when compaction is off globally", () => {
@@ -136,6 +144,33 @@ describe("compaction planner", () => {
 		assert.equal(next.previousSummary, "old summary");
 		assert.ok(next.messages.every((m) => (m as { role: string }).role !== "compactionSummary"));
 		assert.equal(planSummary(s.entries, 25_000, 10_000_000), undefined, "below the minimum");
+	});
+
+	it("plans a catch-up from the held cut: nothing between the two cuts lost, never at a tool result", () => {
+		const s = new FakeSession();
+		s.system();
+		for (let i = 0; i < 6; i++) s.turn(20_000);
+		const first = planSummary(s.entries, 25_000)!;
+		for (let i = 0; i < 3; i++) s.turn(20_000);
+		const held = { cutEntryId: first.cutEntryId, baseId: first.baseId, summary: "held summary" };
+		const plan = planCatchUp(s.entries, held, 25_000)!;
+		assert.ok(plan);
+		const from = s.entries.findIndex((e) => e.sourceEntry.id === first.cutEntryId);
+		const to = s.entries.findIndex((e) => e.sourceEntry.id === plan.cutEntryId);
+		assert.ok(isCutPoint(s.entries[to]!));
+		assert.notEqual(s.entries[to]!.sourceEntry.message?.role, "toolResult");
+		assert.deepEqual(
+			plan.messages,
+			s.entries.slice(from, to).flatMap((e) => e.messages),
+			"exactly the entries from the held cut up to the new cut",
+		);
+		assert.equal(plan.previousSummary, "held summary");
+		assert.equal(plan.baseId, null);
+		assert.ok(plan.keptTokens >= 25_000 && plan.keptTokens < 45_000, `kept ${plan.keptTokens}`);
+		assert.equal(planCatchUp(s.entries, { ...held, cutEntryId: "nope" }, 25_000), undefined, "cut gone");
+		assert.equal(planCatchUp(s.entries, held, 25_000, 1e9), undefined, "too little to move");
+		s.applyCompaction("pi's", plan.cutEntryId);
+		assert.equal(planCatchUp(s.entries, held, 25_000), undefined, "compacted since");
 	});
 
 	it("checks a held summary: compacted since, cut gone, verbatim part too big", () => {
@@ -260,20 +295,21 @@ describe("compaction controller: the background summary", () => {
 describe("compaction controller: the swap", () => {
 	it("swaps in the held summary at the next boundary past swapTokens, with the state block", async () => {
 		let block = "## Helm state\n- board-1 running";
-		const { s, sum, c, compacted } = rig({}, async () => block);
+		// keepRecentTokens 36k: the cut keeps ~38k of the 20k turns, under keep + slack (45k), so no catch-up.
+		const { s, sum, c, compacted } = rig({ keepRecentTokens: 36_000 }, async () => block);
 		grow(s, 125_000);
 		await c.onTurnEnd(s);
 		sum.last().resolve(templateSummary("captain work"));
 		await c.idle();
 		const cut = c.state().held!.cutEntryId;
-		s.turn(10_000);
+		s.turn(2_000);
 		s.tokens = 150_000;
 		const below = await c.onTurnEnd(s);
 		assert.equal(below.length, 1, "below swapTokens only the held summary is saved");
 		assert.equal(below[0]!.type, "custom");
 		s.commit(below);
 		block = "## Helm state\n- board-1 idle";
-		s.turn(10_000);
+		s.turn(2_000);
 		s.tokens = 165_000;
 		const drafts = await c.onBeforeSettle(s, "completed");
 		assert.equal(drafts.length, 1);
@@ -291,6 +327,90 @@ describe("compaction controller: the swap", () => {
 		assert.equal(s.entries[1]!.sourceEntry.id, cut, "Pi keeps the history from the cut");
 		assert.equal(c.state().held, undefined);
 		assert.deepEqual(await c.onTurnEnd(s), [], "nothing more until the next cycle (tokens unknown)");
+	});
+
+	it("at swapTokens folds what arrived since the held cut into a catch-up, so ~keepRecentTokens stay", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve(templateSummary("first part"));
+		await c.idle();
+		const held = c.state().held!;
+		s.turn(20_000);
+		s.tokens = 161_000;
+		const waiting = await c.onTurnEnd(s);
+		assert.ok(
+			waiting.every((d) => d.type !== "compaction"),
+			"the swap waits for the catch-up",
+		);
+		assert.equal(sum.calls.length, 2);
+		const request = sum.last().request;
+		assert.match(request.previousSummary ?? "", /first part/, "built on the held summary");
+		const from = s.entries.findIndex((e) => e.sourceEntry.id === held.cutEntryId);
+		assert.deepEqual(request.messages[0], s.entries[from]!.messages[0], "starts at the held cut: nothing lost");
+		s.turn(2_000);
+		s.tokens = 163_000;
+		assert.ok(
+			(await c.onTurnEnd(s)).every((d) => d.type !== "compaction"),
+			"still waiting, thread keeps working",
+		);
+		sum.last().resolve(templateSummary("first and second part"));
+		await c.idle();
+		s.turn(2_000);
+		s.tokens = 165_000;
+		const drafts = await c.onTurnEnd(s);
+		const swap = drafts.find((d) => d.type === "compaction");
+		assert.ok(swap && swap.type === "compaction");
+		assert.notEqual(swap.firstKeptEntryId, held.cutEntryId);
+		assert.match(swap.summary, /first and second part/);
+		assert.deepEqual(swap.usage, { input: 1, output: 2 }, "the first summary was saved with its own usage");
+		const before = estimateEntriesTokens(s.entries);
+		s.commit(drafts);
+		const after = estimateEntriesTokens(s.entries);
+		assert.ok(after < 25_000 + 25_000, `post-swap ~keepRecentTokens: ${after} (was ${before})`);
+		assert.notEqual(s.entries[1]!.sourceEntry.message?.role, "toolResult", "no tool result without its call");
+		assert.equal(sum.calls.length, 2);
+	});
+
+	it("swaps the held summary as it is once the catch-up runs past swapTokens + defer", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		const cut = c.state().held!.cutEntryId;
+		s.turn(20_000);
+		s.tokens = 161_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "catch-up started");
+		s.turn(2_000);
+		s.tokens = 175_000;
+		const drafts = await c.onTurnEnd(s);
+		const swap = drafts.find((d) => d.type === "compaction");
+		assert.ok(swap && swap.type === "compaction");
+		assert.equal(swap.firstKeptEntryId, cut, "the held summary, not the unfinished catch-up");
+		s.commit(drafts);
+		assert.equal(sum.calls[1]!.request.signal.aborted, true, "the catch-up is dropped");
+	});
+
+	it("when idle past swapTokens, runs the catch-up and then applies it with ctx.compact()", async () => {
+		const { s, sum, c } = rig();
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		const cut = c.state().held!.cutEntryId;
+		s.turn(20_000);
+		s.tokens = 161_000;
+		s.idle = true;
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 0, "waits for the catch-up");
+		assert.equal(sum.calls.length, 2);
+		sum.last().resolve();
+		await c.idle();
+		await tick();
+		assert.equal(s.compactCalls, 1);
+		assert.notEqual(c.state().held!.cutEntryId, cut, "the caught-up summary is the one Pi gets");
 	});
 
 	it("does not swap on an aborted or failed run", async () => {

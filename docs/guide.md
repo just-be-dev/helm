@@ -1377,7 +1377,7 @@ that `pi --list-models` doesn't list with `✗`.
     "maxFailures": 2,
     "waitSeconds": 60,
     "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-    "crew": { "startTokens": 70000, "swapTokens": 100000 },
+    "crew": { "startTokens": 115000, "swapTokens": 130000, "keepRecentTokens": 20000 },
     "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
   },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 },
@@ -1431,7 +1431,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `compaction.keepRecentTokens` | `25000` | Newest conversation kept word for word after a compaction (about). At least 1. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
-| `compaction.captain` / `.crew` / `.dispatch` | 120k/160k, 70k/100k, 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `compaction.captain` / `.crew` / `.dispatch` | 120k/160k, 115k/130k (crew keeps 20k), 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `recentWork.enabled` | `true` | Keep each captain's [recent work](#recent-work) summary. The work log is kept either way. |
 | `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
 | `recentWork.minIntervalMinutes` | `30` | At most one summary per captain this often (after its turns); `helm captain recent --update` and `/recent --update` don't wait. |
@@ -1630,8 +1630,8 @@ moment.
 **How it works** (`src/extension/compaction/`, in every captain, crew and Dispatch session):
 
 1. **Background summary.** After a turn, once the prompt has reached `startTokens` (captains
-   120k, crew 70k), Helm summarises everything before a cut point that keeps about
-   `keepRecentTokens` (25k) of the newest conversation word for word. The cut is always at a
+   120k, crew 115k), Helm summarises everything before a cut point that keeps about
+   `keepRecentTokens` (25k, crew 20k) of the newest conversation word for word. The cut is always at a
    finished message (a user or assistant message, never a tool result), so nothing of the turn in
    progress is summarised. The summary is written by `compaction.model` (default
    `anthropic/claude-haiku-5-5`; the session's own model when that one is not available) through
@@ -1641,10 +1641,17 @@ moment.
 2. **Held, not applied.** The summary is kept (and saved in the session file as a
    `helm-compaction` entry, so a thread whose process was stopped while idle still has it). Using
    it right away would throw away the prompt cache for every turn until compaction is due.
-3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 100k), Helm swaps the held
+3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 130k), Helm swaps the held
    summary in at the next boundary between turns (Pi's `turn_end` or the end of the run, where Pi
    itself compacts): the old conversation is replaced by the summary and the kept recent part. A
    summary that is ready only after the run ended is applied while the thread is idle.
+   **Catch-up.** What arrived while the summary was written and held would otherwise stay word for
+   word too. So when, at the swap point, the held summary would keep more than `keepRecentTokens`
+   plus a quarter of it, Helm first runs one *catch-up* summary in the background: the held
+   summary updated with the conversation from its cut to a new cut that keeps about
+   `keepRecentTokens`. The thread keeps working; the swap happens at the first boundary after the
+   catch-up is ready, or with the held summary as it is once the prompt is `keepRecentTokens / 2`
+   past `swapTokens`. A crew thread's context after a swap is about 55–70k instead of ~80k.
 4. **After the swap.** A captain's summary ends with a **Helm state block** read from `helmd` at
    that moment, not written by the model: its crew threads that are not archived (id, name,
    state, branch), its open needs-you items (with your answer if you gave one) and its
@@ -1724,7 +1731,7 @@ values for that role):
     "maxFailures": 2,
     "waitSeconds": 60,
     "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-    "crew": { "startTokens": 70000, "swapTokens": 100000 },
+    "crew": { "startTokens": 115000, "swapTokens": 130000, "keepRecentTokens": 20000 },
     "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
   }
 }

@@ -27,7 +27,16 @@
 
 import { ACTIVITY_SUMMARISING, COMPACTION_STATUS_KEY } from "../../protocol/activity.ts";
 import type { CompactionRole, CompactionSettings } from "../../protocol/config.ts";
-import { checkHeld, type EntryLike, estimateEntriesTokens, type ProjectedLike, planSummary } from "./plan.ts";
+import {
+	addUsage,
+	checkHeld,
+	type EntryLike,
+	estimateEntriesTokens,
+	type ProjectedLike,
+	planCatchUp,
+	planSummary,
+	type SummaryPlan,
+} from "./plan.ts";
 import { stripStateBlock, withStateBlock } from "./prompt.ts";
 
 /** Custom entry type of a held summary saved in the session. */
@@ -107,6 +116,17 @@ interface InFlight {
 	promise: Promise<void>;
 	cutEntryId: string;
 	baseId: string | null;
+	/** A catch-up on top of the held summary (the held one stays usable while it runs). */
+	catchUp: boolean;
+}
+
+/**
+ * The catch-up window, from `keepRecentTokens`: at the swap point, a catch-up runs when the held
+ * summary would leave more than `keepRecentTokens + slack` verbatim, and the swap waits for it until
+ * the prompt is `defer` past `swapTokens`.
+ */
+export function catchUpWindow(s: CompactionSettings): { slack: number; defer: number } {
+	return { slack: Math.floor(s.keepRecentTokens / 4), defer: Math.floor(s.keepRecentTokens / 2) };
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -143,6 +163,8 @@ export class CompactionController {
 	private fallbackAsked = false;
 	/** Helm called ctx.compact() to apply the held summary. */
 	private swapAsked = false;
+	/** A catch-up was started in this cycle (at most one per compaction). */
+	private catchUpTried = false;
 	private lastCtx: CompactionContext | undefined;
 	private disposed = false;
 
@@ -230,7 +252,8 @@ export class CompactionController {
 		if (this.held && tokens >= s.swapTokens) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
-				this.compactNow(ctx);
+				// A catch-up still running applies itself when it ends (afterSummary).
+				if (!this.deferSwap(ctx, s, tokens)) this.compactNow(ctx);
 				return;
 			}
 			this.log(`compaction: held summary dropped (${check.why}); summarising again`);
@@ -354,6 +377,7 @@ export class CompactionController {
 		this.failures = 0;
 		this.fallbackAsked = false;
 		this.swapAsked = false;
+		this.catchUpTried = false;
 		if (this.inflight) {
 			this.inflight.abort.abort();
 			this.inflight = undefined;
@@ -370,6 +394,7 @@ export class CompactionController {
 		if (tokens >= s.swapTokens && this.held) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
+				if (this.deferSwap(ctx, s, tokens)) return this.saveDraft();
 				const draft = await this.swapDraft(tokens);
 				return [draft];
 			}
@@ -379,6 +404,32 @@ export class CompactionController {
 		}
 		if (tokens >= s.startTokens) this.maybeStart(ctx, s);
 		return this.saveDraft();
+	}
+
+	/**
+	 * At a swap point: whether the swap waits for a catch-up (started here if due), so that only about
+	 * `keepRecentTokens` stay verbatim. Never past `swapTokens + defer`: then the held summary goes in
+	 * as it is and the catch-up in flight is dropped.
+	 */
+	private deferSwap(ctx: CompactionContext, s: CompactionSettings, tokens: number): boolean {
+		if (tokens >= s.swapTokens + catchUpWindow(s).defer) return false;
+		this.maybeCatchUp(ctx, s);
+		return this.inflight?.catchUp === true;
+	}
+
+	/**
+	 * At the swap point, fold what arrived since the held summary's cut into it (a summary of that
+	 * part merged with the held one), so the swap keeps only about `keepRecentTokens` verbatim. Once
+	 * per cycle; the thread keeps working meanwhile.
+	 */
+	private maybeCatchUp(ctx: CompactionContext, s: CompactionSettings): void {
+		const held = this.held;
+		if (this.disposed || !held || this.inflight || this.catchUpTried || this.failures >= s.maxFailures) return;
+		const minimum = Math.max(1, catchUpWindow(s).slack);
+		const plan = planCatchUp(this.projection(ctx), held, s.keepRecentTokens, minimum);
+		if (!plan) return;
+		this.catchUpTried = true;
+		this.startSummary(ctx, s, plan, true);
 	}
 
 	private async swapDraft(tokens: number): Promise<BoundaryDraft> {
@@ -432,6 +483,10 @@ export class CompactionController {
 		const minimum = Math.min(10_000, Math.floor(s.startTokens / 4));
 		const plan = planSummary(projected, s.keepRecentTokens, minimum);
 		if (!plan) return;
+		this.startSummary(ctx, s, plan, false);
+	}
+
+	private startSummary(ctx: CompactionContext, s: CompactionSettings, plan: SummaryPlan, catchUp: boolean): void {
 		const abort = new AbortController();
 		const request: SummaryRequest = {
 			role: this.deps.role,
@@ -440,8 +495,9 @@ export class CompactionController {
 			signal: abort.signal,
 		};
 		if (plan.previousSummary) request.previousSummary = stripStateBlock(plan.previousSummary);
+		const what = catchUp ? "catch-up" : "background summary";
 		this.log(
-			`compaction: background summary of ~${plan.summarisedTokens} tokens started (keeping ~${plan.keptTokens} from ${plan.cutEntryId})`,
+			`compaction: ${what} of ~${plan.summarisedTokens} tokens started (keeping ~${plan.keptTokens} from ${plan.cutEntryId})`,
 		);
 		this.setStatus(ctx, ACTIVITY_SUMMARISING);
 		const startedState = this.deps.stateBlock
@@ -451,6 +507,7 @@ export class CompactionController {
 			abort,
 			cutEntryId: plan.cutEntryId,
 			baseId: plan.baseId,
+			catchUp,
 			promise: Promise.resolve(),
 		};
 		flight.promise = (async () => {
@@ -459,23 +516,26 @@ export class CompactionController {
 				if (abort.signal.aborted || this.inflight !== flight) return;
 				if (!result.summary.trim()) throw new Error("empty summary");
 				const stateBlock = await startedState;
+				// A catch-up replaces the summary it built on; that one's usage is kept when it was never
+				// saved as its own entry (the usage ledger counts each saved summary once).
+				const usage = catchUp && this.unsaved && this.held ? addUsage(this.held.usage, result.usage) : result.usage;
 				this.held = {
 					summary: result.summary.trim(),
 					cutEntryId: plan.cutEntryId,
 					baseId: plan.baseId,
 					model: result.model,
 					createdAt: new Date(this.now()).toISOString(),
-					...(result.usage === undefined ? {} : { usage: result.usage }),
+					...(usage === undefined ? {} : { usage }),
 					...(stateBlock ? { stateBlock } : {}),
 				};
 				this.unsaved = true;
-				this.log(`compaction: background summary ready (${result.model})`);
+				this.log(`compaction: ${what} ready (${result.model})`);
 			} catch (error) {
 				if (isAbort(error, abort.signal)) return;
 				if (this.inflight !== flight) return;
 				this.failures++;
 				this.log(
-					`compaction: background summary failed (${this.failures}/${s.maxFailures}): ${error instanceof Error ? error.message : String(error)}`,
+					`compaction: ${what} failed (${this.failures}/${s.maxFailures}): ${error instanceof Error ? error.message : String(error)}`,
 				);
 			} finally {
 				if (this.inflight === flight) {
@@ -503,7 +563,7 @@ export class CompactionController {
 		const s = await this.deps.settings();
 		const tokens = this.tokens(ctx);
 		if (!s.enabled || tokens === undefined || tokens < s.swapTokens || !this.held) return;
-		if (this.check(ctx, s).ok) this.compactNow(ctx);
+		if (this.check(ctx, s).ok && !this.deferSwap(ctx, s, tokens)) this.compactNow(ctx);
 	}
 
 	private heldData(): HeldSummary | undefined {

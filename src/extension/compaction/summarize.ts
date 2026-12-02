@@ -7,6 +7,7 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { parseModelRef } from "../../protocol/config.ts";
 import type { SummaryRequest, SummaryResult } from "./controller.ts";
+import { addUsage } from "./plan.ts";
 import { buildSummaryPrompt, hasTemplate, SUMMARY_SYSTEM_PROMPT, TEMPLATE_NUDGE } from "./prompt.ts";
 
 /** What the summariser needs from Pi's ExtensionContext. */
@@ -53,25 +54,6 @@ function failure(message: AssistantMessage): string | undefined {
 	if (message.stopReason === "error") return message.errorMessage ?? "the summary model failed";
 	if (message.stopReason === "aborted") return "aborted";
 	return undefined;
-}
-
-function addUsage(a: unknown, b: unknown): unknown {
-	if (!a) return b;
-	if (!b) return a;
-	const x = a as Record<string, unknown>;
-	const y = b as Record<string, unknown>;
-	const out: Record<string, unknown> = { ...x };
-	for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"]) {
-		if (typeof x[key] === "number" && typeof y[key] === "number") out[key] = (x[key] as number) + (y[key] as number);
-	}
-	const cx = x.cost as Record<string, number> | undefined;
-	const cy = y.cost as Record<string, number> | undefined;
-	if (cx && cy) {
-		const cost: Record<string, number> = { ...cx };
-		for (const key of Object.keys(cx)) if (typeof cy[key] === "number") cost[key] = (cx[key] ?? 0) + cy[key];
-		out.cost = cost;
-	}
-	return out;
 }
 
 /** Write a summary. Throws on failure (the controller counts it). */

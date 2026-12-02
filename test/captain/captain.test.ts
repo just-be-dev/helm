@@ -166,16 +166,20 @@ describe("captain module", () => {
 		await tick(20);
 		s.turn(10_000);
 		s.tokens = 165_000;
-		const [result] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Array<
-			{ entries: Array<{ type: string; summary?: string; firstKeptEntryId?: string }> } | undefined
-		>;
+		type Settle = Array<{ entries: Array<{ type: string; summary?: string; firstKeptEntryId?: string }> } | undefined>;
+		// More than keepRecentTokens arrived since the summary's cut: a catch-up runs first.
+		const [waiting] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Settle;
+		assert.ok(!waiting?.entries.some((e) => e.type === "compaction"), "the swap waits for the catch-up");
+		await waitFor(() => s.summaryCalls === 2);
+		await tick(20);
+		const [result] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Settle;
 		const compaction = result?.entries.find((e) => e.type === "compaction");
 		assert.ok(compaction, "the held summary is swapped in at the boundary");
 		assert.match(compaction.summary ?? "", /## Objective\n- captain history/);
 		assert.match(compaction.summary ?? "", /<helm-state>[\s\S]*- board-1 "Fix flaky e2e": idle[\s\S]*<\/helm-state>/);
 		assert.match(compaction.summary ?? "", /\[n1\] Merge helm\/board\/board-1\? \(thread board-1\)/);
 		assert.ok(s.entries.some((e) => e.sourceEntry.id === compaction.firstKeptEntryId));
-		assert.equal(s.summaryCalls, 1, "no model call at the swap");
+		assert.equal(s.summaryCalls, 2, "no model call at the swap beyond the catch-up");
 		// The next run starts with NOTES.md; the state block is in the summary already.
 		const [after] = (await api.fire("before_agent_start", beforeAgentStart())) as Array<{
 			message?: { content: string };
