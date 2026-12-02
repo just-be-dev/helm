@@ -12,6 +12,13 @@ postinstall = "npm install"
 
 [env]
 _.path = "node_modules/.bin"
+# Every checkout (the main one and each crew worktree) builds the app into one shared Cargo
+# target, so Rune and the other dependencies compile once instead of per worktree (3-6 GB and
+# minutes each). Override with HELM_CARGO_TARGET_DIR. HELM_APP_CHECKOUT tells app/build.rs which
+# checkout is building, so helm-app itself is recompiled when another checkout built last.
+# The app:* tasks copy the finished binary to app/target/release/helm-app (what `helm app` runs).
+CARGO_TARGET_DIR = "{{ env.HELM_CARGO_TARGET_DIR | default(value=env.HOME ~ '/.cache/helm/cargo-target') }}"
+HELM_APP_CHECKOUT = "{{ config_root }}"
 
 [tasks.install]
 description = "Install npm dependencies"
@@ -65,9 +72,15 @@ run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/
 # ---------------------------------------------------------------- the Helm app (app/, Rust + Rune)
 
 [tasks."app:build"]
-description = "Build the Helm app (release)"
+description = "Build the Helm app (release) and copy it to app/target/release/helm-app"
 dir = "app"
-run = "cargo build --release"
+run = """
+cargo build --release
+# The shared target holds whichever checkout built last: keep this checkout's binary in app/target.
+bin="${CARGO_TARGET_DIR:-target}/release/helm-app"
+mkdir -p target/release
+[ "$bin" -ef target/release/helm-app ] || cp -f "$bin" target/release/helm-app
+"""
 
 [tasks."app:run"]
 description = "Open the Helm app (starts helmd if needed)"
@@ -81,9 +94,9 @@ run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo 
 
 [tasks."app:overflow"]
 description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
+depends = ["app:build"]
 dir = "app"
 run = """
-cargo build --release
 mkdir -p target/ov
 fail=0
 for scene in $(grep -o '^    ("[a-z-]*"' src/main.rs | tr -d ' ("'); do
@@ -100,7 +113,6 @@ description = "Render the app's sample scenes headless to app/target/snaps (no h
 depends = ["app:overflow"]
 dir = "app"
 run = """
-cargo build --release
 mkdir -p target/snaps
 for scene in dispatch mention stream activity needs sent cards commands proposed proposed-panel proposed-captain captain restart recent tasks task-sheet long-tasks dialog offline no-network no-network-captain settings charters captain-settings captain-rename charters-sub charters-key charters-empty charters-waiting costs images split viewer thread thread-captain long long-modals long-captain long-recent long-charters long-costs long-inspector artifact artifact-comments artifact-margin artifact-edit artifact-find artifact-find-margin artifact-cards artifact-image artifact-zoom artifact-html artifact-page-cards artifact-full artifact-full-find thread-files feed feed-long feed-cards feed-transcript; do
   for theme in dark light; do
@@ -122,7 +134,7 @@ dir = "app"
 run = """
 cargo build
 tmp=$(mktemp -d)
-./target/debug/helm-app --scene icon --size 1024x1024 --scale 1 --snap "$tmp/icon.png" >/dev/null
+"${CARGO_TARGET_DIR:-target}/debug/helm-app" --scene icon --size 1024x1024 --scale 1 --snap "$tmp/icon.png" >/dev/null
 mkdir "$tmp/Helm.iconset"
 for size in 16 32 128 256 512; do
   sips -z $size $size "$tmp/icon.png" --out "$tmp/Helm.iconset/icon_${size}x${size}.png" >/dev/null
@@ -136,9 +148,9 @@ echo "wrote app/assets/Helm.icns"
 
 [tasks."app:install"]
 description = "macOS: build the app and install it as ~/Applications/Helm.app (Dock, Spotlight, Launchpad)"
+depends = ["app:build"]
 dir = "app"
 run = """
-cargo build --release
 # Rune's installer (scripts/mac-app) from the Rune checkout Cargo uses.
 rune_dir=$(cargo metadata --format-version 1 | python3 -c 'import json,sys,os; m=json.load(sys.stdin); print(next(os.path.dirname(os.path.dirname(os.path.dirname(p["manifest_path"]))) for p in m["packages"] if p["name"]=="rune"))')
 "$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns

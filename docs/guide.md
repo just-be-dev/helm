@@ -1964,6 +1964,15 @@ its own icon); `helm app` opens it, and running the task again updates it. Elsew
 (`app/`) is Rust with [Rune](https://github.com/anomalyco/rune) and the OpenCode look from
 rune-kit, and it is another client of helmd, like Dispatch and the `helm` command.
 
+**One build directory for every checkout.** mise sets `CARGO_TARGET_DIR` to
+`~/.cache/helm/cargo-target` (override with `HELM_CARGO_TARGET_DIR`), so the main checkout and
+every crew worktree share compiled dependencies: a worktree's first build recompiles only
+`helm-app` (about 20 s) instead of all of Rune (2-5 minutes and 3-6 GB per worktree).
+`app/build.rs` recompiles `helm-app` whenever a different checkout built last (mise sets
+`HELM_APP_CHECKOUT`), and the `app:*` tasks copy the finished binary to
+`app/target/release/helm-app`, so `helm app` and `app:install` always use this checkout's build.
+Cargo locks the directory while it builds: a build may wait for another checkout's.
+
 **Where routing happens.** The app never decides where a message goes. helmd's *Dispatch host* runs
 Dispatch as one more Pi child (`pi --mode rpc`, `HELM_ROLE=dispatch`, the Helm extension) on the
 same session file the terminal Dispatch uses, and the app sends what you type to it. So the router,
