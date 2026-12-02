@@ -137,7 +137,9 @@ pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
                     push_call(&mut out, &key, tc);
                 }
                 if let Some(u) = item.usage {
-                    turn_usage.input += u.input + u.cache_read + u.cache_write;
+                    turn_usage.input += u.input;
+                    turn_usage.cache_read += u.cache_read;
+                    turn_usage.cache_write += u.cache_write;
                     turn_usage.output += u.output;
                     turn_usage.cost_usd += u.cost_usd;
                     turn_calls += 1;
@@ -489,13 +491,23 @@ fn tokens(n: u64) -> String {
     if n >= 1000 { format!("{:.1}k", n as f64 / 1000.0) } else { n.to_string() }
 }
 
-/// `claude-sonnet-5-5 · 12.4k in · 820 out · $0.04`
+/// `claude-sonnet-5-5 · 12 in · 94.6k cached · 1.2k cache write · 820 out · $0.04`
+///
+/// "in" is uncached input only. Cache reads (a tenth of the input price) and cache writes (1.25x)
+/// are shown apart: summed into "in", a turn that read 280k from the cache looked like 280k of
+/// fresh input, and a turn that rewrote the cache looked the same as one that read it.
 pub fn footer_text(model: Option<&str>, u: &TurnUsage) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(m) = model {
         parts.push(m.to_string());
     }
     parts.push(format!("{} in", tokens(u.input)));
+    if u.cache_read > 0 {
+        parts.push(format!("{} cached", tokens(u.cache_read)));
+    }
+    if u.cache_write > 0 {
+        parts.push(format!("{} cache write", tokens(u.cache_write)));
+    }
     parts.push(format!("{} out", tokens(u.output)));
     if u.cost_usd > 0.0 {
         parts.push(if u.cost_usd < 0.01 { "<$0.01".into() } else { format!("${:.2}", u.cost_usd) });
@@ -1044,6 +1056,23 @@ mod tests {
         let Some(Block::Footer { text, .. }) = blocks.last() else { panic!("{blocks:?}") };
         assert_eq!(text, "m · 2.5k in · 300 out · $0.03");
         assert_eq!(blocks.iter().filter(|b| matches!(b, Block::Footer { .. })).count(), 1);
+    }
+
+    #[test]
+    fn the_footer_shows_cache_reads_and_writes_apart_from_input() {
+        // podcast-studio-11's "285.0k in" turn after the restart: one cache rewrite, two reads.
+        let usage = |i: u64, r: u64, w: u64, o: u64| json!({ "input": i, "output": o, "cacheRead": r, "cacheWrite": w, "costUsd": 0.0 });
+        let items = vec![
+            item(json!({ "entryId": "a", "role": "assistant", "model": "m", "usage": usage(4, 11169, 83411, 213), "stopReason": "toolUse",
+                         "toolCalls": [{ "id": "1", "name": "bash", "args": {} }] })),
+            item(json!({ "entryId": "b", "role": "tool", "toolName": "bash", "toolCallId": "1", "text": "x" })),
+            item(
+                json!({ "entryId": "c", "role": "assistant", "text": "done", "model": "m", "usage": usage(4, 189382, 1074, 158), "stopReason": "stop" }),
+            ),
+        ];
+        let blocks = build_blocks(&items, false);
+        let Some(Block::Footer { text, .. }) = blocks.last() else { panic!("{blocks:?}") };
+        assert_eq!(text, "m · 8 in · 200.6k cached · 84.5k cache write · 371 out");
     }
 
     #[test]
