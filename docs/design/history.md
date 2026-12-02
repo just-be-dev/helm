@@ -135,7 +135,7 @@ history should live. The two coexist: `ctx_search` for this session's bulky tool
 
 ### 2.4 What compaction loses
 
-Helm compacts captains at 120k→160k tokens and crew at 70k→100k
+Helm compacts captains at 120k→160k tokens and crew at 70k→100k (crew 115k→130k with a catch-up since)
 (`src/extension/compaction/`, DESIGN.md "Compaction"), with a Haiku summary in a fixed template
 (Objective, Requirements, Decisions, Work State, Next Move, Relevant Files, Important Context),
 followed by the `<helm-state>` block and a nudge to read NOTES.md. `helm-captain` has been

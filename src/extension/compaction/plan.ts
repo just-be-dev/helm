@@ -111,7 +111,41 @@ export function planSummary<M>(
 	minSummarisedTokens = 1,
 ): SummaryPlan<M> | undefined {
 	const base = baseCompaction(projected);
-	const start = base ? 1 : 0;
+	const plan = planFrom(projected, base ? 1 : 0, keepRecentTokens, minSummarisedTokens);
+	if (!plan) return undefined;
+	const out: SummaryPlan<M> = { ...plan, baseId: base?.id ?? null };
+	if (base?.summary) out.previousSummary = base.summary;
+	return out;
+}
+
+/**
+ * A catch-up on top of a held summary: the entries from the held summary's cut up to a new cut that
+ * keeps about `keepRecentTokens` verbatim, to be merged into the held summary (`previousSummary`).
+ * The result covers everything before the new cut, on the same base, so nothing between the two
+ * cuts is lost. Undefined when the held cut is gone or less than `minSummarisedTokens` would move.
+ */
+export function planCatchUp<M>(
+	projected: readonly ProjectedLike<M>[],
+	held: { cutEntryId: string; baseId: string | null; summary: string },
+	keepRecentTokens: number,
+	minSummarisedTokens = 1,
+): SummaryPlan<M> | undefined {
+	const base = baseCompaction(projected);
+	if ((base?.id ?? null) !== held.baseId) return undefined;
+	const start = projected.findIndex((e) => e.sourceEntry.id === held.cutEntryId);
+	if (start < (base ? 1 : 0) || !isCutPoint(projected[start]!)) return undefined;
+	const plan = planFrom(projected, start, keepRecentTokens, minSummarisedTokens);
+	if (!plan) return undefined;
+	return { ...plan, baseId: held.baseId, previousSummary: held.summary };
+}
+
+/** Cut after `start` so that about `keepRecentTokens` stay verbatim; summarise `start` up to the cut. */
+function planFrom<M>(
+	projected: readonly ProjectedLike<M>[],
+	start: number,
+	keepRecentTokens: number,
+	minSummarisedTokens: number,
+): Omit<SummaryPlan<M>, "baseId"> | undefined {
 	let kept = 0;
 	let index = projected.length;
 	// Walk back until the kept part reaches the budget.
@@ -129,15 +163,7 @@ export function planSummary<M>(
 	const messages = before.flatMap((e) => e.messages.filter((m) => (m as { role?: string }).role !== "system"));
 	const summarisedTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
 	if (messages.length === 0 || summarisedTokens < minSummarisedTokens) return undefined;
-	const plan: SummaryPlan<M> = {
-		cutEntryId: projected[index]!.sourceEntry.id,
-		baseId: base?.id ?? null,
-		messages,
-		summarisedTokens,
-		keptTokens: kept,
-	};
-	if (base?.summary) plan.previousSummary = base.summary;
-	return plan;
+	return { cutEntryId: projected[index]!.sourceEntry.id, messages, summarisedTokens, keptTokens: kept };
 }
 
 export type HeldCheck =
@@ -161,4 +187,24 @@ export function checkHeld(
 	const keptTokens = estimateEntriesTokens(projected.slice(index));
 	if (keptTokens > maxKeptTokens) return { ok: false, why: "stale", keptTokens };
 	return { ok: true, keptTokens };
+}
+
+/** Two summary usages added up (token counts and costs). */
+export function addUsage(a: unknown, b: unknown): unknown {
+	if (!a) return b;
+	if (!b) return a;
+	const x = a as Record<string, unknown>;
+	const y = b as Record<string, unknown>;
+	const out: Record<string, unknown> = { ...x };
+	for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"]) {
+		if (typeof x[key] === "number" && typeof y[key] === "number") out[key] = (x[key] as number) + (y[key] as number);
+	}
+	const cx = x.cost as Record<string, number> | undefined;
+	const cy = y.cost as Record<string, number> | undefined;
+	if (cx && cy) {
+		const cost: Record<string, number> = { ...cx };
+		for (const key of Object.keys(cx)) if (typeof cy[key] === "number") cost[key] = (cx[key] ?? 0) + cy[key];
+		out.cost = cost;
+	}
+	return out;
 }
