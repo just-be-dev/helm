@@ -360,7 +360,10 @@ export interface Digest {
 	/** Decisions and blockers that are the user's. */
 	needsYou: DigestItem[];
 	inProgress: DigestItem[];
-	/** Recent; helmd keeps the last `DIGEST_DONE_MAX`. */
+	/**
+	 * Recent outcomes, newest first; helmd keeps the first (newest) `DIGEST_DONE_MAX`.
+	 * `digest.done` and resolved needs-you items go on top.
+	 */
 	done: DigestItem[];
 	updatedAt: string;
 	/**

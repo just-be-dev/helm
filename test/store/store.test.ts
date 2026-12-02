@@ -138,7 +138,8 @@ describe("HelmStore", () => {
 		});
 		assert.equal(digest.headline.length, 100);
 		assert.equal(digest.done.length, 10);
-		assert.equal(digest.done[0]?.text, "d5");
+		assert.equal(digest.done[0]?.text, "d0", "done is newest first: the first 10 are kept");
+		assert.equal(digest.done.at(-1)?.text, "d9");
 		assert.match(readFileSync(store.captainPaths("zed").digestMd, "utf8"), /## Needs you\n\n- merge #41\?/);
 		const md = store.writeGlobalDigest();
 		assert.ok(md.indexOf("## Zed") < md.indexOf("## Alpha"), md);

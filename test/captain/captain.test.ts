@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
@@ -286,6 +286,105 @@ describe("captain module", () => {
 		assert.equal(third.needsYou[0].id, id);
 		await runTool(api.tools, "digest_set", { headline: "Header done", needsYou: [] });
 		assert.deepEqual(JSON.parse(readFileSync(digestPath, "utf8")).needsYou, [], "an empty list clears it");
+	});
+
+	it("digest_done adds one done item without resending lists; digest_set { headline } keeps them", async () => {
+		await runTool(api.tools, "digest_set", {
+			headline: "Start",
+			needsYou: [{ text: "Merge #41?" }],
+			done: [{ text: "Old" }],
+		});
+		const { text } = await runTool(api.tools, "digest_done", {
+			text: "Header merged",
+			threadId: "board-2",
+			link: "https://github.com/x/pull/41",
+			headline: "Header shipped",
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			add: { text: "Header merged", threadId: "board-2", link: "https://github.com/x/pull/41" },
+			headline: "Header shipped",
+		});
+		assert.match(text, /Added done item/);
+		const digest = JSON.parse(readFileSync(join(drive, "digest.json"), "utf8"));
+		assert.deepEqual(
+			digest.done.map((i: { text: string }) => i.text),
+			["Header merged", "Old"],
+		);
+		assert.equal(digest.needsYou.length, 1);
+		await assert.rejects(runTool(api.tools, "digest_done", { text: "x", headline: "y".repeat(101) }), /limit/);
+
+		await runTool(api.tools, "digest_set", { headline: "Only the headline" });
+		const after = JSON.parse(readFileSync(join(drive, "digest.json"), "utf8"));
+		assert.equal(after.headline, "Only the headline");
+		assert.deepEqual(after.done, digest.done, "a headline-only digest_set keeps done");
+		assert.deepEqual(after.needsYou, digest.needsYou);
+	});
+
+	it("task_update digest: true adds the outcome to the done list", async () => {
+		const task = {
+			id: "board-1",
+			captainId: "board",
+			title: "Fix flaky e2e",
+			brief: "b",
+			status: "done" as const,
+			blockedBy: [],
+			outcome: "Flake fixed (merged)",
+			createdBy: "captain" as const,
+			createdAt: "t",
+			updatedAt: "t",
+			startedAt: "t",
+		};
+		await helm.stop();
+		helm = await startTestHelm({ overrides: { "task.update": () => ({ task, ready: [] }) } });
+		client = await helm.connect("captain");
+		api = fakePi();
+		register(
+			api.pi,
+			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-captain" }),
+		);
+		await assert.rejects(
+			runTool(api.tools, "task_update", { taskId: "board-1", status: "cancelled", digest: true }),
+			/needs status "done" and an `outcome`/,
+		);
+		const { text } = await runTool(api.tools, "task_update", {
+			taskId: "board-1",
+			status: "done",
+			outcome: "Flake fixed (merged)",
+			digest: true,
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			add: { text: "Flake fixed (merged)", threadId: "board-1" },
+		});
+		assert.match(text, /is done\.\nAdded to your digest's done list/);
+	});
+
+	it("notes appends to and reads the Drive's NOTES.md, by section or tail", async () => {
+		const notes = join(drive, "NOTES.md");
+		writeFileSync(notes, "# Notes\n\n## Threads\n\n- board-1: flake\n\n## Decisions\n\n- tabs\n");
+		await runTool(api.tools, "notes", { action: "append", text: "- board-2: header", section: "threads" });
+		await runTool(api.tools, "notes", { action: "append", text: "- spaces? no" });
+		await runTool(api.tools, "notes", { action: "append", text: "- ask about Friday", section: "Open questions" });
+		assert.equal(
+			readFileSync(notes, "utf8"),
+			"# Notes\n\n## Threads\n\n- board-1: flake\n- board-2: header\n\n## Decisions\n\n- tabs\n- spaces? no\n\n## Open questions\n\n- ask about Friday\n",
+		);
+		const section = await runTool(api.tools, "notes", { action: "read", section: "Threads" });
+		assert.equal(section.text, "## Threads\n\n- board-1: flake\n- board-2: header");
+		const tail = await runTool(api.tools, "notes", { action: "read", tail: 1 });
+		assert.equal(tail.text, "- ask about Friday");
+		await assert.rejects(runTool(api.tools, "notes", { action: "read", section: "Nope" }), /no section/);
+		await assert.rejects(runTool(api.tools, "notes", { action: "append" }), /needs `text`/);
+
+		// A NOTES.md that points outside the Drive is refused, not followed.
+		const outside = join(helm.home, "elsewhere.md");
+		writeFileSync(outside, "secret\n");
+		rmSync(notes);
+		symlinkSync(outside, notes);
+		await assert.rejects(runTool(api.tools, "notes", { action: "append", text: "x" }), /outside your Drive/);
+		await assert.rejects(runTool(api.tools, "notes", { action: "read" }), /outside your Drive/);
+		assert.equal(readFileSync(outside, "utf8"), "secret\n");
 	});
 
 	it("deployment sets, replaces by label and removes links", async () => {

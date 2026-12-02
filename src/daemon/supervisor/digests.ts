@@ -1,5 +1,5 @@
 /**
- * Digests: `digest.set`, `digest.needsYou`, `digest.get`, the `digest.changed` event, and the
+ * Digests: `digest.set`, `digest.needsYou`, `digest.done`, `digest.get`, the `digest.changed` event, and the
  * global `~/.helm/DIGEST.md`, which is re-rendered (debounced) whenever a digest, a captain, or
  * a thread state changes, because its counts come from thread states.
  */
@@ -258,7 +258,7 @@ export class Digests {
 			const index = next.needsYou.findIndex((item) => item.id === change.resolve);
 			if (index === -1) throw notFound(`needs-you item ${change.resolve}`);
 			const [item] = next.needsYou.splice(index, 1);
-			if (item && !change.drop) next.done.push(item);
+			if (item && !change.drop) next.done = [item, ...next.done];
 		}
 		if (change.add) {
 			const add = checkItem(change.add, "add", true);
@@ -270,6 +270,37 @@ export class Digests {
 		const dropped = new Set(change.resolve && change.drop ? [change.resolve] : []);
 		const digest = this.set(captainId, next, true, { via: "needsYou", dropped });
 		return itemId ? { digest, itemId } : { digest };
+	}
+
+	/**
+	 * Put one item on top of `done` (newest first; the store keeps the first `DIGEST_DONE_MAX`).
+	 * An existing item with the same id or text moves to the top instead of showing twice.
+	 * `headline` replaces the headline in the same write.
+	 */
+	done(captainId: string, change: { add: unknown; headline?: unknown }): { digest: Digest; itemId: string } {
+		if (change.add === undefined) throw invalidParams("add is required");
+		const add = checkItem(change.add, "add");
+		if (change.headline !== undefined && typeof change.headline !== "string")
+			throw invalidParams("headline must be a string");
+		const text = add.text.replace(/\s+/g, " ").trim();
+		const current = this.ctx.store.getDigest(captainId);
+		const same = current.done.find((item) => (add.id ? item.id === add.id : item.text.trim() === text));
+		const itemId = add.id || same?.id || newDigestItemId();
+		const item: DigestItemInput = { id: itemId, text };
+		const threadId = add.threadId ?? same?.threadId;
+		const link = add.link ?? same?.link;
+		if (threadId) item.threadId = threadId;
+		if (link) item.link = link;
+		const next: Digest = {
+			...current,
+			done: [
+				item as DigestItem,
+				...current.done.filter((i) => i.id !== itemId && (add.id !== undefined || i.text.trim() !== text)),
+			],
+		};
+		if (typeof change.headline === "string") next.headline = change.headline;
+		// As stored (fromCaptain false): the needs-you items and their helmd-owned fields stay as they are.
+		return { digest: this.set(captainId, next, false), itemId };
 	}
 
 	/** Set (replace by label, else URL) or remove (by label or URL) one deployment. */
@@ -358,7 +389,7 @@ export class Digests {
 		const next: Digest = {
 			...before,
 			needsYou: before.needsYou.filter((_, i) => i !== index),
-			done: drop ? before.done : [...before.done, item],
+			done: drop ? before.done : [item, ...before.done],
 		};
 		return this.set(captainId, next, false, { via: "needsYou", dropped: drop ? new Set([itemId]) : new Set() });
 	}

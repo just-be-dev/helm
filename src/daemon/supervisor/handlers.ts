@@ -1131,6 +1131,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return digests.needsYou(captain.id, change);
 	});
 
+	reg.register("digest.done", (params, h) => {
+		const captain = writableCaptain(h, params.captainId);
+		const change: { add: unknown; headline?: unknown } = { add: params.add };
+		if (params.headline !== undefined) change.headline = params.headline;
+		return digests.done(captain.id, change);
+	});
+
 	reg.register("digest.deployment", (params, h) => {
 		const captain = writableCaptain(h, params.captainId);
 		return digests.deployment(captain.id, { set: params.set, remove: params.remove });

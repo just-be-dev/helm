@@ -467,8 +467,8 @@ the captain's own Pi process:
 | --- | --- | --- |
 | `AGENTS.md` | Helm creates it from a template; the captain and you edit it | The captain's own rules: which crew model for which work, what needs your approval, preferences. Injected into the captain's prompt on every run. |
 | `CREW.md` | same | Standing rules every crew thread of this captain reads at every turn (conventions, how to test, how to report). |
-| `NOTES.md` | same | The captain's plan and memory: goal, plan, threads, decisions, open questions. The captain re-reads it after Pi compacts its conversation. |
-| `DIGEST.md`, `digest.json` | Helm, from the captain's `digest_set` | The rendered digest and its source. Don't edit. |
+| `NOTES.md` | same (the captain appends with its `notes` tool) | The captain's plan and memory: goal, plan, threads, decisions, open questions. The captain re-reads it after Pi compacts its conversation. |
+| `DIGEST.md`, `digest.json` | Helm, from the captain's digest tools | The rendered digest and its source. Don't edit. |
 | `reports/` | crew threads (their `report` tool) | Long write-ups; the captain's next report from that thread lists the paths. |
 | `skills/`, `handoffs/` | created empty | Reserved. |
 
@@ -541,12 +541,14 @@ The captain's tools (all talk to `helmd`):
 | `crew_read`, `crew_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
 | `task_plan`, `task_list`, `task_update` | Plan tasks with `blockedBy` dependencies in one call (cycles refused; nothing starts); list them by phase; mark one done (accept) or cancelled, reopen it, or edit it. When a done task unblocks others the captain is told which are ready; it starts them itself. See `docs/design/tasks.md`. |
-| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are; "In progress" is derived from its active tasks, not written); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
+| `digest_done` | Add one finished outcome on top of the digest's done list (`text`, optional `threadId`, `link`, and a new `headline`), without resending the list. `task_update` with `digest: true` does the same with the task's outcome when it marks a task done. |
+| `notes` | Append lines to the Drive's `NOTES.md` (`append`, optionally under a `section` such as "Threads"), or read it (`read`, whole, one `section`, or the last `tail` lines). |
+| `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are, so `{ headline }` alone changes only the headline; "In progress" is derived from its active tasks, not written); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
 | `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the captain view, the sidebar, the digest and `/helm`. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `captain_list`, `captain_digest` | Read other captains (read-only). |
 
-It also has Pi's normal file and shell tools, which is how it edits its Drive files. Its prompt
+It also has Pi's normal file and shell tools, which is how it rewrites its Drive files. Its prompt
 tells it to delegate project work instead of doing it, to keep replies to a few sentences, to
 ask you only what is yours to decide, to not poll, and to end turns that change nothing.
 
@@ -861,12 +863,13 @@ Captains and crew threads are full Pi sessions running as you, in the background
 
 ## The digest, the widget, and `/helm`
 
-Each captain keeps a structured digest, updated through its `digest_set` tool:
+Each captain keeps a structured digest, updated through its `digest_set`, `digest_done` and
+`needs_you` tools:
 
 - a **headline**: one line, at most 100 characters (the tool rejects longer);
 - **needs you**: decisions and blockers that are yours;
 - **in progress**: one line per active piece, with its thread id;
-- **done**: recent outcomes (Helm keeps the last 10).
+- **done**: recent outcomes, newest first (Helm keeps 10).
 
 `helmd` renders them to each captain's `drive/DIGEST.md` and the roll-up to `~/.helm/DIGEST.md`
 (needs-you first), with no model call.
