@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "no
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
+import { formatDigestCounts } from "../../src/extension/captain/format.ts";
 import { piHasContextFile, register } from "../../src/extension/captain/index.ts";
 import { buildCaptainPrompt, CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../../src/extension/captain/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
@@ -271,7 +272,13 @@ describe("captain module", () => {
 		const second = JSON.parse(readFileSync(digestPath, "utf8"));
 		assert.equal(second.needsYou[0].id, id, "same text keeps its id");
 		assert.notEqual(second.needsYou[1].id, id);
-		assert.match(text, /\[.+\] Ship on Friday\?/);
+		assert.match(
+			text,
+			/^Digest updated: headline "Restyle in progress; header done"; needs you 2, in progress 0, done 1\./,
+		);
+		assert.match(text, /New: needs you \[.+\] Ship on Friday\?; done \[.+\] Header restyle\./);
+		assert.doesNotMatch(text, /Merge #41/, "items that stay are not echoed");
+		assert.ok(!text.includes("\n"), "one line");
 
 		await assert.rejects(runTool(api.tools, "digest_set", { headline: "x".repeat(101) }), /limit is 100/);
 
@@ -305,7 +312,10 @@ describe("captain module", () => {
 			add: { text: "Header merged", threadId: "board-2", link: "https://github.com/x/pull/41" },
 			headline: "Header shipped",
 		});
-		assert.match(text, /Added done item/);
+		assert.match(
+			text,
+			/^Added done item \S+, headline "Header shipped"\. Digest: needs you 1, in progress 0, done 2\.$/,
+		);
 		const digest = JSON.parse(readFileSync(join(drive, "digest.json"), "utf8"));
 		assert.deepEqual(
 			digest.done.map((i: { text: string }) => i.text),
@@ -357,7 +367,10 @@ describe("captain module", () => {
 			captainId: "board",
 			add: { text: "Flake fixed (merged)", threadId: "board-1" },
 		});
-		assert.match(text, /is done\.\nAdded to your digest's done list/);
+		assert.match(
+			text,
+			/is done\.\nAdded to your digest's done list \(\S+\)\. Digest: needs you \d+, in progress \d+, done \d+\.$/,
+		);
 	});
 
 	it("notes appends to and reads the Drive's NOTES.md, by section or tail", async () => {
@@ -425,8 +438,9 @@ describe("captain module", () => {
 			captainId: "board",
 			add: { text: "Approve the deploy?", threadId: "board-1" },
 		});
-		assert.match(added.text, /Added needs-you item n1/);
-		await runTool(api.tools, "needs_you", { action: "resolve", itemId: "n1" });
+		assert.match(added.text, /^Added needs-you item n1\. Digest: needs you 1, in progress 0, done \d+\.$/);
+		const resolved = await runTool(api.tools, "needs_you", { action: "resolve", itemId: "n1" });
+		assert.match(resolved.text, /^Resolved n1 \(moved to done\)\. Digest: needs you \d+,/);
 		assert.deepEqual(helm.calls.at(-1)?.params, { captainId: "board", resolve: "n1", drop: false });
 		await assert.rejects(runTool(api.tools, "needs_you", { action: "add" }), /needs `text`/);
 	});
@@ -551,6 +565,24 @@ describe("captain module without the supervisor", () => {
 });
 
 describe("captain helpers", () => {
+	it("formatDigestCounts counts the lists and names answered needs-you items", () => {
+		const digest = {
+			headline: "h",
+			needsYou: [
+				{ id: "n1", text: "Merge?", answer: { option: "Yes", at: "t" } },
+				{ id: "n2", text: "Ship?" },
+			],
+			inProgress: [{ id: "p1", text: "x" }],
+			done: [],
+			updatedAt: "t",
+		};
+		// SAFETY: only the list fields formatDigestCounts reads are filled in.
+		assert.equal(
+			formatDigestCounts(digest as unknown as Parameters<typeof formatDigestCounts>[0]),
+			"needs you 2 (answered, waiting for you: n1), in progress 1, done 0",
+		);
+	});
+
 	it("keepItemIds reuses ids by text, once each", () => {
 		const existing = [
 			{ id: "a", text: "Merge #41?" },

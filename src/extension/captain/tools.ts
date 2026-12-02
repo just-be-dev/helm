@@ -44,6 +44,8 @@ import {
 	formatDeployment,
 	formatDeployments,
 	formatDigest,
+	formatDigestCounts,
+	formatNewItems,
 	formatSchedule,
 	formatThreadDetail,
 	formatThreadList,
@@ -416,7 +418,7 @@ async function addTaskOutcome(ctx: CaptainToolContext, task: Task, text: string,
 	if (link) add.link = link;
 	try {
 		const done = await callHelm(ctx.client, "digest.done", { captainId: await ctx.captainId(), add });
-		return `\nAdded to your digest's done list (${done.itemId}).`;
+		return `\nAdded to your digest's done list (${done.itemId}). Digest: ${formatDigestCounts(done.digest)}.`;
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return `\nThe task is updated, but the digest is not: ${why}. Use digest_done.`;
@@ -492,7 +494,16 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 			if (needsYou) digest.needsYou = needsYou;
 			if (done) digest.done = done;
 			const result = await callHelm(ctx.client, "digest.set", { captainId, digest });
-			return textResult(`Digest updated.\n${formatDigest(result.digest)}`, result);
+			const d = result.digest;
+			const added = [
+				...formatNewItems(d.needsYou, current?.needsYou).map((i) => `needs you ${i}`),
+				...formatNewItems(d.done, current?.done).map((i) => `done ${i}`),
+			];
+			const newItems = added.length > 0 ? ` New: ${added.join("; ")}.` : "";
+			return textResult(
+				`Digest updated: headline "${d.headline}"; ${formatDigestCounts(d)}.${newItems} captain_digest shows it whole.`,
+				result,
+			);
 		},
 	});
 }
@@ -533,7 +544,11 @@ Use it when work lands (merged, deployed, answered, decided). To mark a task don
 				request.headline = headline;
 			}
 			const result = await callHelm(ctx.client, "digest.done", request);
-			return textResult(`Added done item ${result.itemId}.\n${formatDigest(result.digest)}`, result);
+			const headline = request.headline !== undefined ? `, headline "${result.digest.headline}"` : "";
+			return textResult(
+				`Added done item ${result.itemId}${headline}. Digest: ${formatDigestCounts(result.digest)}.`,
+				result,
+			);
 		},
 	});
 }
@@ -588,7 +603,10 @@ When the user answers an item directly you get a message "[helm] The user answer
 					add.allowText = false;
 				}
 				const result = await callHelm(ctx.client, "digest.needsYou", { captainId, add });
-				return textResult(`Added needs-you item ${result.itemId ?? ""}.\n${formatDigest(result.digest)}`, result);
+				return textResult(
+					`Added needs-you item ${result.itemId ?? ""}. Digest: ${formatDigestCounts(result.digest)}.`,
+					result,
+				);
 			}
 			if (!params.itemId) throw new Error("resolve needs `itemId`");
 			const result = await callHelm(ctx.client, "digest.needsYou", {
@@ -596,7 +614,8 @@ When the user answers an item directly you get a message "[helm] The user answer
 				resolve: params.itemId,
 				drop: params.drop === true,
 			});
-			return textResult(`Resolved ${params.itemId}.\n${formatDigest(result.digest)}`, result);
+			const where = params.drop === true ? "dropped" : "moved to done";
+			return textResult(`Resolved ${params.itemId} (${where}). Digest: ${formatDigestCounts(result.digest)}.`, result);
 		},
 	});
 }

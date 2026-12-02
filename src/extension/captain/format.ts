@@ -135,6 +135,26 @@ export function formatDigest(digest: Digest): string {
 	return lines.join("\n");
 }
 
+/**
+ * One line on a digest's lists after a change: the item counts, and the needs-you items the user
+ * answered (they wait for you). The digest tools return this instead of the whole digest, which
+ * captain_digest shows.
+ */
+export function formatDigestCounts(digest: Digest): string {
+	const answered = digest.needsYou.filter((item) => item.answer).map((item) => item.id);
+	return [
+		`needs you ${digest.needsYou.length}${answered.length ? ` (answered, waiting for you: ${answered.join(", ")})` : ""}`,
+		`in progress ${digest.inProgress.length}`,
+		`done ${digest.done.length}`,
+	].join(", ");
+}
+
+/** `[id] text` of the items in `items` whose id is not in `before` (all of them without `before`). */
+export function formatNewItems(items: DigestItem[], before: DigestItem[] | undefined): string[] {
+	const old = new Set(before?.map((item) => item.id));
+	return items.filter((item) => !old.has(item.id)).map((item) => `[${item.id}] ${firstLine(item.text, 120)}`);
+}
+
 export { formatDeployment };
 
 /** "live at:" and one line per deployment, or "live at: (none)". */
