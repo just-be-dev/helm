@@ -79,6 +79,11 @@ function pad(text: string, width: number): string {
 	return text.length >= width ? text : text + " ".repeat(width - text.length);
 }
 
+/** " + 7.5M cache read + 1.2M cache write": prompt tokens "in" leaves out; empty when there are none. */
+function formatCacheTokens(read = 0, write = 0): string {
+	return `${read > 0 ? ` + ${formatTokens(read)} cache read` : ""}${write > 0 ? ` + ${formatTokens(write)} cache write` : ""}`;
+}
+
 function formatTokens(n: number): string {
 	if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
 	if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
@@ -147,7 +152,7 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
 		`${plural(n.captains, "captain")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
-		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
+		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
 	];
 	if (status.captains.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.captains.map((c) => c.name.length), 4));
