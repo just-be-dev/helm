@@ -418,7 +418,9 @@ impl App {
         if let Some(a) = self.artifacts.known.get_mut(&(captain.clone(), id.clone())) {
             a.versions.iter_mut().for_each(set);
         }
-        if let Some(g) = self.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()).filter(|g| &g.artifact.captain_id == captain && &g.artifact.id == id) {
+        if let Some(g) =
+            self.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()).filter(|g| &g.artifact.captain_id == captain && &g.artifact.id == id)
+        {
             set(&mut g.version);
             g.artifact.versions.iter_mut().for_each(set);
         }
@@ -708,13 +710,10 @@ fn page_preview(s: &App, k: &Kit, key: &str, v: &ArtifactVersion, title: &str, t
         .radius(6.0)
         .border(1.0, k.c.border_weak);
     Some(match preview_of(s, v) {
-        PreviewShown::Ready(px) => {
-            frame.pixels_fit(&px, rune::SurfaceFit::Fill).surface_anchor(rune::Align::Start, rune::Align::Start)
+        PreviewShown::Ready(px) => frame.pixels_fit(&px, rune::SurfaceFit::Fill).surface_anchor(rune::Align::Start, rune::Align::Start),
+        PreviewShown::Pending => {
+            frame.fill(k.c.surface_raised_hover).center().child(text("Rendering preview…").font(k.ty.small).color(k.c.text_faint))
         }
-        PreviewShown::Pending => frame
-            .fill(k.c.surface_raised_hover)
-            .center()
-            .child(text("Rendering preview…").font(k.ty.small).color(k.c.text_faint)),
         PreviewShown::None => return None,
     })
 }
@@ -779,6 +778,9 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         Some(n) if n < a.version => sub.push(format!("v{n} of {}", a.version)),
         _ => sub.push(format!("v{}", t.version.unwrap_or(a.version))),
     }
+    if crate::feed::is_crew_thread(&a.thread_id) {
+        sub.push(a.thread_id.clone());
+    }
     let info = col()
         .gap(2.0)
         .grow(1.0)
@@ -791,7 +793,6 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         .center_y()
         .child(kind_mark(k))
         .child(info)
-        .children(Some(a.thread_id.as_str()).filter(|id| crate::feed::is_crew_thread(id)).map(|id| crate::feed::thread_chip(k, format!("{key}-thread"), id)))
         .child(text("Open in browser").font(k.ty.small_medium).color(k.c.text_accent));
     let open = t.clone();
     col()
@@ -1042,7 +1043,8 @@ mod tests {
         assert_eq!(take_spawned(), ["/d/landing/v2.html"]);
         assert!(s.artifacts.panel.is_none() && !s.inspector.is_open());
         // Following a new latest version: the panel keeps the page, without its source.
-        s.artifacts.panel = Some(Panel { target: Some(Target { captain_id: "b".into(), id: "landing".into(), version: None }), ..Default::default() });
+        s.artifacts.panel =
+            Some(Panel { target: Some(Target { captain_id: "b".into(), id: "landing".into(), version: None }), ..Default::default() });
         s.on_artifact_got(got, true);
         assert!(take_spawned().is_empty());
         let p = s.artifacts.panel.as_ref().unwrap();
@@ -1055,12 +1057,22 @@ mod tests {
     fn a_page_link_icon_opens_the_browser() {
         let mut s = App::default();
         s.artifacts.remember(page("pricing", 2));
-        s.artifacts.remember(Artifact { id: "plan".into(), captain_id: "b".into(), kind: "markdown".into(), title: "Plan".into(), version: 1, ..Default::default() });
+        s.artifacts.remember(Artifact {
+            id: "plan".into(),
+            captain_id: "b".into(),
+            kind: "markdown".into(),
+            title: "Plan".into(),
+            version: 1,
+            ..Default::default()
+        });
         let view = |s: &App, cx: &mut rune::Cx<App>| {
             let k = rune_theme_opencode::kit(cx.system_dark());
-            row()
-                .children(crate::feed::link_action(s, &k, "page-link", Some("helm://artifact/b/pricing")))
-                .children(crate::feed::link_action(s, &k, "doc-link", Some("helm://artifact/b/plan")))
+            row().children(crate::feed::link_action(s, k, "page-link", Some("helm://artifact/b/pricing"))).children(crate::feed::link_action(
+                s,
+                k,
+                "doc-link",
+                Some("helm://artifact/b/plan"),
+            ))
         };
         let mut rt = rune::Runtime::new(s, view, (400.0, 100.0), rune::Env::new(true, 1.0));
         rt.frame(0.0);
@@ -1091,7 +1103,7 @@ mod tests {
         let view = |s: &App, cx: &mut rune::Cx<App>| {
             let md = "[a](helm://artifact/b/ready) [b](helm://artifact/b/pending) [c](helm://artifact/b/failed)";
             let k = rune_theme_opencode::kit(cx.system_dark());
-            col().w(600.0).child(cards(s, &k, "m", md).unwrap())
+            col().w(600.0).child(cards(s, k, "m", md).unwrap())
         };
         let mut rt = rune::Runtime::new(s, view, (600.0, 1400.0), rune::Env::new(true, 1.0));
         rt.frame(0.0);
