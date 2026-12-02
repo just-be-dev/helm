@@ -577,18 +577,22 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
 
 fn live_row(k: &Kit, live: Option<&ThreadActivity>) -> El {
     let now = crate::activity::now_ms();
-    let (what, info) = match live {
-        Some(a) => (running_label(&a.doing), a.info(now)),
-        None => ("Working…".to_string(), String::new()),
+    let (what, info, step) = match live {
+        Some(a) => (running_label(&a.doing), a.info(now), a.step_for(now)),
+        None => ("Working…".to_string(), String::new(), None),
     };
-    row()
+    let mut r = row()
         .key("thread-live")
         .w_full()
         .gap(8.0)
         .center_y()
         .child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k))
-        .child(line(text(what).font(k.ty.small).color(k.c.text_muted)).grow(1.0))
-        .child(text(info).font(k.ty.small.mono()).color(k.c.text_faint))
+        .child(line(text(what).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
+    // How long the current command has run, apart from the turn's total on the right.
+    if let Some((for_, long)) = step {
+        r = r.child(text(format!("for {for_}")).font(k.ty.small.mono()).color(if long { k.c.warning.icon } else { k.c.text_muted }));
+    }
+    r.child(text(info).font(k.ty.small.mono()).color(k.c.text_faint))
 }
 
 /// The activity view's `doing` ("running npm test", "thinking") as a current step: "Running `npm test`…".

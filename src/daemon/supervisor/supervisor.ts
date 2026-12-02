@@ -109,14 +109,17 @@ export interface SupervisorOptions {
 	 * row (the last one repeats). Default 0, 10 s, 30 s, 60 s, 120 s.
 	 */
 	networkResumeDelaysMs?: number[];
+	/** More environment for a captain's or crew thread's Pi process (the shell reaper's, `shells.ts`). */
+	childEnv?: (thread: Thread) => Record<string, string>;
 }
 
 /** Delays between checks of a held thread whose holder is gone (the last one repeats). */
 const HOLD_CHECK_DELAYS_MS = [0, 2000, 10_000, 30_000, 60_000];
 
-type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now">> & {
+type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now" | "childEnv">> & {
 	extensionPath: string | null;
 	now: () => Date;
+	childEnv: ((thread: Thread) => Record<string, string>) | undefined;
 };
 
 /** `restart`: a draining restart paused the run at a tool boundary; it resumes after the restart. */
@@ -352,6 +355,7 @@ export class Supervisor {
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
 			billing: options.billing ?? defaultBilling(ctx),
 			networkResumeDelaysMs: options.networkResumeDelaysMs ?? NETWORK_RESUME_DELAYS_MS,
+			childEnv: options.childEnv,
 		};
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
@@ -1175,6 +1179,7 @@ export class Supervisor {
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
 		const env: Record<string, string> = {
+			...this.extraChildEnv(thread),
 			...this.charterEnv(thread),
 			...(thread.role === "captain" || thread.role === "crew" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
@@ -1225,6 +1230,17 @@ export class Supervisor {
 		}
 		this.log.info(`${r.id}: started Pi (pid ${child.pid ?? "?"})`);
 		return child;
+	}
+
+	/** `options.childEnv` for captain and crew threads; nothing when it fails (logged). */
+	private extraChildEnv(thread: Thread): Record<string, string> {
+		if (!this.options.childEnv || (thread.role !== "captain" && thread.role !== "crew")) return {};
+		try {
+			return this.options.childEnv(thread);
+		} catch (error) {
+			this.log.warn(`${thread.id}: extra child environment failed`, errorMessage(error));
+			return {};
+		}
 	}
 
 	/** How a thread's calls are paid for; "other" when the lookup fails. */

@@ -126,6 +126,8 @@ function stateLabel(item: ReportItem): string {
 			return "was interrupted";
 		case "stopped":
 			return "stopped";
+		case "running":
+			return "is still running";
 		default:
 			return item.state;
 	}

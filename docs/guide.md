@@ -815,6 +815,18 @@ A thread with no work has no process: `helmd` stops a thread's Pi process `limit
 - A run longer than `limits.turnTimeoutMinutes` (180) is aborted and the thread set to `error`. A
   child that has been silent for `limits.stallMinutes` (10) is probed and killed if it doesn't
   answer within 30 s.
+- A crew tool call running longer than `limits.toolCallAlertMinutes` (20; 0 turns it off) is
+  reported to its captain once, with the command, the time and the CPU of its processes. Helm
+  does not stop it; the captain steers or stops the thread. The app shows how long the current
+  command has run on the thread's live row (amber from 20 minutes).
+- **Leftover processes.** helmd starts every captain and crew Pi with `BASH_ENV` pointing at
+  `~/.helm/run/shells/record.sh`, so each shell Pi's bash tool starts notes its pid (= its process
+  group) under `run/shells/<thread>/`. When a run ends (finished, stopped, aborted, or its Pi
+  exited), processes still running in those groups are killed (SIGTERM, then SIGKILL): background
+  test runners, watchers, `nohup … &` jobs. A group with a process listening on a TCP port (a dev
+  server) is kept until the thread is archived. MCP and LSP servers Pi starts itself are not
+  started by a recorded shell and are never touched. `limits.reapLeftovers: false` turns the
+  turn-end reap off (archive still cleans up). Only bash reads `BASH_ENV`.
 - **A crashed or failed thread is not restarted automatically**, to avoid crash loops that cost
   money. Its captain gets a report; the next message to it starts it again.
 - **Report loop guard**: a crew report that was triggered only by the captain and got nothing
@@ -1347,7 +1359,9 @@ that `pi --list-models` doesn't list with `✗`.
     "maxCrewPerCaptain": 12,
     "idleStopSeconds": 300,
     "turnTimeoutMinutes": 180,
-    "stallMinutes": 10
+    "stallMinutes": 10,
+    "toolCallAlertMinutes": 20,
+    "reapLeftovers": true
   },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },

@@ -3,6 +3,7 @@
  * implemented". See supervisor.ts for the runtime and handlers.ts for the protocol methods.
  */
 
+import { join } from "node:path";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { ActivityTracker } from "./activity.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
@@ -12,7 +13,9 @@ import { Digests } from "./digests.ts";
 import { registerSupervisorHandlers } from "./handlers.ts";
 import { defaultHtmlPreviewRenderer, type HtmlPreviewRenderer } from "./html-preview.ts";
 import { Scheduler } from "./scheduler.ts";
+import { ShellReaper } from "./shells.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
+import { longCallNote, ToolWatchdog } from "./tool-watchdog.ts";
 
 export { ActivityTracker, describeTool } from "./activity.ts";
 export { Digests } from "./digests.ts";
@@ -28,6 +31,10 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	htmlPreview?: HtmlPreviewRenderer | null;
 	/** How often proposed commands' result directories are checked (default 1000 ms). */
 	commandPollMs?: number;
+	/** Finds and kills processes threads' shell commands left running (`shells.ts`). Default: one on `run/shells`; null: none. */
+	shells?: ShellReaper | null;
+	/** How often the long tool-call watchdog looks (default 30 s). */
+	toolWatchdogTickMs?: number;
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */
 	onReady?: (parts: {
 		supervisor: Supervisor;
@@ -40,7 +47,14 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 
 export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
-		const supervisor = new Supervisor(ctx, options);
+		const shells =
+			options.shells === null
+				? undefined
+				: (options.shells ?? new ShellReaper({ dir: join(ctx.paths.runDir, "shells"), log: ctx.log.child("shells") }));
+		const supervisor = new Supervisor(ctx, {
+			...options,
+			childEnv: options.childEnv ?? (shells ? (thread) => shells.childEnv(thread.id) : undefined),
+		});
 		const digests = new Digests(ctx);
 		const scheduler = new Scheduler(ctx, supervisor, {
 			now: supervisor.options.now,
@@ -61,6 +75,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		const activity = new ActivityTracker(ctx.store);
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
 		const offActivity = registerActivityHandlers(ctx, activity);
+		const offLeftovers = watchLeftovers(ctx, supervisor, shells, options.toolWatchdogTickMs ?? 30_000);
 		ctx.setRuntimeStats(() => supervisor.stats());
 		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
 		const offRecycle = ctx.lifecycle.addRecycler((reason) => supervisor.recycle(reason));
@@ -93,11 +108,97 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			offDrain();
 			offChildren();
 			offActivity();
+			offLeftovers();
 			offArtifacts();
 			scheduler.stop();
 			await supervisor.dispose(shutdown);
 			digests.dispose();
 		};
+	};
+}
+
+/**
+ * Leftover processes and long tool calls. When a thread's run ends (settled, aborted, or its Pi
+ * exited), processes its shell commands left running are killed, except servers (a process
+ * listening on a TCP port), which stay until the thread is archived. A crew tool call running
+ * longer than `limits.toolCallAlertMinutes` is reported to its captain once.
+ */
+function watchLeftovers(
+	ctx: DaemonContext,
+	supervisor: Supervisor,
+	shells: ShellReaper | undefined,
+	tickMs: number,
+): () => void {
+	const log = ctx.log.child("leftovers");
+	const watchdog = new ToolWatchdog();
+	// One reap at a time per thread.
+	const chains = new Map<string, Promise<void>>();
+	const reap = (threadId: string, keepServers: boolean): void => {
+		if (!shells) return;
+		if (keepServers && !ctx.config().limits.reapLeftovers) return;
+		const beforeMs = Date.now();
+		const next = (chains.get(threadId) ?? Promise.resolve())
+			.then(async () => {
+				const { killed, kept } = await shells.reap(threadId, { keepServers, beforeMs });
+				if (killed.length > 0)
+					log.info(
+						`${threadId}: killed ${killed.length} leftover process(es): ${killed.map((p) => `${p.pid} ${p.command.slice(0, 80)}`).join("; ")}`,
+					);
+				if (kept.length > 0) log.info(`${threadId}: kept ${kept.length} server(s) until the thread is archived`);
+			})
+			.catch((error) => log.warn(`${threadId}: reaping leftover processes failed`, error));
+		chains.set(threadId, next);
+		void next.then(() => {
+			if (chains.get(threadId) === next) chains.delete(threadId);
+		});
+	};
+
+	const offChildren = supervisor.watchChildren((threadId, event) => {
+		watchdog.onChildEvent(threadId, event);
+		if (event.type === "settled" || event.type === "exit") reap(threadId, true);
+	});
+	const offEvents = ctx.onEvent((event) => {
+		const archived = event.type === "thread.archived" || (event.type === "thread.state" && event.state === "archived");
+		if (!archived) return;
+		watchdog.forget(event.threadId);
+		reap(event.threadId, false);
+	});
+
+	const check = async (): Promise<void> => {
+		const thresholdMs = ctx.config().limits.toolCallAlertMinutes * 60_000;
+		for (const call of watchdog.check(thresholdMs)) {
+			const thread = ctx.store.getThread(call.threadId);
+			if (!thread || thread.role !== "crew") continue;
+			let cpu: { percent: number; processes: number } | undefined;
+			if (shells && call.toolName === "bash") {
+				try {
+					const procs = await shells.processesSince(call.threadId, call.startedMs);
+					cpu = { percent: procs.reduce((sum, p) => sum + p.cpu, 0), processes: procs.length };
+				} catch {
+					cpu = undefined;
+				}
+			}
+			const note = longCallNote(call, Date.now(), cpu);
+			log.info(`${call.threadId}: ${note}`);
+			supervisor.addReport(thread.captainId, {
+				threadId: thread.id,
+				name: thread.name,
+				state: "running",
+				text: "",
+				note,
+				time: new Date().toISOString(),
+			});
+		}
+	};
+	const timer = setInterval(() => {
+		check().catch((error) => log.warn("long tool-call check failed", error));
+	}, tickMs);
+	timer.unref();
+
+	return () => {
+		clearInterval(timer);
+		offChildren();
+		offEvents();
 	};
 }
 

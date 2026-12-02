@@ -54,6 +54,10 @@ export interface HelmConfigFile {
 		turnTimeoutMinutes?: number;
 		/** Silence from a running child after which helmd checks that it still answers. Default 10. */
 		stallMinutes?: number;
+		/** A crew tool call running this long is reported to its captain (once). 0: never. Default 20. */
+		toolCallAlertMinutes?: number;
+		/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
+		reapLeftovers?: boolean;
 	};
 	digest?: { widgetLines?: number };
 	/** Images a user message may carry to a captain (DESIGN.md "Images"). */
@@ -258,6 +262,8 @@ export interface HelmConfig {
 		idleStopSeconds: number;
 		turnTimeoutMinutes: number;
 		stallMinutes: number;
+		toolCallAlertMinutes: number;
+		reapLeftovers: boolean;
 	};
 	digest: { widgetLines: number };
 	attachments: AttachmentLimits;
@@ -325,6 +331,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		idleStopSeconds: 300,
 		turnTimeoutMinutes: 180,
 		stallMinutes: 10,
+		toolCallAlertMinutes: 20,
+		reapLeftovers: true,
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
@@ -533,6 +541,17 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("limits.stallMinutes", limits.stallMinutes, isPositive, (v) => {
 			config.limits.stallMinutes = v;
 		});
+		take("limits.toolCallAlertMinutes", limits.toolCallAlertMinutes, isNumber, (v) => {
+			config.limits.toolCallAlertMinutes = v;
+		});
+		take(
+			"limits.reapLeftovers",
+			limits.reapLeftovers,
+			(v: unknown): v is boolean => typeof v === "boolean",
+			(v) => {
+				config.limits.reapLeftovers = v;
+			},
+		);
 	}
 
 	const digest = section("digest");

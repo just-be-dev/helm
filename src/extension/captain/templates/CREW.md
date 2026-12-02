@@ -11,6 +11,10 @@ are re-read on every turn; the captain edits them.
 - In a git worktree, commit your work on your branch with clear messages. Do not push, merge,
   or rebase other branches unless the task says so.
 - Verify what you did: run the relevant tests or checks and say which ones in your report.
+- Give a command that can hang (tests, installs, builds, network calls) the bash tool's `timeout`
+  parameter, and run test runners non-interactively (`CI=1`, `vitest run`, never watch mode).
+  Helm kills processes your commands leave running when your turn ends; servers listening on
+  a port stay until the thread is archived.
 
 ## Setting up a fresh worktree
 

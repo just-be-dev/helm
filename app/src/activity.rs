@@ -63,6 +63,20 @@ impl ThreadActivity {
         self.queued() || matches!(self.doing.as_str(), "thinking" | "writing" | "starting")
     }
 
+    /// How long the current tool step has run ("21m"), and whether that is long (20 minutes or
+    /// more, when helmd reports the call to its captain). `None` while the model works or queued.
+    pub fn step_for(&self, now_ms: i64) -> Option<(String, bool)> {
+        if self.quiet() || self.run_ended_at.is_some() {
+            return None;
+        }
+        let start = parse_iso_ms(&self.doing_since)?;
+        let text = elapsed(Some(&self.doing_since), now_ms);
+        if text.is_empty() || text == "now" {
+            return None;
+        }
+        Some((text, now_ms - start >= LONG_STEP_MS))
+    }
+
     /// Right column: "12m · $1.84", or "queued 1m".
     pub fn info(&self, now_ms: i64) -> String {
         if self.queued() {
@@ -72,6 +86,9 @@ impl ThreadActivity {
         [elapsed(Some(since), now_ms), cost(self.cost_usd)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 }
+
+/// A tool step this long is drawn as a warning (helmd's default `limits.toolCallAlertMinutes`).
+pub const LONG_STEP_MS: i64 = 20 * 60 * 1000;
 
 /// Milliseconds since the epoch for helmd's timestamps (`Date.toISOString()`:
 /// `YYYY-MM-DDTHH:MM:SS(.mmm)Z`). `None` for anything else.
@@ -212,6 +229,21 @@ mod tests {
             cost_usd: 1.841,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn step_time_shows_for_tools_and_warns_when_long() {
+        let now = parse_iso_ms(NOW).unwrap();
+        let mut a = act("helm-1");
+        a.doing_since = at(240);
+        assert_eq!(a.step_for(now), Some(("4m".into(), false)));
+        a.doing_since = at(25 * 60);
+        assert_eq!(a.step_for(now), Some(("25m".into(), true)));
+        a.doing_since = at(2);
+        assert_eq!(a.step_for(now), None);
+        a.doing = "thinking".into();
+        a.doing_since = at(600);
+        assert_eq!(a.step_for(now), None);
     }
 
     #[test]

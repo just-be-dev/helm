@@ -1903,7 +1903,8 @@ rune-kit's shell with the OpenCode theme:
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
   "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
-              "turnTimeoutMinutes": 180, "stallMinutes": 10 },
+              "turnTimeoutMinutes": 180, "stallMinutes": 10,
+              "toolCallAlertMinutes": 20, "reapLeftovers": true },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
@@ -1943,7 +1944,9 @@ and parser, so an invalid value is a warning like any other; `limits.maxRunningT
 unknown keys are reported (`unknown key limits.maxCrew (ignored)`); and `helm` prints config
 warnings before it starts Pi. `maxRunningThreads` bounds cost: further
 turns wait in a queue. `turnTimeoutMinutes` and `stallMinutes` bound a single run (see
-Supervisor; they must be above 0). helmd reads `config.json` once, at start: change it and
+Supervisor; they must be above 0). `toolCallAlertMinutes` reports a crew tool call that runs
+that long to its captain (0: off) and `reapLeftovers` kills what a run's shell commands left
+running when it ends (`src/daemon/supervisor/shells.ts`, `tool-watchdog.ts`). helmd reads `config.json` once, at start: change it and
 restart helmd (`helm daemon stop`). `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
