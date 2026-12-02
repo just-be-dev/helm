@@ -3,6 +3,12 @@
  * knows about each operation, so they say when and why to use it, not only what it does.
  */
 
+import {
+	HISTORY_READ_TOOL_NAME,
+	HISTORY_SEARCH_TOOL_NAME,
+	historyRead,
+	historySearch,
+} from "../shared/history-tools.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
@@ -796,6 +802,8 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		captainDigest(ctx),
 		artifactPublish(ctx),
 		shareFile(ctx),
+		historySearch(ctx, "captain"),
+		historyRead(ctx),
 	];
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return tools as unknown as ToolDefinition[];
@@ -822,4 +830,6 @@ export const CAPTAIN_TOOL_NAMES = [
 	"captain_digest",
 	ARTIFACT_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,
+	HISTORY_SEARCH_TOOL_NAME,
+	HISTORY_READ_TOOL_NAME,
 ] as const;

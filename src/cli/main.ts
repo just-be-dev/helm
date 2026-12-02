@@ -44,6 +44,7 @@ import {
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
+	historyCommand,
 	digestCommand,
 	dispatchCommand,
 	needsCommand,
@@ -70,6 +71,10 @@ Usage:
   helm digest [captain]         the global digest, or one captain's
   helm costs [captain]          what the spend went to: by role, model, captain, thread, day
        [--range today|7d|30d|all] (default 7d)
+  helm history search <query…>  search every captain's and crew thread's past conversations
+       [--captain c|all] [--thread id] [--kind user,assistant,…] [--since 7d] [--until t] [--limit n]
+  helm history read <ref>       the conversation around a search hit [--before n] [--after n]
+  helm history stats|rebuild    the index's size and progress / rebuild it from the sessions
   helm needs                    what captains need from you (open needs-you items, with ids)
   helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
        [--option <label>]       pick one of the item's options (with or without text)
@@ -167,6 +172,14 @@ const OPTIONS = {
 	label: { type: "string" },
 	env: { type: "string" },
 	note: { type: "string" },
+	captain: { type: "string" },
+	thread: { type: "string" },
+	kind: { type: "string" },
+	since: { type: "string" },
+	until: { type: "string" },
+	limit: { type: "string" },
+	before: { type: "string" },
+	after: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -176,6 +189,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
 	costs: ["range"],
+	history: ["captain", "thread", "kind", "since", "until", "limit", "before", "after"],
 	needs: [],
 	answer: ["option"],
 	captains: ["all"],
@@ -412,6 +426,18 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "costs":
 			expectArgs(rest, 1, "helm costs [captain] [--range today|7d|30d|all] [--json]");
 			return costsCommand(io, rest[0], { json, range: values.range });
+		case "history":
+			return historyCommand(io, rest, {
+				json,
+				captain: values.captain,
+				thread: values.thread,
+				kind: values.kind,
+				since: values.since,
+				until: values.until,
+				limit: values.limit,
+				before: values.before,
+				after: values.after,
+			});
 		case "needs":
 			expectArgs(rest, 0, "helm needs [--json]");
 			return needsCommand(io, { json });

@@ -1,6 +1,10 @@
 # History: searchable traces for captains and crew (design)
 
-Status: proposal, no code. The user's words: "maybe we should give the ability for agents to
+Status: phase 1 implemented (`src/daemon/history/`, `src/extension/shared/history-tools.ts`,
+`helm history`, `test/daemon/history.test.ts`). Measured on the real `~/.helm` (77 session files,
+174 MB): 31,151 rows, 58 MB index, cold build 5.9 s in 136 slices (worst slice 0.2 s), an
+unchanged pass 1 ms, queries 1–14 ms. Phase 2 (NOTES.md slimming, app search box) waits for the
+call log `~/.helm/history-calls.jsonl`. The user's words: "maybe we should give the ability for agents to
 search the history of traces? Maybe it could be paired with some learnings from this article:
 https://hatchery.build/blog/the-bitter-lesson-for-agent-memory"
 

@@ -9,6 +9,12 @@ import { Type } from "typebox";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "../captain/artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "../captain/command-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
+import {
+	HISTORY_READ_TOOL_NAME,
+	HISTORY_SEARCH_TOOL_NAME,
+	historyRead,
+	historySearch,
+} from "../shared/history-tools.ts";
 
 export interface CrewToolContext {
 	client: ClientSource;
@@ -68,6 +74,8 @@ export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
 		artifactPublish(ctx),
 		shareFile(ctx),
 		proposeCommand(ctx),
+		historySearch(ctx, "crew"),
+		historyRead(ctx),
 	] as unknown as ToolDefinition[];
 }
 
@@ -77,4 +85,6 @@ export const CREW_TOOL_NAMES = [
 	ARTIFACT_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,
 	COMMAND_TOOL_NAME,
+	HISTORY_SEARCH_TOOL_NAME,
+	HISTORY_READ_TOOL_NAME,
 ] as const;

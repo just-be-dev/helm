@@ -139,6 +139,16 @@ import type {
 	TaskUpdateParams,
 	TaskUpdateResult,
 } from "./tasks.ts";
+import type {
+	HistoryReadParams,
+	HistoryReadResult,
+	HistoryRebuildParams,
+	HistoryRebuildResult,
+	HistorySearchParams,
+	HistorySearchResult,
+	HistoryStatsParams,
+	HistoryStatsResult,
+} from "./history.ts";
 import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
@@ -1113,6 +1123,10 @@ export interface HelmMethods {
 	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
 	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
 	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
+	"history.search": { params: HistorySearchParams; result: HistorySearchResult };
+	"history.read": { params: HistoryReadParams; result: HistoryReadResult };
+	"history.stats": { params: HistoryStatsParams; result: HistoryStatsResult };
+	"history.rebuild": { params: HistoryRebuildParams; result: HistoryRebuildResult };
 	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
 	"task.plan": { params: TaskPlanParams; result: TaskPlanResult };
 	"task.update": { params: TaskUpdateParams; result: TaskUpdateResult };
@@ -1246,6 +1260,12 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
+	// Searchable history (docs/design/history.md). Handlers scope it: crew to their own captain,
+	// captains to their own by default and others read-only, the user's views to every captain.
+	"history.search": ALL,
+	"history.read": ALL,
+	"history.stats": USER,
+	"history.rebuild": USER,
 	// A captain's rolling summary of recent work (the app's captain pane, `helm captain recent`,
 	// Dispatch's /recent). The user's views, and the captain itself (its own only: memory after a
 	// compaction). Never crew.

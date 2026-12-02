@@ -140,12 +140,25 @@ export interface ReadTranscriptOptions {
 	limit?: number;
 	/** Truncate each item's text. Default 4000. */
 	maxItemChars?: number;
+	/**
+	 * A window around this entry instead (`history.read`): `before` items before it, the item
+	 * itself, `after` items after it. An entry that is no item (a tool call inside an assistant
+	 * message is its message) anchors at the next item. Ignores `sinceEntryId`, `beforeEntryId`
+	 * and `limit`. Unknown id: no items.
+	 */
+	around?: { entryId: string; before: number; after: number };
 }
 
-export function readTranscript(
-	sessionFile: string,
-	options: ReadTranscriptOptions = {},
-): { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean } {
+export interface ReadTranscriptResult {
+	items: TranscriptItem[];
+	lastEntryId?: string;
+	truncated?: boolean;
+	/** With `around`: more items exist before the first / after the last. */
+	moreBefore?: boolean;
+	moreAfter?: boolean;
+}
+
+export function readTranscript(sessionFile: string, options: ReadTranscriptOptions = {}): ReadTranscriptResult {
 	let text: string;
 	try {
 		text = readFileSync(sessionFile, "utf8");
@@ -161,6 +174,7 @@ export function readTranscript(
 			// torn line
 		}
 	}
+	if (options.around) return readAround(entries, options.around, options.maxItemChars ?? 4000);
 	let start = 0;
 	if (options.sinceEntryId) {
 		const index = entries.findIndex((e) => e.id === options.sinceEntryId);
@@ -176,19 +190,51 @@ export function readTranscript(
 	const items = entries
 		.slice(start, end)
 		.map(toItem)
-		.filter(
-			(item): item is TranscriptItem =>
-				item !== undefined &&
-				(item.text.length > 0 || !!item.toolCalls || !!item.thinking || !!item.errorMessage || item.role === "tool"),
-		)
-		.map((item) => {
-			const limit = item.role === "tool" ? Math.max(max, TOOL_TEXT_MAX_CHARS) : max;
-			return item.text.length > limit ? { ...item, text: `${item.text.slice(0, limit - 1)}…` } : item;
-		});
+		.filter(isShown)
+		.map((item) => capItem(item, Math.max(max, TOOL_TEXT_MAX_CHARS), max));
 	const limited = items.slice(-(options.limit ?? 50));
-	const result: { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean } = { items: limited };
+	const result: ReadTranscriptResult = { items: limited };
 	if (lastEntryId) result.lastEntryId = lastEntryId;
 	if (limited.length < items.length) result.truncated = true;
+	return result;
+}
+
+function isShown(item: TranscriptItem | undefined): item is TranscriptItem {
+	return (
+		item !== undefined &&
+		(item.text.length > 0 || !!item.toolCalls || !!item.thinking || !!item.errorMessage || item.role === "tool")
+	);
+}
+
+function capItem(item: TranscriptItem, toolMax: number, max: number): TranscriptItem {
+	const limit = item.role === "tool" ? toolMax : max;
+	return item.text.length > limit ? { ...item, text: `${item.text.slice(0, limit - 1)}…` } : item;
+}
+
+function readAround(
+	entries: Entry[],
+	around: { entryId: string; before: number; after: number },
+	max: number,
+): ReadTranscriptResult {
+	const target = entries.findIndex((e) => e.id === around.entryId);
+	if (target < 0) return { items: [] };
+	const shown: Array<{ index: number; item: TranscriptItem }> = [];
+	entries.forEach((entry, index) => {
+		const item = toItem(entry);
+		if (isShown(item)) shown.push({ index, item });
+	});
+	let anchor = shown.findIndex((s) => s.index >= target);
+	if (anchor < 0) anchor = shown.length - 1;
+	if (anchor < 0) return { items: [] };
+	const from = Math.max(0, anchor - Math.max(0, around.before));
+	const to = Math.min(shown.length, anchor + Math.max(0, around.after) + 1);
+	const result: ReadTranscriptResult = {
+		items: shown.slice(from, to).map((s) => capItem(s.item, max, max)),
+		moreBefore: from > 0,
+		moreAfter: to < shown.length,
+	};
+	const lastEntryId = [...entries].reverse().find((e) => e.id)?.id;
+	if (lastEntryId) result.lastEntryId = lastEntryId;
 	return result;
 }
 

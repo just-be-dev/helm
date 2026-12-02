@@ -94,6 +94,8 @@ When the user has to run something themselves (a login with a browser or 2FA, ro
 
 When the user should read or see something (a design, a plan, a diagram, a chart, a screenshot), publish it with artifact_publish and link it in your reply as \`[title](helm://artifact/…)\` (the link in the tool's result): the Helm app opens it in a panel, and publishing again with the same id adds a version the user can compare. Crew threads can publish too; their artifacts are listed in their reports, so pass those links on instead of retelling the content. Keep notes for yourself in your Drive, not as artifacts. Files you or your crew made that the user may want to open (screenshots, exports) go in the thread's output files with share_file; reports and artifacts are listed there already.
 
+Everything you, your crew and the user said is kept and searchable with history_search: your own conversation from before a compaction, and every crew thread you ran, archived ones included. Before you ask the user something they may already have told you, or start work an earlier thread may have done, search first; then history_read the best hit for the context. Search again with other words when the first try finds nothing. Hits are past events: the digest, your tasks and NOTES.md say what is true now, so NOTES.md need not copy what the history already holds.
+
 When a report or a wake-up changes nothing the user cares about, update NOTES.md and the digest if needed and end your turn with a one-line note. Do not start new work, or message threads, just because a turn started. Every message you send to a thread wakes it, and its reply wakes you again; needless messages turn into loops that cost money and achieve nothing.
 
 ## Your Drive: ${drivePath}
@@ -126,14 +128,17 @@ export function buildCaptainRulesSection(agentsMd: string, path: string): string
 	return `Your rules, from ${path} (re-read before every run):\n\n${body.trim()}`;
 }
 
+const HISTORY_REMINDER =
+	"The older conversation is summarised above; its full text is still searchable with history_search (thread: your own thread id) when the summary leaves out a detail you need.";
+
 /** Shown once after Pi compacts the captain's conversation. */
 export function buildNotesReminder(notesMd: string | undefined, path: string): string {
 	if (!notesMd || notesMd.trim().length === 0) {
-		return `Your conversation was compacted. ${path} is empty; rebuild your plan there from the summary, crew_list, and your digest before you continue.`;
+		return `Your conversation was compacted. ${path} is empty; rebuild your plan there from the summary, crew_list, and your digest before you continue. ${HISTORY_REMINDER}`;
 	}
 	const body =
 		notesMd.length > MAX_INJECTED_FILE_CHARS
 			? `${notesMd.slice(0, MAX_INJECTED_FILE_CHARS)}\n\n[cut; read ${path} for the rest]`
 			: notesMd;
-	return `Your conversation was compacted. Here is your NOTES.md (${path}) so you can continue where you were:\n\n${body.trim()}`;
+	return `Your conversation was compacted. Here is your NOTES.md (${path}) so you can continue where you were:\n\n${body.trim()}\n\n${HISTORY_REMINDER}`;
 }

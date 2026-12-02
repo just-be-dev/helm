@@ -25,6 +25,8 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../protocol/model.ts";
+import { formatRead, formatSearch } from "../client/history-format.ts";
+import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
 import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import {
 	formatCostSplit,
@@ -195,6 +197,98 @@ export async function costsCommand(
 		if (text) io.stdout(`\n${text}`);
 	}
 	return 0;
+}
+
+// ------------------------------------------------------------------ history
+
+export interface HistoryCliOptions {
+	json: boolean;
+	captain?: string | undefined;
+	thread?: string | undefined;
+	kind?: string | undefined;
+	since?: string | undefined;
+	until?: string | undefined;
+	limit?: string | undefined;
+	before?: string | undefined;
+	after?: string | undefined;
+}
+
+function intOption(value: string | undefined, name: string): number | undefined {
+	if (value === undefined) return undefined;
+	const n = Number(value);
+	if (!Number.isInteger(n) || n < 0) throw new CliError(`--${name} must be a whole number`);
+	return n;
+}
+
+/** `helm history search|read|stats|rebuild` (docs/design/history.md). */
+export async function historyCommand(io: CliIO, args: string[], opts: HistoryCliOptions): Promise<number> {
+	const [sub, ...rest] = args;
+	const usage =
+		"helm history search <query…> [--captain c|all] [--thread id] [--kind k,k] [--since 7d] [--until t] [--limit n]\n" +
+		"helm history read <thread:entry> [--before n] [--after n]\nhelm history stats | rebuild";
+	switch (sub) {
+		case "search": {
+			const result = await withClient(
+				io,
+				async (client) => {
+					const params: HistorySearchParams = { query: rest.join(" ") };
+					if (opts.captain === "all") params.captainId = "all";
+					else if (opts.captain) params.captainId = (await findCaptain(client, opts.captain)).captain.id;
+					if (opts.thread) params.threadId = opts.thread;
+					if (opts.kind) {
+						const kinds = opts.kind.split(",").map((k) => k.trim());
+						const bad = kinds.find((k) => !isHistoryKind(k));
+						if (bad) throw new CliError(`--kind: ${bad} is not one of ${HISTORY_KINDS.join(", ")}`);
+						params.kinds = kinds.filter(isHistoryKind);
+					}
+					if (opts.since) params.since = opts.since;
+					if (opts.until) params.until = opts.until;
+					const limit = intOption(opts.limit, "limit");
+					if (limit) params.limit = limit;
+					return client.request("history.search", params);
+				},
+				{ ensure: false },
+			);
+			if (opts.json) printJson(io, result);
+			else io.stdout(`${formatSearch(result, { showCaptain: true })}\n`);
+			return 0;
+		}
+		case "read": {
+			if (rest.length !== 1) throw new CliError(`usage: ${usage}`);
+			const params: HistoryReadParams = { ref: rest[0] ?? "" };
+			const before = intOption(opts.before, "before");
+			const after = intOption(opts.after, "after");
+			if (before !== undefined) params.before = before;
+			if (after !== undefined) params.after = after;
+			const result = await withClient(io, (client) => client.request("history.read", params), { ensure: false });
+			if (opts.json) printJson(io, result);
+			else io.stdout(`${formatRead(result)}\n`);
+			return 0;
+		}
+		case "stats": {
+			const result = await withClient(io, (client) => client.request("history.stats", {}), { ensure: false });
+			if (opts.json) printJson(io, result);
+			else {
+				const mb = (result.bytes / 1_048_576).toFixed(1);
+				const lines = [
+					`${result.path}: ${result.rows} rows from ${result.sources} session files, ${mb} MB`,
+					result.pending > 0 ? `catching up: ${result.pending} file(s) pending` : "up to date",
+				];
+				if (result.lastScanAt) lines.push(`last pass ${result.lastScanAt} (${result.lastScanMs ?? "?"} ms)`);
+				for (const c of result.byCaptain) lines.push(`  ${c.captainId}: ${c.rows}`);
+				io.stdout(`${lines.join("\n")}\n`);
+			}
+			return 0;
+		}
+		case "rebuild": {
+			const result = await withClient(io, (client) => client.request("history.rebuild", {}), { ensure: false });
+			if (opts.json) printJson(io, result);
+			else io.stdout("Rebuilding the history index in the background; `helm history stats` shows progress.\n");
+			return 0;
+		}
+		default:
+			throw new CliError(`usage: ${usage}`);
+	}
 }
 
 // ------------------------------------------------------------------ digest
