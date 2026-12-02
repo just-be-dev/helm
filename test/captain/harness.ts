@@ -14,7 +14,7 @@ import { summarize } from "../../src/daemon/usage/summary.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEnv } from "../../src/protocol/env.ts";
-import { notFound } from "../../src/protocol/errors.ts";
+import { notFound, notImplemented } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
 import type { Captain, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
 import { removeDeployment, setDeployment } from "../../src/store/digest.ts";
@@ -317,6 +317,24 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				if (p.resolve) needsYou = needsYou.filter((i) => i.id !== p.resolve);
 				const digest = ctx.store.setDigest(id, { ...d, needsYou });
 				return itemId ? { digest, itemId } : { digest };
+			}),
+		);
+		// Only through `overrides` (tasks live in the supervisor, not in this fake).
+		h.register(
+			"task.update",
+			record("task.update", () => {
+				throw notImplemented("task.update");
+			}),
+		);
+		h.register(
+			"digest.done",
+			record("digest.done", (p) => {
+				const id = p.captainId ?? "board";
+				const d = ctx.store.getDigest(id);
+				const item = { ...p.add, id: `d${d.done.length + 1}` };
+				const next = { ...d, done: [item, ...d.done].slice(0, 10) };
+				if (p.headline !== undefined) next.headline = p.headline;
+				return { digest: ctx.store.setDigest(id, next), itemId: item.id };
 			}),
 		);
 		h.register(

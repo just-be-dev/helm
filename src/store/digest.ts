@@ -87,7 +87,10 @@ function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, 
 }
 
 /**
- * Apply the digest rules: one-line headline of at most 100 chars, ids assigned, last 10 done.
+ * Apply the digest rules: one-line headline of at most 100 chars, ids assigned, at most 10 done.
+ * `done` is newest first (captains write it that way, and `digest.done` and needs-you resolves
+ * put new items on top), so a longer list keeps its first 10. (Before the order was written down
+ * this kept the last 10, which dropped the newest items of a captain's newest-first list.)
  * With `previous` (the stored digest), the input is a captain's and helmd-owned needs-you fields
  * come from `previous` (see `carryNeedsYou`); without it, the input is a stored digest and is
  * kept as it is.
@@ -105,7 +108,7 @@ export function normalizeDigest(
 		headline,
 		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now),
 		inProgress: normalizeItems(input.inProgress, false),
-		done: normalizeItems(input.done, true).slice(-DIGEST_DONE_MAX),
+		done: normalizeItems(input.done, true).slice(0, DIGEST_DONE_MAX),
 		updatedAt: now,
 	};
 	// Deployments are helmd's: a captain's digest never sets them, so they come from `previous`.

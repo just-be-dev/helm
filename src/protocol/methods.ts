@@ -721,11 +721,28 @@ export interface DigestGetResult {
 	markdown: string;
 }
 
+/**
+ * Add one item on top of a captain's `done` list without resending the list (the captain's
+ * `digest_done` tool, `task_update digest: true`). An item with the same id or
+ * text moves to the top instead of showing twice; the list keeps the newest `DIGEST_DONE_MAX`.
+ * `headline`, when given, replaces the headline in the same write. Publishes `digest.changed`.
+ */
+export interface DigestDoneParams {
+	captainId?: string;
+	add: DigestItemInput;
+	headline?: string;
+}
+export interface DigestDoneResult {
+	digest: Digest;
+	/** Id of the added item. */
+	itemId: string;
+}
+
 export interface DigestNeedsYouParams {
 	captainId?: string;
 	/** Add an item. */
 	add?: DigestItemInput;
-	/** Resolve (remove) an item by id; it moves to `done` unless `drop` is true. */
+	/** Resolve (remove) an item by id; it moves to the top of `done` unless `drop` is true. */
 	resolve?: string;
 	drop?: boolean;
 }
@@ -1046,6 +1063,7 @@ export interface HelmMethods {
 	"digest.set": { params: DigestSetParams; result: DigestSetResult };
 	"digest.get": { params: DigestGetParams; result: DigestGetResult };
 	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
+	"digest.done": { params: DigestDoneParams; result: DigestDoneResult };
 	"digest.deployment": { params: DigestDeploymentParams; result: DigestDeploymentResult };
 	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
 	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
@@ -1161,6 +1179,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.set": USER_CAPTAIN,
 	"digest.get": ALL,
 	"digest.needsYou": USER_CAPTAIN,
+	"digest.done": USER_CAPTAIN,
 	"digest.deployment": USER_CAPTAIN,
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,

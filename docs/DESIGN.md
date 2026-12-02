@@ -213,7 +213,7 @@ interface Digest {        // per captain
   headline: string;       // one line, at most 100 characters
   needsYou: DigestItem[]; // decisions and blockers that are the user's
   inProgress: DigestItem[];
-  done: DigestItem[];     // recent; helmd trims to the last 10
+  done: DigestItem[];     // recent, newest first; helmd keeps 10
   updatedAt: string;
 }
 interface DigestItem {
@@ -564,12 +564,23 @@ Captain tools (all call `helmd`):
 | `crew_list` | The crew with states. |
 | `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet captain updated its headline without `needsYou` and so cleared, then re-added, an open question. |
-| `needs_you` | Shortcut: add or resolve one needs-you item. |
+| `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and CAPTAIN). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. `task_update { status: "done", outcome, digest: true, link? }` does the same with the task's outcome (linked to the task's thread once it started), so accepting a task and recording it is one call. `crew_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
+| `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
+| `notes` | Append to or read the Drive's `NOTES.md` without a shell (`src/extension/captain/notes.ts`, in the captain's process, no helmd call): `append { text, section? }` adds the lines as given at the end of the file, or at the end of a `##` section (matched case-insensitively, created at the end of the file when missing); `read { section?, tail? }` returns the file, a section, or its last N lines (cut at 20k characters). The path is fixed to `<drive>/NOTES.md`; a NOTES.md symlinked outside the Drive is refused. Rewrites still use Pi's edit/write. |
 | `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per captain. Shown as link chips on the app's captain view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm captain links`. |
 | `schedule` | Wake the captain later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only). |
 
-The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools.
+The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools, and appends
+to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all captain sessions, 38% of tool
+calls were bash (mostly `echo "- …" >> NOTES.md`) and 17% `digest_set`, which had to resend the
+whole done list to add one item; `digest_done`, `task_update digest: true` and `notes` make each
+of those one small call.
+
+**Done order.** `done` is newest first, the way captains already wrote it: `digest.done` and
+resolved needs-you items go on top, and a list longer than 10 keeps its first 10 (it used to keep
+the last 10, which cut the newest items of a newest-first list). `digest.set` otherwise behaves as
+before: a given `done` list is stored in the order given, an omitted one is kept by the tool.
 
 **Reports.** When a crew thread's turn ends, errors, or needs input, `helmd` sends its captain
 a report message: thread name and id, state, and the last reply (truncated, with a note to

@@ -167,7 +167,7 @@ describe("needs-you answers: helmd", () => {
 		// Resolved: gone from needsYou, into done.
 		const resolved = await captain.request("digest.needsYou", { resolve: "db" });
 		assert.equal(resolved.digest.needsYou.length, 0);
-		assert.equal(resolved.digest.done.at(-1)?.id, "db");
+		assert.equal(resolved.digest.done[0]?.id, "db");
 		await assert.rejects(
 			h.client.request("needsYou.answer", { itemId: "db", text: "again" }),
 			isCode(ErrorCode.NotFound),

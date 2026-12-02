@@ -126,7 +126,7 @@ export class Router {
 				name: c.name,
 				purpose: c.purpose,
 				needsYou: digest.needsYou.map((i) => i.text),
-				done: [...digest.done].reverse().map((i) => i.text),
+				done: digest.done.map((i) => i.text), // newest first
 			};
 			if (c.alias) p.alias = c.alias;
 			if (digest.headline) p.headline = digest.headline;

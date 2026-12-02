@@ -6,12 +6,19 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
-import type { ScheduleSetParams, ThreadReadParams, ThreadStartParams } from "../../protocol/methods.ts";
+import type {
+	DigestDoneParams,
+	ScheduleSetParams,
+	ThreadReadParams,
+	ThreadStartParams,
+} from "../../protocol/methods.ts";
+import { formatTaskList, type Task, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import {
 	CREW_KINDS,
 	DELIVERY_MODES,
 	DEPLOYMENT_LABEL_MAX,
 	type DeploymentInput,
+	DIGEST_DONE_MAX,
 	DIGEST_HEADLINE_MAX,
 	type DigestInput,
 	type DigestItem,
@@ -22,9 +29,9 @@ import {
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
-import { formatTaskList, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
+import { NOTES_TOOL_NAME, notesTool } from "./notes.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
@@ -44,6 +51,8 @@ export interface CaptainToolContext {
 	client: ClientSource;
 	/** The captain this process runs (from `HELM_CAPTAIN_ID`, or `hello`). */
 	captainId: () => Promise<string>;
+	/** The captain's Drive (for the `notes` tool). */
+	drivePath: () => Promise<string>;
 }
 
 const threadIdParam = Type.String({ description: 'Crew thread id, e.g. "board-3" (see crew_list).' });
@@ -349,7 +358,8 @@ function taskUpdate(ctx: CaptainToolContext) {
 - \`status: "cancelled"\`: no longer needed; stops and archives its thread. Tasks blocked by it stay blocked: re-plan them.
 - \`status: "pending"\`: reopen a done or cancelled task that never started.
 - Edit \`title\`, \`brief\`, \`kind\`, \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
-- \`outcome\`: one line on what came of it, with done or cancelled.`,
+- \`outcome\`: one line on what came of it, with done or cancelled.
+- \`digest: true\` (with \`status: "done"\` and an \`outcome\`): also put the outcome on top of your digest's done list, linked to the task's thread (and \`link\`, if given), so no separate digest_done call is needed.`,
 		promptSnippet: "Mark a task done or cancelled, or edit it and its dependencies",
 		parameters: Type.Object({
 			taskId: Type.String({ description: 'The task, e.g. "helm-41".' }),
@@ -361,8 +371,19 @@ function taskUpdate(ctx: CaptainToolContext) {
 			parent: Type.Optional(Type.String({ description: 'A task id, or "" to remove the parent.' })),
 			addBlockedBy: Type.Optional(Type.Array(Type.String())),
 			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
+			digest: Type.Optional(
+				Type.Boolean({
+					description: 'With status "done" and an outcome: also add the outcome to your digest\'s done list.',
+				}),
+			),
+			link: Type.Optional(
+				Type.String({ description: "With digest: a URL or helm://artifact/… link for the done item." }),
+			),
 		}),
 		async execute(_id, params) {
+			const outcome = params.outcome?.trim();
+			if (params.digest && (params.status !== "done" || !outcome))
+				throw new Error('digest: true needs status "done" and an `outcome` (the line that goes on the digest)');
 			const request: TaskUpdateParams = { taskId: params.taskId };
 			if (params.status) request.status = params.status;
 			if (params.outcome) request.outcome = params.outcome;
@@ -376,9 +397,24 @@ function taskUpdate(ctx: CaptainToolContext) {
 			const t = result.task;
 			const ready =
 				result.ready.length > 0 ? `\nNow ready: ${result.ready.join(", ")}. Start them with crew_start taskId.` : "";
-			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}`, result);
+			const digestNote = params.digest && outcome ? await addTaskOutcome(ctx, t, outcome, params.link) : "";
+			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}${digestNote}`, result);
 		},
 	});
+}
+
+/** `task_update digest: true`: the outcome on top of the digest's done list; a note for the result. */
+async function addTaskOutcome(ctx: CaptainToolContext, task: Task, text: string, link?: string): Promise<string> {
+	const add: DigestItemInput = { text };
+	if (task.startedAt) add.threadId = task.id; // a task's thread has the task's id
+	if (link) add.link = link;
+	try {
+		const done = await callHelm(ctx.client, "digest.done", { captainId: await ctx.captainId(), add });
+		return `\nAdded to your digest's done list (${done.itemId}).`;
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		return `\nThe task is updated, but the digest is not: ${why}. Use digest_done.`;
+	}
 }
 
 // ------------------------------------------------------------------ digest_set
@@ -404,16 +440,18 @@ function digestSet(ctx: CaptainToolContext) {
 	return defineHelmTool({
 		name: "digest_set",
 		label: "Set digest",
-		description: `Replace your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Lists you leave out stay as they are (so updating the headline or \`done\` never drops an open needs-you item); pass an empty list to clear one.
+		description: `Set your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Lists you leave out stay as they are, so \`{ headline }\` alone changes only the headline and never drops a needs-you or done item; pass an empty list to clear one.
+
+For one finished outcome use digest_done (it adds the item on top without resending the list); for one needs-you item use needs_you. Pass a whole list here only to rewrite or prune it.
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
 - \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Dispatch.
-- \`done\`: recent outcomes worth knowing; Helm keeps the last 10.
+- \`done\`: recent outcomes worth knowing, newest first; Helm keeps the newest 10.
 
 "In progress" is not yours to write: Helm fills it from your active tasks.
 
 Keep the \`id\` of items that stay; an item without an id whose text matches an existing item keeps that item's id.`,
-		promptSnippet: "Replace your digest (headline, needsYou, done)",
+		promptSnippet: "Set your digest headline (lists left out stay), or rewrite a whole list",
 		parameters: Type.Object({
 			headline: Type.String({ description: `One line, at most ${DIGEST_HEADLINE_MAX} characters.` }),
 			needsYou: Type.Optional(Type.Array(digestItemSchema)),
@@ -449,6 +487,47 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 			if (done) digest.done = done;
 			const result = await callHelm(ctx.client, "digest.set", { captainId, digest });
 			return textResult(`Digest updated.\n${formatDigest(result.digest)}`, result);
+		},
+	});
+}
+
+// ------------------------------------------------------------------ digest_done
+
+function digestDone(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "digest_done",
+		label: "Digest: done",
+		description: `Add one finished outcome on top of your digest's done list, without resending the list. Helm keeps the newest ${DIGEST_DONE_MAX}; an item with the same text moves to the top instead of showing twice. Pass \`headline\` to update the headline in the same call.
+
+Use it when work lands (merged, deployed, answered, decided). To mark a task done and record its outcome in one call, use task_update with \`digest: true\` instead.`,
+		promptSnippet: "Add one done item on top of your digest (optionally a new headline)",
+		parameters: Type.Object({
+			text: Type.String({ description: 'One line, e.g. "Login redirect fixed (merged)".' }),
+			threadId: Type.Optional(Type.String({ description: "The crew thread it is about." })),
+			link: Type.Optional(
+				Type.String({ description: "A URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+			),
+			headline: Type.Optional(
+				Type.String({ description: `A new headline, at most ${DIGEST_HEADLINE_MAX} characters. Default: unchanged.` }),
+			),
+		}),
+		async execute(_id, params) {
+			const text = params.text.replace(/\s+/g, " ").trim();
+			if (!text) throw new Error("digest_done needs `text`");
+			const add: DigestItemInput = { text };
+			if (params.threadId) add.threadId = params.threadId;
+			if (params.link) add.link = params.link;
+			const request: DigestDoneParams = { captainId: await ctx.captainId(), add };
+			if (params.headline !== undefined) {
+				const headline = params.headline.replace(/\s+/g, " ").trim();
+				if (headline.length > DIGEST_HEADLINE_MAX)
+					throw new Error(
+						`headline is ${headline.length} characters; the limit is ${DIGEST_HEADLINE_MAX}. Shorten it and call digest_done again.`,
+					);
+				request.headline = headline;
+			}
+			const result = await callHelm(ctx.client, "digest.done", request);
+			return textResult(`Added done item ${result.itemId}.\n${formatDigest(result.digest)}`, result);
 		},
 	});
 }
@@ -707,7 +786,9 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		taskList(ctx),
 		taskUpdate(ctx),
 		digestSet(ctx),
+		digestDone(ctx),
 		needsYou(ctx),
+		notesTool(ctx),
 		deployment(ctx),
 		proposeCommand(ctx),
 		schedule(ctx),
@@ -731,7 +812,9 @@ export const CAPTAIN_TOOL_NAMES = [
 	"task_list",
 	"task_update",
 	"digest_set",
+	"digest_done",
 	"needs_you",
+	NOTES_TOOL_NAME,
 	"deployment",
 	COMMAND_TOOL_NAME,
 	"schedule",

@@ -1,8 +1,9 @@
 /**
  * Helm extension, captain module (WP5).
  *
- * - Captain tools (crew_*, digest_set, needs_you, schedule, captain_list, captain_digest), each a
- *   thin call to helmd (`tools.ts`).
+ * - Captain tools (crew_*, task_*, digest_set, digest_done, needs_you, schedule, captain_list,
+ *   captain_digest), each a thin call to helmd (`tools.ts`), and `notes` (`notes.ts`), which
+ *   appends to and reads the Drive's NOTES.md directly.
  * - The system prompt addition (`prompt.ts`): added in `before_agent_start` as Pi prompt
  *   sections, rebuilt on every run from helmd's view of the captain and the Drive's AGENTS.md.
  * - Background compaction (`../compaction/`): the summary ends with a Helm state block (open crew
@@ -17,6 +18,7 @@ import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readText } from "../../store/fs.ts";
+import { captainPaths } from "../../store/paths.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
@@ -66,7 +68,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		return self.captain.id;
 	};
 
-	for (const tool of captainTools({ client: () => helm.client(), captainId })) pi.registerTool(tool);
+	const drivePath = async (): Promise<string> => captainPaths(helm.paths, await captainId()).drive;
+	for (const tool of captainTools({ client: () => helm.client(), captainId, drivePath })) pi.registerTool(tool);
 
 	const stateBlock = async (): Promise<string> => fetchStateBlock(await helm.client(), await captainId());
 	/** Set by a compaction; the next run starts with NOTES.md. */
