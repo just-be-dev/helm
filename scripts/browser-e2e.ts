@@ -7,7 +7,13 @@
  * the page and the side panel (as a tab), checks the panel shows the dev server's captain as a hint
  * ("Looks like: Acme site"), picks an element with the mouse, sends a message, checks that it reached
  * Dispatch as the user's message with the `[browser]` block and the hint, and waits for the
- * routing label and the captain's reply in the panel. Screenshots go to the out dir.
+ * routing label and the captain's reply in the panel. Then it types `@d`, picks Docs from the
+ * completion list with the keyboard and sends: Dispatch routes it to Docs by the mention. Last, it
+ * rebuilds the extension in place (a new build id) and checks both update paths: "Reload now" in the
+ * open panel (the draft survives, the "updated" note shows), and a reload on its own once the panel
+ * closes. The extension is loaded with Extensions.loadUnpacked in Developer mode, as in the user's
+ * Chrome: an extension from --load-extension does not come back from chrome.runtime.reload().
+ * Screenshots go to the out dir.
  *
  *   node scripts/browser-e2e.ts [--chrome path] [--out dir] [--headed] [--keep]
  */
@@ -365,7 +371,18 @@ async function main(): Promise<void> {
 		console.log(`ok: browser extension E2E passed (screenshots in ${out})`);
 	} finally {
 		cdp?.close();
-		for (const c of children) c.kill();
+		// Wait for the processes to go (up to 5 s): Chrome writes its profile while it exits.
+		await Promise.all(
+			children.map(
+				(c) =>
+					new Promise<void>((done) => {
+						if (c.exitCode !== null || c.signalCode !== null) return done();
+						c.once("exit", () => done());
+						setTimeout(done, 5000).unref();
+						c.kill();
+					}),
+			),
+		);
 		// Chrome's helper processes may keep its stderr open after it exits.
 		for (const c of children) c.stderr?.destroy();
 		await h.close();
@@ -445,7 +462,7 @@ async function workerRuns(cdp: Cdp, id: string): Promise<void> {
 	for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
 		// A worker that is shutting down may never answer: give each try a second.
 		seen = await Promise.race([
-			workerTarget(cdp).then((w) => w.eval<string>("`(${globalThis.helmBuildId})`")),
+			workerTarget(cdp).then((w) => w.eval<string>("'(' + globalThis.helmBuildId + ')'")),
 			new Promise<string>((r) => setTimeout(() => r("no answer"), 1000)),
 		]).catch((e: Error) => e.message);
 		if (seen.includes(`(${id})`)) return;

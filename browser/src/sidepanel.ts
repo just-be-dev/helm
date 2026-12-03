@@ -132,7 +132,9 @@ function saveDraft(): void {
 }
 
 async function restore(): Promise<void> {
-	const stored = await chrome.storage.local.get([DRAFT_KEY, HISTORY_KEY, UPDATED_KEY]).catch(() => ({}) as Record<string, unknown>);
+	const stored = await chrome.storage.local
+		.get([DRAFT_KEY, HISTORY_KEY, UPDATED_KEY])
+		.catch(() => ({}) as Record<string, unknown>);
 	const history = stored[HISTORY_KEY];
 	if (Array.isArray(history)) composer.restoreHistory(history.map(String));
 	const draft = stored[DRAFT_KEY] as { text?: string; picked?: PickedElement[]; url?: string } | undefined;
