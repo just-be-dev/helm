@@ -41,11 +41,7 @@ export function decodeJson<S extends DecodableSchema>(
 }
 
 /** `decodeJson`, throwing an `Error` with `what` in its message on failure. */
-export function decodeJsonOrThrow<S extends DecodableSchema>(
-	schema: S,
-	value: unknown,
-	what: string,
-): S["Type"] {
+export function decodeJsonOrThrow<S extends DecodableSchema>(schema: S, value: unknown, what: string): S["Type"] {
 	const r = decodeJson(schema, value);
 	if (!r.ok) throw new Error(`invalid ${what}: ${r.error}`);
 	return r.value;

@@ -69,7 +69,7 @@ export function protocolJsonSchema(): ProtocolJsonSchema {
 	};
 }
 
-/** The file's text: stable key order from the schemas, tabs, trailing newline (Biome's JSON style). */
+/** The file's text: key order from the schemas, tabs, trailing newline. Generated, so Biome skips it. */
 export function protocolJsonSchemaText(): string {
 	return `${JSON.stringify(protocolJsonSchema(), null, "\t")}\n`;
 }
