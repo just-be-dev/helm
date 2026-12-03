@@ -57,11 +57,11 @@ fn tightest(l: &SubscriptionLimits) -> Option<&SubscriptionWindow> {
 
 /// "Work · me@example.com: 5-hour 58% left (resets in 3h 20m), weekly 19% left (resets in 4d 6h)".
 fn login_line(l: &SubscriptionLimits, now_ms: i64) -> String {
-    let who = match (&l.account, &l.charter_name) {
+    let who = match (&l.account, &l.profile_name) {
         (Some(a), Some(n)) => format!("{n} · {a}"),
-        (Some(a), None) => format!("{} · {a}", l.charter_id),
+        (Some(a), None) => format!("{} · {a}", l.profile_id),
         (None, Some(n)) => n.clone(),
-        (None, None) => l.charter_id.clone(),
+        (None, None) => l.profile_id.clone(),
     };
     let what = match l.status.as_str() {
         "expired" => "login token expired, limits unknown".to_string(),
@@ -113,7 +113,7 @@ pub fn counter(usage: &Usage, limits: Known, now_ms: i64) -> Counter {
                 head.push_str(&format!(", resets in {reset}"));
             }
             if logins.len() > 1 {
-                head.push_str(&format!(" (the tightest of {} logins: {})", logins.len(), l.charter_name.as_deref().unwrap_or(&l.charter_id)));
+                head.push_str(&format!(" (the tightest of {} logins: {})", logins.len(), l.profile_name.as_deref().unwrap_or(&l.profile_id)));
             }
             help.push(head);
             with_api(format!("Claude {:.0}% left", left(w)))
@@ -200,9 +200,9 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
-    fn login(charter: &str, status: &str, windows: serde_json::Value) -> serde_json::Value {
-        json!({ "charterId": charter, "charterName": charter, "provider": "anthropic", "service": "claude",
-                "status": status, "account": format!("{charter}@example.com"), "windows": windows, "fetchedAt": "" })
+    fn login(profile: &str, status: &str, windows: serde_json::Value) -> serde_json::Value {
+        json!({ "profileId": profile, "profileName": profile, "provider": "anthropic", "service": "claude",
+                "status": status, "account": format!("{profile}@example.com"), "windows": windows, "fetchedAt": "" })
     }
 
     fn at(ms: i64) -> String {
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn unknown_limits_fall_back_without_subscription_dollars() {
         let expired = limits(json!({ "logins": [login("work", "expired", json!([]))] }));
-        let error = limits(json!({ "logins": [{ "charterId": "work", "status": "error", "error": "HTTP 500" }] }));
+        let error = limits(json!({ "logins": [{ "profileId": "work", "status": "error", "error": "HTTP 500" }] }));
         let empty = limits(json!({ "logins": [login("work", "ok", json!([]))] }));
         for (known, why) in [
             (Known::Read(&expired), "login token expired"),

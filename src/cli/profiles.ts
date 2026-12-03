@@ -1,29 +1,29 @@
 /**
- * `helm charter list|new|edit|rm|login|default`: charters, whose credentials a captain uses (see
- * `src/protocol/charters.ts`). helmd keeps them; this only asks it.
+ * `helm profile list|new|edit|rm|login|default`: profiles, whose credentials a captain uses (see
+ * `src/protocol/profiles.ts`). helmd keeps them; this only asks it.
  *
  * API keys are never taken on the command line (they would land in shell history and `ps`):
  * `--api-key <provider>` reads the key from stdin. `login` runs Pi's own `pi auth login` in this
- * terminal with the charter's agent directory, so Pi does the OAuth flow and stores (and later
- * refreshes) the subscription tokens in the charter's auth.json.
+ * terminal with the profile's agent directory, so Pi does the OAuth flow and stores (and later
+ * refreshes) the subscription tokens in the profile's auth.json.
  */
 
 import type { HelmClient } from "../client/index.ts";
-import { type CharterInfo, findCharter } from "../protocol/charters.ts";
+import { type ProfileInfo, findProfile } from "../protocol/profiles.ts";
 import { loadConfig } from "../store/config.ts";
 import { runInteractive } from "./dispatch.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
 
-export const CHARTER_USAGE = `usage:
-  helm charter list
-  helm charter new <name> [--description "…"] [--id id] [--default]
-  helm charter edit <charter> [--name n] [--description "…"|""] [--api-key provider] [--clear provider]
-  helm charter rm <charter>
-  helm charter login <charter> [provider]     (default provider: anthropic)
-  helm charter default <charter>`;
+export const PROFILE_USAGE = `usage:
+  helm profile list
+  helm profile new <name> [--description "…"] [--id id] [--default]
+  helm profile edit <profile> [--name n] [--description "…"|""] [--api-key provider] [--clear provider]
+  helm profile rm <profile>
+  helm profile login <profile> [provider]     (default provider: anthropic)
+  helm profile default <profile>`;
 
-export interface CharterOptions {
+export interface ProfileOptions {
 	json: boolean;
 	name?: string | undefined;
 	description?: string | undefined;
@@ -42,8 +42,8 @@ async function withClient<T>(io: CliIO, fn: (client: HelmClient) => Promise<T>):
 	}
 }
 
-/** The credentials of a charter in one line, without values. */
-export function describeCharterCredentials(c: CharterInfo, now = Date.now()): string {
+/** The credentials of a profile in one line, without values. */
+export function describeProfileCredentials(c: ProfileInfo, now = Date.now()): string {
 	if (c.credentials.length === 0) return "no credentials";
 	return c.credentials
 		.map((k) => {
@@ -57,60 +57,60 @@ export function describeCharterCredentials(c: CharterInfo, now = Date.now()): st
 		.join(", ");
 }
 
-export function formatCharter(c: CharterInfo): string {
+export function formatProfile(c: ProfileInfo): string {
 	const flags = [c.default ? "default" : "", c.builtin ? "Pi's own login" : ""].filter(Boolean).join(", ");
 	return [
 		`${c.name} (${c.id})${flags ? ` [${flags}]` : ""}`,
 		`  description: ${c.description ?? "(none)"}`,
-		`  credentials: ${describeCharterCredentials(c)}`,
+		`  credentials: ${describeProfileCredentials(c)}`,
 		`  captains:    ${c.captains.length ? c.captains.join(", ") : "(none)"}`,
 		`  agent dir:   ${c.agentDir}`,
 	].join("\n");
 }
 
-async function resolve(client: HelmClient, ref: string): Promise<CharterInfo> {
-	const { charters } = await client.request("charter.list", {});
-	const found = findCharter(charters, ref);
-	if (!found) throw new CliError(`no charter "${ref}" (charters: ${charters.map((c) => c.id).join(", ")})`);
+async function resolve(client: HelmClient, ref: string): Promise<ProfileInfo> {
+	const { profiles } = await client.request("profile.list", {});
+	const found = findProfile(profiles, ref);
+	if (!found) throw new CliError(`no profile "${ref}" (profiles: ${profiles.map((c) => c.id).join(", ")})`);
 	return found;
 }
 
 async function readKey(io: CliIO, provider: string): Promise<string> {
 	if (process.stdin.isTTY) io.stderr(`Paste the ${provider} API key, press Enter, then Ctrl-D:\n`);
 	const key = (await io.readStdin()).trim().split(/\r?\n/u)[0]?.trim() ?? "";
-	if (!key) throw new CliError(`no key on stdin (e.g. pbpaste | helm charter edit <charter> --api-key ${provider})`);
+	if (!key) throw new CliError(`no key on stdin (e.g. pbpaste | helm profile edit <profile> --api-key ${provider})`);
 	return key;
 }
 
-export async function charterCommand(
+export async function profileCommand(
 	io: CliIO,
 	action: string | undefined,
 	args: string[],
-	opts: CharterOptions,
+	opts: ProfileOptions,
 ): Promise<number> {
-	const out = (charter: CharterInfo, note?: string): number => {
-		if (opts.json) printJson(io, { charter });
-		else io.stdout(`${formatCharter(charter)}\n${note ? `${note}\n` : ""}`);
+	const out = (profile: ProfileInfo, note?: string): number => {
+		if (opts.json) printJson(io, { profile });
+		else io.stdout(`${formatProfile(profile)}\n${note ? `${note}\n` : ""}`);
 		return 0;
 	};
 	const ref = args[0];
 	const need = (n: number): void => {
-		if (args.length < n || args.length > n + (action === "login" ? 1 : 0)) throw new CliError(CHARTER_USAGE);
+		if (args.length < n || args.length > n + (action === "login" ? 1 : 0)) throw new CliError(PROFILE_USAGE);
 	};
 	switch (action) {
 		case undefined:
 		case "list": {
-			if (args.length > 0) throw new CliError(CHARTER_USAGE);
-			const result = await withClient(io, (c) => c.request("charter.list", {}));
+			if (args.length > 0) throw new CliError(PROFILE_USAGE);
+			const result = await withClient(io, (c) => c.request("profile.list", {}));
 			if (opts.json) printJson(io, result);
-			else io.stdout(`${result.charters.map(formatCharter).join("\n\n")}\n`);
+			else io.stdout(`${result.profiles.map(formatProfile).join("\n\n")}\n`);
 			return 0;
 		}
 		case "new": {
 			const name = args.join(" ").trim();
-			if (!name) throw new CliError(CHARTER_USAGE);
-			const { charter } = await withClient(io, (c) =>
-				c.request("charter.create", {
+			if (!name) throw new CliError(PROFILE_USAGE);
+			const { profile } = await withClient(io, (c) =>
+				c.request("profile.create", {
 					name,
 					...(opts.id ? { id: opts.id } : {}),
 					...(opts.description ? { description: opts.description } : {}),
@@ -118,26 +118,26 @@ export async function charterCommand(
 				}),
 			);
 			return out(
-				charter,
-				`Next: helm charter login ${charter.id} (a subscription), or helm charter edit ${charter.id} --api-key <provider> (a key on stdin).`,
+				profile,
+				`Next: helm profile login ${profile.id} (a subscription), or helm profile edit ${profile.id} --api-key <provider> (a key on stdin).`,
 			);
 		}
 		case "edit": {
 			need(1);
 			const result = await withClient(io, async (c) => {
-				const charter = await resolve(c, ref!);
-				let latest = charter;
+				const profile = await resolve(c, ref!);
+				let latest = profile;
 				const patch: { name?: string; description?: string | null } = {};
 				if (opts.name !== undefined) patch.name = opts.name;
 				if (opts.description !== undefined) patch.description = opts.description === "" ? null : opts.description;
 				if (Object.keys(patch).length > 0)
-					latest = (await c.request("charter.update", { charterId: charter.id, patch })).charter;
+					latest = (await c.request("profile.update", { profileId: profile.id, patch })).profile;
 				const set: Record<string, string> = {};
 				if (opts.apiKey !== undefined) set[opts.apiKey] = await readKey(io, opts.apiKey);
 				const clear = opts.clear !== undefined ? [opts.clear] : [];
 				if (Object.keys(set).length > 0 || clear.length > 0)
-					latest = (await c.request("charter.setCredentials", { charterId: charter.id, set, clear })).charter;
-				if (latest === charter)
+					latest = (await c.request("profile.setCredentials", { profileId: profile.id, set, clear })).profile;
+				if (latest === profile)
 					throw new CliError("nothing to change; give --name, --description, --api-key or --clear");
 				return latest;
 			});
@@ -146,30 +146,30 @@ export async function charterCommand(
 		case "rm": {
 			need(1);
 			const id = await withClient(io, async (c) => {
-				const charter = await resolve(c, ref!);
-				await c.request("charter.delete", { charterId: charter.id });
-				return charter.id;
+				const profile = await resolve(c, ref!);
+				await c.request("profile.delete", { profileId: profile.id });
+				return profile.id;
 			});
-			if (opts.json) printJson(io, { deleted: true, charterId: id });
-			else io.stdout(`Removed charter ${id} and its credentials.\n`);
+			if (opts.json) printJson(io, { deleted: true, profileId: id });
+			else io.stdout(`Removed profile ${id} and its credentials.\n`);
 			return 0;
 		}
 		case "default": {
 			need(1);
-			const { charter } = await withClient(io, async (c) =>
-				c.request("charter.setDefault", { charterId: (await resolve(c, ref!)).id }),
+			const { profile } = await withClient(io, async (c) =>
+				c.request("profile.setDefault", { profileId: (await resolve(c, ref!)).id }),
 			);
-			return out(charter, "New captains get this charter when no other is chosen; existing captains keep theirs.");
+			return out(profile, "New captains get this profile when no other is chosen; existing captains keep theirs.");
 		}
 		case "login":
 			need(1);
-			return charterLogin(io, ref!, args[1]);
+			return profileLogin(io, ref!, args[1]);
 		default:
-			throw new CliError(CHARTER_USAGE);
+			throw new CliError(PROFILE_USAGE);
 	}
 }
 
-async function charterLogin(io: CliIO, ref: string, provider: string | undefined): Promise<number> {
+async function profileLogin(io: CliIO, ref: string, provider: string | undefined): Promise<number> {
 	const paths = cliPaths(io);
 	let pi: string;
 	try {
@@ -179,10 +179,10 @@ async function charterLogin(io: CliIO, ref: string, provider: string | undefined
 		throw error;
 	}
 	const login = await withClient(io, async (c) =>
-		c.request("charter.login", { charterId: (await resolve(c, ref)).id, ...(provider ? { provider } : {}) }),
+		c.request("profile.login", { profileId: (await resolve(c, ref)).id, ...(provider ? { provider } : {}) }),
 	);
 	io.stderr(
-		`helm: logging the ${login.charter.name} charter into ${login.provider} (Pi stores the login in ${login.charter.agentDir}/auth.json)\n`,
+		`helm: logging the ${login.profile.name} profile into ${login.provider} (Pi stores the login in ${login.profile.agentDir}/auth.json)\n`,
 	);
 	const code = await runInteractive({
 		command: pi,
@@ -191,7 +191,7 @@ async function charterLogin(io: CliIO, ref: string, provider: string | undefined
 		env: piEnv(io.env, login.env),
 	});
 	if (code !== 0) return code;
-	const after = await withClient(io, (c) => resolve(c, login.charter.id));
-	io.stdout(`${formatCharter(after)}\nRunning threads of its captains pick the login up on their next run.\n`);
+	const after = await withClient(io, (c) => resolve(c, login.profile.id));
+	io.stdout(`${formatProfile(after)}\nRunning threads of its captains pick the login up on their next run.\n`);
 	return 0;
 }

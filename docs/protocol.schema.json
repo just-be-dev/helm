@@ -478,7 +478,7 @@
 			},
 			"additionalProperties": true
 		},
-		"CharterChoiceBy": {
+		"ProfileChoiceBy": {
 			"type": "string",
 			"enum": [
 				"user",
@@ -486,11 +486,11 @@
 				"default"
 			]
 		},
-		"CharterChoice": {
+		"ProfileChoice": {
 			"type": "object",
 			"properties": {
 				"by": {
-					"$ref": "#/$defs/CharterChoiceBy"
+					"$ref": "#/$defs/ProfileChoiceBy"
 				},
 				"reason": {
 					"type": "string"
@@ -555,11 +555,11 @@
 				"limits": {
 					"$ref": "#/$defs/CaptainLimits"
 				},
-				"charter": {
+				"profile": {
 					"type": "string"
 				},
-				"charterChoice": {
-					"$ref": "#/$defs/CharterChoice"
+				"profileChoice": {
+					"$ref": "#/$defs/ProfileChoice"
 				},
 				"threadId": {
 					"type": "string"
@@ -1722,14 +1722,14 @@
 				"limits": {
 					"$ref": "#/$defs/CaptainLimits"
 				},
-				"charter": {
+				"profile": {
 					"type": "string"
 				},
-				"charterChoice": {
+				"profileChoice": {
 					"type": "object",
 					"properties": {
 						"by": {
-							"$ref": "#/$defs/CharterChoiceBy"
+							"$ref": "#/$defs/ProfileChoiceBy"
 						},
 						"reason": {
 							"type": "string"
@@ -2051,7 +2051,7 @@
 								}
 							]
 						},
-						"charter": {
+						"profile": {
 							"type": "string"
 						}
 					},
@@ -4918,12 +4918,12 @@
 			],
 			"additionalProperties": true
 		},
-		"CharterListParams": {
+		"ProfileListParams": {
 			"not": {
 				"type": "null"
 			}
 		},
-		"CharterCredentialStatus": {
+		"ProfileCredentialStatus": {
 			"type": "object",
 			"properties": {
 				"provider": {
@@ -4950,7 +4950,7 @@
 			],
 			"additionalProperties": true
 		},
-		"CharterInfo": {
+		"ProfileInfo": {
 			"type": "object",
 			"properties": {
 				"id": {
@@ -4980,7 +4980,7 @@
 				"credentials": {
 					"type": "array",
 					"items": {
-						"$ref": "#/$defs/CharterCredentialStatus"
+						"$ref": "#/$defs/ProfileCredentialStatus"
 					}
 				},
 				"captains": {
@@ -5003,13 +5003,13 @@
 			],
 			"additionalProperties": true
 		},
-		"CharterListResult": {
+		"ProfileListResult": {
 			"type": "object",
 			"properties": {
-				"charters": {
+				"profiles": {
 					"type": "array",
 					"items": {
-						"$ref": "#/$defs/CharterInfo"
+						"$ref": "#/$defs/ProfileInfo"
 					}
 				},
 				"defaultId": {
@@ -5017,12 +5017,12 @@
 				}
 			},
 			"required": [
-				"charters",
+				"profiles",
 				"defaultId"
 			],
 			"additionalProperties": true
 		},
-		"CharterCreateParams": {
+		"ProfileCreateParams": {
 			"type": "object",
 			"properties": {
 				"name": {
@@ -5043,22 +5043,22 @@
 			],
 			"additionalProperties": true
 		},
-		"CharterCreateResult": {
+		"ProfileCreateResult": {
 			"type": "object",
 			"properties": {
-				"charter": {
-					"$ref": "#/$defs/CharterInfo"
+				"profile": {
+					"$ref": "#/$defs/ProfileInfo"
 				}
 			},
 			"required": [
-				"charter"
+				"profile"
 			],
 			"additionalProperties": true
 		},
-		"CharterUpdateParams": {
+		"ProfileUpdateParams": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				},
 				"patch": {
@@ -5082,36 +5082,36 @@
 				}
 			},
 			"required": [
-				"charterId",
+				"profileId",
 				"patch"
 			],
 			"additionalProperties": true
 		},
-		"CharterUpdateResult": {
+		"ProfileUpdateResult": {
 			"type": "object",
 			"properties": {
-				"charter": {
-					"$ref": "#/$defs/CharterInfo"
+				"profile": {
+					"$ref": "#/$defs/ProfileInfo"
 				}
 			},
 			"required": [
-				"charter"
+				"profile"
 			],
 			"additionalProperties": true
 		},
-		"CharterDeleteParams": {
+		"ProfileDeleteParams": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				}
 			},
 			"required": [
-				"charterId"
+				"profileId"
 			],
 			"additionalProperties": true
 		},
-		"CharterDeleteResult": {
+		"ProfileDeleteResult": {
 			"type": "object",
 			"properties": {
 				"deleted": {
@@ -5126,34 +5126,34 @@
 			],
 			"additionalProperties": true
 		},
-		"CharterSetDefaultParams": {
+		"ProfileSetDefaultParams": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				}
 			},
 			"required": [
-				"charterId"
+				"profileId"
 			],
 			"additionalProperties": true
 		},
-		"CharterSetDefaultResult": {
+		"ProfileSetDefaultResult": {
 			"type": "object",
 			"properties": {
-				"charter": {
-					"$ref": "#/$defs/CharterInfo"
+				"profile": {
+					"$ref": "#/$defs/ProfileInfo"
 				}
 			},
 			"required": [
-				"charter"
+				"profile"
 			],
 			"additionalProperties": true
 		},
-		"CharterSetCredentialsParams": {
+		"ProfileSetCredentialsParams": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				},
 				"set": {
@@ -5170,15 +5170,15 @@
 				}
 			},
 			"required": [
-				"charterId"
+				"profileId"
 			],
 			"additionalProperties": true
 		},
-		"CharterSetCredentialsResult": {
+		"ProfileSetCredentialsResult": {
 			"type": "object",
 			"properties": {
-				"charter": {
-					"$ref": "#/$defs/CharterInfo"
+				"profile": {
+					"$ref": "#/$defs/ProfileInfo"
 				},
 				"changed": {
 					"type": "array",
@@ -5188,15 +5188,15 @@
 				}
 			},
 			"required": [
-				"charter",
+				"profile",
 				"changed"
 			],
 			"additionalProperties": true
 		},
-		"CharterLoginParams": {
+		"ProfileLoginParams": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				},
 				"provider": {
@@ -5204,15 +5204,15 @@
 				}
 			},
 			"required": [
-				"charterId"
+				"profileId"
 			],
 			"additionalProperties": true
 		},
-		"CharterLoginResult": {
+		"ProfileLoginResult": {
 			"type": "object",
 			"properties": {
-				"charter": {
-					"$ref": "#/$defs/CharterInfo"
+				"profile": {
+					"$ref": "#/$defs/ProfileInfo"
 				},
 				"provider": {
 					"type": "string"
@@ -5231,7 +5231,7 @@
 				}
 			},
 			"required": [
-				"charter",
+				"profile",
 				"provider",
 				"env",
 				"args"
@@ -5700,7 +5700,7 @@
 			],
 			"additionalProperties": true
 		},
-		"UsageByCharter": {
+		"UsageByProfile": {
 			"type": "object",
 			"properties": {
 				"calls": {
@@ -5727,7 +5727,7 @@
 				"apiUsd": {
 					"type": "number"
 				},
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				},
 				"name": {
@@ -5741,7 +5741,7 @@
 				"cacheReadTokens",
 				"cacheWriteTokens",
 				"costUsd",
-				"charterId"
+				"profileId"
 			],
 			"additionalProperties": true
 		},
@@ -5884,10 +5884,10 @@
 						"$ref": "#/$defs/UsageByCaptain"
 					}
 				},
-				"byCharter": {
+				"byProfile": {
 					"type": "array",
 					"items": {
-						"$ref": "#/$defs/UsageByCharter"
+						"$ref": "#/$defs/UsageByProfile"
 					}
 				},
 				"byThread": {
@@ -5973,10 +5973,10 @@
 		"SubscriptionLimits": {
 			"type": "object",
 			"properties": {
-				"charterId": {
+				"profileId": {
 					"type": "string"
 				},
-				"charterName": {
+				"profileName": {
 					"type": "string"
 				},
 				"provider": {
@@ -6033,7 +6033,7 @@
 				}
 			},
 			"required": [
-				"charterId",
+				"profileId",
 				"provider",
 				"service",
 				"status",
@@ -8739,14 +8739,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.list": {
+				"profile.list": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterListParams"
+							"$ref": "#/$defs/ProfileListParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterListResult"
+							"$ref": "#/$defs/ProfileListResult"
 						}
 					},
 					"required": [
@@ -8755,14 +8755,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.create": {
+				"profile.create": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterCreateParams"
+							"$ref": "#/$defs/ProfileCreateParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterCreateResult"
+							"$ref": "#/$defs/ProfileCreateResult"
 						}
 					},
 					"required": [
@@ -8771,14 +8771,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.update": {
+				"profile.update": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterUpdateParams"
+							"$ref": "#/$defs/ProfileUpdateParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterUpdateResult"
+							"$ref": "#/$defs/ProfileUpdateResult"
 						}
 					},
 					"required": [
@@ -8787,14 +8787,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.delete": {
+				"profile.delete": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterDeleteParams"
+							"$ref": "#/$defs/ProfileDeleteParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterDeleteResult"
+							"$ref": "#/$defs/ProfileDeleteResult"
 						}
 					},
 					"required": [
@@ -8803,14 +8803,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.setDefault": {
+				"profile.setDefault": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterSetDefaultParams"
+							"$ref": "#/$defs/ProfileSetDefaultParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterSetDefaultResult"
+							"$ref": "#/$defs/ProfileSetDefaultResult"
 						}
 					},
 					"required": [
@@ -8819,14 +8819,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.setCredentials": {
+				"profile.setCredentials": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterSetCredentialsParams"
+							"$ref": "#/$defs/ProfileSetCredentialsParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterSetCredentialsResult"
+							"$ref": "#/$defs/ProfileSetCredentialsResult"
 						}
 					},
 					"required": [
@@ -8835,14 +8835,14 @@
 					],
 					"additionalProperties": true
 				},
-				"charter.login": {
+				"profile.login": {
 					"type": "object",
 					"properties": {
 						"params": {
-							"$ref": "#/$defs/CharterLoginParams"
+							"$ref": "#/$defs/ProfileLoginParams"
 						},
 						"result": {
-							"$ref": "#/$defs/CharterLoginResult"
+							"$ref": "#/$defs/ProfileLoginResult"
 						}
 					},
 					"required": [
@@ -9360,13 +9360,13 @@
 				"settings.get",
 				"settings.setProjectsRoot",
 				"settings.setCredentials",
-				"charter.list",
-				"charter.create",
-				"charter.update",
-				"charter.delete",
-				"charter.setDefault",
-				"charter.setCredentials",
-				"charter.login",
+				"profile.list",
+				"profile.create",
+				"profile.update",
+				"profile.delete",
+				"profile.setDefault",
+				"profile.setCredentials",
+				"profile.login",
 				"daemon.restart",
 				"activity.get",
 				"activity.subscribe",

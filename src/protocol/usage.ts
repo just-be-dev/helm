@@ -38,7 +38,7 @@ export const UsageRole = Schema.Literals(USAGE_ROLES).annotate({ identifier: "Us
 export type UsageRole = typeof UsageRole.Type;
 
 /**
- * How a model call is paid for, from the credential its provider had in the charter's `auth.json`
+ * How a model call is paid for, from the credential its provider had in the profile's `auth.json`
  * when helmd recorded it:
  * - `subscription`: a subscription login (`pi auth login`, OAuth: Claude Pro/Max, ChatGPT, …). The
  *   cost Pi reports is what the call would cost at API prices ("API-equivalent"); the
@@ -96,14 +96,14 @@ export const UsageByCaptain = MutableStruct({
 }).annotate({ identifier: "UsageByCaptain" });
 export interface UsageByCaptain extends Schema.Schema.Type<typeof UsageByCaptain> {}
 
-export const UsageByCharter = MutableStruct({
+export const UsageByProfile = MutableStruct({
 	...UsageTotals.fields,
-	/** Charter id (`main` for captains without one, Dispatch and its classifier). */
-	charterId: Schema.String,
-	/** Absent when the charter no longer exists. */
+	/** Profile id (`main` for captains without one, Dispatch and its classifier). */
+	profileId: Schema.String,
+	/** Absent when the profile no longer exists. */
 	name: Schema.optionalKey(Schema.String),
-}).annotate({ identifier: "UsageByCharter" });
-export interface UsageByCharter extends Schema.Schema.Type<typeof UsageByCharter> {}
+}).annotate({ identifier: "UsageByProfile" });
+export interface UsageByProfile extends Schema.Schema.Type<typeof UsageByProfile> {}
 
 export const UsageByThread = MutableStruct({
 	...UsageTotals.fields,
@@ -163,10 +163,10 @@ export const UsageSummaryResult = MutableStruct({
 	/** By cost, highest first. */
 	byCaptain: Schema.mutable(Schema.Array(UsageByCaptain)),
 	/**
-	 * By cost, highest first: each captain's usage under the charter it sails under now (a captain
-	 * moved to another charter counts there for its whole history). Absent from an older helmd.
+	 * By cost, highest first: each captain's usage under the profile it uses now (a captain
+	 * moved to another profile counts there for its whole history). Absent from an older helmd.
 	 */
-	byCharter: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByCharter))),
+	byProfile: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByProfile))),
 	/** The top threads by cost, highest first (`topThreads`). */
 	byThread: Schema.mutable(Schema.Array(UsageByThread)),
 	/** Threads with any usage in the range (`byThread` may be cut short). */
@@ -336,12 +336,12 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 			);
 		}
 	}
-	const charters = s.byCharter ?? [];
-	if (charters.length > 1 || (charters.length === 1 && charters[0]!.charterId !== "main")) {
-		lines.push("", "By charter");
-		for (const c of charters) {
+	const profiles = s.byProfile ?? [];
+	if (profiles.length > 1 || (profiles.length === 1 && profiles[0]!.profileId !== "main")) {
+		lines.push("", "By profile");
+		for (const c of profiles) {
 			lines.push(
-				`  ${padEnd(cut(c.name ?? c.charterId, 30), 30)} ${padStart(formatUsd(c.costUsd), 9)}  ${padStart(percent(c.costUsd, t.costUsd), 4)}`,
+				`  ${padEnd(cut(c.name ?? c.profileId, 30), 30)} ${padStart(formatUsd(c.costUsd), 9)}  ${padStart(percent(c.costUsd, t.costUsd), 4)}`,
 			);
 		}
 	}
@@ -377,10 +377,10 @@ export const SubscriptionWindow = MutableStruct({
 }).annotate({ identifier: "SubscriptionWindow" });
 export interface SubscriptionWindow extends Schema.Schema.Type<typeof SubscriptionWindow> {}
 
-/** The limits of one subscription login (a Claude Pro/Max OAuth credential in a charter's auth.json). */
+/** The limits of one subscription login (a Claude Pro/Max OAuth credential in a profile's auth.json). */
 export const SubscriptionLimits = MutableStruct({
-	charterId: Schema.String,
-	charterName: Schema.optionalKey(Schema.String),
+	profileId: Schema.String,
+	profileName: Schema.optionalKey(Schema.String),
 	/** Pi's provider id of the credential (`anthropic`, `pi-sub-anthropic`, …). */
 	provider: Schema.String,
 	/** `claude`: the only subscription Helm can read limits of today. */
@@ -430,10 +430,10 @@ export function formatResetIn(resetsAt: string | undefined, now: number = Date.n
 	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
 }
 
-/** Who a login is, for a heading: "Claude (you@example.com) · charter Main · pi-sub-anthropic". */
+/** Who a login is, for a heading: "Claude (you@example.com) · profile Main · pi-sub-anthropic". */
 export function subscriptionLabel(l: SubscriptionLimits): string {
 	const who = l.account ? `Claude (${l.account})` : "Claude";
-	return `${who} · charter ${l.charterName ?? l.charterId} · ${l.provider}`;
+	return `${who} · profile ${l.profileName ?? l.profileId} · ${l.provider}`;
 }
 
 /** Plain-text remaining allowance: `helm costs`, `helm doctor`, Dispatch's /costs. */

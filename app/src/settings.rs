@@ -124,7 +124,7 @@ impl App {
     pub fn open_settings(&mut self) {
         self.select(View::Settings);
         self.load_settings();
-        self.load_charters();
+        self.load_profiles();
     }
 
     pub fn load_settings(&mut self) {
@@ -488,14 +488,14 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
             .child(projects_root_view(s, k)),
     );
-    body = body.child(crate::charters::charters_section(s, k));
+    body = body.child(crate::profiles::profiles_section(s, k));
     body = body.child(
         col()
             .gap(6.0)
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Dispatch finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the charter Dispatch and its router use."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Dispatch finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Dispatch and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)

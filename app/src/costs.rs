@@ -284,13 +284,13 @@ pub fn billing_words(mode: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// "Claude · you@example.com" and "charter Main · pi-sub-anthropic".
+/// "Claude · you@example.com" and "profile Main · pi-sub-anthropic".
 pub fn login_title(l: &SubscriptionLimits) -> (String, String) {
     let who = match &l.account {
         Some(a) => format!("Claude · {a}"),
         None => "Claude".to_string(),
     };
-    (who, format!("charter {} · {}", l.charter_name.as_deref().unwrap_or(&l.charter_id), l.provider))
+    (who, format!("profile {} · {}", l.profile_name.as_deref().unwrap_or(&l.profile_id), l.provider))
 }
 
 /// Calls that report no tokens and no cost (the router classifier): show "—", not "$0".
@@ -656,18 +656,18 @@ fn models_card(k: &Kit, r: &UsageSummary) -> El {
     c
 }
 
-/// Shown once more than main has spent: each captain counts under the charter it sails under now.
-fn show_charters(r: &UsageSummary) -> bool {
-    r.by_charter.len() > 1 || r.by_charter.iter().any(|c| c.charter_id != "main")
+/// Shown once more than main has spent: each captain counts under the profile it uses now.
+fn show_profiles(r: &UsageSummary) -> bool {
+    r.by_profile.len() > 1 || r.by_profile.iter().any(|c| c.profile_id != "main")
 }
 
-fn charters_card(k: &Kit, r: &UsageSummary) -> El {
+fn profiles_card(k: &Kit, r: &UsageSummary) -> El {
     let total = r.total.cost_usd;
-    let mut c = card(k, "costs-charters").child(label(k, "By charter"));
-    for (i, ch) in r.by_charter.iter().enumerate() {
-        let name = ch.name.clone().unwrap_or_else(|| ch.charter_id.clone());
-        let blurb = if ch.charter_id == "main" { "Pi's own login; Dispatch and router too".to_string() } else { ch.charter_id.clone() };
-        c = c.child(share_row(k, format!("charter-{}", ch.charter_id), palette(k, i), (name, blurb), &ch.totals, total));
+    let mut c = card(k, "costs-profiles").child(label(k, "By profile"));
+    for (i, ch) in r.by_profile.iter().enumerate() {
+        let name = ch.name.clone().unwrap_or_else(|| ch.profile_id.clone());
+        let blurb = if ch.profile_id == "main" { "Pi's own login; Dispatch and router too".to_string() } else { ch.profile_id.clone() };
+        c = c.child(share_row(k, format!("profile-{}", ch.profile_id), palette(k, i), (name, blurb), &ch.totals, total));
     }
     c
 }
@@ -800,8 +800,8 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
                     body = body.child(billing_card(k, r));
                 }
                 body = body.child(roles_card(k, r)).child(models_card(k, r));
-                if show_charters(r) {
-                    body = body.child(charters_card(k, r));
+                if show_profiles(r) {
+                    body = body.child(profiles_card(k, r));
                 }
                 body = body.child(captains_table(s, k)).child(threads_table(s, k));
             }
@@ -955,7 +955,7 @@ mod tests {
         assert!(old.by_billing.is_empty() && old.billing("api").is_none(), "an older helmd has no split");
 
         let limits: UsageLimits = serde_json::from_value(json!({ "logins": [{
-            "charterId": "main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok", "fetchedAt": "2026-11-25T17:00:00.000Z",
+            "profileId": "main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok", "fetchedAt": "2026-11-25T17:00:00.000Z",
             "windows": [
                 { "id": "five_hour", "label": "5-hour", "utilization": 42, "resetsAt": "2026-11-25T20:20:00.000Z" },
                 { "id": "seven_day", "label": "weekly", "utilization": 8 }
@@ -964,7 +964,7 @@ mod tests {
         .unwrap();
         let l = &limits.logins[0];
         assert_eq!(l.windows[0].utilization, 42.0);
-        assert_eq!(login_title(l), ("Claude".into(), "charter main · pi-sub-anthropic".into()));
+        assert_eq!(login_title(l), ("Claude".into(), "profile main · pi-sub-anthropic".into()));
         let now = crate::activity::parse_iso_ms("2026-11-25T17:00:00.000Z").unwrap();
         assert_eq!(reset_in(l.windows[0].resets_at.as_deref(), now), "3h 20m");
         assert_eq!(reset_in(None, now), "");

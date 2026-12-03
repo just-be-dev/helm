@@ -20,6 +20,7 @@ import { HelmStore } from "../store/store.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
 import { Lifecycle } from "./lifecycle.ts";
+import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";
@@ -128,6 +129,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 	try {
 		let loaded: LoadedConfig = loadConfig(paths.config);
 		for (const warning of loaded.warnings) log.warn(warning);
+		try {
+			const moved = migrateLegacyProfiles(paths);
+			if (moved) log.info(`profiles: ${moved}`);
+		} catch (error) {
+			log.warn(`profiles: moving the old charters directory failed: ${(error as Error).message}`);
+		}
 		const store = new HelmStore(paths);
 		for (const issue of store.loadIssues) log.warn(`could not read ${issue.path}: ${issue.error}`);
 		const events = new EventLog(paths.events);

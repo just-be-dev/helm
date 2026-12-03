@@ -347,7 +347,7 @@ export interface ModelCall {
 	prompt: string;
 	/** "provider/id". */
 	model: string;
-	/** Extra environment of the call (a charter's agent directory). */
+	/** Extra environment of the call (a profile's agent directory). */
 	env?: Record<string, string>;
 	/** Where Pi keeps the call's session; kept afterwards (the usage ledger reads it). Default: a temporary file, removed. */
 	sessionFile?: string;

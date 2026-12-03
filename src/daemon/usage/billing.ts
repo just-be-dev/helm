@@ -1,14 +1,14 @@
 /**
  * Billing mode of a model call: whether its provider ran on a subscription login, an API key, or
- * neither, read from the `auth.json` of the charter the call ran under (Pi's own for Dispatch, the
+ * neither, read from the `auth.json` of the profile the call ran under (Pi's own for Dispatch, the
  * router and captains of `main`). helmd tags each ledger row when it records it; rows written
  * before the tag existed are resolved the same way when a summary reads them.
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { MAIN_CHARTER_ID } from "../../protocol/charters.ts";
+import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
-import { charterAuthPath } from "../../store/charters.ts";
+import { profileAuthPath } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
 
 /**
@@ -49,24 +49,24 @@ function readAuthTypes(path: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** Resolves billing modes, re-reading a charter's auth.json only when it changed. */
+/** Resolves billing modes, re-reading a profile's auth.json only when it changed. */
 export class BillingResolver {
 	private readonly paths: HelmPaths;
 	private readonly env: NodeJS.ProcessEnv;
-	private readonly charterOf: (captainId: string) => string | undefined;
+	private readonly profileOf: (captainId: string) => string | undefined;
 	private readonly cache = new Map<
 		string,
 		{ mtimeMs: number; size: number; auth: Record<string, unknown> | undefined }
 	>();
 
-	constructor(paths: HelmPaths, env: NodeJS.ProcessEnv, charterOf: (captainId: string) => string | undefined) {
+	constructor(paths: HelmPaths, env: NodeJS.ProcessEnv, profileOf: (captainId: string) => string | undefined) {
 		this.paths = paths;
 		this.env = env;
-		this.charterOf = charterOf;
+		this.profileOf = profileOf;
 	}
 
-	private auth(charterId: string): Record<string, unknown> | undefined {
-		const path = charterAuthPath(this.paths, charterId, this.env);
+	private auth(profileId: string): Record<string, unknown> | undefined {
+		const path = profileAuthPath(this.paths, profileId, this.env);
 		let st: { mtimeMs: number; size: number } | undefined;
 		try {
 			st = statSync(path);
@@ -84,13 +84,13 @@ export class BillingResolver {
 		return auth;
 	}
 
-	/** The charter a source's calls run under: its captain's, `main` for Dispatch and the router. */
-	charter(captainId: string | undefined): string {
-		return (captainId !== undefined ? this.charterOf(captainId) : undefined) ?? MAIN_CHARTER_ID;
+	/** The profile a source's calls run under: its captain's, `main` for Dispatch and the router. */
+	profile(captainId: string | undefined): string {
+		return (captainId !== undefined ? this.profileOf(captainId) : undefined) ?? MAIN_PROFILE_ID;
 	}
 
 	/** Billing mode of a call of `model` by a source of `captainId` (none: Dispatch, the router). */
 	billing(captainId: string | undefined, model: string): UsageBilling {
-		return billingOf(this.auth(this.charter(captainId)), providerOf(model));
+		return billingOf(this.auth(this.profile(captainId)), providerOf(model));
 	}
 }

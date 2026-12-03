@@ -65,7 +65,7 @@ fn connected(s: &mut App) {
     s.dispatch.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
     // The sidebar counter: "Claude 55% left · $0.20 API".
     s.costs.limits = serde_json::from_value(json!({ "logins": [{
-        "charterId": "main", "charterName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
+        "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
         "account": "me@example.com", "fetchedAt": "2026-11-24T17:40:00.000Z",
         "windows": [
             { "id": "five_hour", "label": "5-hour", "utilization": 8,
@@ -170,7 +170,7 @@ pub fn captain(s: &mut App) {
                      "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "thinking": "high",
                      "crewModels": { "coding": { "provider": "anthropic", "id": "claude-opus-5-5" }, "simple": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "trivial": { "provider": "anthropic", "id": "claude-haiku-4-5" } },
                      "threadId": "board-captain", "state": "active",
-                     "charter": "work", "charterChoice": { "by": "classifier", "reason": "classifier: Work 0.88" } },
+                     "profile": "work", "profileChoice": { "by": "classifier", "reason": "classifier: Work 0.88" } },
         "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
                     "state": "idle", "lastReply": "Found it: the test raced the payment iframe.", "usage": { "turns": 9, "costUsd": 1.12 } },
         "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [] },
@@ -186,7 +186,7 @@ pub fn captain(s: &mut App) {
     }))
     .unwrap();
     s.captains.insert("board".into(), detail);
-    s.apply_charters(sample_charters());
+    s.apply_profiles(sample_profiles());
     s.view = View::Captain("board".into());
     let read: ThreadReadResult = serde_json::from_value(json!({
         "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "cwd": "", "state": "idle",
@@ -408,74 +408,74 @@ pub fn feed_transcript(s: &mut App) {
     s.feed.transcript = true;
 }
 
-/// Three charters: main (Pi's own login), Personal with a Claude subscription, Work with a key.
-fn sample_charters() -> crate::protocol::CharterListResult {
-    sample_charters_with(json!([{ "provider": "anthropic", "kind": "oauth" }]))
+/// Three profiles: main (Pi's own login), Personal with a Claude subscription, Work with a key.
+fn sample_profiles() -> crate::protocol::ProfileListResult {
+    sample_profiles_with(json!([{ "provider": "anthropic", "kind": "oauth" }]))
 }
 
 /// The same three, with the credentials of Personal given.
-fn sample_charters_with(personal: serde_json::Value) -> crate::protocol::CharterListResult {
+fn sample_profiles_with(personal: serde_json::Value) -> crate::protocol::ProfileListResult {
     serde_json::from_value(json!({
-        "charters": [
+        "profiles": [
             { "id": "main", "name": "Main", "default": false, "builtin": true, "agentDir": "/Users/you/.pi/agent",
               "credentials": [{ "provider": "anthropic", "kind": "oauth" }, { "provider": "cloudflare-workers-ai", "kind": "api_key" }], "captains": ["docs"] },
             { "id": "personal", "name": "Personal", "description": "My own side projects: cantrip, the blog, home automation.", "default": false, "builtin": false,
-              "agentDir": "/Users/you/.helm/charters/personal", "credentials": personal, "captains": ["cantrip"] },
+              "agentDir": "/Users/you/.helm/profiles/personal", "credentials": personal, "captains": ["cantrip"] },
             { "id": "work", "name": "Work", "description": "Acme: the shop, its storefront and backend.", "default": true, "builtin": false,
-              "agentDir": "/Users/you/.helm/charters/work", "credentials": [{ "provider": "anthropic", "kind": "api_key", "keyHint": "9f3a" }], "captains": ["board", "ops"] }
+              "agentDir": "/Users/you/.helm/profiles/work", "credentials": [{ "provider": "anthropic", "kind": "api_key", "keyHint": "9f3a" }], "captains": ["board", "ops"] }
         ],
         "defaultId": "work"
     }))
     .unwrap()
 }
 
-/// Settings → Charters: three charters, a key being typed, and a saved notice.
-pub fn charters(s: &mut App) {
+/// Settings → Profiles: three profiles, a key being typed, and a saved notice.
+pub fn profiles(s: &mut App) {
     dispatch(s);
     s.view = View::Settings;
     s.load_settings(); // no client: only fills the empty fields
     s.settings.loading = false;
-    s.apply_charters(sample_charters());
-    s.set_add_step("work", crate::charters::AddStep::Key("anthropic".into()));
-    s.charters.saved = Some("Key stored. Its captains use it from their next run.".into());
+    s.apply_profiles(sample_profiles());
+    s.set_add_step("work", crate::profiles::AddStep::Key("anthropic".into()));
+    s.profiles.saved = Some("Key stored. Its captains use it from their next run.".into());
 }
 
-fn charters_scene(s: &mut App, personal: serde_json::Value) {
-    charters(s);
+fn profiles_scene(s: &mut App, personal: serde_json::Value) {
+    profiles(s);
     // Personal first, so the card under test is on screen.
-    let mut list = sample_charters_with(personal);
-    list.charters.sort_by_key(|c| c.id != "personal");
-    s.apply_charters(list);
-    s.set_add_step("work", crate::charters::AddStep::Closed);
-    s.charters.saved = None;
+    let mut list = sample_profiles_with(personal);
+    list.profiles.sort_by_key(|c| c.id != "personal");
+    s.apply_profiles(list);
+    s.set_add_step("work", crate::profiles::AddStep::Closed);
+    s.profiles.saved = None;
 }
 
-/// Charters: Personal signed in with a Claude subscription.
-pub fn charters_sub(s: &mut App) {
-    charters_scene(s, json!([{ "provider": "anthropic", "kind": "oauth" }]));
+/// Profiles: Personal signed in with a Claude subscription.
+pub fn profiles_sub(s: &mut App) {
+    profiles_scene(s, json!([{ "provider": "anthropic", "kind": "oauth" }]));
 }
 
-/// Charters: Personal with an API key (last 4 characters shown), the Replace field open.
-pub fn charters_key(s: &mut App) {
-    charters_scene(s, json!([{ "provider": "anthropic", "kind": "api_key", "keyHint": "1234" }, { "provider": "openrouter", "kind": "api_key" }]));
+/// Profiles: Personal with an API key (last 4 characters shown), the Replace field open.
+pub fn profiles_key(s: &mut App) {
+    profiles_scene(s, json!([{ "provider": "anthropic", "kind": "api_key", "keyHint": "1234" }, { "provider": "openrouter", "kind": "api_key" }]));
     // No subscription login: the sidebar counter shows the cost ("$3.87").
     s.costs.limits = Some(Default::default());
     if let Some(st) = s.status.as_mut() {
         st.usage.subscription_usd = 0.0;
     }
-    s.set_add_step("personal", crate::charters::AddStep::Key("anthropic".into()));
+    s.set_add_step("personal", crate::profiles::AddStep::Key("anthropic".into()));
 }
 
-/// Charters: Personal with nothing set, the Add credentials choices open.
-pub fn charters_empty(s: &mut App) {
-    charters_scene(s, json!([]));
-    s.set_add_step("personal", crate::charters::AddStep::Choose);
+/// Profiles: Personal with nothing set, the Add credentials choices open.
+pub fn profiles_empty(s: &mut App) {
+    profiles_scene(s, json!([]));
+    s.set_add_step("personal", crate::profiles::AddStep::Choose);
 }
 
-/// Charters: Personal waiting for a login in the terminal.
-pub fn charters_waiting(s: &mut App) {
-    charters_scene(s, json!([]));
-    s.charters.waiting = Some(crate::charters::Waiting { charter: "personal".into(), provider: "anthropic".into() });
+/// Profiles: Personal waiting for a login in the terminal.
+pub fn profiles_waiting(s: &mut App) {
+    profiles_scene(s, json!([]));
+    s.profiles.waiting = Some(crate::profiles::Waiting { profile: "personal".into(), provider: "anthropic".into() });
 }
 
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
@@ -822,9 +822,9 @@ pub fn costs(s: &mut App) {
             with(json!({ "captainId": "docs", "name": "Docs", "archived": false }), t(262, 9000, 210_000, 47_000_000, 1_400_000, 22.41)),
             with(json!({ "captainId": "ops", "name": "Ops", "archived": false }), t(90, 192, 62_776, 8_889_791, 297_428, 4.36))
         ],
-        "byCharter": [
-            with(json!({ "charterId": "work", "name": "Work" }), t(1192, 610_192, 852_776, 158_889_791, 4_597_428, 70.48)),
-            with(json!({ "charterId": "main", "name": "Main" }), t(288, 9022, 238_680, 47_182_123, 1_657_035, 23.09))
+        "byProfile": [
+            with(json!({ "profileId": "work", "name": "Work" }), t(1192, 610_192, 852_776, 158_889_791, 4_597_428, 70.48)),
+            with(json!({ "profileId": "main", "name": "Main" }), t(288, 9022, 238_680, 47_182_123, 1_657_035, 23.09))
         ],
         "byThread": [
             thread("board-captain", "board", "captain", "Board", None, opus, "idle", t(168, 621_222, 86_110, 19_270_877, 2_275_436, 18.83)),
@@ -858,7 +858,7 @@ pub fn costs(s: &mut App) {
     s.view = View::Costs;
     s.costs.apply(serde_json::from_value(summary).unwrap());
     s.costs.limits = serde_json::from_value(json!({ "logins": [{
-        "charterId": "work", "charterName": "Work", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
+        "profileId": "work", "profileName": "Work", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
         "account": "me@example.com", "fetchedAt": "2026-11-25T17:20:00.000Z",
         "windows": [
             { "id": "five_hour", "label": "5-hour", "utilization": 42,
@@ -959,9 +959,9 @@ pub fn long_captain(s: &mut App) {
     s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
 }
 
-/// Settings → Charters with long names, ids, descriptions and errors, plus the failed-helmd footer.
-pub fn long_charters(s: &mut App) {
-    charters(s);
+/// Settings → Profiles with long names, ids, descriptions and errors, plus the failed-helmd footer.
+pub fn long_profiles(s: &mut App) {
+    profiles(s);
     s.settings.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
     s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
 }
@@ -1149,12 +1149,12 @@ pub fn long_recent(s: &mut App) {
     s.recent.by_captain.insert("board".into(), r);
 }
 
-/// A captain's own settings page: charter (with its source), models, thinking, facts.
+/// A captain's own settings page: profile (with its source), models, thinking, facts.
 pub fn captain_settings(s: &mut App) {
     captain(s);
-    charters(s);
-    s.set_add_step("work", crate::charters::AddStep::Closed);
-    s.charters.saved = None;
+    profiles(s);
+    s.set_add_step("work", crate::profiles::AddStep::Closed);
+    s.profiles.saved = None;
     s.view = View::CaptainSettings("board".into());
     s.thread = None;
     s.inspector.set_open(false);

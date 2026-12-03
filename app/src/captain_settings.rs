@@ -1,4 +1,4 @@
-//! One captain's settings page (opened from its header): the charter it sails under, its models
+//! One captain's settings page (opened from its header): the profile it uses, its models
 //! and thinking level, and read-only facts. Everything here is what `helm captain set` changes,
 //! through `captain.update`; a change applies at once, and the page reloads from helmd's reply
 //! and `captain.changed` / `settings.changed` events.
@@ -7,7 +7,7 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
 use serde_json::{Value, json};
 
-use crate::charters::credential_rows;
+use crate::profiles::credential_rows;
 use crate::protocol::{Captain, ModelRef};
 use crate::state::{App, View};
 
@@ -104,7 +104,7 @@ impl App {
             Ok(_) => {
                 s.captain_settings.saved = Some(saved);
                 s.load_captain(&id);
-                s.load_charters();
+                s.load_profiles();
             }
             Err(e) => s.captain_settings.error = Some(e.message),
         });
@@ -272,17 +272,17 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
         ))
 }
 
-fn charter_block(s: &App, k: &Kit, c: &Captain) -> El {
-    let current = c.charter.clone().unwrap_or_else(|| "main".into());
-    let mut b = col().key("captain-charter").w_full().gap(6.0).child(label(k, "Charter"));
+fn profile_block(s: &App, k: &Kit, c: &Captain) -> El {
+    let current = c.profile.clone().unwrap_or_else(|| "main".into());
+    let mut b = col().key("captain-profile").w_full().gap(6.0).child(label(k, "Profile"));
     b = b.child(crate::ui::para(
-        text(format!("{} charter", crate::charters::captain_charter_name(&s.charters, c))).font(k.ty.ui).color(k.c.text_base),
+        text(format!("{} profile", crate::profiles::captain_profile_name(&s.profiles, c))).font(k.ty.ui).color(k.c.text_base),
     ));
-    b = b.child(crate::ui::para(text(format!("Source: {}.", crate::charters::charter_source(c))).font(k.ty.small).color(k.c.text_faint)));
-    if let Some(ch) = s.charters.charter(&current) {
+    b = b.child(crate::ui::para(text(format!("Source: {}.", crate::profiles::profile_source(c))).font(k.ty.small).color(k.c.text_faint)));
+    if let Some(ch) = s.profiles.profile(&current) {
         let rows = credential_rows(ch);
         if rows.is_empty() {
-            b = b.child(crate::ui::para(text("No credentials yet: add them in Settings → Charters.").font(k.ty.small).color(k.c.warning.icon)));
+            b = b.child(crate::ui::para(text("No credentials yet: add them in Settings → Profiles.").font(k.ty.small).color(k.c.warning.icon)));
         }
         for r in rows {
             let dot = rune::el().size(7.0, 7.0).radius(3.5).fill(if r.editable { k.c.success.icon } else { k.c.text_faint });
@@ -291,7 +291,7 @@ fn charter_block(s: &App, k: &Kit, c: &Captain) -> El {
             ));
         }
     }
-    let all = s.charters.all();
+    let all = s.profiles.all();
     if all.len() > 1 {
         let names: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
         let ids: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
@@ -299,17 +299,17 @@ fn charter_block(s: &App, k: &Kit, c: &Captain) -> El {
         let captain_id = c.id.clone();
         b = b.child(
             SegmentedControl::new(&names, selected)
-                .label("Charter")
+                .label("Profile")
                 .fit()
                 .on_pick(move |s: &mut App, i, _| {
                     if let Some(id) = ids.get(i)
                         && Some(i) != selected
                     {
-                        s.set_captain_charter(&captain_id, id);
+                        s.set_captain_profile(&captain_id, id);
                     }
                 })
                 .build(k)
-                .key("captain-charter-pick"),
+                .key("captain-profile-pick"),
         );
     }
     b
@@ -342,7 +342,7 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     body = body.child(name_block(s, k, id));
-    body = body.child(charter_block(s, k, c));
+    body = body.child(profile_block(s, k, c));
 
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
     body = body.child(
@@ -437,13 +437,13 @@ mod tests {
     }
 
     #[test]
-    fn the_source_of_a_charter_is_said_in_words() {
+    fn the_source_of_a_profile_is_said_in_words() {
         let mut c = captain();
-        assert_eq!(crate::charters::charter_source(&c), "the default");
-        c.charter_choice = Some(crate::protocol::CharterChoice { by: "user".into(), reason: "you said so".into() });
-        assert_eq!(crate::charters::charter_source(&c), "set by you");
-        c.charter_choice = Some(crate::protocol::CharterChoice { by: "classifier".into(), reason: "Work 0.88".into() });
-        assert_eq!(crate::charters::charter_source(&c), "chosen by the classifier (Work 0.88)");
+        assert_eq!(crate::profiles::profile_source(&c), "the default");
+        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "user".into(), reason: "you said so".into() });
+        assert_eq!(crate::profiles::profile_source(&c), "set by you");
+        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "classifier".into(), reason: "Work 0.88".into() });
+        assert_eq!(crate::profiles::profile_source(&c), "chosen by the classifier (Work 0.88)");
     }
 
     #[test]

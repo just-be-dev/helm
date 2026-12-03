@@ -2,7 +2,7 @@
  * The plugins helmd's entry point loads, in order. Tests pass their own list to startDaemon().
  */
 
-import { defaultChartersPlugin } from "./charters/index.ts";
+import { defaultProfilesPlugin } from "./profiles/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
@@ -17,7 +17,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultSupervisorPlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
-	defaultChartersPlugin,
+	defaultProfilesPlugin,
 	defaultLiveReloadPlugin,
 	defaultUsagePlugin,
 	defaultHistoryPlugin,

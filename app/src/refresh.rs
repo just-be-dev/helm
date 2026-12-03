@@ -119,7 +119,7 @@ impl App {
         s.need = old.need;
         // Settings pages hold typed fields; their data is fetched again on connect (`refetch_panels`).
         s.settings = old.settings;
-        s.charters = old.charters;
+        s.profiles = old.profiles;
         s.captain_settings = old.captain_settings;
         s.costs.range = old.costs.range;
         // Content-addressed images, the image open larger, and the relaunch watcher's state.

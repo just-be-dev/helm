@@ -40,6 +40,7 @@ import {
 	threadJsonPath,
 	threadSessionPath,
 } from "./paths.ts";
+import { renameLegacyProfileFields } from "./profiles.ts";
 import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
 
 /** `needs-you-history.json`: records are checked one by one, so one bad record does not drop the rest. */
@@ -121,7 +122,7 @@ export class HelmStore {
 		this.loadIssues.length = 0;
 		for (const id of listDir(this.paths.captainsDir)) {
 			const cp = captainPaths(this.paths, id);
-			const captain = this.tryLoad(CaptainSchema, cp.captainJson);
+			const captain = this.tryLoad(CaptainSchema, cp.captainJson, renameLegacyProfileFields);
 			if (!captain) continue;
 			this.captains.set(captain.id, captain);
 			this.digests.set(captain.id, this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(captain.createdAt));

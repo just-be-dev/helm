@@ -610,86 +610,86 @@ You can also ask Dispatch in words ("switch the API captain to Sonnet"); its
   to follow `limits.maxCrewPerCaptain` again.
 - `helm captains` and `/captain show` print every captain's current settings.
 
-### Charters: which account a captain runs on
+### Profiles: which account a captain runs on
 
-A **charter** is a named set of Pi credentials (API keys per provider and subscription logins
-such as Claude Pro/Max) that a captain sails under: "cantrip sails under the Personal charter".
+A **profile** is a named set of Pi credentials (API keys per provider and subscription logins
+such as Claude Pro/Max) that a captain uses: "cantrip uses the Personal profile".
 The captain, its crew threads, their compaction summaries and every side call they make use the
-charter's credentials. Dispatch and its router always use **main**, the built-in charter that
-is Pi's own login (`~/.pi/agent/auth.json`, or `$PI_CODING_AGENT_DIR`). With no other charter,
+profile's credentials. Dispatch and its router always use **main**, the built-in profile that
+is Pi's own login (`~/.pi/agent/auth.json`, or `$PI_CODING_AGENT_DIR`). With no other profile,
 nothing changes: every captain runs on main, as before.
 
-Set up a charter for your personal Claude subscription:
+Set up a profile for your personal Claude subscription:
 
 ```console
-$ helm charter new Personal --description "my personal side projects: cantrip, the blog"
-$ helm charter login personal              # Pi's own login in this terminal (default provider: anthropic)
-$ helm captain set cantrip --charter personal
+$ helm profile new Personal --description "my personal side projects: cantrip, the blog"
+$ helm profile login personal              # Pi's own login in this terminal (default provider: anthropic)
+$ helm captain set cantrip --profile personal
 ```
 
 Or with an API key instead of a subscription (the key is read from stdin, never the command line):
 
 ```console
-$ pbpaste | helm charter edit personal --api-key anthropic
+$ pbpaste | helm profile edit personal --api-key anthropic
 ```
 
-The Helm app does the same under **Settings → Charters**. Each charter card has a
+The Helm app does the same under **Settings → Profiles**. Each profile card has a
 **Credentials** block with a row per provider that is set: its name, how it is signed in
 ("Claude Pro/Max subscription", or "API key ••••1234", the last 4 characters of a key of 16 or more,
 else "API key"), a status dot, and one action ("Sign out" or "Remove"), plus a quiet "Replace…" /
 "Use a key instead". **Add credentials…** lists only providers not yet set, by their valid methods
 (Anthropic: Claude Pro/Max login or key; OpenAI: ChatGPT Plus/Pro login (`openai-codex`) or key;
 Gemini and OpenRouter: key); the key field appears only after choosing a key. A login opens your default terminal
-(see below) on `helm charter login <id> <provider>`, and the card shows "Waiting for login in Rex…"
+(see below) on `helm profile login <id> <provider>`, and the card shows "Waiting for login in Rex…"
 (named after that terminal; Cancel
-stops waiting, not the login) until the charter's auth.json shows it. helmd checks each charter's
+stops waiting, not the login) until the profile's auth.json shows it. helmd checks each profile's
 auth.json (mtime and size, once a second, never the content) and publishes `settings.changed` with
-`charter:<id>`, so a login, a sign-out or an edit with the CLI shows in the app within a second.
-The card also lists the captains using the charter (each opens that captain's settings page) and
-moves others under it. A captain's pane shows its charter only as a word in the meta line under its
-purpose; its **Settings** button opens the captain's own page: the charter picker with where the
-choice came from (set by you, the classifier, or the default) and that charter's credentials, the
+`profile:<id>`, so a login, a sign-out or an edit with the CLI shows in the app within a second.
+The card also lists the captains using the profile (each opens that captain's settings page) and
+moves others under it. A captain's pane shows its profile only as a word in the meta line under its
+purpose; its **Settings** button opens the captain's own page: the profile picker with where the
+choice came from (set by you, the classifier, or the default) and that profile's credentials, the
 captain model and thinking level, the crew models (coding, simple, trivial), and read-only id,
 alias, project dir and Drive path with "Open in Finder". Each change is a `captain.update` (what
 `helm captain set` sends) and applies at once, from the captain's next run.
 
-| `helm charter [list]` | every charter: description, credentials (kinds only), captains, agent dir |
-| `helm charter new <name> [--description "…"] [--id id] [--default]` | add one |
-| `helm charter edit <charter> [--name n] [--description "…"\|""] [--api-key provider] [--clear provider]` | rename, describe, store a key (stdin), remove a credential |
-| `helm charter login <charter> [provider]` | `pi auth login <provider>` with the charter's agent dir (default `anthropic`) |
-| `helm charter default <charter>` | the charter new captains get when nothing else picks one |
-| `helm charter rm <charter>` | remove it and its credentials (not main, not the default, not while captains use it) |
-| `helm captain set <captain> --charter <id>` / `/captain set … --charter <id>` | move a captain; its threads switch from their next run |
+| `helm profile [list]` | every profile: description, credentials (kinds only), captains, agent dir |
+| `helm profile new <name> [--description "…"] [--id id] [--default]` | add one |
+| `helm profile edit <profile> [--name n] [--description "…"\|""] [--api-key provider] [--clear provider]` | rename, describe, store a key (stdin), remove a credential |
+| `helm profile login <profile> [provider]` | `pi auth login <provider>` with the profile's agent dir (default `anthropic`) |
+| `helm profile default <profile>` | the profile new captains get when nothing else picks one |
+| `helm profile rm <profile>` | remove it and its credentials (not main, not the default, not while captains use it) |
+| `helm captain set <captain> --profile <id>` / `/captain set … --profile <id>` | move a captain; its threads switch from their next run |
 
-**How a new captain gets its charter** (`/captain new`, Dispatch's `helm_captain_create`, and
-`@name` creating a captain): a charter you name (`/captain new Cantrip: … --charter personal`, or
-"create it under my personal charter") wins; otherwise, when two or more charters have a
-description, one classifier call (the router's Clef) picks the charter whose description fits the
+**How a new captain gets its profile** (`/captain new`, Dispatch's `helm_captain_create`, and
+`@name` creating a captain): a profile you name (`/captain new Cantrip: … --profile personal`, or
+"create it under my personal profile") wins; otherwise, when two or more profiles have a
+description, one classifier call (the router's Clef) picks the profile whose description fits the
 captain's name, purpose and first message (below 0.5 it is not trusted); otherwise the default.
 The choice and why are recorded on the captain (`/captain show`, `helm captains`, the app's
-captain pane): "Personal charter (classifier: Personal 0.86)". `helm send` creating a captain has
-no classifier and uses the default; change it afterwards with `helm captain set --charter`.
+captain pane): "Personal profile (classifier: Personal 0.86)". `helm send` creating a captain has
+no classifier and uses the default; change it afterwards with `helm captain set --profile`.
 
-How it works: each charter has its own Pi agent directory, `~/.helm/charters/<id>/`, holding its
+How it works: each profile has its own Pi agent directory, `~/.helm/profiles/<id>/`, holding its
 own `auth.json` (mode 0600) and a symlink to every other entry of `~/.pi/agent` (settings,
-models, extensions, MCP config), so the charter shares your whole Pi setup except the credentials.
+models, extensions, MCP config), so the profile shares your whole Pi setup except the credentials.
 helmd starts the captain's and its crew's Pi processes with `PI_CODING_AGENT_DIR` pointing there
 (and `helm open` does the same). Pi itself does the login, and refreshes subscription tokens and
 writes them back to that `auth.json`, as it does for `~/.pi/agent`. Secrets never leave helmd:
-`charter.list` says which providers hold a key or a login, never the value; captains and crew
-cannot reach `charter.*` at all, nor move themselves to another charter.
+`profile.list` says which providers hold a key or a login, never the value; captains and crew
+cannot reach `profile.*` at all, nor move themselves to another profile.
 
 Notes:
 
 - An environment variable such as `ANTHROPIC_API_KEY` in helmd's environment still reaches every
-  child; Pi prefers a stored credential, so a charter with its own key or login wins, but a
-  charter without one for a provider falls back to that variable.
+  child; Pi prefers a stored credential, so a profile with its own key or login wins, but a
+  profile without one for a provider falls back to that variable.
 - An extension that reads `~/.pi/agent/auth.json` by path, rather than through Pi, would still see
   main's credentials.
-- `helm doctor` checks every charter: whether Pi finds credentials there for the providers of the
+- `helm doctor` checks every profile: whether Pi finds credentials there for the providers of the
   configured captain and crew models (`pi auth check --no-refresh`), and that `auth.json` is 0600.
-- `helm costs` and the app's Costs view break spend down by charter once more than main has spent
-  (a captain counts under its current charter for its whole history).
+- `helm costs` and the app's Costs view break spend down by profile once more than main has spent
+  (a captain counts under its current profile for its whole history).
 
 ## Crew threads, worktrees and branches
 
@@ -1204,7 +1204,7 @@ Usage:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
                                 the crew model allowlist (models and max thinking for crew)
-       [--charter id]           the charter it sails under (whose credentials it and its crew use)
+       [--profile id]           the profile it uses (whose credentials it and its crew use)
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
@@ -1212,12 +1212,12 @@ Usage:
        add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
                                 set a link; the same label replaces the old one
        remove <label|url>       drop a link
-  helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
-  helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
-  helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
-  helm charter login <charter> [provider]
+  helm profile [list]           profiles: named sets of Pi credentials (API keys, subscription logins)
+  helm profile new <name>       add one [--description "what it is for"] [--id id] [--default]
+  helm profile edit <profile>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
+  helm profile login <profile> [provider]
                                 log it into a subscription with Pi's own login (default anthropic)
-  helm charter default|rm <charter>
+  helm profile default|rm <profile>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
   helm tasks [captain]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
   helm task <id>                one task: brief, dependencies both ways, its thread
@@ -1251,8 +1251,8 @@ model calls), so replies and costs are placeholders.
 | `helm needs` | Every open needs-you item: id, captain, age, text, options, and your answer when you gave one. `--json` for scripts. |
 | `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the captain gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
 | `helm captains [--all]` | Each captain: id and alias, purpose, headline, crew counts, and its settings (model and thinking, crew models, max crew). |
-| `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. `--charter` moves it to another charter. |
-| `helm charter …` | Charters, the accounts captains run on; see [Charters](#charters-which-account-a-captain-runs-on). |
+| `helm captain set <captain> …` | Change a captain's settings; see [Per-captain model, thinking and limits](#per-captain-model-thinking-and-limits). Checks models with `pi --list-models` first. `--profile` moves it to another profile. |
+| `helm profile …` | Profiles, the accounts captains run on; see [Profiles](#profiles-which-account-a-captain-runs-on). |
 | `helm threads [captain] [--state s,…] [--all]` | Threads, captain threads included. States: `idle`, `running`, `needs_input`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes a captain, not a thread id. |
 | `helm tasks [captain] [--all]` / `helm task <id>` | Tasks grouped by phase (needs attention, running, ready, blocked, and with `--all` done and cancelled), with what each waits on; one task in full (brief, blocked by, blocks, its thread). Task ids are thread ids: `helm-34` is a task and its thread. |
 | `helm send <captain> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the captain's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
@@ -2322,10 +2322,10 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   dispatch/                   Dispatch's working directory
   dispatch/sessions/          Dispatch's Pi sessions
   dispatch/launch.json        the model/thinking the launcher last passed to Dispatch
-  charters/charters.json    charters: ids, names, descriptions, the default (no secrets)
-  charters/<id>/            a charter's Pi agent dir: its own auth.json (0600), links to ~/.pi/agent
+  profiles/profiles.json    profiles: ids, names, descriptions, the default (no secrets)
+  profiles/<id>/            a profile's Pi agent dir: its own auth.json (0600), links to ~/.pi/agent
   captains/<id>/
-    captain.json            name, alias, purpose, project dir, model, crew models, limits, charter, state
+    captain.json            name, alias, purpose, project dir, model, crew models, limits, profile, state
     schedules.json
     needs-you-history.json  how the last 200 needs-you items ended (resolved or dropped, with your answer)
     drive/                  AGENTS.md  CREW.md  NOTES.md  DIGEST.md  digest.json  skills/  reports/  handoffs/

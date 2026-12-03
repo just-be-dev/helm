@@ -256,7 +256,7 @@ describe("work summary: commits and statuses from facts", () => {
 				threadId: "helm-23",
 				commits: ["7771685", "69c97f9", "fc24a7d"],
 			}),
-			entry(4, "reply", "Merged helm-23 as 9a134ec, and helm-26 as 7771685. Charters went in as 08862f8.", {
+			entry(4, "reply", "Merged helm-23 as 9a134ec, and helm-26 as 7771685. Profiles went in as 08862f8.", {
 				commits: ["9a134ec", "7771685", "08862f8"],
 			}),
 			entry(5, "reply", "Merged it: 1a2b3c4d.", { threadId: "helm-23", commits: ["1a2b3c4d"] }),

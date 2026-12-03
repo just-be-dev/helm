@@ -1,11 +1,11 @@
 /**
  * A captain's settings as the user changes them (`/captain set` in Dispatch, `helm captain set`
  * in a shell): its own model and thinking level, the model behind each crew kind, its crew
- * limit, and its charter. Both turn the same options into a `captain.update` patch and print the same summary.
+ * limit, and its profile. Both turn the same options into a `captain.update` patch and print the same summary.
  */
 
 import * as Schema from "effect/Schema";
-import { CHARTER_ID_PATTERN } from "./charters.ts";
+import { PROFILE_ID_PATTERN } from "./profiles.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import { type CrewModelChoice, parseAllowSpec } from "./crew-models.ts";
 import type { CaptainUpdateParams } from "./methods.ts";
@@ -25,8 +25,8 @@ export const CaptainSettingsInput = MutableStruct({
 	trivial: Schema.optionalKey(Schema.String),
 	/** A whole number ≥ 1, or "default" to follow `limits.maxCrewPerCaptain`. */
 	maxCrew: Schema.optionalKey(Schema.String),
-	/** Charter id (`helm charter list`); callers resolve a name to the id first. */
-	charter: Schema.optionalKey(Schema.String),
+	/** Profile id (`helm profile list`); callers resolve a name to the id first. */
+	profile: Schema.optionalKey(Schema.String),
 	/** Add to the crew model allowlist: "provider/id[:maxThinking]", comma-separated. */
 	allow: Schema.optionalKey(Schema.String),
 	/** Remove from the crew model allowlist: "provider/id", comma-separated. */
@@ -37,7 +37,7 @@ export const CaptainSettingsInput = MutableStruct({
 export interface CaptainSettingsInput extends Schema.Schema.Type<typeof CaptainSettingsInput> {}
 
 export const CAPTAIN_SETTINGS_USAGE =
-	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--charter id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
+	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
 /** The patch for `captain.update`, and every model it names (to check before sending). Throws on bad input. */
 export function captainSettingsPatch(input: CaptainSettingsInput): {
@@ -74,10 +74,10 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 			patch.limits = { maxCrew: n };
 		}
 	}
-	if (input.charter !== undefined) {
-		const charter = input.charter.trim().toLowerCase();
-		if (!CHARTER_ID_PATTERN.test(charter)) throw new Error("--charter must be a charter id (helm charter list)");
-		patch.charter = charter;
+	if (input.profile !== undefined) {
+		const profile = input.profile.trim().toLowerCase();
+		if (!PROFILE_ID_PATTERN.test(profile)) throw new Error("--profile must be a profile id (helm profile list)");
+		patch.profile = profile;
 	}
 	const specs = (value: string, flag: string): CrewModelChoice[] =>
 		value
@@ -126,8 +126,8 @@ export function describeCaptainSettings(captain: Captain, defaultMaxCrew?: numbe
 		`crew:     coding ${formatModelRef(captain.crewModels.coding)} · simple ${formatModelRef(captain.crewModels.simple)} · trivial ${formatModelRef(captain.crewModels.trivial)}`,
 		`allowed:  ${captain.crewAllowed ? captain.crewAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the crew models)" : "config's models.crewAllowed (default)"}, plus the crew models`,
 		`max crew: ${maxText}`,
-		...(captain.charter !== undefined
-			? [`charter:  ${captain.charter}${captain.charterChoice ? ` (${captain.charterChoice.reason})` : ""}`]
+		...(captain.profile !== undefined
+			? [`profile:  ${captain.profile}${captain.profileChoice ? ` (${captain.profileChoice.reason})` : ""}`]
 			: []),
 	];
 }

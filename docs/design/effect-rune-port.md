@@ -143,7 +143,7 @@ effect-rune work upstream (the gap it waits on in brackets).
 | Notices/toasts (`notice.rs`) | ✓ | Layout + `enter`/`exit` motion. |
 | Open URLs / Finder (`artifacts.rs`) | ✓ | `RuneShell`. |
 | Window reload, live reload, drafts surviving it (`refresh.rs`, `reload.rs`) | ✓ | `effect-rune run --watch`; drafts via `RunePrefs`/`RuneFiles`. |
-| Settings, charters, captain settings forms (`settings.rs`, `charters.rs`) | ✓/✗ [5] | Secret fields need a password `textField`. |
+| Settings, profiles, captain settings forms (`settings.rs`, `profiles.rs`) | ✓/✗ [5] | Secret fields need a password `textField`. |
 | Headless scenes + overflow check (`sample.rs`, `app:overflow`) | ✓ | `--snap`, `--tree`, `--script`. |
 | macOS bundle + icon (`app:install`) | ✓ | `effect-rune package`. |
 | OpenCode theme | ◐ | Kit palette tokens; the runner passes `rune-theme-opencode`'s Kit. |
@@ -178,7 +178,7 @@ Smaller things met in the PoC: `package.json`'s `effectRune.runner` takes preced
 | --- | --- |
 | Step 1: protocol as Effect Schemas | done |
 | Step 2: effect-rune gaps 1–7 (upstream) | 4–6 weeks, effect-rune captain |
-| Step 3: port the app area by area (shell + captain pane, Dispatch feed, threads, tasks, artifacts, settings/charters/costs, annotate/find) | 4–6 weeks, can start per screen as its gaps land |
+| Step 3: port the app area by area (shell + captain pane, Dispatch feed, threads, tasks, artifacts, settings/profiles/costs, annotate/find) | 4–6 weeks, can start per screen as its gaps land |
 | Tests and scenes (`--script`/`--tree`), packaging, live-reload parity | 1 week |
 
 Both apps talk to the same helmd as `cli` clients, so the TS app can ship screen by screen next

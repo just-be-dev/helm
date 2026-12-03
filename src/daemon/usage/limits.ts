@@ -1,7 +1,7 @@
 /**
  * `usage.limits`: how much of each Claude subscription's allowance is left.
  *
- * Every charter's auth.json is searched for Claude subscription logins (an `oauth` credential of
+ * Every profile's auth.json is searched for Claude subscription logins (an `oauth` credential of
  * the `anthropic` provider, or any `oauth` credential holding a Claude OAuth token, such as
  * `pi-sub-anthropic`). For each, helmd asks Anthropic's OAuth usage endpoint, the one Claude
  * Code's `/usage` reads:
@@ -20,7 +20,7 @@
 import { readFileSync } from "node:fs";
 import { isNetworkError } from "../../protocol/network.ts";
 import type { SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
-import { charterAuthPath, readCharters } from "../../store/charters.ts";
+import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -45,8 +45,8 @@ const finite = (v: unknown): number | undefined => (typeof v === "number" && Num
 
 /** A Claude subscription login found in an auth.json (the token stays in helmd). */
 export interface ClaudeLogin {
-	charterId: string;
-	charterName?: string;
+	profileId: string;
+	profileName?: string;
 	provider: string;
 	account?: string;
 	access: string;
@@ -54,14 +54,14 @@ export interface ClaudeLogin {
 }
 
 /** Claude subscription logins in auth.json data. Pure. */
-export function claudeLogins(data: unknown, charterId: string, charterName?: string): ClaudeLogin[] {
+export function claudeLogins(data: unknown, profileId: string, profileName?: string): ClaudeLogin[] {
 	const out: ClaudeLogin[] = [];
 	for (const [provider, raw] of Object.entries(obj(data) ?? {})) {
 		const e = obj(raw);
 		if (e?.type !== "oauth" || typeof e.access !== "string" || !e.access) continue;
 		if (provider !== "anthropic" && !e.access.startsWith("sk-ant-oat")) continue;
-		const login: ClaudeLogin = { charterId, provider, access: e.access };
-		if (charterName !== undefined) login.charterName = charterName;
+		const login: ClaudeLogin = { profileId, provider, access: e.access };
+		if (profileName !== undefined) login.profileName = profileName;
 		if (typeof e.email === "string" && e.email) login.account = e.email;
 		const expires = finite(e.expires);
 		if (expires !== undefined) login.expires = expires;
@@ -129,7 +129,7 @@ export class SubscriptionLimitsReader {
 	private readonly fetch: FetchLike;
 	private readonly now: () => number;
 	private readonly onNetworkError: ((error: unknown) => void) | undefined;
-	/** By charter and provider; keeps the answer of the same token only. */
+	/** By profile and provider; keeps the answer of the same token only. */
 	private readonly cache = new Map<string, { access: string; at: number; limits: SubscriptionLimits }>();
 
 	constructor(paths: HelmPaths, options: LimitsOptions = {}) {
@@ -142,20 +142,20 @@ export class SubscriptionLimitsReader {
 		this.onNetworkError = options.onNetworkError;
 	}
 
-	/** Every Claude subscription login of every charter. */
+	/** Every Claude subscription login of every profile. */
 	logins(): ClaudeLogin[] {
 		const out: ClaudeLogin[] = [];
 		const seen = new Set<string>();
-		for (const charter of readCharters(this.paths).charters) {
-			const path = charterAuthPath(this.paths, charter.id, this.env);
+		for (const profile of readProfiles(this.paths).profiles) {
+			const path = profileAuthPath(this.paths, profile.id, this.env);
 			let data: unknown;
 			try {
 				data = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/u, ""));
 			} catch {
 				continue;
 			}
-			for (const login of claudeLogins(data, charter.id, charter.name)) {
-				// One login copied into two charters is one allowance: report it once.
+			for (const login of claudeLogins(data, profile.id, profile.name)) {
+				// One login copied into two profiles is one allowance: report it once.
 				if (seen.has(login.access)) continue;
 				seen.add(login.access);
 				out.push(login);
@@ -166,25 +166,25 @@ export class SubscriptionLimitsReader {
 
 	async read(options: { refresh?: boolean } = {}): Promise<UsageLimitsResult> {
 		const logins = this.logins();
-		const live = new Set(logins.map((l) => `${l.charterId}|${l.provider}`));
+		const live = new Set(logins.map((l) => `${l.profileId}|${l.provider}`));
 		for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
 		return { logins: await Promise.all(logins.map((l) => this.one(l, options.refresh === true))) };
 	}
 
 	private async one(login: ClaudeLogin, refresh: boolean): Promise<SubscriptionLimits> {
-		const key = `${login.charterId}|${login.provider}`;
+		const key = `${login.profileId}|${login.provider}`;
 		const now = this.now();
 		const cached = this.cache.get(key);
 		if (!refresh && cached && cached.access === login.access && now - cached.at < CACHE_MS) return cached.limits;
 		const limits: SubscriptionLimits = {
-			charterId: login.charterId,
+			profileId: login.profileId,
 			provider: login.provider,
 			service: "claude",
 			status: "ok",
 			windows: [],
 			fetchedAt: new Date(now).toISOString(),
 		};
-		if (login.charterName !== undefined) limits.charterName = login.charterName;
+		if (login.profileName !== undefined) limits.profileName = login.profileName;
 		if (login.account !== undefined) limits.account = login.account;
 		if (login.expires !== undefined && login.expires <= now) {
 			limits.status = "expired";

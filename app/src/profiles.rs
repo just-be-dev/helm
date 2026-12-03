@@ -1,11 +1,11 @@
-//! Settings → Charters: named sets of Pi credentials a captain sails under ("cantrip sails under
-//! the Personal charter"). helmd keeps them (`charter.*`, src/protocol/charters.ts) and answers
+//! Settings → Profiles: named sets of Pi credentials a captain uses ("cantrip uses
+//! the Personal profile"). helmd keeps them (`profile.*`, src/protocol/profiles.ts) and answers
 //! only which providers hold a credential and of what kind; an API key typed here is sent once and
 //! then dropped from the field (a secure `TextEdit`).
 //!
 //! A subscription login (Claude Pro/Max) is Pi's own `pi auth login`, which needs a terminal: the
 //! app opens the user's terminal (`run::open_script`: the default app for `.command` files, or
-//! `HELM_TERMINAL`) on `helm charter login <id> <provider>`.
+//! `HELM_TERMINAL`) on `helm profile login <id> <provider>`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,7 +15,7 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, Tex
 use serde_json::{Value, json};
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{Captain, CharterInfo, CharterListResult};
+use crate::protocol::{Captain, ProfileInfo, ProfileListResult};
 use crate::state::App;
 
 const NOT_IMPLEMENTED: i64 = -32000;
@@ -40,7 +40,7 @@ const PROVIDERS: [(&str, &str, Option<&str>, bool); 5] = [
     ("openrouter", "OpenRouter", None, true),
 ];
 
-/// Where a charter's "Add credentials" control is.
+/// Where a profile's "Add credentials" control is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AddStep {
     #[default]
@@ -54,13 +54,13 @@ pub enum AddStep {
 /// A login in Terminal that the card waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
-    pub charter: String,
+    pub profile: String,
     pub provider: String,
 }
 
 #[derive(Default)]
-pub struct Charters {
-    pub list: Option<CharterListResult>,
+pub struct Profiles {
+    pub list: Option<ProfileListResult>,
     pub loading: bool,
     pub error: Option<String>,
     pub saved: Option<String>,
@@ -68,15 +68,15 @@ pub struct Charters {
     pub busy: Option<String>,
     pub new_name: TextEdit,
     pub new_description: TextEdit,
-    /// Description fields by charter id, filled from the list.
+    /// Description fields by profile id, filled from the list.
     pub descriptions: HashMap<String, TextEdit>,
-    /// API key fields by charter id (secure).
+    /// API key fields by profile id (secure).
     pub keys: HashMap<String, TextEdit>,
-    /// The "Add credentials" step by charter id.
+    /// The "Add credentials" step by profile id.
     pub add: HashMap<String, AddStep>,
     /// Terminal is open on a login; the list flips it to signed in when auth.json changes.
     pub waiting: Option<Waiting>,
-    /// A charter whose Remove was pressed once.
+    /// A profile whose Remove was pressed once.
     pub confirm_remove: Option<String>,
 }
 
@@ -89,7 +89,7 @@ pub fn provider_name(provider: &str) -> String {
     PROVIDERS.iter().find(|p| p.0 == provider).map_or_else(|| provider.to_string(), |p| p.1.to_string())
 }
 
-/// One row of a charter's Credentials block.
+/// One row of a profile's Credentials block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CredentialRow {
     pub provider: String,
@@ -101,7 +101,7 @@ pub struct CredentialRow {
     pub editable: bool,
 }
 
-pub fn credential_rows(c: &CharterInfo) -> Vec<CredentialRow> {
+pub fn credential_rows(c: &ProfileInfo) -> Vec<CredentialRow> {
     c.credentials
         .iter()
         .map(|k| {
@@ -137,8 +137,8 @@ pub struct AddOption {
     pub label: String,
 }
 
-/// What can be added to a charter: each provider not yet set, by its valid methods.
-pub fn add_options(c: &CharterInfo) -> Vec<AddOption> {
+/// What can be added to a profile: each provider not yet set, by its valid methods.
+pub fn add_options(c: &ProfileInfo) -> Vec<AddOption> {
     let mut out = Vec::new();
     for (id, name, plan, key) in PROVIDERS {
         if c.credentials.iter().any(|k| k.provider == id) {
@@ -154,45 +154,45 @@ pub fn add_options(c: &CharterInfo) -> Vec<AddOption> {
     out
 }
 
-/// Captains that could be moved under this charter (not already on it).
-pub fn assignable<'a>(c: &CharterInfo, roster: &'a [Captain]) -> Vec<&'a Captain> {
+/// Captains that could be moved under this profile (not already on it).
+pub fn assignable<'a>(c: &ProfileInfo, roster: &'a [Captain]) -> Vec<&'a Captain> {
     roster.iter().filter(|x| !c.captains.contains(&x.id)).collect()
 }
 
-impl Charters {
-    pub fn charter(&self, id: &str) -> Option<&CharterInfo> {
-        self.list.as_ref()?.charters.iter().find(|c| c.id == id)
+impl Profiles {
+    pub fn profile(&self, id: &str) -> Option<&ProfileInfo> {
+        self.list.as_ref()?.profiles.iter().find(|c| c.id == id)
     }
 
-    /// The charters a captain can be moved to, in list order.
-    pub fn all(&self) -> &[CharterInfo] {
-        self.list.as_ref().map(|l| l.charters.as_slice()).unwrap_or_default()
+    /// The profiles a captain can be moved to, in list order.
+    pub fn all(&self) -> &[ProfileInfo] {
+        self.list.as_ref().map(|l| l.profiles.as_slice()).unwrap_or_default()
     }
 
-    /// The step of a charter's "Add credentials" control.
+    /// The step of a profile's "Add credentials" control.
     pub fn step(&self, id: &str) -> AddStep {
         self.add.get(id).cloned().unwrap_or_default()
     }
 
-    /// Is this charter waiting for a login to this provider?
+    /// Is this profile waiting for a login to this provider?
     pub fn waiting_for(&self, id: &str) -> Option<&Waiting> {
-        self.waiting.as_ref().filter(|w| w.charter == id)
+        self.waiting.as_ref().filter(|w| w.profile == id)
     }
 }
 
-fn charter_error(e: &RpcError) -> String {
+fn profile_error(e: &RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
         codes::METHOD_NOT_FOUND | NOT_IMPLEMENTED => {
-            "this helmd is older than the app and has no charters: restart it (helm daemon stop, then helm daemon start)".into()
+            "this helmd is older than the app and has no profiles: restart it (helm daemon stop, then helm daemon start)".into()
         }
         _ => e.message.clone(),
     }
 }
 
-/// A charter's credentials in words, without values: "anthropic subscription login, openai API key".
+/// A profile's credentials in words, without values: "anthropic subscription login, openai API key".
 #[cfg(test)]
-pub fn credentials_text(c: &CharterInfo) -> String {
+pub fn credentials_text(c: &ProfileInfo) -> String {
     if c.credentials.is_empty() {
         return "No credentials yet.".into();
     }
@@ -207,26 +207,26 @@ pub fn credentials_text(c: &CharterInfo) -> String {
         .join(", ")
 }
 
-/// The captain's charter for display: its name and how it was chosen.
+/// The captain's profile for display: its name and how it was chosen.
 #[cfg(test)]
-pub fn captain_charter_text(s: &Charters, captain: &Captain) -> String {
-    let id = captain.charter.as_deref().unwrap_or("main");
-    let name = s.charter(id).map_or_else(|| id.to_string(), |c| c.name.clone());
-    match &captain.charter_choice {
-        Some(choice) if !choice.reason.is_empty() => format!("{name} charter ({})", choice.reason),
-        _ => format!("{name} charter"),
+pub fn captain_profile_text(s: &Profiles, captain: &Captain) -> String {
+    let id = captain.profile.as_deref().unwrap_or("main");
+    let name = s.profile(id).map_or_else(|| id.to_string(), |c| c.name.clone());
+    match &captain.profile_choice {
+        Some(choice) if !choice.reason.is_empty() => format!("{name} profile ({})", choice.reason),
+        _ => format!("{name} profile"),
     }
 }
 
-/// The name of the captain's charter ("Personal").
-pub fn captain_charter_name(s: &Charters, captain: &Captain) -> String {
-    let id = captain.charter.as_deref().unwrap_or("main");
-    s.charter(id).map_or_else(|| id.to_string(), |c| c.name.clone())
+/// The name of the captain's profile ("Personal").
+pub fn captain_profile_name(s: &Profiles, captain: &Captain) -> String {
+    let id = captain.profile.as_deref().unwrap_or("main");
+    s.profile(id).map_or_else(|| id.to_string(), |c| c.name.clone())
 }
 
-/// Where a captain's charter came from, in words.
-pub fn charter_source(captain: &Captain) -> String {
-    match &captain.charter_choice {
+/// Where a captain's profile came from, in words.
+pub fn profile_source(captain: &Captain) -> String {
+    match &captain.profile_choice {
         Some(ch) => {
             let how = match ch.by.as_str() {
                 "user" => "set by you",
@@ -247,152 +247,152 @@ fn capitalized(s: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// The script the terminal runs for a login: `helm charter login <id> <provider>`, quoted for sh.
-pub fn login_script(helm: &Path, charter: &str, provider: &str) -> String {
+/// The script the terminal runs for a login: `helm profile login <id> <provider>`, quoted for sh.
+pub fn login_script(helm: &Path, profile: &str, provider: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     format!(
-        "#!/bin/sh\n# Opened by Helm.app: log the charter into a subscription with Pi's own login.\nexec {} charter login {} {}\n",
+        "#!/bin/sh\n# Opened by Helm.app: log the profile into a subscription with Pi's own login.\nexec {} profile login {} {}\n",
         q(&helm.display().to_string()),
-        q(charter),
+        q(profile),
         q(provider)
     )
 }
 
 impl App {
-    fn charter_call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, crate::client::Reply) + Send + 'static) {
+    fn profile_call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, crate::client::Reply) + Send + 'static) {
         if let Some(client) = &self.client {
             client.call(method, params, done)
         }
     }
 
-    pub fn load_charters(&mut self) {
-        if self.charters.loading || self.client.is_none() {
+    pub fn load_profiles(&mut self) {
+        if self.profiles.loading || self.client.is_none() {
             return;
         }
-        self.charters.loading = true;
-        self.charter_call("charter.list", json!({}), |s, _, reply| {
-            s.charters.loading = false;
+        self.profiles.loading = true;
+        self.profile_call("profile.list", json!({}), |s, _, reply| {
+            s.profiles.loading = false;
             match reply {
                 Ok(v) => {
-                    s.charters.error = None;
-                    s.apply_charters(serde_json::from_value(v).unwrap_or_default());
+                    s.profiles.error = None;
+                    s.apply_profiles(serde_json::from_value(v).unwrap_or_default());
                 }
                 Err(e) if e.code == codes::OFFLINE => {}
-                Err(e) => s.charters.error = Some(charter_error(&e)),
+                Err(e) => s.profiles.error = Some(profile_error(&e)),
             }
         });
     }
 
-    pub fn apply_charters(&mut self, list: CharterListResult) {
-        for c in &list.charters {
+    pub fn apply_profiles(&mut self, list: ProfileListResult) {
+        for c in &list.profiles {
             let desc = c.description.clone().unwrap_or_default();
             // Keep what is being typed; refresh fields that still show the stored text.
-            let stored = self.charters.charter(&c.id).and_then(|old| old.description.clone()).unwrap_or_default();
-            let edit = self.charters.descriptions.entry(c.id.clone()).or_default();
+            let stored = self.profiles.profile(&c.id).and_then(|old| old.description.clone()).unwrap_or_default();
+            let edit = self.profiles.descriptions.entry(c.id.clone()).or_default();
             if edit.text.is_empty() || edit.text == stored {
                 *edit = TextEdit::new(&desc);
             }
         }
         // The login the card waited for is there now: signed in.
-        if let Some(w) = self.charters.waiting.clone()
-            && list.charters.iter().any(|c| c.id == w.charter && c.credentials.iter().any(|k| k.provider == w.provider && k.kind == "oauth"))
+        if let Some(w) = self.profiles.waiting.clone()
+            && list.profiles.iter().any(|c| c.id == w.profile && c.credentials.iter().any(|k| k.provider == w.provider && k.kind == "oauth"))
         {
-            self.charters.waiting = None;
-            self.charters.error = None;
-            self.charters.saved = Some(format!("Signed in to {}. Its captains use it from their next run.", provider_name(&w.provider)));
+            self.profiles.waiting = None;
+            self.profiles.error = None;
+            self.profiles.saved = Some(format!("Signed in to {}. Its captains use it from their next run.", provider_name(&w.provider)));
         }
-        self.charters.list = Some(list);
+        self.profiles.list = Some(list);
     }
 
-    /// Run a `charter.*` change and show the refreshed list (`charter` in the answer) or the error.
-    fn charter_change(&mut self, busy: String, method: &'static str, params: Value, saved: &'static str) {
+    /// Run a `profile.*` change and show the refreshed list (`profile` in the answer) or the error.
+    fn profile_change(&mut self, busy: String, method: &'static str, params: Value, saved: &'static str) {
         if !self.connected() {
-            self.charters.error = Some("not connected to helmd".into());
+            self.profiles.error = Some("not connected to helmd".into());
             return;
         }
-        self.charters.busy = Some(busy);
-        self.charters.error = None;
-        self.charters.saved = None;
-        self.charter_call(method, params, move |s, _, reply| {
-            s.charters.busy = None;
+        self.profiles.busy = Some(busy);
+        self.profiles.error = None;
+        self.profiles.saved = None;
+        self.profile_call(method, params, move |s, _, reply| {
+            s.profiles.busy = None;
             match reply {
                 Ok(_) => {
-                    s.charters.saved = Some(saved.into());
-                    s.load_charters();
+                    s.profiles.saved = Some(saved.into());
+                    s.load_profiles();
                 }
-                Err(e) => s.charters.error = Some(charter_error(&e)),
+                Err(e) => s.profiles.error = Some(profile_error(&e)),
             }
         });
     }
 
-    pub fn create_charter(&mut self) {
-        let name = self.charters.new_name.text.trim().to_string();
+    pub fn create_profile(&mut self) {
+        let name = self.profiles.new_name.text.trim().to_string();
         if name.is_empty() {
             return;
         }
-        let description = self.charters.new_description.text.trim().to_string();
+        let description = self.profiles.new_description.text.trim().to_string();
         let mut params = json!({ "name": name });
         if !description.is_empty() {
             params["description"] = json!(description);
         }
-        self.charters.new_name = TextEdit::default();
-        self.charters.new_description = TextEdit::default();
-        self.charter_change("new".into(), "charter.create", params, "Charter added. Give it credentials: an API key, or a subscription login.");
+        self.profiles.new_name = TextEdit::default();
+        self.profiles.new_description = TextEdit::default();
+        self.profile_change("new".into(), "profile.create", params, "Profile added. Give it credentials: an API key, or a subscription login.");
     }
 
     pub fn save_description(&mut self, id: &str) {
-        let text = self.charters.descriptions.get(id).map(|e| e.text.trim().to_string()).unwrap_or_default();
+        let text = self.profiles.descriptions.get(id).map(|e| e.text.trim().to_string()).unwrap_or_default();
         let description = if text.is_empty() { Value::Null } else { Value::String(text) };
-        self.charter_change(
+        self.profile_change(
             id.to_string(),
-            "charter.update",
-            json!({ "charterId": id, "patch": { "description": description } }),
+            "profile.update",
+            json!({ "profileId": id, "patch": { "description": description } }),
             "Saved. New captains are matched against the descriptions.",
         );
     }
 
-    pub fn make_default_charter(&mut self, id: &str) {
-        self.charter_change(
+    pub fn make_default_profile(&mut self, id: &str) {
+        self.profile_change(
             id.to_string(),
-            "charter.setDefault",
-            json!({ "charterId": id }),
-            "Default charter changed. Existing captains keep theirs.",
+            "profile.setDefault",
+            json!({ "profileId": id }),
+            "Default profile changed. Existing captains keep theirs.",
         );
     }
 
-    pub fn remove_charter(&mut self, id: &str) {
-        if self.charters.confirm_remove.as_deref() != Some(id) {
-            self.charters.confirm_remove = Some(id.to_string());
+    pub fn remove_profile(&mut self, id: &str) {
+        if self.profiles.confirm_remove.as_deref() != Some(id) {
+            self.profiles.confirm_remove = Some(id.to_string());
             return;
         }
-        self.charters.confirm_remove = None;
-        self.charter_change(id.to_string(), "charter.delete", json!({ "charterId": id }), "Charter and its credentials removed.");
+        self.profiles.confirm_remove = None;
+        self.profile_change(id.to_string(), "profile.delete", json!({ "profileId": id }), "Profile and its credentials removed.");
     }
 
-    pub fn save_charter_key(&mut self, id: &str) {
-        let key = self.charters.keys.get(id).map(|e| e.text.trim().to_string()).unwrap_or_default();
-        let AddStep::Key(provider) = self.charters.step(id) else { return };
+    pub fn save_profile_key(&mut self, id: &str) {
+        let key = self.profiles.keys.get(id).map(|e| e.text.trim().to_string()).unwrap_or_default();
+        let AddStep::Key(provider) = self.profiles.step(id) else { return };
         if key.is_empty() {
             return;
         }
         // Sent once; the field forgets it now.
-        self.charters.keys.insert(id.to_string(), secure_blank());
-        self.charters.add.remove(id);
-        self.charter_change(
+        self.profiles.keys.insert(id.to_string(), secure_blank());
+        self.profiles.add.remove(id);
+        self.profile_change(
             format!("{id}/{provider}"),
-            "charter.setCredentials",
-            json!({ "charterId": id, "set": { provider: key } }),
+            "profile.setCredentials",
+            json!({ "profileId": id, "set": { provider: key } }),
             "Key stored. Its captains use it from their next run.",
         );
     }
 
     /// Open the "Add credentials" step: `Choose`, a key form for a provider, or closed.
     pub fn set_add_step(&mut self, id: &str, step: AddStep) {
-        self.charters.keys.insert(id.to_string(), secure_blank());
+        self.profiles.keys.insert(id.to_string(), secure_blank());
         if step == AddStep::Closed {
-            self.charters.add.remove(id);
+            self.profiles.add.remove(id);
         } else {
-            self.charters.add.insert(id.to_string(), step);
+            self.profiles.add.insert(id.to_string(), step);
         }
     }
 
@@ -402,29 +402,29 @@ impl App {
             Method::Key => self.set_add_step(id, AddStep::Key(provider.to_string())),
             Method::Login => {
                 self.set_add_step(id, AddStep::Closed);
-                self.login_charter(id, provider);
+                self.login_profile(id, provider);
             }
         }
     }
 
     pub fn cancel_login_wait(&mut self) {
-        self.charters.waiting = None;
-        self.charters.saved = None;
+        self.profiles.waiting = None;
+        self.profiles.saved = None;
     }
 
-    pub fn clear_charter_credential(&mut self, id: &str, provider: &str) {
-        self.charter_change(
+    pub fn clear_profile_credential(&mut self, id: &str, provider: &str) {
+        self.profile_change(
             format!("{id}/{provider}"),
-            "charter.setCredentials",
-            json!({ "charterId": id, "clear": [provider] }),
+            "profile.setCredentials",
+            json!({ "profileId": id, "clear": [provider] }),
             "Signed out or removed.",
         );
     }
 
-    /// Open the terminal on `helm charter login <id> <provider>` (Pi's login needs a terminal).
-    pub fn login_charter(&mut self, id: &str, provider: &str) {
+    /// Open the terminal on `helm profile login <id> <provider>` (Pi's login needs a terminal).
+    pub fn login_profile(&mut self, id: &str, provider: &str) {
         let script = login_script(&crate::client::helm_bin(), id, provider);
-        let path = std::env::temp_dir().join(format!("helm-charter-login-{id}.command"));
+        let path = std::env::temp_dir().join(format!("helm-profile-login-{id}.command"));
         let opened = std::fs::write(&path, script)
             .and_then(|()| {
                 use std::os::unix::fs::PermissionsExt;
@@ -434,26 +434,26 @@ impl App {
             .and_then(|()| crate::run::open_script(&path));
         match opened {
             Ok(()) => {
-                self.charters.error = None;
-                self.charters.saved = None;
-                self.charters.waiting = Some(Waiting { charter: id.to_string(), provider: provider.to_string() });
+                self.profiles.error = None;
+                self.profiles.saved = None;
+                self.profiles.waiting = Some(Waiting { profile: id.to_string(), provider: provider.to_string() });
             }
             Err(_) => {
                 let app = crate::run::terminal_name();
-                self.charters.error = Some(format!("could not open {app}; run this in a terminal: helm charter login {id} {provider}"));
+                self.profiles.error = Some(format!("could not open {app}; run this in a terminal: helm profile login {id} {provider}"));
             }
         }
     }
 
-    /// Move a captain to another charter (`captain.update`); its threads switch on their next run.
-    pub fn set_captain_charter(&mut self, captain: &str, charter: &str) {
-        let (captain, charter) = (captain.to_string(), charter.to_string());
-        self.charter_call("captain.update", json!({ "captainId": captain, "patch": { "charter": charter } }), move |s, _, reply| match reply {
+    /// Move a captain to another profile (`captain.update`); its threads switch on their next run.
+    pub fn set_captain_profile(&mut self, captain: &str, profile: &str) {
+        let (captain, profile) = (captain.to_string(), profile.to_string());
+        self.profile_call("captain.update", json!({ "captainId": captain, "patch": { "profile": profile } }), move |s, _, reply| match reply {
             Ok(_) => {
                 s.load_captain(&captain);
-                s.load_charters();
+                s.load_profiles();
             }
-            Err(e) => s.charters.error = Some(charter_error(&e)),
+            Err(e) => s.profiles.error = Some(profile_error(&e)),
         });
     }
 }
@@ -473,12 +473,12 @@ fn label(k: &Kit, t: &str) -> El {
 }
 
 /// The Credentials block: a row per provider that is set, then waiting / key form / add control.
-fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
+fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
     let id = c.id.clone();
-    let step = s.charters.step(&c.id);
-    let mut block = col().key(format!("charter-creds-{}", c.id)).w_full().gap(6.0).child(label(k, "Credentials"));
+    let step = s.profiles.step(&c.id);
+    let mut block = col().key(format!("profile-creds-{}", c.id)).w_full().gap(6.0).child(label(k, "Credentials"));
     let rows = credential_rows(c);
-    let waiting = s.charters.waiting_for(&c.id).cloned();
+    let waiting = s.profiles.waiting_for(&c.id).cloned();
     if rows.is_empty() && waiting.is_none() {
         block = block.child(crate::ui::para(text("Nothing yet: add a subscription login or an API key.").font(k.ty.small).color(k.c.warning.icon)));
     }
@@ -491,21 +491,21 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
                 .child(crate::ui::para(text(r.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
                 .child(crate::ui::para(text(r.how.clone()).font(k.ty.small).color(k.c.text_muted))),
         );
-        let mut item = col().key(format!("charter-cred-{}-{}", c.id, r.provider)).w_full().gap(2.0).child(line);
+        let mut item = col().key(format!("profile-cred-{}-{}", c.id, r.provider)).w_full().gap(2.0).child(line);
         if !c.builtin && r.editable {
             // The action (sign out / remove) and a quiet way to swap the method, under the text.
             let mut actions = row().w_full().gap(4.0).px(15.0).flex_wrap();
             let (cid, provider) = (id.clone(), r.provider.clone());
             let name = if r.kind == Method::Login { "Sign out" } else { "Remove" };
             actions =
-                actions.child(small_button(k, name, ButtonVariant::Outline, busy, format!("charter-clear-{}-{}", c.id, r.provider), move |s| {
-                    s.clear_charter_credential(&cid, &provider)
+                actions.child(small_button(k, name, ButtonVariant::Outline, busy, format!("profile-clear-{}-{}", c.id, r.provider), move |s| {
+                    s.clear_profile_credential(&cid, &provider)
                 }));
             if step != AddStep::Key(r.provider.clone()) {
                 let (cid, provider) = (id.clone(), r.provider.clone());
                 let name = if r.kind == Method::Login { "Use a key instead" } else { "Replace\u{2026}" };
                 actions =
-                    actions.child(small_button(k, name, ButtonVariant::Ghost, busy, format!("charter-replace-{}-{}", c.id, r.provider), move |s| {
+                    actions.child(small_button(k, name, ButtonVariant::Ghost, busy, format!("profile-replace-{}-{}", c.id, r.provider), move |s| {
                         s.set_add_step(&cid, AddStep::Key(provider.clone()))
                     }));
             }
@@ -523,7 +523,7 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
         let cid = id.clone();
         block = block.child(
             col()
-                .key(format!("charter-waiting-{}", c.id))
+                .key(format!("profile-waiting-{}", c.id))
                 .w_full()
                 .gap(4.0)
                 .child(
@@ -544,7 +544,7 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
                                         .color(k.c.warning.icon),
                                 )),
                         )
-                        .child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-wait-cancel-{}", c.id), move |s| {
+                        .child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("profile-wait-cancel-{}", c.id), move |s| {
                             let _ = &cid;
                             s.cancel_login_wait()
                         })),
@@ -570,7 +570,7 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
             }
         }
         AddStep::Choose => {
-            let mut options = row().key(format!("charter-add-options-{}", c.id)).w_full().gap(6.0).flex_wrap();
+            let mut options = row().key(format!("profile-add-options-{}", c.id)).w_full().gap(6.0).flex_wrap();
             for o in add_options(c) {
                 let (cid, provider, method) = (id.clone(), o.provider, o.method);
                 options = options.child(small_button(
@@ -578,25 +578,25 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
                     &o.label,
                     ButtonVariant::Outline,
                     busy,
-                    format!("charter-add-{}-{}-{}", c.id, o.provider, if o.method == Method::Login { "login" } else { "key" }),
+                    format!("profile-add-{}-{}-{}", c.id, o.provider, if o.method == Method::Login { "login" } else { "key" }),
                     move |s| s.pick_add_option(&cid, provider, method),
                 ));
             }
             let cid = id.clone();
-            options = options.child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-add-cancel-{}", c.id), move |s| {
+            options = options.child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("profile-add-cancel-{}", c.id), move |s| {
                 s.set_add_step(&cid, AddStep::Closed)
             }));
             block = block.child(options);
         }
         AddStep::Closed => {
-            if !add_options(c).is_empty() && s.charters.waiting_for(&c.id).is_none() {
+            if !add_options(c).is_empty() && s.profiles.waiting_for(&c.id).is_none() {
                 let cid = id.clone();
                 block = block.child(row().w_full().child(small_button(
                     k,
                     "Add credentials\u{2026}",
                     ButtonVariant::Outline,
                     !s.connected(),
-                    format!("charter-add-open-{}", c.id),
+                    format!("profile-add-open-{}", c.id),
                     move |s| s.set_add_step(&cid, AddStep::Choose),
                 )));
             }
@@ -605,45 +605,45 @@ fn credentials_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
     block
 }
 
-fn key_form(s: &App, k: &Kit, c: &CharterInfo, provider: &str, busy: bool) -> El {
+fn key_form(s: &App, k: &Kit, c: &ProfileInfo, provider: &str, busy: bool) -> El {
     let id = c.id.clone();
     let (eid, sid, cid) = (id.clone(), id.clone(), id.clone());
-    let typed = s.charters.keys.get(&c.id).is_some_and(|e| !e.text.trim().is_empty());
+    let typed = s.profiles.keys.get(&c.id).is_some_and(|e| !e.text.trim().is_empty());
     let blank = secure_blank();
-    let edit = s.charters.keys.get(&c.id).unwrap_or(&blank);
+    let edit = s.profiles.keys.get(&c.id).unwrap_or(&blank);
     let input = TextInput::new(edit)
         .label(format!("{} API key", provider_name(provider)))
         .placeholder("paste the key".to_string())
         .width(None)
         .secure()
         .disabled(!s.connected())
-        .on_edit(move |s: &mut App| s.charters.keys.entry(eid.clone()).or_insert_with(secure_blank))
-        .on_submit(move |s: &mut App, _: &mut Tx| s.save_charter_key(&sid))
+        .on_edit(move |s: &mut App| s.profiles.keys.entry(eid.clone()).or_insert_with(secure_blank))
+        .on_submit(move |s: &mut App, _: &mut Tx| s.save_profile_key(&sid))
         .build(k)
-        .key(format!("charter-key-{}", c.id))
+        .key(format!("profile-key-{}", c.id))
         .grow(1.0)
         .shrink();
     let save = {
         let id = id.clone();
-        small_button(k, "Save key", ButtonVariant::Submit, busy || !typed, format!("charter-key-save-{}", c.id), move |s| s.save_charter_key(&id))
+        small_button(k, "Save key", ButtonVariant::Submit, busy || !typed, format!("profile-key-save-{}", c.id), move |s| s.save_profile_key(&id))
     };
-    let cancel = small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("charter-key-cancel-{}", c.id), move |s| {
+    let cancel = small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("profile-key-cancel-{}", c.id), move |s| {
         s.set_add_step(&cid, AddStep::Closed)
     });
     col().w_full().gap(6.0).child(input.w_full()).child(row().w_full().gap(8.0).justify_end().child(cancel).child(save))
 }
 
-fn captains_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
-    let mut b = col().key(format!("charter-captains-{}", c.id)).w_full().gap(6.0).child(label(k, "Captains"));
+fn captains_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
+    let mut b = col().key(format!("profile-captains-{}", c.id)).w_full().gap(6.0).child(label(k, "Captains"));
     if c.captains.is_empty() {
-        b = b.child(crate::ui::para(text("None sail under it.").font(k.ty.ui).color(k.c.text_base)));
+        b = b.child(crate::ui::para(text("No captain uses it.").font(k.ty.ui).color(k.c.text_base)));
     } else {
         // Each opens that captain's settings page.
         let mut using = row().w_full().gap(4.0).flex_wrap();
         for cap in &c.captains {
             let target = cap.clone();
             let name = s.roster.iter().find(|r| r.captain.id == *cap).map_or_else(|| cap.clone(), |r| r.captain.name.clone());
-            using = using.child(small_button(k, &name, ButtonVariant::Outline, false, format!("charter-open-{}-{}", c.id, cap), move |s| {
+            using = using.child(small_button(k, &name, ButtonVariant::Outline, false, format!("profile-open-{}-{}", c.id, cap), move |s| {
                 s.select(crate::state::View::CaptainSettings(target.clone()))
             }));
         }
@@ -657,10 +657,10 @@ fn captains_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
         let mut moves =
             row().w_full().gap(6.0).center_y().flex_wrap().child(crate::ui::line(text("Move here:").font(k.ty.small).color(k.c.text_faint)));
         for (cap, name) in free {
-            let charter = c.id.clone();
+            let profile = c.id.clone();
             let cap2 = cap.clone();
-            moves = moves.child(small_button(k, &name, ButtonVariant::Ghost, busy, format!("charter-assign-{}-{}", c.id, cap), move |s| {
-                s.set_captain_charter(&cap2, &charter)
+            moves = moves.child(small_button(k, &name, ButtonVariant::Ghost, busy, format!("profile-assign-{}-{}", c.id, cap), move |s| {
+                s.set_captain_profile(&cap2, &profile)
             }));
         }
         b = b.child(moves);
@@ -668,8 +668,8 @@ fn captains_block(s: &App, k: &Kit, c: &CharterInfo, busy: bool) -> El {
     b
 }
 
-fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
-    let busy = s.charters.busy.is_some() || !s.connected();
+fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
+    let busy = s.profiles.busy.is_some() || !s.connected();
     let id = c.id.clone();
     let mut head = row()
         .w_full()
@@ -687,24 +687,24 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
     head = head.child(rune::el().grow(1.0));
     if !c.default {
         let id = id.clone();
-        head = head.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("charter-default-{}", c.id), move |s| {
-            s.make_default_charter(&id)
+        head = head.child(small_button(k, "Make default", ButtonVariant::Ghost, busy, format!("profile-default-{}", c.id), move |s| {
+            s.make_default_profile(&id)
         }));
     }
     if !c.builtin && !c.default {
-        let confirming = s.charters.confirm_remove.as_deref() == Some(c.id.as_str());
+        let confirming = s.profiles.confirm_remove.as_deref() == Some(c.id.as_str());
         let id = id.clone();
         head = head.child(small_button(
             k,
             if confirming { "Remove, with its credentials?" } else { "Remove" },
             if confirming { ButtonVariant::Danger } else { ButtonVariant::Ghost },
             busy || !c.captains.is_empty(),
-            format!("charter-remove-{}", c.id),
-            move |s| s.remove_charter(&id),
+            format!("profile-remove-{}", c.id),
+            move |s| s.remove_profile(&id),
         ));
     }
     let mut card = col()
-        .key(format!("charter-{}", c.id))
+        .key(format!("profile-{}", c.id))
         .w_full()
         .gap(12.0)
         .px(16.0)
@@ -721,7 +721,7 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
         ));
     }
 
-    if let Some(edit) = s.charters.descriptions.get(&c.id) {
+    if let Some(edit) = s.profiles.descriptions.get(&c.id) {
         let (sid, eid) = (id.clone(), id.clone());
         let changed = edit.text.trim() != c.description.as_deref().unwrap_or("").trim();
         let mut r = row().w_full().gap(8.0).items_end().child(
@@ -730,16 +730,16 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
                 .placeholder("What it is for, e.g. \"my personal projects\": new captains are matched against it".to_string())
                 .width(None)
                 .disabled(!s.connected())
-                .on_edit(move |s: &mut App| s.charters.descriptions.entry(eid.clone()).or_default())
+                .on_edit(move |s: &mut App| s.profiles.descriptions.entry(eid.clone()).or_default())
                 .on_submit(move |s: &mut App, _: &mut Tx| s.save_description(&sid))
                 .build(k)
-                .key(format!("charter-desc-{}", c.id))
+                .key(format!("profile-desc-{}", c.id))
                 .grow(1.0)
                 .shrink(),
         );
         if changed {
             let id = id.clone();
-            r = r.child(small_button(k, "Save", ButtonVariant::Outline, busy, format!("charter-desc-save-{}", c.id), move |s| {
+            r = r.child(small_button(k, "Save", ButtonVariant::Outline, busy, format!("profile-desc-save-{}", c.id), move |s| {
                 s.save_description(&id)
             }));
         }
@@ -749,74 +749,74 @@ fn charter_card(s: &App, k: &Kit, c: &CharterInfo) -> El {
     card.child(credentials_block(s, k, c, busy)).child(captains_block(s, k, c, busy))
 }
 
-fn new_charter(s: &App, k: &Kit) -> El {
-    let typed = !s.charters.new_name.text.trim().is_empty();
-    let busy = s.charters.busy.is_some() || !s.connected();
+fn new_profile(s: &App, k: &Kit) -> El {
+    let typed = !s.profiles.new_name.text.trim().is_empty();
+    let busy = s.profiles.busy.is_some() || !s.connected();
     col()
-        .key("charter-new")
+        .key("profile-new")
         .w_full()
         .gap(8.0)
         .px(16.0)
         .py(14.0)
         .radius(10.0)
         .border(1.0, k.c.border_weak)
-        .child(text("New charter").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text("New profile").font(k.ty.ui_medium).color(k.c.text_base))
         .child(
-            TextInput::new(&s.charters.new_name)
+            TextInput::new(&s.profiles.new_name)
                 .label("Name")
                 .placeholder("e.g. Personal".to_string())
                 .width(None)
                 .disabled(!s.connected())
-                .on_edit(|s: &mut App| &mut s.charters.new_name)
-                .on_submit(|s: &mut App, _: &mut Tx| s.create_charter())
+                .on_edit(|s: &mut App| &mut s.profiles.new_name)
+                .on_submit(|s: &mut App, _: &mut Tx| s.create_profile())
                 .build(k)
-                .key("charter-new-name"),
+                .key("profile-new-name"),
         )
         .child(
-            TextInput::new(&s.charters.new_description)
+            TextInput::new(&s.profiles.new_description)
                 .label("Description")
                 .placeholder("what it is for, e.g. \"my personal side projects\"".to_string())
                 .width(None)
                 .disabled(!s.connected())
-                .on_edit(|s: &mut App| &mut s.charters.new_description)
-                .on_submit(|s: &mut App, _: &mut Tx| s.create_charter())
+                .on_edit(|s: &mut App| &mut s.profiles.new_description)
+                .on_submit(|s: &mut App, _: &mut Tx| s.create_profile())
                 .build(k)
-                .key("charter-new-description"),
+                .key("profile-new-description"),
         )
         .child(row().w_full().justify_end().child(small_button(
             k,
-            "Add charter",
+            "Add profile",
             ButtonVariant::Submit,
             busy || !typed,
-            "charter-new-add".into(),
-            |s| s.create_charter(),
+            "profile-new-add".into(),
+            |s| s.create_profile(),
         )))
 }
 
-/// The Charters section of Settings.
-pub fn charters_section(s: &App, k: &Kit) -> El {
+/// The Profiles section of Settings.
+pub fn profiles_section(s: &App, k: &Kit) -> El {
     let mut c = col()
-        .key("settings-charters")
+        .key("settings-profiles")
         .w_full()
         .gap(12.0)
-        .child(text("Charters").font(k.ty.body_medium).color(k.c.text_strong))
+        .child(text("Profiles").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("A charter is the account a captain sails under: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their charter's credentials; Dispatch uses main. New captains get the charter whose description fits them best (when two or more have one), else the default. Keys are stored in the charter's own auth.json (mode 0600) and never shown again.")
+            text("A profile is the account a captain uses: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their profile's credentials; Dispatch uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap_anywhere()
                 .shrink(),
         );
-    if let Some(err) = &s.charters.error {
-        c = c.child(text(err.clone()).key("charters-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
-    } else if let Some(saved) = &s.charters.saved {
-        c = c.child(text(saved.clone()).key("charters-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
+    if let Some(err) = &s.profiles.error {
+        c = c.child(text(err.clone()).key("profiles-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
+    } else if let Some(saved) = &s.profiles.saved {
+        c = c.child(text(saved.clone()).key("profiles-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
     }
-    for charter in s.charters.all() {
-        c = c.child(charter_card(s, k, charter));
+    for profile in s.profiles.all() {
+        c = c.child(profile_card(s, k, profile));
     }
-    if s.charters.list.is_some() {
-        c = c.child(new_charter(s, k));
+    if s.profiles.list.is_some() {
+        c = c.child(new_profile(s, k));
     }
     c
 }
@@ -824,15 +824,15 @@ pub fn charters_section(s: &App, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{CharterChoice, CharterCredential};
+    use crate::protocol::{ProfileChoice, ProfileCredential};
 
-    fn list() -> CharterListResult {
+    fn list() -> ProfileListResult {
         serde_json::from_value(json!({
-            "charters": [
+            "profiles": [
                 { "id": "main", "name": "Main", "default": true, "builtin": true, "agentDir": "/Users/you/.pi/agent",
                   "credentials": [{ "provider": "anthropic", "kind": "oauth", "expiresAt": "2026-12-01T00:00:00.000Z" }], "captains": ["board"] },
                 { "id": "personal", "name": "Personal", "description": "my side projects", "default": false, "builtin": false,
-                  "agentDir": "/Users/you/.helm/charters/personal", "credentials": [], "captains": [] }
+                  "agentDir": "/Users/you/.helm/profiles/personal", "credentials": [], "captains": [] }
             ],
             "defaultId": "main"
         }))
@@ -842,33 +842,33 @@ mod tests {
     #[test]
     fn the_list_parses_without_secrets_and_describes_credentials_by_kind() {
         let l = list();
-        assert_eq!(credentials_text(&l.charters[0]), "anthropic subscription login");
-        assert_eq!(credentials_text(&l.charters[1]), "No credentials yet.");
-        let mut c = l.charters[1].clone();
-        c.credentials = vec![CharterCredential { provider: "openai".into(), kind: "api_key".into(), ..Default::default() }];
+        assert_eq!(credentials_text(&l.profiles[0]), "anthropic subscription login");
+        assert_eq!(credentials_text(&l.profiles[1]), "No credentials yet.");
+        let mut c = l.profiles[1].clone();
+        c.credentials = vec![ProfileCredential { provider: "openai".into(), kind: "api_key".into(), ..Default::default() }];
         assert_eq!(credentials_text(&c), "openai API key");
     }
 
     #[test]
-    fn a_captain_shows_its_charter_name_and_why() {
-        let mut s = Charters { list: Some(list()), ..Default::default() };
+    fn a_captain_shows_its_profile_name_and_why() {
+        let mut s = Profiles { list: Some(list()), ..Default::default() };
         let mut captain = Captain { id: "cantrip".into(), ..Default::default() };
-        assert_eq!(captain_charter_text(&s, &captain), "Main charter");
-        captain.charter = Some("personal".into());
-        captain.charter_choice = Some(CharterChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into() });
-        assert_eq!(captain_charter_text(&s, &captain), "Personal charter (classifier: Personal 0.91)");
+        assert_eq!(captain_profile_text(&s, &captain), "Main profile");
+        captain.profile = Some("personal".into());
+        captain.profile_choice = Some(ProfileChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into() });
+        assert_eq!(captain_profile_text(&s, &captain), "Personal profile (classifier: Personal 0.91)");
         s.list = None;
-        assert_eq!(captain_charter_text(&s, &captain), "personal charter (classifier: Personal 0.91)");
+        assert_eq!(captain_profile_text(&s, &captain), "personal profile (classifier: Personal 0.91)");
     }
 
     #[test]
     fn the_login_script_quotes_everything() {
         let script = login_script(Path::new("/Users/o'neil/helm/bin/helm"), "personal", "anthropic");
         assert!(script.starts_with("#!/bin/sh\n"));
-        assert!(script.ends_with("exec '/Users/o'\\''neil/helm/bin/helm' charter login 'personal' 'anthropic'\n"));
+        assert!(script.ends_with("exec '/Users/o'\\''neil/helm/bin/helm' profile login 'personal' 'anthropic'\n"));
     }
 
-    fn info(credentials: serde_json::Value) -> CharterInfo {
+    fn info(credentials: serde_json::Value) -> ProfileInfo {
         serde_json::from_value(json!({ "id": "p", "name": "P", "agentDir": "/x", "credentials": credentials, "captains": ["a"] })).unwrap()
     }
 
@@ -897,7 +897,7 @@ mod tests {
 
     #[test]
     fn add_options_offer_only_providers_not_yet_set() {
-        let labels = |c: &CharterInfo| add_options(c).into_iter().map(|o| o.label).collect::<Vec<_>>();
+        let labels = |c: &ProfileInfo| add_options(c).into_iter().map(|o| o.label).collect::<Vec<_>>();
         assert_eq!(
             labels(&info(json!([]))),
             ["Claude Pro/Max login", "Anthropic API key", "ChatGPT Plus/Pro login", "OpenAI API key", "Gemini API key", "OpenRouter API key"]
@@ -919,42 +919,42 @@ mod tests {
     #[test]
     fn a_login_the_card_waits_for_flips_to_signed_in_when_the_list_shows_it() {
         let mut s = App::default();
-        s.charters.waiting = Some(Waiting { charter: "personal".into(), provider: "anthropic".into() });
-        s.apply_charters(list());
-        assert!(s.charters.waiting.is_some(), "still no login in personal");
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "anthropic".into() });
+        s.apply_profiles(list());
+        assert!(s.profiles.waiting.is_some(), "still no login in personal");
         let mut signed = list();
-        signed.charters[1].credentials = vec![CharterCredential { provider: "anthropic".into(), kind: "oauth".into(), ..Default::default() }];
-        s.apply_charters(signed);
-        assert!(s.charters.waiting.is_none());
-        assert!(s.charters.saved.as_deref().unwrap().starts_with("Signed in to Anthropic"));
+        signed.profiles[1].credentials = vec![ProfileCredential { provider: "anthropic".into(), kind: "oauth".into(), ..Default::default() }];
+        s.apply_profiles(signed);
+        assert!(s.profiles.waiting.is_none());
+        assert!(s.profiles.saved.as_deref().unwrap().starts_with("Signed in to Anthropic"));
         // A key for the provider is not the login being waited for.
-        s.charters.waiting = Some(Waiting { charter: "personal".into(), provider: "openai-codex".into() });
-        s.apply_charters(list());
-        assert!(s.charters.waiting.is_some());
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "openai-codex".into() });
+        s.apply_profiles(list());
+        assert!(s.profiles.waiting.is_some());
         s.cancel_login_wait();
-        assert!(s.charters.waiting.is_none());
+        assert!(s.profiles.waiting.is_none());
     }
 
     #[test]
     fn choosing_a_key_opens_its_field_and_a_saved_key_closes_it_and_is_dropped() {
         let mut s = App::default();
-        s.charters.list = Some(list());
+        s.profiles.list = Some(list());
         s.pick_add_option("personal", "google", Method::Key);
-        assert_eq!(s.charters.step("personal"), AddStep::Key("google".into()));
-        s.charters.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
-        s.save_charter_key("personal");
-        assert_eq!(s.charters.step("personal"), AddStep::Closed);
-        assert!(s.charters.keys["personal"].text.is_empty());
+        assert_eq!(s.profiles.step("personal"), AddStep::Key("google".into()));
+        s.profiles.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
+        s.save_profile_key("personal");
+        assert_eq!(s.profiles.step("personal"), AddStep::Closed);
+        assert!(s.profiles.keys["personal"].text.is_empty());
     }
 
     #[test]
     fn a_typed_key_is_dropped_after_saving_even_offline() {
         let mut s = App::default();
-        s.charters.list = Some(list());
+        s.profiles.list = Some(list());
         s.set_add_step("personal", AddStep::Key("anthropic".into()));
-        s.charters.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
-        s.save_charter_key("personal");
-        assert!(s.charters.keys["personal"].text.is_empty());
-        assert!(s.charters.keys["personal"].is_secure());
+        s.profiles.keys.insert("personal".into(), TextEdit::new("sk-FAKE").secure());
+        s.save_profile_key("personal");
+        assert!(s.profiles.keys["personal"].text.is_empty());
+        assert!(s.profiles.keys["personal"].is_secure());
     }
 }

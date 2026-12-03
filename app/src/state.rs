@@ -45,7 +45,7 @@ impl DigestTarget {
 pub enum View {
     Dispatch,
     Captain(String),
-    /// One captain's own settings (`captain_settings.rs`): charter, models, read-only facts.
+    /// One captain's own settings (`captain_settings.rs`): profile, models, read-only facts.
     CaptainSettings(String),
     /// Classifier credentials (`settings.rs`).
     Settings,
@@ -131,8 +131,8 @@ pub struct App {
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
-    /// Settings → Charters, also read by the captain pane (`charters.rs`).
-    pub charters: crate::charters::Charters,
+    /// Settings → Profiles, also read by the captain pane (`profiles.rs`).
+    pub profiles: crate::profiles::Profiles,
     pub captain_settings: crate::captain_settings::CaptainSettings,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
@@ -210,7 +210,7 @@ impl Default for App {
             feed: Default::default(),
             settings: Default::default(),
             captain_settings: Default::default(),
-            charters: Default::default(),
+            profiles: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
             reload: Default::default(),
@@ -330,10 +330,10 @@ impl App {
         self.costs.limits_loading = false;
         // The sidebar's allowance counter is always on screen.
         self.load_limits();
-        self.charters.error = None;
-        self.charters.loading = false;
-        // The captain pane shows charters too; the list is small.
-        self.load_charters();
+        self.profiles.error = None;
+        self.profiles.loading = false;
+        // The captain pane shows profiles too; the list is small.
+        self.load_profiles();
         if self.view == View::Settings {
             self.load_settings();
         }
@@ -395,7 +395,7 @@ impl App {
             self.load_settings();
         }
         if event.kind == "settings.changed" || event.kind == "captain.changed" {
-            self.load_charters();
+            self.load_profiles();
         }
         // A finished turn used some allowance: the sidebar reads the limits again (helmd caches
         // them a minute, so a burst of replies costs one read).
@@ -691,8 +691,8 @@ impl App {
                 self.captain_settings.fill(&c, true);
             }
             self.load_captain(&id);
-            if self.charters.list.is_none() {
-                self.load_charters();
+            if self.profiles.list.is_none() {
+                self.load_profiles();
             }
         }
         if let View::Captain(id) = &view {
@@ -702,8 +702,8 @@ impl App {
             self.load_tasks(&id);
             self.load_outputs(&id);
             self.load_artifacts(&id);
-            if self.charters.list.is_none() {
-                self.load_charters();
+            if self.profiles.list.is_none() {
+                self.load_profiles();
             }
         }
         if self.view != view {

@@ -143,20 +143,20 @@ export const CrewModelChoice = MutableStruct({
 }).annotate({ identifier: "CrewModelChoice" });
 export interface CrewModelChoice extends Schema.Schema.Type<typeof CrewModelChoice> {}
 
-/** How a captain got its charter. */
-export const CharterChoiceBy = Schema.Literals(["user", "classifier", "default"]).annotate({
-	identifier: "CharterChoiceBy",
+/** How a captain got its profile. */
+export const ProfileChoiceBy = Schema.Literals(["user", "classifier", "default"]).annotate({
+	identifier: "ProfileChoiceBy",
 });
-export type CharterChoiceBy = typeof CharterChoiceBy.Type;
+export type ProfileChoiceBy = typeof ProfileChoiceBy.Type;
 
-/** Recorded on the captain: how its charter was chosen and why. */
-export const CharterChoice = MutableStruct({
-	by: CharterChoiceBy,
+/** Recorded on the captain: how its profile was chosen and why. */
+export const ProfileChoice = MutableStruct({
+	by: ProfileChoiceBy,
 	/** Plain words, e.g. "classifier: Personal 0.86 (personal side project)". */
 	reason: Schema.String,
 	at: Schema.String,
-}).annotate({ identifier: "CharterChoice" });
-export interface CharterChoice extends Schema.Schema.Type<typeof CharterChoice> {}
+}).annotate({ identifier: "ProfileChoice" });
+export interface ProfileChoice extends Schema.Schema.Type<typeof ProfileChoice> {}
 
 export const Captain = MutableStruct({
 	/** Slug, unique, also the directory name under captains/. */
@@ -186,12 +186,12 @@ export const Captain = MutableStruct({
 	crewAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(CrewModelChoice))),
 	limits: Schema.optionalKey(CaptainLimits),
 	/**
-	 * The charter it sails under (`src/protocol/charters.ts`): whose credentials it, its crew, their
-	 * summaries and side calls use. Absent: `main`, Pi's own login (as before charters existed).
+	 * The profile it uses (`src/protocol/profiles.ts`): whose credentials it, its crew, their
+	 * summaries and side calls use. Absent: `main`, Pi's own login (as before profiles existed).
 	 */
-	charter: Schema.optionalKey(Schema.String),
-	/** How `charter` was chosen and why. */
-	charterChoice: Schema.optionalKey(CharterChoice),
+	profile: Schema.optionalKey(Schema.String),
+	/** How `profile` was chosen and why. */
+	profileChoice: Schema.optionalKey(ProfileChoice),
 	/** The captain's own thread id (`<slug>-captain`). */
 	threadId: Schema.String,
 	state: CaptainState,

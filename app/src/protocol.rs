@@ -382,9 +382,9 @@ pub struct Captain {
     pub crew_models: CrewModels,
     pub thread_id: String,
     pub state: String,
-    /// The charter it sails under (`src/protocol/charters.ts`); `None`: main, Pi's own login.
-    pub charter: Option<String>,
-    pub charter_choice: Option<CharterChoice>,
+    /// The profile it uses (`src/protocol/profiles.ts`); `None`: main, Pi's own login.
+    pub profile: Option<String>,
+    pub profile_choice: Option<ProfileChoice>,
 }
 
 /// Which model each kind of crew work uses.
@@ -396,19 +396,19 @@ pub struct CrewModels {
     pub trivial: ModelRef,
 }
 
-/// How a captain's charter was chosen.
+/// How a captain's profile was chosen.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CharterChoice {
+pub struct ProfileChoice {
     /// "user", "classifier" or "default".
     pub by: String,
     pub reason: String,
 }
 
-/// One stored credential of a charter, without its value.
+/// One stored credential of a profile, without its value.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CharterCredential {
+pub struct ProfileCredential {
     pub provider: String,
     /// "api_key", "oauth" (a subscription login) or "other".
     pub kind: String,
@@ -417,24 +417,24 @@ pub struct CharterCredential {
     pub key_hint: Option<String>,
 }
 
-/// A charter (`charter.list`): a named set of Pi credentials. Never carries secret values.
+/// A profile (`profile.list`): a named set of Pi credentials. Never carries secret values.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CharterInfo {
+pub struct ProfileInfo {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
     pub default: bool,
     pub builtin: bool,
     pub agent_dir: String,
-    pub credentials: Vec<CharterCredential>,
+    pub credentials: Vec<ProfileCredential>,
     pub captains: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CharterListResult {
-    pub charters: Vec<CharterInfo>,
+pub struct ProfileListResult {
+    pub profiles: Vec<ProfileInfo>,
     pub default_id: String,
 }
 
@@ -1233,8 +1233,8 @@ pub struct UsageByCaptain {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct UsageByCharter {
-    pub charter_id: String,
+pub struct UsageByProfile {
+    pub profile_id: String,
     pub name: Option<String>,
     #[serde(flatten)]
     pub totals: UsageTotals,
@@ -1283,7 +1283,7 @@ pub struct UsageSummary {
     pub by_model: Vec<UsageByModel>,
     pub by_captain: Vec<UsageByCaptain>,
     /// Absent from an older helmd.
-    pub by_charter: Vec<UsageByCharter>,
+    pub by_profile: Vec<UsageByProfile>,
     pub by_thread: Vec<UsageByThread>,
     pub thread_count: u64,
     /// "hour" or "day".
@@ -1326,8 +1326,8 @@ pub struct ExtraUsage {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SubscriptionLimits {
-    pub charter_id: String,
-    pub charter_name: Option<String>,
+    pub profile_id: String,
+    pub profile_name: Option<String>,
     pub provider: String,
     pub service: String,
     pub account: Option<String>,

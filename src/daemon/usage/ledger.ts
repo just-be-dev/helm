@@ -18,7 +18,7 @@
  * archived or deleted thread, a rotated log.
  *
  * The last tuple field is the row's billing mode (`billing.ts`), from the credential the provider
- * had in the charter's auth.json when the row was recorded; rows written before it existed get
+ * had in the profile's auth.json when the row was recorded; rows written before it existed get
  * the current one when read.
  *
  * Every row stays in memory, merged by source, hour, model, kind and billing. When the file passes

@@ -1543,8 +1543,8 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         }
         let mut meta = vec![d.captain.model.short()];
         // Which account it runs on, once there is more than one (the picker is in its settings).
-        if s.charters.all().len() > 1 || d.captain.charter.is_some() {
-            meta.push(crate::charters::captain_charter_name(&s.charters, &d.captain));
+        if s.profiles.all().len() > 1 || d.captain.profile.is_some() {
+            meta.push(crate::profiles::captain_profile_name(&s.profiles, &d.captain));
         }
         if let Some(dir) = &d.captain.project_dir {
             meta.push(dir.clone());

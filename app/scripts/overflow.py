@@ -11,7 +11,7 @@ ALLOW = [
     ("*", "column-header", "*"),
     ("*", "splitter", "*"),
     ("*", "radio-group", "Range"),  # Costs range tabs: a segmented control wider than a narrow pane
-    ("*", "radio-group", "Provider"),  # Charters provider tabs, same
+    ("*", "radio-group", "Provider"),  # Profiles provider tabs, same
     ("viewer", "image", "*"),       # the image viewer's zoomed image is clipped by design
     ("icon", "*", "*"),             # the icon scene is a drawing, not UI
 ]

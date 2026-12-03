@@ -10,7 +10,7 @@
 
 import { invalidParams } from "../../protocol/errors.ts";
 import { isUsageRange } from "../../protocol/usage.ts";
-import { readCharters } from "../../store/charters.ts";
+import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { BillingResolver } from "./billing.ts";
 import { UsageLedger } from "./ledger.ts";
@@ -38,7 +38,7 @@ export interface UsagePluginOptions {
 export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const env = options.env ?? process.env;
-		const resolver = new BillingResolver(ctx.paths, env, (captainId) => ctx.store.getCaptain(captainId)?.charter);
+		const resolver = new BillingResolver(ctx.paths, env, (captainId) => ctx.store.getCaptain(captainId)?.profile);
 		const ledger = new UsageLedger(ctx.paths, {
 			threadRole: (_captainId, threadId) => ctx.store.getThread(threadId)?.role,
 			billing: (captainId, model) => resolver.billing(captainId, model),
@@ -88,9 +88,9 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 				throw invalidParams("captainId must be a string");
 			scan();
 			const result = summarize(ledger.rows(), ctx.store, p);
-			const names = new Map(readCharters(ctx.paths).charters.map((c) => [c.id, c.name]));
-			for (const row of result.byCharter ?? []) {
-				const name = names.get(row.charterId);
+			const names = new Map(readProfiles(ctx.paths).profiles.map((c) => [c.id, c.name]));
+			for (const row of result.byProfile ?? []) {
+				const name = names.get(row.profileId);
 				if (name) row.name = name;
 			}
 			return result;

@@ -612,13 +612,13 @@ short note, asked before merging, and had a crew thread merge both branches. Hai
 captain (before the WP7 prompt changes) wrote long replies and decided a question the user had
 reserved; see INTEGRATION.md.
 
-### Charters: per-captain credentials
+### Profiles: per-captain credentials
 
 *Why:* the user runs some captains on a personal Claude subscription and others on a work
-account. A **charter** (`src/protocol/charters.ts`) is a named set of Pi credentials; a captain
-references one by id (`Captain.charter`, with `charterChoice { by, reason, at }`), and its own
-thread, its crew, their compaction summaries and side calls use it. The built-in `main` charter
-is Pi's own agent directory (today's behaviour); a captain without `charter` sails under it, and
+account. A **profile** (`src/protocol/profiles.ts`) is a named set of Pi credentials; a captain
+references one by id (`Captain.profile`, with `profileChoice { by, reason, at }`), and its own
+thread, its crew, their compaction summaries and side calls use it. The built-in `main` profile
+is Pi's own agent directory (today's behaviour); a captain without `profile` uses it, and
 so do Dispatch and its router (Settings' classifier credentials live there, and the terminal
 Dispatch reads them, so moving Dispatch with "the default" would silently break routing).
 
@@ -632,36 +632,42 @@ that `auth.json` under its proper-lockfile lock. `ANTHROPIC_OAUTH_TOKEN` exists 
 token (no refresh), and `--api-key` puts a key on the command line, so neither suits long-lived
 children.
 
-*Storage:* `~/.helm/charters/charters.json` (ids, names, descriptions, `defaultId`; 0600, no
-secrets) and one agent directory per charter, `~/.helm/charters/<id>/` (0700): its own
+*Storage:* `~/.helm/profiles/profiles.json` (ids, names, descriptions, `defaultId`; 0600, no
+secrets) and one agent directory per profile, `~/.helm/profiles/<id>/` (0700): its own
 `auth.json` (0600, Pi's format) plus a symlink to every other entry of the shared agent
-directory except `sessions`, refreshed whenever a child starts (`prepareCharterAgentDir`, real
-files Pi created there are left alone). helmd's charters plugin (`src/daemon/charters/`) writes
+directory except `sessions`, refreshed whenever a child starts (`prepareProfileAgentDir`, real
+files Pi created there are left alone). helmd's profiles plugin (`src/daemon/profiles/`) writes
 keys with the same lock and atomic 0600 write as Settings (`updatePiAuth`). An unreadable
-`charters.json` reads as main only and refuses changes (it would be overwritten).
+`profiles.json` reads as main only and refuses changes (it would be overwritten).
 
-*Children:* the supervisor adds `PI_CODING_AGENT_DIR=<charter dir>` to a thread's environment
-when its captain has a charter other than main, and refuses to start it when that charter no
-longer exists (rather than run on other credentials). `captain.update { charter }` restarts every
+*Compat:* profiles were called charters. On start helmd moves `~/.helm/charters/` to
+`~/.helm/profiles/` (renaming `charters.json` and its `charters` list) unless `profiles/` exists;
+captain records and old `captain.changed` lines with `charter`/`charterChoice` read as
+`profile`/`profileChoice` (`renameLegacyProfileFields`), and `helm charter …`/`--charter` remain
+hidden aliases.
+
+*Children:* the supervisor adds `PI_CODING_AGENT_DIR=<profile dir>` to a thread's environment
+when its captain has a profile other than main, and refuses to start it when that profile no
+longer exists (rather than run on other credentials). `captain.update { profile }` restarts every
 thread of the captain before its next run. `thread.release` returns the same `env` to `helm open`.
 
-*Methods:* `charter.list` (Dispatch, CLI; descriptions and credential kinds only),
-`charter.create|update|delete|setDefault|setCredentials|login` (CLI only: the `helm` command and
+*Methods:* `profile.list` (Dispatch, CLI; descriptions and credential kinds only),
+`profile.create|update|delete|setDefault|setCredentials|login` (CLI only: the `helm` command and
 the app). Captains and crew can call none of them, and `captain.update` is not theirs either, so
-an agent can neither read credentials nor move itself to another account. `charter.login`
+an agent can neither read credentials nor move itself to another account. `profile.login`
 prepares the directory and answers `{ env, args: ["auth","login",provider] }`; the CLI runs Pi
-with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`) on `helm charter login`. Changes publish
-`settings.changed { fields: ["charter:<id>"] }`.
+with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`) on `helm profile login`. Changes publish
+`settings.changed { fields: ["profile:<id>"] }`.
 
-*Choosing for a new captain* (`decideCharter`, `pickCharter`; Dispatch's
-`extension/dispatch/charter-choice.ts`): an explicit charter first; else, with more than one
-described charter, one call to the router's classifier (`RouteClassifier.choose`, a `choice`
-question over charter ids with the captain's name, purpose and first message); the top charter
-at ≥ 0.5 wins, else the default; no classifier means the default. Dispatch passes `charter` and
-`charterChoice` to `captain.create`; helmd validates and records them, and applies the default
+*Choosing for a new captain* (`decideProfile`, `pickProfile`; Dispatch's
+`extension/dispatch/profile-choice.ts`): an explicit profile first; else, with more than one
+described profile, one call to the router's classifier (`RouteClassifier.choose`, a `choice`
+question over profile ids with the captain's name, purpose and first message); the top profile
+at ≥ 0.5 wins, else the default; no classifier means the default. Dispatch passes `profile` and
+`profileChoice` to `captain.create`; helmd validates and records them, and applies the default
 itself when none is given (the CLI's `helm send` auto-create). With only main, nothing is recorded.
 
-*Usage:* `usage.summary.byCharter` groups each captain's rows under its current charter, the
+*Usage:* `usage.summary.byProfile` groups each captain's rows under its current profile, the
 Dispatch and classifier under main.
 
 ## Crew threads
@@ -1508,7 +1514,7 @@ nothing for it.
   is archived or the digest changes.
 - **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
   with no tools, skills, context files or thinking, the summary instructions as
-  `--append-system-prompt`, under the captain's charter, with `pi.extraArgs`. Extensions stay on
+  `--append-system-prompt`, under the captain's profile, with `pi.extraArgs`. Extensions stay on
   (with `HELM_ROLE` cleared) because a provider can come from one (`pi-sub-anthropic`): with
   `--no-extensions` Pi reports such a model as not found. That error names the setting
   (`recentWork.model` or `compaction.model`). Its session goes to
@@ -1663,7 +1669,7 @@ Dispatch and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answe
 CLI), `needsYou.history` (Dispatch, CLI, a captain for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `dispatch.*` (WP10, below), `settings.get|setCredentials`,
-`charter.list|create|update|delete|setDefault|setCredentials|login` ("Charters" above),
+`profile.list|create|update|delete|setDefault|setCredentials|login` ("Profiles" above),
 `daemon.restart { whenIdle?, drain?, at?, graceMinutes?, cancel? }` (Dispatch and CLI), `activity.get|subscribe|unsubscribe`,
 `usage.summary|limits` (Dispatch and CLI).
 
@@ -1759,7 +1765,7 @@ sources. The ledger is rewritten (atomically) to one line per source when it pas
 
 *Billing mode:* each row is also tagged with how its calls are paid for (`UsageBilling`,
 `src/daemon/usage/billing.ts`): `subscription` when the provider's credential in the captain's
-charter's auth.json is an `oauth` login (a Claude subscription, `pi-sub-anthropic`; OpenRouter's
+profile's auth.json is an `oauth` login (a Claude subscription, `pi-sub-anthropic`; OpenRouter's
 login mints a metered key, so it counts as `api`), `api` for an `api_key` credential, `other` with
 no stored credential (an environment variable, models.json). The tag is the ledger tuple's tenth
 field; rows written before it are resolved when read. Summaries carry `total.subscriptionUsd`,
@@ -1770,7 +1776,7 @@ shown as "API-equivalent, covered by subscription" and not real spend. `Thread.u
 read "$0.20 API + $3.90 sub".
 
 *Subscription allowance:* `usage.limits { refresh? }` (Dispatch and CLI,
-`src/daemon/usage/limits.ts`) finds every Claude subscription login in every charter's auth.json
+`src/daemon/usage/limits.ts`) finds every Claude subscription login in every profile's auth.json
 (`oauth` credentials of `anthropic`, or holding an `sk-ant-oat` token) and asks
 `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
 undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,

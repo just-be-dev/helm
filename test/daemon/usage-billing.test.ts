@@ -92,7 +92,7 @@ describe("usage billing: which credential paid", () => {
 		assert.equal(providerOf("bare"), "bare");
 	});
 
-	it("re-reads a charter's auth.json when it changes", () => {
+	it("re-reads a profile's auth.json when it changes", () => {
 		const { home, cleanup } = tempHome("helm-bill-");
 		try {
 			const dir = agentDir(home);
@@ -246,7 +246,7 @@ describe("usage limits: Claude subscription allowance", () => {
 			"Main",
 		);
 		assert.deepEqual(
-			logins.map((l) => [l.provider, l.account, l.expires, l.charterName]),
+			logins.map((l) => [l.provider, l.account, l.expires, l.profileName]),
 			[["pi-sub-anthropic", "me@example.com", 5, "Main"]],
 		);
 		assert.equal(claudeLogins({ anthropic: { type: "oauth", access: "any" } }, "main").length, 1);
@@ -274,7 +274,7 @@ describe("usage limits: Claude subscription allowance", () => {
 			assert.equal(r.logins.length, 1);
 			const l = r.logins[0]!;
 			assert.equal(l.status, "ok");
-			assert.equal(l.charterId, "main");
+			assert.equal(l.profileId, "main");
 			assert.equal(l.provider, "pi-sub-anthropic");
 			assert.deepEqual(
 				l.windows.map((w) => [w.label, w.utilization]),
@@ -299,7 +299,7 @@ describe("usage limits: Claude subscription allowance", () => {
 			assert.equal(mock.calls.length, 3, "the cache expires");
 
 			const text = formatSubscriptionLimits(r, Date.parse("2026-11-25T17:00:00Z"));
-			assert.match(text, /^Subscription allowance left\n {2}Claude · charter Main · pi-sub-anthropic\n/);
+			assert.match(text, /^Subscription allowance left\n {2}Claude · profile Main · pi-sub-anthropic\n/);
 			assert.match(text, /5-hour\s+58% left {2}\(42% used, resets in 3h 20m\)/);
 			assert.match(text, /weekly\s+92% left {2}\(8% used, resets in 4d 6h\)/);
 
@@ -374,18 +374,18 @@ describe("usage limits: Claude subscription allowance", () => {
 		}
 	});
 
-	it("covers every charter's logins, once per token", async () => {
+	it("covers every profile's logins, once per token", async () => {
 		const { home, cleanup } = tempHome("helm-lim2-");
 		try {
 			const paths = helmPaths(home);
 			const dir = agentDir(home);
 			const stamp = new Date().toISOString();
 			write(
-				join(home, "charters", "charters.json"),
+				join(home, "profiles", "profiles.json"),
 				JSON.stringify({
 					version: 1,
 					defaultId: "main",
-					charters: [
+					profiles: [
 						{ id: "main", name: "Main", createdAt: stamp, updatedAt: stamp },
 						{ id: "work", name: "Work", createdAt: stamp, updatedAt: stamp },
 						{ id: "copy", name: "Copy", createdAt: stamp, updatedAt: stamp },
@@ -393,10 +393,10 @@ describe("usage limits: Claude subscription allowance", () => {
 				}),
 			);
 			write(
-				join(home, "charters", "work", "auth.json"),
+				join(home, "profiles", "work", "auth.json"),
 				JSON.stringify({ anthropic: { type: "oauth", access: "sk-ant-oat01-work", expires: Date.now() + 60_000 } }),
 			);
-			write(join(home, "charters", "copy", "auth.json"), readFileSync(join(dir, "auth.json"), "utf8"));
+			write(join(home, "profiles", "copy", "auth.json"), readFileSync(join(dir, "auth.json"), "utf8"));
 			const seen: string[] = [];
 			const mock = mockFetch((auth) => {
 				seen.push(auth === `Bearer ${FAKE_TOKEN}` ? "main" : "work");
@@ -407,7 +407,7 @@ describe("usage limits: Claude subscription allowance", () => {
 				fetch: mock.fetch,
 			}).read();
 			assert.deepEqual(
-				r.logins.map((l) => [l.charterId, l.provider, l.windows[0]?.utilization]),
+				r.logins.map((l) => [l.profileId, l.provider, l.windows[0]?.utilization]),
 				[
 					["main", "pi-sub-anthropic", 10],
 					["work", "anthropic", 90],
