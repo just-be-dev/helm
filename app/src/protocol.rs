@@ -1027,6 +1027,35 @@ pub fn details<T: for<'de> Deserialize<'de>>(item: &DispatchItem) -> Option<T> {
 mod tests {
     use super::*;
 
+    /// Every record in test/fixtures/protocol (real `~/.helm` records, scrubbed) deserializes into
+    /// the app's mirror. With test/protocol/schema.test.ts (field names against the schemas) this
+    /// keeps this file in step with src/protocol.
+    fn each_fixture<T: for<'de> Deserialize<'de>>(kind: &str) -> usize {
+        let path = format!("{}/../test/fixtures/protocol/{kind}.jsonl", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut n = 0;
+        for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+            if let Err(e) = serde_json::from_str::<T>(line) {
+                panic!("{kind}.jsonl:{}: {e}", i + 1);
+            }
+            n += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn the_protocol_fixtures_deserialize() {
+        assert!(each_fixture::<HelmEvent>("event") > 0);
+        assert!(each_fixture::<Captain>("captain") > 0);
+        assert!(each_fixture::<Thread>("thread") > 0);
+        assert!(each_fixture::<Task>("task") > 0);
+        assert!(each_fixture::<Digest>("digest") > 0);
+        assert!(each_fixture::<NeedsYouRecord>("needs-you") > 0);
+        assert!(each_fixture::<Artifact>("artifact") > 0);
+        assert!(each_fixture::<OutputFile>("output") > 0);
+        assert!(each_fixture::<WorkSummary>("work-summary") > 0);
+    }
+
     #[test]
     fn a_pending_restart_reads_like_the_terminal_footer() {
         let now = crate::activity::parse_iso_ms("2026-11-24T17:30:00Z").unwrap();
