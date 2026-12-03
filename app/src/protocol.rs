@@ -867,7 +867,7 @@ pub struct ArtifactCommentReply {
 }
 
 impl ArtifactCommentReply {
-    pub fn from_user(&self) -> bool {
+    pub fn by_user(&self) -> bool {
         self.author == ARTIFACT_REPLY_USER
     }
 }

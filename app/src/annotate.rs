@@ -359,7 +359,7 @@ impl Composer {
 
 /// Whether a question waits for an answer: nothing answered it yet, or the user followed up last.
 pub fn waiting(c: &ArtifactComment) -> bool {
-    c.is_question() && c.sent_at.is_some() && c.replies.last().is_none_or(ArtifactCommentReply::from_user)
+    c.is_question() && c.sent_at.is_some() && c.replies.last().is_none_or(ArtifactCommentReply::by_user)
 }
 
 impl Notes {
@@ -731,7 +731,7 @@ impl App {
     pub fn on_artifact_comment(&mut self, event: &HelmEvent) {
         let (Some(captain_id), Some(artifact_id), Some(c)) = (&event.captain_id, &event.artifact_id, &event.comment) else { return };
         let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
-        let answered = c.replies.last().is_some_and(|r| !r.from_user());
+        let answered = c.replies.last().is_some_and(|r| !r.by_user());
         if answered && notes.current.as_deref() != Some(c.id.as_str()) && !notes.unread.contains(&c.id) {
             notes.unread.push(c.id.clone());
         }
@@ -740,9 +740,7 @@ impl App {
             .comments
             .iter()
             .find(|x| x.id == c.id)
-            .map(|x| {
-                x.replies.iter().filter(|r| r.id == "pending" && !c.replies.iter().any(|s| s.from_user() && s.text == r.text)).cloned().collect()
-            })
+            .map(|x| x.replies.iter().filter(|r| r.id == "pending" && !c.replies.iter().any(|s| s.by_user() && s.text == r.text)).cloned().collect())
             .unwrap_or_default();
         let mut c = c.clone();
         c.replies.extend(pending);
@@ -1143,7 +1141,7 @@ fn when(at: &str) -> String {
 
 /// Who wrote a reply: "You", or the thread that answered.
 fn author(s: &App, cm: &ArtifactComment, r: &ArtifactCommentReply) -> String {
-    if r.from_user() {
+    if r.by_user() {
         return "You".into();
     }
     let captain = cm.sent_to.as_ref().map_or("", |t| t.captain_id.as_str());
@@ -1163,7 +1161,7 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
             .child(text(author(s, cm, r)).font(k.ty.small_medium).color(k.c.text_muted).truncate().shrink())
             .child(el_grow())
             .child(text(if pending { "sending…".to_string() } else { when(&r.at) }).font(k.ty.small).color(k.c.text_faint).nowrap());
-        let body = if r.from_user() {
+        let body = if r.by_user() {
             ui::para(text(r.text.clone()).font(k.ty.ui).color(k.c.text_base))
         } else {
             crate::links::markdown(r.text.clone())
@@ -1172,7 +1170,7 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
                 .build(k)
         };
         let mut m = col().key(format!("{key}-reply-{}", r.id)).w_full().gap(2.0).child(head).child(body);
-        if !r.from_user() {
+        if !r.by_user() {
             m = m.pl(8.0).border_sides([0.0, 0.0, 0.0, 2.0], k.c.icon_accent);
         }
         c = c.child(m);
