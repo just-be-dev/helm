@@ -2080,6 +2080,43 @@ renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`,
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
 
+## The browser extension
+
+A side panel in Chrome (or Arc, Brave, Edge) for the captain that owns the page you are looking
+at: point at elements, say what should change, and the captain gets the URL, the elements'
+selectors, text, styles and source location, and the page's recent console errors.
+
+**Install** (once, and again after `git pull`):
+
+```sh
+helm browser install
+```
+
+It registers the native messaging host `dev.helm.browser` with every Chromium browser it finds
+(Chrome always), builds the extension into `browser/dist` of the Helm checkout, and prints the
+steps: open `chrome://extensions`, turn on Developer mode, **Load unpacked** →
+`<checkout>/browser/dist`. The extension's id is always `kekaopemlgfhfhmdakkmhfgiaeimkebj`. After
+an update press reload on its card. `helm browser status` shows what is registered;
+`helm browser uninstall` removes it (remove the extension at `chrome://extensions`).
+
+**Use.** Pin Helm from the puzzle menu and click it to open the side panel. It picks the captain
+by the page:
+
+- a site listed in a captain's deployments (`digest.deployment`, shown in the digest),
+- a `localhost` dev server running in a captain's project directory, one of its crew worktrees,
+  or a monorepo that contains the project,
+- a `file://` page inside a project directory.
+
+The line under the captain says why; the ★ marks matches. Pick another captain from the list and
+Helm remembers it for that origin ("Use the match" undoes it). **⌖ Pick elements** lets you click
+elements on the page (click again to unpick, Enter to finish, Esc to cancel); they show as pills
+above the input. **⌘↵** sends. "Page context" adds the URL, title and picked elements,
+"Console errors" the page's last errors, "Screenshot" the visible tab as an image. The message
+arrives as yours, like one typed in Dispatch or the app, and the reply shows in the panel.
+
+If the panel says "native host missing", run `helm browser install` again. `mise run
+browser:e2e` runs the end-to-end smoke test (Chrome for Testing, a test helmd, no model calls).
+
 ## Restarting helmd
 
 `helmd` loads its code when it starts, so new code (a merge, a `git pull`, an upgrade) goes live

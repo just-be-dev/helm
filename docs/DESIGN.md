@@ -1889,6 +1889,86 @@ rune-kit's shell with the OpenCode theme:
   overrides). Every app build has Rune's headless tooling and scenes with sample data
   (`mise run app:snap`) so its look is checked without helmd.
 
+## Browser extension
+
+A Chrome (MV3) extension that talks to the captain that owns the web page in the current tab,
+from a side panel: the captain's state, headline and needs-you items, the recent conversation,
+and a composer that sends with the page's context. Chromium browsers (Arc, Brave, Edge, Vivaldi,
+Chrome for Testing) work the same; Firefox is out of scope.
+
+**Pieces.**
+
+| Path | Runs in | Does |
+| --- | --- | --- |
+| `browser/manifest.json`, `browser/static/` | Chrome | MV3 manifest (pinned `key`, so the id is always `kekaopemlgfhfhmdakkmhfgiaeimkebj`), side panel HTML/CSS |
+| `browser/src/sidepanel.ts` | side panel | UI; talks to the native host over `chrome.runtime.connectNative` (`native.ts`) |
+| `browser/src/picker.ts` | page, main world, on demand | element picker (`chrome.scripting`), selectors (`selector.ts`), styles, framework source hints |
+| `browser/src/console-hook.ts` | page, main world, document_start | keeps the last 20 console errors, exceptions, rejections |
+| `browser/src/context.ts` | side panel | the `[browser]` context block put before the user's text |
+| `src/browser/` | Node (native host) | framing, the host (`host.ts`), tab matching (`match.ts`), dev server lookup (`ports.ts`), the panel↔host messages (`messages.ts`) |
+| `src/cli/browser.ts` | CLI | `helm browser install|uninstall|status` |
+
+**Connection.** No port is opened: Chrome starts the native host `dev.helm.browser` (a
+`/bin/sh` wrapper at `<HELM_HOME>/browser/native-host` that runs `src/browser/main.ts` with Node)
+when the panel connects, and stops it when the panel closes. Frames are Chrome's: a 4-byte
+little-endian length, then UTF-8 JSON (host → browser at most 1 MiB; browser → host accepted up
+to 64 MiB, for screenshots). The host connects to helmd as a `cli` client (`helm-browser`),
+starting helmd unless the user stopped it on purpose. The wrapper unsets `HELM_ROLE`,
+`HELM_TOKEN`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID` and `HELM_SOCKET` (a browser launched from a
+Helm session would otherwise pose as that child) and exports what `helm browser install` saw.
+The manifest's `allowed_origins` lists only the pinned extension id.
+
+**Panel ↔ host messages** (`src/browser/messages.ts`, requests carry an `id`): `hello`,
+`captains`, `match { url }`, `captain { captainId, limit? }` (summary, needs-you, conversation from
+`thread.read`), `send { captainId, text, messageId?, images? }` (`captain.send` with
+`fromUser: true`: the message is the user's), `subscribe` (then `{ push: "event" }` for
+`captain.message`, `captain.reply`, `captain.changed`, `digest.changed`, `thread.state`, and
+`{ push: "status" }` when helmd drops or returns). The panel shows a pushed `captain.reply` at once
+and drops it when the transcript has it.
+
+**Which captain.** `matchTab` scores every captain and the best wins:
+
+1. `deployment`: the page's origin (`www.` ignored) equals one of the captain's
+   `digest.deployments`; a longer matching path prefix wins (two GitHub Pages sites on one host).
+2. `worktree`: a localhost page whose dev server runs in `<HELM_HOME>/worktrees/<captain>/…`.
+3. `projectDir`: the dev server's directory (or a `file://` page) is inside the captain's
+   project dir; the deepest project dir wins.
+4. `projectParent`: the dev server runs from a directory containing the project dir (a monorepo
+   root); weakest.
+
+The host finds a localhost port's server with `lsof -nP -iTCP:<port> -sTCP:LISTEN` and the
+process's cwd (`/proc/<pid>/cwd` on Linux); any failure leaves the port alone, unmatched. The user
+can pick any captain; a choice other than the match is remembered per origin in
+`chrome.storage.local`.
+
+**What is sent.** The typed text, after a compact block when "Page context" is on:
+
+```
+[browser] The user is looking at this page:
+- URL: http://localhost:5173/settings
+- Title: Settings
+- Viewport: 1280×800
+Elements they picked (1):
+1. `#save`
+   <button id="save" class="btn primary">, 131×41 at (270, 322)
+   text: "Save changes"
+   source: component SaveButton at src/Form.tsx:42:7
+   styles: background-color: …; color: …; padding: 9px 18px
+   html: <button id="save" class="btn primary">Save changes</button>
+Recent console errors (1):
+- error: Failed to load /api/plan: 500
+```
+
+Selectors prefer a unique `#id`, then a unique test/name attribute, then a short
+`tag.class:nth-of-type` path up to the nearest anchor; generated ids and classes (CSS modules,
+emotion, React `useId`, hashes) are skipped. `source` comes from `data-source*`/inspector
+attributes or React (`_debugSource`), Vue (`__file`) and Svelte (`__svelte_meta`) dev builds. Text
+is cut at 160 characters, HTML at 600, console errors to the last 5. A screenshot (off by
+default) is `chrome.tabs.captureVisibleTab`, sent as an image with `captain.send` (see "Images").
+
+**Not in the first version:** Firefox; a store-published extension; screenshots of one element;
+network errors; streaming partial replies; answering needs-you items from the panel.
+
 ## Configuration
 
 `~/.helm/config.json`, all optional:

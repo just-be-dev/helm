@@ -69,6 +69,10 @@ depends = ["typecheck", "lint", "test", "format:check", "browser:check"]
 description = "Build the browser extension into browser/dist (load it unpacked; `helm browser install`)"
 run = "node scripts/browser-build.ts"
 
+[tasks."browser:e2e"]
+description = "End-to-end smoke test of the extension: Chrome for Testing + a test helmd, no model calls; screenshots to $TMPDIR/helm-browser-e2e"
+run = "node scripts/browser-e2e.ts"
+
 [tasks."browser:check"]
 description = "Typecheck the browser extension (DOM + chrome types) and build it to a temp dir"
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]

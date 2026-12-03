@@ -18,9 +18,14 @@ interface Tab {
 	title: string;
 }
 
-interface PendingMessage {
-	messageId: string;
+/** A message sent from the panel, or a reply pushed by helmd, shown until the transcript has it. */
+interface LiveItem {
+	role: "user" | "captain";
 	text: string;
+	timestamp: string;
+	messageId?: string;
+	/** For sent messages: "sending" until helmd took it. */
+	status?: "sending" | "sent";
 	failed?: string;
 }
 
@@ -53,11 +58,11 @@ const state: {
 	captain?: CaptainSummary;
 	needsYou: DigestItem[];
 	conversation: ConversationItem[];
-	pending: PendingMessage[];
+	live: LiveItem[];
 	picked: PickedElement[];
 	picking: boolean;
 	subscribed: boolean;
-} = { captains: [], needsYou: [], conversation: [], pending: [], picked: [], picking: false, subscribed: false };
+} = { captains: [], needsYou: [], conversation: [], live: [], picked: [], picking: false, subscribed: false };
 
 const link = new NativeLink({
 	onPush: (push) => onPush(push),
@@ -111,9 +116,22 @@ async function saveOverride(url: string, captainId: string | undefined): Promise
 
 // --- loading ---
 
+/**
+ * The page the panel is about: the active tab of the panel's window. When the panel page is open
+ * as a tab of its own (popped out, or in the E2E smoke test), the most recently used web page tab.
+ */
 async function currentTab(): Promise<Tab | undefined> {
-	const win = await chrome.windows.getCurrent();
-	const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+	const self = await chrome.tabs.getCurrent();
+	let tab: chrome.tabs.Tab | undefined;
+	if (self) {
+		const tabs = await chrome.tabs.query({});
+		tab = tabs
+			.filter((t) => t.id !== self.id && t.url && !t.url.startsWith("chrome-extension:"))
+			.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+	} else {
+		const win = await chrome.windows.getCurrent();
+		[tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+	}
 	if (!tab?.id || tab.url === undefined) return undefined;
 	return { id: tab.id, windowId: tab.windowId, url: tab.url, title: tab.title ?? "" };
 }
@@ -150,7 +168,7 @@ async function loadTab(): Promise<void> {
 
 async function selectCaptain(captainId: string | undefined): Promise<void> {
 	if (captainId !== state.captainId) {
-		state.pending = [];
+		state.live = [];
 		state.conversation = [];
 	}
 	state.captainId = captainId;
@@ -176,14 +194,20 @@ async function refreshCaptain(): Promise<void> {
 		state.captain = r.captain;
 		state.needsYou = r.needsYou;
 		state.conversation = r.conversation;
-		// A pending message shows until the transcript has it (its text, which ends with what was typed).
-		state.pending = state.pending.filter(
-			(p) => p.failed || !r.conversation.some((c) => c.role === "user" && c.text.trim().endsWith(p.text.trim())),
-		);
+		state.live = state.live.filter((item) => item.failed || !inTranscript(item, r.conversation));
 		render();
 	} catch (error) {
 		showError((error as Error).message);
 	}
+}
+
+/** Whether the transcript has caught up with a live item (pushed replies are cut, sent text may gain a prefix). */
+function inTranscript(item: LiveItem, conversation: ConversationItem[]): boolean {
+	const text = item.text.trim().replace(/…$/, "");
+	return conversation.some(
+		(c) =>
+			c.role === item.role && (item.role === "user" ? c.text.trim().endsWith(text) : c.text.trim().startsWith(text)),
+	);
 }
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -207,6 +231,11 @@ function onPush(push: BrowserPush): void {
 		return;
 	}
 	if (!("captainId" in event) || event.captainId !== state.captainId) return;
+	if (event.type === "captain.reply" && event.text.trim()) {
+		const item: LiveItem = { role: "captain", text: event.text, timestamp: event.time };
+		if (!inTranscript(item, state.conversation)) state.live.push(item);
+		renderConversation();
+	}
 	if (event.type === "thread.state") {
 		if (state.captain && event.threadId === state.captain.threadId) {
 			state.captain.state = event.state;
@@ -321,8 +350,17 @@ function renderConversation(): void {
 	for (const item of state.conversation) {
 		box.append(messageNode(item.role, item.text, `${item.role === "user" ? "You" : name} · ${time(item.timestamp)}`));
 	}
-	for (const p of state.pending) {
-		box.append(messageNode("user", p.text, p.failed ? `Not sent: ${p.failed}` : "You · sending…", "pending"));
+	for (const item of state.live) {
+		if (item.role === "captain") {
+			box.append(messageNode("captain", item.text, `${name} · ${time(item.timestamp)}`));
+			continue;
+		}
+		const meta = item.failed
+			? `Not sent: ${item.failed}`
+			: item.status === "sending"
+				? "You · sending…"
+				: `You · ${time(item.timestamp)}`;
+		box.append(messageNode("user", item.text, meta, item.status === "sending" || item.failed ? "pending" : ""));
 	}
 	if (state.captain?.state === "running") {
 		const p = document.createElement("p");
@@ -330,13 +368,13 @@ function renderConversation(): void {
 		p.textContent = `${name} is working…`;
 		box.append(p);
 	}
-	if (state.conversation.length === 0 && state.pending.length === 0) {
+	if (state.conversation.length === 0 && state.live.length === 0) {
 		const p = document.createElement("p");
 		p.className = "empty";
 		p.textContent = "No messages yet.";
 		box.append(p);
 	}
-	if (atBottom || state.pending.length > 0) box.scrollTop = box.scrollHeight;
+	if (atBottom || state.live.length > 0) box.scrollTop = box.scrollHeight;
 }
 
 function renderPicked(): void {
@@ -446,8 +484,14 @@ async function send(): Promise<void> {
 		}
 	}
 	const text = composeMessage(context, typed || "(see the picked elements)");
-	const pending: PendingMessage = { messageId: crypto.randomUUID(), text };
-	state.pending.push(pending);
+	const pending: LiveItem = {
+		role: "user",
+		text,
+		timestamp: new Date().toISOString(),
+		messageId: crypto.randomUUID(),
+		status: "sending",
+	};
+	state.live.push(pending);
 	els.input.value = "";
 	state.picked = [];
 	renderPicked();
@@ -459,6 +503,8 @@ async function send(): Promise<void> {
 			messageId: pending.messageId,
 			...(images.length ? { images } : {}),
 		});
+		pending.status = "sent";
+		renderConversation();
 		scheduleRefresh();
 	} catch (error) {
 		pending.failed = error instanceof HostError ? error.message : String(error);
