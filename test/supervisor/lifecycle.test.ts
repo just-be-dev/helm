@@ -63,7 +63,11 @@ describe("supervisor: captains, threads, reports", () => {
 
 		await rejects(h.client.request("captain.create", { name: "Other", purpose: "x", alias: "bd" }), ErrorCode.Conflict);
 		await rejects(h.client.request("captain.create", { name: "Board", purpose: "x", id: "board" }), ErrorCode.Conflict);
-		const second = await h.client.request("captain.create", { name: "Board", purpose: "Another." });
+		// A name that is another captain's name, alias or id (any case) would make `@board` ambiguous.
+		for (const name of ["Board", "board", "BD"])
+			await rejects(h.client.request("captain.create", { name, purpose: "x" }), ErrorCode.Conflict);
+		// A new name whose slug is taken gets the next free id.
+		const second = await h.client.request("captain.create", { name: "Board!", purpose: "Another." });
 		assert.equal(second.captain.id, "board-2");
 	});
 

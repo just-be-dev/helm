@@ -94,6 +94,7 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 				}
 			} catch (error) {
 				outcome = `refused: ${(error as Error).message}`;
+				observe("reach", "refused");
 			}
 			const captains: Stored[] = h.ctx.store
 				.listCaptains({})
@@ -157,12 +158,12 @@ const op = (kind: Op["kind"], name: number, alias = 0, target = 0): Op => ({ kin
 
 const histories = {
 	arbitrary,
-	states: ["several", "rename"],
+	states: ["several", "rename", "refused"],
 	runs: 25,
 	fixedSeeds: [61],
 	bases: 1,
 	constructed: [
-		{ name: "the same name twice", enters: ["several"], build: (): History => [op("create", 0), op("create", 0)] },
+		{ name: "the same name twice", enters: ["refused"], build: (): History => [op("create", 0), op("create", 0)] },
 		{
 			name: "a rename onto another's name",
 			enters: ["several", "rename"],
