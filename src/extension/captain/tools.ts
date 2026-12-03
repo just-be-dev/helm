@@ -3,12 +3,6 @@
  * knows about each operation, so they say when and why to use it, not only what it does.
  */
 
-import {
-	HISTORY_READ_TOOL_NAME,
-	HISTORY_SEARCH_TOOL_NAME,
-	historyRead,
-	historySearch,
-} from "../shared/history-tools.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
@@ -16,9 +10,9 @@ import type {
 	DigestDoneParams,
 	ScheduleSetParams,
 	ThreadReadParams,
+	ThreadSendParams,
 	ThreadStartParams,
 } from "../../protocol/methods.ts";
-import { formatTaskList, type Task, type TaskPlanItem, type TaskUpdateParams } from "../../protocol/tasks.ts";
 import {
 	CREW_KINDS,
 	DELIVERY_MODES,
@@ -35,9 +29,21 @@ import {
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
+import {
+	formatTaskList,
+	type Task,
+	type TaskPlanItem,
+	type TaskUpdateParams,
+	taskEffortText,
+} from "../../protocol/tasks.ts";
+import {
+	HISTORY_READ_TOOL_NAME,
+	HISTORY_SEARCH_TOOL_NAME,
+	historyRead,
+	historySearch,
+} from "../shared/history-tools.ts";
 import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
-import { NOTES_TOOL_NAME, notesTool } from "./notes.ts";
 import {
 	describeDelivery,
 	formatCaptainInfo,
@@ -52,6 +58,7 @@ import {
 	formatThreadRead,
 	MAX_TOOL_OUTPUT,
 } from "./format.ts";
+import { NOTES_TOOL_NAME, notesTool } from "./notes.ts";
 import { type ClientSource, callHelm, clip, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
 
 /** What the tools need from the extension: the shared client and the captain's id. */
@@ -93,10 +100,11 @@ To start a planned task (task_plan), pass its \`taskId\`: the thread gets the ta
 
 The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, what to work on (files, modules, documents), what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
 
-\`kind\` picks the model from your crew policy: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Use the cheapest kind that will do the job well.
+\`kind\` picks a default model and thinking level: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Or choose \`model\` and \`thinking\` yourself from your crew model list (in your instructions); a model not on it, or thinking above its cap, is refused. A planned task's own model and thinking apply unless you pass others. Pick the cheapest model and lowest thinking that will do the job well; if it fails, move the thread to a stronger model with crew_send \`model\` rather than starting on the top model.
 
 In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. A \`cwd\` inside any git repository (another repository included) likewise gets its own worktree of that repository. Without a project or \`cwd\`, it gets an empty scratch directory. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
-		promptSnippet: "Start a crew thread for one piece of work (complete task brief, kind picks the model)",
+		promptSnippet:
+			"Start a crew thread for one piece of work (complete task brief; kind, or model + thinking from your list)",
 		parameters: Type.Object({
 			taskId: Type.Optional(Type.String({ description: 'A planned task to start, e.g. "helm-41" (see task_list).' })),
 			force: Type.Optional(
@@ -117,12 +125,13 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			),
 			model: Type.Optional(
 				Type.String({
-					description: 'Explicit model "provider/id", only when your rules or the user ask for one. Overrides `kind`.',
+					description: 'Model "provider/id" from your crew model list. Overrides `kind` and the task\'s model.',
 				}),
 			),
 			thinking: Type.Optional(
 				stringEnum(THINKING_LEVELS, {
-					description: "Thinking level. Default by kind: coding medium, simple low, trivial off.",
+					description:
+						"Thinking level, within the model's cap. Default: the task's, else by kind: coding medium, simple low, trivial off (capped).",
 				}),
 			),
 			worktree: Type.Optional(
@@ -180,20 +189,38 @@ function crewSend(ctx: CaptainToolContext) {
 - \`queue\` (default): delivered when its current run finishes.
 - \`steer\`: delivered into the current run after the tool calls in progress. Use it for a correction it should apply right away.
 - \`interrupt\`: abort the current run and start over with this message. Use it only when the thread is going the wrong way.
-An idle thread starts a turn in every mode. Every message wakes the thread and produces another report to you, so send one only when you want it to act.`,
+An idle thread starts a turn in every mode. Every message wakes the thread and produces another report to you, so send one only when you want it to act.
+
+\`model\` and \`thinking\` move the thread to another model or thinking level from your crew model list, from its next run on, keeping its conversation: use it when a cheaper model failed or got stuck, instead of starting a fresh thread on a stronger one.`,
 		promptSnippet: "Message a crew thread (answer, correction, or follow-up work)",
 		parameters: Type.Object({
 			threadId: threadIdParam,
 			message: Type.String({ description: "The message. Self-contained: say what you want and why." }),
 			mode: Type.Optional(stringEnum(DELIVERY_MODES, { description: "queue (default), steer, or interrupt." })),
+			model: Type.Optional(
+				Type.String({ description: 'Run on this model "provider/id" (from your crew model list) from now on.' }),
+			),
+			thinking: Type.Optional(
+				stringEnum(THINKING_LEVELS, {
+					description: "Run at this thinking level (within the model's cap) from now on.",
+				}),
+			),
 		}),
 		async execute(_id, params) {
-			const result = await callHelm(ctx.client, "thread.send", {
+			const request: ThreadSendParams = {
 				threadId: params.threadId,
 				text: params.message,
 				mode: params.mode ?? "queue",
-			});
-			return textResult(`Sent to ${result.threadId}. ${describeDelivery(result.delivery)}`, result);
+			};
+			if (params.model) {
+				const model = parseModelRef(params.model);
+				if (!model) throw new Error(`model must look like "provider/id", got "${params.model}"`);
+				request.model = model;
+			}
+			if (params.thinking) request.thinking = params.thinking;
+			const result = await callHelm(ctx.client, "thread.send", request);
+			const moved = params.model || params.thinking ? " It runs on the new model/thinking from its next run." : "";
+			return textResult(`Sent to ${result.threadId}. ${describeDelivery(result.delivery)}${moved}`, result);
 		},
 	});
 }
@@ -303,7 +330,15 @@ const taskPlanItemSchema = Type.Object({
 		description:
 			"The complete brief the task's thread will get, as for crew_start: goal, what to work on, what done means, how to verify, what to report.",
 	}),
-	kind: Type.Optional(stringEnum(CREW_KINDS, { description: "Kind of work (picks the model when it starts)." })),
+	kind: Type.Optional(
+		stringEnum(CREW_KINDS, { description: "Kind of work (picks the default model and thinking when it starts)." }),
+	),
+	model: Type.Optional(
+		Type.String({ description: 'Model "provider/id" from your crew model list; crew_start taskId uses it.' }),
+	),
+	thinking: Type.Optional(
+		stringEnum(THINKING_LEVELS, { description: "Thinking level within the model's cap; crew_start taskId uses it." }),
+	),
 	blockedBy: Type.Optional(
 		Type.Array(Type.String(), {
 			description: "Tasks this one needs done first: ids of existing tasks, or keys of tasks in this plan.",
@@ -318,6 +353,8 @@ function taskPlan(ctx: CaptainToolContext) {
 		label: "Plan tasks",
 		description: `Add tasks to your plan, many in one call: one task per piece of work a single crew thread can finish, each with a complete brief, and \`blockedBy\` where one piece needs another's result. Nothing starts: start ready tasks with crew_start taskId when you choose. The user sees your tasks, including the ones not started, so the plan is how they follow a large project.
 
+Give each task the cheapest \`model\` and lowest \`thinking\` from your crew model list that will do it well (or just a \`kind\`); crew_start taskId uses them. Choices off the list are refused.
+
 Use \`key\` to let tasks of the same plan depend on each other before they have ids. Dependency cycles, self-dependencies and other captains' tasks are refused; nothing is created then. Returns the new ids and which tasks are ready now.`,
 		promptSnippet: "Plan work as tasks with dependencies (nothing starts until crew_start taskId)",
 		parameters: Type.Object({ tasks: Type.Array(taskPlanItemSchema, { minItems: 1 }) }),
@@ -328,7 +365,7 @@ Use \`key\` to let tasks of the same plan depend on each other before they have 
 			});
 			const lines = result.tasks.map(
 				(t) =>
-					`${t.id} "${t.title}"${t.blockedBy.length > 0 ? ` after ${t.blockedBy.join(", ")}` : ""}${result.ready.includes(t.id) ? " (ready)" : ""}`,
+					`${t.id} "${t.title}"${taskEffortText(t) ? ` [${taskEffortText(t)}]` : ""}${t.blockedBy.length > 0 ? ` after ${t.blockedBy.join(", ")}` : ""}${result.ready.includes(t.id) ? " (ready)" : ""}`,
 			);
 			const ready = result.ready.length > 0 ? `Ready now: ${result.ready.join(", ")}.` : "None is ready yet.";
 			return textResult(`Planned ${result.tasks.length} task(s):\n${lines.join("\n")}\n${ready}`, result);
@@ -365,7 +402,7 @@ function taskUpdate(ctx: CaptainToolContext) {
 - \`status: "done"\`: you accept the work (verified, and merged if your rules say so). Archives its thread, keeping the worktree. Only done tasks unblock the tasks that wait on them; the result lists what became ready.
 - \`status: "cancelled"\`: no longer needed; stops and archives its thread. Tasks blocked by it stay blocked: re-plan them.
 - \`status: "pending"\`: reopen a done or cancelled task that never started.
-- Edit \`title\`, \`brief\`, \`kind\`, \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
+- Edit \`title\`, \`brief\`, \`kind\`, \`model\`, \`thinking\` (from your crew model list; "" clears them), \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
 - \`outcome\`: one line on what came of it, with done or cancelled.
 - \`digest: true\` (with \`status: "done"\` and an \`outcome\`): also put the outcome on top of your digest's done list, linked to the task's thread (and \`link\`, if given), so no separate digest_done call is needed.`,
 		promptSnippet: "Mark a task done or cancelled, or edit it and its dependencies",
@@ -376,6 +413,10 @@ function taskUpdate(ctx: CaptainToolContext) {
 			title: Type.Optional(Type.String()),
 			brief: Type.Optional(Type.String({ description: "A new complete brief (only before it starts matters)." })),
 			kind: Type.Optional(stringEnum(CREW_KINDS)),
+			model: Type.Optional(Type.String({ description: 'Model "provider/id" for its thread, or "" to clear it.' })),
+			thinking: Type.Optional(
+				stringEnum([...THINKING_LEVELS, ""] as const, { description: 'Thinking level, or "" to clear it.' }),
+			),
 			parent: Type.Optional(Type.String({ description: 'A task id, or "" to remove the parent.' })),
 			addBlockedBy: Type.Optional(Type.Array(Type.String())),
 			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
@@ -398,6 +439,12 @@ function taskUpdate(ctx: CaptainToolContext) {
 			if (params.title) request.title = params.title;
 			if (params.brief) request.brief = params.brief;
 			if (params.kind) request.kind = params.kind;
+			if (params.model !== undefined) {
+				const model = params.model === "" ? null : parseModelRef(params.model);
+				if (model === undefined) throw new Error(`model must look like "provider/id", got "${params.model}"`);
+				request.model = model;
+			}
+			if (params.thinking !== undefined) request.thinking = params.thinking === "" ? null : params.thinking;
 			if (params.parent !== undefined) request.parent = params.parent === "" ? null : params.parent;
 			if (params.addBlockedBy) request.addBlockedBy = params.addBlockedBy;
 			if (params.removeBlockedBy) request.removeBlockedBy = params.removeBlockedBy;

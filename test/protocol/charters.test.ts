@@ -77,7 +77,7 @@ describe("charters: captain settings", () => {
 				trivial: { provider: "anthropic", id: "m" },
 			},
 		} as Captain;
-		assert.equal(describeCaptainSettings(captain).length, 3);
+		assert.equal(describeCaptainSettings(captain).length, 4);
 		const lines = describeCaptainSettings({
 			...captain,
 			charter: "personal",

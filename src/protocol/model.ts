@@ -8,6 +8,7 @@
 
 import type { ImageRef } from "./attachments.ts";
 import type { CharterChoice } from "./charters.ts";
+import type { CrewModelChoice } from "./crew-models.ts";
 import type { TaskCounts } from "./tasks.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
@@ -120,6 +121,11 @@ export interface Captain {
 	/** Thinking level of the captain's own thread. */
 	thinking?: ThinkingLevel;
 	crewModels: CrewModelPolicy;
+	/**
+	 * The models its crew may run on (`src/protocol/crew-models.ts`). Absent: config's
+	 * `models.crewAllowed`. The `crewModels` are allowed either way.
+	 */
+	crewAllowed?: CrewModelChoice[];
 	limits?: CaptainLimits;
 	/**
 	 * The charter it sails under (`src/protocol/charters.ts`): whose credentials it, its crew, their

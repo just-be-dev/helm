@@ -59,8 +59,13 @@ describe("captain module", () => {
 		assert.match(prompt, /You are Board, a captain in Helm/);
 		assert.match(prompt, /Ship the inspector restyle/);
 		assert.match(prompt, new RegExp(drive.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-		assert.match(prompt, /`coding` \(anthropic\/claude-opus-5-5\)/);
-		assert.match(prompt, /`trivial` \(anthropic\/claude-haiku-5-5\)/);
+		assert.match(prompt, /`coding` \(anthropic\/claude-opus-5-5, thinking medium\)/);
+		assert.match(prompt, /`trivial` \(anthropic\/claude-haiku-5-5, thinking off\)/);
+		// The allowlist, with each model's default kinds, and the guidance to start cheap.
+		assert.match(prompt, /- `anthropic\/claude-opus-5-5` \(default for coding; any thinking level/);
+		assert.match(prompt, /Pick the cheapest model and the lowest thinking level that will do the job well/);
+		assert.match(prompt, /move the same thread to a stronger model with crew_send `model`/);
+		assert.doesNotMatch(prompt, /Pass an explicit `model` only when/);
 		assert.match(prompt, /Project directory: \/work\/board/);
 		assert.match(prompt, /NOTES\.md/);
 		// Who speaks: [helm] marks Helm's own messages; everything else is the user.
@@ -97,7 +102,7 @@ describe("captain module", () => {
 
 	it("crew_start describes the thinking default by kind and what cwd and worktree do", () => {
 		const parameters = JSON.stringify(api.tools.get("crew_start")?.parameters);
-		assert.match(parameters, /Default by kind: coding medium, simple low, trivial off/);
+		assert.match(parameters, /else by kind: coding medium, simple low, trivial off/);
 		assert.match(
 			parameters,
 			/Inside a git repository \(your project or another\): that place in the thread's own worktree/,

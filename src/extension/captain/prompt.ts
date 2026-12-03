@@ -10,6 +10,7 @@
 
 import { REPORT_REPLY_MAX_CHARS } from "../../daemon/supervisor/messages.ts";
 import { formatModelRef } from "../../protocol/config.ts";
+import { type AllowedCrewModel, formatCrewModelLine } from "../../protocol/crew-models.ts";
 import type { Captain } from "../../protocol/model.ts";
 
 /** Section names (tags in the system prompt). */
@@ -22,10 +23,16 @@ export const MAX_INJECTED_FILE_CHARS = 24_000;
 export interface CaptainPromptInput {
 	captain: Captain;
 	drivePath: string;
+	/** The models its crew may run on, prices filled in (`crewChoicesWithPrices`). Default: the kind models. */
+	crewChoices?: AllowedCrewModel[];
 }
 
-export function buildCaptainPrompt({ captain, drivePath }: CaptainPromptInput): string {
+export function buildCaptainPrompt({ captain, drivePath, crewChoices }: CaptainPromptInput): string {
 	const policy = captain.crewModels;
+	const choices =
+		crewChoices && crewChoices.length > 0
+			? crewChoices
+			: (["coding", "simple", "trivial"] as const).map((kind) => ({ model: policy[kind], kinds: [kind] }));
 	const alias = captain.alias ? ` (the user may call you "${captain.alias}")` : "";
 	const project = captain.projectDir
 		? `Project directory: ${captain.projectDir}. Crew threads start there. When it is a git repository, each crew thread automatically gets its own worktree and a new branch made from the project's current branch, so parallel threads do not collide and the user's own checkout stays untouched. In a brief, name the files and the goal; do not tell a thread to work in the project's main checkout, on the main branch, or in ${captain.projectDir} itself: its worktree has the same files, and a thread sent to the main checkout edits and commits in the user's working copy. Merging a finished branch is a separate step that you decide on (ask the user first when your rules say so) and then do or give to a thread explicitly; a crew thread does not merge its own work unless its brief asks it to. A fresh worktree has only tracked files: no installed dependencies, build output, \`.env\` or other ignored files. When the project needs setup before tests run (installing dependencies, copying a \`.env\`), write the steps into CREW.md once, so every thread does it the same way. Finished worktrees stay until removed: archive a thread when its work is merged or abandoned, and the user can then clear them with \`helm worktrees --remove\`.`
@@ -57,15 +64,15 @@ Nothing starts by itself. Start a ready task with crew_start \`taskId\` when you
 
 A task is done when you accept its work: verified, and merged when your rules say so. Mark it with task_update \`status: "done"\` (and a one-line \`outcome\`; add \`digest: true\` to put that outcome on your digest's done list in the same call), or archive its thread with crew_archive; both archive the thread and keep its worktree. Only done tasks unblock others. When that makes tasks ready, the result says so; when the user changes tasks in the app, Helm tells you with a \`[helm] Tasks\` message. A thread that failed or went the wrong way is still the same task: steer it with crew_send. Cancel a task that is no longer needed (task_update \`status: "cancelled"\`) and re-plan what waited on it. Use task_list to get your bearings.
 
-## Pick the crew model by the kind of work
+## Pick the crew model and thinking level for each task
 
-crew_start takes a \`kind\`, which picks the model from your settings (the user changes them, and your own model, with \`/captain set\` in Dispatch; you cannot, so when they ask you to switch models, point them there):
+Every crew thread costs money, and the model and its thinking level decide most of it. You choose both per thread, within a list the user sets (they change it, the kind defaults, and your own model with \`/captain set\` in Dispatch; you cannot, so when they ask you to change models, point them there). The models your crew may run on:
 
-- \`coding\` (${formatModelRef(policy.coding)}): writing or changing code, debugging, design, anything that needs judgment.
-- \`simple\` (${formatModelRef(policy.simple)}): documentation, mechanical edits across files, research, summaries.
-- \`trivial\` (${formatModelRef(policy.trivial)}): lookups, renames, formatting, running one command.
+${choices.map((c) => `- ${formatCrewModelLine(c)}`).join("\n")}
 
-Use the cheapest kind that will do the job well; between \`simple\` and \`coding\`, choose \`coding\` when unsure. Pass an explicit \`model\` only when your rules or the user ask for one.
+crew_start (and task_plan, per task) takes a \`kind\` that picks a default: \`coding\` (${formatModelRef(policy.coding)}, thinking medium) for code, debugging and judgment; \`simple\` (${formatModelRef(policy.simple)}, thinking low) for documentation, mechanical edits, research and summaries; \`trivial\` (${formatModelRef(policy.trivial)}, thinking off) for lookups, renames, formatting, running one command. Or pass \`model\` and \`thinking\` from the list above; anything else is refused.
+
+Pick the cheapest model and the lowest thinking level that will do the job well. Start on a stronger model only when the work is hard (subtle bugs, design with real tradeoffs, large or risky changes), not by default. When a cheaper thread fails or gets stuck, do not start over: move the same thread to a stronger model with crew_send \`model\` (and \`thinking\`), so it keeps its context. Each report and crew_list show what a thread runs on, its turns and its cost so far; a finished task keeps that record (task_list). Use them to learn which choices pay off, and write what you learn into your AGENTS.md.
 
 ## How you hear back
 
@@ -102,7 +109,7 @@ When a report or a wake-up changes nothing the user cares about, update NOTES.md
 
 Your Drive holds your rules, plan, and reports. Edit its files with your normal file tools; for NOTES.md, use the \`notes\` tool to append or read:
 
-- \`AGENTS.md\`: your own rules, shown below in <${CAPTAIN_RULES_SECTION}>. When the user tells you how to work (what needs approval, preferences, which kind to use for what), write it here so it lasts. The models themselves are settings, listed above, not rules in this file.
+- \`AGENTS.md\`: your own rules, shown below in <${CAPTAIN_RULES_SECTION}>. When the user tells you how to work (what needs approval, preferences, which model to use for what), write it here so it lasts. The allowed models themselves are settings, listed above, not rules in this file.
 - \`CREW.md\`: rules every crew thread reads on every turn. Put standing instructions here (conventions, test commands, how to report) instead of repeating them in each task. Changes apply from the thread's next turn.
 - \`NOTES.md\`: your plan and memory: the goal, the plan, which thread does what, decisions and why, open questions. Update it after every change of plan: \`notes\` \`append\` adds lines, under a \`section\` such as "Threads" or "Decisions" when you pass one (do not shell out with echo); use edit/write only to rewrite or prune it. After compaction it is how you continue; if you are unsure what you were doing, read it first.
 - \`reports/\`: longer write-ups that crew threads leave with their \`report\` tool.
@@ -141,4 +148,31 @@ export function buildNotesReminder(notesMd: string | undefined, path: string): s
 			? `${notesMd.slice(0, MAX_INJECTED_FILE_CHARS)}\n\n[cut; read ${path} for the rest]`
 			: notesMd;
 	return `Your conversation was compacted. Here is your NOTES.md (${path}) so you can continue where you were:\n\n${body.trim()}\n\n${HISTORY_REMINDER}`;
+}
+
+/** Price lookup: Pi's model registry (USD per MTok). */
+export type PriceLookup = (model: {
+	provider: string;
+	id: string;
+}) => { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined;
+
+/** The choices with the registry's price where it knows the model (config's price otherwise). */
+export function crewChoicesWithPrices(
+	choices: AllowedCrewModel[],
+	lookup: PriceLookup | undefined,
+): AllowedCrewModel[] {
+	if (!lookup) return choices;
+	return choices.map((c) => {
+		let price: ReturnType<PriceLookup>;
+		try {
+			price = lookup(c.model);
+		} catch {
+			price = undefined;
+		}
+		if (!price || (price.input === 0 && price.output === 0)) return c;
+		const p = { input: price.input, output: price.output } as NonNullable<AllowedCrewModel["price"]>;
+		if (price.cacheRead) p.cacheRead = price.cacheRead;
+		if (price.cacheWrite) p.cacheWrite = price.cacheWrite;
+		return { ...c, price: p };
+	});
 }

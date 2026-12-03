@@ -6,6 +6,7 @@
 
 import { CHARTER_ID_PATTERN } from "./charters.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
+import { type CrewModelChoice, parseAllowSpec } from "./crew-models.ts";
 import type { CaptainUpdateParams } from "./methods.ts";
 import { type Captain, CREW_KINDS, type CrewKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 
@@ -24,10 +25,16 @@ export interface CaptainSettingsInput {
 	maxCrew?: string | undefined;
 	/** Charter id (`helm charter list`); callers resolve a name to the id first. */
 	charter?: string | undefined;
+	/** Add to the crew model allowlist: "provider/id[:maxThinking]", comma-separated. */
+	allow?: string | undefined;
+	/** Remove from the crew model allowlist: "provider/id", comma-separated. */
+	disallow?: string | undefined;
+	/** Replace the allowlist ("provider/id[:maxThinking]", comma-separated), or "default" for config's list. */
+	allowed?: string | undefined;
 }
 
 export const CAPTAIN_SETTINGS_USAGE =
-	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--charter id]";
+	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--charter id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
 /** The patch for `captain.update`, and every model it names (to check before sending). Throws on bad input. */
 export function captainSettingsPatch(input: CaptainSettingsInput): {
@@ -69,6 +76,39 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 		if (!CHARTER_ID_PATTERN.test(charter)) throw new Error("--charter must be a charter id (helm charter list)");
 		patch.charter = charter;
 	}
+	const specs = (value: string, flag: string): CrewModelChoice[] =>
+		value
+			.split(",")
+			.map((v) => v.trim())
+			.filter(Boolean)
+			.map((v) => {
+				const entry = parseAllowSpec(v);
+				if (typeof entry === "string") throw new Error(`${flag}: ${entry}`);
+				models.push(formatModelRef(entry.model));
+				return entry;
+			});
+	if (input.allowed !== undefined) {
+		if (input.allowed.trim().toLowerCase() === "default") {
+			if (input.allow !== undefined || input.disallow !== undefined)
+				throw new Error("--allowed default cannot be combined with --allow or --disallow");
+			patch.crewAllowed = null;
+		} else {
+			patch.crewAllowed = specs(input.allowed, "--allowed");
+			if (patch.crewAllowed.length === 0) throw new Error('--allowed needs at least one model, or "default"');
+		}
+	}
+	if (input.allow !== undefined) patch.crewAllowedAdd = specs(input.allow, "--allow");
+	if (input.disallow !== undefined) {
+		patch.crewAllowedRemove = input.disallow
+			.split(",")
+			.map((v) => v.trim())
+			.filter(Boolean)
+			.map((v) => {
+				const ref = parseModelRef(v);
+				if (!ref) throw new Error(`--disallow: "${v}" is not "provider/id"`);
+				return ref;
+			});
+	}
 	if (Object.keys(patch).length === 0) throw new Error(`nothing to change; give one of ${CAPTAIN_SETTINGS_USAGE}`);
 	return { patch, models };
 }
@@ -81,6 +121,7 @@ export function describeCaptainSettings(captain: Captain, defaultMaxCrew?: numbe
 	return [
 		`model:    ${formatModelRef(captain.model)} · thinking ${captain.thinking ?? DEFAULT_CAPTAIN_THINKING}`,
 		`crew:     coding ${formatModelRef(captain.crewModels.coding)} · simple ${formatModelRef(captain.crewModels.simple)} · trivial ${formatModelRef(captain.crewModels.trivial)}`,
+		`allowed:  ${captain.crewAllowed ? captain.crewAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the crew models)" : "config's models.crewAllowed (default)"}, plus the crew models`,
 		`max crew: ${maxText}`,
 		...(captain.charter !== undefined
 			? [`charter:  ${captain.charter}${captain.charterChoice ? ` (${captain.charterChoice.reason})` : ""}`]

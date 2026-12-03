@@ -3,6 +3,7 @@
  */
 
 import { formatModelRef } from "../../protocol/config.ts";
+import { formatRunLine } from "../../protocol/crew-models.ts";
 import type { CaptainInfo, ThreadReadResult } from "../../protocol/methods.ts";
 import type {
 	DeliveryOutcome,
@@ -52,9 +53,8 @@ function placeText(thread: Thread): string {
 
 /** One line per thread, for lists. */
 export function formatThreadLine(thread: Thread): string {
-	const kind = thread.kind ? `${thread.kind}, ` : "";
 	const reply = thread.lastReply ? `\n    last reply: ${firstLine(thread.lastReply, 200)}` : "";
-	return `- ${thread.id} "${thread.name}": ${stateText(thread)}. ${kind}${formatModelRef(thread.model)}${reply}`;
+	return `- ${thread.id} "${thread.name}": ${stateText(thread)}. ${formatRunLine(thread)}${reply}`;
 }
 
 export function formatThreadList(threads: Thread[]): string {

@@ -107,6 +107,8 @@ export interface ReportItem {
 	files?: string[];
 	/** Free-form note from helmd (restart, crash, loop guard). */
 	note?: string;
+	/** What the thread runs on and spent so far: "model (kind), thinking t, n turns, $x" (`formatRunLine`). */
+	run?: string;
 	/** The thread's task: how many tasks wait on it, and how to mark it done (docs/design/tasks.md). */
 	task?: string;
 	/** Set by the report loop guard: this report does not wake the captain by itself. */
@@ -152,6 +154,7 @@ export function reportMessage(items: ReportItem[]): string {
 
 function crewBlock(item: ReportItem): string {
 	const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
+	if (item.run) lines.push(`Ran on: ${item.run}`);
 	if (item.note) lines.push(`Note: ${item.note}`);
 	if (item.needs) lines.push(`Question: ${item.needs}`);
 	if (item.error) lines.push(`Error: ${item.error}`);

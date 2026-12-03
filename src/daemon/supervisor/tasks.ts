@@ -6,9 +6,11 @@
  * `task.*` handlers. `thread.start { taskId }` and `thread.archive` call into it (handlers.ts).
  */
 
+import { mustParseModelRef } from "../../protocol/config.ts";
+import { type AllowedCrewModel, checkCrewChoice, crewChoicesFor } from "../../protocol/crew-models.ts";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
-import type { Captain, CrewKind, Thread, ThreadState } from "../../protocol/model.ts";
-import { CREW_KINDS } from "../../protocol/model.ts";
+import type { Captain, CrewKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "../../protocol/model.ts";
+import { CREW_KINDS, THINKING_LEVELS } from "../../protocol/model.ts";
 import {
 	TASK_OUTCOME_MAX,
 	TASK_PLAN_MAX,
@@ -23,6 +25,7 @@ import {
 	type TaskUpdateParams,
 	type TaskUpdateResult,
 	taskPhase,
+	taskRunOf,
 	waitingOn,
 } from "../../protocol/tasks.ts";
 import type { DaemonContext } from "../context.ts";
@@ -55,6 +58,45 @@ function checkKind(value: unknown, name: string): CrewKind {
 	if (typeof value !== "string" || !CREW_KINDS.includes(value as CrewKind))
 		throw invalidParams(`${name} must be one of ${CREW_KINDS.join(", ")}`);
 	return value as CrewKind;
+}
+
+function checkTaskModel(value: unknown, name: string): ModelRef {
+	if (typeof value === "string") {
+		try {
+			return mustParseModelRef(value.trim());
+		} catch {
+			throw invalidParams(`${name} must be "provider/id"`);
+		}
+	}
+	const m = value as Partial<ModelRef> | null | undefined;
+	if (!m || typeof m.provider !== "string" || !m.provider || typeof m.id !== "string" || !m.id)
+		throw invalidParams(`${name} must be "provider/id"`);
+	return { provider: m.provider, id: m.id };
+}
+
+function checkTaskThinking(value: unknown, name: string): ThinkingLevel {
+	if (typeof value !== "string" || !THINKING_LEVELS.includes(value as ThinkingLevel))
+		throw invalidParams(`${name} must be one of ${THINKING_LEVELS.join(", ")}`);
+	return value as ThinkingLevel;
+}
+
+/**
+ * Check a task's model and thinking against the captain's allowlist. The thinking cap applies to
+ * the task's model, else to the model of its kind (coding by default).
+ */
+function checkTaskEffort(
+	choices: readonly AllowedCrewModel[],
+	captain: Captain,
+	task: Pick<Task, "kind" | "model" | "thinking">,
+	where: string,
+): void {
+	if (task.model === undefined && task.thinking === undefined) return;
+	const model = task.model ?? captain.crewModels[task.kind ?? "coding"];
+	try {
+		checkCrewChoice(choices, model, task.thinking, `${where}model`);
+	} catch (error) {
+		throw invalidParams((error as Error).message);
+	}
 }
 
 function checkIdList(value: unknown, name: string): string[] {
@@ -236,6 +278,7 @@ export class Tasks {
 			return id;
 		};
 		const now = new Date().toISOString();
+		const choices = crewChoicesFor(captain, this.ctx.config());
 		const tasks: Task[] = items.map((item, i) => {
 			const id = `${captain.id}-${first + i}`;
 			const task: Task = {
@@ -253,6 +296,9 @@ export class Tasks {
 			};
 			if (task.blockedBy.includes(id)) throw invalidParams(`tasks[${i}] cannot depend on itself`);
 			if (item.kind !== undefined) task.kind = checkKind(item.kind, `tasks[${i}].kind`);
+			if (item.model !== undefined) task.model = checkTaskModel(item.model, `tasks[${i}].model`);
+			if (item.thinking !== undefined) task.thinking = checkTaskThinking(item.thinking, `tasks[${i}].thinking`);
+			checkTaskEffort(choices, captain, task, `tasks[${i}]: `);
 			if (item.parent !== undefined) {
 				if (typeof item.parent !== "string") throw invalidParams(`tasks[${i}].parent must be a task id or key`);
 				task.parent = resolve(item.parent, `tasks[${i}].parent`);
@@ -275,6 +321,13 @@ export class Tasks {
 		if (params.title !== undefined) patch.title = oneLine(params.title, "title", TASK_TITLE_MAX);
 		if (params.brief !== undefined) patch.brief = checkBrief(params.brief, "brief");
 		if (params.kind !== undefined) patch.kind = checkKind(params.kind, "kind");
+		if (params.model === null) patch.model = undefined;
+		else if (params.model !== undefined) patch.model = checkTaskModel(params.model, "model");
+		if (params.thinking === null) patch.thinking = undefined;
+		else if (params.thinking !== undefined) patch.thinking = checkTaskThinking(params.thinking, "thinking");
+		// Only a new choice is checked (clearing one is always fine).
+		if (params.model || params.thinking)
+			checkTaskEffort(crewChoicesFor(captain, this.ctx.config()), captain, { ...task, ...patch }, "");
 		if (params.parent !== undefined) {
 			if (params.parent === null) patch.parent = undefined;
 			else {
@@ -335,6 +388,7 @@ export class Tasks {
 		if (task.status === status) return undefined;
 		patch.status = status;
 		patch.endedAt = now;
+		if (thread?.role === "crew" && status !== "active") patch.run = taskRunOf(thread, status, now);
 		if (by !== "user") return undefined;
 		if (status === "done") return `The user marked ${task.id} "${task.title}" done.`;
 		const waiting = this.dependents(task).filter((t) => t.status === "pending");
@@ -422,8 +476,9 @@ export class Tasks {
 	async archived(thread: Thread, by: TaskActor): Promise<void> {
 		const task = this.store.getTask(thread.id);
 		if (task?.status !== "active") return;
+		const endedAt = new Date().toISOString();
 		const { value: updated, ready } = await this.readyAfter(thread.captainId, () =>
-			this.store.updateTask(task.id, { status: "done", endedAt: new Date().toISOString() }),
+			this.store.updateTask(task.id, { status: "done", endedAt, run: taskRunOf(thread, "done", endedAt) }),
 		);
 		this.changed(
 			thread.captainId,

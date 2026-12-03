@@ -8,8 +8,10 @@
  * role.
  */
 
+import { type AllowedCrewModel, crewChoicesFor } from "../../protocol/crew-models.ts";
 import type { HelmEnv } from "../../protocol/env.ts";
 import type { Captain, Thread } from "../../protocol/model.ts";
+import { loadConfig } from "../../store/config.ts";
 import { readJson } from "../../store/fs.ts";
 import { captainPaths, type HelmPaths, threadJsonPath } from "../../store/paths.ts";
 import type { HelmExtension } from "../context.ts";
@@ -18,6 +20,8 @@ export interface SelfInfo {
 	thread: Thread;
 	captain: Captain;
 	drivePath: string;
+	/** The models the captain's crew may run on (allowlist plus kind models). */
+	crewChoices: AllowedCrewModel[];
 	/** Where the information came from. */
 	source: "helmd" | "files";
 }
@@ -37,9 +41,14 @@ export async function loadSelf(helm: SelfSource): Promise<SelfInfo | undefined> 
 				client.request("captain.get", { captainId: self.captain.id }),
 				client.request("thread.get", { threadId: self.thread.id }),
 			]);
-			if (freshCaptain.status === "fulfilled") captain = freshCaptain.value.captain;
+			let crewChoices: AllowedCrewModel[] | undefined;
+			if (freshCaptain.status === "fulfilled") {
+				captain = freshCaptain.value.captain;
+				crewChoices = freshCaptain.value.crewChoices;
+			}
 			if (freshThread.status === "fulfilled") thread = freshThread.value.thread;
-			return { thread, captain, drivePath: self.drivePath, source: "helmd" };
+			crewChoices ??= choicesFromConfig(helm.paths, captain);
+			return { thread, captain, drivePath: self.drivePath, crewChoices, source: "helmd" };
 		}
 	} catch {
 		// fall through to the files
@@ -54,8 +63,17 @@ export function loadSelfFromFiles(paths: HelmPaths, env: HelmEnv): SelfInfo | un
 		const captain = readJson<Captain>(cp.captainJson);
 		const thread = readJson<Thread>(threadJsonPath(paths, env.captainId, env.threadId));
 		if (!captain || !thread) return undefined;
-		return { captain, thread, drivePath: cp.drive, source: "files" };
+		return { captain, thread, drivePath: cp.drive, crewChoices: choicesFromConfig(paths, captain), source: "files" };
 	} catch {
 		return undefined;
+	}
+}
+
+/** The captain's crew choices computed from config.json (when helmd is older or unreachable). */
+function choicesFromConfig(paths: HelmPaths, captain: Captain): AllowedCrewModel[] {
+	try {
+		return crewChoicesFor(captain, loadConfig(paths.config).config);
+	} catch {
+		return crewChoicesFor(captain, { models: {} });
 	}
 }

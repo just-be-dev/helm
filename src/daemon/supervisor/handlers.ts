@@ -19,7 +19,16 @@ import {
 } from "../../protocol/captain-names.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
 import { type CharterChoice, type CharterChoiceBy, MAIN_CHARTER_ID } from "../../protocol/charters.ts";
-import { crewModelPolicy, mustParseModelRef } from "../../protocol/config.ts";
+import { crewModelPolicy, formatModelRef, mustParseModelRef } from "../../protocol/config.ts";
+import {
+	type CrewModelChoice,
+	checkCrewChoice,
+	crewChoicesFor,
+	findCrewModel,
+	minThinking,
+	parseCrewModelChoice,
+	sameModel,
+} from "../../protocol/crew-models.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
 	CaptainCreateParams,
@@ -27,6 +36,7 @@ import type {
 	CaptainDeleteResult,
 	CaptainInfo,
 	CaptainSendResult,
+	CaptainUpdateParams,
 	CrewWorktree,
 	NeedsYouAnswerResult,
 	RoutingCorrectResult,
@@ -188,6 +198,50 @@ function mergeCrewModels(base: CrewModelPolicy, patch: unknown): CrewModelPolicy
 		if (value !== undefined) out[kind] = checkModel(value, `crewModels.${kind}`);
 	}
 	return out;
+}
+
+/** One list of `CrewModelChoice` from the protocol, checked. */
+function checkCrewChoices(value: unknown, name: string): CrewModelChoice[] {
+	if (!Array.isArray(value)) throw invalidParams(`${name} must be a list`);
+	return value.map((v, i) => {
+		const entry = parseCrewModelChoice(v);
+		if (typeof entry === "string") throw invalidParams(`${name}[${i}]: ${entry}`);
+		return entry;
+	});
+}
+
+/**
+ * The captain's next `crewAllowed` from a `captain.update` patch: undefined when unchanged, null
+ * to return to the global list. Adding to or removing from a captain without a list of its own
+ * starts from a copy of the global list.
+ */
+function mergeCrewAllowed(
+	own: CrewModelChoice[] | undefined,
+	global: readonly CrewModelChoice[],
+	patch: CaptainUpdateParams["patch"],
+): CrewModelChoice[] | null | undefined {
+	const { crewAllowed, crewAllowedAdd, crewAllowedRemove } = patch;
+	if (crewAllowed === undefined && crewAllowedAdd === undefined && crewAllowedRemove === undefined) return undefined;
+	if (crewAllowed === null) {
+		if (crewAllowedAdd !== undefined || crewAllowedRemove !== undefined)
+			throw invalidParams("crewAllowed null (back to the global list) cannot be combined with crewAllowedAdd/Remove");
+		return null;
+	}
+	let list = crewAllowed !== undefined ? checkCrewChoices(crewAllowed, "crewAllowed") : [...(own ?? global)];
+	if (crewAllowedRemove !== undefined) {
+		if (!Array.isArray(crewAllowedRemove)) throw invalidParams("crewAllowedRemove must be a list");
+		const gone = crewAllowedRemove.map((m, i) => checkModel(m, `crewAllowedRemove[${i}]`));
+		list = list.filter((e) => !gone.some((g) => sameModel(g, e.model)));
+	}
+	if (crewAllowedAdd !== undefined) {
+		for (const entry of checkCrewChoices(crewAllowedAdd, "crewAllowedAdd")) {
+			const at = list.findIndex((e) => sameModel(e.model, entry.model));
+			// Re-adding a model replaces its cap and keeps a note or price it had.
+			if (at >= 0) list[at] = { ...list[at], ...entry };
+			else list.push(entry);
+		}
+	}
+	return list;
 }
 
 // ------------------------------------------------------------ the handlers
@@ -500,6 +554,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			...captainInfo(captain),
 			crewThreads: store.listThreads({ captainId: captain.id, role: "crew" }),
 			drivePath: store.captainPaths(captain.id).drive,
+			crewChoices: crewChoicesFor(captain, ctx.config()),
 		};
 	});
 
@@ -522,6 +577,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (patch.model !== undefined) next.model = checkModel(patch.model, "model");
 		if (patch.thinking !== undefined) next.thinking = checkThinking(patch.thinking, "thinking");
 		if (patch.crewModels !== undefined) next.crewModels = mergeCrewModels(captain.crewModels, patch.crewModels);
+		const allowed = mergeCrewAllowed(captain.crewAllowed, ctx.config().models.crewAllowed ?? [], patch);
+		if (allowed === null) delete next.crewAllowed;
+		else if (allowed !== undefined) next.crewAllowed = allowed;
 		if (patch.limits === null) delete next.limits;
 		else if (patch.limits !== undefined) next.limits = checkLimits(patch.limits);
 		const charterChanged =
@@ -725,9 +783,23 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const task = planned && params.task === undefined ? planned.brief : requireString(params.task, "task");
 		const kind: CrewKind = params.kind ?? planned?.kind ?? "coding";
 		if (!CREW_KINDS.includes(kind)) throw invalidParams(`kind must be one of ${CREW_KINDS.join(", ")}`);
-		const model = params.model !== undefined ? checkModel(params.model, "model") : captain.crewModels[kind];
-		const thinking =
-			params.thinking !== undefined ? checkThinking(params.thinking, "thinking") : THINKING_BY_KIND[kind];
+		// The call's own choice, else the task's, else the kind's model and default thinking.
+		const askedModel = params.model !== undefined ? checkModel(params.model, "model") : planned?.model;
+		const askedThinking =
+			params.thinking !== undefined ? checkThinking(params.thinking, "thinking") : planned?.thinking;
+		const model = askedModel ?? captain.crewModels[kind];
+		const choices = crewChoicesFor(captain, ctx.config());
+		const choice = findCrewModel(choices, model);
+		// Captains choose within the user's allowlist; the user may start anything.
+		if (h.conn.role === "captain") {
+			try {
+				checkCrewChoice(choices, model, askedThinking);
+			} catch (error) {
+				throw invalidParams((error as Error).message);
+			}
+		}
+		// A default thinking level stays within the model's cap.
+		const thinking = askedThinking ?? minThinking(THINKING_BY_KIND[kind], choice?.maxThinking);
 		let lock = creating.get(captain.id);
 		if (!lock) {
 			lock = new Mutex();
@@ -895,6 +967,30 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (thread.role === "captain") {
 			const result = await sendToCaptain(captainOrThrow(thread.captainId), text, { mode, fromUser: true });
 			return { threadId: thread.id, delivery: result.delivery };
+		}
+		if (params.model !== undefined || params.thinking !== undefined) {
+			if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
+			const model = params.model !== undefined ? checkModel(params.model, "model") : thread.model;
+			const asked = params.thinking !== undefined ? checkThinking(params.thinking, "thinking") : undefined;
+			const choices = crewChoicesFor(captainOrThrow(thread.captainId), ctx.config());
+			let thinking = asked ?? thread.thinking;
+			if (h.conn.role === "captain") {
+				try {
+					const entry = checkCrewChoice(choices, model, asked);
+					// Moving to a capped model lowers a level above its cap.
+					if (asked === undefined) thinking = minThinking(thinking, entry.maxThinking);
+				} catch (error) {
+					throw invalidParams((error as Error).message);
+				}
+			}
+			const modelChanged = model.provider !== thread.model.provider || model.id !== thread.model.id;
+			if (modelChanged || thinking !== thread.thinking) {
+				const patch: Partial<Thread> = { model, thinking };
+				if (modelChanged) patch.kind = undefined;
+				sup.updateThread(thread.id, patch);
+				sup.restartBeforeNextRun(thread.id);
+				ctx.log.info(`${thread.id}: now on ${formatModelRef(model)}, thinking ${thinking}`);
+			}
 		}
 		const delivery = await sup.deliver(thread.id, {
 			text,

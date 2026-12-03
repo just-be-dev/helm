@@ -111,6 +111,9 @@ const SETTING_FLAGS: Record<string, keyof CaptainSettingsInput> = {
 	"--trivial": "trivial",
 	"--max-crew": "maxCrew",
 	"--charter": "charter",
+	"--allow": "allow",
+	"--disallow": "disallow",
+	"--allowed": "allowed",
 };
 
 /** `/captain set <captain> --model a/b --thinking low …`. Throws on an unknown flag or a missing value. */

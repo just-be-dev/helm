@@ -277,13 +277,43 @@ pub struct Task {
     pub blocked_by: Vec<String>,
     pub parent: Option<String>,
     pub kind: Option<String>,
+    /// The model and thinking level its thread is to run on (chosen by the captain).
+    pub model: Option<ModelRef>,
+    pub thinking: Option<String>,
     pub outcome: Option<String>,
+    /// What its thread ran on and spent, recorded when the task ended.
+    pub run: Option<TaskRun>,
     /// "captain", "user" or "migration".
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+}
+
+/// A finished task's run (`Task::run`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskRun {
+    pub model: ModelRef,
+    pub thinking: String,
+    pub turns: u64,
+    pub cost_usd: f64,
+    pub status: String,
+}
+
+impl Task {
+    /// "claude-sonnet-5-5 · thinking low" when the captain chose a model or thinking level.
+    pub fn effort(&self) -> Option<String> {
+        let mut bits = Vec::new();
+        if let Some(m) = self.model.as_ref().filter(|m| !m.id.is_empty()) {
+            bits.push(m.short());
+        }
+        if let Some(t) = &self.thinking {
+            bits.push(format!("thinking {t}"));
+        }
+        if bits.is_empty() { None } else { Some(bits.join(" · ")) }
+    }
 }
 
 /// The part of a task's thread that task views show.

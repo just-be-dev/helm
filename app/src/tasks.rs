@@ -310,6 +310,9 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
     if let Some(kind) = &task.kind {
         meta = meta.child(ui::line(text(kind.clone()).font(k.ty.small).color(k.c.text_faint)));
     }
+    if let Some(effort) = task.effort() {
+        meta = meta.child(ui::line(text(effort).font(k.ty.small).color(k.c.text_faint)).max_w(260.0));
+    }
     if !t.waiting_on.is_empty() {
         meta = meta.child(text("after").font(k.ty.small).color(k.c.text_faint));
         for b in &t.waiting_on {
@@ -546,6 +549,12 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let mut desc = vec![task.id.clone(), phase_label(&t.phase)];
     if let Some(kind) = &task.kind {
         desc.push(kind.clone());
+    }
+    if let Some(effort) = task.effort() {
+        desc.push(effort);
+    }
+    if let Some(run) = &task.run {
+        desc.push(format!("ran on {}, {} turns, ${:.2}", run.model.short(), run.turns, run.cost_usd));
     }
     if task.created_by == "user" || task.created_by == "migration" {
         desc.push(if task.created_by == "user" { "added by you".into() } else { "from a thread before tasks".into() });

@@ -7,7 +7,9 @@
  * the state of the task's thread (`taskPhase`), so the two never disagree.
  */
 
+import { formatModelRef } from "./config.ts";
 import type { CrewKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "./model.ts";
+import { formatCostSplit } from "./usage.ts";
 
 export const TASK_STATUSES = ["pending", "active", "done", "cancelled"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -56,12 +58,17 @@ export interface Task {
 	blockedBy: string[];
 	/** A task this one belongs under (grouping, display only). */
 	parent?: string;
-	/** Hints for the run (`crew_start` picks the model by kind). */
+	/**
+	 * How to run it: `crew_start { taskId }` uses `model` and `thinking` unless it passes its own,
+	 * else picks the model by `kind`. Checked against the captain's crew model allowlist.
+	 */
 	kind?: CrewKind;
 	model?: ModelRef;
 	thinking?: ThinkingLevel;
 	/** One line, set when the task ends (done or cancelled). */
 	outcome?: string;
+	/** What its thread ran on and spent, recorded when the task ended after its thread ran. */
+	run?: TaskRun;
 	createdBy: TaskCreatedBy;
 	createdAt: string;
 	updatedAt: string;
@@ -69,6 +76,46 @@ export interface Task {
 	startedAt?: string;
 	/** When it became done or cancelled. */
 	endedAt?: string;
+}
+
+/** A finished task's run, for later analysis of which model choices pay off. */
+export interface TaskRun {
+	model: ModelRef;
+	thinking: ThinkingLevel;
+	kind?: CrewKind;
+	turns: number;
+	costUsd: number;
+	subscriptionUsd?: number;
+	/** How the task ended. */
+	status: "done" | "cancelled";
+	endedAt: string;
+}
+
+/** The record of a task's run from its thread. */
+export function taskRunOf(
+	thread: Pick<Thread, "model" | "thinking" | "kind" | "usage">,
+	status: TaskRun["status"],
+	endedAt: string,
+): TaskRun {
+	const run: TaskRun = {
+		model: { ...thread.model },
+		thinking: thread.thinking,
+		turns: thread.usage.turns,
+		costUsd: thread.usage.costUsd,
+		status,
+		endedAt,
+	};
+	if (thread.kind) run.kind = thread.kind;
+	if (thread.usage.subscriptionUsd) run.subscriptionUsd = thread.usage.subscriptionUsd;
+	return run;
+}
+
+/** "model anthropic/x, thinking low" for a task with a chosen model or thinking; "" otherwise. */
+export function taskEffortText(task: Pick<Task, "model" | "thinking">): string {
+	const bits: string[] = [];
+	if (task.model) bits.push(formatModelRef(task.model));
+	if (task.thinking) bits.push(`thinking ${task.thinking}`);
+	return bits.join(", ");
 }
 
 /** The part of a task's thread that task views show. */
@@ -163,6 +210,8 @@ export function formatTaskLine(info: TaskInfo): string {
 	const { task } = info;
 	const bits = [phaseLabel(info.phase)];
 	if (task.kind) bits.push(task.kind);
+	const effort = taskEffortText(task);
+	if (effort) bits.push(effort);
 	if (info.waitingOn.length > 0) bits.push(`after ${info.waitingOn.join(", ")}`);
 	if (info.thread?.branch && task.status === "active") bits.push(info.thread.branch);
 	if (task.outcome) bits.push(task.outcome);
@@ -190,6 +239,12 @@ export function formatTaskDetail(info: TaskInfo): string {
 	const { task } = info;
 	const lines = [`${task.id} "${task.title}"`, `phase: ${phaseLabel(info.phase)} (status ${task.status})`];
 	if (task.kind) lines.push(`kind: ${task.kind}`);
+	if (task.model) lines.push(`model: ${formatModelRef(task.model)}`);
+	if (task.thinking) lines.push(`thinking: ${task.thinking}`);
+	if (task.run)
+		lines.push(
+			`run: ${formatModelRef(task.run.model)}, thinking ${task.run.thinking}, ${task.run.turns} turns, ${formatCostSplit(task.run.costUsd, task.run.subscriptionUsd)} (${task.run.status})`,
+		);
 	if (task.parent) lines.push(`parent: ${task.parent}`);
 	if (task.blockedBy.length > 0)
 		lines.push(
@@ -217,6 +272,10 @@ export interface TaskPlanItem {
 	title: string;
 	brief: string;
 	kind?: CrewKind;
+	/** Model "provider/id" for its thread (on the captain's allowlist). */
+	model?: string | ModelRef;
+	/** Thinking level for its thread (within the model's cap). */
+	thinking?: ThinkingLevel;
 	/** Task ids, or keys of items of the same plan. */
 	blockedBy?: string[];
 	/** A task id or a key of the same plan. */
@@ -241,6 +300,10 @@ export interface TaskUpdateParams {
 	title?: string;
 	brief?: string;
 	kind?: CrewKind;
+	/** Model "provider/id"; null clears it. */
+	model?: string | ModelRef | null;
+	/** Thinking level; null clears it. */
+	thinking?: ThinkingLevel | null;
 	/** A task id; null removes it. */
 	parent?: string | null;
 	addBlockedBy?: string[];

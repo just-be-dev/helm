@@ -66,6 +66,7 @@ import type {
 	CharterUpdateResult,
 } from "./charters.ts";
 import type { HelmConfig, RestartMode } from "./config.ts";
+import type { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
 import type {
 	DispatchAbortParams,
 	DispatchAbortResult,
@@ -89,6 +90,16 @@ import type {
 	DispatchUnsubscribeResult,
 } from "./dispatch.ts";
 import type { HelmEvent, HelmEventType } from "./events.ts";
+import type {
+	HistoryReadParams,
+	HistoryReadResult,
+	HistoryRebuildParams,
+	HistoryRebuildResult,
+	HistorySearchParams,
+	HistorySearchResult,
+	HistoryStatsParams,
+	HistoryStatsResult,
+} from "./history.ts";
 import type {
 	Captain,
 	CaptainDigest,
@@ -139,16 +150,6 @@ import type {
 	TaskUpdateParams,
 	TaskUpdateResult,
 } from "./tasks.ts";
-import type {
-	HistoryReadParams,
-	HistoryReadResult,
-	HistoryRebuildParams,
-	HistoryRebuildResult,
-	HistorySearchParams,
-	HistorySearchResult,
-	HistoryStatsParams,
-	HistoryStatsResult,
-} from "./history.ts";
 import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
@@ -370,6 +371,8 @@ export interface CaptainGetResult extends CaptainInfo {
 	/** Crew threads, archived excluded. */
 	crewThreads: Thread[];
 	drivePath: string;
+	/** The models its crew may run on: its allowlist with the kind models (absent from older helmd). */
+	crewChoices?: AllowedCrewModel[];
 }
 
 export interface CaptainUpdateParams {
@@ -383,6 +386,12 @@ export interface CaptainUpdateParams {
 		model?: ModelRef;
 		thinking?: ThinkingLevel;
 		crewModels?: Partial<CrewModelPolicy>;
+		/** Replace the captain's crew model allowlist; `null` returns to config's `models.crewAllowed`. */
+		crewAllowed?: CrewModelChoice[] | null;
+		/** Add (or replace, by model) entries of the allowlist (the captain's own, else a copy of the global one). */
+		crewAllowedAdd?: CrewModelChoice[];
+		/** Remove these models from the allowlist (the kind models stay allowed). */
+		crewAllowedRemove?: ModelRef[];
 		limits?: CaptainLimits | null;
 		/** Charter id. Its threads restart on it before their next run. */
 		charter?: string;
@@ -573,6 +582,12 @@ export interface ThreadReadResult {
 export interface ThreadSendParams {
 	threadId: string;
 	text: string;
+	/**
+	 * Crew only: run on this model (and/or `thinking`) from the next run on, e.g. to retry a task a
+	 * cheaper model got stuck on. Checked against the captain's crew model allowlist.
+	 */
+	model?: ModelRef | string;
+	thinking?: ThinkingLevel;
 	/** Default `queue`. */
 	mode?: DeliveryMode;
 }

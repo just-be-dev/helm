@@ -29,6 +29,7 @@ import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-ch
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
 import { MAIN_CHARTER_ID } from "../../protocol/charters.ts";
 import { cacheRetentionEnv, compactionSettings, crewExcludeToolArgs } from "../../protocol/config.ts";
+import { formatRunLine } from "../../protocol/crew-models.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
@@ -1662,6 +1663,7 @@ export class Supervisor {
 		const talkOnly = state === "error" || (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
 		r.lastReportText = normalized;
 		const item: ReportItem = { threadId: thread.id, name: thread.name, state, text, time: new Date().toISOString() };
+		item.run = formatRunLine(this.ctx.store.getThread(thread.id) ?? thread);
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
 		if (run.reportFiles.length > 0) item.files = [...run.reportFiles];

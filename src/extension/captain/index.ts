@@ -28,6 +28,7 @@ import {
 	buildNotesReminder,
 	CAPTAIN_RULES_SECTION,
 	CAPTAIN_SECTION,
+	crewChoicesWithPrices,
 } from "./prompt.ts";
 import { loadSelf } from "./self.ts";
 import { fetchStateBlock } from "./state-block.ts";
@@ -84,7 +85,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		},
 	});
 
-	pi.on("before_agent_start", async (event) => {
+	pi.on("before_agent_start", async (event, ctx) => {
 		const self = await loadSelf(helm);
 		const sections = event.systemPromptOptions.sections;
 		if (!self) {
@@ -92,7 +93,9 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 				"You are a captain in Helm, but Helm's daemon could not be reached to say which one. Avoid project work, tell the user Helm is unavailable, and try again later.";
 			return undefined;
 		}
-		sections[CAPTAIN_SECTION] = buildCaptainPrompt({ captain: self.captain, drivePath: self.drivePath });
+		const registry = ctx.modelRegistry;
+		const crewChoices = crewChoicesWithPrices(self.crewChoices, (m) => registry?.find(m.provider, m.id)?.cost);
+		sections[CAPTAIN_SECTION] = buildCaptainPrompt({ captain: self.captain, drivePath: self.drivePath, crewChoices });
 
 		// The Drive's AGENTS.md, unless Pi already has the same text as a context file (a captain
 		// runs in its Drive, so Pi loads it at process start and keeps that copy).

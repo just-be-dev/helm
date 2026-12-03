@@ -421,6 +421,7 @@ recreate it (that would hand crew an empty folder instead of your repository): s
 /captain list [all]
 /captain show <captain>
 /captain set <captain> [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
 /captain archive <captain>
 /captain unarchive <captain>
 /captain delete <captain> [--yes] [--worktrees]
@@ -593,6 +594,18 @@ You can also ask Dispatch in words ("switch the API captain to Sonnet"); its
   applies from the next message; a run in progress finishes on the old model.
 - `--coding`, `--simple`, `--trivial` apply to crew threads started afterwards; running crew keep
   their model. Kinds you don't name keep theirs.
+- `--allow`, `--disallow` and `--allowed` edit the captain's **crew model allowlist**: the models
+  (and, after a colon, the highest thinking level) the captain may pick for its crew threads, e.g.
+  `--allow anthropic/claude-sonnet-5-5:high,anthropic/claude-haiku-5-5:low`. `--allow` adds or
+  replaces entries, `--disallow` removes models, `--allowed` replaces the whole list, and
+  `--allowed default` returns to config's `models.crewAllowed`. A captain without a list of its
+  own uses that global list (adding to or removing from it starts from a copy). The `--coding`,
+  `--simple`, `--trivial` models are always allowed. The captain sees the list with each model's
+  note and price (from Pi's model registry, else the entry's `price`) and is told to pick the
+  cheapest model and lowest thinking that will do; `crew_start`, `crew_send` (with `model`)
+  and `task_plan` refuse anything else. You (Dispatch, the CLI, the app) may start crew on any
+  model. Crew reports, `crew_list` and finished tasks show what each thread ran on, its turns
+  and cost.
 - `--max-crew` is a whole number of at least 1 (crew threads that are not archived), or `default`
   to follow `limits.maxCrewPerCaptain` again.
 - `helm captains` and `/captain show` print every captain's current settings.
@@ -1189,6 +1202,8 @@ Usage:
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
+                                the crew model allowlist (models and max thinking for crew)
        [--charter id]           the charter it sails under (whose credentials it and its crew use)
   helm captain recent <captain> its rolling summary of recent work, newest first
        [--context]              quote the request and crew brief behind each piece of work
@@ -1405,6 +1420,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `models.dispatchThinking` | unset | Pi thinking level for Dispatch: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Unset keeps Pi's default or what you chose in the session. Another value is ignored with a warning. |
 | `models.captain` | `anthropic/claude-opus-5-5` | Model of a **new** captain (existing ones: `/captain set`). |
 | `models.crew.coding` / `.simple` / `.trivial` | opus-5-5 / sonnet-5-5 / haiku-5-5 | Model of each crew kind for a **new** captain (existing ones: `/captain set`). |
+| `models.crewAllowed` | opus-5-5, sonnet-5-5, haiku-5-5 | The models captains may pick for crew threads (a captain's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The crew kind models are always allowed. |
 | `router.classifiers` | the four above | Classifier models, tried in order; the first that is in Pi's catalog and has credentials is used. `[]` turns the classifier off. |
 | `router.minConfidence` | `0.7` | Probability the top captain needs to win. |
 | `router.minMargin` | `0.2` | How far ahead of the runner-up it must be. |

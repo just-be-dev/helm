@@ -4,6 +4,7 @@
  */
 
 import { type AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
+import { type CrewModelChoice, parseCrewModelChoice } from "./crew-models.ts";
 import { ENV } from "./env.ts";
 import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 
@@ -13,6 +14,14 @@ export interface HelmConfigFile {
 		dispatch?: string;
 		captain?: string;
 		crew?: { coding?: string; simple?: string; trivial?: string };
+		/**
+		 * The models captains may pick for crew threads (`src/protocol/crew-models.ts`), each
+		 * `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { input,
+		 * output, cacheRead?, cacheWrite? } }` (USD per MTok; used when Pi's model registry has no price),
+		 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. A captain's own
+		 * list (`helm captain set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
+		 */
+		crewAllowed?: unknown[];
 		/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
 		dispatchThinking?: string;
 	};
@@ -251,6 +260,8 @@ export interface HelmConfig {
 		dispatch: string;
 		captain: string;
 		crew: { coding: string; simple: string; trivial: string };
+		/** The global crew model allowlist (see `HelmConfigFile.models.crewAllowed`). */
+		crewAllowed: CrewModelChoice[];
 		dispatchThinking?: ThinkingLevel;
 	};
 	router: {
@@ -340,6 +351,20 @@ export const DEFAULT_CONFIG: HelmConfig = {
 			simple: "anthropic/claude-sonnet-5-5",
 			trivial: "anthropic/claude-haiku-5-5",
 		},
+		crewAllowed: [
+			{
+				model: { provider: "anthropic", id: "claude-opus-5-5" },
+				goodFor: "hard debugging, design with real tradeoffs, large or risky changes",
+			},
+			{
+				model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+				goodFor: "most coding, reviews, analysis, research, docs",
+			},
+			{
+				model: { provider: "anthropic", id: "claude-haiku-5-5" },
+				goodFor: "lookups, renames, formatting, mechanical edits, running one command",
+			},
+		],
 	},
 	router: {
 		classifiers: [
@@ -523,6 +548,16 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				config.models.crew.trivial = v;
 			});
 		} else if (models.crew !== undefined) warnings.push("config.json: ignoring models.crew (expected an object)");
+		if (Array.isArray(models.crewAllowed)) {
+			const list: CrewModelChoice[] = [];
+			models.crewAllowed.forEach((value, i) => {
+				const entry = parseCrewModelChoice(value);
+				if (typeof entry === "string") warnings.push(`config.json: ignoring models.crewAllowed[${i}] (${entry})`);
+				else list.push(entry);
+			});
+			config.models.crewAllowed = list;
+		} else if (models.crewAllowed !== undefined)
+			warnings.push("config.json: ignoring models.crewAllowed (expected a list)");
 	}
 
 	const router = section("router");

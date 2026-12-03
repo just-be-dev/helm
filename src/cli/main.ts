@@ -11,6 +11,7 @@
  *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+ *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
  *   helm captain set <captain> --charter <id>
  *   helm captain rename <captain> <new name…> [--alias a] [--json]
  *   helm captain recent <captain> [--context] [--update] [--json]
@@ -44,9 +45,9 @@ import {
 	captainSetCommand,
 	captainsCommand,
 	costsCommand,
-	historyCommand,
 	digestCommand,
 	dispatchCommand,
+	historyCommand,
 	needsCommand,
 	sendCommand,
 	statusCommand,
@@ -84,6 +85,8 @@ Usage:
   helm captains [--all]         list captains with their models and limits
   helm captain set <captain>    change a captain's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
+       (the crew model allowlist: models and max thinking its captain may pick for crew)
        [--charter id]           the charter it sails under (whose credentials it and its crew use)
   helm captain rename <captain> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
@@ -153,6 +156,9 @@ const OPTIONS = {
 	simple: { type: "string" },
 	trivial: { type: "string" },
 	"max-crew": { type: "string" },
+	allow: { type: "string" },
+	disallow: { type: "string" },
+	allowed: { type: "string" },
 	remove: { type: "boolean" },
 	option: { type: "string" },
 	range: { type: "string" },
@@ -492,6 +498,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					trivial: values.trivial,
 					maxCrew: values["max-crew"],
 					charter: values.charter,
+					allow: values.allow,
+					disallow: values.disallow,
+					allowed: values.allowed,
 				},
 			});
 		}
