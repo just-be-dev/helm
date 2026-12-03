@@ -15,6 +15,10 @@
  *     Elements they picked (1):
  *     …
  *
+ * In the hint line's name a `\` and a `[` are escaped (`\\`, `\[`), so a name that holds ` [x], by `
+ * cannot end early; the reader takes the first unescaped ` [<id>], by ` as the end of the name (a block
+ * written before the escaping reads as it did).
+ *
  * With no match the hint line reads `- Matched captain (hint): none …`, and Dispatch decides from the
  * URL and the text as for any message.
  *
@@ -45,8 +49,17 @@ export function formatCaptainHints(hints: readonly CaptainHint[]): string[] {
 	if (hints.length === 0) return [NO_HINT_LINE];
 	return hints.slice(0, MAX_HINTS).map((h) => {
 		const project = h.projectDir ? `; project dir ${h.projectDir}` : "";
-		return `${HINT_LABEL}${oneLine(h.name)} [${h.captainId}], by ${oneLine(h.why)}${project}`;
+		return `${HINT_LABEL}${escapeName(oneLine(h.name))} [${h.captainId}], by ${oneLine(h.why)}${project}`;
 	});
+}
+
+/** Escape `\` and `[` in a hint's name (see the module doc). */
+function escapeName(name: string): string {
+	return name.replace(/[\\[]/g, (c) => `\\${c}`);
+}
+
+function unescapeName(name: string): string {
+	return name.replace(/\\([\\[])/g, "$1");
 }
 
 function oneLine(text: string): string {
@@ -69,7 +82,8 @@ export interface BrowserContextParts {
 	hints: Array<{ captainId: string; name: string; why: string }>;
 }
 
-const HINT_RE = /^- Matched captain \(hint\): (.+?) \[([^\]\s]+)\], by (.+)$/;
+/** The name runs to the first unescaped ` [<id>], by `: an escaped `\[` is consumed with its backslash. */
+const HINT_RE = /^- Matched captain \(hint\): ((?:\\.|[^\\])+?) \[([^\]\s]+)\], by (.+)$/;
 
 /**
  * Split a message into what the user typed and its `[browser]` block; undefined when it has none.
@@ -94,7 +108,11 @@ export function splitBrowserContext(text: string): BrowserContextParts | undefin
 		if (line.startsWith("- URL: ") && parts.url === undefined) parts.url = line.slice(7).trim();
 		const m = HINT_RE.exec(line);
 		if (m)
-			parts.hints.push({ name: m[1] ?? "", captainId: m[2] ?? "", why: (m[3] ?? "").split("; project dir ")[0] ?? "" });
+			parts.hints.push({
+				name: unescapeName(m[1] ?? ""),
+				captainId: m[2] ?? "",
+				why: (m[3] ?? "").split("; project dir ")[0] ?? "",
+			});
 	}
 	return parts;
 }

@@ -16,9 +16,9 @@ classifier as the page's match. A hint read back with the wrong id is silently d
 names another captain.
 
 The mechanism: the block is lines; each hint is one line `- Matched captain (hint): <name>
-[<captainId>], by <why>[; project dir <dir>]`, with name and why flattened to one line. The parser
-reads it with a regular expression whose name group is lazy, so the first ` [<id>], by ` in the line
-ends the name. A name that itself contains ` [x], by ` therefore ends early.
+[<captainId>], by <why>[; project dir <dir>]`, with name and why flattened to one line. The name's
+`\` and `[` are escaped, and the parser ends the name at the first unescaped ` [<id>], by `. Before the
+escaping (oracles report, finding 4) a name that itself contained ` [x], by ` ended early.
 
 Law *round trip*: for every typed text, URL, and up to three hints (captain ids are slugs as
 `slugify` makes them; names are non-empty and trimmed with whitespace collapsed, as
@@ -30,9 +30,8 @@ classifier") and DESIGN.md "Browser extension".
 The model is the input itself (the identity a round trip owes). Histories draw names from words that
 include brackets, commas and `by`, so the parser's separators occur inside names.
 
-Two open defects break the law (see the findings report): a name holding ` [id], by ` (the lazy name
-group), and a block-first message whose text starts a paragraph with `[browser] ` (`lastIndexOf` takes
-the text for the block). Their inputs are generated only with `ORACLE_KNOWN_FAILING=1`
+An open defect breaks the law (see the findings report): a block-first message whose text starts a
+paragraph with `[browser] ` (`lastIndexOf` takes the text for the block). Its inputs are generated only with `ORACLE_KNOWN_FAILING=1`
 (`mise run oracles:known-failing`), so the default run passes and the gap check can judge mutants.
 
 Limits: no picked elements or console errors in the block (their lines never match the hint or URL
@@ -75,18 +74,15 @@ const WHY_WORDS = [
 const BODY_WORDS = ["Make", "it", "violet.", "@ops", "[browser]", "\n", "\n\n", "ok"];
 
 /**
- * Whether to generate the inputs that hit the two open defects (a name holding ` [id], by `; a block-first
- * message whose text starts a paragraph with `[browser] `). Off by default so the gap check can judge
- * mutants; `mise run oracles:known-failing` turns it on and the law fails on both.
+ * Whether to generate the inputs that hit the open defect (a block-first message whose text starts a
+ * paragraph with `[browser] `). Off by default so the gap check can judge mutants;
+ * `mise run oracles:known-failing` turns it on and the law fails.
  */
 const DEFECTS = process.env.ORACLE_KNOWN_FAILING === "1";
 const SEPARATOR = /\[[^\]\s]+\], by /;
 const hitsDefect = (h: History): boolean => {
 	const body = h.body.join(" ").trim();
-	return (
-		h.hints.some((x) => SEPARATOR.test(`${x.name.join(" ")} `)) ||
-		(h.blockFirst && (body.startsWith("[browser] ") || body.includes("\n\n[browser] ")))
-	);
+	return h.blockFirst && (body.startsWith("[browser] ") || body.includes("\n\n[browser] "));
 };
 
 const generated: fc.Arbitrary<History> = fc.record({
@@ -195,17 +191,8 @@ const hint = (captainId: string[], name: string[], why: string[], projectDir = "
 	projectDir,
 });
 
-/** Histories on the open defects, only with ORACLE_KNOWN_FAILING=1 (see `DEFECTS`). */
+/** Histories on the open defect, only with ORACLE_KNOWN_FAILING=1 (see `DEFECTS`). */
 const defectHistories = [
-	{
-		name: "a name that holds the separator",
-		enters: ["hinted", "separator-in-name", "block-last"],
-		build: (h: History): History => ({
-			...h,
-			blockFirst: false,
-			hints: [hint(["acme"], ["Docs", "[v2],", "by", "Acme"], ["deployment"])],
-		}),
-	},
 	{
 		name: "block first, text that starts like a block",
 		enters: ["no-hint", "block-first", "text-like-a-block"],
@@ -241,7 +228,8 @@ oracleProperty({
 			"project-dir",
 			"block-first",
 			"block-last",
-			...(DEFECTS ? ["separator-in-name", "text-like-a-block"] : []),
+			"separator-in-name",
+			...(DEFECTS ? ["text-like-a-block"] : []),
 		],
 		runs: 200,
 		fixedSeeds: [61],
@@ -272,6 +260,15 @@ oracleProperty({
 					blockFirst: true,
 					body: ["Make", "it", "violet."],
 					hints: [hint(["acme"], ["Acme"], ["deployment"])],
+				}),
+			},
+			{
+				name: "a name that holds the separator",
+				enters: ["hinted", "separator-in-name", "block-last"],
+				build: (h: History): History => ({
+					...h,
+					blockFirst: false,
+					hints: [hint(["acme"], ["Docs", "[v2],", "by", "Acme"], ["deployment"])],
 				}),
 			},
 			...(DEFECTS ? defectHistories : []),
