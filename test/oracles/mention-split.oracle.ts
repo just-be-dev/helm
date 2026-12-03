@@ -56,7 +56,11 @@ const CAPTAINS: RouteCaptain[] = [
 	{ id: "site", name: "Docs Site", alias: "docs", purpose: "", needsYou: [] },
 ];
 /** How a line may write each captain's mention (all resolve to exactly that captain). */
-const SPELLINGS = [["ops", "Ops", "OPS"], ["board", "Board"], ["docs", "site"]] as const;
+const SPELLINGS = [
+	["ops", "Ops", "OPS"],
+	["board", "Board"],
+	["docs", "site"],
+] as const;
 
 type Token = { word: string } | { code: string };
 type Mode = "" | "!queue" | "!steer";
@@ -79,7 +83,10 @@ const CODE_UNITS = ["a", " ", "@", "ops", ".", "!", "😀", "𝒳", "👩‍💻
 
 const token: fc.Arbitrary<Token> = fc.oneof(
 	{ arbitrary: fc.record({ word: fc.constantFrom(...WORDS) }), weight: 3 },
-	{ arbitrary: fc.record({ code: fc.string({ unit: fc.constantFrom(...CODE_UNITS), minLength: 1, maxLength: 4 }) }), weight: 1 },
+	{
+		arbitrary: fc.record({ code: fc.string({ unit: fc.constantFrom(...CODE_UNITS), minLength: 1, maxLength: 4 }) }),
+		weight: 1,
+	},
 );
 const mode = fc.constantFrom<Mode>("", "!queue", "!steer");
 const arbitrary: fc.Arbitrary<History> = fc.record({
@@ -160,7 +167,12 @@ function reached(plan: Plan, _trace: unknown, expected: Expected): string[] {
 	if (tokens.some((t) => "code" in t && /[\u{10000}-\u{10FFFF}]/u.test(t.code))) states.push("astral-code");
 	const { lines } = history;
 	if (lines.some((l, i) => i > 0 && lines[i - 1]!.captain === l.captain)) states.push("same-captain-run");
-	if (lines.some((l, i) => i >= 2 && lines[i - 1]!.captain !== l.captain && lines.slice(0, i - 1).some((p) => p.captain === l.captain)))
+	if (
+		lines.some(
+			(l, i) =>
+				i >= 2 && lines[i - 1]!.captain !== l.captain && lines.slice(0, i - 1).some((p) => p.captain === l.captain),
+		)
+	)
 		states.push("captain-revisited");
 	if (history.lead) states.push("lead-mode");
 	if (lines.some((l) => l.mode)) states.push("line-mode");
@@ -192,8 +204,11 @@ function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => voi
 const observed = (obs: ReadonlyArray<Observation>): Expected =>
 	// SAFETY: the driver records exactly this shape (or a `threw` object, which then differs).
 	obs.find((o) => o.checkpoint === "split")?.value as Expected;
+/** A split without its modes; anything else (a `threw` record) as it is, so the comparison reports it. */
 const withoutModes = (s: Expected) =>
-	s && { preamble: s.preamble, parts: s.parts.map((p) => ({ captain: p.captain, segment: p.segment })) };
+	s && Array.isArray(s.parts)
+		? { preamble: s.preamble, parts: s.parts.map((p) => ({ captain: p.captain, segment: p.segment })) }
+		: s;
 
 const constructed = [
 	{
@@ -263,7 +278,16 @@ const constructed = [
 
 const histories = {
 	arbitrary,
-	states: ["split", "no-split", "astral-code", "same-captain-run", "captain-revisited", "lead-mode", "line-mode", "list-marker"],
+	states: [
+		"split",
+		"no-split",
+		"astral-code",
+		"same-captain-run",
+		"captain-revisited",
+		"lead-mode",
+		"line-mode",
+		"list-marker",
+	],
 	runs: 200,
 	fixedSeeds: [61],
 	constructed,
@@ -332,7 +356,8 @@ oracleProperty({
 	law: {
 		statement:
 			"For every split message, each part's mode is the first !queue/!steer written after a mention of that captain whose run has a body, else the message's leading one, else none.",
-		authority: 'DESIGN.md "Split messages": "`!steer`/`!queue` after a mention sets that part\'s mode; one before the first mention is the default for the rest."',
+		authority:
+			'DESIGN.md "Split messages": "`!steer`/`!queue` after a mention sets that part\'s mode; one before the first mention is the default for the rest."',
 		limits: "As for the segments law; a message that is not split has no modes to judge.",
 	},
 	owns: ["src/extension/dispatch/split.ts#splitByMentions"],
@@ -343,7 +368,8 @@ oracleProperty({
 	driver,
 	check: (_plan, obs, expected) => {
 		const actual = observed(obs);
-		if (!actual || !expected) return pass; // the segments law judges whether there is a split
+		// The segments law judges whether there is a split, and a throw.
+		if (!actual || !expected || !Array.isArray(actual.parts)) return pass;
 		return (
 			differs(
 				"split",
@@ -363,7 +389,10 @@ oracleProperty({
 				trace.map((o) => {
 					const s = o.value as Expected;
 					if (o.checkpoint !== "split" || !s) return o;
-					return { ...o, value: { ...s, parts: s.parts.map((p) => ({ ...p, mode: p.mode === "steer" ? null : p.mode })) } };
+					return {
+						...o,
+						value: { ...s, parts: s.parts.map((p) => ({ ...p, mode: p.mode === "steer" ? null : p.mode })) },
+					};
 				}),
 		},
 	],

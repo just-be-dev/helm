@@ -8,6 +8,7 @@
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 120 },
 	"linter": {
 		"enabled": true,
+		"domains": { "test": "none" },
 		"rules": {
 			"preset": "recommended",
 			"style": { "noNonNullAssertion": "off", "useTemplate": "off" },

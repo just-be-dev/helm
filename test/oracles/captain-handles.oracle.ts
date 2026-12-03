@@ -119,10 +119,15 @@ function checkUnique(obs: ReadonlyArray<Observation>) {
 			for (const handle of new Set(currentHandles(c))) {
 				const other = owner.get(handle);
 				if (other !== undefined && other !== c.id)
-					return violation("captains", `step ${step + 1}: "${handle}" is a handle of ${other} and ${c.id}`, "unique handles", {
-						actual: s.captains,
-						expected: "no handle shared by two captains",
-					});
+					return violation(
+						"captains",
+						`step ${step + 1}: "${handle}" is a handle of ${other} and ${c.id}`,
+						"unique handles",
+						{
+							actual: s.captains,
+							expected: "no handle shared by two captains",
+						},
+					);
 				owner.set(handle, c.id);
 			}
 		}
@@ -134,10 +139,15 @@ function checkNormal(obs: ReadonlyArray<Observation>) {
 	for (const [step, s] of snapshots(obs).entries()) {
 		for (const c of s.captains) {
 			if (c.name !== c.name.trim().replace(/\s+/gu, " ") || c.name.length > CAPTAIN_NAME_MAX)
-				return violation("captains", `step ${step + 1}: captain ${c.id} is named ${JSON.stringify(c.name)}`, "normal names", {
-					actual: c.name,
-					expected: `trimmed, single-spaced, at most ${CAPTAIN_NAME_MAX} characters`,
-				});
+				return violation(
+					"captains",
+					`step ${step + 1}: captain ${c.id} is named ${JSON.stringify(c.name)}`,
+					"normal names",
+					{
+						actual: c.name,
+						expected: `trimmed, single-spaced, at most ${CAPTAIN_NAME_MAX} characters`,
+					},
+				);
 		}
 	}
 	return pass;
@@ -180,7 +190,7 @@ oracleProperty({
 		statement:
 			"After every captain.create or captain.rename helmd accepts, no handle (id, name or alias, case-insensitive) belongs to two active captains.",
 		authority:
-			"src/daemon/supervisor/handlers.ts applyRename doc (\"a unique name: no other captain may have it as its name, alias or id\"); router.ts matchCaptains (an exact handle wins outright)",
+			'src/daemon/supervisor/handlers.ts applyRename doc ("a unique name: no other captain may have it as its name, alias or id"); router.ts matchCaptains (an exact handle wins outright)',
 		limits: "No archived captains or former aliases; does not require any request to be accepted.",
 	},
 	owns: ["src/daemon/supervisor/handlers.ts"],
@@ -205,7 +215,7 @@ oracleProperty({
 		statement:
 			"Every captain name helmd stores is trimmed, has single spaces, and is at most CAPTAIN_NAME_MAX (64) characters, however it was created or renamed.",
 		authority:
-			"src/protocol/captain-names.ts CAPTAIN_NAME_MAX (\"The longest captain name\"); applyRename normalizes and limits names",
+			'src/protocol/captain-names.ts CAPTAIN_NAME_MAX ("The longest captain name"); applyRename normalizes and limits names',
 		limits: "As for the unique-handles law.",
 	},
 	owns: ["src/daemon/supervisor/handlers.ts"],

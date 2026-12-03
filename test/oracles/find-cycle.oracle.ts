@@ -254,14 +254,15 @@ oracleProperty({
 			law: "witness",
 			history: { constructed: "three-cycle" },
 			corrupt: (trace) =>
-				trace.map((o) => (o.checkpoint === "result" && Array.isArray(o.value) ? { ...o, value: [...o.value].reverse() } : o)),
+				trace.map((o) =>
+					o.checkpoint === "result" && Array.isArray(o.value) ? { ...o, value: [...o.value].reverse() } : o,
+				),
 		},
 		{
 			name: "the search prefix kept",
 			law: "witness",
 			history: { constructed: "loop behind a prefix" },
-			corrupt: (trace) =>
-				trace.map((o) => (o.checkpoint === "result" ? { ...o, value: ["t0", "t1", "t2", "t1"] } : o)),
+			corrupt: (trace) => trace.map((o) => (o.checkpoint === "result" ? { ...o, value: ["t0", "t1", "t2", "t1"] } : o)),
 		},
 	],
 });
