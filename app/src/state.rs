@@ -79,8 +79,15 @@ pub struct OpenThread {
 
 pub const THREAD_PAGE: u32 = 120;
 
+/// Tests: a helmd call made without a client: method, params, what runs on its reply.
+#[cfg(test)]
+pub type TestCall = (String, Value, Box<dyn FnOnce(&mut App, &mut Tx, Reply)>);
+
 pub struct App {
     pub client: Option<Client<App>>,
+    /// Tests: the calls made without a client, with what runs on their reply.
+    #[cfg(test)]
+    pub calls: std::cell::RefCell<Vec<TestCall>>,
     pub link: Link,
     pub status: Option<StatusResult>,
     pub view: View,
@@ -176,6 +183,8 @@ impl Default for App {
     fn default() -> Self {
         App {
             client: None,
+            #[cfg(test)]
+            calls: Default::default(),
             link: Link::Connecting { detail: String::new() },
             status: None,
             view: View::Dispatch,
@@ -256,8 +265,12 @@ impl App {
     }
 
     pub(crate) fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
-        if let Some(client) = &self.client {
-            client.call(method, params, done)
+        match &self.client {
+            Some(client) => client.call(method, params, done),
+            #[cfg(test)]
+            None => self.calls.borrow_mut().push((method.to_string(), params, Box::new(done))),
+            #[cfg(not(test))]
+            None => {}
         }
     }
 

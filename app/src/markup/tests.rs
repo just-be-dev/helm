@@ -112,8 +112,8 @@ fn message_numbers_each_annotation_with_its_context() {
     assert!(m.contains("\n2. Cramped\n   View: Dispatch (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
     let none = message(&marks[..1], [800.0, 600.0], &[Err("no native window to capture".into())]);
     assert!(none.contains("(1): the user marked one place") && none.contains("No screenshot: no native window to capture."), "{none}");
-    assert_eq!(sent_text(1), "Sent 1 annotation to Helm");
-    assert_eq!(sent_text(3), "Sent 3 annotations to Helm");
+    assert_eq!(sent_text(1, false), "Sent 1 annotation to Helm");
+    assert_eq!(sent_text(3, false), "Sent 3 annotations to Helm");
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn capture_runs_after_a_frame_without_the_note_box() {
 #[test]
 fn sent_note_is_transient() {
     let mut s = App::default();
-    s.markup.sent_note = Some(Notice::success(sent_text(2)));
+    s.markup.sent_note = Some(Notice::success(sent_text(2, false)));
     let mut rt = Runtime::new(s, crate::view::view, (900.0, 600.0), Env::new(true, 1.0));
     rt.poll = Some(crate::poll);
     rt.frame(1.0 / 60.0);
@@ -373,4 +373,91 @@ fn toolbar_pen_toggles_the_mode() {
         press_key(&mut rt, "toolbar-annotate");
         assert!(rt.state.markup.on && rt.state.markup.picking, "it starts picking");
     }
+}
+
+fn captain_of(id: &str, alias: Option<&str>, dir: Option<&str>, state: &str) -> crate::protocol::Captain {
+    crate::protocol::Captain {
+        id: id.into(),
+        name: id.into(),
+        alias: alias.map(Into::into),
+        project_dir: dir.map(Into::into),
+        state: state.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_helm_captain_is_found_by_handle_or_checkout() {
+    let checkout = |d: &str| d == "~/Code/helm";
+    let list = [captain_of("ops", None, Some("~/Code/helm"), "active"), captain_of("tools", Some("Helm"), None, "active")];
+    assert_eq!(captain::find(&list, checkout).map(|c| c.id.as_str()), Some("tools"), "id or alias first");
+    assert_eq!(captain::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a captain in a Helm checkout");
+    let archived = [captain_of("helm", None, None, "archived"), captain_of("docs", None, Some("~/Code/docs"), "active")];
+    assert!(captain::find(&archived, checkout).is_none(), "archived ones and other projects do not count");
+
+    for url in ["https://github.com/just-be-dev/helm.git", "git@github.com:just-be-dev/helm.git", "https://github.com/Just-Be-Dev/helm/"] {
+        assert!(captain::is_helm_remote(&format!("[remote \"origin\"]\n\turl = {url}\n")), "{url}");
+    }
+    assert!(!captain::is_helm_remote("[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helmet\n"));
+
+    let params = captain::create_params(Some("/Users/me/Code/helm"));
+    assert_eq!(params["name"], "Helm");
+    assert_eq!(params["projectDir"], "/Users/me/Code/helm");
+    let purpose = params["purpose"].as_str().unwrap();
+    for part in ["https://github.com/just-be-dev/helm", "clone it", "~/Code/helm", "pull request upstream", "never push"] {
+        assert!(purpose.contains(part), "{part}: {purpose}");
+    }
+    assert!(captain::create_params(None).get("projectDir").is_none(), "no checkout: the captain clones it");
+}
+
+/// Two annotations with their screenshot, ready to send.
+fn ready(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        let target = Target { kind: "button".into(), rect: [10.0, 10.0, 40.0, 20.0], ..Default::default() };
+        let mark = |note: &str| Mark { note: note.into(), target: target.clone(), view: "Dispatch".into(), shot: 0 };
+        s.markup = Markup { on: true, marks: vec![mark("a"), mark("b")], ..Default::default() };
+        s.markup.shots = vec![Shot { view: "Dispatch".into(), image: Some(Ok(vec![1, 2, 3])), open: false }];
+        s.markup_deliver();
+    });
+}
+
+/// Answer the oldest call made without helmd; its method and params.
+fn reply(rt: &mut Runtime<App>, result: serde_json::Value) -> (String, serde_json::Value) {
+    let (method, params, done) = rt.state.calls.borrow_mut().remove(0);
+    rt.update(move |s, tx| done(s, tx, Ok(result)));
+    (method, params)
+}
+
+#[test]
+fn a_user_without_a_helm_captain_gets_one() {
+    let mut rt = app(crate::sample::dispatch);
+    rt.state.calls.borrow_mut().clear();
+    ready(&mut rt);
+    let others = json!({ "captains": [{ "captain": { "id": "docs", "name": "Docs", "state": "active" }, "digest": {} }] });
+    assert_eq!(reply(&mut rt, others).0, "captain.list");
+    let (method, params) = reply(&mut rt, json!({ "captain": { "id": "helm", "name": "Helm" } }));
+    assert_eq!((method.as_str(), params["name"].as_str()), ("captain.create", Some("Helm")));
+    assert_eq!(params["purpose"].as_str(), Some(captain::purpose().as_str()));
+    // Creating refreshes the roster, then sends.
+    let calls: Vec<String> = rt.state.calls.borrow().iter().map(|c| c.0.clone()).collect();
+    let at = calls.iter().position(|m| m == "dispatch.send").expect("sent after creating");
+    rt.state.calls.borrow_mut().drain(..at);
+    let (_, params) = reply(&mut rt, json!({}));
+    assert!(params["text"].as_str().unwrap().starts_with("/to helm "), "{params}");
+    assert_eq!(params["images"].as_array().map(Vec::len), Some(1));
+    assert!(!rt.state.markup.on);
+    assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Created a Helm captain and sent 2 annotations"));
+}
+
+#[test]
+fn an_existing_helm_captain_only_gets_the_message() {
+    let mut rt = app(crate::sample::dispatch);
+    rt.state.calls.borrow_mut().clear();
+    ready(&mut rt);
+    let list = json!({ "captains": [{ "captain": { "id": "tools", "name": "Tools", "alias": "helm", "state": "active" }, "digest": {} }] });
+    reply(&mut rt, list);
+    let (method, params) = reply(&mut rt, json!({}));
+    assert_eq!(method, "dispatch.send", "no captain.create");
+    assert!(params["text"].as_str().unwrap().starts_with("/to tools "), "{params}");
+    assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Sent 2 annotations to Helm"));
 }

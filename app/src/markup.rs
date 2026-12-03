@@ -3,8 +3,9 @@
 //! ⇧⌘A (or View › Annotate UI) starts **picking**. A catcher covers the window: moving the
 //! pointer highlights the element under it, a click picks it, a drag marks a free rectangle. A
 //! note box opens beside the pick; Enter adds the annotation, drawn on the window as a numbered
-//! pin. ⌘↩ sends every annotation as one user message to the captain `helm` (`/to helm …`
-//! through `dispatch.send`, the composer's path), with screenshots, pins and all.
+//! pin. ⌘↩ sends every annotation as one user message to the Helm captain (`/to <it> …` through
+//! `dispatch.send`, the composer's path), with screenshots, pins and all; a user without a Helm
+//! captain gets one first (`captain.create`, [`captain`]).
 //!
 //! Picking and using the app are separate states. Scrolling always passes through the catcher
 //! (to the viewport under the pointer, [`scroller_at`]), and holding ⌥ lifts the catcher so
@@ -42,7 +43,6 @@ use crate::notice::Notice;
 use crate::state::{App, View};
 
 /// The captain the annotations go to.
-pub const CAPTAIN: &str = "helm";
 /// The prefix of every key this module draws: [`pick`] never picks its own layer.
 pub const PREFIX: &str = "markup-";
 /// A press that moves less than this is a click, not a drag (points).
@@ -517,7 +517,7 @@ fn bounds(r: [f32; 4]) -> String {
     format!("x {}, y {}, w {}, h {}", r[0].round(), r[1].round(), r[2].round(), r[3].round())
 }
 
-/// The message the captain gets (without the `/to helm` that addresses it).
+/// The message the captain gets (without the `/to <captain>` that addresses it).
 /// `shots`: each screenshot taken (`Ok`) or why not, in order; the taken ones are attached in
 /// that order. With more than one, each annotation names its own.
 pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -> String {
@@ -581,8 +581,9 @@ pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -
 }
 
 /// The confirmation.
-pub fn sent_text(n: usize) -> String {
-    if n == 1 { "Sent 1 annotation to Helm".into() } else { format!("Sent {n} annotations to Helm") }
+pub fn sent_text(n: usize, created: bool) -> String {
+    let what = if n == 1 { "1 annotation".to_string() } else { format!("{n} annotations") };
+    if created { format!("Created a Helm captain and sent {what}") } else { format!("Sent {what} to Helm") }
 }
 
 // ------------------------------------------------------------------ the screenshot
@@ -994,22 +995,64 @@ impl App {
             }
         }
         let text = message(&marks, m.window, &shots);
-        let mut params = json!({ "text": format!("/to {CAPTAIN} {text}") });
+        let n = marks.len();
+        let session = m.session;
+        // To the Helm captain; one is created first when there is none (`markup/captain.rs`).
+        self.call("captain.list", json!({}), move |s, _, reply| {
+            if s.markup.session != session {
+                return;
+            }
+            let found = match reply {
+                Ok(v) => {
+                    let list = serde_json::from_value::<crate::protocol::CaptainListResult>(v).unwrap_or_default().captains;
+                    let captains: Vec<_> = list.into_iter().map(|c| c.captain).collect();
+                    captain::find(&captains, captain::is_checkout).map(|c| c.id.clone())
+                }
+                Err(e) => return s.markup_failed(&e.message),
+            };
+            match found {
+                Some(id) => s.markup_post(&id, text, images, n, false),
+                None => {
+                    let params = captain::create_params(captain::local_checkout(captain::is_checkout).as_deref());
+                    s.call("captain.create", params, move |s, _, reply| {
+                        if s.markup.session != session {
+                            return;
+                        }
+                        match reply {
+                            Ok(v) => {
+                                let id = v["captain"]["id"].as_str().unwrap_or(captain::HANDLE).to_string();
+                                s.refresh_roster();
+                                s.markup_post(&id, text, images, n, true);
+                            }
+                            Err(e) => s.markup_failed(&format!("could not create a Helm captain: {}", e.message)),
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /// `/to <captain>` with the message and screenshots, through `dispatch.send`.
+    fn markup_post(&mut self, captain: &str, text: String, images: Vec<Value>, n: usize, created: bool) {
+        let mut params = json!({ "text": format!("/to {captain} {text}") });
         if !images.is_empty() {
             params["images"] = Value::from(images);
         }
-        let n = marks.len();
+        let session = self.markup.session;
         self.call("dispatch.send", params, move |s, _, reply| match reply {
             Ok(_) => {
                 s.markup_exit();
-                s.markup.sent_note = Some(Notice::success(sent_text(n)));
+                s.markup.sent_note = Some(Notice::success(sent_text(n, created)));
                 s.read_dispatch();
             }
-            Err(e) => {
-                s.markup.send = None;
-                s.markup.error = Some(format!("Not sent: {}", e.message));
-            }
+            Err(e) if s.markup.session == session => s.markup_failed(&e.message),
+            Err(_) => {}
         });
+    }
+
+    fn markup_failed(&mut self, why: &str) {
+        self.markup.send = None;
+        self.markup.error = Some(format!("Not sent: {why}"));
     }
 
     fn markup_hover(&mut self, x: f32, y: f32, tx: &mut Tx) {
@@ -1452,6 +1495,8 @@ fn toast(k: &Kit, n: &Notice) -> El {
         )
         .inert()
 }
+
+pub mod captain;
 
 #[cfg(test)]
 mod tests;
