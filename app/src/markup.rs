@@ -13,8 +13,10 @@
 //! message ([`message`]) and the choice of target are unit-tested without a window.
 //!
 //! The screenshot: Rune draws to the GPU swap chain and has no public readback of a live
-//! window, so the app runs macOS's `screencapture -l <CGWindowID> -o -x` on the window number
-//! Rune reports (`WindowHandle::window_number`). The PNG goes inline in `dispatch.send`'s
+//! window, so the app asks the window server for its own window's image
+//! (`CGWindowListCreateImage` on the number Rune reports, `WindowHandle::window_number`), which
+//! needs no Screen Recording permission. Only when that fails does it run
+//! `screencapture -l <CGWindowID> -o -x`, which does need it. The PNG goes inline in `dispatch.send`'s
 //! `images`, which helmd stores under `<HELM_HOME>/attachments` like any attached image. Without
 //! a native window (headless runs) or when the capture fails, the message goes without it and
 //! says so.
@@ -193,8 +195,9 @@ const KINDS: &[(&str, &str)] = &[
     ("captain-digest-", "captain pane: digest item"),
     ("captain-deployment", "captain pane: deployment"),
     ("captain-settings", "captain settings"),
+    ("captain-thread", "captain pane: captain thread"),
     ("captain-", "captain pane"),
-    ("threads", "captain pane: thread list"),
+    ("threads", "captain pane: crew thread list"),
     ("thread-files", "thread: files"),
     ("thread-", "thread"),
     ("t-", "thread transcript item"),
@@ -509,7 +512,8 @@ pub fn sent_text(n: usize) -> String {
 
 // ------------------------------------------------------------------ the screenshot
 
-/// The window as PNG bytes, from `screencapture` (macOS), or why there is none.
+/// The window as PNG bytes (macOS), or why there is none: the app's own window through
+/// CoreGraphics first, which needs no Screen Recording permission, else `screencapture`.
 pub fn capture() -> Result<Vec<u8>, String> {
     let id = WINDOW.load(Ordering::Relaxed);
     if id == 0 {
@@ -518,6 +522,114 @@ pub fn capture() -> Result<Vec<u8>, String> {
     if !cfg!(target_os = "macos") {
         return Err("window capture needs macOS".into());
     }
+    let own = window_image::capture(id).and_then(|(w, h, rgba)| encode_png(w, h, &rgba));
+    own.or_else(|why| screencapture(id).map_err(|e| format!("{why}; {e}")))
+}
+
+fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let path = std::env::temp_dir().join(format!("helm-annotations-{}-{w}x{h}.png", std::process::id()));
+    rune::render::write_png(&path, w, h, rgba).map_err(|e| format!("could not encode the window image: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("could not encode the window image: {e}"));
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+/// Tightly packed straight-alpha RGBA from a 32-bit, 8-bit-per-channel CoreGraphics bitmap
+/// (`bitmap_info`: `CGBitmapInfo`'s alpha-info and byte-order bits), or `None` for any other
+/// layout. Window images are BGRA premultiplied (little-endian, alpha first) in practice.
+pub fn cg_to_rgba(data: &[u8], w: usize, h: usize, bytes_per_row: usize, bits_per_pixel: usize, bitmap_info: u32) -> Option<Vec<u8>> {
+    if bits_per_pixel != 32 || bytes_per_row < w * 4 || data.len() < bytes_per_row * h.saturating_sub(1) + w * 4 {
+        return None;
+    }
+    let ([r, g, b, a], has_alpha, premultiplied) = cg_layout(bitmap_info)?;
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let line = &data[y * bytes_per_row..y * bytes_per_row + w * 4];
+        for p in line.as_chunks::<4>().0 {
+            let alpha = if has_alpha { p[a] } else { 255 };
+            let un = |c: u8| {
+                if premultiplied && alpha > 0 && alpha < 255 { ((c as u32 * 255 + alpha as u32 / 2) / alpha as u32).min(255) as u8 } else { c }
+            };
+            out.extend_from_slice(&[un(p[r]), un(p[g]), un(p[b]), alpha]);
+        }
+    }
+    Some(out)
+}
+
+/// Where R, G, B, A sit in each stored 4-byte pixel, whether alpha is real, whether premultiplied.
+fn cg_layout(bitmap_info: u32) -> Option<([usize; 4], bool, bool)> {
+    let alpha = bitmap_info & 0x1F;
+    let little = match bitmap_info & 0x7000 {
+        0 | 0x4000 => false,
+        0x2000 => true,
+        _ => return None,
+    };
+    // None 0, PremultipliedLast 1, PremultipliedFirst 2, Last 3, First 4, NoneSkipLast 5, NoneSkipFirst 6.
+    let (first, has_alpha, premultiplied) = match alpha {
+        0 | 5 => (false, false, false),
+        6 => (true, false, false),
+        1 => (false, true, true),
+        2 => (true, true, true),
+        3 => (false, true, false),
+        4 => (true, true, false),
+        _ => return None,
+    };
+    // Positions of R, G, B, A in each 4-byte pixel as stored in memory.
+    let big = if first { [1, 2, 3, 0] } else { [0, 1, 2, 3] };
+    Some((if little { big.map(|i| 3 - i) } else { big }, has_alpha, premultiplied))
+}
+
+#[cfg(target_os = "macos")]
+mod window_image {
+    //! The app's own window as pixels, from the window server (`CGWindowListCreateImage`). An app
+    //! may always read its own windows, so this needs no Screen Recording permission, unlike
+    //! `screencapture`, whose capture macOS attributes to Helm.app and refuses without it.
+    //! Apple deprecated the call for ScreenCaptureKit, which does need the permission.
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGDataProvider, CGImage, CGWindowImageOption, CGWindowListOption};
+
+    /// (width, height, RGBA) of window `id` without its shadow, at the screen's pixel scale.
+    pub fn capture(id: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        // CGRectNull: the window's own bounds.
+        let null = CGRect::new(CGPoint::new(f64::INFINITY, f64::INFINITY), CGSize::new(0.0, 0.0));
+        #[allow(deprecated)]
+        let image = objc2_core_graphics::CGWindowListCreateImage(
+            null,
+            CGWindowListOption::OptionIncludingWindow,
+            id,
+            CGWindowImageOption::BoundsIgnoreFraming,
+        )
+        .ok_or("the window server returned no image of the window")?;
+        let img = Some(&*image);
+        let (w, h) = (CGImage::width(img), CGImage::height(img));
+        if w == 0 || h == 0 {
+            return Err("the window image is empty".into());
+        }
+        let data = CGImage::data_provider(img).and_then(|p| CGDataProvider::data(Some(&p))).ok_or("the window image has no pixels")?;
+        let rgba = super::cg_to_rgba(&data.to_vec(), w, h, CGImage::bytes_per_row(img), CGImage::bits_per_pixel(img), CGImage::bitmap_info(img).0)
+            .ok_or("the window image has an unexpected pixel format")?;
+        Ok((w as u32, h as u32, rgba))
+    }
+
+    /// Whether Helm.app may record the screen (what `screencapture` needs).
+    pub fn screen_recording_allowed() -> bool {
+        objc2_core_graphics::CGPreflightScreenCaptureAccess()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod window_image {
+    pub fn capture(_id: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("window capture needs macOS".into())
+    }
+    pub fn screen_recording_allowed() -> bool {
+        false
+    }
+}
+
+/// The fallback: macOS's `screencapture` on the window number. It needs Screen Recording
+/// permission for Helm.app (System Settings › Privacy & Security › Screen Recording).
+fn screencapture(id: u32) -> Result<Vec<u8>, String> {
     let path = std::env::temp_dir().join(format!("helm-annotations-{}-{id}.png", std::process::id()));
     let out = std::process::Command::new("/usr/sbin/screencapture")
         .args(["-x", "-o", "-t", "png", "-l", &id.to_string()])
@@ -526,7 +638,12 @@ pub fn capture() -> Result<Vec<u8>, String> {
         .map_err(|e| format!("screencapture: {e}"))?;
     let bytes = std::fs::read(&path).map_err(|_| {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if err.is_empty() { "screencapture wrote no image (Screen Recording permission?)".to_string() } else { format!("screencapture: {err}") }
+        let err = if err.is_empty() { "screencapture wrote no image".to_string() } else { format!("screencapture: {err}") };
+        if window_image::screen_recording_allowed() {
+            err
+        } else {
+            format!("{err} (Helm.app has no Screen Recording permission: System Settings › Privacy & Security › Screen Recording)")
+        }
     });
     let _ = std::fs::remove_file(&path);
     let bytes = bytes?;

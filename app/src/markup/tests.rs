@@ -237,3 +237,18 @@ fn sent_note_is_transient() {
     }
     assert!(rt.state.markup.sent_note.is_none() && rt.find("markup-sent").is_none(), "and goes");
 }
+
+#[test]
+fn window_pixels_become_straight_rgba() {
+    // BGRA, premultiplied, little-endian (what the window server hands back): one opaque red
+    // pixel, one half-transparent green one, then row padding.
+    let little_first = 0x2000 | 2;
+    let data = [0, 0, 255, 255, 0, 128, 0, 128, 9, 9, 9, 9];
+    let rgba = cg_to_rgba(&data, 2, 1, 12, 32, little_first).expect("a known layout");
+    assert_eq!(rgba, vec![255, 0, 0, 255, 0, 255, 0, 128]);
+    // RGBX, big-endian: alpha is ignored.
+    assert_eq!(cg_to_rgba(&[1, 2, 3, 0], 1, 1, 4, 32, 5).unwrap(), vec![1, 2, 3, 255]);
+    // Anything else, or too few bytes, is refused rather than guessed.
+    assert!(cg_to_rgba(&[0; 8], 1, 1, 8, 64, 0).is_none());
+    assert!(cg_to_rgba(&[0; 4], 2, 1, 8, 32, little_first).is_none());
+}
