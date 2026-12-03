@@ -1735,3 +1735,38 @@ pub fn long_tasks(s: &mut App) {
     s.open_task("board", "board-8");
     s.tasks.error = Some(("board-8".into(), format!("{LONG_Q} {LONG_TOKEN}")));
 }
+
+/// Annotate UI (`markup.rs`) with a draft of three annotations on two views: picking on the
+/// captain view, the first two pinned on it.
+pub fn markup(s: &mut App) {
+    captain(s);
+    use crate::markup::{Mark, Shot, Target, view_label};
+    let view = view_label(s);
+    let target = |kind: &str, rect: [f32; 4]| Target { kind: kind.into(), area: "main pane".into(), rect, ..Default::default() };
+    let m = &mut s.markup;
+    m.on = true;
+    m.picking = true;
+    m.shots = vec![
+        Shot { view: "Dispatch (feed)".into(), image: Some(Ok(Vec::new())), open: false },
+        Shot { view: view.clone(), image: Some(Ok(Vec::new())), open: true },
+    ];
+    m.marks = vec![
+        Mark {
+            note: "Feed rows feel cramped".into(),
+            target: target("Dispatch feed item", [300.0, 120.0, 400.0, 60.0]),
+            view: "Dispatch (feed)".into(),
+            shot: 0,
+        },
+        Mark { note: "Send is too faint".into(), target: target("button", [300.0, 520.0, 120.0, 30.0]), view: view.clone(), shot: 1 },
+        Mark { note: "Too much space here".into(), target: target("free rectangle", [60.0, 220.0, 260.0, 90.0]), view, shot: 1 },
+    ];
+}
+
+/// [`markup`] after Esc: the app in use, the three annotations kept in the bar's draft.
+pub fn markup_idle(s: &mut App) {
+    markup(s);
+    s.markup.picking = false;
+    for shot in &mut s.markup.shots {
+        shot.open = false;
+    }
+}

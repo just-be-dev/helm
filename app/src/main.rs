@@ -218,6 +218,8 @@ const SCENES: &[Scene] = &[
     ("feed-long", sample::feed_long),
     ("feed-cards", sample::feed_cards),
     ("feed-transcript", sample::feed_transcript),
+    ("markup", sample::markup),
+    ("markup-idle", sample::markup_idle),
 ];
 
 fn main() {

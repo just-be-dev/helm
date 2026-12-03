@@ -1351,7 +1351,7 @@ fn bar(s: &App, k: &Kit) -> El {
     let mark = if m.picking && !m.passthrough { accent(k) } else { k.c.text_faint };
     top = top
         .child(text("✎").font(k.ty.small_medium).color(mark))
-        .child(text(title).key(format!("{PREFIX}title")).font(k.ty.small_medium).color(k.c.text_base));
+        .child(text(title).key(format!("{PREFIX}title")).font(k.ty.small_medium).color(k.c.text_base).shrink().truncate());
     // The draft tray: a numbered badge per pin, its note on hover.
     if n > 0 && !m.confirm_discard {
         let mut tray = row().key(format!("{PREFIX}tray")).gap(3.0);
@@ -1392,14 +1392,12 @@ fn bar(s: &App, k: &Kit) -> El {
             top = top.child(button("Discard", ButtonVariant::Ghost, "discard-all", |s| s.markup_discard()));
         }
     }
-    let w = s.markup.window[0].max(s.win_w);
-    let w = if w > 0.0 { w } else { 1180.0 };
     let mut b = col()
         .key(format!("{PREFIX}bar"))
         .gap(2.0)
         .px(12.0)
         .py(6.0)
-        .max_w((w - 24.0).max(200.0))
+        .shrink()
         .radius(10.0)
         .fill(k.c.surface_raised_base)
         .border(1.0, k.c.border_base)
@@ -1408,8 +1406,8 @@ fn bar(s: &App, k: &Kit) -> El {
     if !hint.is_empty() {
         b = b.child(text(hint).key(format!("{PREFIX}hint")).font(k.ty.small).color(k.c.text_muted).truncate());
     }
-    // Top centre, below the title bar; the root lays it out at its natural width.
-    row().key(format!("{PREFIX}bar-row")).absolute(0.0, 10.0).w(w).center().child(b)
+    // Top centre, below the title bar, at its natural width while the window has room.
+    row().key(format!("{PREFIX}bar-row")).absolute(0.0, 10.0).w_full().px(12.0).center().child(b)
 }
 
 fn toast(k: &Kit, n: &Notice) -> El {
