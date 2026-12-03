@@ -15,6 +15,7 @@ import type {
 	DigestInput,
 	DigestItem,
 	NeedsYouRecord,
+	NeedsYouSource,
 	Schedule,
 	Thread,
 	ThreadState,
@@ -414,12 +415,17 @@ export class HelmStore {
 	/**
 	 * Normalize and store a captain's digest; writes digest.json and DIGEST.md. `fromCaptain`: the
 	 * input is a captain's, so helmd-owned needs-you fields (`askedAt`, `answer`) come from the
-	 * stored digest, not the input (see `normalizeDigest`).
+	 * stored digest, not the input (see `normalizeDigest`); `source` is where the input was written,
+	 * stamped on its new and reworded needs-you items.
 	 */
-	setDigest(captainId: string, input: DigestInput | Digest, options: { fromCaptain?: boolean } = {}): Digest {
+	setDigest(
+		captainId: string,
+		input: DigestInput | Digest,
+		options: { fromCaptain?: boolean; source?: NeedsYouSource } = {},
+	): Digest {
 		const captain = this.captains.get(captainId);
 		const digest = options.fromCaptain
-			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId))
+			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId), options.source)
 			: normalizeDigest(input);
 		// In progress is helmd's: the captain's active tasks (docs/design/tasks.md §5).
 		digest.inProgress = this.derivedInProgress(captainId);

@@ -283,7 +283,10 @@ export const LAST_REPLY_MAX_CHARS = 4000;
 export const NeedsYouOption = MutableStruct({
 	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
 	label: Schema.String,
+	/** What picking it means and changes, at most `NEEDS_YOU_DESCRIPTION_MAX` characters. */
 	description: Schema.optionalKey(Schema.String),
+	/** The option the captain recommends (at most one per item). */
+	recommended: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "NeedsYouOption" });
 export interface NeedsYouOption extends Schema.Schema.Type<typeof NeedsYouOption> {}
 
@@ -357,11 +360,31 @@ export const CommandProposal = MutableStruct({
 }).annotate({ identifier: "CommandProposal" });
 export interface CommandProposal extends Schema.Schema.Type<typeof CommandProposal> {}
 
+/**
+ * Where a needs-you item was asked (`DigestItem.source`), set by helmd when a captain or crew
+ * thread adds it: the thread whose turn added it and the newest entry of its session then (the
+ * assistant message that called the tool), so the app can open the conversation at that point.
+ */
+export const NeedsYouSource = MutableStruct({
+	threadId: Schema.String,
+	/** Pi session entry id (`TranscriptItem.entryId`). Absent when the session could not be read. */
+	entryId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "NeedsYouSource" });
+export interface NeedsYouSource extends Schema.Schema.Type<typeof NeedsYouSource> {}
+
 export const DigestItem = MutableStruct({
 	id: Schema.String,
 	text: Schema.String,
 	threadId: Schema.optionalKey(Schema.String),
 	link: Schema.optionalKey(Schema.String),
+	/**
+	 * Needs-you items only: why this is asked, what each choice changes, and what the captain
+	 * recommends; a few sentences of Markdown, at most `NEEDS_YOU_CONTEXT_MAX` characters. Kept from
+	 * the open item with the same id when a later input leaves it out.
+	 */
+	context: Schema.optionalKey(Schema.String),
+	/** Needs-you items only: where it was asked (set by helmd; see `NeedsYouSource`). */
+	source: Schema.optionalKey(NeedsYouSource),
 	/**
 	 * Needs-you items only: choices the captain offers (the user picks one, like a question dialog).
 	 * At most `NEEDS_YOU_OPTIONS_MAX`, labels unique (case-insensitive).
@@ -433,7 +456,8 @@ export const NEEDS_YOU_HISTORY_MAX = 200;
 
 export const NEEDS_YOU_OPTIONS_MAX = 6;
 export const NEEDS_YOU_LABEL_MAX = 60;
-export const NEEDS_YOU_DESCRIPTION_MAX = 200;
+export const NEEDS_YOU_DESCRIPTION_MAX = 400;
+export const NEEDS_YOU_CONTEXT_MAX = 2000;
 
 /**
  * One place a captain's project is deployed. Keyed by `label` (case-insensitive), or by `url`
@@ -492,6 +516,8 @@ export const DigestItemInput = MutableStruct({
 	/** Needs-you items only (see `DigestItem.options`). Kept from the open item with the same id when omitted. */
 	options: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouOption))),
 	allowText: Schema.optionalKey(Schema.Boolean),
+	/** Needs-you items only (see `DigestItem.context`). Kept from the open item with the same id when omitted. */
+	context: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DigestItemInput" });
 export interface DigestItemInput extends Schema.Schema.Type<typeof DigestItemInput> {}
 

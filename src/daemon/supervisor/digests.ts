@@ -17,13 +17,16 @@ import {
 	type DigestInput,
 	type DigestItem,
 	type DigestItemInput,
+	NEEDS_YOU_CONTEXT_MAX,
 	NEEDS_YOU_DESCRIPTION_MAX,
 	NEEDS_YOU_LABEL_MAX,
 	NEEDS_YOU_OPTIONS_MAX,
 	type NeedsYouAnswer,
 	type NeedsYouOption,
 	type NeedsYouRecord,
+	type NeedsYouSource,
 } from "../../protocol/model.ts";
+import { lastMessageEntryId } from "../../pi-child/transcript.ts";
 import {
 	leftNeedsYou,
 	needsYouChanged,
@@ -72,8 +75,29 @@ function checkItem(item: unknown, where: string, needsYou = false): DigestItemIn
 			if (!i.allowText && !out.options) throw invalidParams(`${where}.allowText: false needs options to pick from`);
 			if (!i.allowText) out.allowText = false;
 		}
+		if (i.context !== undefined) {
+			if (typeof i.context !== "string") throw invalidParams(`${where}.context must be a string`);
+			const context = i.context.trim();
+			if (context.length > NEEDS_YOU_CONTEXT_MAX)
+				throw invalidParams(`${where}.context is longer than ${NEEDS_YOU_CONTEXT_MAX} characters`);
+			if (context) out.context = context;
+		}
 	}
 	return out;
+}
+
+/**
+ * Where a needs-you item added over this connection was asked (`DigestItem.source`): the
+ * connection's thread and the newest message of its session (the assistant message that called
+ * the tool). Undefined for connections without a thread (the CLI, the app).
+ */
+export function askedFrom(ctx: Pick<DaemonContext, "store">, threadId: string | undefined): NeedsYouSource | undefined {
+	if (!threadId) return undefined;
+	const source: NeedsYouSource = { threadId };
+	const sessionFile = ctx.store.getThread(threadId)?.sessionFile;
+	const entryId = sessionFile ? lastMessageEntryId(sessionFile) : undefined;
+	if (entryId) source.entryId = entryId;
+	return source;
 }
 
 /** Needs-you options: objects with a short unique label and an optional description. */
@@ -81,6 +105,7 @@ export function checkOptions(value: unknown, where: string): NeedsYouOption[] {
 	if (!Array.isArray(value)) throw invalidParams(`${where} must be an array`);
 	if (value.length > NEEDS_YOU_OPTIONS_MAX) throw invalidParams(`${where}: at most ${NEEDS_YOU_OPTIONS_MAX} options`);
 	const seen = new Set<string>();
+	let recommended = 0;
 	return value.map((raw, n) => {
 		const at = `${where}[${n}]`;
 		if (!raw || typeof raw !== "object") throw invalidParams(`${at} must be an object with a label`);
@@ -99,6 +124,14 @@ export function checkOptions(value: unknown, where: string): NeedsYouOption[] {
 			if (description.length > NEEDS_YOU_DESCRIPTION_MAX)
 				throw invalidParams(`${at}.description is longer than ${NEEDS_YOU_DESCRIPTION_MAX} characters`);
 			if (description) option.description = description;
+		}
+		if (o.recommended !== undefined) {
+			if (typeof o.recommended !== "boolean") throw invalidParams(`${at}.recommended must be a boolean`);
+			if (o.recommended) {
+				recommended += 1;
+				if (recommended > 1) throw invalidParams(`${where}: recommend at most one option`);
+				option.recommended = true;
+			}
 		}
 		return option;
 	});
@@ -202,16 +235,18 @@ export class Digests {
 	 * Replace a captain's digest and publish `digest.changed`. `fromCaptain` (default true): the
 	 * input is the captain's, so needs-you items keep `askedAt` and `answer` from the stored digest.
 	 * Needs-you items that left the open list are recorded (`NeedsYouRecord`) and listed in the
-	 * event's `resolved`; `how` says how they left (default: a whole-digest replacement).
+	 * event's `resolved`; `how` says how they left (default: a whole-digest replacement). `source`:
+	 * where a captain's input was written (`askedFrom`), for its new and reworded needs-you items.
 	 */
 	set(
 		captainId: string,
 		input: DigestInput | Digest,
 		fromCaptain = true,
 		how: { via: "needsYou" | "digest"; dropped?: ReadonlySet<string> } = { via: "digest" },
+		source?: NeedsYouSource,
 	): Digest {
 		const before = this.ctx.store.getDigest(captainId);
-		const digest = this.ctx.store.setDigest(captainId, input, { fromCaptain });
+		const digest = this.ctx.store.setDigest(captainId, input, source ? { fromCaptain, source } : { fromCaptain });
 		const resolved = leftNeedsYou(captainId, before, digest, how);
 		if (resolved.length > 0) {
 			try {
@@ -245,6 +280,7 @@ export class Digests {
 	needsYou(
 		captainId: string,
 		change: { add?: DigestItemInput; resolve?: string; drop?: boolean },
+		source?: NeedsYouSource,
 	): { digest: Digest; itemId?: string } {
 		if (!change.add && !change.resolve) throw invalidParams("pass add or resolve");
 		const current = this.ctx.store.getDigest(captainId);
@@ -268,7 +304,7 @@ export class Digests {
 		}
 		// Owned fields of the other items come from the stored digest (fromCaptain).
 		const dropped = new Set(change.resolve && change.drop ? [change.resolve] : []);
-		const digest = this.set(captainId, next, true, { via: "needsYou", dropped });
+		const digest = this.set(captainId, next, true, { via: "needsYou", dropped }, source);
 		return itemId ? { digest, itemId } : { digest };
 	}
 

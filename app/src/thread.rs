@@ -91,7 +91,6 @@ pub enum Block {
 }
 
 impl Block {
-    #[cfg(test)]
     pub fn key(&self) -> &str {
         match self {
             Block::User { key, .. }
@@ -183,6 +182,29 @@ pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
         }
     }
     out
+}
+
+/// The block that shows transcript entry `entry_id` (a needs-you item's `source.entryId`): its
+/// first block, or, when it drew none of its own (tool calls that joined the group before it, a
+/// tool result), the last block of the nearest entry before it that did. None when the entry is
+/// not among `items` (an older page, or another session).
+pub fn anchor_key(items: &[TranscriptItem], entry_id: &str) -> Option<String> {
+    let at = items.iter().position(|i| i.entry_id == entry_id)?;
+    let blocks = build_blocks(items, false);
+    let of = |eid: &str| {
+        let key = format!("t-{eid}");
+        let prefix = format!("{key}-");
+        blocks
+            .iter()
+            .map(Block::key)
+            .filter(move |b| (*b == key || b.starts_with(&prefix)) && !b.ends_with("-foot"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    if let Some(first) = of(&items[at].entry_id).into_iter().next() {
+        return Some(first);
+    }
+    items[..at].iter().rev().find_map(|i| of(&i.entry_id).pop())
 }
 
 fn flush_footer(out: &mut Vec<Block>, usage: &mut TurnUsage, model: &mut Option<String>, calls: &mut u32, key: &str) {
@@ -574,7 +596,9 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
             );
         }
         for b in build_blocks(&tr.items, running) {
-            list = list.child(block(s, k, open, &b, role));
+            let el = block(s, k, open, &b, role);
+            // "Open conversation" landed here: an accent rule beside the turn that asked.
+            list = list.child(if open.anchor.as_deref() == Some(b.key()) { anchored(k, b.key(), el) } else { el });
         }
     }
     if items.is_none() && open.error.is_none() {
@@ -585,6 +609,21 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
     }
     let _ = s;
     list
+}
+
+/// The block a needs-you item's "Open conversation" scrolled to, with a rule and a label.
+fn anchored(k: &Kit, key: &str, body: El) -> El {
+    let label = line(text("⚑ Asked here").font(k.ty.small_medium).color(k.c.warning.icon));
+    col()
+        .key(format!("{key}-anchor"))
+        .w_full()
+        .shrink()
+        .gap(6.0)
+        .padding(8.0)
+        .radius(12.0)
+        .border(1.0, k.c.warning.icon.alpha(0.55))
+        .child(label)
+        .child(body)
 }
 
 fn live_row(k: &Kit, live: Option<&ThreadActivity>) -> El {
@@ -949,6 +988,23 @@ mod tests {
         ];
         let keys: Vec<String> = build_blocks(&items, false).iter().map(|b| b.key().to_string()).collect();
         assert_eq!(keys, ["t-a", "t-b-text", "t-b-tools", "t-d-text"]);
+    }
+
+    #[test]
+    fn an_entry_anchors_to_its_block_or_the_group_that_holds_its_calls() {
+        let items = vec![
+            item(json!({ "entryId": "a", "role": "user", "text": "brief" })),
+            item(json!({ "entryId": "b", "role": "assistant", "toolCalls": [{ "id": "1", "name": "read", "args": {} }] })),
+            item(json!({ "entryId": "c", "role": "tool", "toolName": "read", "toolCallId": "1", "text": "body" })),
+            item(json!({ "entryId": "d", "role": "assistant", "toolCalls": [{ "id": "2", "name": "needs_you", "args": {} }] })),
+            item(json!({ "entryId": "e", "role": "assistant", "text": "Asked.", "toolCalls": [{ "id": "3", "name": "read", "args": {} }] })),
+        ];
+        assert_eq!(anchor_key(&items, "a").as_deref(), Some("t-a"));
+        assert_eq!(anchor_key(&items, "b").as_deref(), Some("t-b-tools"));
+        // d's call joined b's group: the anchor is that group.
+        assert_eq!(anchor_key(&items, "d").as_deref(), Some("t-b-tools"));
+        assert_eq!(anchor_key(&items, "e").as_deref(), Some("t-e-text"));
+        assert_eq!(anchor_key(&items, "gone"), None);
     }
 
     #[test]

@@ -645,6 +645,15 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     body = body.child(text(item.text.clone()).font(k.ty.body_medium).color(k.c.text_strong).wrap_anywhere().selectable(true));
+    if let Some(context) = item.context.as_deref().filter(|c| !c.trim().is_empty()) {
+        body = body.child(
+            col()
+                .key("need-context")
+                .w_full()
+                .shrink()
+                .child(links::markdown(context.to_string()).style(crate::feed::compact_markdown(k)).selectable(true).build(k)),
+        );
+    }
     let mut refs = Vec::new();
     if let Some(t) = &item.thread_id {
         refs.push(format!("thread {t}"));
@@ -690,7 +699,12 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 }
             })
             .child(text(if picked { "●" } else { "○" }).font(k.ty.ui).color(if picked { k.c.text_accent } else { k.c.text_faint }));
-        let mut words = col().gap(2.0).grow(1.0).shrink().child(text(o.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap_anywhere());
+        let mut title =
+            row().w_full().gap(8.0).center_y().child(text(o.label.clone()).font(k.ty.ui_medium).color(k.c.text_base).wrap_anywhere().shrink());
+        if o.recommended {
+            title = title.child(Badge::new("Recommended").variant(BadgeVariant::Accent).build(k));
+        }
+        let mut words = col().gap(2.0).grow(1.0).shrink().child(title);
         if let Some(d) = &o.description {
             words = words.child(text(d.clone()).font(k.ty.small).color(k.c.text_muted).wrap_anywhere());
         }
@@ -725,7 +739,20 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .key("need-go-captain"),
     );
     actions = actions.children(crate::feed::link_action(s, k, "need-link", item.link.as_deref()));
-    if tid.is_some() {
+    if let Some(source) = item.source.clone() {
+        let cid3 = panel.captain_id.clone();
+        actions = actions.child(
+            Button::new("Open conversation")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .icon(&crate::feed::CONVERSATION)
+                .help("The captain's conversation, at the turn that asked this")
+                .on_press(move |s: &mut App| s.open_need_source(&cid3, &source))
+                .build(k)
+                .key("need-go-conversation"),
+        );
+    }
+    if tid.is_some() && tid.as_deref() != item.source.as_ref().map(|x| x.thread_id.as_str()) {
         actions = actions.child(
             Button::new("Open thread")
                 .variant(ButtonVariant::GhostMuted)

@@ -239,6 +239,32 @@ function readAround(
 }
 
 /**
+ * The id of the newest message entry of a session (while a tool runs: the assistant message that
+ * called it, which Pi writes before running its tools). Undefined when there is none or the file
+ * cannot be read.
+ */
+export function lastMessageEntryId(sessionFile: string): string | undefined {
+	let text: string;
+	try {
+		text = readFileSync(sessionFile, "utf8");
+	} catch {
+		return undefined;
+	}
+	const lines = text.split("\n");
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i];
+		if (!line) continue;
+		try {
+			const entry = JSON.parse(line) as Entry;
+			if (entry.type === "message" && entry.id) return entry.id;
+		} catch {
+			// torn line
+		}
+	}
+	return undefined;
+}
+
+/**
  * The text of the last assistant message that has text, in full (`Thread.lastReply` is cut at
  * `LAST_REPLY_MAX_CHARS`). Undefined when the session has none or cannot be read.
  */

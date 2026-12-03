@@ -566,6 +566,60 @@ pub fn needs(s: &mut App) {
     }
 }
 
+/// A needs-you item written to stand alone: its context, options with what each changes (one
+/// recommended), and where it was asked. `expand` opens it in Dispatch's strip.
+fn context_items(s: &mut App, expand: bool) {
+    use crate::activity::{format_iso_ms, now_ms};
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let status = s.status.as_mut().expect("dispatch() sets status");
+    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n-3", "text": "Admin page: keep the old onSelect shim after the date picker upgrade?", "threadId": "board-4", "askedAt": ago(840),
+          "context": "board-4 moved the booking flow to react-day-picker v9; `npm test -- date-picker` passes (34/34). The admin page still calls the picker through an `onSelect as any` shim that hides v9's `undefined` range.\n\nRemoving it means fixing two handlers in `AdminCalendar.tsx` (about 20 minutes for board-4). Keeping it ships today but leaves a type hole that the next upgrade will trip on. I recommend **Remove it**.",
+          "options": [
+            { "label": "Remove it", "description": "board-4 fixes the two admin handlers, then the branch is ready to merge (about 20 minutes).", "recommended": true },
+            { "label": "Keep it", "description": "Merge now; the shim stays and I file a task to remove it later." },
+            { "label": "Ask design", "description": "Hold the merge until design says whether the admin calendar is going away anyway." }
+          ],
+          "source": { "threadId": "board-captain", "entryId": "k6" } }
+    ]))
+    .unwrap();
+    status.captains[1].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n4", "text": "CLI docs: call the section \"Commands\" or \"Reference\"?", "askedAt": ago(420),
+          "context": "The new install guide links to it from six places; renaming later breaks those links.",
+          "options": [ { "label": "Commands", "recommended": true }, { "label": "Reference" } ],
+          "source": { "threadId": "docs-captain", "entryId": "d3" } }
+    ]))
+    .unwrap();
+    if expand {
+        s.toggle_need_expanded("board", "n-3");
+    }
+}
+
+/// Dispatch's strip with a needs-you item expanded: context, each option with what it changes,
+/// the recommended one marked, and "Open conversation".
+pub fn needs_context(s: &mut App) {
+    dispatch(s);
+    context_items(s, true);
+}
+
+/// The captain view's answer panel on the same item.
+pub fn needs_context_captain(s: &mut App) {
+    captain(s);
+    context_items(s, false);
+    s.open_need("board", "n-3");
+}
+
+/// "Open conversation": the captain's thread scrolled to the turn that asked, marked.
+pub fn needs_conversation(s: &mut App) {
+    thread_captain(s);
+    context_items(s, false);
+    if let Some(open) = s.thread.as_mut() {
+        let items = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map(|t| t.items.clone()).unwrap_or_default();
+        open.anchor = crate::thread::anchor_key(&items, "k6");
+    }
+}
+
 /// Images: two screenshots waiting in the composer, a routed message with two images, an
 /// escalated one with an image the Dispatch model looked at, and Board's reply.
 pub fn images(s: &mut App) {

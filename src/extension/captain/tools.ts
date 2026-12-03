@@ -23,6 +23,8 @@ import {
 	type DigestInput,
 	type DigestItem,
 	type DigestItemInput,
+	NEEDS_YOU_CONTEXT_MAX,
+	NEEDS_YOU_DESCRIPTION_MAX,
 	NEEDS_YOU_LABEL_MAX,
 	NEEDS_YOU_OPTIONS_MAX,
 	type ScheduleSpec,
@@ -615,16 +617,26 @@ function needsYou(ctx: CaptainToolContext) {
 		label: "Needs you",
 		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
 
-\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in Dispatch and can answer it there directly.
-  - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and an optional one-line \`description\` of what it means. The user picks one, like a question dialog.
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer). The user sees it in Dispatch, between other captains' items, and answers it there without opening your conversation, so write it to stand alone:
+  - \`text\`: one line that names the subject and what you need, e.g. "Captain view's Done section: keep, fold into Tasks, or collapse?", not "What should happen to it?".
+  - \`context\` (strongly recommended): a few sentences of Markdown (at most ${NEEDS_YOU_CONTEXT_MAX} characters): why you ask now, what each choice changes, and which you recommend and why. The user reads it when they open the item.
+  - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and a \`description\` of what picking it means (at most ${NEEDS_YOU_DESCRIPTION_MAX} characters). Mark the one you recommend with \`recommended: true\` (at most one). The user picks one, like a question dialog.
   - \`allowText\` (optional, default true): set false (with options) when the user must pick one of the options.
+Helm records the turn that added the item, and the user can open your conversation at that point.
 \`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).
 
 When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you.`,
 		promptSnippet: "Add or resolve one needs-you item on your digest",
 		parameters: Type.Object({
 			action: stringEnum(["add", "resolve"] as const),
-			text: Type.Optional(Type.String({ description: "For add: the item, one line." })),
+			text: Type.Optional(
+				Type.String({ description: "For add: the item, one line that names its subject and what you need." }),
+			),
+			context: Type.Optional(
+				Type.String({
+					description: `For add: a few sentences of Markdown, at most ${NEEDS_YOU_CONTEXT_MAX} characters: why you ask, what each choice changes, and what you recommend.`,
+				}),
+			),
 			threadId: Type.Optional(Type.String({ description: "For add: the crew thread it is about." })),
 			link: Type.Optional(
 				Type.String({ description: "For add: a URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
@@ -633,7 +645,14 @@ When the user answers an item directly you get a message "[helm] The user answer
 				Type.Array(
 					Type.Object({
 						label: Type.String({ description: `Short choice, at most ${NEEDS_YOU_LABEL_MAX} characters.` }),
-						description: Type.Optional(Type.String({ description: "One line: what picking it means." })),
+						description: Type.Optional(
+							Type.String({
+								description: `What picking it means and changes, at most ${NEEDS_YOU_DESCRIPTION_MAX} characters.`,
+							}),
+						),
+						recommended: Type.Optional(
+							Type.Boolean({ description: "True on the option you recommend (at most one)." }),
+						),
 					}),
 					{ description: `For add: up to ${NEEDS_YOU_OPTIONS_MAX} choices the user can pick from.` },
 				),
@@ -652,6 +671,14 @@ When the user answers an item directly you get a message "[helm] The user answer
 				if (params.threadId) add.threadId = params.threadId;
 				if (params.link) add.link = params.link;
 				if (params.options?.length) add.options = params.options;
+				const context = params.context?.trim();
+				if (context) {
+					if (context.length > NEEDS_YOU_CONTEXT_MAX)
+						throw new Error(
+							`context is ${context.length} characters; the limit is ${NEEDS_YOU_CONTEXT_MAX}. Shorten it and call needs_you again.`,
+						);
+					add.context = context;
+				}
 				if (params.allowText === false) {
 					if (!params.options?.length) throw new Error("allowText: false needs `options` to pick from");
 					add.allowText = false;

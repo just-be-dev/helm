@@ -135,6 +135,18 @@ pub struct DigestItem {
     pub answer: Option<NeedsYouAnswer>,
     /// Needs-you items: a proposed command (a command card with Run, Copy, Decline; `command.rs`).
     pub command: Option<CommandProposal>,
+    /// Needs-you items: Markdown on why it is asked and what each choice changes.
+    pub context: Option<String>,
+    /// Needs-you items: the conversation (and entry) where it was asked.
+    pub source: Option<NeedsYouSource>,
+}
+
+/// Where a needs-you item was asked: a thread, and the transcript entry of the turn that asked.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NeedsYouSource {
+    pub thread_id: String,
+    pub entry_id: Option<String>,
 }
 
 /// A command a captain or crew thread proposes for the user to run (src/protocol/model.ts).
@@ -188,6 +200,8 @@ pub struct CommandDeclined {
 pub struct NeedsYouOption {
     pub label: String,
     pub description: Option<String>,
+    /// The option the captain recommends (at most one per item).
+    pub recommended: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

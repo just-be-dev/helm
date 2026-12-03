@@ -294,6 +294,7 @@ describe("proposed commands: helmd", () => {
 		assert.equal(captainId, "board");
 		assert.equal(item.threadId, thread.id, "the card names the crew thread");
 		assert.equal(item.command?.proposedBy, thread.id);
+		assert.equal(item.source?.threadId, thread.id, "the card links to the proposing conversation");
 		const { command } = await app.request("command.run", { itemId: item.id, command: "gh auth login" });
 		writeFileSync(join(command.run!.resultDir, "exit"), "0");
 		await waitFor(() => receivedBy(world, /gh auth login/), 3000);

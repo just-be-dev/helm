@@ -18,6 +18,7 @@ import {
 	type DigestItemInput,
 	type NeedsYouAnswer,
 	type NeedsYouRecord,
+	type NeedsYouSource,
 } from "../protocol/model.ts";
 
 export function emptyDigest(now = new Date().toISOString()): Digest {
@@ -29,10 +30,10 @@ export function newDigestItemId(): string {
 }
 
 /**
- * Item fields helmd owns (`askedAt`, `answer`, `command`): only taken from a stored digest, never
- * from a captain's input.
+ * Item fields helmd owns (`askedAt`, `answer`, `command`, `source`): only taken from a stored
+ * digest, never from a captain's input.
  */
-type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command">>;
+type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source">>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -53,6 +54,8 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (item.link) out.link = item.link;
 			if (Array.isArray(item.options) && item.options.length > 0) out.options = item.options.map((o) => ({ ...o }));
 			if (item.allowText === false && out.options) out.allowText = false;
+			if (typeof item.context === "string" && item.context.trim()) out.context = item.context.trim();
+			if (keepOwned && item.source) out.source = { ...item.source };
 			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
@@ -64,19 +67,30 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
  * Needs-you items keep what helmd knows about them across a digest replacement: when the item
  * was asked, its options when the new input leaves them out, and the user's answer as long as the
  * question is the same (a reworded item is a new question and drops the answer). New items are
- * stamped with `now`.
+ * stamped with `now`. `source` (where this input was written) goes on new and reworded items;
+ * an unchanged item keeps where it was first asked.
  */
-function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, now: string): DigestItem[] {
+function carryNeedsYou(
+	items: DigestItem[],
+	previous: DigestItem[] | undefined,
+	now: string,
+	source: NeedsYouSource | undefined,
+): DigestItem[] {
 	const before = new Map((previous ?? []).map((item) => [item.id, item]));
 	return items.map((item) => {
 		const prev = before.get(item.id);
 		const out: DigestItem = { ...item };
+		delete out.source;
 		if (!prev) {
 			out.askedAt ??= now;
+			if (source) out.source = { ...source };
 			return out;
 		}
 		out.askedAt = prev.askedAt ?? item.askedAt ?? now;
+		const where = prev.text === item.text ? (prev.source ?? source) : (source ?? prev.source);
+		if (where) out.source = { ...where };
 		if (!out.options && prev.options) out.options = prev.options.map((o) => ({ ...o }));
+		if (out.context === undefined && prev.context) out.context = prev.context;
 		if (out.allowText === undefined && prev.allowText === false && out.options) out.allowText = false;
 		if (prev.answer && prev.text === item.text) out.answer = { ...prev.answer };
 		else delete out.answer;
@@ -99,6 +113,7 @@ export function normalizeDigest(
 	input: DigestInput | Digest,
 	now = new Date().toISOString(),
 	previous?: Digest,
+	source?: NeedsYouSource,
 ): Digest {
 	let headline = (input.headline ?? "").replace(/\s+/g, " ").trim();
 	if (headline.length > DIGEST_HEADLINE_MAX) headline = `${headline.slice(0, DIGEST_HEADLINE_MAX - 1)}…`;
@@ -106,7 +121,7 @@ export function normalizeDigest(
 	const needsYou = normalizeItems(input.needsYou, fromStore);
 	const digest: Digest = {
 		headline,
-		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now),
+		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now, source),
 		inProgress: normalizeItems(input.inProgress, false),
 		done: normalizeItems(input.done, true).slice(0, DIGEST_DONE_MAX),
 		updatedAt: now,

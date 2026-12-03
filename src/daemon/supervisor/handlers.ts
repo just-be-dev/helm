@@ -72,7 +72,7 @@ import { ensureProjectDir, expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
 import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
-import { validateDigestInput } from "./digests.ts";
+import { askedFrom, validateDigestInput } from "./digests.ts";
 import { firstCaptainMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
@@ -1209,7 +1209,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("digest.set", (params, h) => {
 		const captain = writableCaptain(h, params.captainId);
-		return { digest: digests.set(captain.id, validateDigestInput(params.digest)) };
+		const input = validateDigestInput(params.digest);
+		const source = askedFrom(ctx, h.conn.threadId);
+		return { digest: digests.set(captain.id, input, true, { via: "digest" }, source) };
 	});
 
 	reg.register("digest.get", (params, h) => {
@@ -1224,7 +1226,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (params.add !== undefined) change.add = params.add;
 		if (params.resolve !== undefined) change.resolve = params.resolve;
 		if (params.drop !== undefined) change.drop = params.drop;
-		return digests.needsYou(captain.id, change);
+		return digests.needsYou(captain.id, change, change.add ? askedFrom(ctx, h.conn.threadId) : undefined);
 	});
 
 	reg.register("digest.done", (params, h) => {

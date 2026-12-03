@@ -315,6 +315,16 @@ impl Panel {
 }
 
 /// Whether the user may write their own answer (absent `allowText`, or no options, means yes).
+/// Whether an item has more to show than its line: the captain's context or an option's description.
+pub fn has_details(item: &DigestItem) -> bool {
+    item.context.as_deref().is_some_and(|c| !c.trim().is_empty()) || item.options.iter().any(|o| o.description.is_some())
+}
+
+/// The option the captain recommends, by index.
+pub fn recommended(item: &DigestItem) -> Option<usize> {
+    item.options.iter().position(|o| o.recommended)
+}
+
 pub fn allows_text(item: &DigestItem) -> bool {
     item.allow_text != Some(false) || item.options.is_empty()
 }
@@ -360,8 +370,10 @@ mod tests {
     #[test]
     fn the_panel_sends_an_option_text_or_both_and_respects_allow_text() {
         let mut it = item("db", 10, now_ms());
-        it.options =
-            vec![NeedsYouOption { label: "Blue/green".into(), description: None }, NeedsYouOption { label: "In place".into(), description: None }];
+        it.options = vec![
+            NeedsYouOption { label: "Blue/green".into(), ..Default::default() },
+            NeedsYouOption { label: "In place".into(), ..Default::default() },
+        ];
         let mut p = Panel::new("board", "db");
         assert!(!p.ready(&it));
         assert!(p.params(&it).is_none());
