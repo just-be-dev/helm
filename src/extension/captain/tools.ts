@@ -23,19 +23,15 @@ import {
 	type DigestInput,
 	type DigestItem,
 	type DigestItemInput,
+	NEEDS_YOU_CONTEXT_MAX,
+	NEEDS_YOU_DESCRIPTION_MAX,
 	NEEDS_YOU_LABEL_MAX,
 	NEEDS_YOU_OPTIONS_MAX,
 	type ScheduleSpec,
 	THINKING_LEVELS,
 	type Weekday,
 } from "../../protocol/model.ts";
-import {
-	formatTaskList,
-	type Task,
-	type TaskPlanItem,
-	type TaskUpdateParams,
-	taskEffortText,
-} from "../../protocol/tasks.ts";
+import { formatTaskList, type TaskPlanItem, type TaskUpdateParams, taskEffortText } from "../../protocol/tasks.ts";
 import {
 	HISTORY_READ_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,
@@ -410,8 +406,7 @@ function taskUpdate(ctx: CaptainToolContext) {
 - \`status: "cancelled"\`: no longer needed; stops and archives its thread. Tasks blocked by it stay blocked: re-plan them.
 - \`status: "pending"\`: reopen a done or cancelled task that never started.
 - Edit \`title\`, \`brief\`, \`kind\`, \`model\`, \`thinking\` (from your crew model list; "" clears them), \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
-- \`outcome\`: one line on what came of it, with done or cancelled.
-- \`digest: true\` (with \`status: "done"\` and an \`outcome\`): also put the outcome on top of your digest's done list, linked to the task's thread (and \`link\`, if given), so no separate digest_done call is needed.`,
+- \`outcome\`: one line on what came of it, with done or cancelled. A done task's outcome is what the user sees as done: it shows on the task in the app and in your digest's "Recently done", so no digest_done call is needed.`,
 		promptSnippet: "Mark a task done or cancelled, or edit it and its dependencies",
 		parameters: Type.Object({
 			taskId: Type.String({ description: 'The task, e.g. "helm-41".' }),
@@ -427,19 +422,8 @@ function taskUpdate(ctx: CaptainToolContext) {
 			parent: Type.Optional(Type.String({ description: 'A task id, or "" to remove the parent.' })),
 			addBlockedBy: Type.Optional(Type.Array(Type.String())),
 			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
-			digest: Type.Optional(
-				Type.Boolean({
-					description: 'With status "done" and an outcome: also add the outcome to your digest\'s done list.',
-				}),
-			),
-			link: Type.Optional(
-				Type.String({ description: "With digest: a URL or helm://artifact/… link for the done item." }),
-			),
 		}),
 		async execute(_id, params) {
-			const outcome = params.outcome?.trim();
-			if (params.digest && (params.status !== "done" || !outcome))
-				throw new Error('digest: true needs status "done" and an `outcome` (the line that goes on the digest)');
 			const request: TaskUpdateParams = { taskId: params.taskId };
 			if (params.status) request.status = params.status;
 			if (params.outcome) request.outcome = params.outcome;
@@ -459,24 +443,9 @@ function taskUpdate(ctx: CaptainToolContext) {
 			const t = result.task;
 			const ready =
 				result.ready.length > 0 ? `\nNow ready: ${result.ready.join(", ")}. Start them with crew_start taskId.` : "";
-			const digestNote = params.digest && outcome ? await addTaskOutcome(ctx, t, outcome, params.link) : "";
-			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}${digestNote}`, result);
+			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}`, result);
 		},
 	});
-}
-
-/** `task_update digest: true`: the outcome on top of the digest's done list; a note for the result. */
-async function addTaskOutcome(ctx: CaptainToolContext, task: Task, text: string, link?: string): Promise<string> {
-	const add: DigestItemInput = { text };
-	if (task.startedAt) add.threadId = task.id; // a task's thread has the task's id
-	if (link) add.link = link;
-	try {
-		const done = await callHelm(ctx.client, "digest.done", { captainId: await ctx.captainId(), add });
-		return `\nAdded to your digest's done list (${done.itemId}). Digest: ${formatDigestCounts(done.digest)}.`;
-	} catch (error) {
-		const why = error instanceof Error ? error.message : String(error);
-		return `\nThe task is updated, but the digest is not: ${why}. Use digest_done.`;
-	}
 }
 
 // ------------------------------------------------------------------ digest_set
@@ -504,11 +473,11 @@ function digestSet(ctx: CaptainToolContext) {
 		label: "Set digest",
 		description: `Set your digest: what the user sees about your area in the roll-up of all captains. Update it whenever the picture changes (work started, finished, blocked, decision needed). Lists you leave out stay as they are, so \`{ headline }\` alone changes only the headline and never drops a needs-you or done item; pass an empty list to clear one.
 
-For one finished outcome use digest_done (it adds the item on top without resending the list); for one needs-you item use needs_you. Pass a whole list here only to rewrite or prune it.
+For one outcome without a task use digest_done (it adds the item on top without resending the list); for one needs-you item use needs_you. Pass a whole list here only to rewrite or prune it.
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
 - \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Dispatch.
-- \`done\`: recent outcomes worth knowing, newest first; Helm keeps the newest 10.
+- \`done\`: recent outcomes that have no task, newest first; Helm keeps the newest 10. A finished task's outcome is its \`task_update\` outcome, not a done item. Resolved needs-you items do not go here.
 
 "In progress" is not yours to write: Helm fills it from your active tasks.
 
@@ -568,10 +537,10 @@ function digestDone(ctx: CaptainToolContext) {
 	return defineHelmTool({
 		name: "digest_done",
 		label: "Digest: done",
-		description: `Add one finished outcome on top of your digest's done list, without resending the list. Helm keeps the newest ${DIGEST_DONE_MAX}; an item with the same text moves to the top instead of showing twice. Pass \`headline\` to update the headline in the same call.
+		description: `Add one outcome that has no task on top of your digest's done list, without resending the list. Helm keeps the newest ${DIGEST_DONE_MAX}; an item with the same text moves to the top instead of showing twice. Pass \`headline\` to update the headline in the same call.
 
-Use it when work lands (merged, deployed, answered, decided). To mark a task done and record its outcome in one call, use task_update with \`digest: true\` instead.`,
-		promptSnippet: "Add one done item on top of your digest (optionally a new headline)",
+Use it for something that landed outside a task (a deploy, a merge or decision you made yourself). A task's outcome goes in task_update \`outcome\` instead: it shows with the task and in "Recently done" already. Do not record answered needs-you items here.`,
+		promptSnippet: "Add one outcome without a task on top of your digest (optionally a new headline)",
 		parameters: Type.Object({
 			text: Type.String({ description: 'One line, e.g. "Login redirect fixed (merged)".' }),
 			threadId: Type.Optional(Type.String({ description: "The crew thread it is about." })),
@@ -615,16 +584,26 @@ function needsYou(ctx: CaptainToolContext) {
 		label: "Needs you",
 		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
 
-\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer), in one line that says what you need from them. The user sees it in Dispatch and can answer it there directly.
-  - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and an optional one-line \`description\` of what it means. The user picks one, like a question dialog.
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer). The user sees it in Dispatch, between other captains' items, and answers it there without opening your conversation, so write it to stand alone:
+  - \`text\`: one line that names the subject and what you need, e.g. "Captain view's Done section: keep, fold into Tasks, or collapse?", not "What should happen to it?".
+  - \`context\` (strongly recommended): a few sentences of Markdown (at most ${NEEDS_YOU_CONTEXT_MAX} characters): why you ask now, what each choice changes, and which you recommend and why. The user reads it when they open the item.
+  - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and a \`description\` of what picking it means (at most ${NEEDS_YOU_DESCRIPTION_MAX} characters). Mark the one you recommend with \`recommended: true\` (at most one). The user picks one, like a question dialog.
   - \`allowText\` (optional, default true): set false (with options) when the user must pick one of the options.
-\`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It moves to \`done\` unless \`drop\` is true (use drop for items that simply became moot).
+Helm records the turn that added the item, and the user can open your conversation at that point.
+\`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It disappears from the list (it does not go to \`done\`); pass \`drop: true\` when it simply became moot rather than handled.
 
 When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you.`,
 		promptSnippet: "Add or resolve one needs-you item on your digest",
 		parameters: Type.Object({
 			action: stringEnum(["add", "resolve"] as const),
-			text: Type.Optional(Type.String({ description: "For add: the item, one line." })),
+			text: Type.Optional(
+				Type.String({ description: "For add: the item, one line that names its subject and what you need." }),
+			),
+			context: Type.Optional(
+				Type.String({
+					description: `For add: a few sentences of Markdown, at most ${NEEDS_YOU_CONTEXT_MAX} characters: why you ask, what each choice changes, and what you recommend.`,
+				}),
+			),
 			threadId: Type.Optional(Type.String({ description: "For add: the crew thread it is about." })),
 			link: Type.Optional(
 				Type.String({ description: "For add: a URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
@@ -633,7 +612,14 @@ When the user answers an item directly you get a message "[helm] The user answer
 				Type.Array(
 					Type.Object({
 						label: Type.String({ description: `Short choice, at most ${NEEDS_YOU_LABEL_MAX} characters.` }),
-						description: Type.Optional(Type.String({ description: "One line: what picking it means." })),
+						description: Type.Optional(
+							Type.String({
+								description: `What picking it means and changes, at most ${NEEDS_YOU_DESCRIPTION_MAX} characters.`,
+							}),
+						),
+						recommended: Type.Optional(
+							Type.Boolean({ description: "True on the option you recommend (at most one)." }),
+						),
 					}),
 					{ description: `For add: up to ${NEEDS_YOU_OPTIONS_MAX} choices the user can pick from.` },
 				),
@@ -642,7 +628,9 @@ When the user answers an item directly you get a message "[helm] The user answer
 				Type.Boolean({ description: "For add: false when the user must pick an option. Default true." }),
 			),
 			itemId: Type.Optional(Type.String({ description: "For resolve: the item id (see captain_digest)." })),
-			drop: Type.Optional(Type.Boolean({ description: "For resolve: remove without moving it to done." })),
+			drop: Type.Optional(
+				Type.Boolean({ description: "For resolve: it became moot (recorded as dropped, not resolved)." }),
+			),
 		}),
 		async execute(_id, params) {
 			const captainId = await ctx.captainId();
@@ -652,6 +640,14 @@ When the user answers an item directly you get a message "[helm] The user answer
 				if (params.threadId) add.threadId = params.threadId;
 				if (params.link) add.link = params.link;
 				if (params.options?.length) add.options = params.options;
+				const context = params.context?.trim();
+				if (context) {
+					if (context.length > NEEDS_YOU_CONTEXT_MAX)
+						throw new Error(
+							`context is ${context.length} characters; the limit is ${NEEDS_YOU_CONTEXT_MAX}. Shorten it and call needs_you again.`,
+						);
+					add.context = context;
+				}
 				if (params.allowText === false) {
 					if (!params.options?.length) throw new Error("allowText: false needs `options` to pick from");
 					add.allowText = false;

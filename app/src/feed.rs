@@ -976,6 +976,12 @@ pub(crate) static OPEN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M9 3H13V7M13 3L7.5 8.5M11.5 9.5V12C11.5 12.55 11.05 13 10.5 13H4C3.45 13 3 12.55 3 12V5.5C3 4.95 3.45 4.5 4 4.5H6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+/// A conversation: a speech bubble with two lines.
+pub(crate) static CONVERSATION: Icon = Icon {
+    name: "helm-conversation",
+    view: 16.0,
+    body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11C3.67 11 3 10.33 3 9.5V4.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/><path d="M5.5 6H10.5M5.5 8.25H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
 /// Fold back to one line: two arrows meeting at a line.
 pub(crate) static FOLD: Icon = Icon {
     name: "helm-fold",
@@ -1029,6 +1035,24 @@ pub(crate) fn link_action(s: &App, k: &Kit, key: impl Into<String>, link: Option
 const ICONS_AT_REST: f32 = 0.6;
 
 /// A card's icon action: a small muted ghost square named `label` with `help` as its tooltip.
+/// Markdown at UI size, for a needs-you item's context in a strip or panel.
+pub(crate) fn compact_markdown(k: &Kit) -> rune_kit::markdown::MarkdownStyle {
+    rune_kit::markdown::MarkdownStyle::from_kit(k).body_font(k.ty.ui)
+}
+
+/// "Open conversation" on a needs-you item: the conversation that asked it, scrolled to the turn
+/// (`DigestItem::source`). None for items without one (older helmd, the CLI).
+pub(crate) fn conversation_action(k: &Kit, key: &str, captain_id: &str, item: &crate::protocol::DigestItem) -> Option<El> {
+    let source = item.source.clone()?;
+    let cid = captain_id.to_string();
+    Some(
+        icon_action(&CONVERSATION, "Open conversation", "Open the conversation at the turn that asked this")
+            .on_press(move |s: &mut App| s.open_need_source(&cid, &source))
+            .build(k)
+            .key(format!("{key}-conversation")),
+    )
+}
+
 pub(crate) fn icon_action(icon: &'static Icon, label: impl Into<String>, help: impl Into<String>) -> IconButton {
     IconButton::new(icon).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
 }
@@ -1446,7 +1470,11 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .build(k)
             .key(format!("{key}-copy"));
         r = r
-            .child(head("$", if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent }, link.into_iter().chain([copy]).collect()))
+            .child(head(
+                "$",
+                if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent },
+                link.into_iter().chain([copy]).chain(conversation_action(k, &key, n.captain_id, n.item)).collect(),
+            ))
             .child(
                 text(cmd.command.clone())
                     .key(format!("{key}-code"))
@@ -1502,34 +1530,99 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     }
     if n.answered() {
         let said = needs::answer_text(n.item);
-        return r.child(head("✓", k.c.success.icon, link.into_iter().collect())).child(
+        let talk = conversation_action(k, &key, n.captain_id, n.item);
+        return r.child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect())).child(
             ui::line(text(format!("you answered: {said} · waiting for {}", n.captain_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0),
         );
     }
-    // Open thread as an icon, unless the thread's chip (a crew thread) already opens it.
-    let open = n.item.thread_id.clone().filter(|t| !is_crew_thread(t)).map(|thread| {
+    // Open thread as an icon, unless the thread's chip (a crew thread) already opens it, or
+    // "Open conversation" goes there anyway.
+    let open = n.item.thread_id.clone().filter(|t| !is_crew_thread(t) && n.item.source.is_none()).map(|thread| {
         icon_action(&OPEN, "Open thread", format!("Open thread {thread}"))
             .on_press(move |s: &mut App| s.open_thread(&thread))
             .build(k)
             .key(format!("{key}-thread"))
     });
-    r = r.child(head("⚑", k.c.warning.icon, link.into_iter().chain(open).collect()));
-    let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
-    for (i, o) in n.item.options.iter().enumerate().take(4) {
+    let talk = conversation_action(k, &key, n.captain_id, n.item);
+    r = r.child(head("⚑", k.c.warning.icon, link.into_iter().chain(open).chain(talk).collect()));
+    // Collapsed: one row of answers. Expanded: the captain's context, then each option with
+    // what it changes.
+    let expandable = needs::has_details(n.item);
+    let expanded = expandable && s.need_expanded(n.captain_id, &n.item.id);
+    if expanded && let Some(context) = n.item.context.as_deref() {
+        r = r.child(
+            col()
+                .key(format!("{key}-context"))
+                .w_full()
+                .shrink()
+                .pl(20.0)
+                .pr(8.0)
+                .child(links::markdown(context.to_string()).style(compact_markdown(k)).selectable(true).build(k)),
+        );
+    }
+    let first = needs::recommended(n.item).unwrap_or(0);
+    let option = |i: usize, o: &crate::protocol::NeedsYouOption| {
         let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
-        let mut b = small_button(&o.label, if i == 0 { ButtonVariant::Submit } else { ButtonVariant::Outline })
+        let mut b = small_button(&o.label, if i == first { ButtonVariant::Submit } else { ButtonVariant::Outline })
             .disabled(sending || !s.connected())
             .on_press(move |s: &mut App| s.quick_answer(&c2, &i2, &label));
-        if let Some(d) = &o.description {
+        if !expanded && let Some(d) = &o.description {
             b = b.help(d.clone());
         }
-        acts = acts.child(b.build(k).key(format!("{key}-opt-{i}")));
+        b.build(k).key(format!("{key}-opt-{i}"))
+    };
+    let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
+    if expanded {
+        let mut list = col().key(format!("{key}-options")).w_full().shrink().gap(6.0).pl(20.0).pr(8.0);
+        for (i, o) in n.item.options.iter().enumerate().take(4) {
+            let mut words = col().gap(2.0).grow(1.0).shrink().min_w(0.0);
+            if o.recommended {
+                // Text, not a badge: the column can be narrow beside a long label.
+                words = words.child(text("★ Recommended").font(k.ty.small_medium).color(k.c.text_accent).wrap_anywhere());
+            }
+            if let Some(d) = &o.description {
+                words = words.child(ui::para(text(d.clone()).font(k.ty.small).color(k.c.text_muted)).selectable(true));
+            }
+            list = list.child(row().key(format!("{key}-choice-{i}")).w_full().gap(10.0).child(option(i, o)).child(words));
+        }
+        r = r.child(list);
+    } else {
+        for (i, o) in n.item.options.iter().enumerate().take(4) {
+            acts = acts.child(option(i, o));
+        }
     }
     let (c2, i2) = (cid.clone(), iid.clone());
     let answer = if n.item.options.is_empty() { "Answer…" } else { "Other…" };
     if needs::allows_text(n.item) || n.item.options.is_empty() || n.item.options.len() > 4 {
         acts = acts.child(
             small_button(answer, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
+        );
+    }
+    if expandable {
+        let (c2, i2) = (cid.clone(), iid.clone());
+        let (glyph, words, help) = if expanded {
+            (&glyphs::CHEVRON_UP, "Less", "Back to one line")
+        } else {
+            (&glyphs::CHEVRON_DOWN, "Why?", "The captain's context and what each option changes")
+        };
+        acts = acts.child(
+            small_button(words, ButtonVariant::GhostMuted)
+                .icon(glyph)
+                .help(help)
+                .on_press(move |s: &mut App| s.toggle_need_expanded(&c2, &i2))
+                .build(k)
+                .key(format!("{key}-expand")),
+        );
+    }
+    if expanded && let Some(source) = n.item.source.clone() {
+        let c2 = cid.clone();
+        acts = acts.child(
+            small_button("Open conversation", ButtonVariant::GhostMuted)
+                .icon(&CONVERSATION)
+                .help("The captain's conversation, at the turn that asked this")
+                .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
+                .build(k)
+                .key(format!("{key}-open-conversation")),
         );
     }
     r = r.child(acts);

@@ -377,8 +377,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const digest = (await client.request("digest.get", { captainId: "board" })).captains[0]?.digest;
 		assert.deepEqual(digest?.needsYou, []);
 		assert.ok(
-			digest?.done.some((i) => i.text === "Merge the inspector overflow fix?"),
-			"resolved to done",
+			!digest?.done.some((i) => i.text === "Merge the inspector overflow fix?"),
+			"resolved items do not go to done",
 		);
 	});
 

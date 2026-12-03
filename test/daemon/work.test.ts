@@ -201,6 +201,36 @@ describe("work log: extraction", () => {
 		x.seedDigest("board", digest("1"));
 		assert.equal(x.extract(ev(1, { type: "digest.changed", captainId: "board", digest: digest("2") })), undefined);
 	});
+
+	it("logs a done task's outcome once, as a done entry; not seeded ones or unfinished tasks", () => {
+		const x = new WorkLogExtractor(() => undefined);
+		const task = (id: string, status: string, outcome?: string) => ({
+			id,
+			captainId: "board",
+			title: `Task ${id}`,
+			brief: "b",
+			status,
+			blockedBy: [],
+			createdBy: "captain",
+			createdAt: T,
+			updatedAt: T,
+			startedAt: T,
+			...(outcome ? { outcome } : {}),
+		});
+		// SAFETY: the extractor reads id, status, title, outcome and startedAt.
+		x.seedTasks([task("board-1", "done", "Old outcome")] as never);
+		const changed = (seq: number, tasks: unknown[]) => ev(seq, { type: "task.changed", captainId: "board", tasks });
+		assert.equal(x.extract(changed(1, [task("board-1", "done", "Old outcome")])), undefined, "seeded");
+		assert.equal(x.extract(changed(2, [task("board-2", "active")])), undefined, "not done");
+		assert.equal(x.extract(changed(3, [task("board-2", "done")])), undefined, "no outcome yet");
+		const got = x.extract(changed(4, [task("board-2", "done", "Flake fixed (merged a1b2c3d)")]));
+		assert.equal(got?.entries.length, 1);
+		assert.equal(got?.entries[0]?.kind, "done");
+		assert.equal(got?.entries[0]?.text, "Task board-2: Flake fixed (merged a1b2c3d)");
+		assert.equal(got?.entries[0]?.threadId, "board-2");
+		assert.deepEqual(got?.entries[0]?.commits, ["a1b2c3d"]);
+		assert.equal(x.extract(changed(5, [task("board-2", "done", "Flake fixed (merged a1b2c3d)")])), undefined, "once");
+	});
 });
 
 describe("work log: storage and bounds", () => {

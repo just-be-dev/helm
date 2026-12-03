@@ -75,7 +75,14 @@ pub struct OpenThread {
     pub seen: usize,
     /// How many items `thread.read` is asked for; "Load older messages" raises it.
     pub limit: u32,
+    /// A transcript entry to scroll to once it is loaded (a needs-you item's "Open conversation").
+    pub seek: Option<String>,
+    /// The block `seek` landed on, marked in the transcript.
+    pub anchor: Option<String>,
 }
+
+/// How far back "Open conversation" pages for its entry before it settles for the newest page.
+pub const SEEK_LIMIT: u32 = THREAD_PAGE * 8;
 
 pub const THREAD_PAGE: u32 = 120;
 
@@ -144,6 +151,9 @@ pub struct App {
     pub refresh: crate::refresh::Refresh,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
+    /// Needs-you items expanded in Dispatch's strip (context, option descriptions), by
+    /// `captain/item`.
+    pub needs_expanded: std::collections::HashSet<String>,
     /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
     /// seconds; an error until dismissed.
     pub notice: Option<crate::notice::Notice>,
@@ -220,6 +230,7 @@ impl Default for App {
             reload: Default::default(),
             refresh: Default::default(),
             need: None,
+            needs_expanded: Default::default(),
             notice: None,
             needs_history: None,
             attachments: Default::default(),
@@ -662,12 +673,35 @@ impl App {
             match reply {
                 Ok(v) => {
                     let first = open.read.is_none();
+                    // Still placing "Open conversation"'s entry: this read is a first view too.
+                    let placing = open.seek.is_some();
                     open.read = Some(parse(v));
                     open.error = None;
                     let len = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
+                    let mut again = false;
+                    if let Some(entry) = open.seek.clone() {
+                        let tr = open.read.as_ref().and_then(|r| r.transcript.as_ref());
+                        match tr.and_then(|t| crate::thread::anchor_key(&t.items, &entry)) {
+                            Some(key) => {
+                                open.scrolled_up.set(true);
+                                tx.scroll_center_in("thread-transcript", key.clone());
+                                open.anchor = Some(key);
+                            }
+                            // Not on this page: ask for older ones, up to a bound.
+                            None if tr.is_some_and(|t| t.truncated) && open.limit < SEEK_LIMIT => {
+                                open.limit = (open.limit.max(THREAD_PAGE) * 2).min(SEEK_LIMIT);
+                                again = true;
+                            }
+                            None => {}
+                        }
+                        if !again {
+                            open.seek = None;
+                            open.seen = len;
+                        }
+                    }
                     // Rune keeps a viewport that is at its bottom there as items arrive; a reader
                     // who scrolled up stays put and gets the "New activity" pill.
-                    if first {
+                    if (first || placing) && !again && open.anchor.is_none() {
                         tx.scroll_to_bottom("thread-transcript");
                     }
                     if !open.scrolled_up.get() {
@@ -679,6 +713,9 @@ impl App {
                     if first && let Some(c) = captain {
                         s.load_outputs(&c);
                         s.load_artifacts(&c);
+                    }
+                    if again {
+                        s.load_thread(&id);
                     }
                 }
                 Err(e) => open.error = Some(e.message),
@@ -748,8 +785,15 @@ impl App {
     }
 
     pub fn open_thread(&mut self, id: &str) {
+        self.open_thread_at(id, None);
+    }
+
+    /// Open a thread scrolled to one transcript entry (`entry`), its block marked; the newest
+    /// messages when the entry is gone or too far back.
+    pub fn open_thread_at(&mut self, id: &str, entry: Option<&str>) {
         self.acted();
-        self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, ..Default::default() });
+        let seek = entry.map(str::to_string);
+        self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, seek, ..Default::default() });
         self.artifacts.panel = None;
         self.inspector.set_open(true);
         self.load_thread(id);
@@ -1018,6 +1062,18 @@ impl App {
         self.acted();
     }
 
+    /// Expand or collapse one needs-you item in Dispatch's strip.
+    pub fn toggle_need_expanded(&mut self, captain_id: &str, item_id: &str) {
+        let key = format!("{captain_id}/{item_id}");
+        if !self.needs_expanded.remove(&key) {
+            self.needs_expanded.insert(key);
+        }
+    }
+
+    pub fn need_expanded(&self, captain_id: &str, item_id: &str) -> bool {
+        self.needs_expanded.contains(&format!("{captain_id}/{item_id}"))
+    }
+
     pub fn close_need(&mut self) {
         self.need = None;
     }
@@ -1078,6 +1134,14 @@ impl App {
         self.select(View::Captain(captain_id.to_string()));
         let thread = thread_id.map(str::to_string).unwrap_or_else(|| format!("{captain_id}-captain"));
         self.open_thread(&thread);
+    }
+
+    /// "Open conversation" on a needs-you item: its captain's pane with the thread that asked open
+    /// in the inspector, scrolled to the turn that asked.
+    pub fn open_need_source(&mut self, captain_id: &str, source: &crate::protocol::NeedsYouSource) {
+        self.need = None;
+        self.select(View::Captain(captain_id.to_string()));
+        self.open_thread_at(&source.thread_id, source.entry_id.as_deref());
     }
 
     /// A click on a captain's digest item (see [`DigestTarget::of`]).
@@ -1167,6 +1231,26 @@ mod tests {
         let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x03".to_vec();
         v.extend([8, 6, 0, 0, 0]);
         v
+    }
+
+    #[test]
+    fn open_conversation_opens_the_asking_thread_at_its_entry_and_items_expand_one_by_one() {
+        let mut s = App::default();
+        s.toggle_need_expanded("board", "n-3");
+        assert!(s.need_expanded("board", "n-3"));
+        assert!(!s.need_expanded("docs", "n-3"));
+        s.toggle_need_expanded("board", "n-3");
+        assert!(!s.need_expanded("board", "n-3"));
+
+        let source = crate::protocol::NeedsYouSource { thread_id: "board-captain".into(), entry_id: Some("k6".into()) };
+        s.open_need_source("board", &source);
+        assert_eq!(s.view, View::Captain("board".into()));
+        let open = s.thread.as_ref().expect("the thread is open");
+        assert_eq!(open.id, "board-captain");
+        assert_eq!(open.seek.as_deref(), Some("k6"));
+        // Without an entry (the session could not be read): the thread at its newest messages.
+        s.open_need_source("board", &crate::protocol::NeedsYouSource { thread_id: "board-4".into(), entry_id: None });
+        assert_eq!(s.thread.as_ref().and_then(|t| t.seek.clone()), None);
     }
 
     #[test]

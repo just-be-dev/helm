@@ -15,6 +15,7 @@ import type {
 	DigestInput,
 	DigestItem,
 	NeedsYouRecord,
+	NeedsYouSource,
 	Schedule,
 	Thread,
 	ThreadState,
@@ -30,7 +31,14 @@ import {
 } from "../protocol/model.ts";
 import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
 import { phaseLabel, type Task, type TaskCounts, Task as TaskSchema, taskPhase } from "../protocol/tasks.ts";
-import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
+import {
+	emptyDigest,
+	normalizeDigest,
+	outcomesOnly,
+	renderCaptainDigest,
+	renderGlobalDigest,
+	sortCaptainDigests,
+} from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import {
 	type CaptainPaths,
@@ -125,7 +133,10 @@ export class HelmStore {
 			const captain = this.tryLoad(CaptainSchema, cp.captainJson, renameLegacyProfileFields);
 			if (!captain) continue;
 			this.captains.set(captain.id, captain);
-			this.digests.set(captain.id, this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(captain.createdAt));
+			const digest = this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(captain.createdAt);
+			// Resolved needs-you items and command cards a helmd before 2026-12 moved to `done`.
+			digest.done = outcomesOnly(digest.done);
+			this.digests.set(captain.id, digest);
 			const history = this.loadNeedsYouHistory(cp.needsYouHistory);
 			if (history.length > 0) this.needsHistory.set(captain.id, history);
 			for (const file of listDir(cp.threadsDir)) {
@@ -414,18 +425,26 @@ export class HelmStore {
 	/**
 	 * Normalize and store a captain's digest; writes digest.json and DIGEST.md. `fromCaptain`: the
 	 * input is a captain's, so helmd-owned needs-you fields (`askedAt`, `answer`) come from the
-	 * stored digest, not the input (see `normalizeDigest`).
+	 * stored digest, not the input (see `normalizeDigest`); `source` is where the input was written,
+	 * stamped on its new and reworded needs-you items.
 	 */
-	setDigest(captainId: string, input: DigestInput | Digest, options: { fromCaptain?: boolean } = {}): Digest {
+	setDigest(
+		captainId: string,
+		input: DigestInput | Digest,
+		options: { fromCaptain?: boolean; source?: NeedsYouSource } = {},
+	): Digest {
 		const captain = this.captains.get(captainId);
 		const digest = options.fromCaptain
-			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId))
+			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId), options.source)
 			: normalizeDigest(input);
 		// In progress is helmd's: the captain's active tasks (docs/design/tasks.md §5).
 		digest.inProgress = this.derivedInProgress(captainId);
 		const cp = this.captainPaths(captainId);
 		writeJsonAtomic(cp.digestJson, digest);
-		writeFileAtomic(cp.digestMd, renderCaptainDigest(captain?.name ?? captainId, digest));
+		writeFileAtomic(
+			cp.digestMd,
+			renderCaptainDigest(captain?.name ?? captainId, digest, this.listTasks({ captainId })),
+		);
 		this.digests.set(captainId, digest);
 		return digest;
 	}
@@ -450,7 +469,7 @@ export class HelmStore {
 		if (!captain) return;
 		writeFileAtomic(
 			this.captainPaths(captainId).digestMd,
-			renderCaptainDigest(captain.name, this.getDigest(captainId)),
+			renderCaptainDigest(captain.name, this.getDigest(captainId), this.listTasks({ captainId })),
 		);
 	}
 
@@ -511,7 +530,7 @@ export class HelmStore {
 		const captain = this.captains.get(captainId);
 		return (
 			readText(this.captainPaths(captainId).digestMd) ??
-			renderCaptainDigest(captain?.name ?? captainId, this.getDigest(captainId))
+			renderCaptainDigest(captain?.name ?? captainId, this.getDigest(captainId), this.listTasks({ captainId }))
 		);
 	}
 

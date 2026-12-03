@@ -643,6 +643,21 @@
 			},
 			"additionalProperties": true
 		},
+		"NeedsYouSource": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"entryId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
 		"NeedsYouOption": {
 			"type": "object",
 			"properties": {
@@ -651,6 +666,9 @@
 				},
 				"description": {
 					"type": "string"
+				},
+				"recommended": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -800,6 +818,12 @@
 				},
 				"link": {
 					"type": "string"
+				},
+				"context": {
+					"type": "string"
+				},
+				"source": {
+					"$ref": "#/$defs/NeedsYouSource"
 				},
 				"options": {
 					"type": "array",
@@ -2990,6 +3014,9 @@
 				},
 				"allowText": {
 					"type": "boolean"
+				},
+				"context": {
+					"type": "string"
 				}
 			},
 			"required": [

@@ -18,7 +18,9 @@ import {
 	type DigestItemInput,
 	type NeedsYouAnswer,
 	type NeedsYouRecord,
+	type NeedsYouSource,
 } from "../protocol/model.ts";
+import type { Task } from "../protocol/tasks.ts";
 
 export function emptyDigest(now = new Date().toISOString()): Digest {
 	return { headline: "", needsYou: [], inProgress: [], done: [], updatedAt: now };
@@ -29,10 +31,10 @@ export function newDigestItemId(): string {
 }
 
 /**
- * Item fields helmd owns (`askedAt`, `answer`, `command`): only taken from a stored digest, never
- * from a captain's input.
+ * Item fields helmd owns (`askedAt`, `answer`, `command`, `source`): only taken from a stored
+ * digest, never from a captain's input.
  */
-type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command">>;
+type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source">>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -53,6 +55,8 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (item.link) out.link = item.link;
 			if (Array.isArray(item.options) && item.options.length > 0) out.options = item.options.map((o) => ({ ...o }));
 			if (item.allowText === false && out.options) out.allowText = false;
+			if (typeof item.context === "string" && item.context.trim()) out.context = item.context.trim();
+			if (keepOwned && item.source) out.source = { ...item.source };
 			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
@@ -64,19 +68,30 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
  * Needs-you items keep what helmd knows about them across a digest replacement: when the item
  * was asked, its options when the new input leaves them out, and the user's answer as long as the
  * question is the same (a reworded item is a new question and drops the answer). New items are
- * stamped with `now`.
+ * stamped with `now`. `source` (where this input was written) goes on new and reworded items;
+ * an unchanged item keeps where it was first asked.
  */
-function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, now: string): DigestItem[] {
+function carryNeedsYou(
+	items: DigestItem[],
+	previous: DigestItem[] | undefined,
+	now: string,
+	source: NeedsYouSource | undefined,
+): DigestItem[] {
 	const before = new Map((previous ?? []).map((item) => [item.id, item]));
 	return items.map((item) => {
 		const prev = before.get(item.id);
 		const out: DigestItem = { ...item };
+		delete out.source;
 		if (!prev) {
 			out.askedAt ??= now;
+			if (source) out.source = { ...source };
 			return out;
 		}
 		out.askedAt = prev.askedAt ?? item.askedAt ?? now;
+		const where = prev.text === item.text ? (prev.source ?? source) : (source ?? prev.source);
+		if (where) out.source = { ...where };
 		if (!out.options && prev.options) out.options = prev.options.map((o) => ({ ...o }));
+		if (out.context === undefined && prev.context) out.context = prev.context;
 		if (out.allowText === undefined && prev.allowText === false && out.options) out.allowText = false;
 		if (prev.answer && prev.text === item.text) out.answer = { ...prev.answer };
 		else delete out.answer;
@@ -87,9 +102,19 @@ function carryNeedsYou(items: DigestItem[], previous: DigestItem[] | undefined, 
 }
 
 /**
+ * The outcomes of a `done` list: without the needs-you items and proposed-command cards that
+ * helmd used to move there when they were resolved (an item with an `answer` or a `command`).
+ * Those now just leave the needs-you list; digest.json files written before keep them, so the
+ * list is filtered wherever it is read or written.
+ */
+export function outcomesOnly(items: DigestItem[]): DigestItem[] {
+	return items.filter((item) => item.answer === undefined && item.command === undefined);
+}
+
+/**
  * Apply the digest rules: one-line headline of at most 100 chars, ids assigned, at most 10 done.
- * `done` is newest first (captains write it that way, and `digest.done` and needs-you resolves
- * put new items on top), so a longer list keeps its first 10. (Before the order was written down
+ * `done` holds outcomes without a task (see `outcomesOnly`), newest first (captains write it that
+ * way, and `digest.done` puts new items on top), so a longer list keeps its first 10. (Before the order was written down
  * this kept the last 10, which dropped the newest items of a captain's newest-first list.)
  * With `previous` (the stored digest), the input is a captain's and helmd-owned needs-you fields
  * come from `previous` (see `carryNeedsYou`); without it, the input is a stored digest and is
@@ -99,6 +124,7 @@ export function normalizeDigest(
 	input: DigestInput | Digest,
 	now = new Date().toISOString(),
 	previous?: Digest,
+	source?: NeedsYouSource,
 ): Digest {
 	let headline = (input.headline ?? "").replace(/\s+/g, " ").trim();
 	if (headline.length > DIGEST_HEADLINE_MAX) headline = `${headline.slice(0, DIGEST_HEADLINE_MAX - 1)}…`;
@@ -106,9 +132,9 @@ export function normalizeDigest(
 	const needsYou = normalizeItems(input.needsYou, fromStore);
 	const digest: Digest = {
 		headline,
-		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now),
+		needsYou: fromStore ? needsYou : carryNeedsYou(needsYou, previous.needsYou, now, source),
 		inProgress: normalizeItems(input.inProgress, false),
-		done: normalizeItems(input.done, true).slice(0, DIGEST_DONE_MAX),
+		done: outcomesOnly(normalizeItems(input.done, true)).slice(0, DIGEST_DONE_MAX),
 		updatedAt: now,
 	};
 	// Deployments are helmd's: a captain's digest never sets them, so they come from `previous`.
@@ -260,17 +286,38 @@ function renderItem(item: DigestItem): string {
 	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}${answered}`;
 }
 
+/**
+ * A captain's recent outcomes, newest first, at most `max`: its done tasks' outcomes (by
+ * `endedAt`), then the digest's `done` items (outcomes without a task, `digest_done`). A `done`
+ * item about a task already listed (an older `task_update digest: true`) is left out. This is the
+ * "recently done" of DIGEST.md and the router; the app shows outcomes on the task rows.
+ */
+export function recentOutcomes(
+	tasks: readonly Task[],
+	done: readonly DigestItem[],
+	max = DIGEST_DONE_MAX,
+): DigestItem[] {
+	const finished = tasks
+		.filter((t) => t.status === "done" && t.outcome?.trim())
+		.sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))
+		.slice(0, max)
+		.map((t): DigestItem => ({ id: `task-${t.id}`, text: `${t.title}: ${t.outcome?.trim()}`, threadId: t.id }));
+	const listed = new Set(finished.map((i) => i.threadId));
+	const others = outcomesOnly([...done]).filter((i) => !i.threadId || !listed.has(i.threadId));
+	return [...finished, ...others].slice(0, max);
+}
+
 function renderSection(title: string, items: DigestItem[]): string[] {
 	if (items.length === 0) return [];
 	return [`## ${title}`, "", ...items.map(renderItem), ""];
 }
 
 /** `captains/<slug>/drive/DIGEST.md`. */
-export function renderCaptainDigest(name: string, digest: Digest): string {
+export function renderCaptainDigest(name: string, digest: Digest, tasks: readonly Task[] = []): string {
 	const lines = [`# ${name}`, "", digest.headline || "_No headline yet._", ""];
 	lines.push(...renderSection("Needs you", digest.needsYou));
 	lines.push(...renderSection("In progress", digest.inProgress));
-	lines.push(...renderSection("Done", digest.done));
+	lines.push(...renderSection("Recently done", recentOutcomes(tasks, digest.done)));
 	lines.push(...renderDeployments(digest.deployments));
 	lines.push(`_Updated ${digest.updatedAt}_`, "");
 	return lines.join("\n");

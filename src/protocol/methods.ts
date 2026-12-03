@@ -832,7 +832,7 @@ export interface DigestGetResult extends Schema.Schema.Type<typeof DigestGetResu
 
 /**
  * Add one item on top of a captain's `done` list without resending the list (the captain's
- * `digest_done` tool, `task_update digest: true`). An item with the same id or
+ * `digest_done` tool: outcomes without a task). An item with the same id or
  * text moves to the top instead of showing twice; the list keeps the newest `DIGEST_DONE_MAX`.
  * `headline`, when given, replaces the headline in the same write. Publishes `digest.changed`.
  */
@@ -853,7 +853,10 @@ export const DigestNeedsYouParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
 	/** Add an item. */
 	add: Schema.optionalKey(DigestItemInput),
-	/** Resolve (remove) an item by id; it moves to the top of `done` unless `drop` is true. */
+	/**
+	 * Resolve (remove) an item by id. It leaves the list (it never goes to `done`); `drop` records
+	 * it as dropped (moot) instead of resolved.
+	 */
 	resolve: Schema.optionalKey(Schema.String),
 	drop: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "DigestNeedsYouParams" });

@@ -129,7 +129,7 @@ export function formatDigest(digest: Digest): string {
 		`headline: ${digest.headline || "(empty)"}`,
 		`needsYou:\n${formatItems(digest.needsYou)}`,
 		`inProgress:\n${formatItems(digest.inProgress)}`,
-		`done:\n${formatItems(digest.done)}`,
+		`done (outcomes without a task; task outcomes are in task_list):\n${formatItems(digest.done)}`,
 	];
 	if (digest.deployments?.length) lines.push(formatDeployments(digest.deployments));
 	return lines.join("\n");
