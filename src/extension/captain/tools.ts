@@ -42,7 +42,14 @@ import {
 	historyRead,
 	historySearch,
 } from "../shared/history-tools.ts";
-import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "./artifact-tool.ts";
+import {
+	ARTIFACT_REPLY_TOOL_NAME,
+	ARTIFACT_TOOL_NAME,
+	artifactPublish,
+	artifactReply,
+	SHARE_FILE_TOOL_NAME,
+	shareFile,
+} from "./artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {
 	describeDelivery,
@@ -867,6 +874,7 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		captainList(ctx),
 		captainDigest(ctx),
 		artifactPublish(ctx),
+		artifactReply(ctx),
 		shareFile(ctx),
 		historySearch(ctx, "captain"),
 		historyRead(ctx),
@@ -895,6 +903,7 @@ export const CAPTAIN_TOOL_NAMES = [
 	"captain_list",
 	"captain_digest",
 	ARTIFACT_TOOL_NAME,
+	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,
 	HISTORY_READ_TOOL_NAME,

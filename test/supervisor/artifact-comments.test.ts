@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { artifactReply } from "../../src/extension/captain/artifact-tool.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";
@@ -156,5 +157,94 @@ describe("supervisor: artifact comments", () => {
 		const ev = await h.event("captain.message", (e) => e.text.includes("Tighten it."));
 		assert.equal(ev.source, "user");
 		assert.match(ev.text, /archived or gone, so the comments came to you/);
+	});
+
+	it("a question: sent on its own, answered with artifact.reply (an event), followed up with the exchange quoted", async () => {
+		const { h, world, crewId, crew } = await setup();
+		const base = { captainId: "board", id: "plan" };
+		await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "c1", version: 1, anchor, text: "Change the storage." },
+		});
+		const saved = await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "q1", version: 1, anchor, text: "Why the app?", kind: "question" },
+		});
+		assert.equal(saved.comment.kind, "question");
+		await assert.rejects(
+			crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "early" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"an unsent question takes no reply",
+		);
+		const asked = await h.client.request("artifact.sendComments", { ...base, commentIds: ["q1"] });
+		assert.deepEqual(
+			asked.sent.map((c) => c.id),
+			["q1"],
+		);
+		const got = await waitFor(() =>
+			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user asked a question")),
+		);
+		assert.match(got.text, /Question `q1`, on v1/);
+		assert.match(got.text, /artifact_reply/);
+		assert.doesNotMatch(got.text, /Change the storage/, "the revision draft stays behind");
+
+		await assert.rejects(
+			crew.request("artifact.reply", { id: "plan", commentId: "c1", text: "no" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"a revision comment takes no reply",
+		);
+		await assert.rejects(
+			h.client.request("artifact.reply", { id: "plan", commentId: "q1", text: "x" }),
+			(e) => code(e) === ErrorCode.Forbidden,
+			"the user's views ask; agents answer",
+		);
+		// The agent's tool, on the crew thread's own connection: tool → helmd → comments.json → event.
+		const tool = artifactReply({ client: async () => crew });
+		const answered = await tool.execute(
+			"call-1",
+			{ id: "plan", commentId: "q1", text: "Because **drafts** are local." },
+			undefined,
+			undefined,
+			// SAFETY: the tool reads nothing from Pi's context.
+			{} as never,
+		);
+		const first = answered.content[0];
+		assert.match(first?.type === "text" ? first.text : "", /Replied to question q1 on artifact plan/);
+		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === crewId);
+		assert.equal(ev.artifactId, "plan");
+		assert.equal(ev.comment.replies?.[0]?.author, crewId);
+		assert.equal(ev.comment.replies?.[0]?.text, "Because **drafts** are local.");
+
+		const follow = await h.client.request("artifact.followUp", {
+			...base,
+			commentId: "q1",
+			text: "And on another machine?",
+		});
+		assert.deepEqual(
+			follow.comment.replies?.map((r) => r.author),
+			[crewId, "user"],
+		);
+		assert.deepEqual(follow.to, { threadId: crewId, captainId: "board" });
+		const followed = await waitFor(() =>
+			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user followed up")),
+		);
+		assert.match(followed.text, /Why the app\?/);
+		assert.match(followed.text, /Because \*\*drafts\*\* are local\./);
+		assert.match(followed.text, /And on another machine\?/);
+		await h.event("artifact.comment", (e) => e.comment.replies?.length === 2);
+
+		const { comments } = await h.client.request("artifact.comments", base);
+		const stored = comments.find((c) => c.id === "q1");
+		assert.equal(stored?.replies?.length, 2);
+		assert.ok(
+			comments.find((c) => c.id === "c1" && !c.sentAt),
+			"the revision comment is still a draft",
+		);
+		const file = JSON.parse(readFileSync(join(home, "captains/board/drive/artifacts/plan/comments.json"), "utf8"));
+		assert.equal(file.comments.find((c: { id: string }) => c.id === "q1").replies.length, 2);
+		await assert.rejects(
+			h.client.request("artifact.followUp", { ...base, commentId: "c1", text: "?" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+		);
 	});
 });

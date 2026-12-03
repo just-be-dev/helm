@@ -57,6 +57,39 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 	});
 }
 
+export const ARTIFACT_REPLY_TOOL_NAME = "artifact_reply";
+
+/**
+ * `artifact_reply` (captain and crew): answer a question the user asked on an artifact
+ * (`artifact.reply`); the answer shows under the question in the Helm app.
+ */
+export function artifactReply(ctx: { client: ClientSource }) {
+	return defineHelmTool({
+		name: ARTIFACT_REPLY_TOOL_NAME,
+		label: "Reply on artifact",
+		description: `Answer a question the user asked on an artifact (a "[helm] The user asked …" or "followed up …" message names the artifact id and the question's comment id). The answer shows under the question in the Helm app, as a side thread on that passage.
+
+A question asks for an answer, not a change: do not revise the artifact or publish a new version because of it. If your answer suggests a change, say so in the reply; the user can then leave a comment asking for it.`,
+		promptSnippet: "Answer the user's question on an artifact, shown under the question (no new version)",
+		parameters: Type.Object({
+			id: Type.String({ description: "The artifact id." }),
+			commentId: Type.String({ description: "The question's comment id, from the message that asked it." }),
+			text: Type.String({ description: "Your answer, in markdown." }),
+		}),
+		async execute(_id, params) {
+			const result = await callHelm(ctx.client, "artifact.reply", {
+				id: params.id,
+				commentId: params.commentId,
+				text: params.text,
+			});
+			return textResult(
+				`Replied to question ${result.comment.id} on artifact ${params.id}; the user sees it under the question.`,
+				result,
+			);
+		},
+	});
+}
+
 export const SHARE_FILE_TOOL_NAME = "share_file";
 
 /** `share_file` (captain and crew): list a file the thread made among its output files (`output.add`). */

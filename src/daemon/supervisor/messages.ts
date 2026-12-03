@@ -6,7 +6,7 @@
  * too (scheduler.ts).
  */
 
-import { type Artifact, type ArtifactComment, artifactLink } from "../../protocol/artifacts.ts";
+import { ARTIFACT_REPLY_USER, type Artifact, type ArtifactComment, artifactLink } from "../../protocol/artifacts.ts";
 import type { Captain, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
@@ -208,52 +208,148 @@ export function crashNote(code: number | null, signal: string | null): string {
 
 /** Longest quoted passage of a comment in the message (the agent has the whole text). */
 const COMMENT_QUOTE_CHARS = 1200;
+/** A follow-up quotes the exchange so far: at most this many earlier messages, each cut to this length. */
+const FOLLOW_UP_HISTORY = 12;
+const FOLLOW_UP_ENTRY_CHARS = 2000;
+
+type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
+	Partial<Pick<ArtifactComment, "id" | "kind">>;
+
+const indent = (text: string): string[] =>
+	text
+		.trim()
+		.split("\n")
+		.map((line) => (line ? `   ${line}` : ""));
+
+/** Where a comment is: "On v2, under "A › B", line 5:" and its passage quoted. */
+function commentPlace(
+	c: CommentForMessage,
+	artifact: Pick<Artifact, "version">,
+	numbered: string,
+	question: boolean,
+): string[] {
+	const old = c.version !== artifact.version ? ` (the latest is v${artifact.version})` : "";
+	const label = question && c.id ? `Question \`${c.id}\`, on` : "On";
+	if (!c.anchor) {
+		return [`${numbered}${label} the whole document, v${c.version}${old}:`];
+	}
+	const where = c.anchor.headings?.length ? `under "${c.anchor.headings.join(" › ")}", ` : "";
+	const quote = truncateText(c.anchor.quote.trim(), COMMENT_QUOTE_CHARS);
+	return [
+		`${numbered}${label} v${c.version}${old}, ${where}line ${c.anchor.line}:`,
+		...quote.split("\n").map((line) => (line ? `   > ${line}` : "   >")),
+	];
+}
+
+function count(n: number, one: string, many: string): string {
+	return n === 1 ? `a ${one}` : `${n} ${many}`;
+}
+
+function questionRule(artifactId: string, what: string): string {
+	return `Answer ${what} with the artifact_reply tool (id \`${artifactId}\` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.`;
+}
 
 /**
  * The user's comments on an artifact (`artifact.sendComments`), delivered as the user's message
  * to the thread that published it (or, when that thread is archived or gone, to its captain:
  * `fallbackFrom` names it). Each comment: its version, where the passage is (headings and line),
- * the passage as a quote of its markdown source, and the comment.
+ * the passage as a quote of its markdown source, and the comment. Revision comments ask for a new
+ * version; questions (`kind: "question"`, with their ids) ask for an answer with `artifact_reply`
+ * and no change. A send with both keeps them in two labelled sections.
  */
 export function artifactCommentsMessage(input: {
 	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
-	comments: readonly Pick<ArtifactComment, "version" | "anchor" | "text">[];
+	comments: readonly CommentForMessage[];
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
-	const { artifact, comments } = input;
-	const n = comments.length;
+	const { artifact } = input;
+	const questions = input.comments.filter((c) => c.kind === "question");
+	const comments = input.comments.filter((c) => c.kind !== "question");
+	const link = artifactLink(artifact.captainId, artifact.id);
+	const about = `the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link})`;
+	const what =
+		questions.length === 0
+			? `left ${count(comments.length, "comment", "comments")} on`
+			: comments.length === 0
+				? `asked ${count(questions.length, "question", "questions")} about`
+				: `left ${count(comments.length, "comment", "comments")} and ${count(questions.length, "question", "questions")} on`;
+	const lines = [`[helm] The user ${what} ${about}.`];
+	if (input.fallbackFrom) {
+		const todo =
+			questions.length === 0
+				? "so the comments came to you: revise it yourself or hand them to a crew thread"
+				: comments.length === 0
+					? "so the questions came to you: answer them yourself"
+					: "so they came to you: answer the questions yourself, and revise it yourself or hand the comments to a crew thread";
+		lines.push(
+			"",
+			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, ${todo}.`,
+		);
+	}
+	const mixed = questions.length > 0 && comments.length > 0;
+	let n = 0;
+	const section = (list: readonly CommentForMessage[], question: boolean): void => {
+		for (const c of list) {
+			n++;
+			lines.push("", ...commentPlace(c, artifact, `${n}. `, question), "", ...indent(c.text));
+		}
+	};
+	if (mixed) lines.push("", "## Comments: revise the document for these");
+	section(comments, false);
+	if (mixed) lines.push("", "## Questions: answer these; do not change the document for them");
+	section(questions, true);
+	if (comments.length > 0) {
+		const these = mixed ? "the comments" : "these comments";
+		lines.push(
+			"",
+			`Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
+		);
+	}
+	if (questions.length > 0) {
+		lines.push("", questionRule(artifact.id, questions.length === 1 ? "the question" : "each question"));
+	}
+	return lines.join("\n");
+}
+
+/**
+ * The user's follow-up on a question (`artifact.followUp`): the question, where it is, the
+ * exchange so far (the latest messages, each cut short), and the new follow-up, for the thread
+ * that answers questions on the artifact (or its captain, `fallbackFrom` as above).
+ */
+export function artifactFollowUpMessage(input: {
+	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	/** The question, with the follow-up already last in its replies. */
+	comment: Pick<ArtifactComment, "id" | "version" | "anchor" | "text" | "replies">;
+	/** Display name of a thread that answered. */
+	nameOf: (threadId: string) => string;
+	fallbackFrom?: Pick<Thread, "id" | "name">;
+}): string {
+	const { artifact, comment } = input;
 	const link = artifactLink(artifact.captainId, artifact.id);
 	const lines = [
-		`[helm] The user left ${n === 1 ? "a comment" : `${n} comments`} on the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link}).`,
+		`[helm] The user followed up on their question \`${comment.id}\` about the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link}).`,
 	];
 	if (input.fallbackFrom) {
 		lines.push(
 			"",
-			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the comments came to you: revise it yourself or hand them to a crew thread.`,
+			`The artifact was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the follow-up came to you: answer it yourself.`,
 		);
 	}
-	for (const [i, c] of comments.entries()) {
-		const old = c.version !== artifact.version ? ` (the latest is v${artifact.version})` : "";
-		lines.push("");
-		if (!c.anchor) {
-			lines.push(`${i + 1}. On the whole document, v${c.version}${old}:`);
-		} else {
-			const where = c.anchor.headings?.length ? `under "${c.anchor.headings.join(" › ")}", ` : "";
-			lines.push(`${i + 1}. On v${c.version}${old}, ${where}line ${c.anchor.line}:`);
-			const quote = truncateText(c.anchor.quote.trim(), COMMENT_QUOTE_CHARS);
-			lines.push(...quote.split("\n").map((line) => (line ? `   > ${line}` : "   >")));
-		}
-		lines.push(
-			"",
-			...c.text
-				.trim()
-				.split("\n")
-				.map((line) => (line ? `   ${line}` : "")),
-		);
+	lines.push("", ...commentPlace(comment, artifact, "", false));
+	const replies = comment.replies ?? [];
+	const latest = replies[replies.length - 1];
+	const earlier = replies.slice(0, -1);
+	const shown = earlier.slice(-FOLLOW_UP_HISTORY);
+	const who = (author: string): string =>
+		author === ARTIFACT_REPLY_USER ? "User" : `${input.nameOf(author)} (${author})`;
+	lines.push("", "The exchange so far:");
+	if (shown.length < earlier.length) {
+		lines.push("", `   (${earlier.length - shown.length} earlier messages left out)`);
+	} else {
+		lines.push("", "   User (the question):", ...indent(truncateText(comment.text, FOLLOW_UP_ENTRY_CHARS)));
 	}
-	lines.push(
-		"",
-		`Revise the document for these comments, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
-	);
+	for (const r of shown) lines.push("", `   ${who(r.author)}:`, ...indent(truncateText(r.text, FOLLOW_UP_ENTRY_CHARS)));
+	lines.push("", "The follow-up:", "", ...indent(latest?.text ?? ""));
+	lines.push("", questionRule(artifact.id, `the follow-up (comment id \`${comment.id}\`)`));
 	return lines.join("\n");
 }

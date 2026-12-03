@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import * as Schema from "effect/Schema";
-import { Artifact, OutputFile } from "../../src/protocol/artifacts.ts";
+import { Artifact, ArtifactComment, OutputFile } from "../../src/protocol/artifacts.ts";
 import { HelmConfigFile } from "../../src/protocol/config.ts";
 import { HelmEvent } from "../../src/protocol/events.ts";
 import { protocolJsonSchema, protocolJsonSchemaText } from "../../src/protocol/json-schema.ts";
@@ -43,6 +43,7 @@ const SCHEMAS: Record<string, Schema.Top & { readonly DecodingServices: never; r
 	"work-log": WorkLogEntry,
 	output: OutputFile,
 	artifact: Artifact,
+	"artifact-comment": ArtifactComment,
 	schedule: Schedule,
 };
 

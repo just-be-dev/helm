@@ -9,7 +9,9 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
 	ARTIFACT_LIMITS,
+	ARTIFACT_REPLY_USER,
 	type Artifact,
+	type ArtifactComment,
 	type ArtifactCommentTarget,
 	type ArtifactVersion,
 	artifactLink,
@@ -18,7 +20,16 @@ import {
 } from "../../protocol/artifacts.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Captain, Thread } from "../../protocol/model.ts";
-import { deleteComment, draftsToSend, markSent, readComments, saveComment } from "../../store/artifact-comments.ts";
+import {
+	addReply,
+	checkReplyText,
+	deleteComment,
+	draftsToSend,
+	markSent,
+	openQuestion,
+	readComments,
+	saveComment,
+} from "../../store/artifact-comments.ts";
 import {
 	addOutput,
 	artifactPreviewPaths,
@@ -37,7 +48,7 @@ import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
 import { type HtmlPreviewRenderer, HtmlPreviews } from "./html-preview.ts";
-import { artifactCommentsMessage } from "./messages.ts";
+import { artifactCommentsMessage, artifactFollowUpMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
 
@@ -255,26 +266,44 @@ export function registerArtifactHandlers(
 		}),
 	);
 
+	/**
+	 * Where comments on the artifact go: the thread that published the latest version; its captain
+	 * when that thread is archived or gone.
+	 */
+	const commentRoute = (
+		captain: Captain,
+		artifact: Artifact,
+	): { target: Thread; to: ArtifactCommentTarget; fallbackFrom?: Pick<Thread, "id" | "name"> } => {
+		const publisherId = artifact.versions[artifact.versions.length - 1]?.threadId ?? artifact.threadId;
+		const publisher = store.getThread(publisherId);
+		const live = publisher && publisher.state !== "archived" && publisher.captainId === captain.id;
+		const target = live ? publisher : store.getThread(captain.threadId);
+		if (!target) throw notFound(`thread ${captain.threadId}`);
+		const to: ArtifactCommentTarget = { threadId: target.id, captainId: captain.id };
+		if (publisherId === target.id) return { target, to };
+		to.fallbackFrom = publisherId;
+		return { target, to, fallbackFrom: { id: publisherId, name: publisher?.name ?? publisherId } };
+	};
+
+	/** A question changed (answered or followed up): the app shows it at once. */
+	const publishComment = (captainId: string, artifactId: string, comment: ArtifactComment, threadId?: string): void => {
+		ctx.publish({
+			type: "artifact.comment",
+			captainId,
+			artifactId,
+			comment,
+			...(threadId ? { threadId } : {}),
+		});
+	};
+
 	reg.register("artifact.sendComments", (params) =>
 		commentsLock.run(async () => {
 			const { captain, artifact } = commentedArtifact(params);
 			const cp = store.captainPaths(captain.id);
 			const drafts = draftsToSend(cp, artifact.id, params.commentIds);
 			if (drafts.length === 0) throw invalidParams("no draft comments to send");
-			// The thread that published the latest version; its captain when it is archived or gone.
-			const publisherId = artifact.versions[artifact.versions.length - 1]?.threadId ?? artifact.threadId;
-			const publisher = store.getThread(publisherId);
-			const live = publisher && publisher.state !== "archived" && publisher.captainId === captain.id;
-			const target = live ? publisher : store.getThread(captain.threadId);
-			if (!target) throw notFound(`thread ${captain.threadId}`);
-			const to: ArtifactCommentTarget = { threadId: target.id, captainId: captain.id };
-			const fellBack = publisherId !== target.id;
-			if (fellBack) to.fallbackFrom = publisherId;
-			const text = artifactCommentsMessage({
-				artifact,
-				comments: drafts,
-				...(fellBack ? { fallbackFrom: { id: publisherId, name: publisher?.name ?? publisherId } } : {}),
-			});
+			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const text = artifactCommentsMessage({ artifact, comments: drafts, ...(fallbackFrom ? { fallbackFrom } : {}) });
 			// One id per set of comments: a retry of the same send is recognized by the captain's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
 			const delivery = await send.sendAsUser(target, text, messageId);
@@ -285,6 +314,49 @@ export function registerArtifactHandlers(
 				to,
 			);
 			return { sent, to, delivery, messageId };
+		}),
+	);
+
+	reg.register("artifact.followUp", (params) =>
+		commentsLock.run(async () => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			const question = openQuestion(cp, artifact.id, params.commentId);
+			const text = checkReplyText(params.text);
+			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const replies = [...(question.replies ?? []), { id: "", author: ARTIFACT_REPLY_USER, text, at: "" }];
+			const message = artifactFollowUpMessage({
+				artifact,
+				comment: { ...question, replies },
+				nameOf: (id) => store.getThread(id)?.name ?? id,
+				...(fallbackFrom ? { fallbackFrom } : {}),
+			});
+			const messageId = `artifact-follow-up-${artifact.id}-${randomUUID()}`;
+			const delivery = await send.sendAsUser(target, message, messageId);
+			const { comment, reply } = addReply(cp, artifact.id, question.id, {
+				author: ARTIFACT_REPLY_USER,
+				text,
+				sentTo: to,
+			});
+			publishComment(captain.id, artifact.id, comment);
+			return { comment, reply, to, delivery, messageId };
+		}),
+	);
+
+	reg.register("artifact.reply", (params, h) =>
+		commentsLock.run(() => {
+			const thread = actingThread(h, params.captainId, undefined);
+			const captain = captainOrThrow(thread.captainId);
+			if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
+			const cp = store.captainPaths(captain.id);
+			const artifact = readArtifact(cp, params.id);
+			if (!artifact) throw notFound(`artifact ${params.id}`);
+			const { comment, reply } = addReply(cp, artifact.id, String(params.commentId ?? ""), {
+				author: thread.id,
+				text: params.text,
+			});
+			publishComment(captain.id, artifact.id, comment, thread.id);
+			return { comment, reply };
 		}),
 	);
 
