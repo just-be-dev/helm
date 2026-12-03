@@ -296,3 +296,7 @@ work; Windows is not supported (helmd's socket is a Unix socket). Details:
   started running; `helm daemon stop` and idle stops end threads cleanly and do not.
 - A few rough edges are listed in the guide's
   [Known limits](docs/guide.md#known-limits) so you do not meet them as surprises.
+
+## License
+
+[Apache License 2.0](LICENSE).
