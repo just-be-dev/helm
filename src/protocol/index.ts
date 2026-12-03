@@ -1,6 +1,6 @@
 /**
  * The Helm protocol: data model, config, helmd methods, events, errors, environment, and the
- * JSON-RPC framing. Runtime code here uses only Node built-ins.
+ * JSON-RPC framing, as Effect Schemas (see AGENTS.md "Protocol schemas").
  */
 
 export * from "./activity.ts";

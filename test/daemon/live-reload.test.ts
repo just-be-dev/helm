@@ -187,7 +187,7 @@ describe("live reload: what a change touches", () => {
 				deps: false,
 			});
 			assert.deepEqual(c(["app/src/main.rs"]), { daemon: false, extension: false, app: true, deps: false });
-			assert.deepEqual(c(["package-lock.json"]), { daemon: false, extension: true, app: false, deps: true });
+			assert.deepEqual(c(["package-lock.json"]), { daemon: true, extension: true, app: false, deps: true });
 			assert.deepEqual(c(["src/extension/captain/templates/AGENTS.md"]), {
 				daemon: true,
 				extension: true,

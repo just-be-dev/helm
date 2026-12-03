@@ -77,8 +77,11 @@ export function classifyChanges(files: string[] | undefined, root: string, closu
 			if (closures.extension.has(abs)) parts.extension = true;
 		}
 	}
-	// The extension runs its npm dependencies (helmd uses Node built-ins only).
-	if (parts.deps) parts.extension = true;
+	// Both sides run npm dependencies (helmd and the extension: `effect`, for the protocol).
+	if (parts.deps) {
+		parts.daemon = true;
+		parts.extension = true;
+	}
 	return parts;
 }
 
