@@ -394,20 +394,28 @@ fn the_helm_captain_is_found_by_handle_or_checkout() {
     assert_eq!(captain::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a captain in a Helm checkout");
     let archived = [captain_of("helm", None, None, "archived"), captain_of("docs", None, Some("~/Code/docs"), "active")];
     assert!(captain::find(&archived, checkout).is_none(), "archived ones and other projects do not count");
+    let named = [captain_of("helm-2", None, None, "active")];
+    let named = [crate::protocol::Captain { name: "helm".into(), ..named[0].clone() }];
+    assert_eq!(captain::find(&named, checkout).map(|c| c.id.as_str()), Some("helm-2"), "else one named Helm");
+    // helmd refuses a name another captain (archived too) has as its name, alias or id.
+    assert_eq!(captain::free_name(&[]), "Helm");
+    assert_eq!(captain::free_name(&archived), "Helm 2");
+    let both = [captain_of("helm", None, None, "archived"), captain_of("x", Some("helm-2"), None, "active")];
+    assert_eq!(captain::free_name(&both), "Helm 3");
 
     for url in ["https://github.com/just-be-dev/helm.git", "git@github.com:just-be-dev/helm.git", "https://github.com/Just-Be-Dev/helm/"] {
         assert!(captain::is_helm_remote(&format!("[remote \"origin\"]\n\turl = {url}\n")), "{url}");
     }
     assert!(!captain::is_helm_remote("[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helmet\n"));
 
-    let params = captain::create_params(Some("/Users/me/Code/helm"));
+    let params = captain::create_params("Helm", Some("/Users/me/Code/helm"));
     assert_eq!(params["name"], "Helm");
     assert_eq!(params["projectDir"], "/Users/me/Code/helm");
     let purpose = params["purpose"].as_str().unwrap();
     for part in ["https://github.com/just-be-dev/helm", "clone it", "~/Code/helm", "pull request upstream", "never push"] {
         assert!(purpose.contains(part), "{part}: {purpose}");
     }
-    assert!(captain::create_params(None).get("projectDir").is_none(), "no checkout: the captain clones it");
+    assert!(captain::create_params("Helm", None).get("projectDir").is_none(), "no checkout: the captain clones it");
 }
 
 /// Two annotations with their screenshot, ready to send.

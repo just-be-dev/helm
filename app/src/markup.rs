@@ -998,22 +998,23 @@ impl App {
         let n = marks.len();
         let session = m.session;
         // To the Helm captain; one is created first when there is none (`markup/captain.rs`).
-        self.call("captain.list", json!({}), move |s, _, reply| {
+        self.call("captain.list", json!({ "includeArchived": true }), move |s, _, reply| {
             if s.markup.session != session {
                 return;
             }
-            let found = match reply {
-                Ok(v) => {
-                    let list = serde_json::from_value::<crate::protocol::CaptainListResult>(v).unwrap_or_default().captains;
-                    let captains: Vec<_> = list.into_iter().map(|c| c.captain).collect();
-                    captain::find(&captains, captain::is_checkout).map(|c| c.id.clone())
-                }
+            let captains: Vec<_> = match reply {
+                Ok(v) => serde_json::from_value::<crate::protocol::CaptainListResult>(v)
+                    .unwrap_or_default()
+                    .captains
+                    .into_iter()
+                    .map(|c| c.captain)
+                    .collect(),
                 Err(e) => return s.markup_failed(&e.message),
             };
-            match found {
+            match captain::find(&captains, captain::is_checkout).map(|c| c.id.clone()) {
                 Some(id) => s.markup_post(&id, text, images, n, false),
                 None => {
-                    let params = captain::create_params(captain::local_checkout(captain::is_checkout).as_deref());
+                    let params = captain::create_params(&captain::free_name(&captains), captain::local_checkout(captain::is_checkout).as_deref());
                     s.call("captain.create", params, move |s, _, reply| {
                         if s.markup.session != session {
                             return;

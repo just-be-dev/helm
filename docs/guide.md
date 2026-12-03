@@ -2085,8 +2085,9 @@ again) to add more. Esc never throws notes away; Discard asks first. ⌘↩ or *
 all as one message to the Helm captain, with a screenshot per view (and per scroll position),
 each pin drawn where it was put, and the message says which screenshot each annotation is on.
 The Helm captain is the one with id or alias `helm`, else one whose project directory is a Helm
-checkout (a git remote on github.com/just-be-dev/helm). When you have none, Send creates it first,
-as `/captain new` would: named Helm, in your local Helm checkout when the app finds one (the
+checkout (a git remote on github.com/just-be-dev/helm), else one named Helm (archived captains do
+not count). When you have none, Send creates it first, as `/captain new` would: named Helm (Helm 2
+when an archived captain holds that name), in your local Helm checkout when the app finds one (the
 checkout it was built from, else `~/Code/helm`), otherwise with no project directory. Its purpose
 tells it to own your copy of Helm, to clone it if needed, to make and install changes there, and to
 offer (never without asking) a pull request upstream when a change is done. The confirmation then

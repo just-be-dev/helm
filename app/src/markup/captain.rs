@@ -32,21 +32,39 @@ pub fn purpose() -> String {
     )
 }
 
-/// The `captain.create` params of the Helm captain.
-pub fn create_params(project_dir: Option<&str>) -> Value {
-    let mut params = json!({ "name": NAME, "purpose": purpose() });
+/// The `captain.create` params of the Helm captain, named [`free_name`].
+pub fn create_params(name: &str, project_dir: Option<&str>) -> Value {
+    let mut params = json!({ "name": name, "purpose": purpose() });
     if let Some(dir) = project_dir {
         params["projectDir"] = Value::from(dir);
     }
     params
 }
 
-/// The Helm captain among `captains`: by id or alias first, else by its project directory.
-/// Archived captains do not count. `is_checkout` says whether a directory is a Helm checkout.
+/// The Helm captain among `captains`: by id or alias first, then by its project directory, then
+/// one named Helm. Archived captains do not count. `is_checkout` says whether a directory is a
+/// Helm checkout.
 pub fn find(captains: &[Captain], is_checkout: impl Fn(&str) -> bool) -> Option<&Captain> {
     let active = || captains.iter().filter(|c| c.state != "archived");
-    let named = |c: &&Captain| c.id.eq_ignore_ascii_case(HANDLE) || c.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(HANDLE));
-    active().find(named).or_else(|| active().find(|c| c.project_dir.as_deref().is_some_and(&is_checkout)))
+    let handle = |c: &&Captain| c.id.eq_ignore_ascii_case(HANDLE) || c.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(HANDLE));
+    active()
+        .find(handle)
+        .or_else(|| active().find(|c| c.project_dir.as_deref().is_some_and(&is_checkout)))
+        .or_else(|| active().find(|c| c.name.eq_ignore_ascii_case(NAME)))
+}
+
+/// A name for a new Helm captain that no captain (archived ones too) has as its name, alias or
+/// id, since helmd refuses those (`Conflict`): "Helm", else "Helm 2", "Helm 3", …
+pub fn free_name(captains: &[Captain]) -> String {
+    let taken = |n: &str| {
+        let slug = n.replace(' ', "-");
+        captains
+            .iter()
+            .flat_map(|c| [Some(c.id.as_str()), Some(c.name.as_str()), c.alias.as_deref()])
+            .flatten()
+            .any(|h| h.eq_ignore_ascii_case(n) || h.eq_ignore_ascii_case(&slug))
+    };
+    (1..).map(|i| if i == 1 { NAME.to_string() } else { format!("{NAME} {i}") }).find(|n| !taken(n)).unwrap_or_default()
 }
 
 /// A git config names Helm's upstream as a remote (https or ssh, with or without `.git`).
