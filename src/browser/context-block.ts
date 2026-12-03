@@ -85,23 +85,40 @@ export interface BrowserContextParts {
 /** The name runs to the first unescaped ` [<id>], by `: an escaped `\[` is consumed with its backslash. */
 const HINT_RE = /^- Matched captain \(hint\): ((?:\\.|[^\\])+?) \[([^\]\s]+)\], by (.+)$/;
 
+/** A paragraph as the writers start a block: a `[browser] ` header line, then the `- URL: ` line. */
+function isBlockStart(text: string, at: number): boolean {
+	if (!text.startsWith(BROWSER_PREFIX, at)) return false;
+	const eol = text.indexOf("\n", at);
+	return eol >= 0 && text.startsWith("- URL: ", eol + 1);
+}
+
+/** Where the block starts: the last block-shaped paragraph, else a block-shaped start (0). */
+function blockAt(text: string): number | undefined {
+	const sep = `\n\n${BROWSER_PREFIX}`;
+	for (let at = text.lastIndexOf(sep); at >= 0; at = at > 0 ? text.lastIndexOf(sep, at - 1) : -1) {
+		if (isBlockStart(text, at + 2)) return at + 2;
+	}
+	return isBlockStart(text, 0) ? 0 : undefined;
+}
+
 /**
  * Split a message into what the user typed and its `[browser]` block; undefined when it has none.
- * The block comes last; a block first (panels before Dispatch routing) is read too.
+ * The block is read only where a writer puts it: last, after a blank line (`joinBrowserContext`), or
+ * first (panels before the block moved last; their messages remain in transcripts). A paragraph of
+ * the typed text that merely starts with `[browser] ` is not taken for the block.
  */
 export function splitBrowserContext(text: string): BrowserContextParts | undefined {
+	const at = blockAt(text);
+	if (at === undefined) return undefined;
 	let body: string;
 	let block: string;
-	const at = text.lastIndexOf(`\n\n${BROWSER_PREFIX}`);
-	if (at >= 0) {
+	if (at > 0) {
 		body = text.slice(0, at).trim();
-		block = text.slice(at + 2).trimEnd();
-	} else if (text.startsWith(BROWSER_PREFIX)) {
+		block = text.slice(at).trimEnd();
+	} else {
 		const end = text.indexOf("\n\n");
 		block = end >= 0 ? text.slice(0, end) : text;
 		body = end >= 0 ? text.slice(end + 2).trim() : "";
-	} else {
-		return undefined;
 	}
 	const parts: BrowserContextParts = { body, block, hints: [] };
 	for (const line of block.split("\n")) {

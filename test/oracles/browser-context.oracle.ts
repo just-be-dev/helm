@@ -30,9 +30,9 @@ classifier") and DESIGN.md "Browser extension".
 The model is the input itself (the identity a round trip owes). Histories draw names from words that
 include brackets, commas and `by`, so the parser's separators occur inside names.
 
-An open defect breaks the law (see the findings report): a block-first message whose text starts a
-paragraph with `[browser] ` (`lastIndexOf` takes the text for the block). Its inputs are generated only with `ORACLE_KNOWN_FAILING=1`
-(`mise run oracles:known-failing`), so the default run passes and the gap check can judge mutants.
+The block is recognised by its shape (a `[browser] ` line, then `- URL: `), last or first: before that
+(oracles report, finding 5) a block-first message whose text started a paragraph with `[browser] ` was
+read with the text as the block.
 
 Limits: no picked elements or console errors in the block (their lines never match the hint or URL
 prefix), URLs from `fc.webUrl()`, and `why` never contains `; project dir ` (production strips
@@ -73,17 +73,7 @@ const WHY_WORDS = [
 ];
 const BODY_WORDS = ["Make", "it", "violet.", "@ops", "[browser]", "\n", "\n\n", "ok"];
 
-/**
- * Whether to generate the inputs that hit the open defect (a block-first message whose text starts a
- * paragraph with `[browser] `). Off by default so the gap check can judge mutants;
- * `mise run oracles:known-failing` turns it on and the law fails.
- */
-const DEFECTS = process.env.ORACLE_KNOWN_FAILING === "1";
 const SEPARATOR = /\[[^\]\s]+\], by /;
-const hitsDefect = (h: History): boolean => {
-	const body = h.body.join(" ").trim();
-	return h.blockFirst && (body.startsWith("[browser] ") || body.includes("\n\n[browser] "));
-};
 
 const generated: fc.Arbitrary<History> = fc.record({
 	blockFirst: fc.boolean(),
@@ -99,7 +89,7 @@ const generated: fc.Arbitrary<History> = fc.record({
 		{ maxLength: 3 },
 	),
 });
-const arbitrary = DEFECTS ? generated : generated.filter((h) => !hitsDefect(h));
+const arbitrary = generated;
 
 interface Plan {
 	blockFirst: boolean;
@@ -191,20 +181,6 @@ const hint = (captainId: string[], name: string[], why: string[], projectDir = "
 	projectDir,
 });
 
-/** Histories on the open defect, only with ORACLE_KNOWN_FAILING=1 (see `DEFECTS`). */
-const defectHistories = [
-	{
-		name: "block first, text that starts like a block",
-		enters: ["no-hint", "block-first", "text-like-a-block"],
-		build: (h: History): History => ({
-			...h,
-			blockFirst: true,
-			body: ["[browser]", "Make", "it", "violet."],
-			hints: [],
-		}),
-	},
-];
-
 const withBlockLaw = (plan: Plan, obs: ReadonlyArray<Observation>, expected: Readback) =>
 	differs("readback", "round trip", readback(obs), expected, "the read-back differs") ?? checkBlock(plan, obs);
 
@@ -229,7 +205,7 @@ oracleProperty({
 			"block-first",
 			"block-last",
 			"separator-in-name",
-			...(DEFECTS ? ["text-like-a-block"] : []),
+			"text-like-a-block",
 		],
 		runs: 200,
 		fixedSeeds: [61],
@@ -271,7 +247,16 @@ oracleProperty({
 					hints: [hint(["acme"], ["Docs", "[v2],", "by", "Acme"], ["deployment"])],
 				}),
 			},
-			...(DEFECTS ? defectHistories : []),
+			{
+				name: "block first, text that starts like a block",
+				enters: ["no-hint", "block-first", "text-like-a-block"],
+				build: (h: History): History => ({
+					...h,
+					blockFirst: true,
+					body: ["[browser]", "Make", "it", "violet."],
+					hints: [],
+				}),
+			},
 		],
 	},
 	resolve,
