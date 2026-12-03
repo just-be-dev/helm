@@ -6,6 +6,7 @@
 
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import * as Schema from "effect/Schema";
 import { hasFormerAlias } from "../protocol/captain-names.ts";
 import type {
 	Captain,
@@ -19,8 +20,16 @@ import type {
 	ThreadState,
 	ThreadUsage,
 } from "../protocol/model.ts";
-import { LAST_REPLY_MAX_CHARS, NEEDS_YOU_HISTORY_MAX } from "../protocol/model.ts";
-import { phaseLabel, type Task, type TaskCounts, taskPhase } from "../protocol/tasks.ts";
+import {
+	Captain as CaptainSchema,
+	Digest as DigestSchema,
+	LAST_REPLY_MAX_CHARS,
+	NEEDS_YOU_HISTORY_MAX,
+	NeedsYouRecord as NeedsYouRecordSchema,
+	Thread as ThreadSchema,
+} from "../protocol/model.ts";
+import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
+import { phaseLabel, type Task, type TaskCounts, Task as TaskSchema, taskPhase } from "../protocol/tasks.ts";
 import { emptyDigest, normalizeDigest, renderCaptainDigest, renderGlobalDigest, sortCaptainDigests } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import {
@@ -32,6 +41,9 @@ import {
 	threadSessionPath,
 } from "./paths.ts";
 import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
+
+/** `needs-you-history.json`: records are checked one by one, so one bad record does not drop the rest. */
+const NeedsYouHistoryFile = Schema.Struct({ records: Schema.optionalKey(Schema.Array(Schema.Unknown)) });
 
 export function emptyUsage(): ThreadUsage {
 	return { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
@@ -109,21 +121,22 @@ export class HelmStore {
 		this.loadIssues.length = 0;
 		for (const id of listDir(this.paths.captainsDir)) {
 			const cp = captainPaths(this.paths, id);
-			const captain = this.tryRead<Captain>(cp.captainJson);
+			const captain = this.tryLoad(CaptainSchema, cp.captainJson);
 			if (!captain) continue;
 			this.captains.set(captain.id, captain);
-			this.digests.set(captain.id, this.tryRead<Digest>(cp.digestJson) ?? emptyDigest(captain.createdAt));
-			const history = this.tryRead<{ records?: NeedsYouRecord[] }>(cp.needsYouHistory)?.records;
-			if (Array.isArray(history) && history.length > 0) this.needsHistory.set(captain.id, history);
+			this.digests.set(captain.id, this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(captain.createdAt));
+			const history = this.loadNeedsYouHistory(cp.needsYouHistory);
+			if (history.length > 0) this.needsHistory.set(captain.id, history);
 			for (const file of listDir(cp.threadsDir)) {
 				if (!file.endsWith(".json")) continue;
-				const thread = this.tryRead<Thread>(join(cp.threadsDir, file));
+				const thread = this.tryLoad(ThreadSchema, join(cp.threadsDir, file));
 				if (thread) this.threads.set(thread.id, thread);
 			}
 			for (const file of listDir(cp.tasksDir)) {
 				if (!file.endsWith(".json")) continue;
-				const task = this.tryRead<Task>(join(cp.tasksDir, file));
-				if (task && typeof task.id === "string") this.tasks.set(task.id, { ...task, blockedBy: task.blockedBy ?? [] });
+				// Tasks written before `blockedBy` existed have none.
+				const task = this.tryLoad(TaskSchema, join(cp.tasksDir, file), (raw) => ({ blockedBy: [], ...raw }));
+				if (task) this.tasks.set(task.id, task);
 			}
 		}
 		this.backfillTasks();
@@ -163,13 +176,38 @@ export class HelmStore {
 		}
 	}
 
-	private tryRead<T>(path: string): T | undefined {
+	/**
+	 * Read a record from `path` and check it against its schema (after `prepare`, which fills in
+	 * defaults of older files). Unreadable or not matching: a load issue, and `undefined`.
+	 */
+	private tryLoad<S extends DecodableSchema>(
+		schema: S,
+		path: string,
+		prepare?: (raw: Record<string, unknown>) => Record<string, unknown>,
+	): S["Type"] | undefined {
+		let raw: Record<string, unknown> | undefined;
 		try {
-			return readJson<T>(path);
+			raw = readJson<Record<string, unknown>>(path);
 		} catch (error) {
 			this.loadIssues.push({ path, error: (error as Error).message });
 			return undefined;
 		}
+		if (raw === undefined) return undefined;
+		const r = decodeJson(schema, prepare && typeof raw === "object" && raw !== null ? prepare(raw) : raw);
+		if (r.ok) return r.value;
+		this.loadIssues.push({ path, error: r.error });
+		return undefined;
+	}
+
+	/** The needs-you history file's records; a record that does not match is a load issue and dropped. */
+	private loadNeedsYouHistory(path: string): NeedsYouRecord[] {
+		const file = this.tryLoad(NeedsYouHistoryFile, path);
+		return (file?.records ?? []).flatMap((record, i) => {
+			const r = decodeJson(NeedsYouRecordSchema, record);
+			if (r.ok) return [r.value];
+			this.loadIssues.push({ path: `${path} #${i}`, error: r.error });
+			return [];
+		});
 	}
 
 	captainPaths(captainId: string): CaptainPaths {

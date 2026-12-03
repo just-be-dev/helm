@@ -17,7 +17,7 @@ import { MutableStruct } from "./schema.ts";
 
 /** Time ranges `usage.summary` accepts. Days are helmd's local days; `today` starts at local midnight. */
 export const USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
-export const UsageRange = Schema.Literals(USAGE_RANGES);
+export const UsageRange = Schema.Literals(USAGE_RANGES).annotate({ identifier: "UsageRange" });
 export type UsageRange = typeof UsageRange.Type;
 
 export function isUsageRange(value: unknown): value is UsageRange {
@@ -34,7 +34,7 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
  */
 export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "summary", "classifier"] as const;
-export const UsageRole = Schema.Literals(USAGE_ROLES);
+export const UsageRole = Schema.Literals(USAGE_ROLES).annotate({ identifier: "UsageRole" });
 export type UsageRole = typeof UsageRole.Type;
 
 /**
@@ -47,7 +47,7 @@ export type UsageRole = typeof UsageRole.Type;
  * - `other`: no stored credential (a key from the environment or `models.json`, a local model).
  */
 export const USAGE_BILLING = ["subscription", "api", "other"] as const;
-export const UsageBilling = Schema.Literals(USAGE_BILLING);
+export const UsageBilling = Schema.Literals(USAGE_BILLING).annotate({ identifier: "UsageBilling" });
 export type UsageBilling = typeof UsageBilling.Type;
 
 /** Token counts and cost of a group of model calls. */
@@ -65,26 +65,26 @@ export const UsageTotals = MutableStruct({
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 	/** Part of `costUsd` billed at API rates (API keys). Absent from an older helmd. */
 	apiUsd: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "UsageTotals" });
 export interface UsageTotals extends Schema.Schema.Type<typeof UsageTotals> {}
 
 export const UsageByBilling = MutableStruct({
 	...UsageTotals.fields,
 	billing: UsageBilling,
-});
+}).annotate({ identifier: "UsageByBilling" });
 export interface UsageByBilling extends Schema.Schema.Type<typeof UsageByBilling> {}
 
 export const UsageByRole = MutableStruct({
 	...UsageTotals.fields,
 	role: UsageRole,
-});
+}).annotate({ identifier: "UsageByRole" });
 export interface UsageByRole extends Schema.Schema.Type<typeof UsageByRole> {}
 
 export const UsageByModel = MutableStruct({
 	...UsageTotals.fields,
 	/** "provider/id", or "unknown". */
 	model: Schema.String,
-});
+}).annotate({ identifier: "UsageByModel" });
 export interface UsageByModel extends Schema.Schema.Type<typeof UsageByModel> {}
 
 export const UsageByCaptain = MutableStruct({
@@ -93,7 +93,7 @@ export const UsageByCaptain = MutableStruct({
 	/** Absent when the captain no longer exists. */
 	name: Schema.optionalKey(Schema.String),
 	archived: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "UsageByCaptain" });
 export interface UsageByCaptain extends Schema.Schema.Type<typeof UsageByCaptain> {}
 
 export const UsageByCharter = MutableStruct({
@@ -102,7 +102,7 @@ export const UsageByCharter = MutableStruct({
 	charterId: Schema.String,
 	/** Absent when the charter no longer exists. */
 	name: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "UsageByCharter" });
 export interface UsageByCharter extends Schema.Schema.Type<typeof UsageByCharter> {}
 
 export const UsageByThread = MutableStruct({
@@ -119,7 +119,7 @@ export const UsageByThread = MutableStruct({
 	archived: Schema.Boolean,
 	/** Part of `costUsd` spent on compaction summaries of this thread. */
 	compactionUsd: Schema.Finite,
-});
+}).annotate({ identifier: "UsageByThread" });
 export interface UsageByThread extends Schema.Schema.Type<typeof UsageByThread> {}
 
 /** One bar of the trend: a local day (`YYYY-MM-DD`), or an hour (`YYYY-MM-DDTHH`, local) for `today`. */
@@ -129,7 +129,7 @@ export const UsageTrendPoint = MutableStruct({
 	/** Part of `costUsd` covered by a subscription. */
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 	calls: Schema.Finite,
-});
+}).annotate({ identifier: "UsageTrendPoint" });
 export interface UsageTrendPoint extends Schema.Schema.Type<typeof UsageTrendPoint> {}
 
 export const UsageSummaryParams = MutableStruct({
@@ -139,7 +139,7 @@ export const UsageSummaryParams = MutableStruct({
 	topThreads: Schema.optionalKey(Schema.Finite),
 	/** Restrict to one captain (its threads, its compactions; no Dispatch or classifier). */
 	captainId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "UsageSummaryParams" });
 export interface UsageSummaryParams extends Schema.Schema.Type<typeof UsageSummaryParams> {}
 
 export const UsageSummaryResult = MutableStruct({
@@ -178,7 +178,7 @@ export const UsageSummaryResult = MutableStruct({
 	firstAt: Schema.optionalKey(Schema.String),
 	/** What the numbers do not include, in plain words. */
 	notes: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "UsageSummaryResult" });
 export interface UsageSummaryResult extends Schema.Schema.Type<typeof UsageSummaryResult> {}
 
 export function emptyUsageTotals(): UsageTotals {
@@ -255,7 +255,7 @@ export const UsageTextOptions = MutableStruct({
 	threads: Schema.optionalKey(Schema.Finite),
 	/** Leave out the by-day bars (Dispatch's compact /costs). */
 	trend: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "UsageTextOptions" });
 export interface UsageTextOptions extends Schema.Schema.Type<typeof UsageTextOptions> {}
 
 /**
@@ -374,7 +374,7 @@ export const SubscriptionWindow = MutableStruct({
 	utilization: Schema.Finite,
 	/** When the window starts over (ISO); absent when the provider gives none. */
 	resetsAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "SubscriptionWindow" });
 export interface SubscriptionWindow extends Schema.Schema.Type<typeof SubscriptionWindow> {}
 
 /** The limits of one subscription login (a Claude Pro/Max OAuth credential in a charter's auth.json). */
@@ -402,18 +402,18 @@ export const SubscriptionLimits = MutableStruct({
 	),
 	/** When the numbers were fetched (ISO). */
 	fetchedAt: Schema.String,
-});
+}).annotate({ identifier: "SubscriptionLimits" });
 export interface SubscriptionLimits extends Schema.Schema.Type<typeof SubscriptionLimits> {}
 
 export const UsageLimitsParams = MutableStruct({
 	/** Skip the cache (default: answers up to a minute old are reused). */
 	refresh: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "UsageLimitsParams" });
 export interface UsageLimitsParams extends Schema.Schema.Type<typeof UsageLimitsParams> {}
 
 export const UsageLimitsResult = MutableStruct({
 	logins: Schema.mutable(Schema.Array(SubscriptionLimits)),
-});
+}).annotate({ identifier: "UsageLimitsResult" });
 export interface UsageLimitsResult extends Schema.Schema.Type<typeof UsageLimitsResult> {}
 
 /** "in 3h 20m", "in 2d 4h", "now". */

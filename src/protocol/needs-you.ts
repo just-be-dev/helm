@@ -17,7 +17,9 @@ import { MutableStruct } from "./schema.ts";
  * - `closed`: not on the list and no record of how it ended (an item from before the record
  *   existed, or past its bound).
  */
-export const NeedsYouItemState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]);
+export const NeedsYouItemState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]).annotate({
+	identifier: "NeedsYouItemState",
+});
 export type NeedsYouItemState = typeof NeedsYouItemState.Type;
 
 export const NeedsYouItemStatus = MutableStruct({
@@ -28,7 +30,7 @@ export const NeedsYouItemStatus = MutableStruct({
 	resolvedAt: Schema.optionalKey(Schema.String),
 	/** The current item while it is open or answered. */
 	item: Schema.optionalKey(DigestItem),
-});
+}).annotate({ identifier: "NeedsYouItemStatus" });
 export interface NeedsYouItemStatus extends Schema.Schema.Type<typeof NeedsYouItemStatus> {}
 
 /** The records by `captainId` + `itemId` (the newest wins), for repeated lookups. */
@@ -74,7 +76,9 @@ export function needsYouItemState(
  * any answered item waits for the captain; `resolved` when every item ended and at least one was
  * resolved; `dropped` when the rest were dropped (or closed); `closed` when no item's end is known.
  */
-export const NeedsYouCardState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]);
+export const NeedsYouCardState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]).annotate({
+	identifier: "NeedsYouCardState",
+});
 export type NeedsYouCardState = typeof NeedsYouCardState.Type;
 
 export function needsYouCardState(states: readonly NeedsYouItemState[]): NeedsYouCardState {

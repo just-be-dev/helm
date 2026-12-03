@@ -1,0 +1,2 @@
+{"id":"sch-7014df4d","captainId":"helm","task":"redacted text","spec":{"kind":"once","at":"2026-12-06T18:00:00.000Z"},"enabled":true,"createdAt":"2026-11-29T21:55:57.806Z","updatedAt":"2026-11-29T21:55:57.806Z","nextRunAt":"2026-12-06T18:00:00.000Z"}
+{"id":"sch-9ecf52c4","captainId":"podcast-studio","task":"redacted text","spec":{"kind":"once","at":"2026-12-02T23:00:00.000Z"},"enabled":false,"createdAt":"2026-12-02T22:12:46.933Z","updatedAt":"2026-12-02T22:12:46.933Z","lastRunAt":"2026-12-02T23:00:00.002Z"}

@@ -25,7 +25,9 @@ export const CREDENTIAL_FIELDS = {
 	typesafeApiKey: { label: "TypeSafe API key", env: "TYPESAFE_API_KEY", secret: true },
 } as const;
 
-export const CredentialField = Schema.Literals(Object.keys(CREDENTIAL_FIELDS) as Array<keyof typeof CREDENTIAL_FIELDS>);
+export const CredentialField = Schema.Literals(
+	Object.keys(CREDENTIAL_FIELDS) as Array<keyof typeof CREDENTIAL_FIELDS>,
+).annotate({ identifier: "CredentialField" });
 export type CredentialField = typeof CredentialField.Type;
 
 export const CREDENTIAL_FIELD_NAMES = Object.keys(CREDENTIAL_FIELDS) as CredentialField[];
@@ -48,7 +50,7 @@ export const CredentialStatus = MutableStruct({
 	environment: Schema.Boolean,
 	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth" (`/login openrouter`). */
 	storedKind: Schema.optionalKey(Schema.Literal("oauth")),
-});
+}).annotate({ identifier: "CredentialStatus" });
 export interface CredentialStatus extends Schema.Schema.Type<typeof CredentialStatus> {}
 
 /**
@@ -69,10 +71,10 @@ export const ClassifierCandidateStatus = MutableStruct({
 	missing: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** Where the credential comes from, for `ready`. `oauth`: the `helm cloudflare login` (Workers AI). */
 	source: Schema.optionalKey(Schema.Literals(["settings", "environment", "login", "oauth"])),
-});
+}).annotate({ identifier: "ClassifierCandidateStatus" });
 export interface ClassifierCandidateStatus extends Schema.Schema.Type<typeof ClassifierCandidateStatus> {}
 
-export const SettingsGetParams = MutableStruct({});
+export const SettingsGetParams = MutableStruct({}).annotate({ identifier: "SettingsGetParams" });
 export type SettingsGetParams = typeof SettingsGetParams.Type;
 
 export const SettingsGetResult = MutableStruct({
@@ -84,13 +86,13 @@ export const SettingsGetResult = MutableStruct({
 	projectsRoot: Schema.optionalKey(Schema.String),
 	/** The root in effect: the configured one, else `~/Code` when it exists, else "". */
 	projectsRootEffective: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "SettingsGetResult" });
 export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
 export const SettingsSetProjectsRootParams = MutableStruct({
 	/** The new `projects.root` (`~` allowed, absolute after expansion); "" removes the setting. */
 	root: Schema.String,
-});
+}).annotate({ identifier: "SettingsSetProjectsRootParams" });
 export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof SettingsSetProjectsRootParams> {}
 
 export const SettingsSetCredentialsParams = MutableStruct({
@@ -98,14 +100,14 @@ export const SettingsSetCredentialsParams = MutableStruct({
 	set: Schema.optionalKey(Schema.Record(CredentialField, Schema.mutableKey(Schema.optionalKey(Schema.String)))),
 	/** Fields to remove. Clearing the gateway id removes the gateway token too. */
 	clear: Schema.optionalKey(Schema.mutable(Schema.Array(CredentialField))),
-});
+}).annotate({ identifier: "SettingsSetCredentialsParams" });
 export interface SettingsSetCredentialsParams extends Schema.Schema.Type<typeof SettingsSetCredentialsParams> {}
 
 export const SettingsSetCredentialsResult = MutableStruct({
 	...SettingsGetResult.fields,
 	/** Fields whose stored state changed. */
 	changed: Schema.mutable(Schema.Array(CredentialField)),
-});
+}).annotate({ identifier: "SettingsSetCredentialsResult" });
 export interface SettingsSetCredentialsResult extends Schema.Schema.Type<typeof SettingsSetCredentialsResult> {}
 
 /** Longest accepted credential value. */

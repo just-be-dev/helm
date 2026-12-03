@@ -228,7 +228,10 @@ describe("review: socket skeleton", () => {
 			],
 			5,
 		);
-		for (const r of rs) assert.equal(codeOf(r), ErrorCode.Unauthorized, JSON.stringify(r));
+		// Ill-typed params fail the schema check (InvalidParams) before the token check.
+		const want = (r: unknown) =>
+			JSON.stringify(r).includes('"id":5') ? ErrorCode.InvalidParams : ErrorCode.Unauthorized;
+		for (const r of rs) assert.equal(codeOf(r), want(r), JSON.stringify(r));
 	});
 
 	it("SOUND: METHOD_ROLES has an entry for every method; crew may not call user-only methods", () => {

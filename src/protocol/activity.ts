@@ -40,7 +40,7 @@ export const ActivityStep = MutableStruct({
 	durationMs: Schema.optionalKey(Schema.Finite),
 	/** The tool call failed. */
 	error: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "ActivityStep" });
 export interface ActivityStep extends Schema.Schema.Type<typeof ActivityStep> {}
 
 /** What one thread is doing. Present while it runs; `activity.get` with a `threadId` also returns the last run. */
@@ -65,7 +65,7 @@ export const ThreadActivity = MutableStruct({
 	costUsd: Schema.Finite,
 	/** The newest steps, oldest first. */
 	recent: Schema.mutable(Schema.Array(ActivityStep)),
-});
+}).annotate({ identifier: "ThreadActivity" });
 export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity> {}
 
 export const ActivityGetParams = MutableStruct({
@@ -73,33 +73,33 @@ export const ActivityGetParams = MutableStruct({
 	threadId: Schema.optionalKey(Schema.String),
 	/** Only this captain's threads. */
 	captainId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ActivityGetParams" });
 export interface ActivityGetParams extends Schema.Schema.Type<typeof ActivityGetParams> {}
 export const ActivityGetResult = MutableStruct({
 	/** Running threads (or the one asked for), captains first. */
 	threads: Schema.mutable(Schema.Array(ThreadActivity)),
-});
+}).annotate({ identifier: "ActivityGetResult" });
 export interface ActivityGetResult extends Schema.Schema.Type<typeof ActivityGetResult> {}
 
 export const ActivitySubscribeParams = MutableStruct({
 	/** Only this captain's threads. */
 	captainId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ActivitySubscribeParams" });
 export interface ActivitySubscribeParams extends Schema.Schema.Type<typeof ActivitySubscribeParams> {}
 export const ActivitySubscribeResult = MutableStruct({
 	subscriptionId: Schema.String,
 	/** The picture now; notifications replace it. */
 	threads: Schema.mutable(Schema.Array(ThreadActivity)),
-});
+}).annotate({ identifier: "ActivitySubscribeResult" });
 export interface ActivitySubscribeResult extends Schema.Schema.Type<typeof ActivitySubscribeResult> {}
 
 export const ActivityUnsubscribeParams = MutableStruct({
 	subscriptionId: Schema.String,
-});
+}).annotate({ identifier: "ActivityUnsubscribeParams" });
 export interface ActivityUnsubscribeParams extends Schema.Schema.Type<typeof ActivityUnsubscribeParams> {}
 export const ActivityUnsubscribeResult = MutableStruct({
 	unsubscribed: Schema.Boolean,
-});
+}).annotate({ identifier: "ActivityUnsubscribeResult" });
 export interface ActivityUnsubscribeResult extends Schema.Schema.Type<typeof ActivityUnsubscribeResult> {}
 
 /** Server → client: the whole picture of running threads, replacing the previous one. */
@@ -107,5 +107,5 @@ export const ACTIVITY_NOTIFICATION = "activity";
 export const ActivityNotificationParams = MutableStruct({
 	subscriptionId: Schema.String,
 	threads: Schema.mutable(Schema.Array(ThreadActivity)),
-});
+}).annotate({ identifier: "ActivityNotificationParams" });
 export interface ActivityNotificationParams extends Schema.Schema.Type<typeof ActivityNotificationParams> {}

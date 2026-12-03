@@ -44,7 +44,7 @@ export const DaemonStartedEvent = MutableStruct({
 	 * with a `[helm]` note, and their captains get no report about it. Absent from older helmd.
 	 */
 	resumed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "DaemonStartedEvent" });
 export interface DaemonStartedEvent extends Schema.Schema.Type<typeof DaemonStartedEvent> {}
 
 /**
@@ -59,14 +59,14 @@ export const DaemonRestartEvent = MutableStruct({
 	/** The restart as `status.daemon.pendingRestart` shows it; absent once cancelled or restarting. */
 	pending: Schema.optionalKey(PendingRestart),
 	reason: Schema.String,
-});
+}).annotate({ identifier: "DaemonRestartEvent" });
 export interface DaemonRestartEvent extends Schema.Schema.Type<typeof DaemonRestartEvent> {}
 
 export const DaemonStoppingEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("daemon.stopping"),
 	reason: Schema.String,
-});
+}).annotate({ identifier: "DaemonStoppingEvent" });
 export interface DaemonStoppingEvent extends Schema.Schema.Type<typeof DaemonStoppingEvent> {}
 
 export const CaptainChangedEvent = MutableStruct({
@@ -83,7 +83,7 @@ export const CaptainChangedEvent = MutableStruct({
 			alias: Schema.optionalKey(Schema.String),
 		}),
 	),
-});
+}).annotate({ identifier: "CaptainChangedEvent" });
 export interface CaptainChangedEvent extends Schema.Schema.Type<typeof CaptainChangedEvent> {}
 
 /** A message was delivered to a captain (from the user via Dispatch or CLI, a schedule, or a report). */
@@ -99,7 +99,7 @@ export const CaptainMessageEvent = MutableStruct({
 	delivery: DeliveryOutcome,
 	/** Images that went with the message: references only, the bytes are in `<HELM_HOME>/attachments/`. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
-});
+}).annotate({ identifier: "CaptainMessageEvent" });
 export interface CaptainMessageEvent extends Schema.Schema.Type<typeof CaptainMessageEvent> {}
 
 /**
@@ -126,7 +126,7 @@ export const CaptainReplyEvent = MutableStruct({
 	 * captain wrote before it failed, and the thread is now in `error`.
 	 */
 	error: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "CaptainReplyEvent" });
 export interface CaptainReplyEvent extends Schema.Schema.Type<typeof CaptainReplyEvent> {}
 
 export const ThreadCreatedEvent = MutableStruct({
@@ -135,7 +135,7 @@ export const ThreadCreatedEvent = MutableStruct({
 	captainId: Schema.String,
 	threadId: Schema.String,
 	thread: Thread,
-});
+}).annotate({ identifier: "ThreadCreatedEvent" });
 export interface ThreadCreatedEvent extends Schema.Schema.Type<typeof ThreadCreatedEvent> {}
 
 /**
@@ -161,7 +161,7 @@ export const ThreadStateEvent = MutableStruct({
 	 * `Thread.waitingForNetwork`), or its resume after that started (`running`).
 	 */
 	networkWait: Schema.optionalKey(Schema.Literals(["waiting", "resumed"])),
-});
+}).annotate({ identifier: "ThreadStateEvent" });
 export interface ThreadStateEvent extends Schema.Schema.Type<typeof ThreadStateEvent> {}
 
 /** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
@@ -176,7 +176,7 @@ export const ThreadReplyEvent = MutableStruct({
 	aborted: Schema.Boolean,
 	/** Usage of this turn only. */
 	usage: ThreadUsage,
-});
+}).annotate({ identifier: "ThreadReplyEvent" });
 export interface ThreadReplyEvent extends Schema.Schema.Type<typeof ThreadReplyEvent> {}
 
 export const ThreadReportEvent = MutableStruct({
@@ -186,7 +186,7 @@ export const ThreadReportEvent = MutableStruct({
 	threadId: Schema.String,
 	title: Schema.String,
 	path: Schema.String,
-});
+}).annotate({ identifier: "ThreadReportEvent" });
 export interface ThreadReportEvent extends Schema.Schema.Type<typeof ThreadReportEvent> {}
 
 /** A thread published an artifact version (`artifact.publish`). */
@@ -198,7 +198,7 @@ export const ArtifactPublishedEvent = MutableStruct({
 	artifact: Artifact,
 	version: ArtifactVersion,
 	link: Schema.String,
-});
+}).annotate({ identifier: "ArtifactPublishedEvent" });
 export interface ArtifactPublishedEvent extends Schema.Schema.Type<typeof ArtifactPublishedEvent> {}
 
 /**
@@ -213,7 +213,7 @@ export const ArtifactPreviewEvent = MutableStruct({
 	version: Schema.Finite,
 	preview: Schema.optionalKey(Schema.String),
 	failed: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "ArtifactPreviewEvent" });
 export interface ArtifactPreviewEvent extends Schema.Schema.Type<typeof ArtifactPreviewEvent> {}
 
 /** A thread declared a file it produced (`output.add`). */
@@ -223,7 +223,7 @@ export const OutputAddedEvent = MutableStruct({
 	captainId: Schema.String,
 	threadId: Schema.String,
 	file: OutputFile,
-});
+}).annotate({ identifier: "OutputAddedEvent" });
 export interface OutputAddedEvent extends Schema.Schema.Type<typeof OutputAddedEvent> {}
 
 export const ThreadArchivedEvent = MutableStruct({
@@ -232,7 +232,7 @@ export const ThreadArchivedEvent = MutableStruct({
 	captainId: Schema.String,
 	threadId: Schema.String,
 	thread: Thread,
-});
+}).annotate({ identifier: "ThreadArchivedEvent" });
 export interface ThreadArchivedEvent extends Schema.Schema.Type<typeof ThreadArchivedEvent> {}
 
 export const DigestChangedEvent = MutableStruct({
@@ -246,7 +246,7 @@ export const DigestChangedEvent = MutableStruct({
 	 * `NeedsYouRecord`). Absent when none left (and from a helmd before the record existed).
 	 */
 	resolved: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouRecord))),
-});
+}).annotate({ identifier: "DigestChangedEvent" });
 export interface DigestChangedEvent extends Schema.Schema.Type<typeof DigestChangedEvent> {}
 
 /**
@@ -260,7 +260,7 @@ export const TaskChangedEvent = MutableStruct({
 	captainId: Schema.String,
 	tasks: Schema.mutable(Schema.Array(Task)),
 	ready: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "TaskChangedEvent" });
 export interface TaskChangedEvent extends Schema.Schema.Type<typeof TaskChangedEvent> {}
 
 /**
@@ -278,7 +278,7 @@ export const CommandChangedEvent = MutableStruct({
 	itemId: Schema.String,
 	phase: Schema.Literals(["proposed", "started", "ended", "declined", "cancelled"]),
 	command: CommandProposal,
-});
+}).annotate({ identifier: "CommandChangedEvent" });
 export interface CommandChangedEvent extends Schema.Schema.Type<typeof CommandChangedEvent> {}
 
 export const ScheduleFiredEvent = MutableStruct({
@@ -286,7 +286,7 @@ export const ScheduleFiredEvent = MutableStruct({
 	type: Schema.Literal("schedule.fired"),
 	captainId: Schema.String,
 	schedule: Schedule,
-});
+}).annotate({ identifier: "ScheduleFiredEvent" });
 export interface ScheduleFiredEvent extends Schema.Schema.Type<typeof ScheduleFiredEvent> {}
 
 /**
@@ -297,7 +297,7 @@ export const SettingsChangedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("settings.changed"),
 	fields: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "SettingsChangedEvent" });
 export interface SettingsChangedEvent extends Schema.Schema.Type<typeof SettingsChangedEvent> {}
 
 /** What a change to Helm's checkout touches (live reload, `dev.reload`). */
@@ -310,7 +310,7 @@ export const ReloadParts = MutableStruct({
 	app: Schema.Boolean,
 	/** package.json or package-lock.json: dependencies are installed first. */
 	deps: Schema.Boolean,
-});
+}).annotate({ identifier: "ReloadParts" });
 export interface ReloadParts extends Schema.Schema.Type<typeof ReloadParts> {}
 
 /**
@@ -345,7 +345,7 @@ export const DevReloadEvent = MutableStruct({
 	text: Schema.String,
 	error: Schema.optionalKey(Schema.String),
 	waitingFor: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "DevReloadEvent" });
 export interface DevReloadEvent extends Schema.Schema.Type<typeof DevReloadEvent> {}
 
 /** A captain's recent-work summary was rewritten (`work.recent` has it). */
@@ -355,7 +355,7 @@ export const WorkChangedEvent = MutableStruct({
 	captainId: Schema.String,
 	updatedAt: Schema.String,
 	entries: Schema.Finite,
-});
+}).annotate({ identifier: "WorkChangedEvent" });
 export interface WorkChangedEvent extends Schema.Schema.Type<typeof WorkChangedEvent> {}
 
 /** helmd's connectivity monitor saw the network go away or come back (docs/DESIGN.md "Offline"). */
@@ -365,7 +365,7 @@ export const NetworkChangedEvent = MutableStruct({
 	network: NetworkStatus,
 	/** When it came back: since when it was offline (ISO 8601). */
 	offlineSince: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "NetworkChangedEvent" });
 export interface NetworkChangedEvent extends Schema.Schema.Type<typeof NetworkChangedEvent> {}
 
 export const HelmEvent = Schema.Union([
@@ -391,11 +391,13 @@ export const HelmEvent = Schema.Union([
 	ArtifactPreviewEvent,
 	OutputAddedEvent,
 	CommandChangedEvent,
-]);
+]).annotate({ identifier: "HelmEvent" });
 export type HelmEvent = typeof HelmEvent.Type;
 
 /** Every event `type`, taken from the union's members. */
-export const HelmEventType = Schema.Union(HelmEvent.members.map((m) => m.fields.type));
+export const HelmEventType = Schema.Union(HelmEvent.members.map((m) => m.fields.type)).annotate({
+	identifier: "HelmEventType",
+});
 export type HelmEventType = typeof HelmEventType.Type;
 
 export const HELM_EVENT_TYPES: readonly HelmEventType[] = [

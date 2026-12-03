@@ -25,11 +25,13 @@ import { formatCostSplit } from "./usage.ts";
 export { TASK_PHASES, TaskCounts, TaskPhase };
 
 export const TASK_STATUSES = ["pending", "active", "done", "cancelled"] as const;
-export const TaskStatus = Schema.Literals(TASK_STATUSES);
+export const TaskStatus = Schema.Literals(TASK_STATUSES).annotate({ identifier: "TaskStatus" });
 export type TaskStatus = typeof TaskStatus.Type;
 
 /** Who created a task. `migration`: helmd made it for a thread that existed before tasks. */
-export const TaskCreatedBy = Schema.Literals(["captain", "user", "migration"]);
+export const TaskCreatedBy = Schema.Literals(["captain", "user", "migration"]).annotate({
+	identifier: "TaskCreatedBy",
+});
 export type TaskCreatedBy = typeof TaskCreatedBy.Type;
 
 /** Longest task title (one line). */
@@ -50,7 +52,7 @@ export const TaskRun = MutableStruct({
 	/** How the task ended. */
 	status: Schema.Literals(["done", "cancelled"]),
 	endedAt: Schema.String,
-});
+}).annotate({ identifier: "TaskRun" });
 export interface TaskRun extends Schema.Schema.Type<typeof TaskRun> {}
 
 export const Task = MutableStruct({
@@ -84,7 +86,7 @@ export const Task = MutableStruct({
 	startedAt: Schema.optionalKey(Schema.String),
 	/** When it became done or cancelled. */
 	endedAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "Task" });
 export interface Task extends Schema.Schema.Type<typeof Task> {}
 
 /** The record of a task's run from its thread. */
@@ -121,7 +123,7 @@ export const TaskThreadInfo = MutableStruct({
 	needs: Schema.optionalKey(Schema.String),
 	error: Schema.optionalKey(Schema.String),
 	lastTurnAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "TaskThreadInfo" });
 export interface TaskThreadInfo extends Schema.Schema.Type<typeof TaskThreadInfo> {}
 
 /** A task with what helmd derives for it. */
@@ -134,7 +136,7 @@ export const TaskInfo = MutableStruct({
 	dependents: Schema.mutable(Schema.Array(Schema.String)),
 	/** The task's thread, once started. */
 	thread: Schema.optionalKey(TaskThreadInfo),
-});
+}).annotate({ identifier: "TaskInfo" });
 export interface TaskInfo extends Schema.Schema.Type<typeof TaskInfo> {}
 
 /** The phase of an active task, from its thread. */
@@ -275,14 +277,14 @@ export const TaskPlanItem = MutableStruct({
 	blockedBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** A task id or a key of the same plan. */
 	parent: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "TaskPlanItem" });
 export interface TaskPlanItem extends Schema.Schema.Type<typeof TaskPlanItem> {}
 
 export const TaskPlanParams = MutableStruct({
 	/** Implied for a captain connection. */
 	captainId: Schema.optionalKey(Schema.String),
 	tasks: Schema.mutable(Schema.Array(TaskPlanItem)),
-});
+}).annotate({ identifier: "TaskPlanParams" });
 export interface TaskPlanParams extends Schema.Schema.Type<typeof TaskPlanParams> {}
 export const TaskPlanResult = MutableStruct({
 	tasks: Schema.mutable(Schema.Array(Task)),
@@ -290,7 +292,7 @@ export const TaskPlanResult = MutableStruct({
 	ready: Schema.mutable(Schema.Array(Schema.String)),
 	/** Keys of the plan → the ids they got. */
 	keys: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
-});
+}).annotate({ identifier: "TaskPlanResult" });
 export interface TaskPlanResult extends Schema.Schema.Type<typeof TaskPlanResult> {}
 
 export const TaskUpdateParams = MutableStruct({
@@ -312,13 +314,13 @@ export const TaskUpdateParams = MutableStruct({
 	 */
 	status: Schema.optionalKey(TaskStatus),
 	outcome: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "TaskUpdateParams" });
 export interface TaskUpdateParams extends Schema.Schema.Type<typeof TaskUpdateParams> {}
 export const TaskUpdateResult = MutableStruct({
 	task: Task,
 	/** Tasks this change made ready (their last blocker became done). */
 	ready: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "TaskUpdateResult" });
 export interface TaskUpdateResult extends Schema.Schema.Type<typeof TaskUpdateResult> {}
 
 export const TaskListParams = MutableStruct({
@@ -326,18 +328,18 @@ export const TaskListParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
 	/** Also done and cancelled tasks. Default false. */
 	includeDone: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "TaskListParams" });
 export interface TaskListParams extends Schema.Schema.Type<typeof TaskListParams> {}
 export const TaskListResult = MutableStruct({
 	tasks: Schema.mutable(Schema.Array(TaskInfo)),
-});
+}).annotate({ identifier: "TaskListResult" });
 export interface TaskListResult extends Schema.Schema.Type<typeof TaskListResult> {}
 
 export const TaskGetParams = MutableStruct({
 	taskId: Schema.String,
-});
+}).annotate({ identifier: "TaskGetParams" });
 export interface TaskGetParams extends Schema.Schema.Type<typeof TaskGetParams> {}
 export const TaskGetResult = MutableStruct({
 	task: TaskInfo,
-});
+}).annotate({ identifier: "TaskGetResult" });
 export interface TaskGetResult extends Schema.Schema.Type<typeof TaskGetResult> {}

@@ -17,7 +17,7 @@ import { MutableStruct } from "./schema.ts";
 export const SplitPartInfo = MutableStruct({
 	index: Schema.Finite,
 	count: Schema.Finite,
-});
+}).annotate({ identifier: "SplitPartInfo" });
 export interface SplitPartInfo extends Schema.Schema.Type<typeof SplitPartInfo> {}
 
 export const FrameSplitInput = MutableStruct({
@@ -27,7 +27,7 @@ export const FrameSplitInput = MutableStruct({
 	message: Schema.String,
 	/** Names of the captains that got the other parts (this captain excluded). */
 	others: Schema.Array(Schema.String),
-});
+}).annotate({ identifier: "FrameSplitInput" });
 export interface FrameSplitInput extends Schema.Schema.Type<typeof FrameSplitInput> {}
 
 function list(names: readonly string[]): string {

@@ -42,7 +42,7 @@ export const HelmErrorShape = MutableStruct({
 	code: Schema.Finite,
 	message: Schema.String,
 	data: Schema.optionalKey(Schema.Unknown),
-});
+}).annotate({ identifier: "HelmErrorShape" });
 export interface HelmErrorShape extends Schema.Schema.Type<typeof HelmErrorShape> {}
 
 /** An error with a JSON-RPC code. Thrown by handlers; rejected by the client. */

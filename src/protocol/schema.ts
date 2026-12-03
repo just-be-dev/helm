@@ -18,6 +18,9 @@ export function MutableStruct<const F extends Schema.Struct.Fields>(fields: F) {
 	return Schema.Struct(Struct.map(fields, Schema.mutableKey));
 }
 
+/** A schema `decodeJson` takes: no services needed to decode. */
+export type DecodableSchema = Schema.Top & { readonly DecodingServices: never };
+
 /**
  * Check a JSON value read at a boundary (a socket line, a file) against a protocol schema.
  *
@@ -26,7 +29,7 @@ export function MutableStruct<const F extends Schema.Struct.Fields>(fields: F) {
  * newer Helm) and the key order, so a record read and written back is byte-for-byte the same.
  * On failure the message names the path and what was expected.
  */
-export function decodeJson<S extends Schema.Top & { readonly DecodingServices: never }>(
+export function decodeJson<S extends DecodableSchema>(
 	schema: S,
 	value: unknown,
 ): { ok: true; value: S["Type"] } | { ok: false; error: string } {
@@ -38,7 +41,7 @@ export function decodeJson<S extends Schema.Top & { readonly DecodingServices: n
 }
 
 /** `decodeJson`, throwing an `Error` with `what` in its message on failure. */
-export function decodeJsonOrThrow<S extends Schema.Top & { readonly DecodingServices: never }>(
+export function decodeJsonOrThrow<S extends DecodableSchema>(
 	schema: S,
 	value: unknown,
 	what: string,

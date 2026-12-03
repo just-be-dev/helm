@@ -11,7 +11,7 @@ import { CrewModelChoice, type CrewModelPolicy, type ModelRef, THINKING_LEVELS, 
 import { MutableStruct } from "./schema.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
-export const CacheRetention = Schema.Literals(CACHE_RETENTIONS);
+export const CacheRetention = Schema.Literals(CACHE_RETENTIONS).annotate({ identifier: "CacheRetention" });
 export type CacheRetention = typeof CacheRetention.Type;
 
 /** What a `compaction.<role>` section may override. */
@@ -27,7 +27,7 @@ export const CompactionRoleFile = MutableStruct({
 	idleCompactMinutes: Schema.optionalKey(Schema.Finite),
 	/** Captain only: the idle compaction needs a context of at least this many tokens. */
 	idleCompactMinTokens: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "CompactionRoleFile" });
 export interface CompactionRoleFile extends Schema.Schema.Type<typeof CompactionRoleFile> {}
 
 export const CompactionConfigFile = MutableStruct({
@@ -44,12 +44,12 @@ export const CompactionConfigFile = MutableStruct({
 	captain: Schema.optionalKey(CompactionRoleFile),
 	crew: Schema.optionalKey(CompactionRoleFile),
 	dispatch: Schema.optionalKey(CompactionRoleFile),
-});
+}).annotate({ identifier: "CompactionConfigFile" });
 export interface CompactionConfigFile extends Schema.Schema.Type<typeof CompactionConfigFile> {}
 
 /** How helmd restarts once asked to (`daemon.restart`, live reload): see `PendingRestart.mode`. */
 export const RESTART_MODES = ["drain", "idle"] as const;
-export const RestartMode = Schema.Literals(RESTART_MODES);
+export const RestartMode = Schema.Literals(RESTART_MODES).annotate({ identifier: "RestartMode" });
 export type RestartMode = typeof RestartMode.Type;
 
 /** The config file as written by the user: every field optional, models as "provider/id" strings. */
@@ -253,7 +253,7 @@ export const HelmConfigFile = MutableStruct({
 			installCommand: Schema.optionalKey(Schema.String),
 		}),
 	),
-});
+}).annotate({ identifier: "HelmConfigFile" });
 export interface HelmConfigFile extends Schema.Schema.Type<typeof HelmConfigFile> {}
 
 export const CompactionRoleConfig = MutableStruct({
@@ -264,7 +264,7 @@ export const CompactionRoleConfig = MutableStruct({
 	keepRecentTokens: Schema.optionalKey(Schema.Finite),
 	idleCompactMinutes: Schema.Finite,
 	idleCompactMinTokens: Schema.Finite,
-});
+}).annotate({ identifier: "CompactionRoleConfig" });
 export interface CompactionRoleConfig extends Schema.Schema.Type<typeof CompactionRoleConfig> {}
 
 export const CompactionConfig = MutableStruct({
@@ -276,7 +276,7 @@ export const CompactionConfig = MutableStruct({
 	captain: CompactionRoleConfig,
 	crew: CompactionRoleConfig,
 	dispatch: CompactionRoleConfig,
-});
+}).annotate({ identifier: "CompactionConfig" });
 export interface CompactionConfig extends Schema.Schema.Type<typeof CompactionConfig> {}
 
 /** The compaction settings of one role: the shared values with the role's overrides applied. */
@@ -292,16 +292,16 @@ export const CompactionSettings = MutableStruct({
 	idleCompactMinutes: Schema.Finite,
 	/** Context floor for the idle compaction. */
 	idleCompactMinTokens: Schema.Finite,
-});
+}).annotate({ identifier: "CompactionSettings" });
 export interface CompactionSettings extends Schema.Schema.Type<typeof CompactionSettings> {}
 
 /** `router.mode`: see `HelmConfigFile.router.mode`. */
 export const ROUTER_MODES = ["current", "shadow", "direct"] as const;
-export const RouterMode = Schema.Literals(ROUTER_MODES);
+export const RouterMode = Schema.Literals(ROUTER_MODES).annotate({ identifier: "RouterMode" });
 export type RouterMode = typeof RouterMode.Type;
 
 export const COMPACTION_ROLES = ["captain", "crew", "dispatch"] as const;
-export const CompactionRole = Schema.Literals(COMPACTION_ROLES);
+export const CompactionRole = Schema.Literals(COMPACTION_ROLES).annotate({ identifier: "CompactionRole" });
 export type CompactionRole = typeof CompactionRole.Type;
 
 /** The resolved config: defaults applied. */
@@ -390,7 +390,7 @@ export const HelmConfig = MutableStruct({
 		appInstallCommand: Schema.String,
 		installCommand: Schema.String,
 	}),
-});
+}).annotate({ identifier: "HelmConfig" });
 export interface HelmConfig extends Schema.Schema.Type<typeof HelmConfig> {}
 
 /**
@@ -1014,5 +1014,5 @@ export const PendingRestart = MutableStruct({
 	at: Schema.optionalKey(Schema.String),
 	/** ISO 8601, mode `drain`: when threads still running are paused. Set once draining begins. */
 	deadline: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "PendingRestart" });
 export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart> {}

@@ -22,13 +22,16 @@ import {
 } from "../protocol/jsonrpc.ts";
 import {
 	type HelloParams,
+	HelloParams as HelloParamsSchema,
 	type HelloResult,
 	isHelmMethod,
 	METHOD_ROLES,
 	PROTOCOL_VERSION,
+	paramsSchema,
 	resolveMethodAlias,
 } from "../protocol/methods.ts";
 import { resolveRole } from "../protocol/model.ts";
+import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
 import type { ConnectionInfo, DaemonContext } from "./context.ts";
 import type { HandlerContext } from "./registry.ts";
 
@@ -181,7 +184,7 @@ export class HelmServer {
 		try {
 			let result: unknown;
 			if (method === "hello") {
-				result = this.hello(conn, (params ?? {}) as HelloParams);
+				result = this.hello(conn, checkParams(HelloParamsSchema, method, params));
 			} else {
 				const info = conn.info;
 				if (!info) throw new HelmError(ErrorCode.Unauthorized, "send hello first");
@@ -202,7 +205,7 @@ export class HelmServer {
 					afterResponse: (fn) => afterResponse.push(fn),
 					calledAs,
 				};
-				result = await this.ctx.handlers.dispatch(method, params, hctx);
+				result = await this.ctx.handlers.dispatch(method, checkParams(paramsSchema(method), method, params), hctx);
 			}
 			const success: JsonRpcSuccess = { jsonrpc: "2.0", id, result: result ?? {} };
 			this.send(conn, success);
@@ -255,4 +258,11 @@ export class HelmServer {
 		this.ctx.log.debug(`hello ${info.role}${info.threadId ? ` ${info.threadId}` : ""}`, params.client);
 		return result;
 	}
+}
+
+/** A request's params checked against the method's schema; omitted params are `{}`. */
+function checkParams<S extends DecodableSchema>(schema: S, method: string, params: unknown): S["Type"] {
+	const r = decodeJson(schema, params ?? {});
+	if (!r.ok) throw new HelmError(ErrorCode.InvalidParams, `${method}: ${r.error}`);
+	return r.value;
 }

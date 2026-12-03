@@ -20,5 +20,5 @@
 		"noEmit": true,
 		"plugins": [{ "name": "@effect/language-service" }]
 	},
-	"include": ["src", "test", "bin"]
+	"include": ["src", "test", "bin", "scripts"]
 }

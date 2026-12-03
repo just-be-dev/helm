@@ -13,7 +13,7 @@ import { DeliveryOutcome } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image"] as const;
-export const ArtifactKind = Schema.Literals(ARTIFACT_KINDS);
+export const ArtifactKind = Schema.Literals(ARTIFACT_KINDS).annotate({ identifier: "ArtifactKind" });
 export type ArtifactKind = typeof ArtifactKind.Type;
 
 /** File extension of a version's file, by kind (images: by their type). */
@@ -58,7 +58,7 @@ export const ArtifactVersion = MutableStruct({
 	preview: Schema.optionalKey(Schema.String),
 	/** HTML versions, in replies only: helmd could not render a preview (it does not retry). */
 	previewFailed: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "ArtifactVersion" });
 export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
 export const Artifact = MutableStruct({
@@ -76,11 +76,11 @@ export const Artifact = MutableStruct({
 	updatedAt: Schema.String,
 	/** Oldest first. */
 	versions: Schema.mutable(Schema.Array(ArtifactVersion)),
-});
+}).annotate({ identifier: "Artifact" });
 export interface Artifact extends Schema.Schema.Type<typeof Artifact> {}
 
 export const OUTPUT_KINDS = ["report", "artifact", "file"] as const;
-export const OutputKind = Schema.Literals(OUTPUT_KINDS);
+export const OutputKind = Schema.Literals(OUTPUT_KINDS).annotate({ identifier: "OutputKind" });
 export type OutputKind = typeof OutputKind.Type;
 
 export const OutputFile = MutableStruct({
@@ -98,7 +98,7 @@ export const OutputFile = MutableStruct({
 	bytes: Schema.optionalKey(Schema.Finite),
 	/** Set by `output.list`: the file is gone. */
 	missing: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "OutputFile" });
 export interface OutputFile extends Schema.Schema.Type<typeof OutputFile> {}
 
 export const ARTIFACT_LINK_PREFIX = "helm://artifact/";
@@ -113,7 +113,7 @@ export const ArtifactLinkTarget = MutableStruct({
 	captainId: Schema.String,
 	id: Schema.String,
 	version: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "ArtifactLinkTarget" });
 export interface ArtifactLinkTarget extends Schema.Schema.Type<typeof ArtifactLinkTarget> {}
 
 /** The target of an artifact link, or undefined for anything else. */
@@ -157,7 +157,7 @@ export const ArtifactPublishParams = MutableStruct({
 	/** An absolute path of a file to copy (an image, or a large text file). */
 	path: Schema.optionalKey(Schema.String),
 	note: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ArtifactPublishParams" });
 export interface ArtifactPublishParams extends Schema.Schema.Type<typeof ArtifactPublishParams> {}
 
 export const ArtifactPublishResult = MutableStruct({
@@ -165,20 +165,20 @@ export const ArtifactPublishResult = MutableStruct({
 	version: ArtifactVersion,
 	/** `helm://artifact/<captainId>/<id>`: put it in a message as a Markdown link. */
 	link: Schema.String,
-});
+}).annotate({ identifier: "ArtifactPublishResult" });
 export interface ArtifactPublishResult extends Schema.Schema.Type<typeof ArtifactPublishResult> {}
 
 export const ArtifactListParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
 	/** Only artifacts this thread published a version of. */
 	threadId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ArtifactListParams" });
 export interface ArtifactListParams extends Schema.Schema.Type<typeof ArtifactListParams> {}
 
 export const ArtifactListResult = MutableStruct({
 	/** Newest change first. */
 	artifacts: Schema.mutable(Schema.Array(Artifact)),
-});
+}).annotate({ identifier: "ArtifactListResult" });
 export interface ArtifactListResult extends Schema.Schema.Type<typeof ArtifactListResult> {}
 
 export const ArtifactGetParams = MutableStruct({
@@ -186,7 +186,7 @@ export const ArtifactGetParams = MutableStruct({
 	id: Schema.String,
 	/** Default the latest. */
 	version: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "ArtifactGetParams" });
 export interface ArtifactGetParams extends Schema.Schema.Type<typeof ArtifactGetParams> {}
 
 export const ArtifactGetResult = MutableStruct({
@@ -196,7 +196,7 @@ export const ArtifactGetResult = MutableStruct({
 	path: Schema.String,
 	/** The body, for text kinds. */
 	text: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ArtifactGetResult" });
 export interface ArtifactGetResult extends Schema.Schema.Type<typeof ArtifactGetResult> {}
 
 export const OutputAddParams = MutableStruct({
@@ -205,24 +205,24 @@ export const OutputAddParams = MutableStruct({
 	/** Absolute path of an existing regular file. */
 	path: Schema.String,
 	title: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "OutputAddParams" });
 export interface OutputAddParams extends Schema.Schema.Type<typeof OutputAddParams> {}
 
 export const OutputAddResult = MutableStruct({
 	file: OutputFile,
-});
+}).annotate({ identifier: "OutputAddResult" });
 export interface OutputAddResult extends Schema.Schema.Type<typeof OutputAddResult> {}
 
 export const OutputListParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
 	threadId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "OutputListParams" });
 export interface OutputListParams extends Schema.Schema.Type<typeof OutputListParams> {}
 
 export const OutputListResult = MutableStruct({
 	/** Newest first. */
 	files: Schema.mutable(Schema.Array(OutputFile)),
-});
+}).annotate({ identifier: "OutputListResult" });
 export interface OutputListResult extends Schema.Schema.Type<typeof OutputListResult> {}
 
 // ---------------------------------------------------------------- comments
@@ -263,7 +263,7 @@ export const ArtifactCommentAnchor = MutableStruct({
 	headings: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** The passage as the panel drew it (no markup), for display. */
 	text: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ArtifactCommentAnchor" });
 export interface ArtifactCommentAnchor extends Schema.Schema.Type<typeof ArtifactCommentAnchor> {}
 
 export const ArtifactCommentTarget = MutableStruct({
@@ -272,7 +272,7 @@ export const ArtifactCommentTarget = MutableStruct({
 	captainId: Schema.String,
 	/** Sent to the captain instead of the publishing thread, which was archived or gone. */
 	fallbackFrom: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ArtifactCommentTarget" });
 export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
 
 export const ArtifactComment = MutableStruct({
@@ -288,20 +288,20 @@ export const ArtifactComment = MutableStruct({
 	/** Set when sent; a sent comment can no longer be edited. */
 	sentAt: Schema.optionalKey(Schema.String),
 	sentTo: Schema.optionalKey(ArtifactCommentTarget),
-});
+}).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
 export const ArtifactCommentsParams = MutableStruct({
 	captainId: Schema.String,
 	/** The artifact. */
 	id: Schema.String,
-});
+}).annotate({ identifier: "ArtifactCommentsParams" });
 export interface ArtifactCommentsParams extends Schema.Schema.Type<typeof ArtifactCommentsParams> {}
 
 export const ArtifactCommentsResult = MutableStruct({
 	/** Oldest first. */
 	comments: Schema.mutable(Schema.Array(ArtifactComment)),
-});
+}).annotate({ identifier: "ArtifactCommentsResult" });
 export interface ArtifactCommentsResult extends Schema.Schema.Type<typeof ArtifactCommentsResult> {}
 
 export const ArtifactSaveCommentParams = MutableStruct({
@@ -314,24 +314,24 @@ export const ArtifactSaveCommentParams = MutableStruct({
 		anchor: Schema.optionalKey(ArtifactCommentAnchor),
 		text: Schema.String,
 	}),
-});
+}).annotate({ identifier: "ArtifactSaveCommentParams" });
 export interface ArtifactSaveCommentParams extends Schema.Schema.Type<typeof ArtifactSaveCommentParams> {}
 
 export const ArtifactSaveCommentResult = MutableStruct({
 	comment: ArtifactComment,
-});
+}).annotate({ identifier: "ArtifactSaveCommentResult" });
 export interface ArtifactSaveCommentResult extends Schema.Schema.Type<typeof ArtifactSaveCommentResult> {}
 
 export const ArtifactDeleteCommentParams = MutableStruct({
 	captainId: Schema.String,
 	id: Schema.String,
 	commentId: Schema.String,
-});
+}).annotate({ identifier: "ArtifactDeleteCommentParams" });
 export interface ArtifactDeleteCommentParams extends Schema.Schema.Type<typeof ArtifactDeleteCommentParams> {}
 
 export const ArtifactDeleteCommentResult = MutableStruct({
 	deleted: Schema.Boolean,
-});
+}).annotate({ identifier: "ArtifactDeleteCommentResult" });
 export interface ArtifactDeleteCommentResult extends Schema.Schema.Type<typeof ArtifactDeleteCommentResult> {}
 
 export const ArtifactSendCommentsParams = MutableStruct({
@@ -339,7 +339,7 @@ export const ArtifactSendCommentsParams = MutableStruct({
 	id: Schema.String,
 	/** Default every draft. */
 	commentIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "ArtifactSendCommentsParams" });
 export interface ArtifactSendCommentsParams extends Schema.Schema.Type<typeof ArtifactSendCommentsParams> {}
 
 export const ArtifactSendCommentsResult = MutableStruct({
@@ -348,5 +348,5 @@ export const ArtifactSendCommentsResult = MutableStruct({
 	to: ArtifactCommentTarget,
 	delivery: DeliveryOutcome,
 	messageId: Schema.String,
-});
+}).annotate({ identifier: "ArtifactSendCommentsResult" });
 export interface ArtifactSendCommentsResult extends Schema.Schema.Type<typeof ArtifactSendCommentsResult> {}

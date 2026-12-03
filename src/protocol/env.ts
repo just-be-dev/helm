@@ -83,7 +83,7 @@ export const HelmEnv = MutableStruct({
 	threadId: Schema.optionalKey(Schema.String),
 	captainId: Schema.optionalKey(Schema.String),
 	token: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "HelmEnv" });
 export interface HelmEnv extends Schema.Schema.Type<typeof HelmEnv> {}
 
 /** `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`. */

@@ -1,0 +1,11096 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "urn:helm:protocol:v1",
+	"$ref": "#/$defs/HelmProtocol",
+	"$defs": {
+		"HelmRole": {
+			"type": "string",
+			"enum": [
+				"dispatch",
+				"captain",
+				"crew",
+				"cli"
+			]
+		},
+		"LegacyHelmRole": {
+			"anyOf": [
+				{
+					"type": "string",
+					"enum": [
+						"bridge"
+					]
+				}
+			]
+		},
+		"HelloParams": {
+			"type": "object",
+			"properties": {
+				"role": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/HelmRole"
+						},
+						{
+							"$ref": "#/$defs/LegacyHelmRole"
+						}
+					]
+				},
+				"protocolVersion": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"token": {
+					"type": "string"
+				},
+				"client": {
+					"type": "object",
+					"properties": {
+						"name": {
+							"type": "string"
+						},
+						"version": {
+							"type": "string"
+						},
+						"pid": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"name"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"role",
+				"protocolVersion"
+			],
+			"additionalProperties": true
+		},
+		"RestartMode": {
+			"type": "string",
+			"enum": [
+				"drain",
+				"idle"
+			]
+		},
+		"PendingRestart": {
+			"type": "object",
+			"properties": {
+				"reason": {
+					"type": "string"
+				},
+				"since": {
+					"type": "string"
+				},
+				"waitingFor": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"mode": {
+					"$ref": "#/$defs/RestartMode"
+				},
+				"phase": {
+					"type": "string",
+					"enum": [
+						"scheduled",
+						"waiting",
+						"draining",
+						"pausing"
+					]
+				},
+				"at": {
+					"type": "string"
+				},
+				"deadline": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"reason",
+				"since",
+				"waitingFor"
+			],
+			"additionalProperties": true
+		},
+		"NetworkState": {
+			"type": "string",
+			"enum": [
+				"online",
+				"offline"
+			]
+		},
+		"NetworkStatus": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/NetworkState"
+				},
+				"since": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"nextCheckAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"state",
+				"since"
+			],
+			"additionalProperties": true
+		},
+		"DaemonInfo": {
+			"type": "object",
+			"properties": {
+				"pid": {
+					"type": "number"
+				},
+				"version": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"home": {
+					"type": "string"
+				},
+				"socket": {
+					"type": "string"
+				},
+				"pendingRestart": {
+					"$ref": "#/$defs/PendingRestart"
+				},
+				"liveReload": {
+					"type": "object",
+					"properties": {
+						"checkout": {
+							"type": "string"
+						},
+						"branch": {
+							"type": "string"
+						},
+						"commit": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"checkout",
+						"branch"
+					],
+					"additionalProperties": true
+				},
+				"network": {
+					"$ref": "#/$defs/NetworkStatus"
+				}
+			},
+			"required": [
+				"pid",
+				"version",
+				"startedAt",
+				"home",
+				"socket"
+			],
+			"additionalProperties": true
+		},
+		"CrewKind": {
+			"type": "string",
+			"enum": [
+				"coding",
+				"simple",
+				"trivial"
+			]
+		},
+		"WorktreeInfo": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"baseBranch": {
+					"type": "string"
+				},
+				"repo": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path",
+				"branch",
+				"baseBranch",
+				"repo"
+			],
+			"additionalProperties": true
+		},
+		"ModelRef": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"provider",
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ThinkingLevel": {
+			"type": "string",
+			"enum": [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			]
+		},
+		"ThreadState": {
+			"type": "string",
+			"enum": [
+				"idle",
+				"running",
+				"needs_input",
+				"interrupted",
+				"error",
+				"stopped",
+				"archived"
+			]
+		},
+		"ThreadUsage": {
+			"type": "object",
+			"properties": {
+				"turns": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"turns",
+				"inputTokens",
+				"outputTokens",
+				"costUsd"
+			],
+			"additionalProperties": true
+		},
+		"Thread": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"captain",
+						"crew"
+					]
+				},
+				"name": {
+					"type": "string"
+				},
+				"task": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"worktree": {
+					"$ref": "#/$defs/WorktreeInfo"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"sessionFile": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"lastReply": {
+					"type": "string"
+				},
+				"needs": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"queuedSince": {
+					"type": "string"
+				},
+				"heldBy": {
+					"type": "string"
+				},
+				"pausedForRestart": {
+					"type": "string"
+				},
+				"resumedAfterRestart": {
+					"type": "string"
+				},
+				"waitingForNetwork": {
+					"type": "string"
+				},
+				"networkError": {
+					"type": "string"
+				},
+				"usage": {
+					"$ref": "#/$defs/ThreadUsage"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"lastTurnAt": {
+					"type": "string"
+				},
+				"archivedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"captainId",
+				"role",
+				"name",
+				"cwd",
+				"model",
+				"thinking",
+				"sessionFile",
+				"state",
+				"usage",
+				"createdAt",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"CrewModelPolicy": {
+			"type": "object",
+			"properties": {
+				"coding": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"simple": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"trivial": {
+					"$ref": "#/$defs/ModelRef"
+				}
+			},
+			"required": [
+				"coding",
+				"simple",
+				"trivial"
+			],
+			"additionalProperties": true
+		},
+		"CrewModelPrice": {
+			"type": "object",
+			"properties": {
+				"input": {
+					"type": "number"
+				},
+				"output": {
+					"type": "number"
+				},
+				"cacheRead": {
+					"type": "number"
+				},
+				"cacheWrite": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"input",
+				"output"
+			],
+			"additionalProperties": true
+		},
+		"CrewModelChoice": {
+			"type": "object",
+			"properties": {
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"maxThinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"goodFor": {
+					"type": "string"
+				},
+				"price": {
+					"$ref": "#/$defs/CrewModelPrice"
+				}
+			},
+			"required": [
+				"model"
+			],
+			"additionalProperties": true
+		},
+		"CaptainLimits": {
+			"type": "object",
+			"properties": {
+				"maxCrew": {
+					"type": "number"
+				}
+			},
+			"additionalProperties": true
+		},
+		"CharterChoiceBy": {
+			"type": "string",
+			"enum": [
+				"user",
+				"classifier",
+				"default"
+			]
+		},
+		"CharterChoice": {
+			"type": "object",
+			"properties": {
+				"by": {
+					"$ref": "#/$defs/CharterChoiceBy"
+				},
+				"reason": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"by",
+				"reason",
+				"at"
+			],
+			"additionalProperties": true
+		},
+		"CaptainState": {
+			"type": "string",
+			"enum": [
+				"active",
+				"archived"
+			]
+		},
+		"Captain": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"alias": {
+					"type": "string"
+				},
+				"formerAliases": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"purpose": {
+					"type": "string"
+				},
+				"projectDir": {
+					"type": "string"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"crewModels": {
+					"$ref": "#/$defs/CrewModelPolicy"
+				},
+				"crewAllowed": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CrewModelChoice"
+					}
+				},
+				"limits": {
+					"$ref": "#/$defs/CaptainLimits"
+				},
+				"charter": {
+					"type": "string"
+				},
+				"charterChoice": {
+					"$ref": "#/$defs/CharterChoice"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/CaptainState"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"archivedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"purpose",
+				"model",
+				"crewModels",
+				"threadId",
+				"state",
+				"createdAt",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"HelloResult": {
+			"type": "object",
+			"properties": {
+				"protocolVersion": {
+					"type": "number"
+				},
+				"daemon": {
+					"$ref": "#/$defs/DaemonInfo"
+				},
+				"connectionId": {
+					"type": "string"
+				},
+				"role": {
+					"$ref": "#/$defs/HelmRole"
+				},
+				"self": {
+					"type": "object",
+					"properties": {
+						"thread": {
+							"$ref": "#/$defs/Thread"
+						},
+						"captain": {
+							"$ref": "#/$defs/Captain"
+						},
+						"drivePath": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"thread",
+						"captain",
+						"drivePath"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"protocolVersion",
+				"daemon",
+				"connectionId",
+				"role"
+			],
+			"additionalProperties": true
+		},
+		"StatusParams": {
+			"type": "object",
+			"properties": {
+				"includeArchived": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"NeedsYouOption": {
+			"type": "object",
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"description": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"label"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouAnswer": {
+			"type": "object",
+			"properties": {
+				"option": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"answeredAt": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"by": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"answeredAt",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"CommandShell": {
+			"type": "string",
+			"enum": [
+				"zsh",
+				"bash",
+				"sh"
+			]
+		},
+		"CommandRun": {
+			"type": "object",
+			"properties": {
+				"startedAt": {
+					"type": "string"
+				},
+				"by": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"resultDir": {
+					"type": "string"
+				},
+				"exitCode": {
+					"type": "number"
+				},
+				"endedAt": {
+					"type": "string"
+				},
+				"outputTail": {
+					"type": "string"
+				},
+				"lost": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"startedAt",
+				"cwd",
+				"resultDir"
+			],
+			"additionalProperties": true
+		},
+		"CommandProposal": {
+			"type": "object",
+			"properties": {
+				"command": {
+					"type": "string"
+				},
+				"why": {
+					"type": "string"
+				},
+				"shell": {
+					"$ref": "#/$defs/CommandShell"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"cwdNote": {
+					"type": "string"
+				},
+				"shareOutput": {
+					"type": "boolean"
+				},
+				"proposedBy": {
+					"type": "string"
+				},
+				"proposedAt": {
+					"type": "string"
+				},
+				"run": {
+					"$ref": "#/$defs/CommandRun"
+				},
+				"declined": {
+					"type": "object",
+					"properties": {
+						"at": {
+							"type": "string"
+						},
+						"by": {
+							"type": "string"
+						},
+						"text": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"at"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"command",
+				"why",
+				"shell",
+				"cwd",
+				"shareOutput",
+				"proposedBy",
+				"proposedAt"
+			],
+			"additionalProperties": true
+		},
+		"DigestItem": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"link": {
+					"type": "string"
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/NeedsYouOption"
+					}
+				},
+				"allowText": {
+					"type": "boolean"
+				},
+				"askedAt": {
+					"type": "string"
+				},
+				"answer": {
+					"$ref": "#/$defs/NeedsYouAnswer"
+				},
+				"command": {
+					"$ref": "#/$defs/CommandProposal"
+				}
+			},
+			"required": [
+				"id",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"Deployment": {
+			"type": "object",
+			"properties": {
+				"url": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"env": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"url",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"Digest": {
+			"type": "object",
+			"properties": {
+				"headline": {
+					"type": "string"
+				},
+				"needsYou": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItem"
+					}
+				},
+				"inProgress": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItem"
+					}
+				},
+				"done": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItem"
+					}
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"deployments": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Deployment"
+					}
+				}
+			},
+			"required": [
+				"headline",
+				"needsYou",
+				"inProgress",
+				"done",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"TaskCounts": {
+			"type": "object",
+			"properties": {
+				"needs_input": {
+					"type": "number"
+				},
+				"failed": {
+					"type": "number"
+				},
+				"reported": {
+					"type": "number"
+				},
+				"stopped": {
+					"type": "number"
+				},
+				"running": {
+					"type": "number"
+				},
+				"ready": {
+					"type": "number"
+				},
+				"blocked": {
+					"type": "number"
+				},
+				"done": {
+					"type": "number"
+				},
+				"cancelled": {
+					"type": "number"
+				}
+			},
+			"additionalProperties": true
+		},
+		"CaptainDigest": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"alias": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/CaptainState"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"running": {
+					"type": "number"
+				},
+				"needsInput": {
+					"type": "number"
+				},
+				"captainThreadState": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"captainWaitingForNetwork": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				},
+				"taskCounts": {
+					"$ref": "#/$defs/TaskCounts"
+				}
+			},
+			"required": [
+				"captainId",
+				"name",
+				"state",
+				"digest",
+				"running",
+				"needsInput",
+				"captainThreadState"
+			],
+			"additionalProperties": true
+		},
+		"StatusResult": {
+			"type": "object",
+			"properties": {
+				"daemon": {
+					"type": "object",
+					"properties": {
+						"pid": {
+							"type": "number"
+						},
+						"version": {
+							"type": "string"
+						},
+						"startedAt": {
+							"type": "string"
+						},
+						"home": {
+							"type": "string"
+						},
+						"socket": {
+							"type": "string"
+						},
+						"pendingRestart": {
+							"$ref": "#/$defs/PendingRestart"
+						},
+						"liveReload": {
+							"type": "object",
+							"properties": {
+								"checkout": {
+									"type": "string"
+								},
+								"branch": {
+									"type": "string"
+								},
+								"commit": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"checkout",
+								"branch"
+							],
+							"additionalProperties": true
+						},
+						"network": {
+							"$ref": "#/$defs/NetworkStatus"
+						},
+						"uptimeSeconds": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"pid",
+						"version",
+						"startedAt",
+						"home",
+						"socket",
+						"uptimeSeconds"
+					],
+					"additionalProperties": true
+				},
+				"headSeq": {
+					"type": "number"
+				},
+				"oldestSeq": {
+					"type": "number"
+				},
+				"counts": {
+					"type": "object",
+					"properties": {
+						"captains": {
+							"type": "number"
+						},
+						"threads": {
+							"type": "number"
+						},
+						"running": {
+							"type": "number"
+						},
+						"needsInput": {
+							"type": "number"
+						},
+						"waiting": {
+							"type": "number"
+						},
+						"processes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"captains",
+						"threads",
+						"running",
+						"needsInput",
+						"waiting",
+						"processes"
+					],
+					"additionalProperties": true
+				},
+				"usage": {
+					"$ref": "#/$defs/ThreadUsage"
+				},
+				"captains": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CaptainDigest"
+					}
+				}
+			},
+			"required": [
+				"daemon",
+				"headSeq",
+				"counts",
+				"usage",
+				"captains"
+			],
+			"additionalProperties": true
+		},
+		"ConfigGetParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"RouterMode": {
+			"type": "string",
+			"enum": [
+				"current",
+				"shadow",
+				"direct"
+			]
+		},
+		"AttachmentLimits": {
+			"type": "object",
+			"properties": {
+				"maxImages": {
+					"type": "number"
+				},
+				"maxImageBytes": {
+					"type": "number"
+				},
+				"maxTotalBytes": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"maxImages",
+				"maxImageBytes",
+				"maxTotalBytes"
+			],
+			"additionalProperties": true
+		},
+		"CacheRetention": {
+			"type": "string",
+			"enum": [
+				"long",
+				"short",
+				"default"
+			]
+		},
+		"CompactionRoleConfig": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"model": {
+					"type": "string"
+				},
+				"startTokens": {
+					"type": "number"
+				},
+				"swapTokens": {
+					"type": "number"
+				},
+				"keepRecentTokens": {
+					"type": "number"
+				},
+				"idleCompactMinutes": {
+					"type": "number"
+				},
+				"idleCompactMinTokens": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"startTokens",
+				"swapTokens",
+				"idleCompactMinutes",
+				"idleCompactMinTokens"
+			],
+			"additionalProperties": true
+		},
+		"CompactionConfig": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"model": {
+					"type": "string"
+				},
+				"keepRecentTokens": {
+					"type": "number"
+				},
+				"maxFailures": {
+					"type": "number"
+				},
+				"waitSeconds": {
+					"type": "number"
+				},
+				"captain": {
+					"$ref": "#/$defs/CompactionRoleConfig"
+				},
+				"crew": {
+					"$ref": "#/$defs/CompactionRoleConfig"
+				},
+				"dispatch": {
+					"$ref": "#/$defs/CompactionRoleConfig"
+				}
+			},
+			"required": [
+				"enabled",
+				"model",
+				"keepRecentTokens",
+				"maxFailures",
+				"waitSeconds",
+				"captain",
+				"crew",
+				"dispatch"
+			],
+			"additionalProperties": true
+		},
+		"HelmConfig": {
+			"type": "object",
+			"properties": {
+				"models": {
+					"type": "object",
+					"properties": {
+						"dispatch": {
+							"type": "string"
+						},
+						"captain": {
+							"type": "string"
+						},
+						"crew": {
+							"type": "object",
+							"properties": {
+								"coding": {
+									"type": "string"
+								},
+								"simple": {
+									"type": "string"
+								},
+								"trivial": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"coding",
+								"simple",
+								"trivial"
+							],
+							"additionalProperties": true
+						},
+						"crewAllowed": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/CrewModelChoice"
+							}
+						},
+						"dispatchThinking": {
+							"$ref": "#/$defs/ThinkingLevel"
+						}
+					},
+					"required": [
+						"dispatch",
+						"captain",
+						"crew",
+						"crewAllowed"
+					],
+					"additionalProperties": true
+				},
+				"router": {
+					"type": "object",
+					"properties": {
+						"classifiers": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"minConfidence": {
+							"type": "number"
+						},
+						"minMargin": {
+							"type": "number"
+						},
+						"timeoutMs": {
+							"type": "number"
+						},
+						"maxCorrections": {
+							"type": "number"
+						},
+						"splitMinScore": {
+							"type": "number"
+						},
+						"mode": {
+							"$ref": "#/$defs/RouterMode"
+						},
+						"model": {
+							"type": "string"
+						},
+						"suggestTimeoutMs": {
+							"type": "number"
+						},
+						"stickyMinutes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"classifiers",
+						"minConfidence",
+						"minMargin",
+						"timeoutMs",
+						"maxCorrections",
+						"splitMinScore",
+						"mode",
+						"model",
+						"suggestTimeoutMs",
+						"stickyMinutes"
+					],
+					"additionalProperties": true
+				},
+				"limits": {
+					"type": "object",
+					"properties": {
+						"maxRunningThreads": {
+							"type": "number"
+						},
+						"maxCrewPerCaptain": {
+							"type": "number"
+						},
+						"idleStopSeconds": {
+							"type": "number"
+						},
+						"turnTimeoutMinutes": {
+							"type": "number"
+						},
+						"stallMinutes": {
+							"type": "number"
+						},
+						"toolCallAlertMinutes": {
+							"type": "number"
+						},
+						"reapLeftovers": {
+							"type": "boolean"
+						}
+					},
+					"required": [
+						"maxRunningThreads",
+						"maxCrewPerCaptain",
+						"idleStopSeconds",
+						"turnTimeoutMinutes",
+						"stallMinutes",
+						"toolCallAlertMinutes",
+						"reapLeftovers"
+					],
+					"additionalProperties": true
+				},
+				"digest": {
+					"type": "object",
+					"properties": {
+						"widgetLines": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"widgetLines"
+					],
+					"additionalProperties": true
+				},
+				"attachments": {
+					"$ref": "#/$defs/AttachmentLimits"
+				},
+				"pi": {
+					"type": "object",
+					"properties": {
+						"command": {
+							"type": "string"
+						},
+						"extraArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"captainArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewExcludeTools": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewExcludeSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"cacheRetention": {
+							"type": "object",
+							"properties": {
+								"captain": {
+									"$ref": "#/$defs/CacheRetention"
+								},
+								"crew": {
+									"$ref": "#/$defs/CacheRetention"
+								},
+								"dispatch": {
+									"$ref": "#/$defs/CacheRetention"
+								}
+							},
+							"required": [
+								"captain",
+								"crew",
+								"dispatch"
+							],
+							"additionalProperties": true
+						}
+					},
+					"required": [
+						"command",
+						"extraArgs",
+						"captainArgs",
+						"crewArgs",
+						"crewExcludeTools",
+						"crewExcludeSkills",
+						"cacheRetention"
+					],
+					"additionalProperties": true
+				},
+				"compaction": {
+					"$ref": "#/$defs/CompactionConfig"
+				},
+				"recentWork": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"model": {
+							"type": "string"
+						},
+						"minIntervalMinutes": {
+							"type": "number"
+						},
+						"maxEntries": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"enabled",
+						"model",
+						"minIntervalMinutes",
+						"maxEntries"
+					],
+					"additionalProperties": true
+				},
+				"projects": {
+					"type": "object",
+					"properties": {
+						"root": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"root"
+					],
+					"additionalProperties": true
+				},
+				"cloudflare": {
+					"type": "object",
+					"properties": {
+						"oauth": {
+							"type": "object",
+							"properties": {
+								"clientId": {
+									"type": "string"
+								},
+								"scopes": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								},
+								"redirectUri": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"clientId",
+								"scopes",
+								"redirectUri"
+							],
+							"additionalProperties": true
+						}
+					},
+					"required": [
+						"oauth"
+					],
+					"additionalProperties": true
+				},
+				"daemon": {
+					"type": "object",
+					"properties": {
+						"restartGraceMinutes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"restartGraceMinutes"
+					],
+					"additionalProperties": true
+				},
+				"dev": {
+					"type": "object",
+					"properties": {
+						"liveReload": {
+							"type": "boolean"
+						},
+						"branch": {
+							"type": "string"
+						},
+						"settleSeconds": {
+							"type": "number"
+						},
+						"quietSeconds": {
+							"type": "number"
+						},
+						"restartMode": {
+							"$ref": "#/$defs/RestartMode"
+						},
+						"appInstall": {
+							"type": "boolean"
+						},
+						"appInstallCommand": {
+							"type": "string"
+						},
+						"installCommand": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"liveReload",
+						"branch",
+						"settleSeconds",
+						"quietSeconds",
+						"restartMode",
+						"appInstall",
+						"appInstallCommand",
+						"installCommand"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"models",
+				"router",
+				"limits",
+				"digest",
+				"attachments",
+				"pi",
+				"compaction",
+				"recentWork",
+				"projects",
+				"cloudflare",
+				"daemon",
+				"dev"
+			],
+			"additionalProperties": true
+		},
+		"ConfigGetResult": {
+			"type": "object",
+			"properties": {
+				"config": {
+					"$ref": "#/$defs/HelmConfig"
+				},
+				"path": {
+					"type": "string"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"config",
+				"path",
+				"warnings"
+			],
+			"additionalProperties": true
+		},
+		"ShutdownParams": {
+			"type": "object",
+			"properties": {
+				"force": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ShutdownResult": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				}
+			},
+			"required": [
+				"ok"
+			],
+			"additionalProperties": true
+		},
+		"ImageInput": {
+			"type": "object",
+			"properties": {
+				"mimeType": {
+					"type": "string"
+				},
+				"data": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"mimeType",
+				"data"
+			],
+			"additionalProperties": true
+		},
+		"ImageMimeType": {
+			"type": "string",
+			"enum": [
+				"image/png",
+				"image/jpeg",
+				"image/gif",
+				"image/webp"
+			]
+		},
+		"ImageRef": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"mimeType": {
+					"$ref": "#/$defs/ImageMimeType"
+				},
+				"bytes": {
+					"type": "number"
+				},
+				"name": {
+					"type": "string"
+				},
+				"width": {
+					"type": "number"
+				},
+				"height": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"mimeType",
+				"bytes"
+			],
+			"additionalProperties": true
+		},
+		"ImageAttachment": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/ImageInput"
+				},
+				{
+					"$ref": "#/$defs/ImageRef"
+				}
+			]
+		},
+		"CaptainCreateParams": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"purpose": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"alias": {
+					"type": "string"
+				},
+				"projectDir": {
+					"type": "string"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"crewModels": {
+					"type": "object",
+					"properties": {
+						"coding": {
+							"$ref": "#/$defs/ModelRef"
+						},
+						"simple": {
+							"$ref": "#/$defs/ModelRef"
+						},
+						"trivial": {
+							"$ref": "#/$defs/ModelRef"
+						}
+					},
+					"additionalProperties": true
+				},
+				"limits": {
+					"$ref": "#/$defs/CaptainLimits"
+				},
+				"charter": {
+					"type": "string"
+				},
+				"charterChoice": {
+					"type": "object",
+					"properties": {
+						"by": {
+							"$ref": "#/$defs/CharterChoiceBy"
+						},
+						"reason": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"by",
+						"reason"
+					],
+					"additionalProperties": true
+				},
+				"firstMessage": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageAttachment"
+					}
+				}
+			},
+			"required": [
+				"name",
+				"purpose"
+			],
+			"additionalProperties": true
+		},
+		"DeliveryOutcome": {
+			"type": "string",
+			"enum": [
+				"started",
+				"queued",
+				"steered",
+				"interrupted",
+				"waiting"
+			]
+		},
+		"CaptainCreateResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"projectDirCreated": {
+					"type": "boolean"
+				},
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				}
+			},
+			"required": [
+				"captain",
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"CaptainListParams": {
+			"type": "object",
+			"properties": {
+				"includeArchived": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"CaptainInfo": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"crew": {
+					"type": "object",
+					"properties": {
+						"total": {
+							"type": "number"
+						},
+						"running": {
+							"type": "number"
+						},
+						"needsInput": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"total",
+						"running",
+						"needsInput"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"captain",
+				"thread",
+				"digest",
+				"crew"
+			],
+			"additionalProperties": true
+		},
+		"CaptainListResult": {
+			"type": "object",
+			"properties": {
+				"captains": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CaptainInfo"
+					}
+				}
+			},
+			"required": [
+				"captains"
+			],
+			"additionalProperties": true
+		},
+		"CaptainGetParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"AllowedCrewModel": {
+			"type": "object",
+			"properties": {
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"maxThinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"goodFor": {
+					"type": "string"
+				},
+				"price": {
+					"$ref": "#/$defs/CrewModelPrice"
+				},
+				"kinds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CrewKind"
+					}
+				}
+			},
+			"required": [
+				"model"
+			],
+			"additionalProperties": true
+		},
+		"CaptainGetResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"crew": {
+					"type": "object",
+					"properties": {
+						"total": {
+							"type": "number"
+						},
+						"running": {
+							"type": "number"
+						},
+						"needsInput": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"total",
+						"running",
+						"needsInput"
+					],
+					"additionalProperties": true
+				},
+				"crewThreads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Thread"
+					}
+				},
+				"drivePath": {
+					"type": "string"
+				},
+				"crewChoices": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/AllowedCrewModel"
+					}
+				}
+			},
+			"required": [
+				"captain",
+				"thread",
+				"digest",
+				"crew",
+				"crewThreads",
+				"drivePath"
+			],
+			"additionalProperties": true
+		},
+		"CaptainUpdateParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"patch": {
+					"type": "object",
+					"properties": {
+						"name": {
+							"type": "string"
+						},
+						"alias": {
+							"anyOf": [
+								{
+									"type": "string"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"purpose": {
+							"type": "string"
+						},
+						"projectDir": {
+							"anyOf": [
+								{
+									"type": "string"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"model": {
+							"$ref": "#/$defs/ModelRef"
+						},
+						"thinking": {
+							"$ref": "#/$defs/ThinkingLevel"
+						},
+						"crewModels": {
+							"type": "object",
+							"properties": {
+								"coding": {
+									"$ref": "#/$defs/ModelRef"
+								},
+								"simple": {
+									"$ref": "#/$defs/ModelRef"
+								},
+								"trivial": {
+									"$ref": "#/$defs/ModelRef"
+								}
+							},
+							"additionalProperties": true
+						},
+						"crewAllowed": {
+							"anyOf": [
+								{
+									"type": "array",
+									"items": {
+										"$ref": "#/$defs/CrewModelChoice"
+									}
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"crewAllowedAdd": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/CrewModelChoice"
+							}
+						},
+						"crewAllowedRemove": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/ModelRef"
+							}
+						},
+						"limits": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/CaptainLimits"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"charter": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"captainId",
+				"patch"
+			],
+			"additionalProperties": true
+		},
+		"CaptainUpdateResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"projectDirCreated": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"captain"
+			],
+			"additionalProperties": true
+		},
+		"CaptainRenameParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"alias": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"captainId",
+				"name"
+			],
+			"additionalProperties": true
+		},
+		"CaptainRenameResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"changed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"captain",
+				"changed"
+			],
+			"additionalProperties": true
+		},
+		"CaptainArchiveParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId"
+			],
+			"additionalProperties": true
+		},
+		"CaptainArchiveResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				}
+			},
+			"required": [
+				"captain"
+			],
+			"additionalProperties": true
+		},
+		"CaptainUnarchiveParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId"
+			],
+			"additionalProperties": true
+		},
+		"CaptainUnarchiveResult": {
+			"type": "object",
+			"properties": {
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				}
+			},
+			"required": [
+				"captain"
+			],
+			"additionalProperties": true
+		},
+		"CaptainDeleteParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"removeWorktrees": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"captainId"
+			],
+			"additionalProperties": true
+		},
+		"CaptainDeleteResult": {
+			"type": "object",
+			"properties": {
+				"deleted": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				},
+				"keptWorktrees": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"deleted"
+			],
+			"additionalProperties": true
+		},
+		"DeliveryMode": {
+			"type": "string",
+			"enum": [
+				"queue",
+				"steer",
+				"interrupt"
+			]
+		},
+		"RoutingStep": {
+			"type": "string",
+			"enum": [
+				"command",
+				"address",
+				"classifier",
+				"escalation",
+				"router"
+			]
+		},
+		"RouteInfo": {
+			"type": "object",
+			"properties": {
+				"step": {
+					"$ref": "#/$defs/RoutingStep"
+				},
+				"classifier": {
+					"type": "string"
+				},
+				"probability": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"step"
+			],
+			"additionalProperties": true
+		},
+		"CaptainSendParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				},
+				"fromUser": {
+					"type": "boolean"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"route": {
+					"$ref": "#/$defs/RouteInfo"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageAttachment"
+					}
+				}
+			},
+			"required": [
+				"captainId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"CaptainSendResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"duplicate": {
+					"type": "boolean"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				}
+			},
+			"required": [
+				"captainId",
+				"threadId",
+				"messageId",
+				"delivery"
+			],
+			"additionalProperties": true
+		},
+		"ThreadStartParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"task": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"worktree": {
+					"type": "boolean"
+				},
+				"baseBranch": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"taskId": {
+					"type": "string"
+				},
+				"force": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ThreadStartResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				}
+			},
+			"required": [
+				"thread",
+				"delivery"
+			],
+			"additionalProperties": true
+		},
+		"ThreadListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"captain",
+						"crew"
+					]
+				},
+				"states": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadState"
+					}
+				},
+				"includeArchived": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ThreadListResult": {
+			"type": "object",
+			"properties": {
+				"threads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Thread"
+					}
+				}
+			},
+			"required": [
+				"threads"
+			],
+			"additionalProperties": true
+		},
+		"ThreadGetParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ThreadGetResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReadParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"transcript": {
+					"type": "boolean"
+				},
+				"sinceEntryId": {
+					"type": "string"
+				},
+				"beforeEntryId": {
+					"type": "string"
+				},
+				"limit": {
+					"type": "number"
+				},
+				"fullReply": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"TranscriptToolCall": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"args": {
+					"type": "object"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"args"
+			],
+			"additionalProperties": true
+		},
+		"TranscriptUsage": {
+			"type": "object",
+			"properties": {
+				"input": {
+					"type": "number"
+				},
+				"output": {
+					"type": "number"
+				},
+				"cacheRead": {
+					"type": "number"
+				},
+				"cacheWrite": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"input",
+				"output",
+				"cacheRead",
+				"cacheWrite",
+				"costUsd"
+			],
+			"additionalProperties": true
+		},
+		"TranscriptItem": {
+			"type": "object",
+			"properties": {
+				"entryId": {
+					"type": "string"
+				},
+				"timestamp": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"user",
+						"assistant",
+						"tool",
+						"custom",
+						"summary"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"toolName": {
+					"type": "string"
+				},
+				"isError": {
+					"type": "boolean"
+				},
+				"customType": {
+					"type": "string"
+				},
+				"toolCallId": {
+					"type": "string"
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"diff": {
+					"type": "string"
+				},
+				"thinking": {
+					"type": "string"
+				},
+				"toolCalls": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TranscriptToolCall"
+					}
+				},
+				"model": {
+					"type": "string"
+				},
+				"usage": {
+					"$ref": "#/$defs/TranscriptUsage"
+				},
+				"stopReason": {
+					"type": "string"
+				},
+				"errorMessage": {
+					"type": "string"
+				},
+				"tokensBefore": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"entryId",
+				"timestamp",
+				"role",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReadResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"lastReplyFull": {
+					"type": "string"
+				},
+				"transcript": {
+					"type": "object",
+					"properties": {
+						"items": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/TranscriptItem"
+							}
+						},
+						"lastEntryId": {
+							"type": "string"
+						},
+						"truncated": {
+							"type": "boolean"
+						}
+					},
+					"required": [
+						"items"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadSendParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ModelRef"
+						},
+						{
+							"type": "string"
+						}
+					]
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				}
+			},
+			"required": [
+				"threadId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ThreadSendResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				}
+			},
+			"required": [
+				"threadId",
+				"delivery"
+			],
+			"additionalProperties": true
+		},
+		"ThreadStopParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadStopResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadArchiveParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"removeWorktree": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadArchiveResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReleaseParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"heldBy": {
+					"type": "string"
+				},
+				"waitForTurn": {
+					"type": "boolean"
+				},
+				"withToken": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"threadId",
+				"heldBy"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReleaseResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"sessionFile": {
+					"type": "string"
+				},
+				"token": {
+					"type": "string"
+				},
+				"env": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"thread",
+				"sessionFile"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReclaimParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReclaimResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				},
+				"delivered": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"thread",
+				"delivered"
+			],
+			"additionalProperties": true
+		},
+		"WorktreeListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"includeRemoved": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"CrewWorktree": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadName": {
+					"type": "string"
+				},
+				"threadState": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"path": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"baseBranch": {
+					"type": "string"
+				},
+				"repo": {
+					"type": "string"
+				},
+				"exists": {
+					"type": "boolean"
+				},
+				"branchExists": {
+					"type": "boolean"
+				},
+				"dirty": {
+					"type": "boolean"
+				},
+				"merged": {
+					"type": "boolean"
+				},
+				"removable": {
+					"type": "boolean"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"captainId",
+				"threadName",
+				"threadState",
+				"path",
+				"branch",
+				"baseBranch",
+				"repo",
+				"exists",
+				"branchExists",
+				"removable"
+			],
+			"additionalProperties": true
+		},
+		"WorktreeListResult": {
+			"type": "object",
+			"properties": {
+				"worktrees": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CrewWorktree"
+					}
+				}
+			},
+			"required": [
+				"worktrees"
+			],
+			"additionalProperties": true
+		},
+		"WorktreeRemoveParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"deleteMergedBranch": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"WorktreeRemoveResult": {
+			"type": "object",
+			"properties": {
+				"worktree": {
+					"$ref": "#/$defs/CrewWorktree"
+				},
+				"removed": {
+					"type": "boolean"
+				},
+				"branchDeleted": {
+					"type": "boolean"
+				},
+				"archived": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"worktree",
+				"removed",
+				"branchDeleted",
+				"archived"
+			],
+			"additionalProperties": true
+		},
+		"CrewReportParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"body": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"title",
+				"body"
+			],
+			"additionalProperties": true
+		},
+		"CrewReportResult": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"CrewAskParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"question": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"question"
+			],
+			"additionalProperties": true
+		},
+		"CrewAskResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"DigestItemInput": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"link": {
+					"type": "string"
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/NeedsYouOption"
+					}
+				},
+				"allowText": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"DigestInput": {
+			"type": "object",
+			"properties": {
+				"headline": {
+					"type": "string"
+				},
+				"needsYou": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItemInput"
+					}
+				},
+				"inProgress": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItemInput"
+					}
+				},
+				"done": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DigestItemInput"
+					}
+				}
+			},
+			"required": [
+				"headline"
+			],
+			"additionalProperties": true
+		},
+		"DigestSetParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"digest": {
+					"$ref": "#/$defs/DigestInput"
+				}
+			},
+			"required": [
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"DigestSetResult": {
+			"type": "object",
+			"properties": {
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				}
+			},
+			"required": [
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"DigestGetParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DigestGetResult": {
+			"type": "object",
+			"properties": {
+				"captains": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CaptainDigest"
+					}
+				},
+				"markdown": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captains",
+				"markdown"
+			],
+			"additionalProperties": true
+		},
+		"DigestNeedsYouParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"add": {
+					"$ref": "#/$defs/DigestItemInput"
+				},
+				"resolve": {
+					"type": "string"
+				},
+				"drop": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DigestNeedsYouResult": {
+			"type": "object",
+			"properties": {
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"DigestDoneParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"add": {
+					"$ref": "#/$defs/DigestItemInput"
+				},
+				"headline": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"add"
+			],
+			"additionalProperties": true
+		},
+		"DigestDoneResult": {
+			"type": "object",
+			"properties": {
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"digest",
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"DeploymentInput": {
+			"type": "object",
+			"properties": {
+				"url": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"env": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"url"
+			],
+			"additionalProperties": true
+		},
+		"DigestDeploymentParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"set": {
+					"$ref": "#/$defs/DeploymentInput"
+				},
+				"remove": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DigestDeploymentResult": {
+			"type": "object",
+			"properties": {
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"deployment": {
+					"$ref": "#/$defs/Deployment"
+				},
+				"removed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouAnswerParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"option": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageAttachment"
+					}
+				}
+			},
+			"required": [
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouAnswerResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"item": {
+					"$ref": "#/$defs/DigestItem"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"send": {
+					"$ref": "#/$defs/CaptainSendResult"
+				}
+			},
+			"required": [
+				"captainId",
+				"item",
+				"digest",
+				"send"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouHistoryParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"NeedsYouOutcome": {
+			"type": "string",
+			"enum": [
+				"resolved",
+				"dropped"
+			]
+		},
+		"NeedsYouRecord": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"outcome": {
+					"$ref": "#/$defs/NeedsYouOutcome"
+				},
+				"via": {
+					"type": "string",
+					"enum": [
+						"needsYou",
+						"digest"
+					]
+				},
+				"answer": {
+					"$ref": "#/$defs/NeedsYouAnswer"
+				},
+				"command": {
+					"$ref": "#/$defs/CommandProposal"
+				},
+				"askedAt": {
+					"type": "string"
+				},
+				"resolvedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"itemId",
+				"text",
+				"outcome",
+				"via",
+				"resolvedAt"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouHistoryResult": {
+			"type": "object",
+			"properties": {
+				"records": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/NeedsYouRecord"
+					}
+				}
+			},
+			"required": [
+				"records"
+			],
+			"additionalProperties": true
+		},
+		"CommandProposeParams": {
+			"type": "object",
+			"properties": {
+				"command": {
+					"type": "string"
+				},
+				"why": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"shareOutput": {
+					"type": "boolean"
+				},
+				"shell": {
+					"$ref": "#/$defs/CommandShell"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"command",
+				"why"
+			],
+			"additionalProperties": true
+		},
+		"CommandProposeResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"item": {
+					"$ref": "#/$defs/DigestItem"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				}
+			},
+			"required": [
+				"captainId",
+				"item",
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"CommandRunParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"shareOutput": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"itemId",
+				"command"
+			],
+			"additionalProperties": true
+		},
+		"CommandRunResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"item": {
+					"$ref": "#/$defs/DigestItem"
+				},
+				"command": {
+					"$ref": "#/$defs/CommandProposal"
+				}
+			},
+			"required": [
+				"captainId",
+				"item",
+				"command"
+			],
+			"additionalProperties": true
+		},
+		"CommandCancelParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"CommandCancelResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"item": {
+					"$ref": "#/$defs/DigestItem"
+				}
+			},
+			"required": [
+				"captainId",
+				"item"
+			],
+			"additionalProperties": true
+		},
+		"CommandDeclineParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"CommandDeclineResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"command": {
+					"$ref": "#/$defs/CommandProposal"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				}
+			},
+			"required": [
+				"captainId",
+				"command",
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"Weekday": {
+			"type": "string",
+			"enum": [
+				"mon",
+				"tue",
+				"wed",
+				"thu",
+				"fri",
+				"sat",
+				"sun"
+			]
+		},
+		"ScheduleSpec": {
+			"anyOf": [
+				{
+					"type": "object",
+					"properties": {
+						"kind": {
+							"type": "string",
+							"enum": [
+								"interval"
+							]
+						},
+						"everyMinutes": {
+							"type": "number"
+						},
+						"startAt": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"kind",
+						"everyMinutes"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"kind": {
+							"type": "string",
+							"enum": [
+								"daily"
+							]
+						},
+						"time": {
+							"type": "string"
+						},
+						"days": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/Weekday"
+							}
+						}
+					},
+					"required": [
+						"kind",
+						"time"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"kind": {
+							"type": "string",
+							"enum": [
+								"once"
+							]
+						},
+						"at": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"kind",
+						"at"
+					],
+					"additionalProperties": true
+				}
+			]
+		},
+		"ScheduleSetParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"scheduleId": {
+					"type": "string"
+				},
+				"task": {
+					"type": "string"
+				},
+				"spec": {
+					"$ref": "#/$defs/ScheduleSpec"
+				},
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"task",
+				"spec"
+			],
+			"additionalProperties": true
+		},
+		"Schedule": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"task": {
+					"type": "string"
+				},
+				"spec": {
+					"$ref": "#/$defs/ScheduleSpec"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"nextRunAt": {
+					"type": "string"
+				},
+				"lastRunAt": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"captainId",
+				"task",
+				"spec",
+				"enabled",
+				"createdAt",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"ScheduleSetResult": {
+			"type": "object",
+			"properties": {
+				"schedule": {
+					"$ref": "#/$defs/Schedule"
+				}
+			},
+			"required": [
+				"schedule"
+			],
+			"additionalProperties": true
+		},
+		"ScheduleListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ScheduleListResult": {
+			"type": "object",
+			"properties": {
+				"schedules": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Schedule"
+					}
+				}
+			},
+			"required": [
+				"schedules"
+			],
+			"additionalProperties": true
+		},
+		"ScheduleCancelParams": {
+			"type": "object",
+			"properties": {
+				"scheduleId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"scheduleId"
+			],
+			"additionalProperties": true
+		},
+		"ScheduleCancelResult": {
+			"type": "object",
+			"properties": {
+				"cancelled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"cancelled"
+			],
+			"additionalProperties": true
+		},
+		"HelmEventType": {
+			"type": "string",
+			"enum": [
+				"daemon.started",
+				"daemon.stopping",
+				"daemon.restart",
+				"captain.changed",
+				"captain.message",
+				"captain.reply",
+				"thread.created",
+				"thread.state",
+				"thread.reply",
+				"thread.report",
+				"thread.archived",
+				"digest.changed",
+				"task.changed",
+				"schedule.fired",
+				"settings.changed",
+				"dev.reload",
+				"work.changed",
+				"network.changed",
+				"artifact.published",
+				"artifact.preview",
+				"output.added",
+				"command.changed"
+			]
+		},
+		"EventsSubscribeParams": {
+			"type": "object",
+			"properties": {
+				"sinceSeq": {
+					"type": "number"
+				},
+				"types": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HelmEventType"
+					}
+				},
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"EventsSubscribeResult": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				},
+				"headSeq": {
+					"type": "number"
+				},
+				"replayCount": {
+					"type": "number"
+				},
+				"oldestSeq": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"subscriptionId",
+				"headSeq",
+				"replayCount"
+			],
+			"additionalProperties": true
+		},
+		"EventsUnsubscribeParams": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"subscriptionId"
+			],
+			"additionalProperties": true
+		},
+		"EventsUnsubscribeResult": {
+			"type": "object",
+			"properties": {
+				"unsubscribed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"unsubscribed"
+			],
+			"additionalProperties": true
+		},
+		"RouteTarget": {
+			"type": "string"
+		},
+		"RoutingLogParams": {
+			"type": "object",
+			"properties": {
+				"record": {
+					"type": "object",
+					"properties": {
+						"messageId": {
+							"type": "string"
+						},
+						"text": {
+							"type": "string"
+						},
+						"step": {
+							"$ref": "#/$defs/RoutingStep"
+						},
+						"target": {
+							"$ref": "#/$defs/RouteTarget"
+						},
+						"mode": {
+							"$ref": "#/$defs/DeliveryMode"
+						},
+						"scores": {
+							"type": "object",
+							"additionalProperties": {
+								"type": "number"
+							}
+						},
+						"classifier": {
+							"type": "object",
+							"properties": {
+								"label": {
+									"type": "string"
+								},
+								"model": {
+									"type": "string"
+								},
+								"latencyMs": {
+									"type": "number"
+								},
+								"error": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"label"
+							],
+							"additionalProperties": true
+						},
+						"note": {
+							"type": "string"
+						},
+						"images": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/ImageRef"
+							}
+						},
+						"part": {
+							"type": "number"
+						},
+						"parts": {
+							"type": "number"
+						},
+						"message": {
+							"type": "string"
+						},
+						"guessed": {
+							"type": "boolean"
+						},
+						"time": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"messageId",
+						"text",
+						"step"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"record"
+			],
+			"additionalProperties": true
+		},
+		"RoutingDecisionRecord": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": [
+						"decision"
+					]
+				},
+				"time": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"step": {
+					"$ref": "#/$defs/RoutingStep"
+				},
+				"target": {
+					"$ref": "#/$defs/RouteTarget"
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				},
+				"scores": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "number"
+					}
+				},
+				"classifier": {
+					"type": "object",
+					"properties": {
+						"label": {
+							"type": "string"
+						},
+						"model": {
+							"type": "string"
+						},
+						"latencyMs": {
+							"type": "number"
+						},
+						"error": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"label"
+					],
+					"additionalProperties": true
+				},
+				"note": {
+					"type": "string"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				},
+				"part": {
+					"type": "number"
+				},
+				"parts": {
+					"type": "number"
+				},
+				"message": {
+					"type": "string"
+				},
+				"guessed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"kind",
+				"time",
+				"messageId",
+				"text",
+				"step"
+			],
+			"additionalProperties": true
+		},
+		"RoutingLogResult": {
+			"type": "object",
+			"properties": {
+				"record": {
+					"$ref": "#/$defs/RoutingDecisionRecord"
+				}
+			},
+			"required": [
+				"record"
+			],
+			"additionalProperties": true
+		},
+		"RoutingCorrectParams": {
+			"type": "object",
+			"properties": {
+				"messageId": {
+					"type": "string"
+				},
+				"toCaptainId": {
+					"type": "string"
+				},
+				"resend": {
+					"type": "boolean"
+				},
+				"part": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"toCaptainId"
+			],
+			"additionalProperties": true
+		},
+		"RoutingCorrectionRecord": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": [
+						"correction"
+					]
+				},
+				"time": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"fromCaptainId": {
+					"type": "string"
+				},
+				"toCaptainId": {
+					"type": "string"
+				},
+				"part": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"kind",
+				"time",
+				"text",
+				"toCaptainId"
+			],
+			"additionalProperties": true
+		},
+		"RoutingCorrectResult": {
+			"type": "object",
+			"properties": {
+				"record": {
+					"$ref": "#/$defs/RoutingCorrectionRecord"
+				},
+				"send": {
+					"$ref": "#/$defs/CaptainSendResult"
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				},
+				"fromNotified": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"record"
+			],
+			"additionalProperties": true
+		},
+		"RoutingRecentParams": {
+			"type": "object",
+			"properties": {
+				"limit": {
+					"type": "number"
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"decision",
+						"correction",
+						"suggestion"
+					]
+				}
+			},
+			"additionalProperties": true
+		},
+		"RoutingSuggestionRecord": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": [
+						"suggestion"
+					]
+				},
+				"time": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"mode": {
+					"type": "string",
+					"enum": [
+						"shadow",
+						"direct"
+					]
+				},
+				"target": {
+					"$ref": "#/$defs/RouteTarget"
+				},
+				"modelTarget": {
+					"$ref": "#/$defs/RouteTarget"
+				},
+				"guessed": {
+					"type": "boolean"
+				},
+				"model": {
+					"type": "string"
+				},
+				"latencyMs": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"error": {
+					"type": "string"
+				},
+				"why": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"kind",
+				"time",
+				"messageId",
+				"text",
+				"mode",
+				"target",
+				"model",
+				"latencyMs"
+			],
+			"additionalProperties": true
+		},
+		"RoutingRecord": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/RoutingDecisionRecord"
+				},
+				{
+					"$ref": "#/$defs/RoutingCorrectionRecord"
+				},
+				{
+					"$ref": "#/$defs/RoutingSuggestionRecord"
+				}
+			]
+		},
+		"RoutingRecentResult": {
+			"type": "object",
+			"properties": {
+				"records": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/RoutingRecord"
+					}
+				}
+			},
+			"required": [
+				"records"
+			],
+			"additionalProperties": true
+		},
+		"RoutingSuggestParams": {
+			"type": "object",
+			"properties": {
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"hasImages": {
+					"type": "boolean"
+				},
+				"mode": {
+					"type": "string",
+					"enum": [
+						"shadow",
+						"direct"
+					]
+				}
+			},
+			"required": [
+				"messageId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"RoutingSuggestResult": {
+			"type": "object",
+			"properties": {
+				"record": {
+					"$ref": "#/$defs/RoutingSuggestionRecord"
+				}
+			},
+			"required": [
+				"record"
+			],
+			"additionalProperties": true
+		},
+		"DispatchStateParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchHostStatus": {
+			"type": "string",
+			"enum": [
+				"stopped",
+				"starting",
+				"ready",
+				"error"
+			]
+		},
+		"DispatchDialog": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"method": {
+					"type": "string",
+					"enum": [
+						"select",
+						"confirm",
+						"input",
+						"editor"
+					]
+				},
+				"title": {
+					"type": "string"
+				},
+				"message": {
+					"type": "string"
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"placeholder": {
+					"type": "string"
+				},
+				"prefill": {
+					"type": "string"
+				},
+				"time": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"method",
+				"title",
+				"time"
+			],
+			"additionalProperties": true
+		},
+		"DispatchNotice": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"level": {
+					"type": "string",
+					"enum": [
+						"info",
+						"warning",
+						"error"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"time": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"level",
+				"text",
+				"time"
+			],
+			"additionalProperties": true
+		},
+		"DispatchHostState": {
+			"type": "object",
+			"properties": {
+				"status": {
+					"$ref": "#/$defs/DispatchHostStatus"
+				},
+				"busy": {
+					"type": "boolean"
+				},
+				"sessionFile": {
+					"type": "string"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinkingLevel": {
+					"type": "string"
+				},
+				"pid": {
+					"type": "number"
+				},
+				"error": {
+					"type": "string"
+				},
+				"dialogs": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DispatchDialog"
+					}
+				},
+				"notices": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DispatchNotice"
+					}
+				},
+				"statusLines": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
+				"subscribers": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"status",
+				"busy",
+				"dialogs",
+				"notices",
+				"statusLines",
+				"subscribers"
+			],
+			"additionalProperties": true
+		},
+		"DispatchStateResult": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/DispatchHostState"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": true
+		},
+		"DispatchOpenParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchOpenResult": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/DispatchHostState"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": true
+		},
+		"DispatchSendParams": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"behavior": {
+					"type": "string",
+					"enum": [
+						"steer",
+						"followUp"
+					]
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageInput"
+					}
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"DispatchSendResult": {
+			"type": "object",
+			"properties": {
+				"disposition": {
+					"type": "string",
+					"enum": [
+						"started",
+						"queued",
+						"handled"
+					]
+				}
+			},
+			"required": [
+				"disposition"
+			],
+			"additionalProperties": true
+		},
+		"DispatchReadParams": {
+			"type": "object",
+			"properties": {
+				"sinceEntryId": {
+					"type": "string"
+				},
+				"limit": {
+					"type": "number"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DispatchItem": {
+			"type": "object",
+			"properties": {
+				"entryId": {
+					"type": "string"
+				},
+				"timestamp": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"user",
+						"assistant",
+						"tool",
+						"helm",
+						"custom",
+						"summary"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"toolCalls": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"toolName": {
+					"type": "string"
+				},
+				"isError": {
+					"type": "boolean"
+				},
+				"stopReason": {
+					"type": "string"
+				},
+				"errorMessage": {
+					"type": "string"
+				},
+				"network": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				},
+				"customType": {
+					"type": "string"
+				},
+				"details": {},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				}
+			},
+			"required": [
+				"entryId",
+				"timestamp",
+				"role",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"DispatchReadResult": {
+			"type": "object",
+			"properties": {
+				"sessionFile": {
+					"type": "string"
+				},
+				"items": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DispatchItem"
+					}
+				},
+				"lastEntryId": {
+					"type": "string"
+				},
+				"truncated": {
+					"type": "boolean"
+				},
+				"reset": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"items"
+			],
+			"additionalProperties": true
+		},
+		"DispatchAbortParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchAbortResult": {
+			"type": "object",
+			"properties": {
+				"aborted": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"aborted"
+			],
+			"additionalProperties": true
+		},
+		"DispatchDialogAnswer": {
+			"anyOf": [
+				{
+					"type": "object",
+					"properties": {
+						"value": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"value"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"confirmed": {
+							"type": "boolean"
+						}
+					},
+					"required": [
+						"confirmed"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"cancelled": {
+							"type": "boolean",
+							"enum": [
+								true
+							]
+						}
+					},
+					"required": [
+						"cancelled"
+					],
+					"additionalProperties": true
+				}
+			]
+		},
+		"DispatchRespondParams": {
+			"type": "object",
+			"properties": {
+				"dialogId": {
+					"type": "string"
+				},
+				"answer": {
+					"$ref": "#/$defs/DispatchDialogAnswer"
+				}
+			},
+			"required": [
+				"dialogId",
+				"answer"
+			],
+			"additionalProperties": true
+		},
+		"DispatchRespondResult": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"ok"
+			],
+			"additionalProperties": true
+		},
+		"DispatchNewParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchNewResult": {
+			"type": "object",
+			"properties": {
+				"switched": {
+					"type": "boolean"
+				},
+				"sessionFile": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"switched"
+			],
+			"additionalProperties": true
+		},
+		"DispatchStopParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchStopResult": {
+			"type": "object",
+			"properties": {
+				"stopped": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"stopped"
+			],
+			"additionalProperties": true
+		},
+		"DispatchSubscribeParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"DispatchSubscribeResult": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/DispatchHostState"
+				}
+			},
+			"required": [
+				"subscriptionId",
+				"state"
+			],
+			"additionalProperties": true
+		},
+		"DispatchUnsubscribeParams": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"subscriptionId"
+			],
+			"additionalProperties": true
+		},
+		"DispatchUnsubscribeResult": {
+			"type": "object",
+			"properties": {
+				"unsubscribed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"unsubscribed"
+			],
+			"additionalProperties": true
+		},
+		"SettingsGetParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"CredentialField": {
+			"type": "string",
+			"enum": [
+				"cloudflareApiKey",
+				"cloudflareAccountId",
+				"cloudflareGatewayId",
+				"cloudflareGatewayToken",
+				"openrouterApiKey",
+				"typesafeApiKey"
+			]
+		},
+		"CredentialStatus": {
+			"type": "object",
+			"properties": {
+				"field": {
+					"$ref": "#/$defs/CredentialField"
+				},
+				"label": {
+					"type": "string"
+				},
+				"env": {
+					"type": "string"
+				},
+				"secret": {
+					"type": "boolean"
+				},
+				"stored": {
+					"type": "boolean"
+				},
+				"value": {
+					"type": "string"
+				},
+				"environment": {
+					"type": "boolean"
+				},
+				"storedKind": {
+					"type": "string",
+					"enum": [
+						"oauth"
+					]
+				}
+			},
+			"required": [
+				"field",
+				"label",
+				"env",
+				"secret",
+				"stored",
+				"environment"
+			],
+			"additionalProperties": true
+		},
+		"ClassifierCandidateStatus": {
+			"type": "object",
+			"properties": {
+				"model": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"ready",
+						"no-credentials",
+						"unchecked",
+						"invalid"
+					]
+				},
+				"missing": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"source": {
+					"type": "string",
+					"enum": [
+						"settings",
+						"environment",
+						"login",
+						"oauth"
+					]
+				}
+			},
+			"required": [
+				"model",
+				"status"
+			],
+			"additionalProperties": true
+		},
+		"SettingsGetResult": {
+			"type": "object",
+			"properties": {
+				"credentials": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CredentialStatus"
+					}
+				},
+				"classifiers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ClassifierCandidateStatus"
+					}
+				},
+				"authFile": {
+					"type": "string"
+				},
+				"projectsRoot": {
+					"type": "string"
+				},
+				"projectsRootEffective": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"credentials",
+				"classifiers",
+				"authFile"
+			],
+			"additionalProperties": true
+		},
+		"SettingsSetProjectsRootParams": {
+			"type": "object",
+			"properties": {
+				"root": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"root"
+			],
+			"additionalProperties": true
+		},
+		"SettingsSetCredentialsParams": {
+			"type": "object",
+			"properties": {
+				"set": {
+					"type": "object",
+					"properties": {
+						"cloudflareApiKey": {
+							"type": "string"
+						},
+						"cloudflareAccountId": {
+							"type": "string"
+						},
+						"cloudflareGatewayId": {
+							"type": "string"
+						},
+						"cloudflareGatewayToken": {
+							"type": "string"
+						},
+						"openrouterApiKey": {
+							"type": "string"
+						},
+						"typesafeApiKey": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				},
+				"clear": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CredentialField"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"SettingsSetCredentialsResult": {
+			"type": "object",
+			"properties": {
+				"credentials": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CredentialStatus"
+					}
+				},
+				"classifiers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ClassifierCandidateStatus"
+					}
+				},
+				"authFile": {
+					"type": "string"
+				},
+				"projectsRoot": {
+					"type": "string"
+				},
+				"projectsRootEffective": {
+					"type": "string"
+				},
+				"changed": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CredentialField"
+					}
+				}
+			},
+			"required": [
+				"credentials",
+				"classifiers",
+				"authFile",
+				"changed"
+			],
+			"additionalProperties": true
+		},
+		"CharterListParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"CharterCredentialStatus": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"api_key",
+						"oauth",
+						"other"
+					]
+				},
+				"expiresAt": {
+					"type": "string"
+				},
+				"keyHint": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"provider",
+				"kind"
+			],
+			"additionalProperties": true
+		},
+		"CharterInfo": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"description": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"default": {
+					"type": "boolean"
+				},
+				"builtin": {
+					"type": "boolean"
+				},
+				"agentDir": {
+					"type": "string"
+				},
+				"credentials": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CharterCredentialStatus"
+					}
+				},
+				"captains": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"createdAt",
+				"updatedAt",
+				"default",
+				"builtin",
+				"agentDir",
+				"credentials",
+				"captains"
+			],
+			"additionalProperties": true
+		},
+		"CharterListResult": {
+			"type": "object",
+			"properties": {
+				"charters": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CharterInfo"
+					}
+				},
+				"defaultId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"charters",
+				"defaultId"
+			],
+			"additionalProperties": true
+		},
+		"CharterCreateParams": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"description": {
+					"type": "string"
+				},
+				"makeDefault": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"name"
+			],
+			"additionalProperties": true
+		},
+		"CharterCreateResult": {
+			"type": "object",
+			"properties": {
+				"charter": {
+					"$ref": "#/$defs/CharterInfo"
+				}
+			},
+			"required": [
+				"charter"
+			],
+			"additionalProperties": true
+		},
+		"CharterUpdateParams": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				},
+				"patch": {
+					"type": "object",
+					"properties": {
+						"name": {
+							"type": "string"
+						},
+						"description": {
+							"anyOf": [
+								{
+									"type": "string"
+								},
+								{
+									"type": "null"
+								}
+							]
+						}
+					},
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"charterId",
+				"patch"
+			],
+			"additionalProperties": true
+		},
+		"CharterUpdateResult": {
+			"type": "object",
+			"properties": {
+				"charter": {
+					"$ref": "#/$defs/CharterInfo"
+				}
+			},
+			"required": [
+				"charter"
+			],
+			"additionalProperties": true
+		},
+		"CharterDeleteParams": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"charterId"
+			],
+			"additionalProperties": true
+		},
+		"CharterDeleteResult": {
+			"type": "object",
+			"properties": {
+				"deleted": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				}
+			},
+			"required": [
+				"deleted"
+			],
+			"additionalProperties": true
+		},
+		"CharterSetDefaultParams": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"charterId"
+			],
+			"additionalProperties": true
+		},
+		"CharterSetDefaultResult": {
+			"type": "object",
+			"properties": {
+				"charter": {
+					"$ref": "#/$defs/CharterInfo"
+				}
+			},
+			"required": [
+				"charter"
+			],
+			"additionalProperties": true
+		},
+		"CharterSetCredentialsParams": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				},
+				"set": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
+				"clear": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"charterId"
+			],
+			"additionalProperties": true
+		},
+		"CharterSetCredentialsResult": {
+			"type": "object",
+			"properties": {
+				"charter": {
+					"$ref": "#/$defs/CharterInfo"
+				},
+				"changed": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"charter",
+				"changed"
+			],
+			"additionalProperties": true
+		},
+		"CharterLoginParams": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"charterId"
+			],
+			"additionalProperties": true
+		},
+		"CharterLoginResult": {
+			"type": "object",
+			"properties": {
+				"charter": {
+					"$ref": "#/$defs/CharterInfo"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"env": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
+				"args": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"charter",
+				"provider",
+				"env",
+				"args"
+			],
+			"additionalProperties": true
+		},
+		"DaemonRestartParams": {
+			"type": "object",
+			"properties": {
+				"whenIdle": {
+					"type": "boolean"
+				},
+				"drain": {
+					"type": "boolean"
+				},
+				"at": {
+					"type": "string"
+				},
+				"graceMinutes": {
+					"type": "number"
+				},
+				"cancel": {
+					"type": "boolean"
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DaemonRestartResult": {
+			"type": "object",
+			"properties": {
+				"restarting": {
+					"type": "boolean"
+				},
+				"pending": {
+					"$ref": "#/$defs/PendingRestart"
+				},
+				"cancelled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"restarting"
+			],
+			"additionalProperties": true
+		},
+		"ActivityGetParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ActivityStep": {
+			"type": "object",
+			"properties": {
+				"at": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"tool": {
+					"type": "string"
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"error": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"at",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ThreadActivity": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"captain",
+						"crew"
+					]
+				},
+				"name": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"runStartedAt": {
+					"type": "string"
+				},
+				"runEndedAt": {
+					"type": "string"
+				},
+				"doing": {
+					"type": "string"
+				},
+				"doingSince": {
+					"type": "string"
+				},
+				"toolCalls": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"recent": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ActivityStep"
+					}
+				}
+			},
+			"required": [
+				"threadId",
+				"captainId",
+				"role",
+				"name",
+				"state",
+				"doing",
+				"doingSince",
+				"toolCalls",
+				"costUsd",
+				"recent"
+			],
+			"additionalProperties": true
+		},
+		"ActivityGetResult": {
+			"type": "object",
+			"properties": {
+				"threads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadActivity"
+					}
+				}
+			},
+			"required": [
+				"threads"
+			],
+			"additionalProperties": true
+		},
+		"ActivitySubscribeParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ActivitySubscribeResult": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				},
+				"threads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadActivity"
+					}
+				}
+			},
+			"required": [
+				"subscriptionId",
+				"threads"
+			],
+			"additionalProperties": true
+		},
+		"ActivityUnsubscribeParams": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"subscriptionId"
+			],
+			"additionalProperties": true
+		},
+		"ActivityUnsubscribeResult": {
+			"type": "object",
+			"properties": {
+				"unsubscribed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"unsubscribed"
+			],
+			"additionalProperties": true
+		},
+		"UsageRange": {
+			"type": "string",
+			"enum": [
+				"today",
+				"7d",
+				"30d",
+				"all"
+			]
+		},
+		"UsageSummaryParams": {
+			"type": "object",
+			"properties": {
+				"range": {
+					"$ref": "#/$defs/UsageRange"
+				},
+				"topThreads": {
+					"type": "number"
+				},
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"UsageTotals": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd"
+			],
+			"additionalProperties": true
+		},
+		"UsageBilling": {
+			"type": "string",
+			"enum": [
+				"subscription",
+				"api",
+				"other"
+			]
+		},
+		"UsageByBilling": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"billing": {
+					"$ref": "#/$defs/UsageBilling"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"billing"
+			],
+			"additionalProperties": true
+		},
+		"UsageRole": {
+			"type": "string",
+			"enum": [
+				"dispatch",
+				"captain",
+				"crew",
+				"compaction",
+				"summary",
+				"classifier"
+			]
+		},
+		"UsageByRole": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"role": {
+					"$ref": "#/$defs/UsageRole"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"role"
+			],
+			"additionalProperties": true
+		},
+		"UsageByModel": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"model": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"model"
+			],
+			"additionalProperties": true
+		},
+		"UsageByCaptain": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"archived": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"captainId"
+			],
+			"additionalProperties": true
+		},
+		"UsageByCharter": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"charterId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"charterId"
+			],
+			"additionalProperties": true
+		},
+		"UsageByThread": {
+			"type": "object",
+			"properties": {
+				"calls": {
+					"type": "number"
+				},
+				"inputTokens": {
+					"type": "number"
+				},
+				"outputTokens": {
+					"type": "number"
+				},
+				"cacheReadTokens": {
+					"type": "number"
+				},
+				"cacheWriteTokens": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"apiUsd": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"captain",
+						"crew"
+					]
+				},
+				"name": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string"
+				},
+				"model": {
+					"type": "string"
+				},
+				"state": {
+					"type": "string"
+				},
+				"archived": {
+					"type": "boolean"
+				},
+				"compactionUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"calls",
+				"inputTokens",
+				"outputTokens",
+				"cacheReadTokens",
+				"cacheWriteTokens",
+				"costUsd",
+				"threadId",
+				"captainId",
+				"role",
+				"archived",
+				"compactionUsd"
+			],
+			"additionalProperties": true
+		},
+		"UsageTrendPoint": {
+			"type": "object",
+			"properties": {
+				"start": {
+					"type": "string"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"calls": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"start",
+				"costUsd",
+				"calls"
+			],
+			"additionalProperties": true
+		},
+		"UsageSummaryResult": {
+			"type": "object",
+			"properties": {
+				"range": {
+					"$ref": "#/$defs/UsageRange"
+				},
+				"since": {
+					"type": "string"
+				},
+				"until": {
+					"type": "string"
+				},
+				"total": {
+					"$ref": "#/$defs/UsageTotals"
+				},
+				"cacheReadShare": {
+					"type": "number"
+				},
+				"byBilling": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByBilling"
+					}
+				},
+				"byRole": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByRole"
+					}
+				},
+				"byModel": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByModel"
+					}
+				},
+				"byCaptain": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByCaptain"
+					}
+				},
+				"byCharter": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByCharter"
+					}
+				},
+				"byThread": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageByThread"
+					}
+				},
+				"threadCount": {
+					"type": "number"
+				},
+				"trendUnit": {
+					"type": "string",
+					"enum": [
+						"hour",
+						"day"
+					]
+				},
+				"trend": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageTrendPoint"
+					}
+				},
+				"firstAt": {
+					"type": "string"
+				},
+				"notes": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"range",
+				"until",
+				"total",
+				"cacheReadShare",
+				"byRole",
+				"byModel",
+				"byCaptain",
+				"byThread",
+				"threadCount",
+				"trendUnit",
+				"trend",
+				"notes"
+			],
+			"additionalProperties": true
+		},
+		"UsageLimitsParams": {
+			"type": "object",
+			"properties": {
+				"refresh": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"SubscriptionWindow": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"utilization": {
+					"type": "number"
+				},
+				"resetsAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"label",
+				"utilization"
+			],
+			"additionalProperties": true
+		},
+		"SubscriptionLimits": {
+			"type": "object",
+			"properties": {
+				"charterId": {
+					"type": "string"
+				},
+				"charterName": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"service": {
+					"type": "string",
+					"enum": [
+						"claude"
+					]
+				},
+				"account": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"ok",
+						"expired",
+						"error"
+					]
+				},
+				"error": {
+					"type": "string"
+				},
+				"windows": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SubscriptionWindow"
+					}
+				},
+				"extraUsage": {
+					"type": "object",
+					"properties": {
+						"usedUsd": {
+							"type": "number"
+						},
+						"limitUsd": {
+							"type": "number"
+						},
+						"utilization": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"usedUsd",
+						"limitUsd",
+						"utilization"
+					],
+					"additionalProperties": true
+				},
+				"fetchedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"charterId",
+				"provider",
+				"service",
+				"status",
+				"windows",
+				"fetchedAt"
+			],
+			"additionalProperties": true
+		},
+		"UsageLimitsResult": {
+			"type": "object",
+			"properties": {
+				"logins": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SubscriptionLimits"
+					}
+				}
+			},
+			"required": [
+				"logins"
+			],
+			"additionalProperties": true
+		},
+		"HistoryKind": {
+			"type": "string",
+			"enum": [
+				"user",
+				"assistant",
+				"tool_call",
+				"tool_result",
+				"summary"
+			]
+		},
+		"HistorySearchParams": {
+			"type": "object",
+			"properties": {
+				"query": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"kinds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HistoryKind"
+					}
+				},
+				"since": {
+					"type": "string"
+				},
+				"until": {
+					"type": "string"
+				},
+				"limit": {
+					"type": "number"
+				},
+				"perThread": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"query"
+			],
+			"additionalProperties": true
+		},
+		"HistoryHit": {
+			"type": "object",
+			"properties": {
+				"ref": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"threadName": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/HistoryKind"
+				},
+				"tool": {
+					"type": "string"
+				},
+				"isError": {
+					"type": "boolean"
+				},
+				"time": {
+					"type": "string"
+				},
+				"snippet": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"ref",
+				"captainId",
+				"threadId",
+				"kind",
+				"time",
+				"snippet"
+			],
+			"additionalProperties": true
+		},
+		"HistorySearchResult": {
+			"type": "object",
+			"properties": {
+				"hits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HistoryHit"
+					}
+				},
+				"total": {
+					"type": "number"
+				},
+				"rewrittenQuery": {
+					"type": "string"
+				},
+				"pending": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"hits",
+				"total"
+			],
+			"additionalProperties": true
+		},
+		"HistoryReadParams": {
+			"type": "object",
+			"properties": {
+				"ref": {
+					"type": "string"
+				},
+				"before": {
+					"type": "number"
+				},
+				"after": {
+					"type": "number"
+				},
+				"maxChars": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ref"
+			],
+			"additionalProperties": true
+		},
+		"HistoryReadResult": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"threadName": {
+					"type": "string"
+				},
+				"items": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TranscriptItem"
+					}
+				},
+				"firstRef": {
+					"type": "string"
+				},
+				"lastRef": {
+					"type": "string"
+				},
+				"moreBefore": {
+					"type": "boolean"
+				},
+				"moreAfter": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"captainId",
+				"threadId",
+				"items",
+				"moreBefore",
+				"moreAfter"
+			],
+			"additionalProperties": true
+		},
+		"HistoryStatsParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"HistoryStatsResult": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"rows": {
+					"type": "number"
+				},
+				"sources": {
+					"type": "number"
+				},
+				"bytes": {
+					"type": "number"
+				},
+				"pending": {
+					"type": "number"
+				},
+				"byCaptain": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"captainId": {
+								"type": "string"
+							},
+							"rows": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"captainId",
+							"rows"
+						],
+						"additionalProperties": true
+					}
+				},
+				"lastScanAt": {
+					"type": "string"
+				},
+				"lastScanMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"path",
+				"rows",
+				"sources",
+				"bytes",
+				"pending",
+				"byCaptain"
+			],
+			"additionalProperties": true
+		},
+		"HistoryRebuildParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"HistoryRebuildResult": {
+			"type": "object",
+			"properties": {
+				"started": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"started"
+			],
+			"additionalProperties": true
+		},
+		"WorkRecentParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"context": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"WorkStatus": {
+			"type": "string",
+			"enum": [
+				"done",
+				"in_progress",
+				"waiting",
+				"abandoned"
+			]
+		},
+		"WorkSources": {
+			"type": "object",
+			"properties": {
+				"logIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"messageIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"threadIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"needsYouIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"commits": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"logIds",
+				"messageIds",
+				"threadIds",
+				"needsYouIds",
+				"commits"
+			],
+			"additionalProperties": true
+		},
+		"WorkLogKind": {
+			"type": "string",
+			"enum": [
+				"ask",
+				"answer",
+				"schedule",
+				"reply",
+				"crew_start",
+				"crew_report",
+				"crew_end",
+				"needs_you",
+				"resolved",
+				"done"
+			]
+		},
+		"WorkLogEntry": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/WorkLogKind"
+				},
+				"text": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"threadName": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"commits": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"answer": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"seq",
+				"time",
+				"kind",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"WorkContext": {
+			"type": "object",
+			"properties": {
+				"asks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/WorkLogEntry"
+					}
+				},
+				"briefs": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/WorkLogEntry"
+					}
+				},
+				"decisions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/WorkLogEntry"
+					}
+				},
+				"latest": {
+					"$ref": "#/$defs/WorkLogEntry"
+				}
+			},
+			"required": [
+				"asks",
+				"briefs",
+				"decisions"
+			],
+			"additionalProperties": true
+		},
+		"WorkEntry": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/WorkStatus"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"sources": {
+					"$ref": "#/$defs/WorkSources"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"context": {
+					"$ref": "#/$defs/WorkContext"
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"summary",
+				"status",
+				"updatedAt",
+				"sources"
+			],
+			"additionalProperties": true
+		},
+		"WorkSummary": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"recap": {
+					"type": "string"
+				},
+				"entries": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/WorkEntry"
+					}
+				},
+				"earlier": {
+					"type": "string"
+				},
+				"nextId": {
+					"type": "number"
+				},
+				"throughSeq": {
+					"type": "number"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"model": {
+					"type": "string"
+				},
+				"lastCostUsd": {
+					"type": "number"
+				},
+				"totalCostUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"captainId",
+				"entries",
+				"earlier",
+				"throughSeq",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"WorkRecentResult": {
+			"type": "object",
+			"properties": {
+				"summary": {
+					"$ref": "#/$defs/WorkSummary"
+				},
+				"pending": {
+					"type": "number"
+				},
+				"running": {
+					"type": "boolean"
+				},
+				"lastError": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"pending",
+				"running"
+			],
+			"additionalProperties": true
+		},
+		"TaskPlanItem": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"brief": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"$ref": "#/$defs/ModelRef"
+						}
+					]
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"blockedBy": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"parent": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"title",
+				"brief"
+			],
+			"additionalProperties": true
+		},
+		"TaskPlanParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"tasks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TaskPlanItem"
+					}
+				}
+			},
+			"required": [
+				"tasks"
+			],
+			"additionalProperties": true
+		},
+		"TaskStatus": {
+			"type": "string",
+			"enum": [
+				"pending",
+				"active",
+				"done",
+				"cancelled"
+			]
+		},
+		"TaskRun": {
+			"type": "object",
+			"properties": {
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"turns": {
+					"type": "number"
+				},
+				"costUsd": {
+					"type": "number"
+				},
+				"subscriptionUsd": {
+					"type": "number"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"done",
+						"cancelled"
+					]
+				},
+				"endedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"model",
+				"thinking",
+				"turns",
+				"costUsd",
+				"status",
+				"endedAt"
+			],
+			"additionalProperties": true
+		},
+		"TaskCreatedBy": {
+			"type": "string",
+			"enum": [
+				"captain",
+				"user",
+				"migration"
+			]
+		},
+		"Task": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"brief": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/TaskStatus"
+				},
+				"blockedBy": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"parent": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelRef"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"run": {
+					"$ref": "#/$defs/TaskRun"
+				},
+				"createdBy": {
+					"$ref": "#/$defs/TaskCreatedBy"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "string"
+				},
+				"endedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"captainId",
+				"title",
+				"brief",
+				"status",
+				"blockedBy",
+				"createdBy",
+				"createdAt",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"TaskPlanResult": {
+			"type": "object",
+			"properties": {
+				"tasks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Task"
+					}
+				},
+				"ready": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"keys": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"tasks",
+				"ready",
+				"keys"
+			],
+			"additionalProperties": true
+		},
+		"TaskUpdateParams": {
+			"type": "object",
+			"properties": {
+				"taskId": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"brief": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/CrewKind"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"$ref": "#/$defs/ModelRef"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"thinking": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ThinkingLevel"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"parent": {
+					"anyOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"addBlockedBy": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"removeBlockedBy": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"status": {
+					"$ref": "#/$defs/TaskStatus"
+				},
+				"outcome": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"taskId"
+			],
+			"additionalProperties": true
+		},
+		"TaskUpdateResult": {
+			"type": "object",
+			"properties": {
+				"task": {
+					"$ref": "#/$defs/Task"
+				},
+				"ready": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"task",
+				"ready"
+			],
+			"additionalProperties": true
+		},
+		"TaskListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"includeDone": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"TaskPhase": {
+			"type": "string",
+			"enum": [
+				"needs_input",
+				"failed",
+				"reported",
+				"stopped",
+				"running",
+				"ready",
+				"blocked",
+				"done",
+				"cancelled"
+			]
+		},
+		"TaskThreadInfo": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"needs": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"lastTurnAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": true
+		},
+		"TaskInfo": {
+			"type": "object",
+			"properties": {
+				"task": {
+					"$ref": "#/$defs/Task"
+				},
+				"phase": {
+					"$ref": "#/$defs/TaskPhase"
+				},
+				"waitingOn": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"dependents": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"thread": {
+					"$ref": "#/$defs/TaskThreadInfo"
+				}
+			},
+			"required": [
+				"task",
+				"phase",
+				"waitingOn",
+				"dependents"
+			],
+			"additionalProperties": true
+		},
+		"TaskListResult": {
+			"type": "object",
+			"properties": {
+				"tasks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TaskInfo"
+					}
+				}
+			},
+			"required": [
+				"tasks"
+			],
+			"additionalProperties": true
+		},
+		"TaskGetParams": {
+			"type": "object",
+			"properties": {
+				"taskId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"taskId"
+			],
+			"additionalProperties": true
+		},
+		"TaskGetResult": {
+			"type": "object",
+			"properties": {
+				"task": {
+					"$ref": "#/$defs/TaskInfo"
+				}
+			},
+			"required": [
+				"task"
+			],
+			"additionalProperties": true
+		},
+		"WorkSummarizeParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"WorkSummarizeResult": {
+			"type": "object",
+			"properties": {
+				"started": {
+					"type": "boolean"
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"started"
+			],
+			"additionalProperties": true
+		},
+		"NetworkReportParams": {
+			"type": "object",
+			"properties": {
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"error"
+			],
+			"additionalProperties": true
+		},
+		"NetworkReportResult": {
+			"type": "object",
+			"properties": {
+				"network": {
+					"$ref": "#/$defs/NetworkStatus"
+				}
+			},
+			"required": [
+				"network"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactKind": {
+			"type": "string",
+			"enum": [
+				"markdown",
+				"html",
+				"svg",
+				"mermaid",
+				"image"
+			]
+		},
+		"ArtifactPublishParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ArtifactKind"
+				},
+				"body": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"title",
+				"kind"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactVersion": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ArtifactKind"
+				},
+				"file": {
+					"type": "string"
+				},
+				"bytes": {
+					"type": "number"
+				},
+				"mimeType": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				},
+				"preview": {
+					"type": "string"
+				},
+				"previewFailed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"version",
+				"threadId",
+				"title",
+				"kind",
+				"file",
+				"bytes",
+				"mimeType",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
+		"Artifact": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/ArtifactKind"
+				},
+				"version": {
+					"type": "number"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"versions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ArtifactVersion"
+					}
+				}
+			},
+			"required": [
+				"id",
+				"captainId",
+				"threadId",
+				"title",
+				"kind",
+				"version",
+				"createdAt",
+				"updatedAt",
+				"versions"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactPublishResult": {
+			"type": "object",
+			"properties": {
+				"artifact": {
+					"$ref": "#/$defs/Artifact"
+				},
+				"version": {
+					"$ref": "#/$defs/ArtifactVersion"
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"artifact",
+				"version",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ArtifactListResult": {
+			"type": "object",
+			"properties": {
+				"artifacts": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Artifact"
+					}
+				}
+			},
+			"required": [
+				"artifacts"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactGetParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactGetResult": {
+			"type": "object",
+			"properties": {
+				"artifact": {
+					"$ref": "#/$defs/Artifact"
+				},
+				"version": {
+					"$ref": "#/$defs/ArtifactVersion"
+				},
+				"path": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"artifact",
+				"version",
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCommentsParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCommentAnchor": {
+			"type": "object",
+			"properties": {
+				"quote": {
+					"type": "string"
+				},
+				"prefix": {
+					"type": "string"
+				},
+				"suffix": {
+					"type": "string"
+				},
+				"start": {
+					"type": "number"
+				},
+				"line": {
+					"type": "number"
+				},
+				"headings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"quote",
+				"prefix",
+				"suffix",
+				"start",
+				"line"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCommentTarget": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"fallbackFrom": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"captainId"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactComment": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"anchor": {
+					"$ref": "#/$defs/ArtifactCommentAnchor"
+				},
+				"text": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"sentAt": {
+					"type": "string"
+				},
+				"sentTo": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				}
+			},
+			"required": [
+				"id",
+				"version",
+				"text",
+				"createdAt",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCommentsResult": {
+			"type": "object",
+			"properties": {
+				"comments": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ArtifactComment"
+					}
+				}
+			},
+			"required": [
+				"comments"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactSaveCommentParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"comment": {
+					"type": "object",
+					"properties": {
+						"id": {
+							"type": "string"
+						},
+						"version": {
+							"type": "number"
+						},
+						"anchor": {
+							"$ref": "#/$defs/ArtifactCommentAnchor"
+						},
+						"text": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"id",
+						"version",
+						"text"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"captainId",
+				"id",
+				"comment"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactSaveCommentResult": {
+			"type": "object",
+			"properties": {
+				"comment": {
+					"$ref": "#/$defs/ArtifactComment"
+				}
+			},
+			"required": [
+				"comment"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactDeleteCommentParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id",
+				"commentId"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactDeleteCommentResult": {
+			"type": "object",
+			"properties": {
+				"deleted": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"deleted"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactSendCommentsParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"commentIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"captainId",
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactSendCommentsResult": {
+			"type": "object",
+			"properties": {
+				"sent": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ArtifactComment"
+					}
+				},
+				"to": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"sent",
+				"to",
+				"delivery",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"OutputAddParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"OutputKind": {
+			"type": "string",
+			"enum": [
+				"report",
+				"artifact",
+				"file"
+			]
+		},
+		"OutputFile": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/OutputKind"
+				},
+				"title": {
+					"type": "string"
+				},
+				"artifactId": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"bytes": {
+					"type": "number"
+				},
+				"missing": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"path",
+				"threadId",
+				"kind",
+				"time"
+			],
+			"additionalProperties": true
+		},
+		"OutputAddResult": {
+			"type": "object",
+			"properties": {
+				"file": {
+					"$ref": "#/$defs/OutputFile"
+				}
+			},
+			"required": [
+				"file"
+			],
+			"additionalProperties": true
+		},
+		"OutputListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"OutputListResult": {
+			"type": "object",
+			"properties": {
+				"files": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/OutputFile"
+					}
+				}
+			},
+			"required": [
+				"files"
+			],
+			"additionalProperties": true
+		},
+		"HelmMethods": {
+			"type": "object",
+			"properties": {
+				"hello": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HelloParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HelloResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"status": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/StatusParams"
+						},
+						"result": {
+							"$ref": "#/$defs/StatusResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"config.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ConfigGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ConfigGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"shutdown": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ShutdownParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ShutdownResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.create": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainCreateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainCreateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.update": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainUpdateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.rename": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainRenameParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainRenameResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.archive": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainArchiveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainArchiveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.unarchive": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainUnarchiveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainUnarchiveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.delete": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainDeleteParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainDeleteResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"captain.send": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainSendParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainSendResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.start": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadStartParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadStartResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.read": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadReadParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadReadResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.send": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadSendParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadSendResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.stop": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadStopParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadStopResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.archive": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadArchiveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadArchiveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.release": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadReleaseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadReleaseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.reclaim": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadReclaimParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadReclaimResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"worktree.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/WorktreeListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/WorktreeListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"worktree.remove": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/WorktreeRemoveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/WorktreeRemoveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"crew.report": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CrewReportParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CrewReportResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"crew.ask": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CrewAskParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CrewAskResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"digest.set": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestSetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestSetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"digest.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"digest.needsYou": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestNeedsYouParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestNeedsYouResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"digest.done": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestDoneParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestDoneResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"digest.deployment": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestDeploymentParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestDeploymentResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"needsYou.answer": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NeedsYouAnswerParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NeedsYouAnswerResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"needsYou.history": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NeedsYouHistoryParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NeedsYouHistoryResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"command.propose": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CommandProposeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CommandProposeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"command.run": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CommandRunParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CommandRunResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"command.cancel": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CommandCancelParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CommandCancelResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"command.decline": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CommandDeclineParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CommandDeclineResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"schedule.set": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ScheduleSetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ScheduleSetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"schedule.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ScheduleListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ScheduleListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"schedule.cancel": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ScheduleCancelParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ScheduleCancelResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"events.subscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/EventsSubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/EventsSubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"events.unsubscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/EventsUnsubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/EventsUnsubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"routing.log": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/RoutingLogParams"
+						},
+						"result": {
+							"$ref": "#/$defs/RoutingLogResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"routing.correct": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/RoutingCorrectParams"
+						},
+						"result": {
+							"$ref": "#/$defs/RoutingCorrectResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"routing.recent": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/RoutingRecentParams"
+						},
+						"result": {
+							"$ref": "#/$defs/RoutingRecentResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"routing.suggest": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/RoutingSuggestParams"
+						},
+						"result": {
+							"$ref": "#/$defs/RoutingSuggestResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.state": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchStateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchStateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.open": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchOpenParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchOpenResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.send": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchSendParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchSendResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.read": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchReadParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchReadResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.abort": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchAbortParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchAbortResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.respond": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchRespondParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchRespondResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.new": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchNewParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchNewResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.stop": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchStopParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchStopResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.subscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchSubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchSubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"dispatch.unsubscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchUnsubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchUnsubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"settings.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"settings.setProjectsRoot": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsSetProjectsRootParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"settings.setCredentials": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsSetCredentialsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsSetCredentialsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.create": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterCreateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterCreateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.update": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterUpdateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.delete": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterDeleteParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterDeleteResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.setDefault": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterSetDefaultParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterSetDefaultResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.setCredentials": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterSetCredentialsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterSetCredentialsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"charter.login": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CharterLoginParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CharterLoginResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"daemon.restart": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DaemonRestartParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DaemonRestartResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"activity.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ActivityGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ActivityGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"activity.subscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ActivitySubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ActivitySubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"activity.unsubscribe": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ActivityUnsubscribeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ActivityUnsubscribeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"usage.summary": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/UsageSummaryParams"
+						},
+						"result": {
+							"$ref": "#/$defs/UsageSummaryResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"usage.limits": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/UsageLimitsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/UsageLimitsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"history.search": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HistorySearchParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HistorySearchResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"history.read": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HistoryReadParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HistoryReadResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"history.stats": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HistoryStatsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HistoryStatsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"history.rebuild": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HistoryRebuildParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HistoryRebuildResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"work.recent": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/WorkRecentParams"
+						},
+						"result": {
+							"$ref": "#/$defs/WorkRecentResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.plan": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskPlanParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskPlanResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.update": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskUpdateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"work.summarize": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/WorkSummarizeParams"
+						},
+						"result": {
+							"$ref": "#/$defs/WorkSummarizeResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"network.report": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NetworkReportParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NetworkReportResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.publish": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactPublishParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactPublishResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.comments": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactCommentsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactCommentsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.saveComment": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactSaveCommentParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactSaveCommentResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.deleteComment": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactDeleteCommentParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactDeleteCommentResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.sendComments": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactSendCommentsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactSendCommentsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"output.add": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/OutputAddParams"
+						},
+						"result": {
+							"$ref": "#/$defs/OutputAddResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"output.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/OutputListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/OutputListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"hello",
+				"status",
+				"config.get",
+				"shutdown",
+				"captain.create",
+				"captain.list",
+				"captain.get",
+				"captain.update",
+				"captain.rename",
+				"captain.archive",
+				"captain.unarchive",
+				"captain.delete",
+				"captain.send",
+				"thread.start",
+				"thread.list",
+				"thread.get",
+				"thread.read",
+				"thread.send",
+				"thread.stop",
+				"thread.archive",
+				"thread.release",
+				"thread.reclaim",
+				"worktree.list",
+				"worktree.remove",
+				"crew.report",
+				"crew.ask",
+				"digest.set",
+				"digest.get",
+				"digest.needsYou",
+				"digest.done",
+				"digest.deployment",
+				"needsYou.answer",
+				"needsYou.history",
+				"command.propose",
+				"command.run",
+				"command.cancel",
+				"command.decline",
+				"schedule.set",
+				"schedule.list",
+				"schedule.cancel",
+				"events.subscribe",
+				"events.unsubscribe",
+				"routing.log",
+				"routing.correct",
+				"routing.recent",
+				"routing.suggest",
+				"dispatch.state",
+				"dispatch.open",
+				"dispatch.send",
+				"dispatch.read",
+				"dispatch.abort",
+				"dispatch.respond",
+				"dispatch.new",
+				"dispatch.stop",
+				"dispatch.subscribe",
+				"dispatch.unsubscribe",
+				"settings.get",
+				"settings.setProjectsRoot",
+				"settings.setCredentials",
+				"charter.list",
+				"charter.create",
+				"charter.update",
+				"charter.delete",
+				"charter.setDefault",
+				"charter.setCredentials",
+				"charter.login",
+				"daemon.restart",
+				"activity.get",
+				"activity.subscribe",
+				"activity.unsubscribe",
+				"usage.summary",
+				"usage.limits",
+				"history.search",
+				"history.read",
+				"history.stats",
+				"history.rebuild",
+				"work.recent",
+				"task.plan",
+				"task.update",
+				"task.list",
+				"task.get",
+				"work.summarize",
+				"network.report",
+				"artifact.publish",
+				"artifact.list",
+				"artifact.get",
+				"artifact.comments",
+				"artifact.saveComment",
+				"artifact.deleteComment",
+				"artifact.sendComments",
+				"output.add",
+				"output.list"
+			],
+			"additionalProperties": true
+		},
+		"DaemonStartedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"daemon.started"
+					]
+				},
+				"pid": {
+					"type": "number"
+				},
+				"version": {
+					"type": "string"
+				},
+				"interrupted": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"resumed": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"pid",
+				"version",
+				"interrupted"
+			],
+			"additionalProperties": true
+		},
+		"DaemonStoppingEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"daemon.stopping"
+					]
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"reason"
+			],
+			"additionalProperties": true
+		},
+		"DaemonRestartEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"daemon.restart"
+					]
+				},
+				"phase": {
+					"type": "string",
+					"enum": [
+						"scheduled",
+						"waiting",
+						"draining",
+						"pausing",
+						"cancelled",
+						"restarting"
+					]
+				},
+				"pending": {
+					"$ref": "#/$defs/PendingRestart"
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"phase",
+				"reason"
+			],
+			"additionalProperties": true
+		},
+		"CaptainChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"captain.changed"
+					]
+				},
+				"change": {
+					"type": "string",
+					"enum": [
+						"created",
+						"updated",
+						"archived",
+						"unarchived",
+						"deleted"
+					]
+				},
+				"captain": {
+					"$ref": "#/$defs/Captain"
+				},
+				"renamedFrom": {
+					"type": "object",
+					"properties": {
+						"name": {
+							"type": "string"
+						},
+						"alias": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"name"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"change",
+				"captain"
+			],
+			"additionalProperties": true
+		},
+		"CaptainMessageEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"captain.message"
+					]
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"source": {
+					"type": "string",
+					"enum": [
+						"user",
+						"schedule",
+						"report",
+						"system"
+					]
+				},
+				"mode": {
+					"$ref": "#/$defs/DeliveryMode"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"messageId",
+				"text",
+				"source",
+				"mode",
+				"delivery"
+			],
+			"additionalProperties": true
+		},
+		"CaptainReplyEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"captain.reply"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"inReplyToUser": {
+					"type": "boolean"
+				},
+				"inReplyTo": {
+					"type": "string"
+				},
+				"inReplyToAll": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"needsYouChanged": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"text",
+				"inReplyToUser",
+				"needsYouChanged"
+			],
+			"additionalProperties": true
+		},
+		"ThreadCreatedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.created"
+					]
+				},
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadStateEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.state"
+					]
+				},
+				"state": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"prev": {
+					"$ref": "#/$defs/ThreadState"
+				},
+				"needs": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"restart": {
+					"type": "string",
+					"enum": [
+						"paused",
+						"resumed"
+					]
+				},
+				"networkWait": {
+					"type": "string",
+					"enum": [
+						"waiting",
+						"resumed"
+					]
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"state",
+				"prev"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReplyEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.reply"
+					]
+				},
+				"role": {
+					"type": "string",
+					"enum": [
+						"captain",
+						"crew"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"aborted": {
+					"type": "boolean"
+				},
+				"usage": {
+					"$ref": "#/$defs/ThreadUsage"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"role",
+				"text",
+				"aborted",
+				"usage"
+			],
+			"additionalProperties": true
+		},
+		"ThreadReportEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.report"
+					]
+				},
+				"title": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"title",
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"ThreadArchivedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.archived"
+					]
+				},
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"DigestChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"digest.changed"
+					]
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"needsYouChanged": {
+					"type": "boolean"
+				},
+				"resolved": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/NeedsYouRecord"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"digest",
+				"needsYouChanged"
+			],
+			"additionalProperties": true
+		},
+		"TaskChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"task.changed"
+					]
+				},
+				"tasks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Task"
+					}
+				},
+				"ready": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"tasks"
+			],
+			"additionalProperties": true
+		},
+		"ScheduleFiredEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"schedule.fired"
+					]
+				},
+				"schedule": {
+					"$ref": "#/$defs/Schedule"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"schedule"
+			],
+			"additionalProperties": true
+		},
+		"SettingsChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"settings.changed"
+					]
+				},
+				"fields": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"fields"
+			],
+			"additionalProperties": true
+		},
+		"ReloadParts": {
+			"type": "object",
+			"properties": {
+				"daemon": {
+					"type": "boolean"
+				},
+				"extension": {
+					"type": "boolean"
+				},
+				"app": {
+					"type": "boolean"
+				},
+				"deps": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"daemon",
+				"extension",
+				"app",
+				"deps"
+			],
+			"additionalProperties": true
+		},
+		"DevReloadEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"dev.reload"
+					]
+				},
+				"phase": {
+					"type": "string",
+					"enum": [
+						"ready",
+						"deps_failed",
+						"app_building",
+						"app_installed",
+						"app_failed",
+						"restart_pending",
+						"restarting"
+					]
+				},
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"parts": {
+					"$ref": "#/$defs/ReloadParts"
+				},
+				"text": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"waitingFor": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"phase",
+				"from",
+				"to",
+				"parts",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"WorkChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"work.changed"
+					]
+				},
+				"updatedAt": {
+					"type": "string"
+				},
+				"entries": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"updatedAt",
+				"entries"
+			],
+			"additionalProperties": true
+		},
+		"NetworkChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"network.changed"
+					]
+				},
+				"network": {
+					"$ref": "#/$defs/NetworkStatus"
+				},
+				"offlineSince": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"network"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactPublishedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"artifact.published"
+					]
+				},
+				"artifact": {
+					"$ref": "#/$defs/Artifact"
+				},
+				"version": {
+					"$ref": "#/$defs/ArtifactVersion"
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"artifact",
+				"version",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactPreviewEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"artifact.preview"
+					]
+				},
+				"artifactId": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"preview": {
+					"type": "string"
+				},
+				"failed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"artifactId",
+				"version"
+			],
+			"additionalProperties": true
+		},
+		"OutputAddedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"output.added"
+					]
+				},
+				"file": {
+					"$ref": "#/$defs/OutputFile"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"file"
+			],
+			"additionalProperties": true
+		},
+		"CommandChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"command.changed"
+					]
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"phase": {
+					"type": "string",
+					"enum": [
+						"proposed",
+						"started",
+						"ended",
+						"declined",
+						"cancelled"
+					]
+				},
+				"command": {
+					"$ref": "#/$defs/CommandProposal"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"itemId",
+				"phase",
+				"command"
+			],
+			"additionalProperties": true
+		},
+		"HelmEvent": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/DaemonStartedEvent"
+				},
+				{
+					"$ref": "#/$defs/DaemonStoppingEvent"
+				},
+				{
+					"$ref": "#/$defs/DaemonRestartEvent"
+				},
+				{
+					"$ref": "#/$defs/CaptainChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/CaptainMessageEvent"
+				},
+				{
+					"$ref": "#/$defs/CaptainReplyEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadCreatedEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadStateEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadReplyEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadReportEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadArchivedEvent"
+				},
+				{
+					"$ref": "#/$defs/DigestChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/TaskChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/ScheduleFiredEvent"
+				},
+				{
+					"$ref": "#/$defs/SettingsChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/DevReloadEvent"
+				},
+				{
+					"$ref": "#/$defs/WorkChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/NetworkChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/ArtifactPublishedEvent"
+				},
+				{
+					"$ref": "#/$defs/ArtifactPreviewEvent"
+				},
+				{
+					"$ref": "#/$defs/OutputAddedEvent"
+				},
+				{
+					"$ref": "#/$defs/CommandChangedEvent"
+				}
+			]
+		},
+		"EventNotificationParams": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				},
+				"event": {
+					"$ref": "#/$defs/HelmEvent"
+				}
+			},
+			"required": [
+				"subscriptionId",
+				"event"
+			],
+			"additionalProperties": true
+		},
+		"DispatchEvent": {
+			"anyOf": [
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"state"
+							]
+						},
+						"state": {
+							"$ref": "#/$defs/DispatchHostState"
+						}
+					},
+					"required": [
+						"type",
+						"state"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"changed"
+							]
+						},
+						"sessionFile": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"type"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"stream"
+							]
+						},
+						"text": {
+							"type": "string"
+						},
+						"thinking": {
+							"type": "string"
+						},
+						"done": {
+							"type": "boolean"
+						}
+					},
+					"required": [
+						"type",
+						"text"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"tool"
+							]
+						},
+						"name": {
+							"type": "string"
+						},
+						"phase": {
+							"type": "string",
+							"enum": [
+								"start",
+								"end"
+							]
+						},
+						"isError": {
+							"type": "boolean"
+						}
+					},
+					"required": [
+						"type",
+						"name",
+						"phase"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"notice"
+							]
+						},
+						"notice": {
+							"$ref": "#/$defs/DispatchNotice"
+						}
+					},
+					"required": [
+						"type",
+						"notice"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"status"
+							]
+						},
+						"key": {
+							"type": "string"
+						},
+						"text": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"type",
+						"key"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"dialog"
+							]
+						},
+						"dialog": {
+							"$ref": "#/$defs/DispatchDialog"
+						}
+					},
+					"required": [
+						"type",
+						"dialog"
+					],
+					"additionalProperties": true
+				},
+				{
+					"type": "object",
+					"properties": {
+						"type": {
+							"type": "string",
+							"enum": [
+								"dialogClosed"
+							]
+						},
+						"id": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"type",
+						"id"
+					],
+					"additionalProperties": true
+				}
+			]
+		},
+		"DispatchEventNotificationParams": {
+			"type": "object",
+			"properties": {
+				"subscriptionId": {
+					"type": "string"
+				},
+				"event": {
+					"$ref": "#/$defs/DispatchEvent"
+				}
+			},
+			"required": [
+				"subscriptionId",
+				"event"
+			],
+			"additionalProperties": true
+		},
+		"JsonRpcId": {
+			"anyOf": [
+				{
+					"type": "string"
+				},
+				{
+					"type": "number"
+				}
+			]
+		},
+		"JsonRpcRequest": {
+			"type": "object",
+			"properties": {
+				"jsonrpc": {
+					"type": "string",
+					"enum": [
+						"2.0"
+					]
+				},
+				"id": {
+					"$ref": "#/$defs/JsonRpcId"
+				},
+				"method": {
+					"type": "string"
+				},
+				"params": {}
+			},
+			"required": [
+				"jsonrpc",
+				"id",
+				"method"
+			],
+			"additionalProperties": true
+		},
+		"JsonRpcNotification": {
+			"type": "object",
+			"properties": {
+				"jsonrpc": {
+					"type": "string",
+					"enum": [
+						"2.0"
+					]
+				},
+				"method": {
+					"type": "string"
+				},
+				"params": {}
+			},
+			"required": [
+				"jsonrpc",
+				"method"
+			],
+			"additionalProperties": true
+		},
+		"JsonRpcSuccess": {
+			"type": "object",
+			"properties": {
+				"jsonrpc": {
+					"type": "string",
+					"enum": [
+						"2.0"
+					]
+				},
+				"id": {
+					"$ref": "#/$defs/JsonRpcId"
+				},
+				"result": {}
+			},
+			"required": [
+				"jsonrpc",
+				"id",
+				"result"
+			],
+			"additionalProperties": true
+		},
+		"HelmErrorShape": {
+			"type": "object",
+			"properties": {
+				"code": {
+					"type": "number"
+				},
+				"message": {
+					"type": "string"
+				},
+				"data": {}
+			},
+			"required": [
+				"code",
+				"message"
+			],
+			"additionalProperties": true
+		},
+		"JsonRpcFailure": {
+			"type": "object",
+			"properties": {
+				"jsonrpc": {
+					"type": "string",
+					"enum": [
+						"2.0"
+					]
+				},
+				"id": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/JsonRpcId"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"error": {
+					"$ref": "#/$defs/HelmErrorShape"
+				}
+			},
+			"required": [
+				"jsonrpc",
+				"id",
+				"error"
+			],
+			"additionalProperties": true
+		},
+		"JsonRpcResponse": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/JsonRpcSuccess"
+				},
+				{
+					"$ref": "#/$defs/JsonRpcFailure"
+				}
+			]
+		},
+		"JsonRpcMessage": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/JsonRpcRequest"
+				},
+				{
+					"$ref": "#/$defs/JsonRpcNotification"
+				},
+				{
+					"$ref": "#/$defs/JsonRpcResponse"
+				}
+			]
+		},
+		"CompactionRoleFile": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"model": {
+					"type": "string"
+				},
+				"startTokens": {
+					"type": "number"
+				},
+				"swapTokens": {
+					"type": "number"
+				},
+				"keepRecentTokens": {
+					"type": "number"
+				},
+				"idleCompactMinutes": {
+					"type": "number"
+				},
+				"idleCompactMinTokens": {
+					"type": "number"
+				}
+			},
+			"additionalProperties": true
+		},
+		"CompactionConfigFile": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"model": {
+					"type": "string"
+				},
+				"keepRecentTokens": {
+					"type": "number"
+				},
+				"maxFailures": {
+					"type": "number"
+				},
+				"waitSeconds": {
+					"type": "number"
+				},
+				"captain": {
+					"$ref": "#/$defs/CompactionRoleFile"
+				},
+				"crew": {
+					"$ref": "#/$defs/CompactionRoleFile"
+				},
+				"dispatch": {
+					"$ref": "#/$defs/CompactionRoleFile"
+				}
+			},
+			"additionalProperties": true
+		},
+		"HelmConfigFile": {
+			"type": "object",
+			"properties": {
+				"models": {
+					"type": "object",
+					"properties": {
+						"dispatch": {
+							"type": "string"
+						},
+						"captain": {
+							"type": "string"
+						},
+						"crew": {
+							"type": "object",
+							"properties": {
+								"coding": {
+									"type": "string"
+								},
+								"simple": {
+									"type": "string"
+								},
+								"trivial": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": true
+						},
+						"crewAllowed": {
+							"type": "array"
+						},
+						"dispatchThinking": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				},
+				"router": {
+					"type": "object",
+					"properties": {
+						"classifiers": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"minConfidence": {
+							"type": "number"
+						},
+						"minMargin": {
+							"type": "number"
+						},
+						"timeoutMs": {
+							"type": "number"
+						},
+						"maxCorrections": {
+							"type": "number"
+						},
+						"splitMinScore": {
+							"type": "number"
+						},
+						"mode": {
+							"type": "string"
+						},
+						"model": {
+							"type": "string"
+						},
+						"suggestTimeoutMs": {
+							"type": "number"
+						},
+						"stickyMinutes": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"limits": {
+					"type": "object",
+					"properties": {
+						"maxRunningThreads": {
+							"type": "number"
+						},
+						"maxCrewPerCaptain": {
+							"type": "number"
+						},
+						"idleStopSeconds": {
+							"type": "number"
+						},
+						"turnTimeoutMinutes": {
+							"type": "number"
+						},
+						"stallMinutes": {
+							"type": "number"
+						},
+						"toolCallAlertMinutes": {
+							"type": "number"
+						},
+						"reapLeftovers": {
+							"type": "boolean"
+						}
+					},
+					"additionalProperties": true
+				},
+				"digest": {
+					"type": "object",
+					"properties": {
+						"widgetLines": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"attachments": {
+					"type": "object",
+					"properties": {
+						"maxImages": {
+							"type": "number"
+						},
+						"maxImageBytes": {
+							"type": "number"
+						},
+						"maxTotalBytes": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"pi": {
+					"type": "object",
+					"properties": {
+						"command": {
+							"type": "string"
+						},
+						"extraArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"captainArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewArgs": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewExcludeTools": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"crewExcludeSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"cacheRetention": {
+							"type": "object",
+							"properties": {
+								"captain": {
+									"$ref": "#/$defs/CacheRetention"
+								},
+								"crew": {
+									"$ref": "#/$defs/CacheRetention"
+								},
+								"dispatch": {
+									"$ref": "#/$defs/CacheRetention"
+								}
+							},
+							"additionalProperties": true
+						}
+					},
+					"additionalProperties": true
+				},
+				"compaction": {
+					"$ref": "#/$defs/CompactionConfigFile"
+				},
+				"recentWork": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"model": {
+							"type": "string"
+						},
+						"minIntervalMinutes": {
+							"type": "number"
+						},
+						"maxEntries": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"projects": {
+					"type": "object",
+					"properties": {
+						"root": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				},
+				"cloudflare": {
+					"type": "object",
+					"properties": {
+						"oauth": {
+							"type": "object",
+							"properties": {
+								"clientId": {
+									"type": "string"
+								},
+								"scopes": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
+								},
+								"redirectUri": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": true
+						}
+					},
+					"additionalProperties": true
+				},
+				"daemon": {
+					"type": "object",
+					"properties": {
+						"restartGraceMinutes": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"dev": {
+					"type": "object",
+					"properties": {
+						"liveReload": {
+							"type": "boolean"
+						},
+						"branch": {
+							"type": "string"
+						},
+						"settleSeconds": {
+							"type": "number"
+						},
+						"quietSeconds": {
+							"type": "number"
+						},
+						"restartMode": {
+							"$ref": "#/$defs/RestartMode"
+						},
+						"appInstall": {
+							"type": "boolean"
+						},
+						"appInstallCommand": {
+							"type": "string"
+						},
+						"installCommand": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				}
+			},
+			"additionalProperties": true
+		},
+		"HelmProtocol": {
+			"type": "object",
+			"properties": {
+				"methods": {
+					"$ref": "#/$defs/HelmMethods"
+				},
+				"eventNotification": {
+					"$ref": "#/$defs/EventNotificationParams"
+				},
+				"event": {
+					"$ref": "#/$defs/HelmEvent"
+				},
+				"dispatchEventNotification": {
+					"$ref": "#/$defs/DispatchEventNotificationParams"
+				},
+				"jsonRpc": {
+					"$ref": "#/$defs/JsonRpcMessage"
+				},
+				"error": {
+					"$ref": "#/$defs/HelmErrorShape"
+				},
+				"records": {
+					"type": "object",
+					"properties": {
+						"config": {
+							"$ref": "#/$defs/HelmConfigFile"
+						},
+						"captain": {
+							"$ref": "#/$defs/Captain"
+						},
+						"thread": {
+							"$ref": "#/$defs/Thread"
+						},
+						"task": {
+							"$ref": "#/$defs/Task"
+						},
+						"digest": {
+							"$ref": "#/$defs/Digest"
+						},
+						"needsYou": {
+							"$ref": "#/$defs/NeedsYouRecord"
+						},
+						"schedule": {
+							"$ref": "#/$defs/Schedule"
+						},
+						"routing": {
+							"$ref": "#/$defs/RoutingRecord"
+						},
+						"artifact": {
+							"$ref": "#/$defs/Artifact"
+						},
+						"output": {
+							"$ref": "#/$defs/OutputFile"
+						},
+						"workLog": {
+							"$ref": "#/$defs/WorkLogEntry"
+						},
+						"workSummary": {
+							"$ref": "#/$defs/WorkSummary"
+						}
+					},
+					"required": [
+						"config",
+						"captain",
+						"thread",
+						"task",
+						"digest",
+						"needsYou",
+						"schedule",
+						"routing",
+						"artifact",
+						"output",
+						"workLog",
+						"workSummary"
+					],
+					"additionalProperties": true
+				}
+			},
+			"required": [
+				"methods",
+				"eventNotification",
+				"event",
+				"dispatchEventNotification",
+				"jsonRpc",
+				"error",
+				"records"
+			],
+			"additionalProperties": true
+		}
+	}
+}

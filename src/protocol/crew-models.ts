@@ -31,7 +31,7 @@ export { CrewModelChoice, CrewModelPrice };
 export const AllowedCrewModel = MutableStruct({
 	...CrewModelChoice.fields,
 	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(CrewKind))),
-});
+}).annotate({ identifier: "AllowedCrewModel" });
 export interface AllowedCrewModel extends Schema.Schema.Type<typeof AllowedCrewModel> {}
 
 /** The order of thinking levels (off = 0). */

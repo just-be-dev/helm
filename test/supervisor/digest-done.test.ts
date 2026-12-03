@@ -75,7 +75,7 @@ describe("digest.done", () => {
 		assert.equal(resolved.digest.done.length, DIGEST_DONE_MAX);
 
 		await assert.rejects(captain.request("digest.done", { add: { text: " " } } as never), /add.text is required/);
-		await assert.rejects(captain.request("digest.done", {} as never), /add is required/);
+		await assert.rejects(captain.request("digest.done", {} as never), /digest\.done: Missing key\n {2}at \["add"\]/);
 	});
 
 	// (The digest_set tool keeps lists it is not given; see test/captain/captain.test.ts.)

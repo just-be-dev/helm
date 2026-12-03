@@ -16,7 +16,7 @@ import { MutableStruct } from "./schema.ts";
 
 /** What a history row holds. `summary` (compaction summaries) is left out of searches by default. */
 export const HISTORY_KINDS = ["user", "assistant", "tool_call", "tool_result", "summary"] as const;
-export const HistoryKind = Schema.Literals(HISTORY_KINDS);
+export const HistoryKind = Schema.Literals(HISTORY_KINDS).annotate({ identifier: "HistoryKind" });
 export type HistoryKind = typeof HistoryKind.Type;
 
 export function isHistoryKind(value: unknown): value is HistoryKind {
@@ -42,7 +42,7 @@ export const HistorySearchParams = MutableStruct({
 	limit: Schema.optionalKey(Schema.Finite),
 	/** At most this many hits from one thread. Default 3; 0 for no cap. */
 	perThread: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "HistorySearchParams" });
 export interface HistorySearchParams extends Schema.Schema.Type<typeof HistorySearchParams> {}
 
 export const HistoryHit = MutableStruct({
@@ -58,7 +58,7 @@ export const HistoryHit = MutableStruct({
 	time: Schema.String,
 	/** Matching text around the hit, the hit words in «». */
 	snippet: Schema.String,
-});
+}).annotate({ identifier: "HistoryHit" });
 export interface HistoryHit extends Schema.Schema.Type<typeof HistoryHit> {}
 
 export const HistorySearchResult = MutableStruct({
@@ -69,7 +69,7 @@ export const HistorySearchResult = MutableStruct({
 	rewrittenQuery: Schema.optionalKey(Schema.String),
 	/** Session files the index has not caught up with yet (backfill running). */
 	pending: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "HistorySearchResult" });
 export interface HistorySearchResult extends Schema.Schema.Type<typeof HistorySearchResult> {}
 
 export const HistoryReadParams = MutableStruct({
@@ -81,7 +81,7 @@ export const HistoryReadParams = MutableStruct({
 	after: Schema.optionalKey(Schema.Finite),
 	/** Each entry's text is cut to this many characters. Default 2000. */
 	maxChars: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "HistoryReadParams" });
 export interface HistoryReadParams extends Schema.Schema.Type<typeof HistoryReadParams> {}
 
 export const HistoryReadResult = MutableStruct({
@@ -95,10 +95,10 @@ export const HistoryReadResult = MutableStruct({
 	/** More entries exist before `firstRef` / after `lastRef`. */
 	moreBefore: Schema.Boolean,
 	moreAfter: Schema.Boolean,
-});
+}).annotate({ identifier: "HistoryReadResult" });
 export interface HistoryReadResult extends Schema.Schema.Type<typeof HistoryReadResult> {}
 
-export const HistoryStatsParams = MutableStruct({});
+export const HistoryStatsParams = MutableStruct({}).annotate({ identifier: "HistoryStatsParams" });
 export type HistoryStatsParams = typeof HistoryStatsParams.Type;
 
 export const HistoryStatsResult = MutableStruct({
@@ -119,14 +119,14 @@ export const HistoryStatsResult = MutableStruct({
 	/** The last completed full pass. */
 	lastScanAt: Schema.optionalKey(Schema.String),
 	lastScanMs: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "HistoryStatsResult" });
 export interface HistoryStatsResult extends Schema.Schema.Type<typeof HistoryStatsResult> {}
 
-export const HistoryRebuildParams = MutableStruct({});
+export const HistoryRebuildParams = MutableStruct({}).annotate({ identifier: "HistoryRebuildParams" });
 export type HistoryRebuildParams = typeof HistoryRebuildParams.Type;
 
 export const HistoryRebuildResult = MutableStruct({
 	/** The rebuild runs in the background; `history.stats` shows progress (`pending`). */
 	started: Schema.Boolean,
-});
+}).annotate({ identifier: "HistoryRebuildResult" });
 export interface HistoryRebuildResult extends Schema.Schema.Type<typeof HistoryRebuildResult> {}

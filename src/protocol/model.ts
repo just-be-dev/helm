@@ -12,7 +12,9 @@ import { ImageRef } from "./attachments.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
-export const ThinkingLevel = Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export const ThinkingLevel = Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).annotate({
+	identifier: "ThinkingLevel",
+});
 export type ThinkingLevel = typeof ThinkingLevel.Type;
 export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -20,7 +22,7 @@ export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low
 export const ModelRef = MutableStruct({
 	provider: Schema.String,
 	id: Schema.String,
-});
+}).annotate({ identifier: "ModelRef" });
 export interface ModelRef extends Schema.Schema.Type<typeof ModelRef> {}
 
 /** Which model a captain uses for each kind of crew work. */
@@ -28,20 +30,20 @@ export const CrewModelPolicy = MutableStruct({
 	coding: ModelRef,
 	simple: ModelRef,
 	trivial: ModelRef,
-});
+}).annotate({ identifier: "CrewModelPolicy" });
 export interface CrewModelPolicy extends Schema.Schema.Type<typeof CrewModelPolicy> {}
 
-export const CrewKind = Schema.Literals(["coding", "simple", "trivial"]);
+export const CrewKind = Schema.Literals(["coding", "simple", "trivial"]).annotate({ identifier: "CrewKind" });
 export type CrewKind = typeof CrewKind.Type;
 export const CREW_KINDS: readonly CrewKind[] = ["coding", "simple", "trivial"];
 
 /** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `dispatch` also hosts the UI. */
-export const HelmRole = Schema.Literals(["dispatch", "captain", "crew", "cli"]);
+export const HelmRole = Schema.Literals(["dispatch", "captain", "crew", "cli"]).annotate({ identifier: "HelmRole" });
 export type HelmRole = typeof HelmRole.Type;
 export const HELM_ROLES: readonly HelmRole[] = ["dispatch", "captain", "crew", "cli"];
 
 /** Roles the Pi extension can run in (`HELM_ROLE`). */
-export const ExtensionRole = Schema.Literals(["dispatch", "captain", "crew"]);
+export const ExtensionRole = Schema.Literals(["dispatch", "captain", "crew"]).annotate({ identifier: "ExtensionRole" });
 export type ExtensionRole = typeof ExtensionRole.Type;
 
 /**
@@ -52,7 +54,7 @@ export type ExtensionRole = typeof ExtensionRole.Type;
 export const LEGACY_ROLE_ALIASES = { bridge: "dispatch" } as const satisfies Record<string, HelmRole>;
 export const LegacyHelmRole = Schema.Literals(
 	Object.keys(LEGACY_ROLE_ALIASES) as Array<keyof typeof LEGACY_ROLE_ALIASES>,
-);
+).annotate({ identifier: "LegacyHelmRole" });
 export type LegacyHelmRole = typeof LegacyHelmRole.Type;
 
 /** The legacy name an older helmd knows a role by (`dispatch` → `bridge`), if any. */
@@ -99,7 +101,7 @@ export const ThreadState = Schema.Literals([
 	"error",
 	"stopped",
 	"archived",
-]);
+]).annotate({ identifier: "ThreadState" });
 export type ThreadState = typeof ThreadState.Type;
 export const THREAD_STATES: readonly ThreadState[] = [
 	"idle",
@@ -111,13 +113,13 @@ export const THREAD_STATES: readonly ThreadState[] = [
 	"archived",
 ];
 
-export const CaptainState = Schema.Literals(["active", "archived"]);
+export const CaptainState = Schema.Literals(["active", "archived"]).annotate({ identifier: "CaptainState" });
 export type CaptainState = typeof CaptainState.Type;
 
 /** Per-captain overrides of the global `limits` config. */
 export const CaptainLimits = MutableStruct({
 	maxCrew: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "CaptainLimits" });
 export interface CaptainLimits extends Schema.Schema.Type<typeof CaptainLimits> {}
 
 /** USD per million tokens. */
@@ -126,7 +128,7 @@ export const CrewModelPrice = MutableStruct({
 	output: Schema.Finite,
 	cacheRead: Schema.optionalKey(Schema.Finite),
 	cacheWrite: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "CrewModelPrice" });
 export interface CrewModelPrice extends Schema.Schema.Type<typeof CrewModelPrice> {}
 
 /** One entry of an allowlist. */
@@ -138,11 +140,13 @@ export const CrewModelChoice = MutableStruct({
 	goodFor: Schema.optionalKey(Schema.String),
 	/** Fallback price when Pi's model registry does not know the model. */
 	price: Schema.optionalKey(CrewModelPrice),
-});
+}).annotate({ identifier: "CrewModelChoice" });
 export interface CrewModelChoice extends Schema.Schema.Type<typeof CrewModelChoice> {}
 
 /** How a captain got its charter. */
-export const CharterChoiceBy = Schema.Literals(["user", "classifier", "default"]);
+export const CharterChoiceBy = Schema.Literals(["user", "classifier", "default"]).annotate({
+	identifier: "CharterChoiceBy",
+});
 export type CharterChoiceBy = typeof CharterChoiceBy.Type;
 
 /** Recorded on the captain: how its charter was chosen and why. */
@@ -151,7 +155,7 @@ export const CharterChoice = MutableStruct({
 	/** Plain words, e.g. "classifier: Personal 0.86 (personal side project)". */
 	reason: Schema.String,
 	at: Schema.String,
-});
+}).annotate({ identifier: "CharterChoice" });
 export interface CharterChoice extends Schema.Schema.Type<typeof CharterChoice> {}
 
 export const Captain = MutableStruct({
@@ -194,7 +198,7 @@ export const Captain = MutableStruct({
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
 	archivedAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "Captain" });
 export interface Captain extends Schema.Schema.Type<typeof Captain> {}
 
 export const ThreadUsage = MutableStruct({
@@ -208,7 +212,7 @@ export const ThreadUsage = MutableStruct({
 	costUsd: Schema.Finite,
 	/** Part of `costUsd` covered by a subscription login (not billed). Absent: none, or an older helmd. */
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "ThreadUsage" });
 export interface ThreadUsage extends Schema.Schema.Type<typeof ThreadUsage> {}
 
 export const WorktreeInfo = MutableStruct({
@@ -217,7 +221,7 @@ export const WorktreeInfo = MutableStruct({
 	baseBranch: Schema.String,
 	/** Root of the repository the worktree was created from. */
 	repo: Schema.String,
-});
+}).annotate({ identifier: "WorktreeInfo" });
 export interface WorktreeInfo extends Schema.Schema.Type<typeof WorktreeInfo> {}
 
 export const Thread = MutableStruct({
@@ -270,7 +274,7 @@ export const Thread = MutableStruct({
 	updatedAt: Schema.String,
 	lastTurnAt: Schema.optionalKey(Schema.String),
 	archivedAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "Thread" });
 export interface Thread extends Schema.Schema.Type<typeof Thread> {}
 
 /** Maximum length of `Thread.lastReply` and of reply text in events. */
@@ -280,7 +284,7 @@ export const NeedsYouOption = MutableStruct({
 	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
 	label: Schema.String,
 	description: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "NeedsYouOption" });
 export interface NeedsYouOption extends Schema.Schema.Type<typeof NeedsYouOption> {}
 
 export const NeedsYouAnswer = MutableStruct({
@@ -293,10 +297,10 @@ export const NeedsYouAnswer = MutableStruct({
 	messageId: Schema.String,
 	/** Who answered: the connection's client name (e.g. "helm-dispatch", "helm-app", "helm-cli"). */
 	by: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "NeedsYouAnswer" });
 export interface NeedsYouAnswer extends Schema.Schema.Type<typeof NeedsYouAnswer> {}
 
-export const CommandShell = Schema.Literals(["zsh", "bash", "sh"]);
+export const CommandShell = Schema.Literals(["zsh", "bash", "sh"]).annotate({ identifier: "CommandShell" });
 export type CommandShell = typeof CommandShell.Type;
 
 export const CommandRun = MutableStruct({
@@ -317,7 +321,7 @@ export const CommandRun = MutableStruct({
 	outputTail: Schema.optionalKey(Schema.String),
 	/** Set when the run could not be followed (its result directory vanished without a status). */
 	lost: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "CommandRun" });
 export interface CommandRun extends Schema.Schema.Type<typeof CommandRun> {}
 
 /** A command proposed to the user (`DigestItem.command`). helmd owns every field. */
@@ -350,7 +354,7 @@ export const CommandProposal = MutableStruct({
 			text: Schema.optionalKey(Schema.String),
 		}),
 	),
-});
+}).annotate({ identifier: "CommandProposal" });
 export interface CommandProposal extends Schema.Schema.Type<typeof CommandProposal> {}
 
 export const DigestItem = MutableStruct({
@@ -382,7 +386,7 @@ export const DigestItem = MutableStruct({
 	 * card (Run, Copy, Decline) instead of a question; it resolves by itself when the run ends.
 	 */
 	command: Schema.optionalKey(CommandProposal),
-});
+}).annotate({ identifier: "DigestItem" });
 export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];
 
@@ -393,7 +397,7 @@ export const COMMAND_WHY_MAX_CHARS = 2000;
 export const COMMAND_TAIL_LINES = 40;
 export const COMMAND_TAIL_CHARS = 3000;
 
-export const NeedsYouOutcome = Schema.Literals(["resolved", "dropped"]);
+export const NeedsYouOutcome = Schema.Literals(["resolved", "dropped"]).annotate({ identifier: "NeedsYouOutcome" });
 export type NeedsYouOutcome = typeof NeedsYouOutcome.Type;
 
 /**
@@ -422,7 +426,7 @@ export const NeedsYouRecord = MutableStruct({
 	command: Schema.optionalKey(CommandProposal),
 	askedAt: Schema.optionalKey(Schema.String),
 	resolvedAt: Schema.String,
-});
+}).annotate({ identifier: "NeedsYouRecord" });
 export interface NeedsYouRecord extends Schema.Schema.Type<typeof NeedsYouRecord> {}
 
 export const NEEDS_YOU_HISTORY_MAX = 200;
@@ -445,7 +449,7 @@ export const Deployment = MutableStruct({
 	/** One line, e.g. "deployed from main at 1a2b3c". */
 	note: Schema.optionalKey(Schema.String),
 	updatedAt: Schema.String,
-});
+}).annotate({ identifier: "Deployment" });
 export interface Deployment extends Schema.Schema.Type<typeof Deployment> {}
 
 /** Per-captain structured digest; the source of truth for DIGEST.md. */
@@ -466,12 +470,14 @@ export const Digest = MutableStruct({
 	 * `digest.set`, which keeps the stored list). Omitted when there are none.
 	 */
 	deployments: Schema.optionalKey(Schema.mutable(Schema.Array(Deployment))),
-});
+}).annotate({ identifier: "Digest" });
 export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
 export const DIGEST_HEADLINE_MAX = 100;
 export const DIGEST_DONE_MAX = 10;
-export const DeploymentInput = MutableStruct(Struct.omit(Deployment.fields, ["updatedAt"]));
+export const DeploymentInput = MutableStruct(Struct.omit(Deployment.fields, ["updatedAt"])).annotate({
+	identifier: "DeploymentInput",
+});
 export type DeploymentInput = typeof DeploymentInput.Type;
 /** At most this many deployments per captain; setting one more drops the oldest. */
 export const DEPLOYMENTS_MAX = 8;
@@ -486,7 +492,7 @@ export const DigestItemInput = MutableStruct({
 	/** Needs-you items only (see `DigestItem.options`). Kept from the open item with the same id when omitted. */
 	options: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouOption))),
 	allowText: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "DigestItemInput" });
 export interface DigestItemInput extends Schema.Schema.Type<typeof DigestItemInput> {}
 
 /** A digest as a captain submits it: item ids are optional and assigned by helmd. */
@@ -495,7 +501,7 @@ export const DigestInput = MutableStruct({
 	needsYou: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
 	inProgress: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
 	done: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
-});
+}).annotate({ identifier: "DigestInput" });
 export interface DigestInput extends Schema.Schema.Type<typeof DigestInput> {}
 
 /**
@@ -517,11 +523,13 @@ export const TASK_PHASES = [
 	"done",
 	"cancelled",
 ] as const;
-export const TaskPhase = Schema.Literals(TASK_PHASES);
+export const TaskPhase = Schema.Literals(TASK_PHASES).annotate({ identifier: "TaskPhase" });
 export type TaskPhase = typeof TaskPhase.Type;
 
 /** Counts by phase, for the sidebar and status lines. */
-export const TaskCounts = Schema.Record(TaskPhase, Schema.mutableKey(Schema.optionalKey(Schema.Finite)));
+export const TaskCounts = Schema.Record(TaskPhase, Schema.mutableKey(Schema.optionalKey(Schema.Finite))).annotate({
+	identifier: "TaskCounts",
+});
 export type TaskCounts = typeof TaskCounts.Type;
 
 /** One captain's line in the global roll-up. */
@@ -541,11 +549,11 @@ export const CaptainDigest = MutableStruct({
 	captainWaitingForNetwork: Schema.optionalKey(Schema.Literal(true)),
 	/** The captain's tasks by phase, done and cancelled left out (docs/design/tasks.md). Absent when it has none. */
 	taskCounts: Schema.optionalKey(TaskCounts),
-});
+}).annotate({ identifier: "CaptainDigest" });
 export interface CaptainDigest extends Schema.Schema.Type<typeof CaptainDigest> {}
 
 /** How a message is delivered to a thread (see DESIGN.md "Delivery"). */
-export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
+export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]).annotate({ identifier: "DeliveryMode" });
 export type DeliveryMode = typeof DeliveryMode.Type;
 export const DELIVERY_MODES: readonly DeliveryMode[] = ["queue", "steer", "interrupt"];
 
@@ -557,10 +565,14 @@ export const DELIVERY_MODES: readonly DeliveryMode[] = ["queue", "steer", "inter
  * - `interrupted`: the run was aborted and a new turn started with the message.
  * - `waiting`: `limits.maxRunningThreads` was reached; the turn starts when a slot frees up.
  */
-export const DeliveryOutcome = Schema.Literals(["started", "queued", "steered", "interrupted", "waiting"]);
+export const DeliveryOutcome = Schema.Literals(["started", "queued", "steered", "interrupted", "waiting"]).annotate({
+	identifier: "DeliveryOutcome",
+});
 export type DeliveryOutcome = typeof DeliveryOutcome.Type;
 
-export const Weekday = Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+export const Weekday = Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]).annotate({
+	identifier: "Weekday",
+});
 export type Weekday = typeof Weekday.Type;
 
 export const ScheduleSpec = Schema.Union([
@@ -578,7 +590,7 @@ export const ScheduleSpec = Schema.Union([
 		kind: Schema.Literal("once"),
 		at: Schema.String,
 	}),
-]);
+]).annotate({ identifier: "ScheduleSpec" });
 export type ScheduleSpec = typeof ScheduleSpec.Type;
 
 export const Schedule = MutableStruct({
@@ -592,16 +604,18 @@ export const Schedule = MutableStruct({
 	lastRunAt: Schema.optionalKey(Schema.String),
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
-});
+}).annotate({ identifier: "Schedule" });
 export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
 
 /** Which router step decided (DESIGN.md "The router"). */
 /** `router`: helmd's one-call router decided (`router.mode` "direct", `routing.suggest`). */
-export const RoutingStep = Schema.Literals(["command", "address", "classifier", "escalation", "router"]);
+export const RoutingStep = Schema.Literals(["command", "address", "classifier", "escalation", "router"]).annotate({
+	identifier: "RoutingStep",
+});
 export type RoutingStep = typeof RoutingStep.Type;
 
 /** Target of a routing decision: a captain id, `helm` (Helm itself), or `unclear`. */
-export const RouteTarget = Schema.String;
+export const RouteTarget = Schema.String.annotate({ identifier: "RouteTarget" });
 export type RouteTarget = typeof RouteTarget.Type;
 export const ROUTE_HELM = "helm";
 export const ROUTE_UNCLEAR = "unclear";
@@ -643,7 +657,7 @@ export const RoutingDecisionRecord = MutableStruct({
 	 * "router", `routing.suggest`'s sticky fallback). The feed marks it and offers a move.
 	 */
 	guessed: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "RoutingDecisionRecord" });
 export interface RoutingDecisionRecord extends Schema.Schema.Type<typeof RoutingDecisionRecord> {}
 
 /**
@@ -672,7 +686,7 @@ export const RoutingSuggestionRecord = MutableStruct({
 	error: Schema.optionalKey(Schema.String),
 	/** The model's few words of why. */
 	why: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "RoutingSuggestionRecord" });
 export interface RoutingSuggestionRecord extends Schema.Schema.Type<typeof RoutingSuggestionRecord> {}
 
 export const RoutingCorrectionRecord = MutableStruct({
@@ -684,17 +698,21 @@ export const RoutingCorrectionRecord = MutableStruct({
 	toCaptainId: Schema.String,
 	/** The part of a split message that moved (`RoutingDecisionRecord.part`). */
 	part: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "RoutingCorrectionRecord" });
 export interface RoutingCorrectionRecord extends Schema.Schema.Type<typeof RoutingCorrectionRecord> {}
 
-export const RoutingRecord = Schema.Union([RoutingDecisionRecord, RoutingCorrectionRecord, RoutingSuggestionRecord]);
+export const RoutingRecord = Schema.Union([
+	RoutingDecisionRecord,
+	RoutingCorrectionRecord,
+	RoutingSuggestionRecord,
+]).annotate({ identifier: "RoutingRecord" });
 export type RoutingRecord = typeof RoutingRecord.Type;
 
 export const TranscriptToolCall = MutableStruct({
 	id: Schema.String,
 	name: Schema.String,
 	args: Schema.Record(Schema.String, Schema.mutableKey(Schema.Unknown)),
-});
+}).annotate({ identifier: "TranscriptToolCall" });
 export interface TranscriptToolCall extends Schema.Schema.Type<typeof TranscriptToolCall> {}
 
 export const TranscriptUsage = MutableStruct({
@@ -703,7 +721,7 @@ export const TranscriptUsage = MutableStruct({
 	cacheRead: Schema.Finite,
 	cacheWrite: Schema.Finite,
 	costUsd: Schema.Finite,
-});
+}).annotate({ identifier: "TranscriptUsage" });
 export interface TranscriptUsage extends Schema.Schema.Type<typeof TranscriptUsage> {}
 
 /** One item of a thread transcript, read from the Pi session file. */
@@ -735,5 +753,5 @@ export const TranscriptItem = MutableStruct({
 	errorMessage: Schema.optionalKey(Schema.String),
 	/** Compaction summaries: the context size before compacting. */
 	tokensBefore: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "TranscriptItem" });
 export interface TranscriptItem extends Schema.Schema.Type<typeof TranscriptItem> {}

@@ -20,7 +20,7 @@ export const WorkLogKind = Schema.Literals([
 	"needs_you",
 	"resolved",
 	"done",
-]);
+]).annotate({ identifier: "WorkLogKind" });
 export type WorkLogKind = typeof WorkLogKind.Type;
 
 export const WORK_LOG_KINDS: readonly WorkLogKind[] = [
@@ -60,7 +60,7 @@ export const WorkLogEntry = MutableStruct({
 	outcome: Schema.optionalKey(Schema.String),
 	/** resolved: the user's answer (option or words). */
 	answer: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "WorkLogEntry" });
 export interface WorkLogEntry extends Schema.Schema.Type<typeof WorkLogEntry> {}
 
 /** Text kept per log entry: requests and briefs longest, reports next, the rest shorter. */
@@ -69,7 +69,9 @@ export const WORK_TEXT_MAX = { ask: 2000, brief: 2000, report: 1200, other: 600 
 export const WORK_LOG_MAX = 1000;
 export const WORK_LOG_MAX_DAYS = 30;
 
-export const WorkStatus = Schema.Literals(["done", "in_progress", "waiting", "abandoned"]);
+export const WorkStatus = Schema.Literals(["done", "in_progress", "waiting", "abandoned"]).annotate({
+	identifier: "WorkStatus",
+});
 export type WorkStatus = typeof WorkStatus.Type;
 export const WORK_STATUSES: readonly WorkStatus[] = ["done", "in_progress", "waiting", "abandoned"];
 
@@ -84,7 +86,7 @@ export const WorkSources = MutableStruct({
 	/** Needs-you items. */
 	needsYouIds: Schema.mutable(Schema.Array(Schema.String)),
 	commits: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "WorkSources" });
 export interface WorkSources extends Schema.Schema.Type<typeof WorkSources> {}
 
 /** The log entries behind a piece of work, for a view to expand. */
@@ -97,7 +99,7 @@ export const WorkContext = MutableStruct({
 	decisions: Schema.mutable(Schema.Array(WorkLogEntry)),
 	/** The newest crew report or captain reply: the outcome as the agents put it. */
 	latest: Schema.optionalKey(WorkLogEntry),
-});
+}).annotate({ identifier: "WorkContext" });
 export interface WorkContext extends Schema.Schema.Type<typeof WorkContext> {}
 
 /** One piece of work. */
@@ -119,7 +121,7 @@ export const WorkEntry = MutableStruct({
 	costUsd: Schema.optionalKey(Schema.Finite),
 	/** The driving context, in `work.recent` with `context: true` only. */
 	context: Schema.optionalKey(WorkContext),
-});
+}).annotate({ identifier: "WorkEntry" });
 export interface WorkEntry extends Schema.Schema.Type<typeof WorkEntry> {}
 
 export const WorkSummary = MutableStruct({
@@ -144,7 +146,7 @@ export const WorkSummary = MutableStruct({
 	/** Cost of the last update, and of all updates so far. */
 	lastCostUsd: Schema.optionalKey(Schema.Finite),
 	totalCostUsd: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "WorkSummary" });
 export interface WorkSummary extends Schema.Schema.Type<typeof WorkSummary> {}
 
 /** Limits on what the model may write (helmd cuts longer text). */
@@ -159,7 +161,7 @@ export const WorkRecentParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
 	/** Fill `WorkEntry.context` from the log. Default false. */
 	context: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "WorkRecentParams" });
 export interface WorkRecentParams extends Schema.Schema.Type<typeof WorkRecentParams> {}
 export const WorkRecentResult = MutableStruct({
 	/** Undefined until the first summary. */
@@ -170,19 +172,19 @@ export const WorkRecentResult = MutableStruct({
 	running: Schema.Boolean,
 	/** The last attempt failed (cleared by the next success). */
 	lastError: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "WorkRecentResult" });
 export interface WorkRecentResult extends Schema.Schema.Type<typeof WorkRecentResult> {}
 
 export const WorkSummarizeParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "WorkSummarizeParams" });
 export interface WorkSummarizeParams extends Schema.Schema.Type<typeof WorkSummarizeParams> {}
 export const WorkSummarizeResult = MutableStruct({
 	/** True when a summary started (or one was already running). */
 	started: Schema.Boolean,
 	/** Why not, when `started` is false (nothing new, turned off). */
 	reason: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "WorkSummarizeResult" });
 export interface WorkSummarizeResult extends Schema.Schema.Type<typeof WorkSummarizeResult> {}
 
 // ---------------------------------------------------------------------------- text forms

@@ -57,7 +57,7 @@ export const CharterRecord = MutableStruct({
 	description: Schema.optionalKey(Schema.String),
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
-});
+}).annotate({ identifier: "CharterRecord" });
 export interface CharterRecord extends Schema.Schema.Type<typeof CharterRecord> {}
 
 /** One stored credential, described without its value. */
@@ -69,7 +69,7 @@ export const CharterCredentialStatus = MutableStruct({
 	expiresAt: Schema.optionalKey(Schema.String),
 	/** For `api_key`: the last 4 characters of a key of 16 or more, so the card can say "••••1234". */
 	keyHint: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "CharterCredentialStatus" });
 export interface CharterCredentialStatus extends Schema.Schema.Type<typeof CharterCredentialStatus> {}
 
 /** A charter as clients see it. */
@@ -85,17 +85,17 @@ export const CharterInfo = MutableStruct({
 	credentials: Schema.mutable(Schema.Array(CharterCredentialStatus)),
 	/** Captains (archived included) that sail under it. */
 	captains: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "CharterInfo" });
 export interface CharterInfo extends Schema.Schema.Type<typeof CharterInfo> {}
 
 // ---------------------------------------------------------------- methods
 
-export const CharterListParams = MutableStruct({});
+export const CharterListParams = MutableStruct({}).annotate({ identifier: "CharterListParams" });
 export type CharterListParams = typeof CharterListParams.Type;
 export const CharterListResult = MutableStruct({
 	charters: Schema.mutable(Schema.Array(CharterInfo)),
 	defaultId: Schema.String,
-});
+}).annotate({ identifier: "CharterListResult" });
 export interface CharterListResult extends Schema.Schema.Type<typeof CharterListResult> {}
 
 export const CharterCreateParams = MutableStruct({
@@ -105,11 +105,11 @@ export const CharterCreateParams = MutableStruct({
 	description: Schema.optionalKey(Schema.String),
 	/** Make it the default. */
 	makeDefault: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "CharterCreateParams" });
 export interface CharterCreateParams extends Schema.Schema.Type<typeof CharterCreateParams> {}
 export const CharterCreateResult = MutableStruct({
 	charter: CharterInfo,
-});
+}).annotate({ identifier: "CharterCreateResult" });
 export interface CharterCreateResult extends Schema.Schema.Type<typeof CharterCreateResult> {}
 
 export const CharterUpdateParams = MutableStruct({
@@ -119,29 +119,29 @@ export const CharterUpdateParams = MutableStruct({
 		name: Schema.optionalKey(Schema.String),
 		description: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	}),
-});
+}).annotate({ identifier: "CharterUpdateParams" });
 export interface CharterUpdateParams extends Schema.Schema.Type<typeof CharterUpdateParams> {}
 export const CharterUpdateResult = MutableStruct({
 	charter: CharterInfo,
-});
+}).annotate({ identifier: "CharterUpdateResult" });
 export interface CharterUpdateResult extends Schema.Schema.Type<typeof CharterUpdateResult> {}
 
 export const CharterDeleteParams = MutableStruct({
 	charterId: Schema.String,
-});
+}).annotate({ identifier: "CharterDeleteParams" });
 export interface CharterDeleteParams extends Schema.Schema.Type<typeof CharterDeleteParams> {}
 export const CharterDeleteResult = MutableStruct({
 	deleted: Schema.Literal(true),
-});
+}).annotate({ identifier: "CharterDeleteResult" });
 export interface CharterDeleteResult extends Schema.Schema.Type<typeof CharterDeleteResult> {}
 
 export const CharterSetDefaultParams = MutableStruct({
 	charterId: Schema.String,
-});
+}).annotate({ identifier: "CharterSetDefaultParams" });
 export interface CharterSetDefaultParams extends Schema.Schema.Type<typeof CharterSetDefaultParams> {}
 export const CharterSetDefaultResult = MutableStruct({
 	charter: CharterInfo,
-});
+}).annotate({ identifier: "CharterSetDefaultResult" });
 export interface CharterSetDefaultResult extends Schema.Schema.Type<typeof CharterSetDefaultResult> {}
 
 export const CharterSetCredentialsParams = MutableStruct({
@@ -150,20 +150,20 @@ export const CharterSetCredentialsParams = MutableStruct({
 	set: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
 	/** Providers whose stored credential (key or login) is removed. */
 	clear: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "CharterSetCredentialsParams" });
 export interface CharterSetCredentialsParams extends Schema.Schema.Type<typeof CharterSetCredentialsParams> {}
 export const CharterSetCredentialsResult = MutableStruct({
 	charter: CharterInfo,
 	/** Providers whose stored credential changed. */
 	changed: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "CharterSetCredentialsResult" });
 export interface CharterSetCredentialsResult extends Schema.Schema.Type<typeof CharterSetCredentialsResult> {}
 
 export const CharterLoginParams = MutableStruct({
 	charterId: Schema.String,
 	/** Default `anthropic`. */
 	provider: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "CharterLoginParams" });
 export interface CharterLoginParams extends Schema.Schema.Type<typeof CharterLoginParams> {}
 /**
  * What to run in a terminal to log the charter in: Pi's own `pi auth login <provider>` with
@@ -177,7 +177,7 @@ export const CharterLoginResult = MutableStruct({
 	env: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
 	/** Arguments after the pi command. */
 	args: Schema.mutable(Schema.Array(Schema.String)),
-});
+}).annotate({ identifier: "CharterLoginResult" });
 export interface CharterLoginResult extends Schema.Schema.Type<typeof CharterLoginResult> {}
 
 // ---------------------------------------------------------------- pure helpers
@@ -243,7 +243,7 @@ export const CharterDecision = Schema.Union([
 		charterId: Schema.String,
 		reason: Schema.String,
 	}),
-]);
+]).annotate({ identifier: "CharterDecision" });
 export type CharterDecision = typeof CharterDecision.Type;
 
 export function decideCharter(

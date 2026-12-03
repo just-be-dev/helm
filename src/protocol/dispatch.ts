@@ -29,7 +29,9 @@ export const DISPATCH_ITEM_TYPES = [
  */
 export const DISPATCH_HELD_TYPE = "helm-held";
 
-export const DispatchHostStatus = Schema.Literals(["stopped", "starting", "ready", "error"]);
+export const DispatchHostStatus = Schema.Literals(["stopped", "starting", "ready", "error"]).annotate({
+	identifier: "DispatchHostStatus",
+});
 export type DispatchHostStatus = typeof DispatchHostStatus.Type;
 
 /** A dialog the hosted Dispatch asked (Pi's extension UI `select` / `confirm` / `input` / `editor`). */
@@ -43,7 +45,7 @@ export const DispatchDialog = MutableStruct({
 	prefill: Schema.optionalKey(Schema.String),
 	/** When it was asked (ISO time). */
 	time: Schema.String,
-});
+}).annotate({ identifier: "DispatchDialog" });
 export interface DispatchDialog extends Schema.Schema.Type<typeof DispatchDialog> {}
 
 /** The answer to a dialog: `{ value }` (select, input, editor), `{ confirmed }`, or `{ cancelled: true }`. */
@@ -57,7 +59,7 @@ export const DispatchDialogAnswer = Schema.Union([
 	MutableStruct({
 		cancelled: Schema.Literal(true),
 	}),
-]);
+]).annotate({ identifier: "DispatchDialogAnswer" });
 export type DispatchDialogAnswer = typeof DispatchDialogAnswer.Type;
 
 /** A `ui.notify` from the hosted Dispatch: command output (`/captain list`), warnings, errors. */
@@ -66,7 +68,7 @@ export const DispatchNotice = MutableStruct({
 	level: Schema.Literals(["info", "warning", "error"]),
 	text: Schema.String,
 	time: Schema.String,
-});
+}).annotate({ identifier: "DispatchNotice" });
 export interface DispatchNotice extends Schema.Schema.Type<typeof DispatchNotice> {}
 
 export const DispatchHostState = MutableStruct({
@@ -89,7 +91,7 @@ export const DispatchHostState = MutableStruct({
 	statusLines: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
 	/** Clients subscribed to `dispatch.event`. */
 	subscribers: Schema.Finite,
-});
+}).annotate({ identifier: "DispatchHostState" });
 export interface DispatchHostState extends Schema.Schema.Type<typeof DispatchHostState> {}
 
 /** An item of the Dispatch transcript (`dispatch.read`). */
@@ -123,21 +125,21 @@ export const DispatchItem = MutableStruct({
 	 * stores them under `<HELM_HOME>/attachments/` when it reads the transcript.
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
-});
+}).annotate({ identifier: "DispatchItem" });
 export interface DispatchItem extends Schema.Schema.Type<typeof DispatchItem> {}
 
-export const DispatchStateParams = MutableStruct({});
+export const DispatchStateParams = MutableStruct({}).annotate({ identifier: "DispatchStateParams" });
 export type DispatchStateParams = typeof DispatchStateParams.Type;
 export const DispatchStateResult = MutableStruct({
 	state: DispatchHostState,
-});
+}).annotate({ identifier: "DispatchStateResult" });
 export interface DispatchStateResult extends Schema.Schema.Type<typeof DispatchStateResult> {}
 
-export const DispatchOpenParams = MutableStruct({});
+export const DispatchOpenParams = MutableStruct({}).annotate({ identifier: "DispatchOpenParams" });
 export type DispatchOpenParams = typeof DispatchOpenParams.Type;
 export const DispatchOpenResult = MutableStruct({
 	state: DispatchHostState,
-});
+}).annotate({ identifier: "DispatchOpenResult" });
 export interface DispatchOpenResult extends Schema.Schema.Type<typeof DispatchOpenResult> {}
 
 export const DispatchSendParams = MutableStruct({
@@ -153,12 +155,12 @@ export const DispatchSendParams = MutableStruct({
 	 * paths to the text instead (Dispatch reads image paths in a message as attachments).
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageInput))),
-});
+}).annotate({ identifier: "DispatchSendParams" });
 export interface DispatchSendParams extends Schema.Schema.Type<typeof DispatchSendParams> {}
 export const DispatchSendResult = MutableStruct({
 	/** Pi's disposition: `handled` means the router (or a command) consumed it without a model turn. */
 	disposition: Schema.Literals(["started", "queued", "handled"]),
-});
+}).annotate({ identifier: "DispatchSendResult" });
 export interface DispatchSendResult extends Schema.Schema.Type<typeof DispatchSendResult> {}
 
 export const DispatchReadParams = MutableStruct({
@@ -166,7 +168,7 @@ export const DispatchReadParams = MutableStruct({
 	sinceEntryId: Schema.optionalKey(Schema.String),
 	/** Keep the last N items. Default 200. */
 	limit: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "DispatchReadParams" });
 export interface DispatchReadParams extends Schema.Schema.Type<typeof DispatchReadParams> {}
 export const DispatchReadResult = MutableStruct({
 	sessionFile: Schema.optionalKey(Schema.String),
@@ -177,58 +179,58 @@ export const DispatchReadResult = MutableStruct({
 	truncated: Schema.optionalKey(Schema.Boolean),
 	/** `sinceEntryId` was not found (a new session, or another file): these items are from the start. */
 	reset: Schema.optionalKey(Schema.Boolean),
-});
+}).annotate({ identifier: "DispatchReadResult" });
 export interface DispatchReadResult extends Schema.Schema.Type<typeof DispatchReadResult> {}
 
-export const DispatchAbortParams = MutableStruct({});
+export const DispatchAbortParams = MutableStruct({}).annotate({ identifier: "DispatchAbortParams" });
 export type DispatchAbortParams = typeof DispatchAbortParams.Type;
 export const DispatchAbortResult = MutableStruct({
 	aborted: Schema.Boolean,
-});
+}).annotate({ identifier: "DispatchAbortResult" });
 export interface DispatchAbortResult extends Schema.Schema.Type<typeof DispatchAbortResult> {}
 
 export const DispatchRespondParams = MutableStruct({
 	dialogId: Schema.String,
 	answer: DispatchDialogAnswer,
-});
+}).annotate({ identifier: "DispatchRespondParams" });
 export interface DispatchRespondParams extends Schema.Schema.Type<typeof DispatchRespondParams> {}
 export const DispatchRespondResult = MutableStruct({
 	/** False when the dialog was already answered, cancelled, or never existed. */
 	ok: Schema.Boolean,
-});
+}).annotate({ identifier: "DispatchRespondResult" });
 export interface DispatchRespondResult extends Schema.Schema.Type<typeof DispatchRespondResult> {}
 
-export const DispatchNewParams = MutableStruct({});
+export const DispatchNewParams = MutableStruct({}).annotate({ identifier: "DispatchNewParams" });
 export type DispatchNewParams = typeof DispatchNewParams.Type;
 export const DispatchNewResult = MutableStruct({
 	/** False when Dispatch (or a dialog answer) cancelled the switch. */
 	switched: Schema.Boolean,
 	sessionFile: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "DispatchNewResult" });
 export interface DispatchNewResult extends Schema.Schema.Type<typeof DispatchNewResult> {}
 
-export const DispatchStopParams = MutableStruct({});
+export const DispatchStopParams = MutableStruct({}).annotate({ identifier: "DispatchStopParams" });
 export type DispatchStopParams = typeof DispatchStopParams.Type;
 export const DispatchStopResult = MutableStruct({
 	stopped: Schema.Boolean,
-});
+}).annotate({ identifier: "DispatchStopResult" });
 export interface DispatchStopResult extends Schema.Schema.Type<typeof DispatchStopResult> {}
 
-export const DispatchSubscribeParams = MutableStruct({});
+export const DispatchSubscribeParams = MutableStruct({}).annotate({ identifier: "DispatchSubscribeParams" });
 export type DispatchSubscribeParams = typeof DispatchSubscribeParams.Type;
 export const DispatchSubscribeResult = MutableStruct({
 	subscriptionId: Schema.String,
 	state: DispatchHostState,
-});
+}).annotate({ identifier: "DispatchSubscribeResult" });
 export interface DispatchSubscribeResult extends Schema.Schema.Type<typeof DispatchSubscribeResult> {}
 
 export const DispatchUnsubscribeParams = MutableStruct({
 	subscriptionId: Schema.String,
-});
+}).annotate({ identifier: "DispatchUnsubscribeParams" });
 export interface DispatchUnsubscribeParams extends Schema.Schema.Type<typeof DispatchUnsubscribeParams> {}
 export const DispatchUnsubscribeResult = MutableStruct({
 	unsubscribed: Schema.Boolean,
-});
+}).annotate({ identifier: "DispatchUnsubscribeResult" });
 export interface DispatchUnsubscribeResult extends Schema.Schema.Type<typeof DispatchUnsubscribeResult> {}
 
 export const DispatchEvent = Schema.Union([
@@ -269,14 +271,14 @@ export const DispatchEvent = Schema.Union([
 		type: Schema.Literal("dialogClosed"),
 		id: Schema.String,
 	}),
-]);
+]).annotate({ identifier: "DispatchEvent" });
 export type DispatchEvent = typeof DispatchEvent.Type;
 
 /** Server → client notification: `{"jsonrpc":"2.0","method":"dispatch.event","params":{subscriptionId, event}}`. */
 export const DispatchEventNotificationParams = MutableStruct({
 	subscriptionId: Schema.String,
 	event: DispatchEvent,
-});
+}).annotate({ identifier: "DispatchEventNotificationParams" });
 export interface DispatchEventNotificationParams extends Schema.Schema.Type<typeof DispatchEventNotificationParams> {}
 export const DISPATCH_EVENT_NOTIFICATION = "dispatch.event";
 /** The notification's name before the rename; helmd sends it to clients that subscribed with `bridge.subscribe`. */

@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import { HelmErrorShape } from "./errors.ts";
 import { MutableStruct } from "./schema.ts";
 
-export const JsonRpcId = Schema.Union([Schema.String, Schema.Finite]);
+export const JsonRpcId = Schema.Union([Schema.String, Schema.Finite]).annotate({ identifier: "JsonRpcId" });
 export type JsonRpcId = typeof JsonRpcId.Type;
 
 export const JsonRpcRequest = MutableStruct({
@@ -19,33 +19,37 @@ export const JsonRpcRequest = MutableStruct({
 	id: JsonRpcId,
 	method: Schema.String,
 	params: Schema.optionalKey(Schema.Unknown),
-});
+}).annotate({ identifier: "JsonRpcRequest" });
 export interface JsonRpcRequest extends Schema.Schema.Type<typeof JsonRpcRequest> {}
 
 export const JsonRpcNotification = MutableStruct({
 	jsonrpc: Schema.Literal("2.0"),
 	method: Schema.String,
 	params: Schema.optionalKey(Schema.Unknown),
-});
+}).annotate({ identifier: "JsonRpcNotification" });
 export interface JsonRpcNotification extends Schema.Schema.Type<typeof JsonRpcNotification> {}
 
 export const JsonRpcSuccess = MutableStruct({
 	jsonrpc: Schema.Literal("2.0"),
 	id: JsonRpcId,
 	result: Schema.Unknown,
-});
+}).annotate({ identifier: "JsonRpcSuccess" });
 export interface JsonRpcSuccess extends Schema.Schema.Type<typeof JsonRpcSuccess> {}
 
 export const JsonRpcFailure = MutableStruct({
 	jsonrpc: Schema.Literal("2.0"),
 	id: Schema.NullOr(JsonRpcId),
 	error: HelmErrorShape,
-});
+}).annotate({ identifier: "JsonRpcFailure" });
 export interface JsonRpcFailure extends Schema.Schema.Type<typeof JsonRpcFailure> {}
 
-export const JsonRpcResponse = Schema.Union([JsonRpcSuccess, JsonRpcFailure]);
+export const JsonRpcResponse = Schema.Union([JsonRpcSuccess, JsonRpcFailure]).annotate({
+	identifier: "JsonRpcResponse",
+});
 export type JsonRpcResponse = typeof JsonRpcResponse.Type;
-export const JsonRpcMessage = Schema.Union([JsonRpcRequest, JsonRpcNotification, JsonRpcResponse]);
+export const JsonRpcMessage = Schema.Union([JsonRpcRequest, JsonRpcNotification, JsonRpcResponse]).annotate({
+	identifier: "JsonRpcMessage",
+});
 export type JsonRpcMessage = typeof JsonRpcMessage.Type;
 
 export function isRequest(msg: unknown): msg is JsonRpcRequest {

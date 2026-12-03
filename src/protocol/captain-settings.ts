@@ -33,7 +33,7 @@ export const CaptainSettingsInput = MutableStruct({
 	disallow: Schema.optionalKey(Schema.String),
 	/** Replace the allowlist ("provider/id[:maxThinking]", comma-separated), or "default" for config's list. */
 	allowed: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "CaptainSettingsInput" });
 export interface CaptainSettingsInput extends Schema.Schema.Type<typeof CaptainSettingsInput> {}
 
 export const CAPTAIN_SETTINGS_USAGE =

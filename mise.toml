@@ -65,6 +65,18 @@ run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.li
 description = "Typecheck, lint, test, and format check"
 depends = ["typecheck", "lint", "test", "format:check"]
 
+[tasks."protocol:json-schema"]
+description = "Regenerate docs/protocol.schema.json from the protocol's Effect Schemas"
+run = "node scripts/protocol-json-schema.ts"
+
+[tasks."protocol:scan"]
+description = "Decode every record under ~/.helm (or the given Helm home) against the protocol schemas, read-only"
+run = "node scripts/protocol-scan.ts"
+
+[tasks."protocol:fixtures"]
+description = "Regenerate test/fixtures/protocol from ~/.helm (scrubbed); review the diff"
+run = "node scripts/protocol-fixtures.ts"
+
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
 run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/templates dist/extension/captain/"

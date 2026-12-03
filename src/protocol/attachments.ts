@@ -16,7 +16,7 @@ import { MutableStruct } from "./schema.ts";
 
 /** The image types Helm accepts: what the model providers Pi talks to take as image input. */
 export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-export const ImageMimeType = Schema.Literals(IMAGE_MIME_TYPES);
+export const ImageMimeType = Schema.Literals(IMAGE_MIME_TYPES).annotate({ identifier: "ImageMimeType" });
 export type ImageMimeType = typeof ImageMimeType.Type;
 
 /** File extension of each type (the stored file is `<id>.<ext>`). */
@@ -44,7 +44,7 @@ export const ImageInput = MutableStruct({
 	data: Schema.String,
 	/** File name to show (e.g. "screenshot.png"); never a path helmd reads. */
 	name: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "ImageInput" });
 export interface ImageInput extends Schema.Schema.Type<typeof ImageInput> {}
 
 /** A stored image (`<HELM_HOME>/attachments/<id>.<ext>`). Small: this is what events carry. */
@@ -58,11 +58,11 @@ export const ImageRef = MutableStruct({
 	/** Pixel size, when the header says. */
 	width: Schema.optionalKey(Schema.Finite),
 	height: Schema.optionalKey(Schema.Finite),
-});
+}).annotate({ identifier: "ImageRef" });
 export interface ImageRef extends Schema.Schema.Type<typeof ImageRef> {}
 
 /** An image in a request: inline (`data`) or a reference to a stored one (`id`, no `data`). */
-export const ImageAttachment = Schema.Union([ImageInput, ImageRef]);
+export const ImageAttachment = Schema.Union([ImageInput, ImageRef]).annotate({ identifier: "ImageAttachment" });
 export type ImageAttachment = typeof ImageAttachment.Type;
 
 /** Limits on the images of one message (`attachments` in config.json). */
@@ -73,7 +73,7 @@ export const AttachmentLimits = MutableStruct({
 	maxImageBytes: Schema.Finite,
 	/** Bytes of all images of one message together (decoded). */
 	maxTotalBytes: Schema.Finite,
-});
+}).annotate({ identifier: "AttachmentLimits" });
 export interface AttachmentLimits extends Schema.Schema.Type<typeof AttachmentLimits> {}
 
 export const DEFAULT_ATTACHMENT_LIMITS: AttachmentLimits = {

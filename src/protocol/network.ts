@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { MutableStruct } from "./schema.ts";
 
 /** `online`: the last check (or the last call) reached the network. `offline`: checks fail; helmd retries them with backoff. */
-export const NetworkState = Schema.Literals(["online", "offline"]);
+export const NetworkState = Schema.Literals(["online", "offline"]).annotate({ identifier: "NetworkState" });
 export type NetworkState = typeof NetworkState.Type;
 
 export const NetworkStatus = MutableStruct({
@@ -24,7 +24,7 @@ export const NetworkStatus = MutableStruct({
 	error: Schema.optionalKey(Schema.String),
 	/** While offline: when helmd checks again (ISO 8601). */
 	nextCheckAt: Schema.optionalKey(Schema.String),
-});
+}).annotate({ identifier: "NetworkStatus" });
 export interface NetworkStatus extends Schema.Schema.Type<typeof NetworkStatus> {}
 
 /** Error codes of Node's networking layer (and Bun's fetch) that mean the network, not the provider. */

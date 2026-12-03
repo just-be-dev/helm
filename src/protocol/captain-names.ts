@@ -27,7 +27,7 @@ const Named = MutableStruct({
 	name: Schema.String,
 	alias: Schema.optionalKey(Schema.String),
 	formerAliases: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-});
+}).annotate({ identifier: "Named" });
 interface Named extends Schema.Schema.Type<typeof Named> {}
 
 /** The handles a captain answers to now: id, name, alias (lower case). */
