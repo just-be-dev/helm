@@ -63,7 +63,15 @@ run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.li
 
 [tasks.check]
 description = "Typecheck, lint, test, and format check"
-depends = ["typecheck", "lint", "test", "format:check"]
+depends = ["typecheck", "lint", "test", "format:check", "browser:check"]
+
+[tasks."browser:build"]
+description = "Build the browser extension into browser/dist (load it unpacked; `helm browser install`)"
+run = "node scripts/browser-build.ts"
+
+[tasks."browser:check"]
+description = "Typecheck the browser extension (DOM + chrome types) and build it to a temp dir"
+run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
 [tasks."protocol:json-schema"]
 description = "Regenerate docs/protocol.schema.json from the protocol's Effect Schemas"

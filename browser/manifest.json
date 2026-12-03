@@ -1,0 +1,22 @@
+{
+	"manifest_version": 3,
+	"name": "Helm",
+	"version": "0.1.0",
+	"description": "Tell the Helm captain that owns this web project what to change, from the page itself.",
+	"key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAytsZn6gLxsFHIuHAAFpXReQjeZEg9RF/3eSAtxaClQI6lD0xrIODfUYEdfEyVTriiUHBX6bNAFlPvEEF8O62zttEkT3CAqFVzYdN5LDuqF24G52Ur5mC2mztPATrXwMuvxBrv03Y+Ns5hiyX6tHlDPjYFXaKULyEsAj9P0OgITw4VzrhDPsmym6Brhm2waiduEBcwScsRogWYXviAAaQZnnLPpIDuniq8Mn35f7E7brYDyv7t55DHi7PC3QH0NYq/USspYASWfLSZn6hRa0cX2V3kPg//olB3Jv00pnjHkxcmNYD1CginIkE5RIZNp1EZzrSd5nvI8qH3qOZfpvlEQIDAQAB",
+	"minimum_chrome_version": "116",
+	"permissions": ["sidePanel", "nativeMessaging", "scripting", "storage", "tabs"],
+	"host_permissions": ["<all_urls>"],
+	"background": { "service_worker": "background.js", "type": "module" },
+	"side_panel": { "default_path": "sidepanel.html" },
+	"action": { "default_title": "Open Helm", "default_icon": { "16": "icon-16.png", "48": "icon-48.png" } },
+	"icons": { "16": "icon-16.png", "48": "icon-48.png", "128": "icon-128.png" },
+	"content_scripts": [
+		{
+			"matches": ["<all_urls>"],
+			"js": ["console-hook.js"],
+			"run_at": "document_start",
+			"world": "MAIN"
+		}
+	]
+}

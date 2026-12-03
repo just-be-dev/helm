@@ -24,6 +24,7 @@
  *   helm open <thread>
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
+ *   helm browser install|uninstall|status [--json]
  *   helm doctor [--json]
  */
 
@@ -36,6 +37,7 @@ import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { charterCommand } from "./charters.ts";
+import { BROWSER_USAGE, browserCommand } from "./browser.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
 	answerCommand,
@@ -121,6 +123,9 @@ Usage:
   helm cloudflare status|logout the login and how the classifier authenticates / remove (and revoke) it
   helm cloudflare account [id|name]
                                 list the login's accounts, or choose the one the classifier uses
+  helm browser install          set up the browser extension: register its native host with Chrome
+                                (and other Chromium browsers), build it, print how to load it
+  helm browser uninstall|status remove the native host registration / show it
   helm routing report           how the one-call router (router.mode shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
@@ -226,6 +231,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	worktrees: ["remove", "all"],
 	dispatch: [],
 	app: [],
+	browser: [],
 };
 
 /** Command names from before a rename, still accepted and not listed in the usage: old name → current. */
@@ -544,6 +550,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				timeoutSeconds: positiveNumber(values.timeout, "--timeout", 300),
 			});
 		}
+		case "browser":
+			expectArgs(rest, 1, BROWSER_USAGE);
+			return browserCommand(io, rest[0], { json });
 		case "routing":
 			expectArgs(rest, 1, "helm routing report [--range today|7d|30d|all] [--json]");
 			return routingCommand(io, rest[0], { json, range: values.range });
