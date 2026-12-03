@@ -100,17 +100,17 @@ fn message_numbers_each_annotation_with_its_context() {
     a.chain = vec!["main-pane".into(), "composer".into(), "composer-send".into()];
     a.ids = vec!["captain board".into()];
     let marks = vec![
-        Mark { note: "Too small\nand grey".into(), target: a, view: "captain “Board” (board)".into() },
-        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Dispatch (feed)".into() },
+        Mark { note: "Too small\nand grey".into(), target: a, view: "captain “Board” (board)".into(), shot: 0 },
+        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Dispatch (feed)".into(), shot: 0 },
     ];
-    let m = message(&marks, [1180.0, 760.0], Ok(()));
+    let m = message(&marks, [1180.0, 760.0], &[Ok(())]);
     assert!(m.starts_with("UI annotations from the Helm app (2)"), "{m}");
     assert!(m.contains("Window 1180×760 points"), "{m}");
     assert!(m.contains("attached screenshot"), "{m}");
     assert!(m.contains("\n1. Too small\n   and grey\n   View: captain “Board” (board)\n   Picked: button in composer “Send”\n"), "{m}");
     assert!(m.contains("   Where: main pane; key `composer-send`\n   Element path: main-pane › composer › composer-send\n   Ids: captain board\n   Bounds: x 10, y 20, w 101, h 30\n"), "{m}");
     assert!(m.contains("\n2. Cramped\n   View: Dispatch (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
-    let none = message(&marks[..1], [800.0, 600.0], Err("no native window to capture".into()));
+    let none = message(&marks[..1], [800.0, 600.0], &[Err("no native window to capture".into())]);
     assert!(none.contains("(1): the user marked one place") && none.contains("No screenshot: no native window to capture."), "{none}");
     assert_eq!(sent_text(1), "Sent 1 annotation to Helm");
     assert_eq!(sent_text(3), "Sent 3 annotations to Helm");
@@ -171,20 +171,26 @@ fn two_annotations_then_send_without_helmd() {
     assert_eq!(e.target.rect, [400.0, 200.0, 200.0, 80.0]);
     type_text(&mut rt, "Too much space here");
 
-    // Esc closes the box, then asks before throwing away pin 1.
+    // Esc closes the box (still picking), then stops picking: pin 1 is kept, nothing is asked.
     rt.key(plain(Key::Escape));
     settle(&mut rt);
-    assert!(rt.state.markup.editing.is_none() && rt.state.markup.on);
+    assert!(rt.state.markup.editing.is_none() && rt.state.markup.picking);
     rt.key(plain(Key::Escape));
     settle(&mut rt);
-    assert!(rt.state.markup.confirm_discard && rt.find("markup-discard").is_some(), "asks first");
-    assert!(rt.state.markup.on);
-    press_key(&mut rt, "markup-keep");
-    assert!(!rt.state.markup.confirm_discard && rt.state.markup.marks.len() == 1);
+    let m = &rt.state.markup;
+    assert!(m.on && !m.picking && !m.confirm_discard && m.marks.len() == 1, "stops picking, keeps the pin");
+    assert!(rt.find("markup-catcher").is_none() && rt.find("markup-annotate").is_some(), "the app is usable again");
+    // A third Esc is the app's: the draft stays.
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.state.markup.on && rt.state.markup.marks.len() == 1);
 
-    // Pin 2 again, then ⌘↩ from the note box adds it and sends; offline, it says so and keeps both.
-    rt.state.markup_pick(e.target);
-    settle(&mut rt);
+    // Pick again, pin 2, then ⌘↩ from the note box adds it and sends; offline, it says so and keeps both.
+    press_key(&mut rt, "markup-annotate");
+    assert!(rt.state.markup.picking);
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    assert!(rt.state.markup.editing.is_some());
     type_text(&mut rt, "Too much space here");
     rt.key(cmd_enter());
     settle(&mut rt);
@@ -192,7 +198,109 @@ fn two_annotations_then_send_without_helmd() {
     assert_eq!(m.marks.len(), 2, "⌘↩ adds the open note first");
     assert_eq!(m.error.as_deref(), Some("Not connected to helmd"));
     assert!(m.on && m.send.is_none());
-    assert!(rt.find("markup-pin-2").is_some());
+}
+
+#[test]
+fn discard_asks_first() {
+    let mut rt = app(crate::sample::captain);
+    rt.key(toggle());
+    settle(&mut rt);
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    type_text(&mut rt, "faint");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    press_key(&mut rt, "markup-discard-all");
+    assert!(rt.state.markup.confirm_discard && rt.find("markup-discard").is_some(), "asks first");
+    press_key(&mut rt, "markup-keep");
+    assert!(!rt.state.markup.confirm_discard && rt.state.markup.marks.len() == 1);
+    press_key(&mut rt, "markup-discard-all");
+    press_key(&mut rt, "markup-discard");
+    assert!(!rt.state.markup.on && rt.state.markup.marks.is_empty());
+}
+
+#[test]
+fn the_app_is_used_between_annotations() {
+    let mut rt = app(crate::sample::long_captain);
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.picking && rt.find("markup-catcher").is_some());
+
+    // Pin 1 on this view: its screenshot is taken right away (headless: none, and it says why).
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    type_text(&mut rt, "one");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!((m.marks.len(), m.shots.len(), m.marks[0].shot), (1, 1, 0));
+    assert!(m.capture.is_none() && matches!(m.shots[0].image, Some(Err(_))), "{:?}", m.shots);
+
+    // The wheel over the catcher scrolls the transcript under it, and ends the shot.
+    let (sx, sy) = (500.0, 300.0);
+    hover(&mut rt, sx, sy);
+    let viewport = rt.state.markup.viewport.clone().expect("a scroll viewport under the pointer");
+    let before: Vec<(String, f32)> =
+        rt.elements().iter().filter(|e| e.path.starts_with(&viewport) && e.path != viewport).map(|e| (e.path.clone(), e.rect[1])).collect();
+    let moved_from = |rt: &Runtime<App>| {
+        let after = rt.elements();
+        before.iter().any(|(p, y)| after.iter().any(|e| &e.path == p && (e.rect[1] - y).abs() > 1.0))
+    };
+    rt.wheel_event(rune::WheelEvent::new(0.0, -300.0).at(sx, sy));
+    settle(&mut rt);
+    let mut moved = moved_from(&rt);
+    if !moved {
+        rt.wheel_event(rune::WheelEvent::new(0.0, 300.0).at(sx, sy));
+        settle(&mut rt);
+        moved = moved_from(&rt);
+    }
+    assert!(moved, "the wheel scrolled {viewport}");
+    assert!(rt.state.markup.picking && !rt.state.markup.shots[0].open, "still picking; the shot is closed");
+    assert!(rt.find("markup-pin-1").is_none(), "its pin is no longer drawn where things moved");
+
+    // Holding ⌥ lifts the catcher: a click reaches the app.
+    rt.update(|s, _| crate::markup::on_modifiers(s, Mods { alt: true, ..Default::default() }));
+    settle(&mut rt);
+    assert!(rt.state.markup.passthrough && rt.find("markup-catcher").is_none());
+    rt.update(|s, _| crate::markup::on_modifiers(s, Mods::default()));
+    settle(&mut rt);
+    assert!(!rt.state.markup.passthrough && rt.find("markup-catcher").is_some());
+
+    // Pin 2 after scrolling starts a new screenshot; Esc stops picking; another view; pin 3 there.
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    type_text(&mut rt, "two");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    assert!(!rt.state.markup.picking && rt.state.markup.marks.len() == 2);
+    rt.update(|s, _| crate::sample::settings(s));
+    settle(&mut rt);
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.picking && rt.state.markup.marks.len() == 2, "⇧⌘A picks again, the draft kept");
+    let (x, y) = (300.0, 300.0);
+    click(&mut rt, x, y);
+    assert!(rt.state.markup.editing.is_some(), "a pick on the settings view");
+    type_text(&mut rt, "three");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    let shots: Vec<usize> = m.marks.iter().map(|mk| mk.shot).collect();
+    assert_eq!(shots, vec![0, 1, 2]);
+    assert_ne!(m.marks[0].view, m.marks[2].view);
+    assert!(rt.find("markup-pin-3").is_some() && rt.find("markup-pin-1").is_none());
+    let (title, _) = bar_text(m);
+    assert_eq!(title, "3 annotations · picking");
+    let text = message(&m.marks, [1180.0, 760.0], &[Ok(()), Err("x".into()), Ok(())]);
+    assert!(text.contains("The 2 attached screenshots"), "{text}");
+    assert!(
+        text.contains("   Screenshot: 1 of 2\n") && text.contains("   Screenshot: none (x)\n") && text.contains("   Screenshot: 2 of 2\n"),
+        "{text}"
+    );
 }
 
 fn press_key(rt: &mut Runtime<App>, k: &str) {
@@ -209,9 +317,12 @@ fn press_key(rt: &mut Runtime<App>, k: &str) {
 fn capture_runs_after_a_frame_without_the_note_box() {
     let mut s = App::default();
     s.markup.on = true;
-    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into() });
+    s.markup.picking = true;
+    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into(), shot: 0 });
+    s.markup.shots.push(Shot { view: crate::markup::view_label(&s), image: None, open: true });
     s.markup.editing = Some(Editing { target: target("panel") });
-    s.markup.send = Some(Send::Capturing { at: None });
+    s.markup.capture = Some(Capture { shot: 0, at: None, running: false });
+    s.markup.send = Some(Send::Waiting);
     let mut rt = Runtime::new(s, crate::view::view, (900.0, 600.0), Env::new(true, 1.0));
     rt.poll = Some(crate::poll);
     rt.frame(1.0 / 60.0);
@@ -221,6 +332,7 @@ fn capture_runs_after_a_frame_without_the_note_box() {
         rt.frame(0.25);
     }
     // No client (headless): the capture fails, the send goes nowhere, and the state says sending.
+    assert!(rt.state.markup.capture.is_none());
     assert_eq!(rt.state.markup.send, Some(Send::Sending));
 }
 

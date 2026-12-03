@@ -231,7 +231,8 @@ fn main() {
         ..AppSpec::new("Helm", (1180.0, 760.0), App::default, view::view)
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit);
+    // Holding ⌥ while annotating lifts the catcher so clicks reach the app (`markup.rs`).
+    let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit).on_modifiers(|s: &mut App, mods, _| markup::on_modifiers(s, mods));
     if let Some(item) = reload_menu_item() {
         app = app.menu_item(item);
     }

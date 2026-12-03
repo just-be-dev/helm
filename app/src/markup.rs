@@ -1,11 +1,22 @@
 //! Annotating Helm's own UI: mark what you dislike and send it to the Helm captain.
 //!
-//! ⇧⌘A (or View › Annotate UI) enters the mode. A catcher covers the window: moving the pointer
-//! highlights the element under it, a click picks it, a drag marks a free rectangle. A note box
-//! opens beside the pick; Enter adds the annotation, drawn on the window as a numbered pin. ⌘↩
-//! sends every annotation as one user message to the captain `helm` (`/to helm …` through
-//! `dispatch.send`, the composer's path), with a screenshot of the window, pins and all. Esc
-//! closes the note box, then leaves the mode, asking first when notes would be thrown away.
+//! ⇧⌘A (or View › Annotate UI) starts **picking**. A catcher covers the window: moving the
+//! pointer highlights the element under it, a click picks it, a drag marks a free rectangle. A
+//! note box opens beside the pick; Enter adds the annotation, drawn on the window as a numbered
+//! pin. ⌘↩ sends every annotation as one user message to the captain `helm` (`/to helm …`
+//! through `dispatch.send`, the composer's path), with screenshots, pins and all.
+//!
+//! Picking and using the app are separate states. Scrolling always passes through the catcher
+//! (to the viewport under the pointer, [`scroller_at`]), and holding ⌥ lifts the catcher so
+//! clicks reach the app. Esc closes the note box, then stops picking: the pins stay in a draft
+//! (the bar, with their count) while the app is used as usual, until Annotate or ⇧⌘A picks again,
+//! Send sends them, or Discard (which asks) drops them. Esc never throws notes away.
+//!
+//! Screenshots: one per **shot**, a stretch of picking on one view without scrolling. Each pin
+//! added (re)takes its shot's screenshot right away, so it shows every pin of that shot where it
+//! was put. Scrolling, ⌥, stopping picking or another view ends the shot: its pins are no longer
+//! drawn (their places may have moved) and the next pin starts a new one. The message names the
+//! screenshot of each annotation.
 //!
 //! Picking reads Rune's element list of the last frame (`Tx::read_elements`): [`pick`] takes the
 //! deepest element under the point and walks up to the first that names a part of the UI (an
@@ -70,6 +81,28 @@ pub struct Mark {
     pub target: Target,
     /// The view it was made on ([`view_label`]).
     pub view: String,
+    /// Its screenshot: an index into `Markup::shots`.
+    pub shot: usize,
+}
+
+/// One screenshot and the pins on it (the marks whose `shot` is its index).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    pub view: String,
+    /// The PNG, or why there is none; `None` while it is being taken.
+    pub image: Option<Result<Vec<u8>, String>>,
+    /// More pins may join it: still picking on the same view, nothing scrolled since.
+    pub open: bool,
+}
+
+/// A screenshot being taken: a frame without the bar, note box and highlight first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Capture {
+    pub shot: usize,
+    /// When the chrome has faded and the capture runs.
+    pub at: Option<f64>,
+    /// The capture is under way (off the UI thread).
+    pub running: bool,
 }
 
 /// The note box: what it is for (its text is `Markup::note`).
@@ -80,23 +113,36 @@ pub struct Editing {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Send {
-    /// Waiting for a frame without the note box and highlight, then capturing at `at`.
-    Capturing { at: Option<f64> },
-    /// The capture or `dispatch.send` is under way.
+    /// Waiting for the last screenshot.
+    Waiting,
+    /// `dispatch.send` is under way.
     Sending,
 }
 
 #[derive(Clone, Default)]
 pub struct Markup {
+    /// The mode is on: the bar shows (picking, or using the app with a draft of pins).
     pub on: bool,
+    /// The catcher takes clicks and drags (else the app is used as usual).
+    pub picking: bool,
+    /// ⌥ is held while picking: the catcher is lifted so clicks reach the app.
+    pub passthrough: bool,
     pub hover: Option<Target>,
+    /// The pointer's last place over the catcher (window points).
+    pub pointer: Option<[f32; 2]>,
+    /// The path of the scroll viewport under the pointer: the catcher hands it the wheel.
+    pub viewport: Option<String>,
     /// A drag in progress: start and current point.
     pub drag: Option<([f32; 2], [f32; 2])>,
     pub marks: Vec<Mark>,
+    pub shots: Vec<Shot>,
+    pub capture: Option<Capture>,
+    /// Bumped when the mode ends: a screenshot of an earlier draft that lands late is dropped.
+    pub session: u64,
     pub editing: Option<Editing>,
     /// The note box's text.
     pub note: TextEdit,
-    /// Esc with unsent notes: the bar asks before throwing them away.
+    /// Discard with unsent notes: the bar asks before throwing them away.
     pub confirm_discard: bool,
     pub send: Option<Send>,
     pub error: Option<String>,
@@ -472,21 +518,50 @@ fn bounds(r: [f32; 4]) -> String {
 }
 
 /// The message the captain gets (without the `/to helm` that addresses it).
-pub fn message(marks: &[Mark], window: [f32; 2], screenshot: Result<(), String>) -> String {
+/// `shots`: each screenshot taken (`Ok`) or why not, in order; the taken ones are attached in
+/// that order. With more than one, each annotation names its own.
+pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -> String {
     let n = marks.len();
     let mut out = format!(
         "UI annotations from the Helm app ({n}): the user marked {} in Helm's own UI to fix or change.\n",
         if n == 1 { "one place" } else { "these places" }
     );
     out.push_str(&format!("Window {}×{} points; bounds are window points from its top left.\n", window[0].round(), window[1].round()));
-    match screenshot {
-        Ok(()) => out.push_str("The attached screenshot shows the window with each annotation's numbered pin and red outline.\n"),
-        Err(why) => out.push_str(&format!("No screenshot: {why}.\n")),
+    let taken = shots.iter().filter(|s| s.is_ok()).count();
+    let mut why: Vec<&str> = shots.iter().filter_map(|s| s.as_ref().err().map(String::as_str)).collect();
+    why.dedup();
+    match (taken, shots.len()) {
+        (0, _) if why.is_empty() => out.push_str("No screenshot.\n"),
+        (0, _) => out.push_str(&format!("No screenshot: {}.\n", why.join("; "))),
+        (1, 1) => out.push_str("The attached screenshot shows the window with each annotation's numbered pin and red outline.\n"),
+        (1, _) => out.push_str("The attached screenshot shows the window with its annotations' numbered pins and red outlines; each annotation names its screenshot.\n"),
+        (k, _) => out.push_str(&format!(
+            "The {k} attached screenshots show the window as it was when the annotations were made, with their numbered pins and red outlines; each annotation names its screenshot.\n"
+        )),
     }
+    // Attached image number of each shot (1-based), or why it has none.
+    let mut next = 0;
+    let numbered: Vec<Result<usize, String>> = shots
+        .iter()
+        .map(|s| match s {
+            Ok(()) => {
+                next += 1;
+                Ok(next)
+            }
+            Err(e) => Err(e.clone()),
+        })
+        .collect();
     for (i, m) in marks.iter().enumerate() {
         let t = &m.target;
         out.push_str(&format!("\n{}. {}\n", i + 1, m.note.trim().replace('\n', "\n   ")));
         out.push_str(&format!("   View: {}\n", m.view));
+        if shots.len() > 1 {
+            match numbered.get(m.shot) {
+                Some(Ok(n)) => out.push_str(&format!("   Screenshot: {n} of {taken}\n")),
+                Some(Err(e)) => out.push_str(&format!("   Screenshot: none ({e})\n")),
+                None => out.push_str("   Screenshot: none\n"),
+            }
+        }
         let what = if t.text.is_empty() { t.kind.clone() } else { format!("{} “{}”", t.kind, t.text) };
         out.push_str(&format!("   Picked: {what}\n"));
         out.push_str(&format!("   Where: {}", t.area));
@@ -655,34 +730,118 @@ fn screencapture(id: u32) -> Result<Vec<u8>, String> {
 
 // ------------------------------------------------------------------ state changes
 
-impl App {
-    /// ⇧⌘A: enter annotate mode, or leave it (asking first when notes would be lost).
-    pub fn markup_toggle(&mut self) {
-        if self.markup.on {
-            self.markup_escape();
-        } else {
-            self.markup = crate::markup::Markup { on: true, sent_note: self.markup.sent_note.take(), ..Default::default() };
+impl Markup {
+    /// A screenshot is being taken, or the message is on its way: input waits.
+    pub fn busy(&self) -> bool {
+        self.capture.is_some() || self.send.is_some()
+    }
+
+    /// The catcher covers the window and takes clicks (picking without ⌥, or a screenshot).
+    pub fn catching(&self) -> bool {
+        self.on && ((self.picking && !self.passthrough) || self.capture.is_some())
+    }
+
+    /// No more pins join the current screenshot: the page may have moved under them.
+    fn close_shots(&mut self) {
+        for s in &mut self.shots {
+            s.open = false;
         }
     }
 
-    /// Esc: close the note box, else leave (asking first when there are notes).
-    pub fn markup_escape(&mut self) {
-        let m = &mut self.markup;
-        if matches!(m.send, Some(Send::Sending)) {
+    /// (Re)take shot `i`'s screenshot.
+    fn retake(&mut self, i: usize) {
+        if let Some(s) = self.shots.get_mut(i) {
+            s.image = None;
+            self.capture = Some(Capture { shot: i, at: None, running: false });
+        }
+    }
+
+    /// Whether mark `i`'s pin is drawn: its shot is still open, on the view now shown.
+    pub fn pinned(&self, i: usize, view: &str) -> bool {
+        self.marks.get(i).and_then(|m| self.shots.get(m.shot)).is_some_and(|s| s.open && s.view == view)
+    }
+}
+
+impl App {
+    /// ⇧⌘A: start picking (from off, or from using the app), or stop picking.
+    pub fn markup_toggle(&mut self) {
+        if !self.markup.on {
+            let (note, session) = (self.markup.sent_note.take(), self.markup.session);
+            self.markup = Markup { on: true, picking: true, sent_note: note, session, ..Default::default() };
+        } else if self.markup.picking {
+            self.markup_stop_picking();
+        } else {
+            self.markup_start_picking();
+        }
+    }
+
+    /// Annotate (the bar) or ⇧⌘A while using the app: pick again.
+    pub fn markup_start_picking(&mut self) {
+        if !self.markup.on {
+            return self.markup_toggle();
+        }
+        if self.markup.busy() {
             return;
         }
-        if m.editing.is_some() {
+        let m = &mut self.markup;
+        m.picking = true;
+        m.passthrough = false;
+        m.confirm_discard = false;
+        m.error = None;
+    }
+
+    /// Back to using the app with the pins kept; out of the mode when there are none.
+    pub fn markup_stop_picking(&mut self) {
+        if self.markup.busy() {
+            return;
+        }
+        if self.markup.marks.is_empty() {
+            return self.markup_exit();
+        }
+        let m = &mut self.markup;
+        m.picking = false;
+        m.passthrough = false;
+        m.editing = None;
+        m.hover = None;
+        m.drag = None;
+        m.confirm_discard = false;
+        m.close_shots();
+    }
+
+    /// Esc: cancel the discard question, else close the note box, else stop picking. While the
+    /// app is being used it is the app's (false: not taken). It never throws notes away.
+    pub fn markup_escape(&mut self) -> bool {
+        let m = &mut self.markup;
+        if !m.on {
+            return false;
+        }
+        if m.busy() {
+            return true;
+        }
+        if m.confirm_discard {
+            m.confirm_discard = false;
+        } else if m.editing.is_some() {
             m.editing = None;
-        } else if m.marks.is_empty() || m.confirm_discard {
+        } else if m.picking {
+            self.markup_stop_picking();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Discard (the bar): asks first.
+    pub fn markup_discard(&mut self) {
+        if self.markup.marks.is_empty() {
             self.markup_exit();
         } else {
-            m.confirm_discard = true;
+            self.markup.confirm_discard = true;
         }
     }
 
     pub fn markup_exit(&mut self) {
-        let note = self.markup.sent_note.take();
-        self.markup = Markup { sent_note: note, ..Default::default() };
+        let (note, session) = (self.markup.sent_note.take(), self.markup.session + 1);
+        self.markup = Markup { sent_note: note, session, ..Default::default() };
     }
 
     fn markup_pick(&mut self, target: Target) {
@@ -695,7 +854,8 @@ impl App {
         m.editing = Some(Editing { target });
     }
 
-    /// Enter in the note box: the note becomes a numbered annotation.
+    /// Enter in the note box: the note becomes a numbered annotation, on the current shot when
+    /// it is still open on this view, else on a new one; its screenshot is (re)taken now.
     pub fn markup_add(&mut self) {
         let view = view_label(self);
         let m = &mut self.markup;
@@ -707,18 +867,45 @@ impl App {
         let target = e.target.clone();
         m.editing = None;
         m.note = TextEdit::new("");
-        m.marks.push(Mark { note, target, view });
+        let shot = match m.shots.iter().rposition(|s| s.open) {
+            Some(i) if m.shots[i].view == view => i,
+            _ => {
+                m.close_shots();
+                m.shots.push(Shot { view: view.clone(), image: None, open: true });
+                m.shots.len() - 1
+            }
+        };
+        m.marks.push(Mark { note, target, view, shot });
+        m.retake(shot);
     }
 
+    /// Undo: drop mark `i`; its screenshot goes with it when it was the only pin on it, and is
+    /// taken again when its shot is still open (so the image loses the pin too).
     pub fn markup_remove(&mut self, i: usize) {
-        if i < self.markup.marks.len() {
-            self.markup.marks.remove(i);
+        let m = &mut self.markup;
+        if i >= m.marks.len() || m.busy() {
+            return;
+        }
+        let shot = m.marks.remove(i).shot;
+        if !m.marks.iter().any(|mk| mk.shot == shot) {
+            m.shots.remove(shot);
+            for mk in &mut m.marks {
+                if mk.shot > shot {
+                    mk.shot -= 1;
+                }
+            }
+        } else if m.shots[shot].open {
+            m.retake(shot);
+        }
+        if m.marks.is_empty() && !m.picking {
+            self.markup_exit();
         }
     }
 
-    /// ⌘↩: add the note being written, then capture the window and send everything.
+    /// ⌘↩ or Send: add the note being written, then send everything once the screenshots are in.
     pub fn markup_send(&mut self) {
         self.markup_add();
+        let connected = self.client.is_some() && self.connected();
         let m = &mut self.markup;
         if m.marks.is_empty() || m.send.is_some() {
             return;
@@ -728,22 +915,28 @@ impl App {
         m.drag = None;
         m.confirm_discard = false;
         m.error = None;
-        if self.client.is_none() || !self.connected() {
-            self.markup.error = Some("Not connected to helmd".into());
+        if !connected {
+            m.error = Some("Not connected to helmd".into());
             return;
         }
-        // A frame without the note box and the bar first: the screenshot shows the pins only.
-        self.markup.send = Some(Send::Capturing { at: None });
+        if m.capture.is_some() {
+            m.send = Some(Send::Waiting);
+        } else {
+            self.markup_deliver();
+        }
     }
 
-    /// Every frame (`main.rs` `poll`): the capture once the pins-only frame is up, the sent note.
+    /// Every frame (`main.rs` `poll`): a screenshot once the pins-only frame is up, the sent note.
     pub fn markup_poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let changed = crate::notice::tick(&mut self.markup.sent_note, now, tx);
-        let Some(Send::Capturing { at }) = self.markup.send.clone() else { return changed };
-        let Some(at) = at else {
+        let Some(c) = self.markup.capture.clone() else { return changed };
+        if c.running {
+            return changed;
+        }
+        let Some(at) = c.at else {
             // Long enough for the bar's and note box's exit fades to finish.
             let due = now + 0.4;
-            self.markup.send = Some(Send::Capturing { at: Some(due) });
+            self.markup.capture = Some(Capture { at: Some(due), ..c });
             tx.wake_at(due);
             return true;
         };
@@ -751,30 +944,59 @@ impl App {
             tx.wake_at(at);
             return changed;
         }
-        self.markup.send = Some(Send::Sending);
+        self.markup.capture = Some(Capture { running: true, ..c.clone() });
+        let (session, shot) = (self.markup.session, c.shot);
         match self.client.as_ref() {
-            // Off the UI thread: screencapture takes a few hundred milliseconds.
+            // Off the UI thread: a capture can take a few hundred milliseconds.
             Some(client) => {
                 let client = client.clone();
                 std::thread::spawn(move || {
-                    let shot = capture();
-                    client.post(Box::new(move |s: &mut App, _: &mut Tx| s.markup_deliver(shot)));
+                    let image = capture();
+                    client.post(Box::new(move |s: &mut App, _: &mut Tx| s.markup_captured(session, shot, image)));
                 });
             }
-            None => self.markup_deliver(capture()),
+            None => self.markup_captured(session, shot, capture()),
         }
         true
     }
 
-    /// The screenshot is in (or not): send the message.
-    pub fn markup_deliver(&mut self, shot: Result<Vec<u8>, String>) {
-        let marks = self.markup.marks.clone();
-        let shot_ok = shot.as_ref().map(|_| ()).map_err(String::clone);
-        let text = message(&marks, self.markup.window, shot_ok);
+    /// A screenshot is in (or not): keep it, and send when that was waiting for it.
+    pub fn markup_captured(&mut self, session: u64, shot: usize, image: Result<Vec<u8>, String>) {
+        let m = &mut self.markup;
+        if m.session != session {
+            return;
+        }
+        m.capture = None;
+        if let Some(s) = m.shots.get_mut(shot) {
+            s.image = Some(image);
+        }
+        if m.send == Some(Send::Waiting) {
+            self.markup_deliver();
+        }
+    }
+
+    /// Send the message with every screenshot taken.
+    pub fn markup_deliver(&mut self) {
+        let m = &mut self.markup;
+        m.send = Some(Send::Sending);
+        let marks = m.marks.clone();
+        let mut images = Vec::new();
+        let mut shots = Vec::new();
+        for s in &m.shots {
+            match &s.image {
+                Some(Ok(png)) => {
+                    let name = format!("helm-annotations-{}.png", images.len() + 1);
+                    images.push(json!({ "mimeType": "image/png", "data": crate::attach::base64(png), "name": name }));
+                    shots.push(Ok(()));
+                }
+                Some(Err(why)) => shots.push(Err(why.clone())),
+                None => shots.push(Err("the screenshot was not taken".into())),
+            }
+        }
+        let text = message(&marks, m.window, &shots);
         let mut params = json!({ "text": format!("/to {CAPTAIN} {text}") });
-        if let Ok(png) = &shot {
-            params["images"] =
-                Value::from(vec![json!({ "mimeType": "image/png", "data": crate::attach::base64(png), "name": "helm-annotations.png" })]);
+        if !images.is_empty() {
+            params["images"] = Value::from(images);
         }
         let n = marks.len();
         self.call("dispatch.send", params, move |s, _, reply| match reply {
@@ -791,12 +1013,23 @@ impl App {
     }
 
     fn markup_hover(&mut self, x: f32, y: f32, tx: &mut Tx) {
-        if self.markup.editing.is_some() || self.markup.send.is_some() || self.markup.drag.is_some() {
+        self.markup.pointer = Some([x, y]);
+        if self.markup.editing.is_some() || self.markup.busy() || self.markup.drag.is_some() {
             return;
         }
+        self.markup_rehover(tx);
+    }
+
+    /// What is under the pointer now: the highlight, and the viewport a wheel there scrolls.
+    fn markup_rehover(&mut self, tx: &mut Tx) {
+        let Some([x, y]) = self.markup.pointer else { return };
         let (captains, threads) = known_ids(self);
         tx.read_elements(move |s: &mut App, elements, _| {
             s.markup.window = window_size(elements);
+            s.markup.viewport = scroller_at(elements, x, y);
+            if !s.markup.catching() || s.markup.editing.is_some() || s.markup.busy() {
+                return;
+            }
             let t = pick(elements, x, y, &captains, &threads);
             if s.markup.hover != t {
                 s.markup.hover = t;
@@ -804,8 +1037,19 @@ impl App {
         });
     }
 
+    /// A wheel over the catcher: it scrolls the app (false: not taken), which ends the shot. The
+    /// page holds still while a note is written or a screenshot taken, so the pick stays put.
+    fn markup_wheel(&mut self, tx: &mut Tx) -> bool {
+        if self.markup.busy() || self.markup.editing.is_some() {
+            return true;
+        }
+        self.markup.close_shots();
+        self.markup_rehover(tx);
+        false
+    }
+
     fn markup_drag(&mut self, d: &mut Drag, tx: &mut Tx) {
-        if self.markup.send.is_some() {
+        if self.markup.busy() || !self.markup.picking {
             return;
         }
         let p = d.window_point();
@@ -849,6 +1093,20 @@ impl App {
     }
 }
 
+/// The path of the innermost scroll viewport under `(x, y)` (our own layer aside).
+pub fn scroller_at(elements: &[ElementInfo], x: f32, y: f32) -> Option<String> {
+    let deepest = elements.iter().enumerate().filter(|(_, e)| shown(e) && contains(e.visible, x, y)).max_by_key(|(i, e)| (depth(e), *i))?.0;
+    let mut at = Some(deepest);
+    while let Some(i) = at {
+        let e = &elements[i];
+        if e.scroll_axes[0] || e.scroll_axes[1] {
+            return Some(e.path.clone());
+        }
+        at = e.parent;
+    }
+    None
+}
+
 fn window_size(elements: &[ElementInfo]) -> [f32; 2] {
     elements.iter().find(|e| e.path == "kit-root").map(|e| [e.rect[2], e.rect[3]]).unwrap_or_default()
 }
@@ -864,26 +1122,41 @@ fn note_key(s: &mut App, ev: &rune::KeyEvent, _: &mut Tx) -> bool {
         return true;
     }
     if ev.key == rune::Key::Escape {
-        s.markup_escape();
-        return true;
+        return s.markup_escape();
     }
     false
 }
 
-/// `main.rs` `on_key` while the mode is on: ⌘↩ sends, Esc steps back. True when taken.
+/// `main.rs` `on_key` while the mode is on: ⌘↩ sends while picking, Esc steps back (see
+/// [`App::markup_escape`]). True when taken; while the app is used, its keys stay its own.
 pub fn on_key(s: &mut App, ev: &rune::KeyEvent) -> bool {
     if !s.markup.on {
         return false;
     }
-    if ev.key == rune::Key::Enter && ev.mods.cmd {
+    if ev.key == rune::Key::Enter && ev.mods.cmd && s.markup.picking {
         s.markup_send();
         return true;
     }
     if ev.key == rune::Key::Escape {
-        s.markup_escape();
-        return true;
+        return s.markup_escape();
     }
     false
+}
+
+/// `main.rs` `on_modifiers`: holding ⌥ alone while picking lifts the catcher (not while a note
+/// is written, where ⌥ types characters).
+pub fn on_modifiers(s: &mut App, mods: rune::Mods) {
+    let m = &mut s.markup;
+    let through = m.on && m.picking && m.editing.is_none() && mods.alt && !mods.cmd && !mods.ctrl;
+    if through == m.passthrough {
+        return;
+    }
+    m.passthrough = through;
+    if through {
+        m.hover = None;
+        m.drag = None;
+        m.close_shots();
+    }
 }
 
 /// Whether a key is ⇧⌘A.
@@ -897,18 +1170,19 @@ fn outline(key: String, r: [f32; 4], color: rune::Color, fill: rune::Color) -> E
     el().key(key).absolute(r[0] - 2.0, r[1] - 2.0).size(r[2] + 4.0, r[3] + 4.0).radius(4.0).border(2.0, color).fill(fill).inert().a11y_hidden()
 }
 
-fn pin(key: String, n: usize, x: f32, y: f32, k: &Kit) -> El {
+fn badge(key: String, n: usize, k: &Kit) -> El {
     col()
         .key(key)
-        .absolute((x - 9.0).max(2.0), (y - 9.0).max(2.0))
         .size(20.0, 20.0)
         .radius(10.0)
         .fill(accent(k))
         .border(1.5, rune::oklch(0.99, 0.0, 0.0))
-        .shadow(1.0, 4.0, rune::oklcha(0.0, 0.0, 0.0, 0.35))
         .center()
         .child(text(n.to_string()).font(k.ty.small_medium).color(rune::oklch(0.99, 0.0, 0.0)))
-        .inert()
+}
+
+fn pin(key: String, n: usize, x: f32, y: f32, k: &Kit) -> El {
+    badge(key, n, k).absolute((x - 9.0).max(2.0), (y - 9.0).max(2.0)).shadow(1.0, 4.0, rune::oklcha(0.0, 0.0, 0.0, 0.35)).inert()
 }
 
 fn accent(_: &Kit) -> rune::Color {
@@ -928,23 +1202,33 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, layer: &mut Vec<El>) {
         }
         return;
     }
-    let capturing = m.send.is_some();
+    let capturing = m.capture.is_some();
+    let picking = m.picking && !m.passthrough && !capturing;
     let red = accent(k);
-    layer.push(
-        el().key(format!("{PREFIX}catcher"))
+    if m.catching() {
+        let mut catcher = el()
+            .key(format!("{PREFIX}catcher"))
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
             .fill(rune::oklcha(0.5, 0.0, 0.0, 0.001))
-            .cursor(Cursor::Pointer)
+            .cursor(if capturing { Cursor::Default } else { Cursor::Pointer })
             .on_pointer_move_local(|s: &mut App, p: PointerEvent, tx: &mut Tx| s.markup_hover(p.window_x, p.window_y, tx))
             .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| s.markup_drag(d, tx))
-            .a11y_hidden(),
-    );
-    for (i, mk) in m.marks.iter().enumerate() {
-        layer.push(outline(format!("{PREFIX}mark-{}", i + 1), mk.target.rect, red, red.alpha(0.08)));
+            .on_wheel(|s: &mut App, _, tx: &mut Tx| s.markup_wheel(tx))
+            .a11y_hidden();
+        // The wheel goes on to the viewport under the pointer, as if the catcher weren't there.
+        if let Some(v) = &m.viewport {
+            catcher = catcher.wheel_scrolls(v.clone());
+        }
+        layer.push(catcher);
     }
-    if !capturing {
+    let view = view_label(s);
+    let pinned: Vec<usize> = (0..m.marks.len()).filter(|&i| m.pinned(i, &view)).collect();
+    for &i in &pinned {
+        layer.push(outline(format!("{PREFIX}mark-{}", i + 1), m.marks[i].target.rect, red, red.alpha(0.08)));
+    }
+    if picking {
         if let Some(h) = &m.hover {
             layer.push(outline(format!("{PREFIX}hover"), h.rect, k.c.text_accent, k.c.text_accent.alpha(0.10)));
             layer.push(hover_label(k, h));
@@ -952,12 +1236,13 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, layer: &mut Vec<El>) {
         if let Some((a, b)) = m.drag {
             layer.push(outline(format!("{PREFIX}drag"), rect_of(a, b), k.c.text_accent, k.c.text_accent.alpha(0.10)));
         }
-        if let Some(e) = &m.editing {
-            layer.push(outline(format!("{PREFIX}picked"), e.target.rect, red, red.alpha(0.10)));
-        }
     }
-    for (i, mk) in m.marks.iter().enumerate() {
-        layer.push(pin(format!("{PREFIX}pin-{}", i + 1), i + 1, mk.target.rect[0], mk.target.rect[1], k));
+    if !capturing && let Some(e) = &m.editing {
+        layer.push(outline(format!("{PREFIX}picked"), e.target.rect, red, red.alpha(0.10)));
+    }
+    for &i in &pinned {
+        let r = m.marks[i].target.rect;
+        layer.push(pin(format!("{PREFIX}pin-{}", i + 1), i + 1, r[0], r[1], k));
     }
     if !capturing {
         if let Some(e) = &m.editing {
@@ -1031,49 +1316,100 @@ fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
         )
 }
 
+/// The bar's two lines: what state the mode is in, and how to get out of it.
+pub fn bar_text(m: &Markup) -> (String, &'static str) {
+    let n = m.marks.len();
+    let count = match n {
+        0 => "No annotations yet".to_string(),
+        1 => "1 annotation".to_string(),
+        n => format!("{n} annotations"),
+    };
+    if m.confirm_discard {
+        let what = if n == 1 { "1 unsent annotation".to_string() } else { format!("{n} unsent annotations") };
+        return (format!("Discard {what}?"), "Esc keeps them");
+    }
+    if m.send.is_some() {
+        return (format!("Sending {count} to Helm…"), "");
+    }
+    if !m.picking {
+        return (format!("{count} · using the app"), "Your annotations are kept · ⇧⌘A or Annotate to pick more");
+    }
+    if m.passthrough {
+        return (format!("{count} · ⌥ held: using the app"), "Release ⌥ to pick again");
+    }
+    if n == 0 {
+        return ("Picking".to_string(), "Click to pick · drag for an area · scroll works · hold ⌥ to use the app · Esc to stop picking");
+    }
+    (format!("{count} · picking"), "Click to pick · scroll works · hold ⌥ to use the app · Esc to stop picking · ⌘↩ sends")
+}
+
 fn bar(s: &App, k: &Kit) -> El {
     let m = &s.markup;
     let n = m.marks.len();
-    let mut b = row()
-        .key(format!("{PREFIX}bar"))
-        .gap(10.0)
-        .px(12.0)
-        .py(6.0)
-        .radius(10.0)
-        .center_y()
-        .fill(k.c.surface_raised_base)
-        .border(1.0, k.c.border_base)
-        .shadow(4.0, 16.0, rune::oklcha(0.0, 0.0, 0.0, 0.3));
+    let (title, hint) = bar_text(m);
+    let mut top = row().gap(8.0).center_y();
+    let mark = if m.picking && !m.passthrough { accent(k) } else { k.c.text_faint };
+    top = top
+        .child(text("✎").font(k.ty.small_medium).color(mark))
+        .child(text(title).key(format!("{PREFIX}title")).font(k.ty.small_medium).color(k.c.text_base));
+    // The draft tray: a numbered badge per pin, its note on hover.
+    if n > 0 && !m.confirm_discard {
+        let mut tray = row().key(format!("{PREFIX}tray")).gap(3.0);
+        for (i, mk) in m.marks.iter().enumerate().take(8) {
+            tray = tray.child(badge(format!("{PREFIX}chip-{}", i + 1), i + 1, k).help(format!("{} ({})", cut(&mk.note, 120), mk.view)));
+        }
+        if n > 8 {
+            tray = tray.child(text(format!("+{}", n - 8)).font(k.ty.small).color(k.c.text_muted));
+        }
+        top = top.child(tray);
+    }
+    if let Some(err) = &m.error {
+        top = top.child(text(err.clone()).key(format!("{PREFIX}error")).font(k.ty.small).color(k.c.danger.icon));
+    }
+    let button =
+        |label: &str, variant: ButtonVariant, key: &str, f: fn(&mut App)| small(label, variant).on_press(f).build(k).key(format!("{PREFIX}{key}"));
     if m.confirm_discard {
-        let what = if n == 1 { "1 unsent annotation".to_string() } else { format!("{n} unsent annotations") };
-        b = b
-            .child(text(format!("Discard {what}? Esc again discards.")).font(k.ty.small_medium).color(k.c.text_base))
-            .child(small("Keep", ButtonVariant::Ghost).on_press(|s: &mut App| s.markup.confirm_discard = false).build(k).key(format!("{PREFIX}keep")))
-            .child(small("Discard", ButtonVariant::Danger).on_press(|s: &mut App| s.markup_exit()).build(k).key(format!("{PREFIX}discard")));
-    } else {
-        let hint = match n {
-            0 => "Annotate: click a part of Helm, or drag a rectangle".to_string(),
-            1 => "1 annotation · ⌘↩ sends to Helm".to_string(),
-            n => format!("{n} annotations · ⌘↩ sends to Helm"),
-        };
-        b = b.child(text("✎").font(k.ty.small_medium).color(accent(k))).child(text(hint).font(k.ty.small_medium).color(k.c.text_base));
-        if let Some(err) = &m.error {
-            b = b.child(text(err.clone()).key(format!("{PREFIX}error")).font(k.ty.small).color(k.c.danger.icon));
+        top = top.child(button("Keep", ButtonVariant::Ghost, "keep", |s| s.markup.confirm_discard = false)).child(button(
+            "Discard",
+            ButtonVariant::Danger,
+            "discard",
+            |s| s.markup_exit(),
+        ));
+    } else if m.send.is_none() {
+        if m.picking && n > 0 {
+            top = top.child(button("Undo last", ButtonVariant::Ghost, "undo", |s| s.markup_remove(s.markup.marks.len().saturating_sub(1))));
+        }
+        if !m.picking {
+            top = top.child(button("+ Annotate", ButtonVariant::Ghost, "annotate", |s| s.markup_start_picking()));
         }
         if n > 0 {
-            b = b.child(
-                small("Undo last", ButtonVariant::Ghost)
-                    .on_press(|s: &mut App| s.markup_remove(s.markup.marks.len().saturating_sub(1)))
-                    .build(k)
-                    .key(format!("{PREFIX}undo")),
-            );
-            b = b.child(small("Send", ButtonVariant::Submit).on_press(|s: &mut App| s.markup_send()).build(k).key(format!("{PREFIX}send")));
+            top = top.child(button("Send", ButtonVariant::Submit, "send", |s| s.markup_send()));
         }
-        b = b.child(small("Done", ButtonVariant::Ghost).on_press(|s: &mut App| s.markup_escape()).build(k).key(format!("{PREFIX}done")));
+        if m.picking {
+            let label = if n > 0 { "Stop picking" } else { "Cancel" };
+            top = top.child(button(label, ButtonVariant::Ghost, "stop", |s| s.markup_stop_picking()));
+        } else {
+            top = top.child(button("Discard", ButtonVariant::Ghost, "discard-all", |s| s.markup_discard()));
+        }
     }
     let w = s.markup.window[0].max(s.win_w);
+    let w = if w > 0.0 { w } else { 1180.0 };
+    let mut b = col()
+        .key(format!("{PREFIX}bar"))
+        .gap(2.0)
+        .px(12.0)
+        .py(6.0)
+        .max_w((w - 24.0).max(200.0))
+        .radius(10.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, k.c.border_base)
+        .shadow(4.0, 16.0, rune::oklcha(0.0, 0.0, 0.0, 0.3))
+        .child(top);
+    if !hint.is_empty() {
+        b = b.child(text(hint).key(format!("{PREFIX}hint")).font(k.ty.small).color(k.c.text_muted).truncate());
+    }
     // Top centre, below the title bar; the root lays it out at its natural width.
-    row().key(format!("{PREFIX}bar-row")).absolute(0.0, 10.0).w(if w > 0.0 { w } else { 1180.0 }).center().child(b)
+    row().key(format!("{PREFIX}bar-row")).absolute(0.0, 10.0).w(w).center().child(b)
 }
 
 fn toast(k: &Kit, n: &Notice) -> El {
