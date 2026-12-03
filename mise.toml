@@ -57,6 +57,19 @@ run = "biome format ."
 description = "Unit tests (node:test, no paid model calls)"
 run = "node --test --test-reporter=spec --test-timeout=30000 'test/**/*.test.ts'"
 
+[tasks.oracles]
+description = "Oracle tests (@tanstack/oracles on Vitest, test/oracles/*.oracle.ts; no model calls, not part of check)"
+run = "vitest run --config vitest.oracle.config.ts"
+
+[tasks."oracles:known-failing"]
+description = "All oracle tests, including those that fail on open defects (vitest.oracle.config.ts KNOWN_FAILING)"
+env = { ORACLE_KNOWN_FAILING = "1" }
+run = "vitest run --config vitest.oracle.config.ts"
+
+[tasks."oracles:gaps"]
+description = "Gap check over the oracle tests: mutates the owned code and reports what no oracle kills"
+run = "oracle-gaps --package . --config vitest.oracle.config.ts --source ${ORACLE_SOURCES:-src/extension/dispatch/split.ts,src/daemon/supervisor/tasks.ts,src/browser/context-block.ts}"
+
 [tasks."test:live"]
 description = "Live end-to-end test against the real pi (makes a few cheap Anthropic calls)"
 run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.live.ts'"

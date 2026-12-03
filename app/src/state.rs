@@ -161,6 +161,8 @@ pub struct App {
     pub attachments: crate::attach::Attachments,
     /// Images of transcript messages, read from helmd's attachment store.
     pub media: crate::attach::Media,
+    /// The hover preview of a message's images (`peek.rs`).
+    pub peek: crate::peek::Peek,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -231,6 +233,7 @@ impl Default for App {
             needs_history: None,
             attachments: Default::default(),
             media: Default::default(),
+            peek: Default::default(),
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),
@@ -989,18 +992,6 @@ impl App {
 
     pub fn abort(&mut self) {
         self.call("dispatch.abort", json!({}), |_, _, _| {});
-    }
-
-    pub fn new_session(&mut self) {
-        self.call("dispatch.new", json!({}), |s, _, reply| match reply {
-            Ok(v) if v.get("switched").and_then(Value::as_bool) == Some(true) => {
-                s.cursor = None;
-                s.items.clear();
-                s.read_dispatch();
-            }
-            Ok(_) => {}
-            Err(e) => s.dispatch_error = Some(dispatch_error_text(&e)),
-        });
     }
 
     pub fn retry_dispatch(&mut self) {

@@ -18,7 +18,6 @@ import {
 	formerAliasesAfterRename,
 } from "../../protocol/captain-names.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
-import { type ProfileChoice, type ProfileChoiceBy, MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { crewModelPolicy, formatModelRef, mustParseModelRef } from "../../protocol/config.ts";
 import {
 	type CrewModelChoice,
@@ -61,11 +60,12 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../../protocol/model.ts";
+import { MAIN_PROFILE_ID, type ProfileChoice, type ProfileChoiceBy } from "../../protocol/profiles.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
-import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
+import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import { ensureProjectDir, expandHome } from "../projects.ts";
@@ -349,6 +349,34 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			.some((c) => c.id !== exceptId && (c.id === lower || c.alias?.toLowerCase() === lower));
 	};
 
+	/** The captain (archived ones too) whose name is `handle`, case-insensitive. */
+	const nameOwner = (handle: string): Captain | undefined => {
+		const lower = handle.toLowerCase();
+		return store.listCaptains({ includeArchived: true }).find((c) => c.name.toLowerCase() === lower);
+	};
+
+	/** A captain name as stored: trimmed, whitespace collapsed, at most `CAPTAIN_NAME_MAX`. */
+	const tidyCaptainName = (raw: unknown): string => {
+		const value = requireString(raw, "name").trim().replace(/\s+/gu, " ");
+		if (!value) throw invalidParams("name is empty");
+		if (value.length > CAPTAIN_NAME_MAX) throw invalidParams(`name is longer than ${CAPTAIN_NAME_MAX} characters`);
+		return value;
+	};
+
+	/**
+	 * Refuse a name that is another captain's (archived ones too) name, alias or id, so an exact
+	 * `@name` names one captain. `self` is the captain being renamed (it may keep its own name, in
+	 * another case); omitted for a new captain.
+	 */
+	const checkNameFree = (value: string, self?: Captain): void => {
+		const lower = value.toLowerCase();
+		if (self && lower === self.name.toLowerCase()) return;
+		const clash = store
+			.listCaptains({ includeArchived: true })
+			.find((c) => c.id !== self?.id && currentHandles(c).includes(lower));
+		if (clash) throw new HelmError(ErrorCode.Conflict, `"${value}" is already captain ${clash.id}'s name, alias or id`);
+	};
+
 	const publishCaptain = (
 		captain: Captain,
 		change: "created" | "updated" | "archived" | "unarchived" | "deleted",
@@ -371,16 +399,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	 */
 	const applyRename = (captain: Captain, next: Captain, name: unknown, alias: unknown): boolean => {
 		if (name !== undefined) {
-			const value = requireString(name, "name").trim().replace(/\s+/gu, " ");
-			if (value.length > CAPTAIN_NAME_MAX) throw invalidParams(`name is longer than ${CAPTAIN_NAME_MAX} characters`);
-			const lower = value.toLowerCase();
-			const clash =
-				lower !== captain.name.toLowerCase() &&
-				store
-					.listCaptains({ includeArchived: true })
-					.find((c) => c.id !== captain.id && currentHandles(c).includes(lower));
-			if (clash)
-				throw new HelmError(ErrorCode.Conflict, `"${value}" is already captain ${clash.id}'s name, alias or id`);
+			const value = tidyCaptainName(name);
+			checkNameFree(value, captain);
 			next.name = value;
 		}
 		if (alias === null || alias === "") delete next.alias;
@@ -443,7 +463,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	// ---------------------------------------------------------- captains
 
 	reg.register("captain.create", async (params) => {
-		const name = requireString(params.name, "name");
+		const name = tidyCaptainName(params.name);
+		checkNameFree(name);
 		const purpose = requireString(params.purpose, "purpose");
 		// Checked first: it awaits git, and nothing below may await before the captain is saved
 		// (two creates could get the same id).
@@ -475,7 +496,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			alias = requireString(params.alias, "alias");
 			if (!ALIAS_PATTERN.test(alias)) throw invalidParams(ALIAS_RULE);
 			if (aliasTaken(alias, id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
+			const owner = nameOwner(alias);
+			if (owner) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is captain ${owner.id}'s name`);
 		}
+		const idOwner = nameOwner(id);
+		if (idOwner) throw new HelmError(ErrorCode.Conflict, `"${id}" is already captain ${idOwner.id}'s name`);
 		const now = new Date().toISOString();
 		const profile = newCaptainProfile(params, now);
 		const captain: Captain = {

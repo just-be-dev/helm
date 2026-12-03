@@ -263,6 +263,25 @@ impl Media {
         Some(pixels)
     }
 
+    /// An image for a hover preview (`peek.rs`): decoded off the UI thread on first use and kept
+    /// by id (shared with [`Media::pixels`]), with its pixel size once decoded. `Missing` when
+    /// the file is not in the store (or cannot be decoded), or there is no store to read.
+    pub fn thumb(&self, r: &ImageRef) -> Thumb {
+        if let Some(p) = self.samples.get(&r.id) {
+            return Thumb::Ready(p.clone(), r.size());
+        }
+        let (Some(cache), Some(path)) = (self.cache.as_ref(), self.path(r)) else { return Thumb::Missing };
+        let mut loaded = self.loaded.borrow_mut();
+        let image = loaded.entry(r.id.clone()).or_insert_with(|| cache.file(path, 0.0, 2.0));
+        if !image.is_ready() {
+            return Thumb::Loading;
+        }
+        if image.error().is_some() {
+            return Thumb::Missing;
+        }
+        Thumb::Ready(image.pixels().clone(), image.size().map(|[w, h]| (w, h)))
+    }
+
     /// An image file by its path (an HTML artifact's preview), decoded off the UI thread by the
     /// image cache and kept: `Loading` until it decodes, `None` when it cannot be shown.
     pub fn file(&self, path: &str) -> Option<FileImage> {
@@ -277,6 +296,14 @@ impl Media {
         }
         (image.error().is_none()).then(|| FileImage::Ready(image.pixels().clone()))
     }
+}
+
+/// [`Media::thumb`]: decoding still, its pixels and pixel size, or not there.
+#[derive(Clone)]
+pub enum Thumb {
+    Loading,
+    Ready(Pixels, Option<(u32, u32)>),
+    Missing,
 }
 
 /// [`Media::file`]: decoding still, or its pixels.
@@ -422,6 +449,44 @@ mod tests {
         assert_eq!(media.path(&good), Some(PathBuf::from(format!("/h/attachments/{}.jpg", "a".repeat(64)))));
         let bad = ImageRef { id: "../../etc/passwd".into(), mime_type: "image/png".into(), ..Default::default() };
         assert_eq!(media.path(&bad), None);
+    }
+
+    /// [`Media::thumb`] until it stops loading (the cache decodes on a worker).
+    fn settled(media: &Media, r: &ImageRef) -> Thumb {
+        for _ in 0..500 {
+            match media.thumb(r) {
+                Thumb::Loading => std::thread::sleep(std::time::Duration::from_millis(10)),
+                t => return t,
+            }
+        }
+        panic!("still loading");
+    }
+
+    #[test]
+    fn hover_previews_read_the_store_by_id() {
+        // A real 1×1 PNG.
+        const PIXEL: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+        let dir = std::env::temp_dir().join(format!("helm-app-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let here = ImageRef { id: "b".repeat(64), mime_type: "image/png".into(), ..Default::default() };
+        std::fs::write(dir.join(format!("{}.png", here.id)), PIXEL).unwrap();
+        let gone = ImageRef { id: "c".repeat(64), mime_type: "image/png".into(), ..Default::default() };
+        let bad = ImageRef { id: "../x".into(), mime_type: "image/png".into(), ..Default::default() };
+
+        let none = Media::default();
+        assert!(matches!(none.thumb(&here), Thumb::Missing), "no store, no image");
+
+        let media = Media { dir: Some(dir.clone()), cache: Some(ImageCache::new(Arc::new(|| {}))), ..Default::default() };
+        assert!(matches!(settled(&media, &here), Thumb::Ready(_, Some((1, 1)))), "<dir>/<id>.png, with its pixel size");
+        assert!(matches!(settled(&media, &gone), Thumb::Missing), "not in the store");
+        assert!(matches!(media.thumb(&bad), Thumb::Missing), "never a path out of the store");
+        // Kept: the same handle once decoded, even after the file goes.
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(matches!(media.thumb(&here), Thumb::Ready(..)));
+
+        let mut samples = Media::default();
+        samples.samples.insert(gone.id.clone(), sample_pixels(2, 2, [0, 0, 0], [9, 9, 9]));
+        assert!(matches!(samples.thumb(&gone), Thumb::Ready(..)), "headless scenes");
     }
 
     #[test]

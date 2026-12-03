@@ -63,7 +63,7 @@ const URL_LIKE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:)\S+/giu;
 
 /** The text with code (fenced blocks, inline backtick spans) blanked out, same length. */
 export function maskCode(text: string): string {
-	const blank = (s: string): string => s.replace(/[^\n]/gu, " ");
+	const blank = (s: string): string => s.replace(/[^\n]/g, " "); // per UTF-16 unit: same length
 	return text
 		.replace(/(^|\n)([ \t]*)(```|~~~)[^\n]*\n[\s\S]*?(?:\n[ \t]*\3[^\n]*(?=\n|$)|$)/gu, (m) => blank(m))
 		.replace(/(`+)[^`]*?\1/gu, (m) => blank(m));
@@ -111,7 +111,7 @@ export interface FoundMention {
  */
 export function findMentions(text: string, captains: readonly RouteCaptain[]): FoundMention[] {
 	if (!text.includes("@")) return [];
-	const blank = (s: string): string => s.replace(/[^\n]/gu, " ");
+	const blank = (s: string): string => s.replace(/[^\n]/g, " "); // per UTF-16 unit: same length
 	const masked = maskCode(text).replace(URL_LIKE, blank);
 	const found: FoundMention[] = [];
 	for (const m of masked.matchAll(ANY_MENTION)) {

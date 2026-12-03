@@ -9,7 +9,7 @@ import {
 	type PickedElement,
 	truncate,
 } from "../../browser/src/context.ts";
-import { splitBrowserContext } from "../../src/browser/context-block.ts";
+import { BROWSER_HEADER, splitBrowserContext } from "../../src/browser/context-block.ts";
 import { cssEscape, looksGenerated, type SelectorNode, selectorFor } from "../../browser/src/selector.ts";
 
 class FakeEl implements SelectorNode {
@@ -204,6 +204,34 @@ describe("context block", () => {
 		);
 		assert.equal(splitBrowserContext("just text"), undefined);
 		assert.equal(splitBrowserContext("a [browser] mention inside\nthe text"), undefined);
+	});
+
+	it("escapes the hint name, so a name holding ' [x], by ' reads back whole; old blocks still read", () => {
+		const hint = { captainId: "acme", name: "Docs [v2], by Acme \\ co", why: "deployment [x], by y" };
+		const sent = composeMessage({ url: "https://a.dev/", title: "", elements: [], hints: [hint] }, "hi");
+		assert.ok(sent.includes("Docs \\[v2], by Acme \\\\ co [acme], by deployment [x], by y"));
+		assert.deepEqual(splitBrowserContext(sent)?.hints, [hint]);
+		// Written before the escaping: unchanged reading (and its URL line makes it a block).
+		const old = `${BROWSER_HEADER}\n- URL: https://a.dev/\n- Matched captain (hint): Acme site [acme-site], by dev server cwd /a (port 5173)`;
+		assert.deepEqual(splitBrowserContext(old)?.hints, [
+			{ captainId: "acme-site", name: "Acme site", why: "dev server cwd /a (port 5173)" },
+		]);
+	});
+
+	it("takes the block only where a writer puts it: last, or first as older panels did", () => {
+		const block = `${BROWSER_HEADER}\n- URL: https://a.dev/`;
+		// Typed text whose paragraph starts with [browser] is text, before or after the block.
+		const first = splitBrowserContext(`${block}\n\n[browser] Make it violet.\n\n[browser] really`);
+		assert.equal(first?.block, block);
+		assert.equal(first?.body, "[browser] Make it violet.\n\n[browser] really");
+		const last = splitBrowserContext(`[browser] Make it violet.\n\n${block}`);
+		assert.equal(last?.block, block);
+		assert.equal(last?.body, "[browser] Make it violet.");
+		// An older panel's header, block first.
+		const old = splitBrowserContext("[browser] The user is looking at this page:\n- URL: https://a.dev/\n\nhi");
+		assert.equal(old?.url, "https://a.dev/");
+		assert.equal(old?.body, "hi");
+		assert.equal(splitBrowserContext("[browser] just text\n\nmore"), undefined);
 	});
 
 	it("truncate collapses whitespace and adds an ellipsis", () => {
