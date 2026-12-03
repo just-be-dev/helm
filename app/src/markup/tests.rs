@@ -364,3 +364,13 @@ fn window_pixels_become_straight_rgba() {
     assert!(cg_to_rgba(&[0; 8], 1, 1, 8, 64, 0).is_none());
     assert!(cg_to_rgba(&[0; 4], 2, 1, 8, 32, little_first).is_none());
 }
+
+#[test]
+fn toolbar_pen_toggles_the_mode() {
+    for scene in [crate::sample::captain as fn(&mut App), crate::sample::dispatch, crate::sample::settings] {
+        let mut rt = app(scene);
+        assert!(rt.find("toolbar-annotate").is_some(), "every view has the pen");
+        press_key(&mut rt, "toolbar-annotate");
+        assert!(rt.state.markup.on && rt.state.markup.picking, "it starts picking");
+    }
+}

@@ -128,6 +128,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .key("toolbar-new"),
             );
     }
+    // Annotate UI, in every view's toolbar (`markup.rs`).
+    toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));
     mention_popup(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
     layer.extend(crate::annotate::floating(s, k, cx));

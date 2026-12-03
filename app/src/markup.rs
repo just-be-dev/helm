@@ -35,7 +35,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use rune::{Cursor, Cx, Drag, El, ElementInfo, Phase, PointerEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 use serde_json::{Value, json};
 
 use crate::notice::Notice;
@@ -1191,6 +1191,25 @@ fn accent(_: &Kit) -> rune::Color {
 
 fn small(label: &str, variant: ButtonVariant) -> Button {
     Button::new(label.to_string()).variant(variant).control_size(ControlSize::Small)
+}
+
+/// A pen drawing a line: the toolbar's Annotate UI button.
+static PEN: rune::Icon = rune::Icon {
+    name: "helm-annotate",
+    view: 16.0,
+    body: r#"<path d="M10.5 3.5L12.5 5.5L6 12H4V10L10.5 3.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 13H12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
+/// The toolbar's Annotate UI button (every view, `view.rs`): ⇧⌘A's toggle.
+pub fn toolbar_button(s: &App, k: &Kit) -> El {
+    IconButton::new(&PEN)
+        .variant(IconButtonVariant::GhostMuted)
+        .expanded(s.markup.on)
+        .label("Annotate UI")
+        .help("Annotate UI (⇧⌘A)")
+        .on_press(|s: &mut App| s.markup_toggle())
+        .build(k)
+        .key("toolbar-annotate")
 }
 
 /// The mode's layer, pushed over everything else (`view.rs`).

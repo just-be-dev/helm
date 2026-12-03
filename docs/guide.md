@@ -2074,6 +2074,17 @@ only the status), and the card shows `✓ Ran · exit 0`. Decline tells the capt
 *Stop waiting* on a running command stops the card from waiting for its result. Nothing runs
 unless you click Run.
 
+**Annotating the app.** To tell Helm what to change in its own UI, press the pen in the toolbar
+(every view has it; its tooltip says *Annotate UI (⇧⌘A)*), ⇧⌘A, or View › Annotate UI. While
+**picking**, the element under the pointer is outlined: click to pick it (or drag for a free
+rectangle), write a note, press Enter, and a numbered pin marks it. Scrolling still works while
+picking, and holding ⌥ lets clicks through to the app. Esc closes the note box, then stops picking:
+the pins stay in the bar at the top (their count and numbers, **+ Annotate**, **Send**, **Discard**)
+while you use the app as usual. Switch views or captains, scroll, then **+ Annotate** (or ⇧⌘A
+again) to add more. Esc never throws notes away; Discard asks first. ⌘↩ or **Send** sends them
+all as one message to the Helm captain, with a screenshot per view (and per scroll position),
+each pin drawn where it was put, and the message says which screenshot each annotation is on.
+
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
 renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
