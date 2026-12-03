@@ -44,6 +44,12 @@ export interface MatchCandidate {
 	reason: MatchReason;
 	/** One line for the panel, e.g. "prod: https://example.com" or "dev server in ~/Code/site". */
 	detail: string;
+	/**
+	 * Why it matched, for the `[browser]` block's captain hint (`context-block.ts`), with absolute
+	 * paths: "deployment URL https://example.com", "dev server cwd /path (port 5173)", "crew
+	 * worktree: dev server cwd …", "monorepo parent: dev server cwd …", "file in /path".
+	 */
+	why: string;
 	score: number;
 }
 
@@ -165,6 +171,7 @@ export function matchTab(input: MatchInput): MatchResult {
 				captainId: captain.id,
 				reason: MatchReason.deployment,
 				detail: dep.label ? `${dep.label}: ${dep.url}` : dep.url,
+				why: `deployment URL ${dep.url}${dep.label ? ` (${dep.label})` : ""}`,
 				score,
 			});
 		}
@@ -174,10 +181,18 @@ export function matchTab(input: MatchInput): MatchResult {
 	const dir = server?.cwd ?? (page?.protocol === "file:" ? decodeURIComponent(page.pathname) : undefined);
 	if (dir && isAbsolute(dir)) {
 		const where = server ? `dev server on :${server.port} in ${tildify(dir, homeDir)}` : tildify(dir, homeDir);
+		const at = server ? `dev server cwd ${dir} (port ${server.port})` : `file in ${dir}`;
 		if (worktreesDir && isWithin(dir, worktreesDir)) {
 			const [captainId] = relative(worktreesDir, dir).split(sep);
 			const captain = captains.find((c) => c.id === captainId);
-			if (captain) offer({ captainId: captain.id, reason: MatchReason.worktree, detail: where, score: 900 });
+			if (captain)
+				offer({
+					captainId: captain.id,
+					reason: MatchReason.worktree,
+					detail: where,
+					why: `crew worktree: ${at}`,
+					score: 900,
+				});
 		}
 		for (const captain of captains) {
 			if (!captain.projectDir) continue;
@@ -186,6 +201,7 @@ export function matchTab(input: MatchInput): MatchResult {
 					captainId: captain.id,
 					reason: MatchReason.projectDir,
 					detail: where,
+					why: at,
 					score: 500 + stripSlash(captain.projectDir).length,
 				});
 			} else if (server && isWithin(captain.projectDir, dir)) {
@@ -193,6 +209,7 @@ export function matchTab(input: MatchInput): MatchResult {
 					captainId: captain.id,
 					reason: MatchReason.projectParent,
 					detail: where,
+					why: `monorepo parent: ${at}`,
 					score: 100 - Math.min(99, relative(dir, captain.projectDir).split(sep).length),
 				});
 			}

@@ -1,7 +1,16 @@
 /**
- * The page context the side panel puts in front of the user's message: the tab's URL and title,
- * the elements they picked, and the page's recent console errors. Pure, so it is tested in node.
+ * The `[browser]` block the side panel puts after the user's message (format in
+ * src/browser/context-block.ts): the tab's URL, origin and title, the captain the native host
+ * matched (a hint for Dispatch's router), the elements they picked, and the page's recent console
+ * errors. Pure, so it is tested in node.
  */
+
+import {
+	BROWSER_HEADER,
+	type CaptainHint,
+	formatCaptainHints,
+	joinBrowserContext,
+} from "../../src/browser/context-block.ts";
 
 export interface PickedElement {
 	selector: string;
@@ -37,6 +46,8 @@ export interface PageContext {
 	consoleErrors?: ConsoleError[];
 	/** Name of the screenshot attached as an image, when one is. */
 	screenshot?: string;
+	/** The native host's match, best first (empty: no captain matched). */
+	hints?: CaptainHint[];
 }
 
 export const TEXT_MAX = 160;
@@ -73,10 +84,22 @@ function formatElement(el: PickedElement, index: number): string[] {
 	return lines;
 }
 
+function originOf(url: string): string | undefined {
+	try {
+		const u = new URL(url);
+		return u.origin && u.origin !== "null" ? u.origin : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** The context block, Markdown-ish and compact. */
 export function formatContextBlock(ctx: PageContext): string {
-	const lines = ["[browser] The user is looking at this page:", `- URL: ${ctx.url}`];
+	const lines = [BROWSER_HEADER, `- URL: ${ctx.url}`];
+	const origin = originOf(ctx.url);
+	if (origin) lines.push(`- Origin: ${origin}`);
 	if (ctx.title) lines.push(`- Title: ${truncate(ctx.title, 200)}`);
+	lines.push(...formatCaptainHints(ctx.hints ?? []));
 	if (ctx.viewport) lines.push(`- Viewport: ${ctx.viewport.width}×${ctx.viewport.height}`);
 	if (ctx.screenshot) lines.push(`- Screenshot of the visible tab attached (${ctx.screenshot})`);
 	if (ctx.elements.length > 0) {
@@ -94,9 +117,9 @@ export function formatContextBlock(ctx: PageContext): string {
 	return lines.join("\n");
 }
 
-/** The message sent to the captain: the context block, a blank line, then what the user typed. */
+/** The message sent to Dispatch: what the user typed, a blank line, then the context block. */
 export function composeMessage(ctx: PageContext | undefined, text: string): string {
 	const body = text.trim();
 	if (!ctx) return body;
-	return `${formatContextBlock(ctx)}\n\n${body}`;
+	return joinBrowserContext(body, formatContextBlock(ctx));
 }

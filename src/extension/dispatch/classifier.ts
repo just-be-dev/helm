@@ -77,6 +77,11 @@ export interface RouteInput {
 	recent: ConversationTurn[];
 	/** Recent `/reroute` corrections, oldest first. */
 	corrections: CorrectionExample[];
+	/**
+	 * Sent from the browser extension (`src/browser/context-block.ts`): the page, and the captains
+	 * Helm matched to it (by deployment URL, crew worktree or dev-server directory), best first.
+	 */
+	browserPage?: { url?: string; matched: Array<{ captainId: string; name: string; why: string }> };
 }
 
 export interface RouteClassifier {
@@ -179,6 +184,14 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 		return entry;
 	});
 
+	if (input.browserPage) {
+		const page: JsonObject = {
+			matched_captains: input.browserPage.matched.map((m) => ({ label: label(m.captainId), why: excerpt(m.why, 200) })),
+		};
+		if (input.browserPage.url) page.url = excerpt(input.browserPage.url, 300);
+		state.browser_page = page;
+	}
+
 	state.past_corrections = input.corrections.map((c) => {
 		const entry: JsonObject = { message: excerpt(c.text, 300), correct_label: label(c.toCaptainId) };
 		if (c.fromCaptainId) entry.wrongly_sent_to = label(c.fromCaptainId);
@@ -205,6 +218,11 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 					"A short reply or answer such as 'yes', 'no', 'merge it', 'go ahead', 'option 2' or 'do that' almost always answers `last_captain_to_speak`, above all when it asked the user something or has open needs_you items, and it spoke recently.",
 					"`recent_conversation` shows where the user's last messages went; a follow-up usually goes to the same captain.",
 					"`past_corrections` are messages the user moved to another captain: route similar messages the corrected way.",
+					...(input.browserPage
+						? [
+								"The user sent this from a web page (`browser_page`). `matched_captains` are the captains whose deployment URL or dev-server directory is that page: strong evidence that the message is for the first of them, unless it clearly concerns another captain's area.",
+							]
+						: []),
 				].join(" "),
 				criteria,
 			},

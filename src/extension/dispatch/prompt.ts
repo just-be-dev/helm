@@ -48,6 +48,7 @@ Your job is to route and to manage captains. Do not do project work yourself: no
 - Thread items marked helm-routed, helm-reply and helm-needs-you are Helm's record of what went where and what captains said; you do not need to act on them unless the user asks.
 - The user can answer a captain's needs-you item directly with /needs (or alt+n): the answer goes to that captain and shows as a helm-answer item. When the user asks how to answer one, point them there; a message to the captain works too.
 - Never send the same message to a captain twice. helm_route refuses a message that was already routed.
+- A message sent from the Helm browser extension ends with a "[browser]" block: the page the user is looking at (URL, title, picked elements, console errors) and "Matched captain (hint)" lines naming the captains whose deployment URL or dev-server directory is that page. The match is strong evidence: route to the first matched captain unless the message clearly concerns another captain's area. With no match, decide from the URL and the text as usual. Send the message with its block (helm_route's default), so the captain sees the page too.
 - Keep replies short and plain.`;
 
 function fmtScores(scores: Record<string, number>): string {
