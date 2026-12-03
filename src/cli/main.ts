@@ -12,11 +12,11 @@
  *   helm captains [--all] [--json]
  *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
- *   helm captain set <captain> --charter <id>
+ *   helm captain set <captain> --profile <id>
  *   helm captain rename <captain> <new name…> [--alias a] [--json]
  *   helm captain recent <captain> [--context] [--update] [--json]
  *   helm captain links <captain> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
- *   helm charter list|new|edit|rm|login|default …
+ *   helm profile list|new|edit|rm|login|default …
  *   helm worktrees [captain] [--remove] [--json]
  *   helm threads [captain] [--state s,…] [--all] [--json]
  *   helm tasks [captain] [--all] [--json]
@@ -37,7 +37,7 @@ import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
-import { charterCommand } from "./charters.ts";
+import { profileCommand } from "./profiles.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
 	answerCommand,
@@ -89,7 +89,7 @@ Usage:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
        (the crew model allowlist: models and max thinking its captain may pick for crew)
-       [--charter id]           the charter it sails under (whose credentials it and its crew use)
+       [--profile id]           the profile it uses (whose credentials it and its crew use)
   helm captain rename <captain> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
                                 name and alias still reach it [--alias a] (--alias "" removes it)
@@ -100,12 +100,12 @@ Usage:
        add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
                                 set a link; the same label replaces the old one
        remove <label|url>       drop a link
-  helm charter [list]           charters: named sets of Pi credentials (API keys, subscription logins)
-  helm charter new <name>       add one [--description "what it is for"] [--id id] [--default]
-  helm charter edit <charter>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
-  helm charter login <charter> [provider]
+  helm profile [list]           profiles: named sets of Pi credentials (API keys, subscription logins)
+  helm profile new <name>       add one [--description "what it is for"] [--id id] [--default]
+  helm profile edit <profile>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
+  helm profile login <profile> [provider]
                                 log it into a subscription with Pi's own login (default anthropic)
-  helm charter default|rm <charter>
+  helm profile default|rm <profile>
   helm threads [captain]        list threads [--state idle,running,…] [--all]
   helm tasks [captain]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
   helm task <id>                one task: brief, dependencies both ways, its thread
@@ -169,6 +169,8 @@ const OPTIONS = {
 	range: { type: "string" },
 	context: { type: "boolean" },
 	update: { type: "boolean" },
+	profile: { type: "string" },
+	/** Deprecated spelling of --profile (profiles were called charters); not in the usage. */
 	charter: { type: "string" },
 	name: { type: "string" },
 	description: { type: "string" },
@@ -212,6 +214,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 		"simple",
 		"trivial",
 		"max-crew",
+		"profile",
 		"charter",
 		"context",
 		"update",
@@ -219,7 +222,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 		"env",
 		"note",
 	],
-	charter: ["name", "description", "id", "default", "api-key", "clear"],
+	profile: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
 	tasks: ["all"],
 	task: [],
@@ -235,7 +238,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 };
 
 /** Command names from before a rename, still accepted and not listed in the usage: old name → current. */
-const COMMAND_ALIASES: Readonly<Record<string, string>> = { bridge: "dispatch" };
+const COMMAND_ALIASES: Readonly<Record<string, string>> = { bridge: "dispatch", charter: "profile" };
 
 function checkOptions(command: string, values: Record<string, unknown>): void {
 	const allowed = COMMAND_OPTIONS[command];
@@ -503,16 +506,16 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					simple: values.simple,
 					trivial: values.trivial,
 					maxCrew: values["max-crew"],
-					charter: values.charter,
+					profile: values.profile ?? values.charter,
 					allow: values.allow,
 					disallow: values.disallow,
 					allowed: values.allowed,
 				},
 			});
 		}
-		case "charter": {
+		case "profile": {
 			const [action, ...args] = rest;
-			return charterCommand(io, action, args, {
+			return profileCommand(io, action, args, {
 				json,
 				name: values.name,
 				description: values.description,

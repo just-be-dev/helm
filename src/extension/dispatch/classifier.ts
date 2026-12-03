@@ -94,7 +94,7 @@ export interface RouteClassifier {
 	/** For `/helm-doctor`: which model would answer and through which endpoint. */
 	describe?(): Promise<ClassifierDescription>;
 	/**
-	 * Any other single-choice question through the same model (choosing a new captain's charter).
+	 * Any other single-choice question through the same model (choosing a new captain's profile).
 	 * Probabilities by label, or `undefined` when unavailable (`lastError` says why).
 	 */
 	choose?(context: ClassifierContext, questionId: string, signal: AbortSignal): Promise<ChoiceResult | undefined>;

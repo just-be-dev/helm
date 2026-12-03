@@ -6,7 +6,7 @@
  * configured models in `pi --list-models`, and which classifier credentials exist
  * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), how Workers
  * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
- * charters exist, each charter's readiness for the configured captain and crew models. With
+ * profiles exist, each profile's readiness for the configured captain and crew models. With
  * helmd running, it also shows how much of each Claude subscription login's allowance is left
  * (`usage.limits`).
  */
@@ -16,13 +16,13 @@ import { join } from "node:path";
 import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
 import { readPid, socketAlive } from "../daemon/lock.ts";
 import { effectiveProjectsRoot } from "../daemon/projects.ts";
-import { MAIN_CHARTER_ID } from "../protocol/charters.ts";
+import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
-import { charterAgentDir, readCharters } from "../store/charters.ts";
+import { profileAgentDir, readProfiles } from "../store/profiles.ts";
 import { loadConfig } from "../store/config.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";
@@ -232,7 +232,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		const cf = cloudflareAuthSummary(io.env);
 		add("cloudflare auth", cf.ok ? "ok" : "warn", `${cf.mode}: ${cf.detail}`);
 	}
-	if (pi) checks.push(...(await charterChecks(io, pi, config)));
+	if (pi) checks.push(...(await profileChecks(io, pi, config)));
 	const gateway = [
 		"CLOUDFLARE_GATEWAY_ID",
 		"CLOUDFLARE_GATEWAY_TOKEN",
@@ -256,7 +256,7 @@ export async function limitChecks(client: Pick<HelmClient, "request">): Promise<
 		return []; // an older helmd, or the request failed: other checks cover helmd
 	}
 	return result.logins.map((l): Check => {
-		const name = `subscription ${l.provider}${l.charterId === MAIN_CHARTER_ID ? "" : ` (${l.charterName ?? l.charterId})`}`;
+		const name = `subscription ${l.provider}${l.profileId === MAIN_PROFILE_ID ? "" : ` (${l.profileName ?? l.profileId})`}`;
 		if (l.status === "expired")
 			return { name, level: "warn", detail: "login token expired; Pi refreshes it on the next call that uses it" };
 		if (l.status === "error") return { name, level: "warn", detail: `could not read limits: ${l.error ?? "unknown"}` };
@@ -284,15 +284,15 @@ async function authStatus(pi: string, env: NodeJS.ProcessEnv, provider: string):
 }
 
 /**
- * Per-charter readiness: for each charter (when any besides \`main\` exists), whether its agent
+ * Per-profile readiness: for each profile (when any besides \`main\` exists), whether its agent
  * directory exists and Pi finds credentials there for the providers of the configured captain and
- * crew models. Reads charters.json; changes nothing.
+ * crew models. Reads profiles.json; changes nothing.
  */
-export async function charterChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
+export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
 	const paths = cliPaths(io);
-	const registry = readCharters(paths);
-	if (registry.problem) return [{ name: "charters", level: "fail", detail: registry.problem }];
-	if (registry.charters.length <= 1) return [];
+	const registry = readProfiles(paths);
+	if (registry.problem) return [{ name: "profiles", level: "fail", detail: registry.problem }];
+	if (registry.profiles.length <= 1) return [];
 	const providers = classifierProviders([
 		config.models.captain,
 		config.models.crew.coding,
@@ -300,14 +300,14 @@ export async function charterChecks(io: CliIO, pi: string, config: HelmConfig): 
 		config.models.crew.trivial,
 	]);
 	const checks: Check[] = [];
-	for (const charter of registry.charters) {
-		const dir = charterAgentDir(paths, charter.id, io.env);
-		const name = `charter ${charter.id}${registry.defaultId === charter.id ? " (default)" : ""}`;
-		if (charter.id !== MAIN_CHARTER_ID && !existsSync(dir)) {
+	for (const profile of registry.profiles) {
+		const dir = profileAgentDir(paths, profile.id, io.env);
+		const name = `profile ${profile.id}${registry.defaultId === profile.id ? " (default)" : ""}`;
+		if (profile.id !== MAIN_PROFILE_ID && !existsSync(dir)) {
 			checks.push({ name, level: "warn", detail: `${dir} does not exist yet (helmd creates it when it starts)` });
 			continue;
 		}
-		const env = charter.id === MAIN_CHARTER_ID ? io.env : { ...io.env, PI_CODING_AGENT_DIR: dir };
+		const env = profile.id === MAIN_PROFILE_ID ? io.env : { ...io.env, PI_CODING_AGENT_DIR: dir };
 		const statuses: string[] = [];
 		let ready = 0;
 		for (const provider of providers) {
@@ -320,7 +320,7 @@ export async function charterChecks(io: CliIO, pi: string, config: HelmConfig): 
 		checks.push({
 			name,
 			level: ready === providers.length && !perms ? "ok" : "warn",
-			detail: `${statuses.join(", ")}${perms}${ready < providers.length ? ` (helm charter login ${charter.id}, or helm charter edit ${charter.id} --api-key <provider>)` : ""}`,
+			detail: `${statuses.join(", ")}${perms}${ready < providers.length ? ` (helm profile login ${profile.id}, or helm profile edit ${profile.id} --api-key <provider>)` : ""}`,
 		});
 	}
 	return checks;

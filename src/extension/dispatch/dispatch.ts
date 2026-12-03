@@ -42,7 +42,7 @@ import {
 	type HelmRoutedDetails,
 	UI_KEYS,
 } from "../shared/messages.ts";
-import { type CharterPick, chooseCharter, type NewCaptainSketch } from "./charter-choice.ts";
+import { type ProfilePick, chooseProfile, type NewCaptainSketch } from "./profile-choice.ts";
 import {
 	type ClassifierCaptain,
 	type CorrectionExample,
@@ -431,12 +431,12 @@ export class Dispatch {
 	}
 
 	/**
-	 * The charter fields of a new captain's `captain.create` (`charter-choice.ts`): `explicit` if
-	 * given, else the classifier's pick among described charters, else the default.
+	 * The profile fields of a new captain's `captain.create` (`profile-choice.ts`): `explicit` if
+	 * given, else the classifier's pick among described profiles, else the default.
 	 */
-	async chooseCharter(captain: NewCaptainSketch, explicit?: string): Promise<CharterPick> {
+	async chooseProfile(captain: NewCaptainSketch, explicit?: string): Promise<ProfilePick> {
 		const client = await this.client();
-		return chooseCharter(client, this.classifier(), captain, explicit, this.config.router.timeoutMs + 2000);
+		return chooseProfile(client, this.classifier(), captain, explicit, this.config.router.timeoutMs + 2000);
 	}
 
 	/** Drop the classifier so the next message builds it again from the current config. */
@@ -525,7 +525,7 @@ export class Dispatch {
 		const client = await this.client();
 		Object.assign(
 			params,
-			await this.chooseCharter({
+			await this.chooseProfile({
 				name,
 				purpose: params.purpose,
 				firstMessage: message?.split?.part ?? params.firstMessage,
@@ -554,7 +554,7 @@ export class Dispatch {
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${captain.charter ? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}); /captain set ${captain.id} --charter <id> changes it.` : ""}`,
+			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${captain.profile ? ` It uses the ${captain.profile} profile (${captain.profileChoice?.reason ?? "chosen"}); /captain set ${captain.id} --profile <id> changes it.` : ""}`,
 			captainId: captain.id,
 		});
 		return captain;

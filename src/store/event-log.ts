@@ -15,6 +15,7 @@ import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync 
 import { dirname } from "node:path";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import { ensureDir, isNotFound } from "./fs.ts";
+import { renameLegacyProfileFields } from "./profiles.ts";
 import { type CompactLimits, compactJsonl, EVENTS_LIMITS, fileSize } from "./rotate.ts";
 
 export interface EventLogOptions {
@@ -107,6 +108,12 @@ export class EventLog {
 			if (line.length === 0) continue;
 			try {
 				const event = JSON.parse(line) as HelmEvent;
+				if (event.type === "captain.changed" && event.captain && typeof event.captain === "object") {
+					// SAFETY: only renames the legacy charter fields of the record; its shape is unchanged.
+					event.captain = renameLegacyProfileFields(
+						event.captain as unknown as Record<string, unknown>,
+					) as unknown as typeof event.captain;
+				}
 				if (typeof event.seq === "number") events.push(event);
 			} catch {
 				// torn or corrupt line: skip

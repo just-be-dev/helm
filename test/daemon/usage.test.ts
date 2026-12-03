@@ -456,21 +456,21 @@ describe("usage: summaries", () => {
 			s.byCaptain.map((c) => [c.captainId, c.name, c.costUsd]),
 			[["board", "Board", 11.1]],
 		);
-		// Without charters everything is main's (Dispatch and classifier included).
+		// Without profiles everything is main's (Dispatch and classifier included).
 		assert.deepEqual(
-			s.byCharter?.map((c) => [c.charterId, c.costUsd]),
+			s.byProfile?.map((c) => [c.profileId, c.costUsd]),
 			[["main", 11.5]],
 		);
-		const chartered: SummaryLookup = {
+		const profileed: SummaryLookup = {
 			...lookup,
 			getCaptain: (id) => {
 				const c = captains.get(id);
-				return c && id === "board" ? { ...c, charter: "personal" } : c;
+				return c && id === "board" ? { ...c, profile: "personal" } : c;
 			},
 		};
 		assert.deepEqual(
-			summarize(ledgerWith(home).rows(), chartered, { range: "7d" }, now).byCharter?.map((c) => [
-				c.charterId,
+			summarize(ledgerWith(home).rows(), profileed, { range: "7d" }, now).byProfile?.map((c) => [
+				c.profileId,
 				c.costUsd,
 			]),
 			[

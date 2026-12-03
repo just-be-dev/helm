@@ -55,22 +55,22 @@ import {
 } from "./artifacts.ts";
 import { ImageAttachment, ImageRef } from "./attachments.ts";
 import {
-	CharterChoiceBy,
-	CharterCreateParams,
-	CharterCreateResult,
-	CharterDeleteParams,
-	CharterDeleteResult,
-	CharterListParams,
-	CharterListResult,
-	CharterLoginParams,
-	CharterLoginResult,
-	CharterSetCredentialsParams,
-	CharterSetCredentialsResult,
-	CharterSetDefaultParams,
-	CharterSetDefaultResult,
-	CharterUpdateParams,
-	CharterUpdateResult,
-} from "./charters.ts";
+	ProfileChoiceBy,
+	ProfileCreateParams,
+	ProfileCreateResult,
+	ProfileDeleteParams,
+	ProfileDeleteResult,
+	ProfileListParams,
+	ProfileListResult,
+	ProfileLoginParams,
+	ProfileLoginResult,
+	ProfileSetCredentialsParams,
+	ProfileSetCredentialsResult,
+	ProfileSetDefaultParams,
+	ProfileSetDefaultResult,
+	ProfileUpdateParams,
+	ProfileUpdateResult,
+} from "./profiles.ts";
 import { HelmConfig, PendingRestart } from "./config.ts";
 import { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
 import {
@@ -336,13 +336,13 @@ export const CaptainCreateParams = MutableStruct({
 	crewModels: Schema.optionalKey(MutableStruct(Struct.map(CrewModelPolicy.fields, Schema.optionalKey))),
 	limits: Schema.optionalKey(CaptainLimits),
 	/**
-	 * Charter id (`charter.list`). Default: the default charter. `charterChoice` says how the
+	 * Profile id (`profile.list`). Default: the default profile. `profileChoice` says how the
 	 * caller chose it (Dispatch's classifier); helmd records it on the captain.
 	 */
-	charter: Schema.optionalKey(Schema.String),
-	charterChoice: Schema.optionalKey(
+	profile: Schema.optionalKey(Schema.String),
+	profileChoice: Schema.optionalKey(
 		MutableStruct({
-			by: CharterChoiceBy,
+			by: ProfileChoiceBy,
 			reason: Schema.String,
 		}),
 	),
@@ -427,8 +427,8 @@ export const CaptainUpdateParams = MutableStruct({
 		/** Remove these models from the allowlist (the kind models stay allowed). */
 		crewAllowedRemove: Schema.optionalKey(Schema.mutable(Schema.Array(ModelRef))),
 		limits: Schema.optionalKey(Schema.NullOr(CaptainLimits)),
-		/** Charter id. Its threads restart on it before their next run. */
-		charter: Schema.optionalKey(Schema.String),
+		/** Profile id. Its threads restart on it before their next run. */
+		profile: Schema.optionalKey(Schema.String),
 	}),
 }).annotate({ identifier: "CaptainUpdateParams" });
 export interface CaptainUpdateParams extends Schema.Schema.Type<typeof CaptainUpdateParams> {}
@@ -761,7 +761,7 @@ export const ThreadReleaseResult = MutableStruct({
 	/** With `withToken`: the thread's `HELM_TOKEN`, valid while the thread exists. */
 	token: Schema.optionalKey(Schema.String),
 	/**
-	 * Environment the interactive Pi needs for the captain's charter (`PI_CODING_AGENT_DIR`; cli
+	 * Environment the interactive Pi needs for the captain's profile (`PI_CODING_AGENT_DIR`; cli
 	 * only, absent for `main`), so it runs on the same credentials as helmd's process did.
 	 */
 	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
@@ -1415,33 +1415,33 @@ export const HelmMethods = Schema.Struct({
 		params: SettingsSetCredentialsParams,
 		result: SettingsSetCredentialsResult,
 	}),
-	"charter.list": Schema.Struct({
-		params: CharterListParams,
-		result: CharterListResult,
+	"profile.list": Schema.Struct({
+		params: ProfileListParams,
+		result: ProfileListResult,
 	}),
-	"charter.create": Schema.Struct({
-		params: CharterCreateParams,
-		result: CharterCreateResult,
+	"profile.create": Schema.Struct({
+		params: ProfileCreateParams,
+		result: ProfileCreateResult,
 	}),
-	"charter.update": Schema.Struct({
-		params: CharterUpdateParams,
-		result: CharterUpdateResult,
+	"profile.update": Schema.Struct({
+		params: ProfileUpdateParams,
+		result: ProfileUpdateResult,
 	}),
-	"charter.delete": Schema.Struct({
-		params: CharterDeleteParams,
-		result: CharterDeleteResult,
+	"profile.delete": Schema.Struct({
+		params: ProfileDeleteParams,
+		result: ProfileDeleteResult,
 	}),
-	"charter.setDefault": Schema.Struct({
-		params: CharterSetDefaultParams,
-		result: CharterSetDefaultResult,
+	"profile.setDefault": Schema.Struct({
+		params: ProfileSetDefaultParams,
+		result: ProfileSetDefaultResult,
 	}),
-	"charter.setCredentials": Schema.Struct({
-		params: CharterSetCredentialsParams,
-		result: CharterSetCredentialsResult,
+	"profile.setCredentials": Schema.Struct({
+		params: ProfileSetCredentialsParams,
+		result: ProfileSetCredentialsResult,
 	}),
-	"charter.login": Schema.Struct({
-		params: CharterLoginParams,
-		result: CharterLoginResult,
+	"profile.login": Schema.Struct({
+		params: ProfileLoginParams,
+		result: ProfileLoginResult,
 	}),
 	"daemon.restart": Schema.Struct({
 		params: DaemonRestartParams,
@@ -1654,17 +1654,17 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"settings.setCredentials": ["cli"],
 	"settings.setProjectsRoot": ["cli"],
 
-	// Charters (whose credentials a captain uses). Never captains or crew: agents must not read or
+	// Profiles (whose credentials a captain uses). Never captains or crew: agents must not read or
 	// change the user's credentials, or move themselves to another account. Dispatch reads the
-	// list (names and descriptions, no secrets) to choose a new captain's charter. Changes come
+	// list (names and descriptions, no secrets) to choose a new captain's profile. Changes come
 	// from the user's own tools only: the CLI and the Helm app.
-	"charter.list": USER,
-	"charter.create": ["cli"],
-	"charter.update": ["cli"],
-	"charter.delete": ["cli"],
-	"charter.setDefault": ["cli"],
-	"charter.setCredentials": ["cli"],
-	"charter.login": ["cli"],
+	"profile.list": USER,
+	"profile.create": ["cli"],
+	"profile.update": ["cli"],
+	"profile.delete": ["cli"],
+	"profile.setDefault": ["cli"],
+	"profile.setCredentials": ["cli"],
+	"profile.login": ["cli"],
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,

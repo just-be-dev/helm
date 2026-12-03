@@ -52,7 +52,7 @@ flowchart LR
 - Around it: offline handling (`offline.ts`), live reload and helmd restart footers (`reload.ts`,
   `restart.ts`), the host's own restart logic, slash commands (`commands.ts`), mention
   autocomplete in Pi's editor (`mentions.ts`), image paths pasted into Pi's TUI (`images.ts`),
-  charter choice through the classifier (`charter-choice.ts`).
+  profile choice through the classifier (`profile-choice.ts`).
 
 ## Measurements
 
@@ -225,7 +225,7 @@ flowchart LR
 | `tools.ts` (11 Dispatch model tools) | 514 | 0 |
 | `events.ts`, `emit.ts`, `state.ts` (session items, cursor, memory) | 823 | 0 |
 | `offline.ts`, `reload.ts`, `restart.ts` | 471 | 0 |
-| `prompt.ts`, `charter-choice.ts` | 219 | ~60 (routing prompt; charter default without a classifier) |
+| `prompt.ts`, `profile-choice.ts` | 219 | ~60 (routing prompt; profile default without a classifier) |
 | `commands.ts` | 651 | 0–200 (see "Features") |
 | `router.ts`, `split.ts`, `images.ts`, `mentions.ts`, `index.ts` | 1,081 | ~350 moved to helmd (address matching, split, image refs) |
 | `src/daemon/dispatch-host/*` (host, transcript) | 962 | 0; new route plugin ~400, `feed.read` ~150 |

@@ -1,24 +1,24 @@
 /**
- * Dispatch choosing a new captain's charter: explicit first, the classifier among described
- * charters, the default otherwise; and `PiRegistryClassifier.choose` with a fake registry.
+ * Dispatch choosing a new captain's profile: explicit first, the classifier among described
+ * profiles, the default otherwise; and `PiRegistryClassifier.choose` with a fake registry.
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
 import {
-	buildCharterContext,
-	CHARTER_QUESTION_ID,
-	chooseCharter,
-} from "../../src/extension/dispatch/charter-choice.ts";
+	buildProfileContext,
+	PROFILE_QUESTION_ID,
+	chooseProfile,
+} from "../../src/extension/dispatch/profile-choice.ts";
 import {
 	type ChoiceResult,
 	PiRegistryClassifier,
 	type RouteClassifier,
 } from "../../src/extension/dispatch/classifier.ts";
-import type { CharterInfo, CharterListResult } from "../../src/protocol/charters.ts";
+import type { ProfileInfo, ProfileListResult } from "../../src/protocol/profiles.ts";
 
-function charter(id: string, description?: string): CharterInfo {
+function profile(id: string, description?: string): ProfileInfo {
 	return {
 		id,
 		name: id[0]!.toUpperCase() + id.slice(1),
@@ -33,10 +33,10 @@ function charter(id: string, description?: string): CharterInfo {
 	};
 }
 
-function client(list: CharterListResult | Error) {
+function client(list: ProfileListResult | Error) {
 	return {
 		request: (async (method: string) => {
-			assert.equal(method, "charter.list");
+			assert.equal(method, "profile.list");
 			if (list instanceof Error) throw list;
 			return list;
 		}) as never,
@@ -59,81 +59,81 @@ function fakeClassifier(answer: ChoiceResult | undefined, lastError?: string) {
 	return { classifier: c, asked };
 }
 
-const described: CharterListResult = {
-	charters: [charter("main"), charter("personal", "my own side projects"), charter("work", "Acme, the day job")],
+const described: ProfileListResult = {
+	profiles: [profile("main"), profile("personal", "my own side projects"), profile("work", "Acme, the day job")],
 	defaultId: "main",
 };
 
-describe("charter choice in Dispatch", () => {
-	it("asks the classifier among described charters with the captain's name, purpose and first message", async () => {
+describe("profile choice in Dispatch", () => {
+	it("asks the classifier among described profiles with the captain's name, purpose and first message", async () => {
 		const { classifier, asked } = fakeClassifier({
 			probabilities: { personal: 0.9, work: 0.1 },
 			label: "clef",
 			model: "m",
 		});
-		const pick = await chooseCharter(client(described), classifier, {
+		const pick = await chooseProfile(client(described), classifier, {
 			name: "Cantrip",
 			purpose: "a toy spell engine",
 			firstMessage: "set up the repo",
 		});
 		assert.deepEqual(pick, {
-			charter: "personal",
-			charterChoice: { by: "classifier", reason: "classifier: Personal 0.90" },
+			profile: "personal",
+			profileChoice: { by: "classifier", reason: "classifier: Personal 0.90" },
 		});
-		assert.equal(asked[0]?.questionId, CHARTER_QUESTION_ID);
+		assert.equal(asked[0]?.questionId, PROFILE_QUESTION_ID);
 		assert.deepEqual(asked[0]?.labels, ["personal", "work"]);
 		assert.deepEqual(asked[0]?.state, {
 			captain_name: "Cantrip",
 			purpose: "a toy spell engine",
 			first_message: "set up the repo",
-			charters: [
+			profiles: [
 				{ label: "personal", name: "Personal", description: "my own side projects" },
 				{ label: "work", name: "Work", description: "Acme, the day job" },
 			],
 		});
 	});
 
-	it("an explicit charter skips the classifier; an unknown one throws", async () => {
+	it("an explicit profile skips the classifier; an unknown one throws", async () => {
 		const { classifier, asked } = fakeClassifier(undefined);
-		assert.deepEqual(await chooseCharter(client(described), classifier, { name: "X" }, "Work"), {
-			charter: "work",
-			charterChoice: { by: "user", reason: "chosen by the user" },
+		assert.deepEqual(await chooseProfile(client(described), classifier, { name: "X" }, "Work"), {
+			profile: "work",
+			profileChoice: { by: "user", reason: "chosen by the user" },
 		});
-		await assert.rejects(chooseCharter(client(described), classifier, { name: "X" }, "nope"), /no charter "nope"/u);
+		await assert.rejects(chooseProfile(client(described), classifier, { name: "X" }, "nope"), /no profile "nope"/u);
 		assert.equal(asked.length, 0);
 	});
 
 	it("falls back to the default when the classifier is missing, fails, or is unsure", async () => {
 		const failing = fakeClassifier(undefined, "no classifier available: clef (no credentials)");
-		assert.deepEqual(await chooseCharter(client(described), failing.classifier, { name: "X" }), {
-			charter: "main",
-			charterChoice: { by: "default", reason: "the default charter (no classifier available: clef (no credentials))" },
+		assert.deepEqual(await chooseProfile(client(described), failing.classifier, { name: "X" }), {
+			profile: "main",
+			profileChoice: { by: "default", reason: "the default profile (no classifier available: clef (no credentials))" },
 		});
-		const none = await chooseCharter(client(described), undefined, { name: "X" });
-		assert.equal(none.charterChoice?.reason, "the default charter (no classifier)");
+		const none = await chooseProfile(client(described), undefined, { name: "X" });
+		assert.equal(none.profileChoice?.reason, "the default profile (no classifier)");
 		const unsure = fakeClassifier({ probabilities: { personal: 0.45, work: 0.4 }, label: "clef", model: "m" });
-		assert.equal((await chooseCharter(client(described), unsure.classifier, { name: "X" })).charter, "main");
+		assert.equal((await chooseProfile(client(described), unsure.classifier, { name: "X" })).profile, "main");
 	});
 
-	it("without described charters: the default, recorded; with only main or an older helmd: nothing", async () => {
+	it("without described profiles: the default, recorded; with only main or an older helmd: nothing", async () => {
 		const { classifier, asked } = fakeClassifier(undefined);
-		const plain = { charters: [charter("main"), charter("personal")], defaultId: "personal" };
-		assert.deepEqual(await chooseCharter(client(plain), classifier, { name: "X" }), {
-			charter: "personal",
-			charterChoice: {
+		const plain = { profiles: [profile("main"), profile("personal")], defaultId: "personal" };
+		assert.deepEqual(await chooseProfile(client(plain), classifier, { name: "X" }), {
+			profile: "personal",
+			profileChoice: {
 				by: "default",
-				reason: "the default charter (fewer than two charters have a description to choose by)",
+				reason: "the default profile (fewer than two profiles have a description to choose by)",
 			},
 		});
 		assert.deepEqual(
-			await chooseCharter(client({ charters: [charter("main")], defaultId: "main" }), classifier, { name: "X" }),
+			await chooseProfile(client({ profiles: [profile("main")], defaultId: "main" }), classifier, { name: "X" }),
 			{},
 		);
-		assert.deepEqual(await chooseCharter(client(new Error("method not found")), classifier, { name: "X" }), {});
+		assert.deepEqual(await chooseProfile(client(new Error("method not found")), classifier, { name: "X" }), {});
 		assert.equal(asked.length, 0);
 	});
 
-	it("PiRegistryClassifier.choose sends the charter question and parses its answer", async () => {
+	it("PiRegistryClassifier.choose sends the profile question and parses its answer", async () => {
 		const model = {
 			type: "classifier",
 			id: "@cf/cloudflare/clef-flash",
@@ -152,7 +152,7 @@ describe("charter choice in Dispatch", () => {
 						provider: "cloudflare-workers-ai",
 						model: model.id,
 						answers: {
-							[CHARTER_QUESTION_ID]: {
+							[PROFILE_QUESTION_ID]: {
 								type: "choice",
 								choice: "work",
 								probabilities: { work: 0.7, personal: 0.3 },
@@ -168,11 +168,11 @@ describe("charter choice in Dispatch", () => {
 			timeoutMs: 1000,
 			env: {},
 		});
-		const context = buildCharterContext({ name: "Billing" }, [
+		const context = buildProfileContext({ name: "Billing" }, [
 			{ id: "personal", name: "Personal", description: "mine" },
 			{ id: "work", name: "Work", description: "Acme" },
 		]);
-		const answer = await classifier.choose(context, CHARTER_QUESTION_ID, new AbortController().signal);
+		const answer = await classifier.choose(context, PROFILE_QUESTION_ID, new AbortController().signal);
 		assert.deepEqual(answer, {
 			probabilities: { work: 0.7, personal: 0.3 },
 			label: "clef",

@@ -15,7 +15,7 @@ import {
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../protocol/captain-settings.ts";
-import { findCharter } from "../protocol/charters.ts";
+import { findProfile } from "../protocol/profiles.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
 import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
@@ -514,13 +514,13 @@ export async function captainSetCommand(
 	opts: { json: boolean; input: CaptainSettingsInput },
 ): Promise<number> {
 	let change: ReturnType<typeof captainSettingsPatch>;
-	if (opts.input.charter !== undefined) {
+	if (opts.input.profile !== undefined) {
 		// A name works too: resolve it to the id first.
-		const ref = opts.input.charter;
-		const { charters } = await withClient(io, (c) => c.request("charter.list", {}));
-		const found = findCharter(charters, ref);
-		if (!found) throw new CliError(`no charter "${ref}" (charters: ${charters.map((c) => c.id).join(", ")})`);
-		opts.input.charter = found.id;
+		const ref = opts.input.profile;
+		const { profiles } = await withClient(io, (c) => c.request("profile.list", {}));
+		const found = findProfile(profiles, ref);
+		if (!found) throw new CliError(`no profile "${ref}" (profiles: ${profiles.map((c) => c.id).join(", ")})`);
+		opts.input.profile = found.id;
 	}
 	try {
 		change = captainSettingsPatch(opts.input);
@@ -549,8 +549,8 @@ export async function captainSetCommand(
 			`${result.captain.name} (${result.captain.id})`,
 			...describeCaptainSettings(result.captain, defaultMaxCrew).map((l) => `  ${l}`),
 			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
-			...(change.patch.charter !== undefined
-				? ["Its threads switch to the charter's credentials from their next run."]
+			...(change.patch.profile !== undefined
+				? ["Its threads switch to the profile's credentials from their next run."]
 				: []),
 		].join("\n")}\n`,
 	);
@@ -716,7 +716,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from Dispatch.${created.captain.charter ? ` It sails under the ${created.captain.charter} charter (${created.captain.charterChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --charter <id>.` : ""}\n`,
+						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from Dispatch.${created.captain.profile ? ` It uses the ${created.captain.profile} profile (${created.captain.profileChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --profile <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);

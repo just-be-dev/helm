@@ -18,7 +18,7 @@ import {
 	formerAliasesAfterRename,
 } from "../../protocol/captain-names.ts";
 import { DEFAULT_CAPTAIN_THINKING } from "../../protocol/captain-settings.ts";
-import { type CharterChoice, type CharterChoiceBy, MAIN_CHARTER_ID } from "../../protocol/charters.ts";
+import { type ProfileChoice, type ProfileChoiceBy, MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { crewModelPolicy, formatModelRef, mustParseModelRef } from "../../protocol/config.ts";
 import {
 	type CrewModelChoice,
@@ -63,7 +63,7 @@ import {
 } from "../../protocol/model.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
-import { charterChildEnv, readCharters } from "../../store/charters.ts";
+import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { captainThreadId, emptyUsage, slugify } from "../../store/store.ts";
@@ -404,40 +404,40 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return true;
 	};
 
-	/** A charter id that exists, from a param. */
-	const checkCharter = (value: unknown, what: string): string => {
+	/** A profile id that exists, from a param. */
+	const checkProfile = (value: unknown, what: string): string => {
 		const id = requireString(value, what);
-		const registry = readCharters(ctx.paths);
-		if (!registry.charters.some((c) => c.id === id))
-			throw notFound(`no charter ${id} (charters: ${registry.charters.map((c) => c.id).join(", ")})`);
+		const registry = readProfiles(ctx.paths);
+		if (!registry.profiles.some((c) => c.id === id))
+			throw notFound(`no profile ${id} (profiles: ${registry.profiles.map((c) => c.id).join(", ")})`);
 		return id;
 	};
-	const CHOICE_BY: readonly CharterChoiceBy[] = ["user", "classifier", "default"];
+	const CHOICE_BY: readonly ProfileChoiceBy[] = ["user", "classifier", "default"];
 
 	/**
-	 * The charter of a new captain and how it was chosen. With no charters besides \`main\` and no
-	 * explicit one, nothing is recorded (as before charters existed).
+	 * The profile of a new captain and how it was chosen. With no profiles besides \`main\` and no
+	 * explicit one, nothing is recorded (as before profiles existed).
 	 */
-	const newCaptainCharter = (
+	const newCaptainProfile = (
 		params: CaptainCreateParams,
 		now: string,
-	): { charter?: string; charterChoice?: CharterChoice } => {
-		const registry = readCharters(ctx.paths);
-		if (params.charter === undefined || params.charter === null) {
-			if (registry.charters.length <= 1 && registry.defaultId === MAIN_CHARTER_ID) return {};
+	): { profile?: string; profileChoice?: ProfileChoice } => {
+		const registry = readProfiles(ctx.paths);
+		if (params.profile === undefined || params.profile === null) {
+			if (registry.profiles.length <= 1 && registry.defaultId === MAIN_PROFILE_ID) return {};
 			return {
-				charter: registry.defaultId,
-				charterChoice: { by: "default", reason: "the default charter", at: now },
+				profile: registry.defaultId,
+				profileChoice: { by: "default", reason: "the default profile", at: now },
 			};
 		}
-		const charter = checkCharter(params.charter, "charter");
-		const given = params.charterChoice;
+		const profile = checkProfile(params.profile, "profile");
+		const given = params.profileChoice;
 		const by = given && CHOICE_BY.includes(given.by) ? given.by : "user";
 		const reason =
 			given && typeof given.reason === "string" && given.reason.trim()
 				? given.reason.trim().slice(0, 300)
 				: "chosen when it was created";
-		return { charter, charterChoice: { by, reason, at: now } };
+		return { profile, profileChoice: { by, reason, at: now } };
 	};
 
 	// ---------------------------------------------------------- captains
@@ -477,12 +477,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (aliasTaken(alias, id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
 		}
 		const now = new Date().toISOString();
-		const charter = newCaptainCharter(params, now);
+		const profile = newCaptainProfile(params, now);
 		const captain: Captain = {
 			id,
 			name,
 			purpose,
-			...charter,
+			...profile,
 			model: params.model !== undefined ? checkModel(params.model, "model") : mustParseModelRef(config.models.captain),
 			crewModels: mergeCrewModels(crewModelPolicy(config), params.crewModels),
 			threadId: captainThreadId(id),
@@ -582,16 +582,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		else if (allowed !== undefined) next.crewAllowed = allowed;
 		if (patch.limits === null) delete next.limits;
 		else if (patch.limits !== undefined) next.limits = checkLimits(patch.limits);
-		const charterChanged =
-			patch.charter !== undefined && checkCharter(patch.charter, "charter") !== (captain.charter ?? MAIN_CHARTER_ID);
-		if (charterChanged) {
-			next.charter = patch.charter as string;
-			next.charterChoice = { by: "user", reason: "set by the user", at: next.updatedAt };
+		const profileChanged =
+			patch.profile !== undefined && checkProfile(patch.profile, "profile") !== (captain.profile ?? MAIN_PROFILE_ID);
+		if (profileChanged) {
+			next.profile = patch.profile as string;
+			next.profileChoice = { by: "user", reason: "set by the user", at: next.updatedAt };
 		}
 		store.saveCaptain(next);
-		if (charterChanged) {
+		if (profileChanged) {
 			// Every thread of the captain picks up the new credentials from its next run.
-			ctx.log.info(`captain ${captain.id}: charter ${captain.charter ?? MAIN_CHARTER_ID} -> ${next.charter}`);
+			ctx.log.info(`captain ${captain.id}: profile ${captain.profile ?? MAIN_PROFILE_ID} -> ${next.profile}`);
 			for (const t of store.listThreads({ captainId: captain.id })) sup.restartBeforeNextRun(t.id);
 		}
 
@@ -1173,8 +1173,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		};
 		if (params.withToken === true && h.conn.role === "cli") result.token = ctx.tokens.issue(thread.id);
 		if (h.conn.role === "cli") {
-			const charterEnv = charterChildEnv(ctx.paths, store.getCaptain(thread.captainId)?.charter);
-			if (Object.keys(charterEnv).length > 0) result.env = charterEnv;
+			const profileEnv = profileChildEnv(ctx.paths, store.getCaptain(thread.captainId)?.profile);
+			if (Object.keys(profileEnv).length > 0) result.env = profileEnv;
 		}
 		return result;
 	});

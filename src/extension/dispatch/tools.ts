@@ -268,10 +268,10 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 						"With firstMessage: id of the escalated message it comes from (from the router hint). Needed when more than one is waiting.",
 				}),
 			),
-			charter: Type.Optional(
+			profile: Type.Optional(
 				Type.String({
 					description:
-						"Charter (whose account and credentials the captain runs on), by id or name. Only when the user named one; otherwise Helm picks it from the charters' descriptions.",
+						"Profile (whose account and credentials the captain runs on), by id or name. Only when the user named one; otherwise Helm picks it from the profiles' descriptions.",
 				}),
 			),
 		}),
@@ -282,9 +282,9 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				if (params.projectDir) create.projectDir = params.projectDir;
 				Object.assign(
 					create,
-					await dispatch.chooseCharter(
+					await dispatch.chooseProfile(
 						{ name: params.name, purpose: params.purpose, firstMessage: params.firstMessage },
-						params.charter,
+						params.profile,
 					),
 				);
 				const firstMessage = params.firstMessage?.trim();
@@ -331,12 +331,12 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 						},
 					);
 				}
-				const charter = captain.charter
-					? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}).`
+				const profile = captain.profile
+					? ` It uses the ${captain.profile} profile (${captain.profileChoice?.reason ?? "chosen"}).`
 					: "";
 				const madeDir = created.projectDirCreated ? ` Created the project directory ${captain.projectDir}.` : "";
 				return ok(
-					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${madeDir}${charter}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
+					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${madeDir}${profile}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
 					{ captainId: captain.id },
 				);
 			} catch (error) {

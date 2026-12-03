@@ -133,7 +133,7 @@ const RUST_ONLY: Record<string, string> = {
 	UsageByRole: "usage summary breakdown row",
 	UsageByModel: "usage summary breakdown row",
 	UsageByCaptain: "usage summary breakdown row",
-	UsageByCharter: "usage summary breakdown row",
+	UsageByProfile: "usage summary breakdown row",
 	UsageByThread: "usage summary breakdown row",
 	WorkRecent: "work summary recent entry",
 };
@@ -141,7 +141,7 @@ const RUST_ONLY: Record<string, string> = {
 /** Rust struct name → JSON-schema `$defs` name, where they differ. */
 const RUST_RENAMES: Record<string, string> = {
 	Usage: "ThreadUsage",
-	CharterCredential: "CharterCredentialStatus",
+	ProfileCredential: "ProfileCredentialStatus",
 	UsageSummary: "UsageSummaryResult",
 	UsageLimits: "UsageLimitsResult",
 	// `Def.prop`: an inline schema, the type of that property.

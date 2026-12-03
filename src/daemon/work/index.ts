@@ -29,7 +29,7 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { charterChildEnv } from "../../store/charters.ts";
+import { profileChildEnv } from "../../store/profiles.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { captainPaths } from "../../store/paths.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
@@ -211,9 +211,9 @@ export class RecentWork {
 		const captain = this.ctx.store.getCaptain(captainId);
 		let env: Record<string, string> = {};
 		try {
-			env = charterChildEnv(this.ctx.paths, captain?.charter);
+			env = profileChildEnv(this.ctx.paths, captain?.profile);
 		} catch (error) {
-			s.lastError = `charter: ${errorMessage(error)}`;
+			s.lastError = `profile: ${errorMessage(error)}`;
 			return;
 		}
 		const piBin = process.env[ENV.piBin];

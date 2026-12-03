@@ -10,7 +10,7 @@ import {
 	USAGE_ROLES,
 	type UsageBilling,
 	type UsageByCaptain,
-	type UsageByCharter,
+	type UsageByProfile,
 	type UsageByModel,
 	type UsageByThread,
 	type UsageRange,
@@ -126,7 +126,7 @@ export function summarize(
 	const billings = new Map<UsageBilling, UsageTotals>(USAGE_BILLING.map((b) => [b, emptyUsageTotals()]));
 	const models = new Map<string, UsageByModel>();
 	const captains = new Map<string, UsageByCaptain>();
-	const charters = new Map<string, UsageByCharter>();
+	const profiles = new Map<string, UsageByProfile>();
 	const threads = new Map<string, UsageByThread>();
 	const trend = new Map<string, UsageTrendPoint>();
 	const unit = range === "today" ? "hour" : "day";
@@ -158,11 +158,11 @@ export function summarize(
 			models.set(row.model, m);
 		}
 		add(m, row);
-		const charterId = (row.captainId !== undefined ? lookup.getCaptain(row.captainId)?.charter : undefined) ?? "main";
-		let ch = charters.get(charterId);
+		const profileId = (row.captainId !== undefined ? lookup.getCaptain(row.captainId)?.profile : undefined) ?? "main";
+		let ch = profiles.get(profileId);
 		if (!ch) {
-			ch = { charterId, ...emptyUsageTotals() };
-			charters.set(charterId, ch);
+			ch = { profileId, ...emptyUsageTotals() };
+			profiles.set(profileId, ch);
 		}
 		add(ch, row);
 		if (row.captainId !== undefined) {
@@ -237,7 +237,7 @@ export function summarize(
 		byRole: USAGE_ROLES.map((role) => round({ role, ...roles.get(role)! })),
 		byModel: [...models.values()].map(round).sort(byCost),
 		byCaptain: [...captains.values()].map(round).sort(byCost),
-		byCharter: [...charters.values()].map(round).sort(byCost),
+		byProfile: [...profiles.values()].map(round).sort(byCost),
 		byThread: [...threads.values()]
 			.map((t) => {
 				t.compactionUsd = Math.round(t.compactionUsd * 1e6) / 1e6;

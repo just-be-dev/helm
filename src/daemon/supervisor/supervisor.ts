@@ -27,7 +27,7 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
-import { MAIN_CHARTER_ID } from "../../protocol/charters.ts";
+import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { cacheRetentionEnv, compactionSettings, crewExcludeToolArgs } from "../../protocol/config.ts";
 import { formatRunLine } from "../../protocol/crew-models.ts";
 import { ENV } from "../../protocol/env.ts";
@@ -36,7 +36,7 @@ import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, Thread
 import { isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
-import { charterChildEnv, readCharters } from "../../store/charters.ts";
+import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { truncateText } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -102,7 +102,7 @@ export interface SupervisorOptions {
 	/**
 	 * How a thread's calls are paid for (subscription login, API key, other), for the
 	 * subscription-covered part of `Thread.usage`. Default: its provider's credential in the
-	 * charter's auth.json.
+	 * profile's auth.json.
 	 */
 	billing?: (thread: Thread) => UsageBilling;
 	/**
@@ -256,9 +256,9 @@ export function promptFor(attachmentsDir: string, deliveries: Delivery[]): { tex
 	return { text: text ? `${text}\n\n${note}` : note, images };
 }
 
-/** Billing of a thread's calls from its provider's credential in its charter's auth.json. */
+/** Billing of a thread's calls from its provider's credential in its profile's auth.json. */
 function defaultBilling(ctx: DaemonContext): (thread: Thread) => UsageBilling {
-	const resolver = new BillingResolver(ctx.paths, process.env, (captainId) => ctx.store.getCaptain(captainId)?.charter);
+	const resolver = new BillingResolver(ctx.paths, process.env, (captainId) => ctx.store.getCaptain(captainId)?.profile);
 	return (thread) => resolver.billing(thread.captainId, `${thread.model.provider}/${thread.model.id}`);
 }
 
@@ -1181,7 +1181,7 @@ export class Supervisor {
 		const paths = this.ctx.paths;
 		const env: Record<string, string> = {
 			...this.extraChildEnv(thread),
-			...this.charterEnv(thread),
+			...this.profileEnv(thread),
 			...(thread.role === "captain" || thread.role === "crew" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
 			[ENV.home]: paths.home,
@@ -1262,18 +1262,18 @@ export class Supervisor {
 	}
 
 	/**
-	 * The charter's environment for a thread's Pi process: its captain's charter's agent directory
-	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A charter that no longer exists fails the start
+	 * The profile's environment for a thread's Pi process: its captain's profile's agent directory
+	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A profile that no longer exists fails the start
 	 * rather than quietly running on other credentials.
 	 */
-	private charterEnv(thread: Thread): Record<string, string> {
-		const charter = this.ctx.store.getCaptain(thread.captainId)?.charter;
-		if (charter === undefined || charter === MAIN_CHARTER_ID) return {};
-		if (!readCharters(this.ctx.paths).charters.some((c) => c.id === charter))
+	private profileEnv(thread: Thread): Record<string, string> {
+		const profile = this.ctx.store.getCaptain(thread.captainId)?.profile;
+		if (profile === undefined || profile === MAIN_PROFILE_ID) return {};
+		if (!readProfiles(this.ctx.paths).profiles.some((c) => c.id === profile))
 			throw new Error(
-				`charter ${charter} of captain ${thread.captainId} does not exist; pick another: helm captain set ${thread.captainId} --charter <id>`,
+				`profile ${profile} of captain ${thread.captainId} does not exist; pick another: helm captain set ${thread.captainId} --profile <id>`,
 			);
-		return charterChildEnv(this.ctx.paths, charter);
+		return profileChildEnv(this.ctx.paths, profile);
 	}
 
 	/** Stop the child process (if any). The run, if one is tracked, must be handled by the caller. */

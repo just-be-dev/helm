@@ -15,7 +15,6 @@ mod annotate;
 mod artifacts;
 mod attach;
 mod captain_settings;
-mod charters;
 mod client;
 mod command;
 mod costs;
@@ -28,6 +27,7 @@ mod links;
 mod mention;
 mod needs;
 mod notice;
+mod profiles;
 mod protocol;
 mod recent;
 mod refresh;
@@ -162,13 +162,13 @@ const SCENES: &[Scene] = &[
     ("no-network", sample::no_network),
     ("no-network-captain", sample::no_network_captain),
     ("settings", sample::settings),
-    ("charters", sample::charters),
+    ("profiles", sample::profiles),
     ("captain-settings", sample::captain_settings),
     ("captain-rename", sample::captain_rename),
-    ("charters-sub", sample::charters_sub),
-    ("charters-key", sample::charters_key),
-    ("charters-empty", sample::charters_empty),
-    ("charters-waiting", sample::charters_waiting),
+    ("profiles-sub", sample::profiles_sub),
+    ("profiles-key", sample::profiles_key),
+    ("profiles-empty", sample::profiles_empty),
+    ("profiles-waiting", sample::profiles_waiting),
     ("costs", sample::costs),
     ("images", sample::images),
     ("split", sample::split),
@@ -179,7 +179,7 @@ const SCENES: &[Scene] = &[
     ("long-modals", sample::long_modals),
     ("long-captain", sample::long_captain),
     ("long-recent", sample::long_recent),
-    ("long-charters", sample::long_charters),
+    ("long-profiles", sample::long_profiles),
     ("long-costs", sample::long_costs),
     ("long-inspector", sample::long_inspector),
     ("artifact", sample::artifact),

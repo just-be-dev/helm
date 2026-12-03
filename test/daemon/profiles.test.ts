@@ -1,0 +1,334 @@
+/**
+ * Profiles through helmd: the registry, per-profile auth.json (0600, never echoed), the agent
+ * directory a captain's children get, method roles, and the `helm profile` CLI. Every test uses a
+ * temp HELM_HOME and a temp Pi agent directory; never ~/.helm or ~/.pi.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import type { CliIO } from "../../src/cli/io.ts";
+import { runCli } from "../../src/cli/main.ts";
+import { HelmClient } from "../../src/client/index.ts";
+import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
+import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
+import { METHOD_ROLES } from "../../src/protocol/methods.ts";
+import { tempHome, testEnv, waitFor } from "../helpers.ts";
+
+// Fake values only; none of these is a real credential.
+const KEY = "sk-ant-FAKE-profile-1111";
+const MAIN_LOGIN = { type: "oauth", access: "a-FAKE", refresh: "r-FAKE", expires: 1 };
+
+function captureIO(env: NodeJS.ProcessEnv, stdin = ""): CliIO & { out: string[]; err: string[] } {
+	const out: string[] = [];
+	const err: string[] = [];
+	return {
+		env,
+		out,
+		err,
+		stdout: (text) => out.push(text),
+		stderr: (text) => err.push(text),
+		readStdin: async () => stdin,
+	};
+}
+
+describe("profiles: helmd", () => {
+	let home: string;
+	let cleanup: () => void;
+	let agentDir: string;
+	let daemon: RunningDaemon | undefined;
+	let world: FakePiWorld;
+	let logs: string[];
+	const clients: HelmClient[] = [];
+	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+
+	beforeEach(async () => {
+		({ home, cleanup } = tempHome("helm-ch-"));
+		agentDir = join(home, "pi-agent");
+		mkdirSync(join(agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: MAIN_LOGIN }), { mode: 0o600 });
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		// The supervisor resolves Pi's shared agent directory from its own environment.
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		world = new FakePiWorld();
+		const logger = createMemoryLogger();
+		logs = logger.lines;
+		daemon = await startDaemon({
+			home,
+			env: testEnv(home),
+			plugins: [
+				supervisorPlugin({ extensionPath: null }),
+				profilesPlugin({ env: { PI_CODING_AGENT_DIR: agentDir }, watchMs: 50 }),
+			],
+			logger,
+			piChildFactory: world.factory,
+			disposeTimeoutMs: 5000,
+		});
+	});
+	afterEach(async () => {
+		for (const c of clients.splice(0)) await c.close().catch(() => undefined);
+		await daemon?.shutdown("test done");
+		daemon = undefined;
+		if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+		cleanup();
+	});
+
+	async function connect(
+		role: "cli" | "dispatch" | "captain" | "crew" = "cli",
+		threadId?: string,
+	): Promise<HelmClient> {
+		if (!daemon) throw new Error("boot first");
+		const client = await HelmClient.connect({
+			socketPath: daemon.paths.socket,
+			hello: threadId ? { role, threadId, token: daemon.ctx.tokens.issue(threadId) } : { role, client: { name: "t" } },
+			reconnect: false,
+		});
+		clients.push(client);
+		return client;
+	}
+
+	it("with no profiles, the list is only main (Pi's own agent dir) and captains get no profile field", async () => {
+		const cli = await connect();
+		const list = await cli.request("profile.list", {});
+		assert.equal(list.defaultId, "main");
+		assert.equal(list.profiles.length, 1);
+		assert.deepEqual(
+			[list.profiles[0]?.id, list.profiles[0]?.builtin, list.profiles[0]?.default, list.profiles[0]?.agentDir],
+			["main", true, true, agentDir],
+		);
+		assert.deepEqual(list.profiles[0]?.credentials, [
+			{ provider: "anthropic", kind: "oauth", expiresAt: new Date(1).toISOString() },
+		]);
+		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		assert.equal(captain.profile, undefined);
+		assert.equal(captain.profileChoice, undefined);
+		await waitFor(() => world.children.length > 0);
+		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, undefined, "children inherit helmd's agent dir");
+		assert.equal(existsSync(join(home, "profiles")), false, "nothing written");
+	});
+
+	it("stores a profile's key 0600 in its own agent dir; nothing secret comes back, is logged, or published", async () => {
+		const events: HelmEvent[] = [];
+		daemon?.ctx.onEvent((e) => events.push(e));
+		const cli = await connect();
+		const { profile } = await cli.request("profile.create", { name: "Personal", description: "my side projects" });
+		assert.equal(profile.id, "personal");
+		assert.equal(profile.agentDir, join(home, "profiles", "personal"));
+		assert.equal(statSync(profile.agentDir).mode & 0o777, 0o700);
+		// Everything but the credentials is shared with Pi's agent dir.
+		assert.equal(readlinkSync(join(profile.agentDir, "settings.json")), join(agentDir, "settings.json"));
+		assert.equal(readlinkSync(join(profile.agentDir, "extensions")), join(agentDir, "extensions"));
+		assert.equal(existsSync(join(profile.agentDir, "auth.json")), false);
+
+		const set = await cli.request("profile.setCredentials", { profileId: "personal", set: { anthropic: ` ${KEY} ` } });
+		assert.deepEqual(set.changed, ["anthropic"]);
+		assert.deepEqual(set.profile.credentials, [{ provider: "anthropic", kind: "api_key", keyHint: "1111" }]);
+		const authPath = join(profile.agentDir, "auth.json");
+		assert.equal(lstatSync(authPath).isSymbolicLink(), false);
+		assert.equal(statSync(authPath).mode & 0o777, 0o600);
+		assert.deepEqual(JSON.parse(readFileSync(authPath, "utf8")), { anthropic: { type: "api_key", key: KEY } });
+		// Pi's own auth.json is untouched.
+		assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")), { anthropic: MAIN_LOGIN });
+
+		const registry = readFileSync(join(home, "profiles", "profiles.json"), "utf8");
+		assert.equal(statSync(join(home, "profiles", "profiles.json")).mode & 0o777, 0o600);
+		const everything = [
+			registry,
+			JSON.stringify(set),
+			JSON.stringify(await cli.request("profile.list", {})),
+			JSON.stringify(events),
+			logs.join("\n"),
+			existsSync(join(home, "config.json")) ? readFileSync(join(home, "config.json"), "utf8") : "",
+		].join("\n");
+		assert.ok(!everything.includes("FAKE"), "no secret outside the profile's auth.json");
+
+		// Refusals: an empty key, a key Pi would run as a command, a bad provider name.
+		for (const [setting, pattern] of [
+			[{ anthropic: "  " }, /empty/u],
+			[{ anthropic: "!op read x" }, /may not start with "!"/u],
+			[{ "Bad Provider": "x" }, /not a provider name/u],
+		] as const)
+			await assert.rejects(cli.request("profile.setCredentials", { profileId: "personal", set: setting }), pattern);
+		const cleared = await cli.request("profile.setCredentials", { profileId: "personal", clear: ["anthropic"] });
+		assert.deepEqual(cleared.profile.credentials, []);
+	});
+
+	it("publishes settings.changed when a profile's auth.json changes outside helmd (a Terminal login)", async () => {
+		const cli = await connect();
+		const { profile } = await cli.request("profile.create", { name: "Personal" });
+		const events: HelmEvent[] = [];
+		daemon?.ctx.onEvent((e) => events.push(e));
+		writeFileSync(join(profile.agentDir, "auth.json"), JSON.stringify({ anthropic: MAIN_LOGIN }), { mode: 0o600 });
+		await waitFor(() => events.some((e) => e.type === "settings.changed" && e.fields.includes("profile:personal")));
+		assert.ok(!JSON.stringify(events).includes("FAKE"));
+		const list = await cli.request("profile.list", {});
+		assert.deepEqual(list.profiles.find((c) => c.id === "personal")?.credentials[0]?.kind, "oauth");
+	});
+
+	it("a captain's threads run with its profile's agent dir; changing the profile restarts them on the new one", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Personal", description: "side projects" });
+		await cli.request("profile.create", { name: "Work", description: "the day job" });
+		const { captain } = await cli.request("captain.create", {
+			name: "Cantrip",
+			purpose: "p",
+			profile: "personal",
+			profileChoice: { by: "classifier", reason: "classifier: Personal 0.91" },
+			firstMessage: "hi",
+		});
+		assert.equal(captain.profile, "personal");
+		assert.deepEqual(
+			[captain.profileChoice?.by, captain.profileChoice?.reason],
+			["classifier", "classifier: Personal 0.91"],
+		);
+		await waitFor(() => world.children.length === 1 && daemon?.ctx.store.getThread(captain.threadId)?.state === "idle");
+		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"));
+
+		const { thread } = await cli.request("thread.start", { captainId: "cantrip", name: "Fix", task: "t" });
+		await waitFor(() => world.children.length === 2 && daemon?.ctx.store.getThread(thread.id)?.state === "idle");
+		assert.equal(world.children[1]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"), "crew too");
+
+		const updated = await cli.request("captain.update", { captainId: "cantrip", patch: { profile: "work" } });
+		assert.equal(updated.captain.profile, "work");
+		assert.equal(updated.captain.profileChoice?.by, "user");
+		await waitFor(() => world.children.filter((c) => c.status === "ready").length === 0);
+		await cli.request("captain.send", { captainId: "cantrip", text: "again" });
+		await waitFor(() => world.children.length === 3);
+		assert.equal(world.children[2]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "work"));
+
+		// Main again: no override, the children inherit Pi's own agent dir.
+		await cli.request("captain.update", { captainId: "cantrip", patch: { profile: "main" } });
+		await assert.rejects(
+			cli.request("captain.update", { captainId: "cantrip", patch: { profile: "nope" } }),
+			(e: HelmError) => e.code === ErrorCode.NotFound,
+		);
+		await assert.rejects(
+			cli.request("captain.create", { name: "X", purpose: "p", profile: "nope" }),
+			(e: HelmError) => e.code === ErrorCode.NotFound,
+		);
+	});
+
+	it("new captains without a choice get the default profile, recorded as such", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Personal", makeDefault: true });
+		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p" });
+		assert.equal(captain.profile, "personal");
+		assert.equal(captain.profileChoice?.by, "default");
+		const { captain: explicit } = await cli.request("captain.create", { name: "Ops", purpose: "p", profile: "main" });
+		assert.equal(explicit.profile, "main");
+		assert.equal(explicit.profileChoice?.by, "user");
+	});
+
+	it("refuses to remove main, the default, or a profile in use; removing one deletes its credentials", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Personal" });
+		await cli.request("profile.create", { name: "Work" });
+		await cli.request("profile.setCredentials", { profileId: "work", set: { anthropic: KEY } });
+		await cli.request("captain.create", { name: "Board", purpose: "p", profile: "personal" });
+		await assert.rejects(cli.request("profile.delete", { profileId: "main" }), /cannot be removed/u);
+		await assert.rejects(cli.request("profile.delete", { profileId: "personal" }), /captains use personal: board/u);
+		await cli.request("profile.setDefault", { profileId: "work" });
+		await assert.rejects(cli.request("profile.delete", { profileId: "work" }), /is the default/u);
+		await cli.request("profile.setDefault", { profileId: "main" });
+		await cli.request("profile.delete", { profileId: "work" });
+		assert.equal(existsSync(join(home, "profiles", "work")), false);
+		const list = await cli.request("profile.list", {});
+		assert.deepEqual(
+			list.profiles.map((c) => [c.id, c.captains]),
+			[
+				["main", []],
+				["personal", ["board"]],
+			],
+		);
+		await assert.rejects(cli.request("profile.create", { name: "personal" }), /exists|already named/u);
+	});
+
+	it("profile.login prepares the agent dir and says what to run; main needs no override", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Personal" });
+		const login = await cli.request("profile.login", { profileId: "personal" });
+		assert.deepEqual(login.args, ["auth", "login", "anthropic"]);
+		assert.deepEqual(login.env, { PI_CODING_AGENT_DIR: join(home, "profiles", "personal") });
+		const main = await cli.request("profile.login", { profileId: "main", provider: "openai-codex" });
+		assert.deepEqual([main.env, main.args], [{}, ["auth", "login", "openai-codex"]]);
+	});
+
+	it("captains and crew cannot reach profiles; Dispatch may only list them", async () => {
+		for (const method of Object.keys(METHOD_ROLES).filter((m) => m.startsWith("profile."))) {
+			const roles = METHOD_ROLES[method as keyof typeof METHOD_ROLES];
+			assert.ok(!roles.includes("captain") && !roles.includes("crew"), `${method} is not for agents`);
+			if (method !== "profile.list") assert.deepEqual(roles, ["cli"], `${method} is the user's tools only`);
+		}
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Personal" });
+		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p" });
+		const { thread } = await cli.request("thread.start", { captainId: "board", name: "Fix", task: "t" });
+		const asCaptain = await connect("captain", captain.threadId);
+		const asCrew = await connect("crew", thread.id);
+		for (const client of [asCaptain, asCrew]) {
+			await assert.rejects(client.request("profile.list", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
+			await assert.rejects(
+				client.request("profile.setCredentials", { profileId: "personal", set: { anthropic: KEY } }),
+				(e: HelmError) => e.code === ErrorCode.Forbidden,
+			);
+		}
+		// Nor move itself to another account.
+		await assert.rejects(
+			asCaptain.request("captain.update", { captainId: "board", patch: { profile: "personal" } }),
+			(e: HelmError) => e.code === ErrorCode.Forbidden,
+		);
+		const dispatch = await connect("dispatch");
+		assert.equal((await dispatch.request("profile.list", {})).profiles.length, 2);
+		await assert.rejects(
+			dispatch.request("profile.create", { name: "Sneaky" }),
+			(e: HelmError) => e.code === ErrorCode.Forbidden,
+		);
+		await waitFor(() => daemon?.ctx.store.getThread(thread.id)?.state === "idle");
+	});
+
+	it("helm profile: new, edit (key on stdin), default, list, captain set --profile, rm", async () => {
+		const env = { ...testEnv(home), PI_CODING_AGENT_DIR: agentDir };
+		let io = captureIO(env);
+		assert.equal(await runCli(["profile", "new", "Personal", "--description", "my own projects"], io), 0);
+		assert.match(
+			io.out.join(""),
+			/Personal \(personal\)\n {2}description: my own projects\n {2}credentials: no credentials/u,
+		);
+		io = captureIO(env, `${KEY}\n`);
+		assert.equal(await runCli(["profile", "edit", "Personal", "--api-key", "anthropic"], io), 0);
+		assert.match(io.out.join(""), /credentials: anthropic key/u);
+		assert.ok(!io.out.join("").includes("FAKE"));
+		io = captureIO(env);
+		assert.equal(await runCli(["profile", "default", "personal"], io), 0);
+		assert.match(io.out.join(""), /\[default\]/u);
+		io = captureIO(env);
+		assert.equal(await runCli(["profile", "list", "--json"], io), 0);
+		const listed = JSON.parse(io.out.join(""));
+		assert.deepEqual(
+			listed.profiles.map((c: { id: string; default: boolean }) => [c.id, c.default]),
+			[
+				["main", false],
+				["personal", true],
+			],
+		);
+
+		const cli = await connect();
+		await cli.request("captain.create", { name: "Cantrip", purpose: "p", profile: "main" });
+		io = captureIO(env);
+		assert.equal(await runCli(["captain", "set", "cantrip", "--profile", "Personal"], io), 0);
+		assert.match(io.out.join(""), /profile: +personal \(set by the user\)/u);
+		assert.equal(daemon?.ctx.store.getCaptain("cantrip")?.profile, "personal");
+		await assert.rejects(
+			runCli(["captain", "set", "cantrip", "--profile", "nope"], captureIO(env)),
+			/no profile "nope"/u,
+		);
+		await assert.rejects(runCli(["profile", "rm", "personal"], captureIO(env)), /default profile/u);
+		await assert.rejects(runCli(["profile", "edit", "personal"], captureIO(env)), /nothing to change/u);
+		await assert.rejects(runCli(["profile", "bogus"], captureIO(env)), /usage:/u);
+	});
+});

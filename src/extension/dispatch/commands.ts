@@ -14,7 +14,7 @@ import {
 	captainSettingsPatch,
 	describeCaptainSettings,
 } from "../../protocol/captain-settings.ts";
-import { findCharter } from "../../protocol/charters.ts";
+import { findProfile } from "../../protocol/profiles.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { CaptainCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
@@ -63,16 +63,17 @@ export function parseCaptainNew(args: string): {
 	purpose?: string;
 	alias?: string;
 	projectDir?: string;
-	charter?: string;
+	profile?: string;
 } {
 	let rest = args;
-	const out: { name?: string; purpose?: string; alias?: string; projectDir?: string; charter?: string } = {};
-	for (const flag of ["alias", "dir", "charter"] as const) {
+	const out: { name?: string; purpose?: string; alias?: string; projectDir?: string; profile?: string } = {};
+	// `--charter`: the deprecated spelling of --profile (profiles were called charters).
+	for (const flag of ["alias", "dir", "profile", "charter"] as const) {
 		const m = new RegExp(`--${flag}\\s+(?:"([^"]+)"|(\\S+))`, "u").exec(rest);
 		if (!m) continue;
 		const value = m[1] ?? m[2] ?? "";
 		if (flag === "alias") out.alias = value.replace(/^@/u, "");
-		else if (flag === "charter") out.charter = value;
+		else if (flag === "profile" || flag === "charter") out.profile ??= value;
 		else out.projectDir = value;
 		rest = rest.replace(m[0], " ");
 	}
@@ -110,7 +111,9 @@ const SETTING_FLAGS: Record<string, keyof CaptainSettingsInput> = {
 	"--simple": "simple",
 	"--trivial": "trivial",
 	"--max-crew": "maxCrew",
-	"--charter": "charter",
+	"--profile": "profile",
+	/** Deprecated spelling of --profile (profiles were called charters). */
+	"--charter": "profile",
 	"--allow": "allow",
 	"--disallow": "disallow",
 	"--allowed": "allowed",
@@ -311,13 +314,13 @@ async function captainNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 		}
 	}
 	if (!parsed.name || !parsed.purpose)
-		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path] [--charter id]", "warning");
+		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path] [--profile id]", "warning");
 	const client = await dispatch.client();
 	const params: CaptainCreateParams = { name: parsed.name, purpose: parsed.purpose };
 	if (parsed.alias) params.alias = parsed.alias;
 	if (parsed.projectDir) params.projectDir = parsed.projectDir;
 	try {
-		Object.assign(params, await dispatch.chooseCharter({ name: parsed.name, purpose: parsed.purpose }, parsed.charter));
+		Object.assign(params, await dispatch.chooseProfile({ name: parsed.name, purpose: parsed.purpose }, parsed.profile));
 	} catch (error) {
 		return say(ctx, `Not created: ${errorText(error)}`, "warning");
 	}
@@ -328,12 +331,12 @@ async function captainNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 		needsYou: [],
 		...(captain.alias ? { alias: captain.alias } : {}),
 	});
-	const charter = captain.charter
-		? ` It sails under the ${captain.charter} charter (${captain.charterChoice?.reason ?? "chosen"}); change it with /captain set ${captain.id} --charter <id>.`
+	const profile = captain.profile
+		? ` It uses the ${captain.profile} profile (${captain.profileChoice?.reason ?? "chosen"}); change it with /captain set ${captain.id} --profile <id>.`
 		: "";
 	say(
 		ctx,
-		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). ${projectDirCreated ? ` Created ${captain.projectDir}.` : ""} Address it with @${captain.alias ?? captain.id}.${charter}`,
+		`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}). ${projectDirCreated ? ` Created ${captain.projectDir}.` : ""} Address it with @${captain.alias ?? captain.id}.${profile}`,
 	);
 }
 
@@ -419,11 +422,11 @@ function checkModels(ctx: ExtensionCommandContext, models: string[]): string | u
 	return undefined;
 }
 
-/** A charter id from an id or name (`findCharter`); throws listing the charters when none matches. */
-export async function resolveCharterId(client: Pick<HelmClient, "request">, ref: string): Promise<string> {
-	const { charters } = await client.request("charter.list", {});
-	const found = findCharter(charters, ref);
-	if (!found) throw new Error(`no charter "${ref}" (charters: ${charters.map((c) => c.id).join(", ")})`);
+/** A profile id from an id or name (`findProfile`); throws listing the profiles when none matches. */
+export async function resolveProfileId(client: Pick<HelmClient, "request">, ref: string): Promise<string> {
+	const { profiles } = await client.request("profile.list", {});
+	const found = findProfile(profiles, ref);
+	if (!found) throw new Error(`no profile "${ref}" (profiles: ${profiles.map((c) => c.id).join(", ")})`);
 	return found.id;
 }
 
@@ -434,8 +437,8 @@ async function captainSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args
 	try {
 		parsed = parseCaptainSet(args);
 		if (!parsed.ref) return say(ctx, usage, "warning");
-		if (parsed.input.charter !== undefined)
-			parsed.input.charter = await resolveCharterId(await dispatch.client(), parsed.input.charter);
+		if (parsed.input.profile !== undefined)
+			parsed.input.profile = await resolveProfileId(await dispatch.client(), parsed.input.profile);
 		change = captainSettingsPatch(parsed.input);
 	} catch (error) {
 		return say(ctx, `${errorText(error)}\n${usage}`, "warning");
