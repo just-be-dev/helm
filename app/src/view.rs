@@ -117,15 +117,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .on_press(|s: &mut App| s.show_tools = !s.show_tools)
                     .build(k)
                     .key("toolbar-tools"),
-            )
-            .trailing(
-                IconButton::new(&PLUS)
-                    .variant(IconButtonVariant::GhostMuted)
-                    .label("New Dispatch session")
-                    .help("New Dispatch session")
-                    .on_press(|s: &mut App| s.new_session())
-                    .build(k)
-                    .key("toolbar-new"),
             );
     }
     mention_popup(s, k, &mut layer);

@@ -981,18 +981,6 @@ impl App {
         self.call("dispatch.abort", json!({}), |_, _, _| {});
     }
 
-    pub fn new_session(&mut self) {
-        self.call("dispatch.new", json!({}), |s, _, reply| match reply {
-            Ok(v) if v.get("switched").and_then(Value::as_bool) == Some(true) => {
-                s.cursor = None;
-                s.items.clear();
-                s.read_dispatch();
-            }
-            Ok(_) => {}
-            Err(e) => s.dispatch_error = Some(dispatch_error_text(&e)),
-        });
-    }
-
     pub fn retry_dispatch(&mut self) {
         self.dispatch_error = None;
         self.call("dispatch.open", json!({}), |s, _, reply| match reply {

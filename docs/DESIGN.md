@@ -1871,7 +1871,7 @@ starts it.
 | `dispatch.read { sinceEntryId?, limit? }` | The Dispatch transcript from the session file: user (with `images`, stored references), assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
 | `dispatch.abort` | Abort the Dispatch model's turn. |
 | `dispatch.respond { dialogId, answer }` | Answer a dialog Dispatch asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
-| `dispatch.new` | Start a new Dispatch session (Pi's `new_session`; Dispatch asks to confirm through a dialog). |
+| `dispatch.new` | Start a new Dispatch session (Pi's `new_session`; Dispatch asks to confirm through a dialog). The app no longer offers it; kept for other clients. |
 | `dispatch.stop` | Stop the hosted Dispatch process (`helm dispatch stop`, to hand the session to the terminal). |
 | `dispatch.subscribe` / `dispatch.unsubscribe` | Stream `dispatch.event` notifications to this connection. |
 
