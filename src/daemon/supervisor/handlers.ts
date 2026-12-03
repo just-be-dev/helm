@@ -463,7 +463,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	// ---------------------------------------------------------- captains
 
 	reg.register("captain.create", async (params) => {
-		const name = requireString(params.name, "name");
+		const name = tidyCaptainName(params.name);
 		checkNameFree(name);
 		const purpose = requireString(params.purpose, "purpose");
 		// Checked first: it awaits git, and nothing below may await before the captain is saved

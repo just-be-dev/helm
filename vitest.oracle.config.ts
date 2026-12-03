@@ -8,10 +8,7 @@ import { defineConfig } from "vitest/config";
  * read the variable themselves (browser-context) also add their defect histories then.
  * Remove a file from this list in the change that fixes its defect.
  */
-const KNOWN_FAILING = [
-	// captain.create neither checks the name against other captains' handles nor normalizes it.
-	"test/oracles/captain-handles.oracle.ts",
-];
+const KNOWN_FAILING: string[] = [];
 
 export default defineConfig({
 	test: {

@@ -7,7 +7,7 @@ belongs to two active captains, and every stored name is trimmed, single-spaced 
 
 ```ts
 await create({ name: "Ops" })            // → ops / "Ops"
-await create({ name: "Ops" })            // owed: Conflict, as rename gives; or a captain whose name is not "Ops"
+await create({ name: "Ops" })            // → Conflict: "Ops" is already captain ops's name, alias or id
 matchCaptains("ops", captains)           // → [ops] only, so `@ops` routes without asking
 await rename("board", { name: "Ops" })   // → Conflict: "Ops" is already captain ops's name, alias or id
 ```
@@ -17,9 +17,10 @@ handle first (`matchCaptains` in router.ts: "An exact alias, id, or full name wi
 captains answering to one handle make every exact address to it ambiguous: Dispatch stops to ask
 instead of routing, and the name in completions no longer picks one captain.
 
-The mechanism: `captain.rename` checks a new name against every other captain's `currentHandles`
-(id, name, alias) and normalizes it (`trim().replace(/\s+/gu, " ")`, `CAPTAIN_NAME_MAX`). Creation
-checks the new id and alias against other ids and aliases (`aliasTaken`) but not the name.
+The mechanism: create and rename both tidy a new name (`tidyCaptainName`: trim, collapse whitespace,
+`CAPTAIN_NAME_MAX`) and check it against every other captain's `currentHandles` (`checkNameFree`); an
+alias is checked against other ids and aliases (`aliasTaken`) and names. Before the fix creation did
+neither for the name, so `create "Ops"` twice made `@ops` ambiguous (oracles report, findings 2–3).
 
 Law *unique handles*: after every accepted request, no lower-cased handle is shared by two active
 captains. Law *normal names*: every stored name equals its trimmed, whitespace-collapsed form and has
@@ -171,8 +172,9 @@ const histories = {
 		},
 		{
 			name: "a spaced and a long name",
-			enters: ["several"],
-			build: (): History => [op("create", 3), op("create", 7)],
+			enters: ["several", "refused"],
+			// The long name is refused; "Ops" after it makes two captains.
+			build: (): History => [op("create", 3), op("create", 7), op("create", 0)],
 		},
 	],
 };

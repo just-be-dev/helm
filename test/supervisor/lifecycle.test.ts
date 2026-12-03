@@ -69,6 +69,10 @@ describe("supervisor: captains, threads, reports", () => {
 		// A new name whose slug is taken gets the next free id.
 		const second = await h.client.request("captain.create", { name: "Board!", purpose: "Another." });
 		assert.equal(second.captain.id, "board-2");
+		// Names are stored as rename stores them: trimmed, single-spaced, at most 64 characters.
+		const spaced = await h.client.request("captain.create", { name: "  Pin   board ", purpose: "p" });
+		assert.equal(spaced.captain.name, "Pin board");
+		await rejects(h.client.request("captain.create", { name: "x".repeat(65), purpose: "p" }), ErrorCode.InvalidParams);
 	});
 
 	it("answers user messages with captain.reply, batching queued ones into one run", async () => {
