@@ -208,7 +208,7 @@ export class Digests {
 
 	/**
 	 * Re-derive a captain's "In progress" from its tasks (or every captain's) and publish
-	 * `digest.changed` when it differs. Batched: an event burst writes the digest once.
+	 * `digest.changed` when it differs (else only re-render DIGEST.md). Batched: an event burst writes the digest once.
 	 */
 	refreshInProgress(captainId?: string): void {
 		const ids = captainId ? [captainId] : this.ctx.store.listCaptains().map((c) => c.id);
@@ -224,6 +224,8 @@ export class Digests {
 					const current = this.ctx.store.getDigest(id);
 					const next = this.ctx.store.derivedInProgress(id);
 					if (JSON.stringify(next) !== JSON.stringify(current.inProgress)) this.set(id, current, false);
+					// DIGEST.md lists done tasks' outcomes, which change without changing "In progress".
+					else this.ctx.store.rewriteCaptainDigestMd(id);
 				} catch (error) {
 					this.ctx.log.error(`could not refresh the digest of ${id}`, error);
 				}
@@ -276,7 +278,10 @@ export class Digests {
 			.sort((a, b) => a.resolvedAt.localeCompare(b.resolvedAt));
 	}
 
-	/** Add or resolve one needs-you item. A resolved item moves to `done` unless `drop`. */
+	/**
+	 * Add or resolve one needs-you item. A resolved item leaves the list (it does not go to `done`,
+	 * which holds outcomes); `drop` records it as dropped instead of resolved.
+	 */
 	needsYou(
 		captainId: string,
 		change: { add?: DigestItemInput; resolve?: string; drop?: boolean },
@@ -293,8 +298,7 @@ export class Digests {
 		if (change.resolve) {
 			const index = next.needsYou.findIndex((item) => item.id === change.resolve);
 			if (index === -1) throw notFound(`needs-you item ${change.resolve}`);
-			const [item] = next.needsYou.splice(index, 1);
-			if (item && !change.drop) next.done = [item, ...next.done];
+			next.needsYou.splice(index, 1);
 		}
 		if (change.add) {
 			const add = checkItem(change.add, "add", true);
@@ -411,8 +415,8 @@ export class Digests {
 	}
 
 	/**
-	 * Take an open item off the list as stored (helmd-owned fields kept): to `done` unless `drop`.
-	 * Undefined when it is not open.
+	 * Take an open item off the list as stored (helmd-owned fields kept), recorded as dropped when
+	 * `drop`, else resolved. Undefined when it is not open.
 	 */
 	closeItem(captainId: string, itemId: string, drop: boolean, last?: DigestItem): Digest | undefined {
 		const current = this.ctx.store.getDigest(captainId);
@@ -425,7 +429,6 @@ export class Digests {
 		const next: Digest = {
 			...before,
 			needsYou: before.needsYou.filter((_, i) => i !== index),
-			done: drop ? before.done : [item, ...before.done],
 		};
 		return this.set(captainId, next, false, { via: "needsYou", dropped: drop ? new Set([itemId]) : new Set() });
 	}

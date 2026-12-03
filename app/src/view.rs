@@ -1607,9 +1607,8 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         } else {
             body = body.child(digest_list(s, k, id, "In progress", &dg.in_progress, k.c.text_accent, "Nothing in progress."));
         }
-        if !dg.done.is_empty() {
-            body = body.child(digest_list(s, k, id, "Done", &dg.done, k.c.success.icon, ""));
-        }
+        // No "Done" section: finished tasks carry their outcome in the Tasks section, and the
+        // digest's done list (outcomes without a task) reaches the pane through Recent work.
     } else if !s.connected() {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
     }
@@ -1709,7 +1708,7 @@ fn label(k: &Kit, t: &str) -> El {
     text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
 }
 
-/// In progress / Done. An item about a crew thread opens it on a click; one with only a web link
+/// In progress (before tasks). An item about a crew thread opens it on a click; one with only a web link
 /// opens that in the browser; the rest are plain lines.
 fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
     let mut c = col().gap(6.0).child(label(k, title));

@@ -69,9 +69,10 @@ describe("digest.done", () => {
 		);
 		assert.equal(capped.digest.needsYou.length, 1, "needs-you untouched");
 
-		// A resolved needs-you item goes on top too.
+		// A resolved needs-you item does not go to done.
 		const resolved = await captain.request("digest.needsYou", { resolve: "q" });
-		assert.equal(resolved.digest.done[0]?.id, "q");
+		assert.equal(resolved.digest.done[0]?.text, "Item 5");
+		assert.ok(!resolved.digest.done.some((i) => i.id === "q"));
 		assert.equal(resolved.digest.done.length, DIGEST_DONE_MAX);
 
 		await assert.rejects(captain.request("digest.done", { add: { text: " " } } as never), /add.text is required/);

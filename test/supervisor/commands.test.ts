@@ -202,7 +202,7 @@ describe("proposed commands: helmd", () => {
 
 		const digest = h.ctx.store.getDigest("board");
 		assert.equal(digest.needsYou.length, 0, "resolved by itself");
-		assert.equal(digest.done[0]?.id, item.id);
+		assert.ok(!digest.done.some((i) => i.id === item.id), "a finished command card does not go to done");
 		const history = await h.client.request("needsYou.history", { captainId: "board" });
 		const record = history.records.find((r) => r.itemId === item.id);
 		assert.equal(record?.outcome, "resolved");

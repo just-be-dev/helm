@@ -484,8 +484,9 @@ export const Digest = MutableStruct({
 	needsYou: Schema.mutable(Schema.Array(DigestItem)),
 	inProgress: Schema.mutable(Schema.Array(DigestItem)),
 	/**
-	 * Recent outcomes, newest first; helmd keeps the first (newest) `DIGEST_DONE_MAX`.
-	 * `digest.done` and resolved needs-you items go on top.
+	 * Recent outcomes without a task, newest first (`digest.done` puts new ones on top); helmd
+	 * keeps the first (newest) `DIGEST_DONE_MAX`. Done tasks carry their own `outcome`. Resolved
+	 * needs-you items do not come here (older files may hold some; helmd filters them out on load).
 	 */
 	done: Schema.mutable(Schema.Array(DigestItem)),
 	updatedAt: Schema.String,

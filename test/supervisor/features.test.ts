@@ -98,7 +98,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 		const resolved = await h.client.request("digest.needsYou", { captainId: "board", resolve: "merge-41" });
 		assert.equal(resolved.digest.needsYou.length, 0);
-		assert.equal(resolved.digest.done[0]?.text, "Merge #41?");
+		assert.equal(resolved.digest.done.length, 0, "a resolved item does not go to done");
 		await assert.rejects(
 			h.client.request("digest.needsYou", { captainId: "board", resolve: "nope" }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,

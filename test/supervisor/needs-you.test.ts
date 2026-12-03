@@ -204,10 +204,10 @@ describe("needs-you answers: helmd", () => {
 		assert.equal(kept.digest.needsYou[0]?.answer?.option, "Blue/green");
 		assert.equal(kept.digest.needsYou[0]?.options?.length, 2);
 
-		// Resolved: gone from needsYou, into done.
+		// Resolved: gone from needsYou, and not into done (done holds outcomes).
 		const resolved = await captain.request("digest.needsYou", { resolve: "db" });
 		assert.equal(resolved.digest.needsYou.length, 0);
-		assert.equal(resolved.digest.done[0]?.id, "db");
+		assert.equal(resolved.digest.done.length, 0);
 		await assert.rejects(
 			h.client.request("needsYou.answer", { itemId: "db", text: "again" }),
 			isCode(ErrorCode.NotFound),

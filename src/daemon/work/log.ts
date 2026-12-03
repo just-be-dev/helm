@@ -9,6 +9,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { Digest, Thread } from "../../protocol/model.ts";
+import type { Task } from "../../protocol/tasks.ts";
 import {
 	WORK_LOG_MAX,
 	WORK_LOG_MAX_DAYS,
@@ -57,10 +58,27 @@ function answerText(answer: { option?: string; text?: string } | undefined): str
 export class WorkLogExtractor {
 	private readonly digests = new Map<string, Digest>();
 	private readonly names = new Map<string, string>();
+	/** The outcome last seen of each done task, so a task's outcome is logged once. */
+	private readonly outcomes = new Map<string, string>();
 	private readonly lookup: (threadId: string) => Thread | undefined;
 
 	constructor(lookup: (threadId: string) => Thread | undefined = () => undefined) {
 		this.lookup = lookup;
+	}
+
+	/** Start from the known done tasks (live: the stored ones), so their outcomes are not logged again. */
+	seedTasks(tasks: readonly Task[]): void {
+		for (const t of tasks) if (t.status === "done" && t.outcome) this.outcomes.set(t.id, t.outcome);
+	}
+
+	/** Done tasks whose outcome is new since last seen (and now seen). */
+	private newOutcomes(tasks: readonly Task[]): Task[] {
+		return tasks.filter((task) => {
+			const outcome = task.outcome?.trim();
+			if (task.status !== "done" || !outcome || this.outcomes.get(task.id) === outcome) return false;
+			this.outcomes.set(task.id, outcome);
+			return true;
+		});
 	}
 
 	/** Start from a known digest (live: the stored one), so its items are not logged as new. */
@@ -145,6 +163,15 @@ export class WorkLogExtractor {
 				if (event.thread.role !== "crew") break;
 				this.names.set(event.thread.id, event.thread.name);
 				add("crew_end", event.thread.name, WORK_TEXT_MAX.other, { ...crewExtra(event.thread.id), outcome: "archived" });
+				break;
+			}
+			case "task.changed": {
+				// A finished task's outcome is a done item (digest_done holds only outcomes without a task).
+				for (const task of this.newOutcomes(event.tasks)) {
+					const extra: Partial<WorkLogEntry> = { itemId: `task-${task.id}` };
+					if (task.startedAt) Object.assign(extra, crewExtra(task.id));
+					add("done", `${task.title}: ${task.outcome?.trim()}`, WORK_TEXT_MAX.other, extra);
+				}
 				break;
 			}
 			case "digest.changed": {

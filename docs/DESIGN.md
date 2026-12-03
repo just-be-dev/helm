@@ -564,7 +564,7 @@ Captain tools (all call `helmd`):
 | `crew_list` | The crew with states. |
 | `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet captain updated its headline without `needsYou` and so cleared, then re-added, an open question. |
-| `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and CAPTAIN). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. `task_update { status: "done", outcome, digest: true, link? }` does the same with the task's outcome (linked to the task's thread once it started), so accepting a task and recording it is one call. `crew_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
+| `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and CAPTAIN). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. The done list holds outcomes **without a task**: a finished task's outcome is `task_update { status: "done", outcome }`, shown on the task's row in the app and, merged with the done list, as "Recently done" in DIGEST.md and the router's prompt (`recentOutcomes`). Resolved needs-you items and proposed-command cards never go to the done list; they leave the needs-you list, and their record (`needs-you-history.json`) keeps how they ended. `crew_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
 | `notes` | Append to or read the Drive's `NOTES.md` without a shell (`src/extension/captain/notes.ts`, in the captain's process, no helmd call): `append { text, section? }` adds the lines as given at the end of the file, or at the end of a `##` section (matched case-insensitively, created at the end of the file when missing); `read { section?, tail? }` returns the file, a section, or its last N lines (cut at 20k characters). The path is fixed to `<drive>/NOTES.md`; a NOTES.md symlinked outside the Drive is refused. Rewrites still use Pi's edit/write. |
 | `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per captain. Shown as link chips on the app's captain view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm captain links`. |
@@ -574,11 +574,11 @@ Captain tools (all call `helmd`):
 The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools, and appends
 to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all captain sessions, 38% of tool
 calls were bash (mostly `echo "- …" >> NOTES.md`) and 17% `digest_set`, which had to resend the
-whole done list to add one item; `digest_done`, `task_update digest: true` and `notes` make each
+whole done list to add one item; `digest_done`, task outcomes and `notes` make each
 of those one small call.
 
-**Done order.** `done` is newest first, the way captains already wrote it: `digest.done` and
-resolved needs-you items go on top, and a list longer than 10 keeps its first 10 (it used to keep
+**Done order.** `done` is newest first, the way captains already wrote it: `digest.done` puts
+new items on top, and a list longer than 10 keeps its first 10 (it used to keep
 the last 10, which cut the newest items of a newest-first list). `digest.set` otherwise behaves as
 before: a given `done` list is stored in the order given, an omitted one is kept by the tool.
 
@@ -1322,9 +1322,10 @@ they are shown, without taking over the screen: nothing opens unless the user op
   publishes `digest.changed` (`needsYouChanged` stays false: no new question). Answering again
   replaces the answer and delivers again. States: *open* (no `answer`) → *answered, waiting for
   the captain* (`answer` set, item still in `needsYou`) → *resolved* (the captain's
-  `needs_you resolve` moves it to `done`, answer kept) or *dropped* (`resolve` with `drop`).
-- **How items ended (the resolution record).** `done` keeps only 10 items and dropped ones not
-  at all, so helmd records every item that leaves a captain's open list as a `NeedsYouRecord`
+  `needs_you resolve` takes it off the list; it does not go to `done`) or *dropped* (`resolve`
+  with `drop`).
+- **How items ended (the resolution record).** A resolved or dropped item leaves the digest, so
+  helmd records every item that leaves a captain's open list as a `NeedsYouRecord`
   (`captainId`, `itemId`, `text`, `outcome` `resolved|dropped`, `via` `needsYou|digest`,
   `answer?`, `askedAt?`, `resolvedAt`) in `captains/<slug>/needs-you-history.json`: the newest
   `NEEDS_YOU_HISTORY_MAX` (200) per captain, a re-recorded id replacing its old record, written
