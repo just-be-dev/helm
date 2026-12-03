@@ -1,7 +1,7 @@
 /**
  * The browser extension's native host: Chrome's framing, and the bridge to a real (test) helmd
- * on a FakePiWorld: listing and matching captains, reading the conversation, sending as the
- * user, and pushing events.
+ * on a FakePiWorld: matching captains (the routing hint), sending to Dispatch as the user, reading
+ * the browser's exchanges from the Dispatch transcript, and pushing replies.
  */
 
 import assert from "node:assert/strict";
@@ -10,10 +10,16 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { encodeFrame, FrameDecoder, FrameTooLargeError } from "../../src/browser/framing.ts";
-import { serveNativeHost, toConversation } from "../../src/browser/host.ts";
+import { browserConversation } from "../../src/browser/conversation.ts";
+import { serveNativeHost } from "../../src/browser/host.ts";
+import type { ConversationItem } from "../../src/browser/messages.ts";
 import { HelmClient } from "../../src/client/index.ts";
+import { dispatchHostPlugin } from "../../src/daemon/dispatch-host/index.ts";
+import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import type { DispatchItem } from "../../src/protocol/dispatch.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
+import { type FakeDispatch, fakeDispatch } from "./fake-dispatch.ts";
 
 describe("native messaging framing", () => {
 	it("prefixes the UTF-8 JSON with its byte length, little-endian", () => {
@@ -46,22 +52,49 @@ describe("native messaging framing", () => {
 	});
 });
 
-describe("toConversation", () => {
-	it("keeps user and assistant text, newest last, at most limit", () => {
-		const items = [
-			{ entryId: "1", timestamp: "t1", role: "user" as const, text: "hi" },
-			{ entryId: "2", timestamp: "t2", role: "tool" as const, text: "ls output" },
-			{ entryId: "3", timestamp: "t3", role: "assistant" as const, text: "  " },
-			{ entryId: "4", timestamp: "t4", role: "assistant" as const, text: "done" },
-			{ entryId: "5", timestamp: "t5", role: "user" as const, text: "thanks" },
+describe("browserConversation", () => {
+	const block = "[browser] Sent from the Helm browser extension, about this page:\n- URL: https://a.dev/";
+	const item = (entryId: string, role: DispatchItem["role"], text: string, extra: Partial<DispatchItem> = {}) =>
+		({ entryId, timestamp: `t${entryId}`, role, text, ...extra }) as DispatchItem;
+	const shape = (items: ConversationItem[]) => items.map((c) => [c.entryId, c.role, c.to ?? c.from ?? ""]);
+
+	it("keeps browser messages, where they went, and their replies; nothing else", () => {
+		const items: DispatchItem[] = [
+			item("1", "user", "unrelated typed in the app"),
+			item("2", "assistant", "an answer to it"),
+			// Routed by the classifier: the helm-routed item is the message.
+			item("3", "helm", "→ Site", {
+				customType: "helm-routed",
+				details: { messageId: "m1", text: `fix it\n\n${block}`, captainId: "site", captainName: "Site" },
+			}),
+			item("4", "helm", "Other: no", { customType: "helm-reply", details: { text: "no", inReplyTo: "mX" } }),
+			item("5", "helm", "Site: done", {
+				customType: "helm-reply",
+				details: { captainId: "site", captainName: "Site", text: "done", inReplyTo: "m1" },
+			}),
+			// Escalated: the user's message, Dispatch's reply, then the model routes it.
+			item("6", "user", `where is this?\n\n${block}`),
+			item("7", "assistant", "Looks like the docs."),
+			item("8", "helm", "→ Docs", {
+				customType: "helm-routed",
+				details: { messageId: "m2", captainId: "docs", captainName: "Docs", step: "escalation" },
+			}),
+			item("9", "user", "back to unrelated"),
+			item("10", "assistant", "sure"),
 		];
-		assert.deepEqual(
-			toConversation(items, 2).map((c) => [c.entryId, c.role, c.text]),
-			[
-				["4", "captain", "done"],
-				["5", "user", "thanks"],
-			],
-		);
+		const out = browserConversation(items);
+		assert.deepEqual(shape(out), [
+			["3", "user", ["Site"]],
+			["5", "captain", "Site"],
+			["6", "user", ["Docs"]],
+			["7", "dispatch", ""],
+		]);
+		assert.equal(out[0]?.messageId, "m1");
+		assert.equal(out[1]?.text, "done");
+		assert.deepEqual(shape(browserConversation(items, 2)), [
+			["6", "user", ["Docs"]],
+			["7", "dispatch", ""],
+		]);
 	});
 });
 
@@ -106,17 +139,31 @@ function startHost(h: Harness, findServer: (port: number) => Promise<{ port: num
 	};
 }
 
+/** Poll the host's `conversation` until it has `count` items. */
+async function conversationOf(host: ReturnType<typeof startHost>, count: number): Promise<ConversationItem[]> {
+	const deadline = Date.now() + 5000;
+	for (;;) {
+		const r = (await host.call("conversation", {})).result as { items: ConversationItem[] };
+		if (r.items.length === count || Date.now() > deadline) return r.items;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
 describe("native host bridge to helmd", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness;
 	let projectDir: string;
+	let dispatch: FakeDispatch;
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome());
 		projectDir = join(home, "projects", "site");
 		mkdirSync(join(projectDir, "web"), { recursive: true });
-		h = await boot(home);
+		const world = new FakePiWorld();
+		h = await boot(home, { world, clientRole: "cli", plugins: [dispatchHostPlugin({ extensionPath: null })] });
+		dispatch = fakeDispatch(h.client);
+		world.respond = (input) => dispatch.respond(input);
 		await h.client.request("captain.create", { name: "Site", purpose: "the marketing site", projectDir });
 		await h.client.request("captain.create", { name: "Other", purpose: "something else" });
 		await h.client.request("digest.deployment", {
@@ -129,70 +176,82 @@ describe("native host bridge to helmd", () => {
 		cleanup();
 	});
 
-	it("lists, matches, sends as the user, and pushes the reply", async () => {
+	it("matches as a hint, sends to Dispatch as the user, shows the exchange, and pushes the reply", async () => {
 		const host = startHost(h, async (port) => ({ port, cwd: join(projectDir, "web") }));
 		try {
 			const hello = await host.call("hello");
 			assert.deepEqual(hello.result, { version: "test", helmHome: home, connected: true });
 
-			const captains = (await host.call("captains")).result as {
-				captains: Array<{ id: string; deployments: unknown[] }>;
-			};
-			assert.deepEqual(captains.captains.map((c) => c.id).sort(), ["other", "site"]);
-
-			const deployed = (await host.call("match", { url: "https://www.site.example.com/pricing" })).result as {
-				captainId?: string;
-				reason?: string;
-			};
+			type Match = { captainId?: string; reason?: string; localPort?: number; serverCwd?: string; hints: unknown[] };
+			const deployed = (await host.call("match", { url: "https://www.site.example.com/pricing" })).result as Match;
 			assert.equal(deployed.captainId, "site");
 			assert.equal(deployed.reason, "deployment");
+			assert.deepEqual(deployed.hints, [
+				{ captainId: "site", name: "Site", why: "deployment URL https://site.example.com (prod)", projectDir },
+			]);
 
-			const local = (await host.call("match", { url: "http://localhost:5173/" })).result as {
-				captainId?: string;
-				reason?: string;
-				localPort?: number;
-				serverCwd?: string;
-			};
+			const local = (await host.call("match", { url: "http://localhost:5173/" })).result as Match;
 			assert.equal(local.captainId, "site");
 			assert.equal(local.reason, "projectDir");
 			assert.equal(local.localPort, 5173);
 			assert.equal(local.serverCwd, join(projectDir, "web"));
+			assert.deepEqual(local.hints, [
+				{ captainId: "site", name: "Site", why: `dev server cwd ${join(projectDir, "web")} (port 5173)`, projectDir },
+			]);
 
-			const unknown = (await host.call("match", { url: "https://elsewhere.dev/" })).result as { captainId?: string };
+			const unknown = (await host.call("match", { url: "https://elsewhere.dev/" })).result as Match;
 			assert.equal(unknown.captainId, undefined);
+			assert.deepEqual(unknown.hints, []);
 
 			assert.deepEqual((await host.call("subscribe")).result, { subscribed: true });
-			const sent = (await host.call("send", { captainId: "site", text: "make the button blue", messageId: "m1" }))
-				.result as { messageId: string; delivery: string };
-			assert.equal(sent.messageId, "m1");
+			const text = [
+				"make the button blue",
+				"",
+				"[browser] Sent from the Helm browser extension, about this page:",
+				"- URL: http://localhost:5173/",
+				`- Matched captain (hint): Site [site], by dev server cwd ${join(projectDir, "web")} (port 5173)`,
+			].join("\n");
+			const sentFrame = await host.call("send", { text });
+			assert.equal(sentFrame.error, undefined, JSON.stringify(sentFrame.error));
+			const sent = sentFrame.result as { disposition: string };
+			assert.equal(sent.disposition, "started");
+
+			// Dispatch got it word for word, as the user's message, and its router sent it to the hint.
+			await waitFor(() => dispatch.routed.length === 1);
+			assert.equal(dispatch.routed[0]?.text, text);
+			assert.equal(dispatch.routed[0]?.captainId, "site");
+			const messageId = dispatch.routed[0]?.messageId;
 
 			const reply = await waitFor(() =>
 				host.received.find(
 					(m) =>
 						m.push === "event" &&
-						(m.event as { type: string; inReplyTo?: string }).type === "captain.reply" &&
-						(m.event as { inReplyTo?: string }).inReplyTo === "m1",
+						(m.event as { type: string }).type === "captain.reply" &&
+						(m.event as { inReplyTo?: string }).inReplyTo === messageId,
 				),
 			);
 			assert.match((reply.event as { text: string }).text, /make the button blue/);
-			const message = host.received.find(
-				(m) => m.push === "event" && (m.event as { type: string }).type === "captain.message",
+
+			const conversation = await conversationOf(host, 2);
+			assert.equal(conversation[0]?.role, "user");
+			assert.equal(conversation[0]?.text, text);
+			assert.deepEqual(conversation[0]?.to, ["Site"]);
+			assert.equal(conversation[1]?.role, "captain");
+			assert.equal(conversation[1]?.from, "Site");
+			assert.match(conversation[1]?.text ?? "", /^ok: make the button blue/);
+
+			// No match: Dispatch answers itself, and the panel shows that reply.
+			const bare =
+				"what is this?\n\n[browser] Sent from the Helm browser extension, about this page:\n- URL: https://elsewhere.dev/";
+			await host.call("send", { text: bare });
+			const after = await conversationOf(host, 4);
+			assert.deepEqual(
+				after.slice(2).map((c) => [c.role, c.to]),
+				[
+					["user", undefined],
+					["dispatch", undefined],
+				],
 			);
-			assert.ok(message);
-			assert.equal((message.event as { source?: string }).source, "user");
-
-			const again = (await host.call("send", { captainId: "site", text: "make the button blue", messageId: "m1" }))
-				.result as { duplicate?: boolean };
-			assert.equal(again.duplicate, true);
-
-			const captain = (await host.call("captain", { captainId: "site" })).result as {
-				captain: { id: string; deployments: Array<{ url: string }> };
-				needsYou: unknown[];
-				conversation: unknown[];
-			};
-			assert.equal(captain.captain.id, "site");
-			assert.equal(captain.captain.deployments[0]?.url, "https://site.example.com");
-			assert.deepEqual(captain.needsYou, []);
 		} finally {
 			await host.close();
 		}
@@ -203,8 +262,8 @@ describe("native host bridge to helmd", () => {
 		try {
 			const bad = await host.call("send", { captainId: "site" });
 			assert.equal((bad.error as { code: number }).code, -32602);
-			const missing = await host.call("captain", { captainId: "nope" });
-			assert.ok(missing.error);
+			const empty = await host.call("send", { text: "  " });
+			assert.ok(empty.error);
 			const unknownMethod = await host.call("thread.stop", { threadId: "x" });
 			assert.match((unknownMethod.error as { message: string }).message, /unknown method/);
 		} finally {

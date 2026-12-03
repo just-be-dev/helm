@@ -9,6 +9,7 @@ import {
 	type PickedElement,
 	truncate,
 } from "../../browser/src/context.ts";
+import { splitBrowserContext } from "../../src/browser/context-block.ts";
 import { cssEscape, looksGenerated, type SelectorNode, selectorFor } from "../../browser/src/selector.ts";
 
 class FakeEl implements SelectorNode {
@@ -137,13 +138,28 @@ describe("context block", () => {
 		elements: [el],
 		consoleErrors: Array.from({ length: 7 }, (_, i) => ({ kind: "error", message: `boom ${i}` })),
 		screenshot: "screenshot.png",
+		hints: [
+			{
+				captainId: "acme-site",
+				name: "Acme site",
+				why: "dev server cwd /Users/me/acme (port 5173)",
+				projectDir: "/Users/me/acme",
+			},
+			{ captainId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
+		],
 	};
 
-	it("is compact and has everything the captain needs", () => {
+	it("is compact and has everything Dispatch and the captain need", () => {
 		const block = formatContextBlock(ctx);
 		const lines = block.split("\n");
-		assert.equal(lines[0], "[browser] The user is looking at this page:");
-		assert.ok(block.includes("- URL: http://localhost:5173/settings"));
+		assert.deepEqual(lines.slice(0, 6), [
+			"[browser] Sent from the Helm browser extension, about this page:",
+			"- URL: http://localhost:5173/settings",
+			"- Origin: http://localhost:5173",
+			"- Title: Settings",
+			"- Matched captain (hint): Acme site [acme-site], by dev server cwd /Users/me/acme (port 5173); project dir /Users/me/acme",
+			"- Matched captain (hint): Acme [acme], by monorepo parent: dev server cwd /Users/me/acme (port 5173)",
+		]);
 		assert.ok(block.includes("- Viewport: 1280×800"));
 		assert.ok(block.includes("Screenshot of the visible tab attached (screenshot.png)"));
 		assert.ok(block.includes("1. `main > button.primary`"));
@@ -156,10 +172,38 @@ describe("context block", () => {
 		assert.ok(block.length < 1500, `block is ${block.length} chars`);
 	});
 
-	it("puts the typed text after a blank line, or sends it alone without context", () => {
+	it("puts the block after the typed text and a blank line, or sends the text alone without context", () => {
 		assert.equal(composeMessage(undefined, "  hi  "), "hi");
 		const msg = composeMessage({ url: "https://a.dev/", title: "", elements: [] }, "make it blue");
-		assert.equal(msg, "[browser] The user is looking at this page:\n- URL: https://a.dev/\n\nmake it blue");
+		assert.equal(
+			msg,
+			[
+				"make it blue",
+				"",
+				"[browser] Sent from the Helm browser extension, about this page:",
+				"- URL: https://a.dev/",
+				"- Origin: https://a.dev",
+				"- Matched captain (hint): none (no captain lists this site as a deployment or runs its dev server)",
+			].join("\n"),
+		);
+	});
+
+	it("splits back into the typed text, the block, the URL and the hints", () => {
+		const parts = splitBrowserContext(composeMessage(ctx, "@docs make it violet"));
+		assert.equal(parts?.body, "@docs make it violet");
+		assert.equal(parts?.url, "http://localhost:5173/settings");
+		assert.deepEqual(parts?.hints, [
+			{ captainId: "acme-site", name: "Acme site", why: "dev server cwd /Users/me/acme (port 5173)" },
+			{ captainId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
+		]);
+		assert.ok(parts?.block.startsWith("[browser] Sent from"));
+		assert.ok(parts?.block.includes("Elements they picked"));
+		assert.deepEqual(
+			splitBrowserContext(composeMessage({ url: "https://a.dev/", title: "", elements: [] }, ""))?.hints,
+			[],
+		);
+		assert.equal(splitBrowserContext("just text"), undefined);
+		assert.equal(splitBrowserContext("a [browser] mention inside\nthe text"), undefined);
 	});
 
 	it("truncate collapses whitespace and adds an ellipsis", () => {

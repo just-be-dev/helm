@@ -205,6 +205,36 @@ describe("Dispatch module", () => {
 		});
 	});
 
+	it("routes a browser message by what the user typed, gives the classifier the hint, and sends the block on", async () => {
+		const block = [
+			"[browser] Sent from the Helm browser extension, about this page:",
+			"- URL: http://localhost:5173/",
+			"- Matched captain (hint): Docs [docs], by dev server cwd /Users/me/docs (port 5173)",
+			"- Matched captain (hint): Gone [gone], by deployment URL https://gone.dev",
+		].join("\n");
+		classifier.answer = () => scores({ docs: 0.9, board: 0.05, unclear: 0.05 });
+		assert.equal((await pi.input(`make the header violet\n\n${block}`)).action, "handled");
+		const seen = classifier.inputs[0];
+		assert.equal(seen?.message, "make the header violet", "the classifier reads what the user typed");
+		assert.deepEqual(seen?.browserPage, {
+			url: "http://localhost:5173/",
+			matched: [{ captainId: "docs", name: "Docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
+		});
+		assert.equal(world.sends[0]?.captainId, "docs");
+		assert.equal(world.sends[0]?.text, `make the header violet\n\n${block}`, "the captain gets the page");
+
+		// An address in the typed text wins over the hint; the block still goes along.
+		assert.equal((await pi.input(`@board the button too\n\n${block}`)).action, "handled");
+		assert.equal(world.sends[1]?.captainId, "board");
+		assert.equal(world.sends[1]?.text, `the button too\n\n${block}`);
+
+		// Not confident: the Dispatch model decides, with the matched captain as the candidate.
+		classifier.answer = () => scores({ docs: 0.5, board: 0.2, unclear: 0.3 });
+		assert.equal((await pi.input(`and this?\n\n${block}`)).action, "continue");
+		const hints = pi.messagesOf(ROUTE_HINT);
+		assert.match(String(hints.at(-1)?.content), /Candidates: docs\b/u);
+	});
+
 	it("escalates a low-confidence call to the Dispatch model with a hidden hint, and logs it", async () => {
 		classifier.answer = () => scores({ board: 0.55, docs: 0.25, unclear: 0.2 });
 		assert.equal((await pi.input("write up what changed")).action, "continue");

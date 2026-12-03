@@ -54,6 +54,11 @@ export async function boot(
 		plugins?: DaemonPlugin[];
 		/** The connectivity monitor's probe and backoff (offline tests). */
 		network?: Pick<NetworkMonitorOptions, "probe" | "backoffMs">;
+		/**
+		 * The role `client` signs in as. Default "dispatch" (a terminal Dispatch); "cli" when the
+		 * test runs helmd's hosted Dispatch, which refuses to start beside a terminal one.
+		 */
+		clientRole?: "dispatch" | "cli";
 	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
@@ -83,7 +88,7 @@ export async function boot(
 	const ready = parts;
 	const client = await HelmClient.connect({
 		socketPath: daemon.paths.socket,
-		hello: { role: "dispatch" },
+		hello: { role: options.clientRole ?? "dispatch" },
 		backoff: { initialMs: 20, maxMs: 100 },
 	});
 	const events: HelmEvent[] = [];

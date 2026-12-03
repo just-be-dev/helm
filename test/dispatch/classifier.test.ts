@@ -90,6 +90,23 @@ describe("classifier: the question", () => {
 		assert.match(instructions, /last_captain_to_speak/u);
 	});
 
+	it("gives a browser message's page and matched captains as strong evidence", () => {
+		const plain = buildClassifierContext(input("make it violet"));
+		assert.equal((plain.state as Record<string, unknown>).browser_page, undefined);
+		assert.doesNotMatch(plain.questions.route?.instructions ?? "", /browser_page/u);
+		const browser = input("make it violet");
+		browser.browserPage = {
+			url: "http://localhost:5173/settings",
+			matched: [{ captainId: "docs", name: "Docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
+		};
+		const ctx = buildClassifierContext(browser);
+		assert.deepEqual((ctx.state as Record<string, unknown>).browser_page, {
+			url: "http://localhost:5173/settings",
+			matched_captains: [{ label: "docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
+		});
+		assert.match(ctx.questions.route?.instructions ?? "", /matched_captains.*strong evidence/u);
+	});
+
 	it("passes recent conversation and corrections", () => {
 		const state = buildClassifierContext(input("x")).state as Record<string, unknown>;
 		const recent = state.recent_conversation as Array<Record<string, unknown>>;
