@@ -186,6 +186,11 @@ impl<S: 'static> Client<S> {
     /// Call a helmd method; `done` runs on the UI thread with the result (or an error when offline).
     /// A helmd from before Dispatch was renamed knows its methods by their old names
     /// (`bridge.open`): a `dispatch.*` call it does not know is sent again under the old name.
+    /// Run `job` on the UI thread between frames (work finished on another thread).
+    pub fn post(&self, job: Job<S>) {
+        (self.inner.to_ui)(job)
+    }
+
     pub fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut S, &mut Tx, Reply) + Send + 'static) {
         let Some(legacy) = legacy_method_name(method) else {
             return self.send(method, params, done);

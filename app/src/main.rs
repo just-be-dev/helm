@@ -24,6 +24,7 @@ mod find;
 mod fullscreen;
 mod lightbox;
 mod links;
+mod markup;
 mod mention;
 mod needs;
 mod notice;
@@ -49,6 +50,14 @@ use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // ⇧⌘A annotates Helm's own UI; while on, ⌘↩ sends and Esc steps back (`markup.rs`).
+    if markup::is_toggle(ev) {
+        s.markup_toggle();
+        return true;
+    }
+    if markup::on_key(s, ev) {
+        return true;
+    }
     // ⌘F, ⌘G, ⇧⌘G and Esc in the artifact panel's document (`find.rs`); unclaimed elsewhere.
     if s.find_key(ev, tx) {
         return true;
@@ -99,6 +108,13 @@ fn comment_menu_item() -> Option<MenuItem<App>> {
     Some(MenuItem::new("Comment", |s: &mut App, tx| s.comment_start(tx)).id("comment").menu("Edit").key_equivalent(key))
 }
 
+/// View › Annotate UI (⇧⌘A): mark parts of Helm's UI and send them to the Helm captain
+/// (`markup.rs`). `keys_first`, as Reload, so `on_key` sees the chord first.
+fn markup_menu_item() -> Option<MenuItem<App>> {
+    let key: Shortcut = "mod+shift+a".parse().ok()?;
+    Some(MenuItem::new("Annotate UI", |s: &mut App, _| s.markup_toggle()).id("annotate-ui").menu("View").key_equivalent(key).keys_first())
+}
+
 /// Edit › Find (⌘F), Find Next (⌘G), Find Previous (⇧⌘G): in the artifact panel's document
 /// (`find.rs`). `keys_first`: a field or `on_key` sees the chord first; the item only runs if
 /// nothing took it, and does nothing when the panel shows nothing to search.
@@ -128,7 +144,7 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
     fullscreen::poll(s, tx);
-    let expired = notice::poll(s, now, tx);
+    let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx);
     lightbox::poll(s, now, tx) || expired
 }
 
@@ -222,6 +238,9 @@ fn main() {
     if let Some(item) = expand_menu_item() {
         app = app.menu_item(item);
     }
+    if let Some(item) = markup_menu_item() {
+        app = app.menu_item(item);
+    }
     if let Some(item) = comment_menu_item() {
         app = app.menu_item(item);
     }
@@ -233,6 +252,8 @@ fn main() {
     if args.windows(2).any(|w| w[0] == "--scene" && w[1] == "icon") {
         app = app.window_options(rune::WindowOptions { transparent: true, ..Default::default() });
     }
+    // The window's CGWindowID, for the annotations' screenshot (`markup::capture`).
+    app = app.on_window(|w: &rune::WindowHandle| markup::set_window(w.window_number()));
     let handle = app.handle();
     let image_handle = handle.clone();
     app.init(move || {

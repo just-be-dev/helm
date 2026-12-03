@@ -1,0 +1,239 @@
+use super::*;
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+fn toggle() -> KeyEvent {
+    KeyEvent { key: Key::Command('a'), mods: Mods { cmd: true, shift: true, ..Default::default() } }
+}
+fn plain(key: Key) -> KeyEvent {
+    KeyEvent { key, mods: Mods::default() }
+}
+fn cmd_enter() -> KeyEvent {
+    KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Default::default() } }
+}
+
+fn app(scene: fn(&mut App)) -> Runtime<App> {
+    let mut s = App::default();
+    scene(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1180.0, 760.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for i in 0..4 {
+        rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+    }
+}
+
+fn hover(rt: &mut Runtime<App>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    settle(rt);
+}
+
+fn click(rt: &mut Runtime<App>, x: f32, y: f32) {
+    hover(rt, x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn type_text(rt: &mut Runtime<App>, t: &str) {
+    for c in t.chars() {
+        rt.key(plain(Key::Text(c.to_string())));
+    }
+    rt.frame(1.0 / 60.0);
+}
+
+fn ids() -> (Vec<String>, Vec<String>) {
+    (vec!["board".into(), "docs".into()], vec!["board-captain".into(), "board-3".into()])
+}
+
+fn target(kind: &str) -> Target {
+    Target { kind: kind.into(), rect: [10.0, 20.0, 100.5, 30.0], area: "main pane".into(), ..Default::default() }
+}
+
+#[test]
+fn shortcut_toggles_and_is_not_select_all() {
+    assert!(is_toggle(&toggle()));
+    assert!(!is_toggle(&KeyEvent { key: Key::Command('a'), mods: Mods { cmd: true, ..Default::default() } }), "⌘A stays select-all");
+    let mut rt = app(crate::sample::captain);
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.on && rt.find("markup-bar").is_some(), "⇧⌘A enters, with the bar");
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(!rt.state.markup.on && rt.find("markup-bar").is_none(), "⇧⌘A leaves when there's nothing to lose");
+}
+
+#[test]
+fn meaningful_keys() {
+    for k in ["composer-send", "nav-board", "feed-e1", "captain-digest-0"] {
+        assert!(meaningful(k), "{k}");
+    }
+    for k in ["", "#3", "label", "kit-root", "markup-pin-1", "d12", "icon"] {
+        assert!(!meaningful(k), "{k}");
+    }
+}
+
+#[test]
+fn ids_name_threads_before_their_captain() {
+    let (c, t) = ids();
+    let chain = vec!["main-pane".to_string(), "thread-board-3".to_string()];
+    assert_eq!(ids_in(&chain, &c, &t), vec!["thread board-3".to_string(), "captain board".to_string()]);
+    assert_eq!(ids_in(&["nav-docs".to_string()], &c, &t), vec!["captain docs".to_string()]);
+    assert!(ids_in(&["composer-send".to_string()], &c, &t).is_empty(), "no false hit on unrelated keys");
+    assert!(ids_in(&["boardwalk".to_string()], &c, &t).is_empty(), "a prefix is not a mention");
+}
+
+#[test]
+fn rect_of_any_drag_direction() {
+    assert_eq!(rect_of([50.0, 40.0], [10.0, 100.0]), [10.0, 40.0, 40.0, 60.0]);
+}
+
+#[test]
+fn message_numbers_each_annotation_with_its_context() {
+    let mut a = target("button in composer");
+    a.text = "Send".into();
+    a.key = Some("composer-send".into());
+    a.chain = vec!["main-pane".into(), "composer".into(), "composer-send".into()];
+    a.ids = vec!["captain board".into()];
+    let marks = vec![
+        Mark { note: "Too small\nand grey".into(), target: a, view: "captain “Board” (board)".into() },
+        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Dispatch (feed)".into() },
+    ];
+    let m = message(&marks, [1180.0, 760.0], Ok(()));
+    assert!(m.starts_with("UI annotations from the Helm app (2)"), "{m}");
+    assert!(m.contains("Window 1180×760 points"), "{m}");
+    assert!(m.contains("attached screenshot"), "{m}");
+    assert!(m.contains("\n1. Too small\n   and grey\n   View: captain “Board” (board)\n   Picked: button in composer “Send”\n"), "{m}");
+    assert!(m.contains("   Where: main pane; key `composer-send`\n   Element path: main-pane › composer › composer-send\n   Ids: captain board\n   Bounds: x 10, y 20, w 101, h 30\n"), "{m}");
+    assert!(m.contains("\n2. Cramped\n   View: Dispatch (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
+    let none = message(&marks[..1], [800.0, 600.0], Err("no native window to capture".into()));
+    assert!(none.contains("(1): the user marked one place") && none.contains("No screenshot: no native window to capture."), "{none}");
+    assert_eq!(sent_text(1), "Sent 1 annotation to Helm");
+    assert_eq!(sent_text(3), "Sent 3 annotations to Helm");
+}
+
+#[test]
+fn pick_climbs_to_the_part_of_the_ui() {
+    let rt = app(crate::sample::captain);
+    let (c, t) = ids();
+    let elements = rt.elements();
+    let (x, y) = rt.find("composer-send").expect("the send button");
+    let p = pick(&elements, x, y, &c, &t).expect("something under the send button");
+    assert_eq!(p.key.as_deref(), Some("composer-send"), "{p:?}");
+    assert!(p.kind.starts_with("button"), "{p:?}");
+    assert!(p.rect[2] > 0.0 && p.rect[3] > 0.0);
+    let (x, y) = rt.find("nav-board").expect("the sidebar row");
+    let p = pick(&elements, x, y, &c, &t).expect("the row");
+    assert_eq!(p.area, "sidebar", "{p:?}");
+    assert!(p.ids.contains(&"captain board".to_string()), "{p:?}");
+    assert!(p.text.contains("Board"), "{p:?}");
+    assert_eq!(p.text.matches("Board").count(), 1, "the row's label and its lines are not repeated: {p:?}");
+}
+
+#[test]
+fn two_annotations_then_send_without_helmd() {
+    let mut rt = app(crate::sample::captain);
+    rt.key(toggle());
+    settle(&mut rt);
+
+    // 1: hover highlights, a click picks, the note box opens; Enter adds pin 1.
+    let (x, y) = rt.find("composer-send").expect("send button");
+    hover(&mut rt, x, y);
+    assert_eq!(rt.state.markup.hover.as_ref().and_then(|h| h.key.as_deref()), Some("composer-send"), "hover picks the button");
+    assert!(rt.find("markup-hover").is_some(), "and outlines it");
+    click(&mut rt, x, y);
+    assert!(rt.state.markup.editing.is_some() && rt.find("markup-note").is_some(), "the note box opens");
+    type_text(&mut rt, "Send button is too faint");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(rt.state.markup.marks.len(), 1);
+    assert!(rt.state.markup.editing.is_none() && rt.find("markup-pin-1").is_some(), "pin 1 stays on screen");
+    assert_eq!(rt.state.markup.marks[0].note, "Send button is too faint");
+    assert!(rt.state.markup.marks[0].view.starts_with("captain"), "{:?}", rt.state.markup.marks[0].view);
+
+    // 2: a drag marks a free rectangle.
+    rt.pointer_move(400.0, 200.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(400.0, 200.0);
+    for i in 1..=10 {
+        rt.pointer_move(400.0 + 20.0 * i as f32, 200.0 + 8.0 * i as f32);
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.markup.drag.is_some(), "dragging draws a rectangle");
+    rt.pointer_up(600.0, 280.0);
+    settle(&mut rt);
+    let e = rt.state.markup.editing.clone().expect("a drag opens the note box");
+    assert_eq!(e.target.kind, "free rectangle");
+    assert_eq!(e.target.rect, [400.0, 200.0, 200.0, 80.0]);
+    type_text(&mut rt, "Too much space here");
+
+    // Esc closes the box, then asks before throwing away pin 1.
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.state.markup.editing.is_none() && rt.state.markup.on);
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.state.markup.confirm_discard && rt.find("markup-discard").is_some(), "asks first");
+    assert!(rt.state.markup.on);
+    press_key(&mut rt, "markup-keep");
+    assert!(!rt.state.markup.confirm_discard && rt.state.markup.marks.len() == 1);
+
+    // Pin 2 again, then ⌘↩ from the note box adds it and sends; offline, it says so and keeps both.
+    rt.state.markup_pick(e.target);
+    settle(&mut rt);
+    type_text(&mut rt, "Too much space here");
+    rt.key(cmd_enter());
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!(m.marks.len(), 2, "⌘↩ adds the open note first");
+    assert_eq!(m.error.as_deref(), Some("Not connected to helmd"));
+    assert!(m.on && m.send.is_none());
+    assert!(rt.find("markup-pin-2").is_some());
+}
+
+fn press_key(rt: &mut Runtime<App>, k: &str) {
+    let (x, y) = rt.find(k).unwrap_or_else(|| panic!("no {k}"));
+    // The catcher is under the bar: the button is drawn above it.
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn capture_runs_after_a_frame_without_the_note_box() {
+    let mut s = App::default();
+    s.markup.on = true;
+    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into() });
+    s.markup.editing = Some(Editing { target: target("panel") });
+    s.markup.send = Some(Send::Capturing { at: None });
+    let mut rt = Runtime::new(s, crate::view::view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("markup-note").is_none() && rt.find("markup-bar").is_none(), "the screenshot frame shows pins only");
+    assert!(rt.find("markup-pin-1").is_some());
+    for _ in 0..4 {
+        rt.frame(0.25);
+    }
+    // No client (headless): the capture fails, the send goes nowhere, and the state says sending.
+    assert_eq!(rt.state.markup.send, Some(Send::Sending));
+}
+
+#[test]
+fn sent_note_is_transient() {
+    let mut s = App::default();
+    s.markup.sent_note = Some(Notice::success(sent_text(2)));
+    let mut rt = Runtime::new(s, crate::view::view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("markup-sent").is_some(), "the note shows");
+    for _ in 0..30 {
+        rt.frame(0.25);
+    }
+    assert!(rt.state.markup.sent_note.is_none() && rt.find("markup-sent").is_none(), "and goes");
+}
