@@ -10,17 +10,7 @@
 			<span class="brand">Helm</span>
 			<span id="status" class="status" title="helmd connection">connecting…</span>
 		</header>
-		<section id="captain-bar">
-			<label class="row">
-				<span class="muted">Captain</span>
-				<select id="captain-select"></select>
-			</label>
-			<div id="match-line" class="muted small"></div>
-		</section>
-		<section id="summary" hidden>
-			<div class="row"><span id="state" class="chip"></span><span id="headline"></span></div>
-			<ul id="needs-you"></ul>
-		</section>
+		<div id="match-line" class="muted small" title=""></div>
 		<main id="conversation" aria-live="polite"></main>
 		<footer id="composer">
 			<div id="picked"></div>
@@ -28,9 +18,9 @@
 				<button id="pick" type="button" title="Point at elements on the page">⌖ Pick elements</button>
 				<label title="Attach a screenshot of the visible tab"><input id="opt-screenshot" type="checkbox" /> Screenshot</label>
 				<label title="Attach the page's recent console errors"><input id="opt-console" type="checkbox" checked /> Console errors</label>
-				<label title="Prepend the page URL, title and picked elements"><input id="opt-context" type="checkbox" checked /> Page context</label>
+				<label title="Add the picked elements and the viewport (the URL, title and matched captain always go, for routing)"><input id="opt-context" type="checkbox" checked /> Page context</label>
 			</div>
-			<textarea id="input" rows="3" placeholder="What should change on this page? (⌘↵ to send)"></textarea>
+			<textarea id="input" rows="3" placeholder="What should change on this page? Dispatch routes it. (⌘↵ to send)"></textarea>
 			<div class="row end">
 				<span id="error" class="error small"></span>
 				<button id="send" type="button" class="primary">Send</button>

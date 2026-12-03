@@ -1926,9 +1926,11 @@ rune-kit's shell with the OpenCode theme:
 
 ## Browser extension
 
-A Chrome (MV3) extension that talks to the captain that owns the web page in the current tab,
-from a side panel: the captain's state, headline and needs-you items, the recent conversation,
-and a composer that sends with the page's context. Chromium browsers (Arc, Brave, Edge, Vivaldi,
+A Chrome (MV3) extension with a side panel for asking for changes to the web page in the current
+tab. Every message goes to Dispatch as the user's message, the same as one typed in the Helm app,
+with a `[browser]` block: the page, the picked elements, and the captain Helm matched to the page,
+as a routing hint. Dispatch's router picks the captain; the user never picks one in the panel. The
+panel shows the browser's exchanges: each message, where it went ("→ Acme site"), and the reply. Chromium browsers (Arc, Brave, Edge, Vivaldi,
 Chrome for Testing) work the same; Firefox is out of scope.
 
 **Pieces.**
@@ -1939,8 +1941,9 @@ Chrome for Testing) work the same; Firefox is out of scope.
 | `browser/src/sidepanel.ts` | side panel | UI; talks to the native host over `chrome.runtime.connectNative` (`native.ts`) |
 | `browser/src/picker.ts` | page, main world, on demand | element picker (`chrome.scripting`), selectors (`selector.ts`), styles, framework source hints |
 | `browser/src/console-hook.ts` | page, main world, document_start | keeps the last 20 console errors, exceptions, rejections |
-| `browser/src/context.ts` | side panel | the `[browser]` context block put before the user's text |
-| `src/browser/` | Node (native host) | framing, the host (`host.ts`), tab matching (`match.ts`), dev server lookup (`ports.ts`), the panel↔host messages (`messages.ts`) |
+| `browser/src/context.ts` | side panel | the `[browser]` context block put after the user's text |
+| `src/browser/` | Node (native host) | framing, the host (`host.ts`), tab matching (`match.ts`), dev server lookup (`ports.ts`), the panel↔host messages (`messages.ts`), the panel's conversation from the Dispatch transcript (`conversation.ts`) |
+| `src/browser/context-block.ts` | all three | the block's header and hint lines, and `splitBrowserContext`, which Dispatch's router uses |
 | `src/cli/browser.ts` | CLI | `helm browser install|uninstall|status` |
 
 **Connection.** No port is opened: Chrome starts the native host `dev.helm.browser` (a
@@ -1954,14 +1957,14 @@ Helm session would otherwise pose as that child) and exports what `helm browser 
 The manifest's `allowed_origins` lists only the pinned extension id.
 
 **Panel ↔ host messages** (`src/browser/messages.ts`, requests carry an `id`): `hello`,
-`captains`, `match { url }`, `captain { captainId, limit? }` (summary, needs-you, conversation from
-`thread.read`), `send { captainId, text, messageId?, images? }` (`captain.send` with
-`fromUser: true`: the message is the user's), `subscribe` (then `{ push: "event" }` for
-`captain.message`, `captain.reply`, `captain.changed`, `digest.changed`, `thread.state`, and
-`{ push: "status" }` when helmd drops or returns). The panel shows a pushed `captain.reply` at once
-and drops it when the transcript has it.
+`match { url }` (the match below, plus `hints`: the candidates as the block names them),
+`conversation { limit? }` (from `dispatch.read`, see below), `send { text, images? }`
+(`dispatch.send`: helmd's hosted Dispatch gets it as the user's message, exactly as the Helm app
+sends it), `subscribe` (then `{ push: "event" }` for `captain.reply`, and `{ push: "status" }`
+when helmd drops or returns). Like the app, sending fails while Dispatch is open in a terminal
+(`helm`): the hosted Dispatch does not start beside it, and the panel shows the error.
 
-**Which captain.** `matchTab` scores every captain and the best wins:
+**The match is a hint.** `matchTab` scores every captain, best first:
 
 1. `deployment`: the page's origin (`www.` ignored) equals one of the captain's
    `digest.deployments`; a longer matching path prefix wins (two GitHub Pages sites on one host).
@@ -1972,16 +1975,23 @@ and drops it when the transcript has it.
    root); weakest.
 
 The host finds a localhost port's server with `lsof -nP -iTCP:<port> -sTCP:LISTEN` and the
-process's cwd (`/proc/<pid>/cwd` on Linux); any failure leaves the port alone, unmatched. The user
-can pick any captain; a choice other than the match is remembered per origin in
-`chrome.storage.local`.
+process's cwd (`/proc/<pid>/cwd` on Linux); any failure leaves the port alone, unmatched. The
+panel's header shows the best candidates as information ("Looks like: Acme site"); there is no
+picker and no per-origin choice (the old picker's `overrides` in `chrome.storage.local` are
+removed when the panel opens).
 
-**What is sent.** The typed text, after a compact block when "Page context" is on:
+**What is sent.** What the user typed, a blank line, then the block. URL, origin, title and the
+hint lines always go (Dispatch routes by them); "Page context" adds the viewport and the picked
+elements, "Console errors" the errors:
 
 ```
-[browser] The user is looking at this page:
+The save button looks disabled. Make it the brand violet and bold.
+
+[browser] Sent from the Helm browser extension, about this page:
 - URL: http://localhost:5173/settings
+- Origin: http://localhost:5173
 - Title: Settings
+- Matched captain (hint): Acme site [acme-site], by dev server cwd /Users/me/Code/acme (port 5173); project dir /Users/me/Code/acme
 - Viewport: 1280×800
 Elements they picked (1):
 1. `#save`
@@ -1994,12 +2004,39 @@ Recent console errors (1):
 - error: Failed to load /api/plan: 500
 ```
 
+There is one hint line per candidate (at most 3, best first). The reason reads `deployment URL
+<url> (<label>)`, `crew worktree: dev server cwd <dir> (port N)`, `dev server cwd <dir> (port N)`,
+`monorepo parent: dev server cwd <dir> (port N)` or `file in <dir>`. With no match the one line is
+`- Matched captain (hint): none (no captain lists this site as a deployment or runs its dev server)`.
+
 Selectors prefer a unique `#id`, then a unique test/name attribute, then a short
 `tag.class:nth-of-type` path up to the nearest anchor; generated ids and classes (CSS modules,
 emotion, React `useId`, hashes) are skipped. `source` comes from `data-source*`/inspector
 attributes or React (`_debugSource`), Vue (`__file`) and Svelte (`__svelte_meta`) dev builds. Text
 is cut at 160 characters, HTML at 600, console errors to the last 5. A screenshot (off by
-default) is `chrome.tabs.captureVisibleTab`, sent as an image with `captain.send` (see "Images").
+default) is `chrome.tabs.captureVisibleTab`, sent as an image with the message (see "Images").
+
+**How Dispatch routes it.** The router (`route` in `src/extension/dispatch/dispatch.ts`) splits the
+block off with `splitBrowserContext`, so `@addresses`, mentions and the classifier read only what
+the user typed; an address still wins over the hint. The classifier gets the page as
+`browser_page { url, matched_captains: [{ label, why }] }` (only captains that still exist) and an
+instruction that the matched captains are strong evidence for the first of them unless the message
+clearly concerns another captain's area. helmd's one-call router (`router.mode` "direct" or
+"shadow") gets the typed text plus "Helm matched this page to captain <id> (<name>), by …" lines,
+and its system prompt says the same. When the router escalates, the matched captains become the
+candidates of the Dispatch model's route hint (unless the decision has its own), and Dispatch's
+system prompt tells the model about the block. Whatever the route, the captain gets the whole
+message, block included, so it sees the page. With no match Dispatch decides from the URL and the
+text as for any message.
+
+**What the panel shows.** `conversation` reads the Dispatch transcript and keeps only the
+browser's exchanges (`browserConversation`): a user message or `helm-routed` item whose text has a
+`[browser]` block, the captain names of the `helm-routed` items for it (the "→ Acme site" label;
+a `/reroute` replaces it), the `helm-reply` items whose `inReplyTo` is its message id, and
+Dispatch's own assistant text until the user's next message. The panel folds the block under "Page
+context". A pushed `captain.reply` to one of those message ids shows at once; while a reply is
+awaited (up to 10 minutes) the panel re-reads the transcript, so Dispatch's own replies and the
+label appear without a push.
 
 **Not in the first version:** Firefox; a store-published extension; screenshots of one element;
 network errors; streaming partial replies; answering needs-you items from the panel.

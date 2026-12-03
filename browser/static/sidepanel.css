@@ -81,48 +81,20 @@ header {
 .small {
 	font-size: 11px;
 }
-select {
-	flex: 1;
-	font: inherit;
-	padding: 3px 4px;
-}
 #match-line {
-	margin-top: 4px;
+	padding: 4px 12px;
+	border-bottom: 1px solid var(--line);
 }
-#match-line a {
+#match-line:empty {
+	display: none;
+}
+.msg .route {
+	margin-left: 4px;
 	color: var(--accent);
-	cursor: pointer;
-}
-.chip {
-	font-size: 10px;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	padding: 1px 6px;
-	border-radius: 8px;
-	background: var(--line);
-	white-space: nowrap;
-}
-.chip.running {
-	background: var(--accent);
-	color: white;
-}
-.chip.needs_input,
-.chip.error {
-	background: var(--err);
-	color: white;
-}
-#headline {
 	font-weight: 600;
 }
-#needs-you {
-	margin: 6px 0 0;
-	padding-left: 18px;
-}
-#needs-you li {
-	color: var(--err);
-}
-#needs-you li span {
-	color: var(--fg);
+.msg.dispatch {
+	border-style: dashed;
 }
 #conversation {
 	flex: 1;

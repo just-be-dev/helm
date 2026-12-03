@@ -13,6 +13,7 @@ import type {
 	InputEventResult,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+import { type BrowserContextParts, joinBrowserContext, splitBrowserContext } from "../../browser/context-block.ts";
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { cachedCloudflareToken } from "../../daemon/settings/cloudflare-oauth.ts";
 import { piAuthPath } from "../../daemon/settings/pi-auth.ts";
@@ -829,7 +830,12 @@ export class Dispatch {
 			const bare = stripImageMarkers(text);
 			if (!parseAddress(bare, []).body) text = bare;
 		}
+		// A message from the browser extension: the router reads what the user typed, the classifier
+		// gets the page and its matched captain as a hint, and the block goes along wherever it is sent.
+		const browser = splitBrowserContext(text);
+		if (browser) text = browser.body;
 		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
+		if (browser) input.browser = browser;
 		// Any message uses up the open question: it answers it, or it is addressed elsewhere.
 		const asked = this.pendingQuestion;
 		this.pendingQuestion = undefined;
@@ -869,7 +875,7 @@ export class Dispatch {
 		if (nameless) {
 			this.setStatus("routing…");
 			const classifier = this.classifier(ctx);
-			const routeInput = await this.buildRouteInput(input.text, captains);
+			const routeInput = await this.buildRouteInput(input.text, captains, browser);
 			const signal = AbortSignal.any([this.aborter.signal]);
 			const result = await classifier.classify(routeInput, signal).catch((error: unknown) => {
 				classifierError = errorText(error);
@@ -891,6 +897,7 @@ export class Dispatch {
 			hasImages,
 			pendingQuestion: openQuestion,
 		});
+		if (browser) decision = withBrowserContext(decision, browser, captains);
 
 		// More than one captain fits the address: let the user pick, when someone can.
 		if (decision.action === "escalate" && decision.reason === "ambiguous-address" && ctx.hasUI && decision.text) {
@@ -1004,7 +1011,9 @@ export class Dispatch {
 		input: RouteInputMessage,
 	): Promise<InputEventResult | undefined> {
 		const parsed = parseAddress(input.text, captains);
-		const text = parsed.body;
+		const text = input.browser ? joinBrowserContext(parsed.body, input.browser.block) : parsed.body;
+		// helmd's router reads the typed text and the page's URL and matched captains, not the whole block.
+		const suggestText = input.browser ? browserSummary(parsed.body, input.browser) : text;
 		const mode = parsed.mode ?? "queue";
 		const hasImages = input.images.length > 0;
 		this.setStatus("routing…");
@@ -1014,7 +1023,12 @@ export class Dispatch {
 			const timeoutMs = this.config.router.suggestTimeoutMs + 5000;
 			suggestion = (
 				await withTimeout(
-					client.request("routing.suggest", { messageId, text, mode: "direct", ...(hasImages ? { hasImages } : {}) }),
+					client.request("routing.suggest", {
+						messageId,
+						text: suggestText,
+						mode: "direct",
+						...(hasImages ? { hasImages } : {}),
+					}),
 					timeoutMs,
 					"routing.suggest",
 				)
@@ -1083,11 +1097,12 @@ export class Dispatch {
 		event: InputEvent,
 		input: RouteInputMessage,
 	): Promise<InputEventResult> {
-		const parts = splitRequests(decision);
+		const block = input.browser?.block;
+		const parts = splitRequests(decision).map((p) => (block ? { ...p, part: joinBrowserContext(p.part, block) } : p));
 		const result = await this.sendSplit(parts, {
 			messageId,
 			step: "address",
-			message: decision.message,
+			message: block ? joinBrowserContext(decision.message, block) : decision.message,
 			note: `split by mentions into ${parts.length} parts`,
 			...(input.images.length > 0 ? { images: input.images } : {}),
 		});
@@ -1190,7 +1205,11 @@ export class Dispatch {
 		return { action: "continue" };
 	}
 
-	async buildRouteInput(text: string, captains: readonly RouteCaptain[]): Promise<RouteInput> {
+	async buildRouteInput(
+		text: string,
+		captains: readonly RouteCaptain[],
+		browser?: BrowserContextParts,
+	): Promise<RouteInput> {
 		let corrections: CorrectionExample[] = [];
 		try {
 			const client = await this.client();
@@ -1221,6 +1240,11 @@ export class Dispatch {
 			corrections,
 		};
 		if (this.state.lastSpeaker) input.lastSpeaker = { ...this.state.lastSpeaker };
+		if (browser) {
+			const known = new Set(captains.map((c) => c.id));
+			input.browserPage = { matched: browser.hints.filter((h) => known.has(h.captainId)) };
+			if (browser.url) input.browserPage.url = browser.url;
+		}
 		return input;
 	}
 
@@ -1445,6 +1469,36 @@ interface RouteInputMessage {
 	images: AttachedImage[];
 	/** The images that came as file paths in the text (Pi's terminal paste or a dragged file). */
 	fromPaths: AttachedImage[];
+	/** Sent from the browser extension: `text` is what the user typed, without the `[browser]` block. */
+	browser?: BrowserContextParts;
+}
+
+/**
+ * A browser message's decision: the `[browser]` block goes back on the text it sends (the captain
+ * needs the page), and an escalation names the matched captains as candidates when it has none.
+ */
+export function withBrowserContext(
+	decision: RouteDecision,
+	browser: BrowserContextParts,
+	captains: readonly RouteCaptain[],
+): RouteDecision {
+	if (decision.action === "split" || decision.action === "reject") return decision;
+	const out = { ...decision, text: joinBrowserContext(decision.text, browser.block) };
+	if (out.action === "escalate" && !out.candidates?.length) {
+		const known = new Set(captains.map((c) => c.id));
+		const matched = browser.hints.map((h) => h.captainId).filter((id) => known.has(id));
+		if (matched.length) out.candidates = matched;
+	}
+	return out;
+}
+
+/** What helmd's one-call router reads of a browser message: the typed text, the page and its match. */
+export function browserSummary(body: string, browser: BrowserContextParts): string {
+	const lines = [body, "", "[browser] Sent from the Helm browser extension."];
+	if (browser.url) lines.push(`Page: ${browser.url}`);
+	for (const h of browser.hints)
+		lines.push(`Helm matched this page to captain ${h.captainId} (${h.name}), by ${h.why}.`);
+	return lines.join("\n").trim();
 }
 
 /** The sends of a message split by its mentions. */

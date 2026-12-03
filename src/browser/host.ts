@@ -9,18 +9,16 @@ import type { Readable, Writable } from "node:stream";
 import type { HelmClient, Subscription } from "../client/index.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
-import type { CaptainInfo } from "../protocol/methods.ts";
-import type { TranscriptItem } from "../protocol/model.ts";
 import { decodeJson } from "../protocol/schema.ts";
+import { type CaptainHint, MAX_HINTS } from "./context-block.ts";
+import { browserConversation, DEFAULT_CONVERSATION } from "./conversation.ts";
 import { encodeFrame, FrameDecoder, FrameTooLargeError, MAX_HOST_MESSAGE_BYTES } from "./framing.ts";
 import { type LocalServer, localPort, matchTab } from "./match.ts";
 import {
 	type BrowserPush,
 	BrowserRequest,
 	type BrowserResponse,
-	CaptainParams,
-	type CaptainSummary,
-	type ConversationItem,
+	ConversationParams,
 	FORWARDED_EVENTS,
 	MatchParams,
 	SendParams,
@@ -39,42 +37,6 @@ export interface NativeHostOptions {
 	version: string;
 	/** Diagnostics (stderr: Chrome shows a native host's stderr in its own log). */
 	log?: (line: string) => void;
-}
-
-/** Longest text of one conversation item sent to the panel. */
-const ITEM_TEXT_MAX = 6000;
-const DEFAULT_CONVERSATION = 30;
-
-export function summarizeCaptain(info: CaptainInfo): CaptainSummary {
-	const s: CaptainSummary = {
-		id: info.captain.id,
-		name: info.captain.name,
-		headline: info.digest.headline,
-		deployments: info.digest.deployments ?? [],
-		needsYou: info.digest.needsYou.length,
-		state: info.thread.state,
-		threadId: info.thread.id,
-	};
-	if (info.captain.alias) s.alias = info.captain.alias;
-	if (info.captain.projectDir) s.projectDir = info.captain.projectDir;
-	return s;
-}
-
-/** The user's messages and the captain's text replies, newest last, at most `limit`. */
-export function toConversation(items: readonly TranscriptItem[], limit = DEFAULT_CONVERSATION): ConversationItem[] {
-	const out: ConversationItem[] = [];
-	for (const item of items) {
-		if (item.role !== "user" && item.role !== "assistant") continue;
-		const text = item.text.trim();
-		if (!text) continue;
-		out.push({
-			entryId: item.entryId,
-			timestamp: item.timestamp,
-			role: item.role === "user" ? "user" : "captain",
-			text: text.length > ITEM_TEXT_MAX ? `${text.slice(0, ITEM_TEXT_MAX)}…` : text,
-		});
-	}
-	return out.slice(-Math.max(1, limit));
 }
 
 export class NativeHost {
@@ -159,35 +121,22 @@ export class NativeHost {
 				}
 				return { version: this.options.version, helmHome: this.options.helmHome, connected };
 			}
-			case "captains": {
-				const { captains } = await (await this.helm()).request("captain.list", {});
-				return { captains: captains.map(summarizeCaptain) };
-			}
 			case "match":
 				return this.match(decode(MatchParams, params).url);
-			case "captain": {
-				const p = decode(CaptainParams, params);
-				const helm = await this.helm();
-				const info = await helm.request("captain.get", { captainId: p.captainId });
-				const read = await helm.request("thread.read", { threadId: info.thread.id, transcript: true, limit: 300 });
-				const conversation = toConversation(read.transcript?.items ?? [], p.limit ?? DEFAULT_CONVERSATION);
-				return { captain: summarizeCaptain(info), needsYou: info.digest.needsYou, conversation };
+			case "conversation": {
+				const p = decode(ConversationParams, params);
+				const read = await (await this.helm()).request("dispatch.read", { limit: 400 });
+				return { items: browserConversation(read.items, p.limit ?? DEFAULT_CONVERSATION) };
 			}
 			case "send": {
 				const p = decode(SendParams, params);
 				if (!p.text.trim() && !p.images?.length) throw new HelmError(ErrorCode.InvalidParams, "empty message");
-				const result = await (await this.helm()).request("captain.send", {
-					captainId: p.captainId,
+				// The Helm app's path: the message reaches Dispatch as the user's, and its router decides.
+				const result = await (await this.helm()).request("dispatch.send", {
 					text: p.text,
-					fromUser: true,
-					...(p.messageId ? { messageId: p.messageId } : {}),
 					...(p.images?.length ? { images: p.images } : {}),
 				});
-				return {
-					messageId: result.messageId,
-					delivery: result.delivery,
-					...(result.duplicate ? { duplicate: true } : {}),
-				};
+				return { disposition: result.disposition };
 			}
 			case "subscribe": {
 				if (!this.subscription) {
@@ -219,8 +168,17 @@ export class NativeHost {
 			worktreesDir: this.options.worktreesDir,
 			...(this.options.homeDir ? { homeDir: this.options.homeDir } : {}),
 		});
+		const byId = new Map(captains.map((c) => [c.captain.id, c.captain]));
+		const hints: CaptainHint[] = result.candidates.slice(0, MAX_HINTS).flatMap((c) => {
+			const captain = byId.get(c.captainId);
+			if (!captain) return [];
+			const hint: CaptainHint = { captainId: c.captainId, name: captain.name, why: c.why };
+			if (captain.projectDir) hint.projectDir = captain.projectDir;
+			return [hint];
+		});
 		return {
 			...result,
+			hints,
 			...(server?.cwd ? { serverCwd: server.cwd } : {}),
 			...(server?.command ? { serverCommand: server.command } : {}),
 		};

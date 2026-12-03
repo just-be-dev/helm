@@ -2082,9 +2082,10 @@ Notes).
 
 ## The browser extension
 
-A side panel in Chrome (or Arc, Brave, Edge) for the captain that owns the page you are looking
-at: point at elements, say what should change, and the captain gets the URL, the elements'
-selectors, text, styles and source location, and the page's recent console errors.
+A side panel in Chrome (or Arc, Brave, Edge) for asking for changes to the page you are looking
+at: point at elements, say what should change, and Dispatch sends it to the captain that owns the
+page. The captain gets the URL, the elements' selectors, text, styles and source location, and the
+page's recent console errors.
 
 **Install** (once, and again after `git pull`):
 
@@ -2099,20 +2100,26 @@ steps: open `chrome://extensions`, turn on Developer mode, **Load unpacked** →
 an update press reload on its card. `helm browser status` shows what is registered;
 `helm browser uninstall` removes it (remove the extension at `chrome://extensions`).
 
-**Use.** Pin Helm from the puzzle menu and click it to open the side panel. It picks the captain
-by the page:
+**Use.** Pin Helm from the puzzle menu and click it to open the side panel. **⌖ Pick elements**
+lets you click elements on the page (click again to unpick, Enter to finish, Esc to cancel); they
+show as pills above the input. **⌘↵** sends. Every message goes to Dispatch as yours, like one
+typed in the Helm app, and Dispatch's router sends it on; you never pick a captain. The panel shows
+your message with where it went ("→ Acme site") and the reply, from the captain or from Dispatch.
+
+To help the router, Helm matches the page to captains and sends the match with the message as a
+hint (the header shows it: "Looks like: Acme site"):
 
 - a site listed in a captain's deployments (`digest.deployment`, shown in the digest),
 - a `localhost` dev server running in a captain's project directory, one of its crew worktrees,
   or a monorepo that contains the project,
 - a `file://` page inside a project directory.
 
-The line under the captain says why; the ★ marks matches. Pick another captain from the list and
-Helm remembers it for that origin ("Use the match" undoes it). **⌖ Pick elements** lets you click
-elements on the page (click again to unpick, Enter to finish, Esc to cancel); they show as pills
-above the input. **⌘↵** sends. "Page context" adds the URL, title and picked elements,
-"Console errors" the page's last errors, "Screenshot" the visible tab as an image. The message
-arrives as yours, like one typed in Dispatch or the app, and the reply shows in the panel.
+The router treats the match as strong evidence, but an `@address` in your text wins, and a message
+that is clearly about another captain's area goes there. With no match, Dispatch decides from the
+URL and your text. The URL, title and match always go; "Page context" adds the picked elements and
+the viewport, "Console errors" the page's last errors, "Screenshot" the visible tab as an image.
+Sending needs helmd's Dispatch, like the app: while Dispatch is open in a terminal (`helm`), the
+panel shows an error instead.
 
 If the panel says "native host missing", run `helm browser install` again. `mise run
 browser:e2e` runs the end-to-end smoke test (Chrome for Testing, a test helmd, no model calls).

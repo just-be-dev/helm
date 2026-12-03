@@ -2,9 +2,12 @@
  * End-to-end smoke test of the browser extension, with no paid model calls and nothing outside a
  * temp dir: a test helmd on a FakePiWorld (captain "Site" owning a temp project dir), a dev server
  * started from that dir, Chrome for Testing (headless) with the unpacked extension and the native
- * host registered in its temp profile. It opens the page and the side panel (as a tab), checks the
- * panel matched the captain through the dev server's directory, picks an element with the mouse,
- * sends a message, and waits for the captain's reply in the panel. Screenshots go to the out dir.
+ * host registered in its temp profile, and helmd's hosted Dispatch played by a stand-in for the
+ * Dispatch extension (test/browser/fake-dispatch.ts) that routes to the matched captain. It opens
+ * the page and the side panel (as a tab), checks the panel shows the dev server's captain as a hint
+ * ("Looks like: Acme site"), picks an element with the mouse, sends a message, checks that it reached
+ * Dispatch as the user's message with the `[browser]` block and the hint, and waits for the
+ * routing label and the captain's reply in the panel. Screenshots go to the out dir.
  *
  *   node scripts/browser-e2e.ts [--chrome path] [--out dir] [--headed] [--keep]
  */
@@ -16,6 +19,9 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION_ID, NATIVE_HOST_NAME } from "../src/browser/messages.ts";
 import { hostEntryPath, hostManifest, wrapperScript } from "../src/cli/browser.ts";
+import { dispatchHostPlugin } from "../src/daemon/dispatch-host/index.ts";
+import { FakePiWorld } from "../src/pi-child/fake.ts";
+import { fakeDispatch } from "../test/browser/fake-dispatch.ts";
 import { tempHome, waitFor } from "../test/helpers.ts";
 import { boot } from "../test/supervisor/harness.ts";
 import { buildExtension } from "./browser-build.ts";
@@ -197,7 +203,13 @@ async function main(): Promise<void> {
 	const { home, cleanup } = tempHome("hbe-");
 	const children: ChildProcess[] = [];
 	let cdp: Cdp | undefined;
-	const h = await boot(home);
+	const world = new FakePiWorld();
+	// "cli": helmd's hosted Dispatch does not start beside a terminal Dispatch.
+	const h = await boot(home, { world, clientRole: "cli", plugins: [dispatchHostPlugin({ extensionPath: null })] });
+	const dispatch = fakeDispatch(h.client, {
+		captainReply: () => "Done: the Save button is now the brand violet (#6d5dfc) and bold, in src/Form.tsx.",
+	});
+	world.respond = (input) => dispatch.respond(input);
 	try {
 		const projectDir = join(home, "acme-site");
 		mkdirSync(projectDir);
@@ -257,16 +269,15 @@ async function main(): Promise<void> {
 		console.log("waiting for the panel to connect and match…");
 		await panel.until("document.getElementById('status').textContent === 'connected'", "the native host to connect");
 		await panel
-			.until(`document.getElementById('captain-select').value === ${JSON.stringify(site.id)}`, "the captain match")
+			.until("document.getElementById('match-line').textContent.startsWith('Looks like: Acme site')", "the match hint")
 			.catch(async (error) => {
 				const state = await panel.eval<string>(
-					"[document.getElementById('captain-select').value, document.getElementById('match-line').textContent, document.getElementById('error').textContent, document.body.innerText.slice(0, 400)].join(' | ')",
+					"[document.getElementById('match-line').textContent, document.getElementById('error').textContent, document.body.innerText.slice(0, 400)].join(' | ')",
 				);
 				throw new Error(`${(error as Error).message}; panel: ${state}`);
 			});
-		const matchLine = await panel.eval<string>("document.getElementById('match-line').textContent");
-		assert.match(matchLine, /Matched by project directory: dev server on :\d+/);
-		console.log(`matched: ${matchLine}`);
+		assert.equal(await panel.eval<number>("document.querySelectorAll('select').length"), 0, "no captain picker");
+		console.log(`match: ${await panel.eval<string>("document.getElementById('match-line').textContent")}`);
 
 		// Pick the Save button, hover the Cancel button for the screenshot, then press Enter.
 		await panel.eval("document.getElementById('pick').click()");
@@ -296,18 +307,27 @@ async function main(): Promise<void> {
 		await panel.screenshot(join(out, "panel-before-send.png"));
 		await panel.eval("document.getElementById('send').click()");
 
+		// Dispatch got it as the user's message, and its router sent it to the hinted captain.
+		await waitFor(() => dispatch.routed.length > 0, 10_000);
+		const text = dispatch.routed[0]?.text ?? "";
+		assert.equal(dispatch.routed[0]?.captainId, site.id, "routed by the hint");
+		assert.ok(text.startsWith("The save button looks disabled. Make it the brand violet and bold.\n\n"), text);
+		assert.ok(text.includes("\n[browser] Sent from the Helm browser extension, about this page:\n"), text);
+		assert.ok(text.includes(`- URL: ${pageUrl}`), text);
+		assert.ok(text.includes(`- Origin: ${pageUrl.slice(0, -1)}`), text);
+		assert.ok(
+			/- Matched captain \(hint\): Acme site \[acme-site\], by dev server cwd \S*\/acme-site \(port \d+\)/.test(text),
+			text,
+		);
+		assert.ok(text.includes("1. `#save`"), text);
+		assert.ok(text.includes('text: "Save changes"'), text);
+		assert.ok(text.includes("Failed to load /api/plan: 500"), text);
 		const message = await h.event(
 			"captain.message",
 			(e) => e.captainId === site.id && /save button/.test(e.text ?? ""),
 		);
-		const text = message.text ?? "";
-		assert.match(text, /^\[browser\] The user is looking at this page:/);
-		assert.ok(text.includes(`- URL: ${pageUrl}`), text);
-		assert.ok(text.includes("1. `#save`"), text);
-		assert.ok(text.includes('text: "Save changes"'), text);
-		assert.ok(text.includes("Failed to load /api/plan: 500"), text);
-		assert.ok(text.endsWith("Make it the brand violet and bold."), text);
-		console.log(`captain received:\n${text}\n`);
+		assert.equal(message.text, text, "the captain gets the whole message");
+		console.log(`Dispatch received:\n${text}\n`);
 
 		await panel.until(
 			"document.querySelectorAll('.msg.captain').length > 0",
@@ -315,7 +335,11 @@ async function main(): Promise<void> {
 			20_000,
 		);
 		await panel.until("document.querySelectorAll('.msg.pending').length === 0", "the sent message to settle");
-		await panel.eval("document.querySelector('.msg.user details')?.setAttribute('open', '')");
+		await panel.until(
+			"document.querySelector('.msg.user .route')?.textContent === '→ Acme site'",
+			"the routing label",
+			10_000,
+		);
 		await panel.screenshot(join(out, "panel-after-reply.png"));
 		console.log(`ok: browser extension E2E passed (screenshots in ${out})`);
 	} finally {

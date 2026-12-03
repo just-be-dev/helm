@@ -1,11 +1,12 @@
 /**
- * The side panel: the captain that owns the current tab's page, its headline and needs-you items,
- * the recent conversation (live through helmd events), and a composer that sends to the captain
- * with the page context and picked elements (DESIGN.md "Browser extension").
+ * The side panel (DESIGN.md "Browser extension"): a composer that sends every message to Dispatch
+ * as the user's message, with a `[browser]` block (the page, the picked elements, and the captain the
+ * native host matched, as a routing hint), and the browser's exchanges from the Dispatch transcript:
+ * each message, where the router sent it ("→ Helm"), and the reply (the captain's, or Dispatch's).
  */
 
-import type { BrowserMethods, BrowserPush, CaptainSummary, ConversationItem } from "../../src/browser/messages.ts";
-import type { DigestItem } from "../../src/protocol/model.ts";
+import { splitBrowserContext } from "../../src/browser/context-block.ts";
+import type { BrowserMethods, BrowserPush, ConversationItem } from "../../src/browser/messages.ts";
 import { type ConsoleError, composeMessage, type PageContext, type PickedElement } from "./context.ts";
 import { HostError, NativeLink } from "./native.ts";
 
@@ -18,13 +19,14 @@ interface Tab {
 	title: string;
 }
 
-/** A message sent from the panel, or a reply pushed by helmd, shown until the transcript has it. */
+/** A message sent from the panel, or a captain's reply pushed by helmd, shown until the transcript has it. */
 interface LiveItem {
 	role: "user" | "captain";
 	text: string;
 	timestamp: string;
-	messageId?: string;
-	/** For sent messages: "sending" until helmd took it. */
+	/** Captain replies: who sent it. */
+	from?: string;
+	/** Sent messages: "sending" until Dispatch took it. */
 	status?: "sending" | "sent";
 	failed?: string;
 }
@@ -32,12 +34,7 @@ interface LiveItem {
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const els = {
 	status: $("status"),
-	select: $<HTMLSelectElement>("captain-select"),
 	matchLine: $("match-line"),
-	summary: $("summary"),
-	state: $("state"),
-	headline: $("headline"),
-	needsYou: $("needs-you"),
 	conversation: $("conversation"),
 	picked: $("picked"),
 	pick: $<HTMLButtonElement>("pick"),
@@ -51,18 +48,15 @@ const els = {
 
 const state: {
 	tab?: Tab;
-	captains: CaptainSummary[];
 	match?: MatchResult;
-	override?: string;
-	captainId?: string;
-	captain?: CaptainSummary;
-	needsYou: DigestItem[];
 	conversation: ConversationItem[];
 	live: LiveItem[];
 	picked: PickedElement[];
 	picking: boolean;
 	subscribed: boolean;
-} = { captains: [], needsYou: [], conversation: [], live: [], picked: [], picking: false, subscribed: false };
+	/** Until when the panel polls the transcript for a reply (epoch ms). */
+	waitUntil: number;
+} = { conversation: [], live: [], picked: [], picking: false, subscribed: false, waitUntil: 0 };
 
 const link = new NativeLink({
 	onPush: (push) => onPush(push),
@@ -87,32 +81,8 @@ function showError(message: string): void {
 	els.error.textContent = message;
 }
 
-// --- overrides per origin (chrome.storage.local) ---
-
-function originOf(url: string): string | undefined {
-	try {
-		const u = new URL(url);
-		return u.protocol === "file:" ? `file://${u.pathname.split("/").slice(0, -1).join("/")}` : u.origin;
-	} catch {
-		return undefined;
-	}
-}
-
-async function loadOverride(url: string): Promise<string | undefined> {
-	const origin = originOf(url);
-	if (!origin) return undefined;
-	const { overrides } = (await chrome.storage.local.get("overrides")) as { overrides?: Record<string, string> };
-	return overrides?.[origin];
-}
-
-async function saveOverride(url: string, captainId: string | undefined): Promise<void> {
-	const origin = originOf(url);
-	if (!origin) return;
-	const { overrides = {} } = (await chrome.storage.local.get("overrides")) as { overrides?: Record<string, string> };
-	if (captainId) overrides[origin] = captainId;
-	else delete overrides[origin];
-	await chrome.storage.local.set({ overrides });
-}
+// Stored per-origin captain choices are from the panel's old captain picker: drop them.
+void chrome.storage.local.remove("overrides").catch(() => undefined);
 
 // --- loading ---
 
@@ -148,72 +118,71 @@ async function loadTab(): Promise<void> {
 	if (!state.picking) state.picked = [];
 	renderPicked();
 	try {
-		const { captains } = await link.request("captains");
-		state.captains = captains;
-		setStatus("ok", "connected");
+		const hello = await link.request("hello");
+		setStatus(hello.connected ? "ok" : "err", hello.connected ? "connected" : "helmd offline");
 		if (!state.subscribed) {
 			await link.request("subscribe");
 			state.subscribed = true;
 		}
-		state.match = tab ? await link.request("match", { url: tab.url }) : undefined;
-		state.override = tab ? await loadOverride(tab.url) : undefined;
-		if (state.override && !captains.some((c) => c.id === state.override)) state.override = undefined;
+		const match = tab ? await link.request("match", { url: tab.url }) : undefined;
 		if (seq !== loadSeq) return;
-		await selectCaptain(state.override ?? state.match?.captainId);
+		state.match = match;
+		renderMatch();
+		await refreshConversation();
 	} catch (error) {
 		setStatus("err", hostHelp((error as Error).message));
-		renderCaptainBar();
+		state.match = undefined;
+		renderMatch();
 	}
-}
-
-async function selectCaptain(captainId: string | undefined): Promise<void> {
-	if (captainId !== state.captainId) {
-		state.live = [];
-		state.conversation = [];
-	}
-	state.captainId = captainId;
-	renderCaptainBar();
-	await refreshCaptain();
 }
 
 let refreshSeq = 0;
 
-async function refreshCaptain(): Promise<void> {
+async function refreshConversation(): Promise<void> {
 	const seq = ++refreshSeq;
-	const captainId = state.captainId;
-	if (!captainId) {
-		state.captain = undefined;
-		state.needsYou = [];
-		state.conversation = [];
-		render();
-		return;
-	}
 	try {
-		const r = await link.request("captain", { captainId, limit: 40 });
-		if (seq !== refreshSeq || captainId !== state.captainId) return;
-		state.captain = r.captain;
-		state.needsYou = r.needsYou;
-		state.conversation = r.conversation;
-		state.live = state.live.filter((item) => item.failed || !inTranscript(item, r.conversation));
-		render();
+		const { items } = await link.request("conversation", { limit: 40 });
+		if (seq !== refreshSeq) return;
+		state.conversation = items;
+		state.live = state.live.filter((item) => item.failed || !inTranscript(item, items));
+		renderConversation();
 	} catch (error) {
 		showError((error as Error).message);
 	}
 }
 
-/** Whether the transcript has caught up with a live item (pushed replies are cut, sent text may gain a prefix). */
+/** What the user typed, without the `[browser]` block. */
+function typedText(text: string): string {
+	return (splitBrowserContext(text)?.body ?? text).trim();
+}
+
+/** Whether the transcript has caught up with a live item (pushed replies may be cut). */
 function inTranscript(item: LiveItem, conversation: ConversationItem[]): boolean {
+	if (item.role === "user") {
+		const typed = typedText(item.text);
+		return conversation.some((c) => c.role === "user" && typedText(c.text) === typed);
+	}
 	const text = item.text.trim().replace(/…$/, "");
-	return conversation.some(
-		(c) =>
-			c.role === item.role && (item.role === "user" ? c.text.trim().endsWith(text) : c.text.trim().startsWith(text)),
-	);
+	return conversation.some((c) => c.role !== "user" && c.text.trim().startsWith(text));
+}
+
+/** Whether the last message sent from here still waits for its reply. */
+function awaitingReply(): boolean {
+	if (state.live.some((i) => i.role === "user" && !i.failed)) return true;
+	const last = state.conversation.at(-1);
+	return last?.role === "user";
 }
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-function scheduleRefresh(): void {
+function scheduleRefresh(ms = 250): void {
 	clearTimeout(refreshTimer);
-	refreshTimer = setTimeout(() => void refreshCaptain(), 250);
+	refreshTimer = setTimeout(() => {
+		void refreshConversation().then(() => {
+			// Dispatch's own reply and the routing label come from the transcript: poll while waiting.
+			if (awaitingReply() && Date.now() < state.waitUntil) scheduleRefresh(1500);
+			else renderConversation();
+		});
+	}, ms);
 }
 
 function onPush(push: BrowserPush): void {
@@ -223,111 +192,65 @@ function onPush(push: BrowserPush): void {
 		return;
 	}
 	const event = push.event;
-	if (event.type === "captain.changed") {
-		void link.request("captains").then(({ captains }) => {
-			state.captains = captains;
-			renderCaptainBar();
-		});
-		return;
-	}
-	if (!("captainId" in event) || event.captainId !== state.captainId) return;
-	if (event.type === "captain.reply" && event.text.trim()) {
-		const item: LiveItem = { role: "captain", text: event.text, timestamp: event.time };
+	if (event.type !== "captain.reply" || !event.text.trim()) return;
+	// A reply to a message sent from the browser: show it now, the transcript follows.
+	const ids = new Set([event.inReplyTo, ...(event.inReplyToAll ?? [])].filter(Boolean));
+	const mine = state.conversation.some((c) => c.role === "user" && c.messageId && ids.has(c.messageId));
+	if (mine) {
+		const from = state.conversation.find((c) => c.captainId === event.captainId)?.from;
+		const item: LiveItem = { role: "captain", text: event.text, timestamp: event.time, from: from ?? "Captain" };
 		if (!inTranscript(item, state.conversation)) state.live.push(item);
 		renderConversation();
 	}
-	if (event.type === "thread.state") {
-		if (state.captain && event.threadId === state.captain.threadId) {
-			state.captain.state = event.state;
-			renderSummary();
-		}
-		return;
-	}
-	scheduleRefresh();
+	if (mine || awaitingReply()) scheduleRefresh();
 }
 
 // --- rendering ---
 
-function captainLabel(c: CaptainSummary): string {
-	return c.alias && c.alias !== c.name ? `${c.name} (@${c.alias})` : c.name;
-}
-
-function renderCaptainBar(): void {
-	const select = els.select;
-	select.replaceChildren();
-	const none = new Option(state.captains.length ? "— pick a captain —" : "no captains", "");
-	select.append(none);
-	const matched = new Set(state.match?.candidates.map((c) => c.captainId) ?? []);
-	const sorted = [...state.captains].sort(
-		(a, b) => Number(matched.has(b.id)) - Number(matched.has(a.id)) || a.name.localeCompare(b.name),
-	);
-	for (const c of sorted) select.append(new Option(`${matched.has(c.id) ? "★ " : ""}${captainLabel(c)}`, c.id));
-	select.value = state.captainId ?? "";
-
+/** "Looks like: Helm": the native host's match, shown as information (Dispatch routes). */
+function renderMatch(): void {
 	const line = els.matchLine;
-	line.replaceChildren();
-	const m = state.match;
-	if (state.override) {
-		line.append(`Your choice for ${originOf(state.tab?.url ?? "") ?? "this page"}. `);
-		const reset = document.createElement("a");
-		reset.textContent = m?.captainId ? "Use the match" : "Forget";
-		reset.addEventListener("click", () => void choose(undefined));
-		line.append(reset);
-	} else if (m?.captainId) {
-		const how =
-			m.reason === "deployment" ? "deployment" : m.reason === "worktree" ? "crew worktree" : "project directory";
-		line.textContent = `Matched by ${how}: ${m.detail ?? ""}`;
-	} else if (m?.local) {
-		line.textContent = m.serverCwd
-			? `No captain owns ${m.serverCwd} (port ${m.localPort}). Pick one; Helm remembers it for this origin.`
-			: `Local page on port ${m.localPort}: no dev server process found. Pick a captain.`;
+	const hints = state.match?.hints ?? [];
+	const [top, ...rest] = hints;
+	line.title = hints.map((h) => `${h.name}: ${h.why}`).join("\n");
+	if (top) {
+		line.textContent = `Looks like: ${top.name}${rest.length ? ` (or ${rest.map((h) => h.name).join(", ")})` : ""}`;
 	} else if (state.tab) {
-		line.textContent = "No captain lists this site as a deployment. Pick one; Helm remembers it for this origin.";
+		line.textContent = "No captain matched this page; Dispatch decides from the page and your message.";
+	} else {
+		line.textContent = "";
 	}
 }
 
-function renderSummary(): void {
-	const c = state.captain;
-	els.summary.hidden = !c;
-	if (!c) return;
-	els.state.textContent = c.state.replace("_", " ");
-	els.state.className = `chip ${c.state}`;
-	els.headline.textContent = c.headline || c.name;
-	els.needsYou.replaceChildren();
-	for (const item of state.needsYou) {
-		const li = document.createElement("li");
-		const span = document.createElement("span");
-		span.textContent = item.text;
-		li.append(span);
-		els.needsYou.append(li);
-	}
-}
-
-const CONTEXT_PREFIX = "[browser] ";
-
-function messageNode(role: "user" | "captain", text: string, meta: string, extra = ""): HTMLElement {
+function messageNode(role: "user" | "captain" | "dispatch", text: string, meta: string, extra = ""): HTMLElement {
 	const div = document.createElement("div");
-	div.className = `msg ${role} ${extra}`.trim();
+	div.className = `msg ${role === "dispatch" ? "captain dispatch" : role} ${extra}`.trim();
 	const head = document.createElement("div");
 	head.className = "meta";
 	head.textContent = meta;
 	div.append(head);
-	let body = text;
-	if (role === "user" && text.startsWith(CONTEXT_PREFIX)) {
-		const split = text.indexOf("\n\n");
-		const block = split >= 0 ? text.slice(0, split) : text;
-		body = split >= 0 ? text.slice(split + 2) : "";
-		const details = document.createElement("details");
-		const summary = document.createElement("summary");
-		const picked = /Elements they picked \((\d+)\)/.exec(block)?.[1];
-		summary.textContent = picked ? `Page context · ${picked} element${picked === "1" ? "" : "s"}` : "Page context";
-		const pre = document.createElement("pre");
-		pre.textContent = block;
-		details.append(summary, pre);
-		div.append(details);
+	const parts = role === "user" ? splitBrowserContext(text) : undefined;
+	if (!parts) {
+		div.append(text);
+		return div;
 	}
-	div.append(body);
+	div.append(parts.body);
+	const details = document.createElement("details");
+	const summary = document.createElement("summary");
+	const picked = /Elements they picked \((\d+)\)/.exec(parts.block)?.[1];
+	summary.textContent = picked ? `Page context · ${picked} element${picked === "1" ? "" : "s"}` : "Page context";
+	const pre = document.createElement("pre");
+	pre.textContent = parts.block;
+	details.append(summary, pre);
+	div.append(details);
 	return div;
+}
+
+function routeLabel(to: readonly string[]): HTMLElement {
+	const span = document.createElement("span");
+	span.className = "route";
+	span.textContent = `→ ${to.join(", ")}`;
+	return span;
 }
 
 function time(ts: string): string {
@@ -339,20 +262,15 @@ function renderConversation(): void {
 	const box = els.conversation;
 	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 	box.replaceChildren();
-	if (!state.captainId) {
-		const p = document.createElement("p");
-		p.className = "empty";
-		p.textContent = "Pick the captain to talk to about this page.";
-		box.append(p);
-		return;
-	}
-	const name = state.captain?.name ?? "Captain";
 	for (const item of state.conversation) {
-		box.append(messageNode(item.role, item.text, `${item.role === "user" ? "You" : name} · ${time(item.timestamp)}`));
+		const who = item.role === "user" ? "You" : item.role === "dispatch" ? "Dispatch" : (item.from ?? "Captain");
+		const node = messageNode(item.role, item.text, `${who} · ${time(item.timestamp)}`);
+		if (item.role === "user" && item.to?.length) node.querySelector(".meta")?.append(" ", routeLabel(item.to));
+		box.append(node);
 	}
 	for (const item of state.live) {
 		if (item.role === "captain") {
-			box.append(messageNode("captain", item.text, `${name} · ${time(item.timestamp)}`));
+			box.append(messageNode("captain", item.text, `${item.from ?? "Captain"} · ${time(item.timestamp)}`));
 			continue;
 		}
 		const meta = item.failed
@@ -362,16 +280,16 @@ function renderConversation(): void {
 				: `You · ${time(item.timestamp)}`;
 		box.append(messageNode("user", item.text, meta, item.status === "sending" || item.failed ? "pending" : ""));
 	}
-	if (state.captain?.state === "running") {
+	if (awaitingReply() && Date.now() < state.waitUntil) {
 		const p = document.createElement("p");
-		p.className = "empty";
-		p.textContent = `${name} is working…`;
+		p.className = "empty working";
+		p.textContent = "Waiting for a reply…";
 		box.append(p);
 	}
 	if (state.conversation.length === 0 && state.live.length === 0) {
 		const p = document.createElement("p");
 		p.className = "empty";
-		p.textContent = "No messages yet.";
+		p.textContent = "Ask for a change on this page. Dispatch sends it to the right captain.";
 		box.append(p);
 	}
 	if (atBottom || state.live.length > 0) box.scrollTop = box.scrollHeight;
@@ -397,13 +315,6 @@ function renderPicked(): void {
 	});
 	els.pick.textContent = state.picking ? "Picking… (Esc to cancel)" : "⌖ Pick elements";
 	els.pick.classList.toggle("active", state.picking);
-}
-
-function render(): void {
-	renderCaptainBar();
-	renderSummary();
-	renderConversation();
-	els.send.disabled = !state.captainId;
 }
 
 // --- page access ---
@@ -461,18 +372,24 @@ async function screenshot(windowId: number): Promise<string> {
 
 // --- sending ---
 
+/** How long the panel polls the transcript for the reply to a message it sent. */
+const REPLY_WAIT_MS = 10 * 60_000;
+
 async function send(): Promise<void> {
-	const captainId = state.captainId;
 	const typed = els.input.value.trim();
-	if (!captainId || (!typed && state.picked.length === 0)) return;
+	if (!typed && state.picked.length === 0) return;
 	showError("");
 	const tab = state.tab;
 	let context: PageContext | undefined;
 	const images: Array<{ mimeType: string; data: string; name: string }> = [];
-	if (tab && els.optContext.checked) {
+	if (tab) {
+		// URL, origin, title and the matched captain always go: Dispatch routes by them.
+		context = { url: tab.url, title: tab.title, elements: [], hints: state.match?.hints ?? [] };
 		const extras = await pageExtras(tab.id);
-		context = { url: tab.url, title: tab.title, elements: state.picked };
-		if (extras.viewport) context.viewport = extras.viewport;
+		if (els.optContext.checked) {
+			context.elements = state.picked;
+			if (extras.viewport) context.viewport = extras.viewport;
+		}
 		if (els.optConsole.checked && extras.errors.length > 0) context.consoleErrors = extras.errors;
 	}
 	if (tab && els.optScreenshot.checked) {
@@ -484,45 +401,24 @@ async function send(): Promise<void> {
 		}
 	}
 	const text = composeMessage(context, typed || "(see the picked elements)");
-	const pending: LiveItem = {
-		role: "user",
-		text,
-		timestamp: new Date().toISOString(),
-		messageId: crypto.randomUUID(),
-		status: "sending",
-	};
+	const pending: LiveItem = { role: "user", text, timestamp: new Date().toISOString(), status: "sending" };
 	state.live.push(pending);
+	state.waitUntil = Date.now() + REPLY_WAIT_MS;
 	els.input.value = "";
 	state.picked = [];
 	renderPicked();
 	renderConversation();
 	try {
-		await link.request("send", {
-			captainId,
-			text,
-			messageId: pending.messageId,
-			...(images.length ? { images } : {}),
-		});
+		await link.request("send", { text, ...(images.length ? { images } : {}) });
 		pending.status = "sent";
 		renderConversation();
-		scheduleRefresh();
+		scheduleRefresh(500);
 	} catch (error) {
 		pending.failed = error instanceof HostError ? error.message : String(error);
 		renderConversation();
 	}
 }
 
-async function choose(captainId: string | undefined): Promise<void> {
-	const url = state.tab?.url;
-	const matched = state.match?.captainId;
-	// Picking the matched captain needs no override; anything else is remembered for the origin.
-	const override = captainId && captainId !== matched ? captainId : undefined;
-	if (url) await saveOverride(url, override);
-	state.override = override;
-	await selectCaptain(captainId ?? matched);
-}
-
-els.select.addEventListener("change", () => void choose(els.select.value || undefined));
 els.pick.addEventListener("click", () => void pickElements());
 els.send.addEventListener("click", () => void send());
 els.input.addEventListener("keydown", (e) => {
@@ -541,5 +437,5 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
 chrome.windows.onFocusChanged.addListener(() => void loadTab());
 
 setStatus("wait", "connecting…");
-render();
+renderConversation();
 void loadTab();

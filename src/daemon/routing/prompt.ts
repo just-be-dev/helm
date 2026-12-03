@@ -18,7 +18,8 @@ Answer with JSON only, on one line, nothing else: {"route": "<captain id>", "why
 - A captain id when the message is about that captain's area, or continues the conversation with it. Short replies ("yes", "go for it", "try again", "resume") almost always go to the captain the user was just talking to.
 - "new" only when the message clearly asks for work in an area no captain owns, or asks to create a captain.
 - "unclear" when it could fit several captains equally, or you would have to guess.
-- A captain's purpose may still name its first job; "now" and "recently done" say what it works on today.`;
+- A captain's purpose may still name its first job; "now" and "recently done" say what it works on today.
+- A message sent from the Helm browser extension ends with "[browser]" lines: the page the user is on, and "Helm matched this page to captain <id>" when a captain's deployment URL or dev-server directory is that page. That match is strong evidence: route to it unless the message clearly concerns another captain's area.`;
 
 export interface PromptCaptain {
 	id: string;
