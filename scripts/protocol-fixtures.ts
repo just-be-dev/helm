@@ -118,6 +118,8 @@ for (const id of existsSync(join(home, "captains")) ? readdirSync(join(home, "ca
 	for (const a of existsSync(artifacts) ? readdirSync(artifacts) : []) {
 		const meta = readJson(join(artifacts, a, "artifact.json"));
 		if (meta !== undefined) add("artifact", meta);
+		const comments = readJson(join(artifacts, a, "comments.json")) as { comments?: Json[] } | undefined;
+		add("artifact-comment", ...(comments?.comments ?? []));
 	}
 	const summary = readJson(at("work/summary.json"));
 	if (summary !== undefined) add("work-summary", summary);

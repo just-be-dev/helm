@@ -241,7 +241,23 @@ export const ARTIFACT_COMMENT_LIMITS = {
 	maxQuoteChars: 4000,
 	maxContextChars: 200,
 	maxIdChars: 64,
+	/** Replies kept on one question (the agent's answers and the user's follow-ups). */
+	maxReplies: 100,
+	/** Characters of a reply's text. */
+	maxReplyChars: 16000,
 } as const;
+
+/**
+ * What a comment asks for. `comment` (the default, and what older files hold): a change to the
+ * artifact, sent with the other drafts; the agent revises and publishes a new version.
+ * `question`: the user wants an answer, not a change; it is sent at once on its own and the agent
+ * answers with `artifact.reply` (the `artifact_reply` tool), shown under the comment.
+ */
+export const ARTIFACT_COMMENT_KINDS = ["comment", "question"] as const;
+export const ArtifactCommentKind = Schema.Literals(ARTIFACT_COMMENT_KINDS).annotate({
+	identifier: "ArtifactCommentKind",
+});
+export type ArtifactCommentKind = typeof ArtifactCommentKind.Type;
 
 /**
  * Where a comment's passage is in the version's markdown source, so the agent (and the app,
@@ -275,6 +291,23 @@ export const ArtifactCommentTarget = MutableStruct({
 }).annotate({ identifier: "ArtifactCommentTarget" });
 export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
 
+/** The author of a reply that the user wrote (a follow-up); otherwise a thread id. */
+export const ARTIFACT_REPLY_USER = "user";
+
+/** One message of a question's side thread: an agent's answer or the user's follow-up. */
+export const ArtifactCommentReply = MutableStruct({
+	/** Unique within the comment. */
+	id: Schema.String,
+	/** `"user"` for a follow-up, else the id of the thread that answered. */
+	author: Schema.String,
+	/** Markdown. */
+	text: Schema.String,
+	at: Schema.String,
+	/** A follow-up: where it was sent (the thread that answers, or the captain). */
+	sentTo: Schema.optionalKey(ArtifactCommentTarget),
+}).annotate({ identifier: "ArtifactCommentReply" });
+export interface ArtifactCommentReply extends Schema.Schema.Type<typeof ArtifactCommentReply> {}
+
 export const ArtifactComment = MutableStruct({
 	/** Unique within the artifact (`[A-Za-z0-9_-]`, at most 64); the app makes it. */
 	id: Schema.String,
@@ -288,6 +321,10 @@ export const ArtifactComment = MutableStruct({
 	/** Set when sent; a sent comment can no longer be edited. */
 	sentAt: Schema.optionalKey(Schema.String),
 	sentTo: Schema.optionalKey(ArtifactCommentTarget),
+	/** Absent: `comment`. */
+	kind: Schema.optionalKey(ArtifactCommentKind),
+	/** A question's side thread, oldest first: the agent's answers and the user's follow-ups. */
+	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ArtifactCommentReply))),
 }).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
@@ -313,6 +350,8 @@ export const ArtifactSaveCommentParams = MutableStruct({
 		version: Schema.Finite,
 		anchor: Schema.optionalKey(ArtifactCommentAnchor),
 		text: Schema.String,
+		/** Default `comment`; a draft's kind may change until it is sent. */
+		kind: Schema.optionalKey(ArtifactCommentKind),
 	}),
 }).annotate({ identifier: "ArtifactSaveCommentParams" });
 export interface ArtifactSaveCommentParams extends Schema.Schema.Type<typeof ArtifactSaveCommentParams> {}
@@ -350,3 +389,47 @@ export const ArtifactSendCommentsResult = MutableStruct({
 	messageId: Schema.String,
 }).annotate({ identifier: "ArtifactSendCommentsResult" });
 export interface ArtifactSendCommentsResult extends Schema.Schema.Type<typeof ArtifactSendCommentsResult> {}
+
+/**
+ * The user's follow-up on a sent question (`artifact.followUp`): added to its replies and sent at
+ * once, with the exchange so far quoted, to the same place a question goes.
+ */
+export const ArtifactFollowUpParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+	commentId: Schema.String,
+	text: Schema.String,
+}).annotate({ identifier: "ArtifactFollowUpParams" });
+export interface ArtifactFollowUpParams extends Schema.Schema.Type<typeof ArtifactFollowUpParams> {}
+
+export const ArtifactFollowUpResult = MutableStruct({
+	/** The question, with the follow-up last in its replies. */
+	comment: ArtifactComment,
+	reply: ArtifactCommentReply,
+	to: ArtifactCommentTarget,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+}).annotate({ identifier: "ArtifactFollowUpResult" });
+export interface ArtifactFollowUpResult extends Schema.Schema.Type<typeof ArtifactFollowUpResult> {}
+
+/**
+ * An agent answers a question on an artifact (`artifact.reply`, the `artifact_reply` tool): the
+ * answer is added to the comment's replies and shown under it; the artifact does not change.
+ */
+export const ArtifactReplyParams = MutableStruct({
+	/** Captains and crew: their own captain (omit). */
+	captainId: Schema.optionalKey(Schema.String),
+	/** The artifact. */
+	id: Schema.String,
+	/** The question's comment id (from the message that asked it). */
+	commentId: Schema.String,
+	/** Markdown. */
+	text: Schema.String,
+}).annotate({ identifier: "ArtifactReplyParams" });
+export interface ArtifactReplyParams extends Schema.Schema.Type<typeof ArtifactReplyParams> {}
+
+export const ArtifactReplyResult = MutableStruct({
+	comment: ArtifactComment,
+	reply: ArtifactCommentReply,
+}).annotate({ identifier: "ArtifactReplyResult" });
+export interface ArtifactReplyResult extends Schema.Schema.Type<typeof ArtifactReplyResult> {}

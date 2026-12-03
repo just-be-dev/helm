@@ -3733,6 +3733,7 @@
 				"network.changed",
 				"artifact.published",
 				"artifact.preview",
+				"artifact.comment",
 				"output.added",
 				"command.changed"
 			]
@@ -7365,6 +7366,40 @@
 			],
 			"additionalProperties": true
 		},
+		"ArtifactCommentKind": {
+			"type": "string",
+			"enum": [
+				"comment",
+				"question"
+			]
+		},
+		"ArtifactCommentReply": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"author": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				},
+				"sentTo": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				}
+			},
+			"required": [
+				"id",
+				"author",
+				"text",
+				"at"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactComment": {
 			"type": "object",
 			"properties": {
@@ -7391,6 +7426,15 @@
 				},
 				"sentTo": {
 					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"kind": {
+					"$ref": "#/$defs/ArtifactCommentKind"
+				},
+				"replies": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ArtifactCommentReply"
+					}
 				}
 			},
 			"required": [
@@ -7440,6 +7484,9 @@
 						},
 						"text": {
 							"type": "string"
+						},
+						"kind": {
+							"$ref": "#/$defs/ArtifactCommentKind"
 						}
 					},
 					"required": [
@@ -7547,6 +7594,97 @@
 				"to",
 				"delivery",
 				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactFollowUpParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id",
+				"commentId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactFollowUpResult": {
+			"type": "object",
+			"properties": {
+				"comment": {
+					"$ref": "#/$defs/ArtifactComment"
+				},
+				"reply": {
+					"$ref": "#/$defs/ArtifactCommentReply"
+				},
+				"to": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"comment",
+				"reply",
+				"to",
+				"delivery",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactReplyParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"commentId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactReplyResult": {
+			"type": "object",
+			"properties": {
+				"comment": {
+					"$ref": "#/$defs/ArtifactComment"
+				},
+				"reply": {
+					"$ref": "#/$defs/ArtifactCommentReply"
+				}
+			},
+			"required": [
+				"comment",
+				"reply"
 			],
 			"additionalProperties": true
 		},
@@ -9097,6 +9235,38 @@
 					],
 					"additionalProperties": true
 				},
+				"artifact.followUp": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactFollowUpParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactFollowUpResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.reply": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactReplyParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactReplyResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -9221,6 +9391,8 @@
 				"artifact.saveComment",
 				"artifact.deleteComment",
 				"artifact.sendComments",
+				"artifact.followUp",
+				"artifact.reply",
 				"output.add",
 				"output.list"
 			],
@@ -10163,6 +10335,44 @@
 			],
 			"additionalProperties": true
 		},
+		"ArtifactCommentEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"artifact.comment"
+					]
+				},
+				"artifactId": {
+					"type": "string"
+				},
+				"comment": {
+					"$ref": "#/$defs/ArtifactComment"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"artifactId",
+				"comment"
+			],
+			"additionalProperties": true
+		},
 		"OutputAddedEvent": {
 			"type": "object",
 			"properties": {
@@ -10309,6 +10519,9 @@
 				},
 				{
 					"$ref": "#/$defs/ArtifactPreviewEvent"
+				},
+				{
+					"$ref": "#/$defs/ArtifactCommentEvent"
 				},
 				{
 					"$ref": "#/$defs/OutputAddedEvent"

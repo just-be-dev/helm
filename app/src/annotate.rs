@@ -22,11 +22,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use rune::{Cx, El, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
 use rune_kit::markdown::{Block, Case, Highlight, Rendered, parse_cached};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextArea};
 use serde_json::json;
 
 use crate::artifacts::Panel;
-use crate::protocol::{ArtifactComment, ArtifactCommentAnchor, ArtifactCommentsResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult};
+use crate::protocol::{
+    ARTIFACT_REPLY_USER, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentReply, ArtifactCommentsResult, ArtifactFollowUpResult,
+    ArtifactSaveCommentResult, ArtifactSendCommentsResult, HelmEvent,
+};
 use crate::state::App;
 use crate::ui;
 
@@ -34,6 +37,8 @@ use crate::ui;
 pub const DOC_KEY: &str = "artifact-md";
 /// The comment composer's text field.
 pub const INPUT_KEY: &str = "comment-input";
+/// The follow-up field under a question.
+pub const FOLLOW_INPUT_KEY: &str = "comment-follow-input";
 /// Characters of source context kept before and after a passage.
 const CONTEXT_CHARS: usize = 50;
 /// helmd's limit on a quote (`ARTIFACT_COMMENT_LIMITS.maxQuoteChars`).
@@ -314,6 +319,21 @@ pub struct Notes {
     /// Where the pointer last was over the document, in its own points: a press there on a
     /// highlighted passage opens that passage's comment. Not drawn.
     pub pointer: Option<[f32; 2]>,
+    /// Questions being sent on their own (`artifact.sendComments` with one id), by id.
+    pub asking: Vec<String>,
+    /// The follow-up being written under a question.
+    pub follow_up: Option<FollowUp>,
+    /// Questions with an answer the user has not looked at yet (their card not pressed since).
+    pub unread: Vec<String>,
+}
+
+/// The user's follow-up on a sent question, written in its card.
+#[derive(Clone, Default)]
+pub struct FollowUp {
+    /// The question's comment id.
+    pub id: String,
+    pub field: TextEdit,
+    pub sending: bool,
 }
 
 /// A comment being written or edited.
@@ -325,6 +345,21 @@ pub struct Composer {
     /// None: a note on the whole document.
     pub anchor: Option<ArtifactCommentAnchor>,
     pub field: TextEdit,
+    /// Ask (a question, answered inline) or Comment (a change, sent with the drafts), as the
+    /// user picked it; None until they do, and then a text ending in "?" asks.
+    pub ask: Option<bool>,
+}
+
+impl Composer {
+    /// Whether the composer asks a question rather than leaves a comment.
+    pub fn asks(&self) -> bool {
+        self.ask.unwrap_or_else(|| self.field.text.trim_end().ends_with('?'))
+    }
+}
+
+/// Whether a question waits for an answer: nothing answered it yet, or the user followed up last.
+pub fn waiting(c: &ArtifactComment) -> bool {
+    c.is_question() && c.sent_at.is_some() && c.replies.last().is_none_or(ArtifactCommentReply::by_user)
 }
 
 impl Notes {
@@ -359,8 +394,7 @@ pub fn takes_comments(p: &Panel) -> bool {
 
 /// "Sent 2 comments to …", with where they went and whether they wait.
 pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
-    let n = r.sent.len();
-    let what = if n == 1 { "1 comment".to_string() } else { format!("{n} comments") };
+    let what = counted(r.sent.iter());
     let name = s.thread_name(&r.to.captain_id, &r.to.thread_id);
     let mut note = match &r.to.fallback_from {
         Some(from) => {
@@ -372,6 +406,24 @@ pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
         note.push_str(" It is busy; they wait in its queue.");
     }
     note
+}
+
+/// "2 comments", "1 question", "1 comment and 2 questions".
+fn counted<'a>(cs: impl Iterator<Item = &'a ArtifactComment>) -> String {
+    let (mut comments, mut questions) = (0, 0);
+    for c in cs {
+        if c.is_question() {
+            questions += 1;
+        } else {
+            comments += 1;
+        }
+    }
+    let one = |n: usize, what: &str| if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") };
+    match (comments, questions) {
+        (_, 0) => one(comments, "comment"),
+        (0, _) => one(questions, "question"),
+        _ => format!("{} and {}", one(comments, "comment"), one(questions, "question")),
+    }
 }
 
 impl App {
@@ -431,7 +483,7 @@ impl App {
         }
         let mut field = TextEdit::default();
         field.focused = true;
-        p.notes.composer = Some(Composer { editing: None, version, anchor: picked, field });
+        p.notes.composer = Some(Composer { editing: None, version, anchor: picked, field, ask: None });
         p.notes.error = None;
         p.notes.sent_note = None;
         tx.clear_text_selection();
@@ -443,9 +495,17 @@ impl App {
         let Some(c) = p.notes.comments.iter().find(|c| c.id == id && c.sent_at.is_none()) else { return };
         let mut field = TextEdit::new(c.text.clone());
         field.focused = true;
-        p.notes.composer = Some(Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field });
+        let ask = Some(c.is_question());
+        p.notes.composer = Some(Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field, ask });
         p.notes.current = Some(c.id.clone());
         p.notes.error = None;
+    }
+
+    /// The composer's Comment / Ask choice.
+    pub fn comment_ask(&mut self, ask: bool) {
+        if let Some(c) = self.artifacts.panel.as_mut().and_then(|p| p.notes.composer.as_mut()) {
+            c.ask = Some(ask);
+        }
     }
 
     pub fn comment_cancel(&mut self) {
@@ -466,10 +526,12 @@ impl App {
             return;
         }
         let c = p.notes.composer.take().unwrap_or_default();
+        let ask = c.asks();
+        let kind = ask.then(|| "question".to_string());
         let now = crate::activity::format_iso_ms(crate::activity::now_ms());
         let old = c.editing.as_ref().and_then(|id| p.notes.comments.iter().find(|x| &x.id == id).cloned());
         let comment = match &old {
-            Some(o) => ArtifactComment { text: text.clone(), updated_at: now, ..o.clone() },
+            Some(o) => ArtifactComment { text: text.clone(), updated_at: now, kind: kind.clone(), ..o.clone() },
             None => ArtifactComment {
                 id: new_id(),
                 version: c.version,
@@ -477,12 +539,14 @@ impl App {
                 text: text.clone(),
                 created_at: now.clone(),
                 updated_at: now,
+                kind,
                 ..Default::default()
             },
         };
         p.notes.current = Some(comment.id.clone());
         p.notes.upsert(comment.clone());
-        let mut wire = json!({ "id": comment.id, "version": comment.version, "text": text });
+        let wire_kind = if ask { "question" } else { "comment" };
+        let mut wire = json!({ "id": comment.id, "version": comment.version, "text": text, "kind": wire_kind });
         if let Some(a) = &comment.anchor {
             wire["anchor"] = serde_json::to_value(a).unwrap_or_default();
         }
@@ -490,7 +554,15 @@ impl App {
         self.call_public("artifact.saveComment", params, move |s, _, reply| {
             let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
             match reply {
-                Ok(v) => notes.upsert(serde_json::from_value::<ArtifactSaveCommentResult>(v).unwrap_or_default().comment),
+                Ok(v) => {
+                    let saved = serde_json::from_value::<ArtifactSaveCommentResult>(v).unwrap_or_default().comment;
+                    let id = saved.id.clone();
+                    notes.upsert(saved);
+                    // A question goes at once, on its own; comments wait for "Send".
+                    if ask {
+                        s.question_send(&captain_id, &artifact_id, &id);
+                    }
+                }
                 Err(e) => {
                     match old {
                         Some(o) => notes.upsert(o),
@@ -562,10 +634,124 @@ impl App {
         notes.sent_note = Some(crate::notice::Notice::success(note));
     }
 
+    /// Send one question now (`artifact.sendComments` with its id), apart from the drafts.
+    pub fn question_send(&mut self, captain_id: &str, artifact_id: &str, id: &str) {
+        let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
+        if notes.asking.iter().any(|x| x == id) || !notes.comments.iter().any(|c| c.id == id && c.sent_at.is_none()) {
+            return;
+        }
+        notes.asking.push(id.to_string());
+        notes.error = None;
+        let (captain_id, artifact_id, id) = (captain_id.to_string(), artifact_id.to_string(), id.to_string());
+        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentIds": [id] });
+        self.call_public("artifact.sendComments", params, move |s, _, reply| {
+            if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+                notes.asking.retain(|x| x != &id);
+            }
+            match reply {
+                Ok(v) => s.on_comments_sent(&captain_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
+                Err(e) => {
+                    if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+                        notes.error = Some(e.message);
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Ask" on a question that is still a draft (its first send failed).
+    pub fn question_retry(&mut self, id: &str) {
+        let Some((captain_id, artifact_id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
+        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        self.question_send(&captain_id, &artifact_id, id);
+    }
+
+    /// "Follow up" under a question: its field opens, focused.
+    pub fn follow_up_start(&mut self, id: &str) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        if p.notes.follow_up.as_ref().is_some_and(|f| f.id == id) {
+            return;
+        }
+        let mut field = TextEdit::default();
+        field.focused = true;
+        p.notes.follow_up = Some(FollowUp { id: id.to_string(), field, sending: false });
+        p.notes.current = Some(id.to_string());
+        p.notes.unread.retain(|x| x != id);
+    }
+
+    pub fn follow_up_cancel(&mut self) {
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.notes.follow_up = None;
+        }
+    }
+
+    /// Send the follow-up (`artifact.followUp`): it shows under the question at once, and the
+    /// question waits for the answer.
+    pub fn follow_up_send(&mut self) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
+        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some(f) = p.notes.follow_up.as_mut() else { return };
+        let text = f.field.text.trim().to_string();
+        if text.is_empty() || f.sending {
+            return;
+        }
+        f.sending = true;
+        let id = f.id.clone();
+        let Some(q) = p.notes.comments.iter_mut().find(|c| c.id == id) else { return };
+        let before = q.clone();
+        let at = crate::activity::format_iso_ms(crate::activity::now_ms());
+        q.replies.push(ArtifactCommentReply { id: "pending".into(), author: ARTIFACT_REPLY_USER.into(), text: text.clone(), at });
+        p.notes.error = None;
+        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentId": id, "text": text });
+        self.call_public("artifact.followUp", params, move |s, _, reply| {
+            let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
+            match reply {
+                Ok(v) => {
+                    let r: ArtifactFollowUpResult = serde_json::from_value(v).unwrap_or_default();
+                    notes.upsert(r.comment);
+                    if notes.follow_up.as_ref().is_some_and(|f| f.id == before.id) {
+                        notes.follow_up = None;
+                    }
+                }
+                Err(e) => {
+                    notes.upsert(before);
+                    if let Some(f) = notes.follow_up.as_mut() {
+                        f.sending = false;
+                    }
+                    notes.error = Some(e.message);
+                }
+            }
+        });
+    }
+
+    /// `artifact.comment`: an agent answered a question (or the user followed one up from
+    /// elsewhere). The panel showing the artifact takes the comment as stored; a new answer stays
+    /// marked until its card is pressed.
+    pub fn on_artifact_comment(&mut self, event: &HelmEvent) {
+        let (Some(captain_id), Some(artifact_id), Some(c)) = (&event.captain_id, &event.artifact_id, &event.comment) else { return };
+        let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
+        let answered = c.replies.last().is_some_and(|r| !r.by_user());
+        if answered && notes.current.as_deref() != Some(c.id.as_str()) && !notes.unread.contains(&c.id) {
+            notes.unread.push(c.id.clone());
+        }
+        // Keep a follow-up still on its way (helmd has not stored it yet).
+        let pending: Vec<ArtifactCommentReply> = notes
+            .comments
+            .iter()
+            .find(|x| x.id == c.id)
+            .map(|x| x.replies.iter().filter(|r| r.id == "pending" && !c.replies.iter().any(|s| s.by_user() && s.text == r.text)).cloned().collect())
+            .unwrap_or_default();
+        let mut c = c.clone();
+        c.replies.extend(pending);
+        notes.upsert(c);
+    }
+
     /// A comment's card pressed: its passage becomes the current highlight, scrolled to.
     pub fn comment_show(&mut self, id: &str, tx: &mut Tx) {
         if let Some(p) = self.artifacts.panel.as_mut() {
             p.notes.current = Some(id.to_string());
+            p.notes.unread.retain(|x| x != id);
             tx.scroll_into_view(highlight_key(id));
         }
     }
@@ -574,6 +760,7 @@ impl App {
     pub fn comment_focus(&mut self, id: &str, tx: &mut Tx) {
         if let Some(p) = self.artifacts.panel.as_mut() {
             p.notes.current = Some(id.to_string());
+            p.notes.unread.retain(|x| x != id);
             tx.scroll_into_view(format!("comment-{id}"));
         }
     }
@@ -745,13 +932,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     if drafts > 0 {
         let what = if drafts == 1 { "1 draft".to_string() } else { format!("{drafts} drafts") };
         r = r.child(text(what).key("comment-count").font(k.ty.small).color(k.c.text_faint));
-        let label = if n.sending {
-            "Sending…".to_string()
-        } else if drafts == 1 {
-            "Send 1 comment".to_string()
-        } else {
-            format!("Send {drafts} comments")
-        };
+        let label = if n.sending { "Sending…".to_string() } else { format!("Send {}", counted(n.drafts())) };
         r = r.child(
             small(&label, ButtonVariant::Submit)
                 .disabled(n.sending || !s.connected())
@@ -783,9 +964,23 @@ fn el_grow() -> El {
 fn composer_fields(k: &Kit, composer: &Composer) -> El {
     let editing = composer.editing.is_some();
     let has_text = !composer.field.text.trim().is_empty();
+    let ask = composer.asks();
+    let placeholder = match (ask, editing) {
+        (true, _) => "Your question, answered here (⌘↩ to ask)",
+        (false, true) => "Your comment (⌘↩ to save, Esc to cancel)",
+        (false, false) => "Your comment (⌘↩ to add)",
+    };
+    let pick = SegmentedControl::new(&["Comment", "Ask"], Some(usize::from(ask)))
+        .label("Kind")
+        .fit()
+        .help(0, "A change to the document: sent with your other comments, for a new version")
+        .help(1, "A question: sent now on its own, answered under it; the document does not change")
+        .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.comment_ask(i == 1))
+        .build(k)
+        .key("comment-kind");
     let field = TextArea::new(&composer.field)
-        .label("Comment")
-        .placeholder(if editing { "Your comment (⌘↩ to save, Esc to cancel)" } else { "Your comment (⌘↩ to add)" })
+        .label(if ask { "Question" } else { "Comment" })
+        .placeholder(placeholder)
         .width(None)
         .auto_grow(2, 8)
         .on_edit(|s: &mut App| {
@@ -808,14 +1003,21 @@ fn composer_fields(k: &Kit, composer: &Composer) -> El {
         .child(el_grow())
         .child(small("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.comment_cancel()).build(k).key("comment-cancel"))
         .child(
-            small(if editing { "Save" } else { "Add comment" }, ButtonVariant::Submit)
-                .disabled(!has_text)
-                .shortcut("cmd+enter")
-                .on_press(|s: &mut App| s.comment_submit())
-                .build(k)
-                .key("comment-add"),
+            small(
+                match (ask, editing) {
+                    (true, _) => "Ask",
+                    (false, true) => "Save",
+                    (false, false) => "Add comment",
+                },
+                ButtonVariant::Submit,
+            )
+            .disabled(!has_text)
+            .shortcut("cmd+enter")
+            .on_press(|s: &mut App| s.comment_submit())
+            .build(k)
+            .key("comment-add"),
         );
-    col().w_full().gap(6.0).child(field).child(buttons)
+    col().w_full().gap(6.0).child(row().w_full().child(pick)).child(field).child(buttons)
 }
 
 /// A card's frame: raised and outlined when it is the current one.
@@ -852,24 +1054,36 @@ fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
 
 /// A comment's card. A draft's text opens it for editing (as its Edit does) and the card then
 /// holds the composer, prefilled; a sent one is greyed with when it went.
-fn card(k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
+fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
     let sent = cm.sent_at.is_some();
+    let question = cm.is_question();
+    // A sent question stays live (its answers come in under it); a sent comment greys.
+    let muted = sent && !question;
     let found = located(cm, shown, src).is_some();
     let key = format!("comment-{}", cm.id);
     let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()));
     let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
-    let mut card = frame(k, key.clone(), current, sent);
+    let mut card = frame(k, key.clone(), current, muted);
     if found && editing.is_none() {
         let id = cm.id.clone();
         card = card.hover_fill(k.c.surface_raised_hover).on_press_tx(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
     }
+    if question {
+        let mut tag = row().w_full().gap(6.0).center_y().child(text("Question").key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
+        if n.unread.contains(&cm.id) {
+            tag = tag
+                .child(rune::el().w(6.0).h(6.0).radius(3.0).fill(k.c.icon_accent))
+                .child(text("New answer").key(format!("{key}-unread")).font(k.ty.small).color(k.c.text_accent));
+        }
+        card = card.child(tag);
+    }
     if let Some(a) = &cm.anchor {
-        card = card.child(passage(k, a, sent));
+        card = card.child(passage(k, a, muted));
     }
     if let Some(c) = editing {
         return card.child(composer_fields(k, c));
     }
-    let fg = if sent { k.c.text_faint } else { k.c.text_base };
+    let fg = if muted { k.c.text_faint } else { k.c.text_base };
     let words = ui::para(text(cm.text.clone()).font(k.ty.ui).color(fg));
     card = if sent {
         card.child(words)
@@ -879,9 +1093,28 @@ fn card(k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
     };
     let mut meta = row().w_full().gap(4.0).center_y().child(ui::line(text(place(cm, shown, found)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
     if let Some(at) = &cm.sent_at {
-        let offset = crate::feed::local_offset();
-        let when = format!("sent {} {}", crate::recent::short_day(at), crate::feed::clock(at, offset));
+        let when = format!("{} {}", if question { "asked" } else { "sent" }, when(at));
         meta = meta.child(text(when.trim_end().to_string()).key(format!("{key}-sent")).font(k.ty.small).color(k.c.text_faint));
+    } else if question {
+        let asking = n.asking.contains(&cm.id);
+        let delete = cm.id.clone();
+        let id = cm.id.clone();
+        meta = meta
+            .child(
+                small(if asking { "Asking…" } else { "Ask" }, ButtonVariant::Submit)
+                    .disabled(asking || !s.connected())
+                    .help("Send this question now")
+                    .on_press(move |s: &mut App| s.question_retry(&id))
+                    .build(k)
+                    .key(format!("{key}-ask")),
+            )
+            .child(
+                small("Delete", ButtonVariant::GhostMuted)
+                    .disabled(asking)
+                    .on_press(move |s: &mut App| s.comment_delete(&delete))
+                    .build(k)
+                    .key(format!("{key}-delete")),
+            );
     } else {
         let (edit, delete) = (cm.id.clone(), cm.id.clone());
         meta = meta
@@ -893,7 +1126,112 @@ fn card(k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
                     .key(format!("{key}-delete")),
             );
     }
-    card.child(meta)
+    card = card.child(meta);
+    if question && sent {
+        card = card.child(side_thread(s, k, n, cm, &key));
+    }
+    card
+}
+
+/// "Nov 24 18:02" in local time.
+fn when(at: &str) -> String {
+    let offset = crate::feed::local_offset();
+    format!("{} {}", crate::recent::short_day(at), crate::feed::clock(at, offset)).trim().to_string()
+}
+
+/// Who wrote a reply: "You", or the thread that answered.
+fn author(s: &App, cm: &ArtifactComment, r: &ArtifactCommentReply) -> String {
+    if r.by_user() {
+        return "You".into();
+    }
+    let captain = cm.sent_to.as_ref().map_or("", |t| t.captain_id.as_str());
+    s.thread_name(captain, &r.author)
+}
+
+/// A question's side thread under its card: the answers (markdown) and the user's follow-ups,
+/// oldest first, "Waiting for …" while the user spoke last, and the follow-up field.
+fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> El {
+    let mut c = col().key(format!("{key}-replies")).w_full().gap(8.0).pt(4.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
+    for r in &cm.replies {
+        let pending = r.id == "pending";
+        let head = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(text(author(s, cm, r)).font(k.ty.small_medium).color(k.c.text_muted).truncate().shrink())
+            .child(el_grow())
+            .child(text(if pending { "sending…".to_string() } else { when(&r.at) }).font(k.ty.small).color(k.c.text_faint).nowrap());
+        let body = if r.by_user() {
+            ui::para(text(r.text.clone()).font(k.ty.ui).color(k.c.text_base))
+        } else {
+            crate::links::markdown(r.text.clone())
+                .style(rune_kit::markdown::MarkdownStyle::from_kit(k).body_font(k.ty.ui).list(18.0, 2.0).code_block_padding(8.0, 6.0))
+                .selectable(true)
+                .build(k)
+        };
+        let mut m = col().key(format!("{key}-reply-{}", r.id)).w_full().gap(2.0).child(head).child(body);
+        if !r.by_user() {
+            m = m.pl(8.0).border_sides([0.0, 0.0, 0.0, 2.0], k.c.icon_accent);
+        }
+        c = c.child(m);
+    }
+    if waiting(cm) {
+        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.captain_id, &t.thread_id)).unwrap_or_else(|| "the thread".into());
+        c = c.child(ui::line(text(format!("Waiting for {to}…")).key(format!("{key}-waiting")).font(k.ty.small).color(k.c.text_faint)));
+    }
+    match n.follow_up.as_ref().filter(|f| f.id == cm.id) {
+        Some(f) => c.child(follow_up_fields(s, k, f, key)),
+        None => {
+            let id = cm.id.clone();
+            c.child(
+                row().w_full().child(
+                    small("Follow up", ButtonVariant::Ghost)
+                        .help("Ask more about this; the answer comes here")
+                        .on_press(move |s: &mut App| s.follow_up_start(&id))
+                        .build(k)
+                        .key(format!("{key}-follow")),
+                ),
+            )
+        }
+    }
+}
+
+/// The follow-up's field and its Cancel and Send.
+fn follow_up_fields(s: &App, k: &Kit, f: &FollowUp, key: &str) -> El {
+    let has_text = !f.field.text.trim().is_empty();
+    let field = TextArea::new(&f.field)
+        .label("Follow-up")
+        .placeholder("Ask more (⌘↩ to send, Esc to cancel)")
+        .width(None)
+        .auto_grow(1, 6)
+        .on_edit(|s: &mut App| {
+            &mut s.artifacts.panel.as_mut().expect("panel open while following up").notes.follow_up.as_mut().expect("follow-up open").field
+        })
+        .on_submit(|s: &mut App, _: &mut Tx| s.follow_up_send())
+        .on_key(|s: &mut App, ev, _| {
+            if ev.key == rune::Key::Escape {
+                s.follow_up_cancel();
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key(FOLLOW_INPUT_KEY);
+    let buttons = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(el_grow())
+        .child(small("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.follow_up_cancel()).build(k).key(format!("{key}-follow-cancel")))
+        .child(
+            small(if f.sending { "Sending…" } else { "Send" }, ButtonVariant::Submit)
+                .disabled(!has_text || f.sending || !s.connected())
+                .shortcut("cmd+enter")
+                .on_press(|s: &mut App| s.follow_up_send())
+                .build(k)
+                .key(format!("{key}-follow-send")),
+        );
+    col().w_full().gap(6.0).child(field).child(buttons)
 }
 
 /// The sent comments, under the document: one line that opens them.
@@ -933,7 +1271,7 @@ struct Placed {
 /// document in its order, the notes head it, and a new comment's composer floats under its
 /// passage. Sent comments wait, folded, at the end. A press on a highlighted passage makes its
 /// comment the current one. `doc` is the rendered document; other panels pass through.
-pub fn document(k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
+pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
     let wide = wide(cx);
@@ -945,8 +1283,10 @@ pub fn document(k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     if let Some(c) = composer.filter(|c| c.anchor.is_none()) {
         top.push(new_card(k, c, NEW_KEY));
     }
-    for cm in n.comments.iter().filter(|c| c.sent_at.is_none()) {
-        let el = card(k, n, cm, shown, src);
+    // Drafts, and questions asked on this version (their answers come in beside the passage).
+    let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
+    for cm in n.comments.iter().filter(beside) {
+        let el = card(s, k, n, cm, shown, src);
         match located(cm, shown, src) {
             Some(r) => {
                 let focus =
@@ -956,8 +1296,8 @@ pub fn document(k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
             None => top.push(el),
         }
     }
-    for cm in n.comments.iter().filter(|c| c.sent_at.is_some()).rev() {
-        sent.push(card(k, n, cm, shown, src));
+    for cm in n.comments.iter().filter(|c| !beside(c)).rev() {
+        sent.push(card(s, k, n, cm, shown, src));
     }
     let floating = composer.and_then(|c| c.anchor.as_ref()).map(|a| (a.start, new_card(k, composer.expect("composer"), NEW_KEY)));
 

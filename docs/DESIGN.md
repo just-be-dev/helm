@@ -946,6 +946,35 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 - **Not in v1:** in-app HTML (a sandboxed web view), deleting or renaming artifacts, artifacts
   in the terminal Dispatch beyond the link, diffs between versions, sharing outside the machine.
 
+### Comments and questions
+
+The user marks up a markdown artifact in the panel: select a passage (or "Note on document")
+and write. The composer offers **Comment** or **Ask** (a text ending in "?" starts on Ask; the
+user's pick wins).
+
+- **Comments** ask for a change. They stay drafts (editable, deletable) until "Send n comments",
+  which sends them together; the agent answers with a new version.
+- **Questions** ask about the artifact and need no new version. One goes at once, on its own
+  (`artifact.sendComments` with its id), and its answer shows under it in the panel, as a side
+  thread: answers (markdown), the user's follow-ups, oldest first, "Waiting for <thread>…" while
+  the user spoke last, and a "Follow up" field. A new answer marks the card ("New answer") until
+  it is pressed. A question asked on the shown version sits beside its passage; older ones fold
+  under "Earlier" with the sent comments.
+- **Storage.** `drive/artifacts/<id>/comments.json`, written by helmd only. `ArtifactComment.kind`
+  is `"comment"` (the default; older files have none) or `"question"`; a question keeps
+  `replies: [{ id, author, text, at, sentTo? }]`, where `author` is `"user"` or the answering
+  thread's id. At most 100 replies of 16,000 characters each.
+- **Who gets it.** Like comments: the thread that published the shown version, or its captain
+  when that thread is archived or gone. One message carries both kinds in separate sections
+  ("Questions: answer each with `artifact_reply`, do not publish" / "Comments: revise and
+  publish"). A follow-up (`artifact.followUp { captainId, id, commentId, text }`, user only)
+  stores the user's reply and sends a message quoting the passage, the question and the
+  exchange so far, so the agent has the context even after a compaction.
+- **`artifact_reply`** (captain and crew): `{ artifactId, commentId, text }` → `artifact.reply`,
+  which appends the answer to a sent question and changes nothing else (no version, no digest
+  item, no needs-you). Both methods publish `artifact.comment { captainId, artifactId, threadId?,
+  comment }`; the panel showing that artifact takes the comment as stored.
+
 ## Compaction
 
 *Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and Dispatch

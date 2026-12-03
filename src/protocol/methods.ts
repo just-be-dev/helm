@@ -34,12 +34,16 @@ import {
 	ArtifactCommentsResult,
 	ArtifactDeleteCommentParams,
 	ArtifactDeleteCommentResult,
+	ArtifactFollowUpParams,
+	ArtifactFollowUpResult,
 	ArtifactGetParams,
 	ArtifactGetResult,
 	ArtifactListParams,
 	ArtifactListResult,
 	ArtifactPublishParams,
 	ArtifactPublishResult,
+	ArtifactReplyParams,
+	ArtifactReplyResult,
 	ArtifactSaveCommentParams,
 	ArtifactSaveCommentResult,
 	ArtifactSendCommentsParams,
@@ -1535,6 +1539,14 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactSendCommentsParams,
 		result: ArtifactSendCommentsResult,
 	}),
+	"artifact.followUp": Schema.Struct({
+		params: ArtifactFollowUpParams,
+		result: ArtifactFollowUpResult,
+	}),
+	"artifact.reply": Schema.Struct({
+		params: ArtifactReplyParams,
+		result: ArtifactReplyResult,
+	}),
 	"output.add": Schema.Struct({
 		params: OutputAddParams,
 		result: OutputAddResult,
@@ -1695,6 +1707,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.saveComment": USER,
 	"artifact.deleteComment": USER,
 	"artifact.sendComments": USER,
+	// The user's follow-up on a question; an agent's answer to one (its own captain's artifacts).
+	"artifact.followUp": USER,
+	"artifact.reply": ["cli", "captain", "crew"],
 	"output.add": ["cli", "captain", "crew"],
 	"output.list": ALL,
 };

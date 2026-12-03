@@ -735,6 +735,8 @@ pub struct HelmEvent {
     pub preview: Option<String>,
     /// `artifact.preview`: rendering failed.
     pub failed: bool,
+    /// `artifact.comment`: a question on `artifact_id`, as stored, with its replies.
+    pub comment: Option<ArtifactComment>,
 }
 
 // ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)
@@ -837,6 +839,37 @@ pub struct ArtifactComment {
     pub updated_at: String,
     pub sent_at: Option<String>,
     pub sent_to: Option<ArtifactCommentTarget>,
+    /// `comment` (also when absent, in older files) or `question`.
+    pub kind: Option<String>,
+    /// A question's side thread, oldest first.
+    pub replies: Vec<ArtifactCommentReply>,
+}
+
+impl ArtifactComment {
+    pub fn is_question(&self) -> bool {
+        self.kind.as_deref() == Some("question")
+    }
+}
+
+/// The user's author id on a reply (`ARTIFACT_REPLY_USER`); otherwise the answering thread's id.
+pub const ARTIFACT_REPLY_USER: &str = "user";
+
+/// One message of a question's side thread (`ArtifactCommentReply`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCommentReply {
+    pub id: String,
+    /// `user`, or the id of the thread that answered.
+    pub author: String,
+    /// Markdown.
+    pub text: String,
+    pub at: String,
+}
+
+impl ArtifactCommentReply {
+    pub fn by_user(&self) -> bool {
+        self.author == ARTIFACT_REPLY_USER
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -857,6 +890,14 @@ pub struct ArtifactSendCommentsResult {
     pub sent: Vec<ArtifactComment>,
     pub to: ArtifactCommentTarget,
     /// `started`, `queued`, `steered`, `interrupted` or `waiting`.
+    pub delivery: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactFollowUpResult {
+    pub comment: ArtifactComment,
+    pub to: ArtifactCommentTarget,
     pub delivery: String,
 }
 
@@ -1052,6 +1093,7 @@ mod tests {
         assert!(each_fixture::<Digest>("digest") > 0);
         assert!(each_fixture::<NeedsYouRecord>("needs-you") > 0);
         assert!(each_fixture::<Artifact>("artifact") > 0);
+        assert!(each_fixture::<ArtifactComment>("artifact-comment") > 0);
         assert!(each_fixture::<OutputFile>("output") > 0);
         assert!(each_fixture::<WorkSummary>("work-summary") > 0);
     }

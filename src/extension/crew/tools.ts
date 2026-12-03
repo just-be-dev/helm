@@ -6,7 +6,14 @@
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { ARTIFACT_TOOL_NAME, artifactPublish, SHARE_FILE_TOOL_NAME, shareFile } from "../captain/artifact-tool.ts";
+import {
+	ARTIFACT_REPLY_TOOL_NAME,
+	ARTIFACT_TOOL_NAME,
+	artifactPublish,
+	artifactReply,
+	SHARE_FILE_TOOL_NAME,
+	shareFile,
+} from "../captain/artifact-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "../captain/command-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
 import {
@@ -72,6 +79,7 @@ export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
 		report(ctx),
 		askCaptain(ctx),
 		artifactPublish(ctx),
+		artifactReply(ctx),
 		shareFile(ctx),
 		proposeCommand(ctx),
 		historySearch(ctx, "crew"),
@@ -83,6 +91,7 @@ export const CREW_TOOL_NAMES = [
 	"report",
 	"ask_captain",
 	ARTIFACT_TOOL_NAME,
+	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,
 	COMMAND_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,

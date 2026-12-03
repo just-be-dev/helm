@@ -1,15 +1,20 @@
 /**
  * The user's comments on an artifact (docs/DESIGN.md "Artifacts", Comments):
  * `drive/artifacts/<id>/comments.json`, `{ comments: ArtifactComment[] }` oldest first. Drafts
- * until sent, then kept with `sentAt` and `sentTo`. helmd is the only writer.
+ * until sent, then kept with `sentAt` and `sentTo`. A question (`kind: "question"`) keeps its
+ * side thread in `replies`: the agents' answers and the user's follow-ups. Files from before
+ * questions have neither field: their comments are revision comments. helmd is the only writer.
  */
 
 import { join } from "node:path";
 import {
+	ARTIFACT_COMMENT_KINDS,
 	ARTIFACT_COMMENT_LIMITS,
 	type Artifact,
 	type ArtifactComment,
 	type ArtifactCommentAnchor,
+	type ArtifactCommentKind,
+	type ArtifactCommentReply,
 	type ArtifactCommentTarget,
 } from "../protocol/artifacts.ts";
 import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
@@ -100,6 +105,18 @@ function lineAt(bytes: Buffer, at: number): number {
 	return line;
 }
 
+function checkKind(value: unknown): ArtifactCommentKind | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string" || !(ARTIFACT_COMMENT_KINDS as readonly string[]).includes(value))
+		throw invalidParams(`comment.kind must be one of ${ARTIFACT_COMMENT_KINDS.join(", ")}`);
+	return value as ArtifactCommentKind;
+}
+
+/** Whether a comment is a question (old files have no `kind`: revision comments). */
+export function isQuestion(c: Pick<ArtifactComment, "kind">): boolean {
+	return c.kind === "question";
+}
+
 /**
  * Add a comment, or change a draft's text (same `id`). `versionText` is the text of the version
  * the comment is on (undefined for non-text kinds, which take whole-document notes only).
@@ -117,6 +134,7 @@ export function saveComment(
 	const id = checkString(c.id, "comment.id", L.maxIdChars, true);
 	if (!COMMENT_ID.test(id)) throw invalidParams("comment.id may hold only letters, digits, - and _");
 	const text = checkString(c.text, "comment.text", L.maxTextChars, true).trim();
+	const kind = checkKind(c.kind);
 	const comments = readComments(cp, artifact.id);
 	const at = comments.findIndex((x) => x.id === id);
 	const time = now.toISOString();
@@ -124,6 +142,8 @@ export function saveComment(
 		const old = comments[at] as ArtifactComment;
 		if (old.sentAt) throw invalidState(`comment ${id} was sent; it can no longer change`);
 		const updated: ArtifactComment = { ...old, text, updatedAt: time };
+		if (kind === "question") updated.kind = kind;
+		else if (kind === "comment") delete updated.kind;
 		comments[at] = updated;
 		writeComments(cp, artifact.id, comments);
 		return updated;
@@ -134,6 +154,7 @@ export function saveComment(
 	if (comments.length >= L.maxComments)
 		throw new HelmError(ErrorCode.LimitReached, `artifact ${artifact.id} has ${L.maxComments} comments`);
 	const comment: ArtifactComment = { id, version, text, createdAt: time, updatedAt: time };
+	if (kind === "question") comment.kind = kind;
 	if (c.anchor !== undefined && c.anchor !== null) {
 		const body = versionText(version);
 		if (body === undefined) throw invalidParams("only a text artifact's comments may quote a passage");
@@ -186,4 +207,57 @@ export function markSent(
 	}
 	writeComments(cp, artifactId, comments);
 	return sent;
+}
+
+/**
+ * A sent question, which takes replies: the comment must exist, be a question and have been
+ * sent, and have room for another reply.
+ */
+export function openQuestion(cp: CaptainPaths, artifactId: string, commentId: unknown): ArtifactComment {
+	if (typeof commentId !== "string" || !commentId) throw invalidParams("commentId is required");
+	const c = readComments(cp, artifactId).find((x) => x.id === commentId);
+	if (!c) throw notFound(`comment ${commentId} on artifact ${artifactId}`);
+	if (!isQuestion(c)) throw invalidState(`comment ${commentId} is not a question; revise the artifact for it instead`);
+	if (!c.sentAt) throw invalidState(`question ${commentId} has not been sent yet`);
+	if ((c.replies?.length ?? 0) >= ARTIFACT_COMMENT_LIMITS.maxReplies)
+		throw new HelmError(
+			ErrorCode.LimitReached,
+			`question ${commentId} has ${ARTIFACT_COMMENT_LIMITS.maxReplies} replies`,
+		);
+	return c;
+}
+
+/** The reply's text, checked against the limits. */
+export function checkReplyText(value: unknown): string {
+	return checkString(value, "text", ARTIFACT_COMMENT_LIMITS.maxReplyChars, true).trim();
+}
+
+/**
+ * Add a reply to a sent question (`openQuestion` must allow it): an agent's answer (`author` its
+ * thread id) or the user's follow-up (`author: "user"`, with where it was sent).
+ */
+export function addReply(
+	cp: CaptainPaths,
+	artifactId: string,
+	commentId: string,
+	input: { author: string; text: string; sentTo?: ArtifactCommentTarget },
+	now = new Date(),
+): { comment: ArtifactComment; reply: ArtifactCommentReply } {
+	openQuestion(cp, artifactId, commentId);
+	const text = checkReplyText(input.text);
+	const comments = readComments(cp, artifactId);
+	const at = comments.findIndex((x) => x.id === commentId);
+	const old = comments[at] as ArtifactComment;
+	const replies = old.replies ?? [];
+	const reply: ArtifactCommentReply = {
+		id: `r${replies.length + 1}`,
+		author: input.author,
+		text,
+		at: now.toISOString(),
+	};
+	if (input.sentTo) reply.sentTo = input.sentTo;
+	const comment: ArtifactComment = { ...old, replies: [...replies, reply], updatedAt: reply.at };
+	comments[at] = comment;
+	writeComments(cp, artifactId, comments);
+	return { comment, reply };
 }

@@ -1276,6 +1276,7 @@ pub fn artifact_comments(s: &mut App) {
                 captain_id: "board".into(),
                 fallback_from: None,
             }),
+            ..Default::default()
         }
     };
     let p = s.artifacts.panel.as_mut().unwrap();
@@ -1299,7 +1300,7 @@ pub fn artifact_comments(s: &mut App) {
     ];
     let mut field = rune::TextEdit::new("Which runner was this, and how slow?");
     field.focused = true;
-    p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field });
+    p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field, ask: None });
 }
 
 /// [`artifact_comments`] in a wide panel: the comments sit in a margin beside the document,
@@ -1316,7 +1317,68 @@ pub fn artifact_edit(s: &mut App) {
     let c = p.notes.comments.iter().find(|c| c.id == "c2").cloned().unwrap();
     let mut field = rune::TextEdit::new(c.text.clone());
     field.focused = true;
-    p.notes.composer = Some(crate::annotate::Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field });
+    p.notes.composer =
+        Some(crate::annotate::Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field, ask: None });
+}
+
+/// Questions in the margin: one answered (markdown), followed up and answered again, its new
+/// answer not yet looked at; another still waiting for its answer.
+pub fn artifact_question(s: &mut App) {
+    artifact_margin(s);
+    let doc = SAMPLE_DOC;
+    let at = |q: &str| {
+        let start = doc.find(q).unwrap();
+        crate::annotate::anchor_at(doc, start..start + q.len(), &q.replace('`', ""))
+    };
+    let reply = |id: &str, author: &str, text: &str, at: &str| crate::protocol::ArtifactCommentReply {
+        id: id.into(),
+        author: author.into(),
+        text: text.into(),
+        at: at.into(),
+    };
+    let to = Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None });
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    p.notes.comments.retain(|c| c.id != "c2");
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "q1".into(),
+        version: 3,
+        anchor: Some(at("Wait for the iframe's `load` event")),
+        text: "Why the load event and not a token check?".into(),
+        created_at: "2026-11-24T18:10:00Z".into(),
+        updated_at: "2026-11-24T18:31:00Z".into(),
+        sent_at: Some("2026-11-24T18:10:00Z".into()),
+        sent_to: to.clone(),
+        kind: Some("question".into()),
+        replies: vec![
+            reply(
+                "r1",
+                "board-3",
+                "The token arrives by `postMessage` **after** `load`; polling for it adds a second timer to the test.",
+                "2026-11-24T18:14:00Z",
+            ),
+            reply("r2", "user", "Could the page expose a ready flag instead?", "2026-11-24T18:25:00Z"),
+            reply(
+                "r3",
+                "board-3",
+                "Yes: `data-ready` on the form. That is a change to the page, so leave a comment if you want it.",
+                "2026-11-24T18:31:00Z",
+            ),
+        ],
+    });
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "q2".into(),
+        version: 3,
+        anchor: Some(at("CI: 20 of 20 runs pass.")),
+        text: "On which runner size?".into(),
+        created_at: "2026-11-24T18:33:00Z".into(),
+        updated_at: "2026-11-24T18:33:00Z".into(),
+        sent_at: Some("2026-11-24T18:33:00Z".into()),
+        sent_to: to,
+        kind: Some("question".into()),
+        replies: Vec::new(),
+    });
+    p.notes.unread = vec!["q1".into()];
 }
 
 /// Find in the document (⌘F): "the submit" matches across inline formatting and a comment's

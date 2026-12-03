@@ -524,7 +524,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     }
     meta = meta.child(actions(k, p));
 
-    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(k, cx, p, body(s, k, p)));
+    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(s, k, cx, p, body(s, k, p)));
     let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head);
     // After the document is built: the counter reads its matches (`find.rs`).
     if let Some(bar) = crate::find::bar(s, k, p) {

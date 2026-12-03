@@ -4,10 +4,13 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { artifactCommentsMessage } from "../../src/daemon/supervisor/messages.ts";
+import { artifactCommentsMessage, artifactFollowUpMessage } from "../../src/daemon/supervisor/messages.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import {
+	addReply,
 	checkAnchor,
 	deleteComment,
 	draftsToSend,
@@ -110,6 +113,87 @@ describe("artifact comments: drafts and sending", () => {
 			() => saveComment(cp, a, { id: "a/b", version: 1, text: "x" }, textOf),
 			(e) => code(e) === ErrorCode.InvalidParams,
 		);
+		assert.throws(
+			() => saveComment(cp, a, { id: "a", version: 1, text: "x", kind: "note" }, textOf),
+			(e) => code(e) === ErrorCode.InvalidParams,
+		);
+	});
+
+	it("reads a file from before questions: its comments are revision comments with no replies", () => {
+		const a = publish("One.\n");
+		const dir = join(cp.drive, "artifacts", a.id);
+		mkdirSync(dir, { recursive: true });
+		const old = {
+			id: "old",
+			version: 1,
+			text: "Shorter.",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+			sentAt: "2026-01-01T00:01:00.000Z",
+			sentTo: { threadId: "board-1", captainId: "board" },
+		};
+		writeFileSync(join(dir, "comments.json"), JSON.stringify({ comments: [old] }));
+		const [c] = readComments(cp, a.id);
+		assert.deepEqual(c, old);
+		assert.equal(readComments(cp, a.id)[0]?.kind, undefined);
+		assert.throws(
+			() => addReply(cp, a.id, "old", { author: "board-1", text: "x" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"an old comment is no question",
+		);
+	});
+
+	it("a question round-trips with its kind and replies; only its own text is fixed once sent", () => {
+		const a = publish("One.\n");
+		const textOf = (): string => "One.\n";
+		saveComment(cp, a, { id: "q", version: 1, text: "Why one?" }, textOf);
+		assert.equal(
+			saveComment(cp, a, { id: "q", version: 1, text: "Why one?", kind: "question" }, textOf).kind,
+			"question",
+		);
+		assert.equal(saveComment(cp, a, { id: "q2", version: 1, text: "Two?", kind: "question" }, textOf).kind, "question");
+		assert.equal(
+			saveComment(cp, a, { id: "q2", version: 1, text: "Two.", kind: "comment" }, textOf).kind,
+			undefined,
+			"a draft may turn back into a comment",
+		);
+		assert.throws(
+			() => addReply(cp, a.id, "q", { author: "board-1", text: "x" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"not sent yet",
+		);
+		const to = { threadId: "board-1", captainId: "board" };
+		markSent(cp, a.id, ["q"], to);
+		const t0 = new Date("2026-02-01T10:00:00.000Z");
+		addReply(cp, a.id, "q", { author: "board-1", text: "Because." }, t0);
+		const { reply } = addReply(cp, a.id, "q", { author: "user", text: " And two? ", sentTo: to }, t0);
+		assert.deepEqual(reply, { id: "r2", author: "user", text: "And two?", at: t0.toISOString(), sentTo: to });
+		const file = JSON.parse(readFileSync(join(cp.drive, "artifacts", a.id, "comments.json"), "utf8"));
+		const q = file.comments.find((c: { id: string }) => c.id === "q");
+		assert.equal(q.kind, "question");
+		assert.deepEqual(
+			q.replies.map((r: { author: string; text: string }) => [r.author, r.text]),
+			[
+				["board-1", "Because."],
+				["user", "And two?"],
+			],
+		);
+		assert.deepEqual(
+			readComments(cp, a.id).find((c) => c.id === "q"),
+			q,
+		);
+		assert.throws(
+			() => saveComment(cp, a, { id: "q", version: 1, text: "changed" }, textOf),
+			(e) => code(e) === ErrorCode.InvalidState,
+		);
+		assert.throws(
+			() => addReply(cp, a.id, "q", { author: "board-1", text: "x".repeat(16001) }),
+			(e) => code(e) === ErrorCode.InvalidParams,
+		);
+		assert.throws(
+			() => addReply(cp, a.id, "nope", { author: "board-1", text: "x" }),
+			(e) => code(e) === ErrorCode.NotFound,
+		);
 	});
 });
 
@@ -163,5 +247,93 @@ describe("artifact comments: the message", () => {
 		});
 		assert.match(text, /^\[helm\] The user left a comment on/);
 		assert.match(text, /crew thread "Writer" \(board-3\), which is archived or gone, so the comments came to you/);
+	});
+
+	const quoted = {
+		version: 2,
+		anchor: { quote: "Drafts live in the app.", prefix: "", suffix: "", start: 9, line: 5, headings: ["Plan"] },
+	};
+
+	it("asks for an answer with artifact_reply, and no new version, for a question", () => {
+		const text = artifactCommentsMessage({
+			artifact,
+			comments: [{ ...quoted, id: "q1", kind: "question", text: "Why the app?" }],
+		});
+		assert.equal(
+			text,
+			[
+				'[helm] The user asked a question about the artifact "Plan" (id `plan`, latest v2, helm://artifact/board/plan).',
+				"",
+				'1. Question `q1`, on v2, under "Plan", line 5:',
+				"   > Drafts live in the app.",
+				"",
+				"   Why the app?",
+				"",
+				"Answer the question with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.",
+			].join("\n"),
+		);
+	});
+
+	it("keeps comments and questions apart when both are sent", () => {
+		const text = artifactCommentsMessage({
+			artifact,
+			comments: [
+				{ ...quoted, id: "q1", kind: "question", text: "Why the app?" },
+				{ version: 2, id: "c1", text: "Add a diagram." },
+				{ version: 2, id: "q2", kind: "question", text: "Is it done?" },
+			],
+			fallbackFrom: { id: "board-3", name: "Writer" },
+		});
+		assert.match(text, /^\[helm\] The user left a comment and 2 questions on the artifact "Plan"/);
+		assert.match(text, /so they came to you: answer the questions yourself/);
+		const comments = text.indexOf("## Comments: revise the document for these");
+		const questions = text.indexOf("## Questions: answer these; do not change the document for them");
+		assert.ok(comments > 0 && questions > comments);
+		assert.ok(text.indexOf("Add a diagram.") > comments && text.indexOf("Add a diagram.") < questions);
+		assert.ok(
+			text.indexOf("2. Question `q1`") > questions &&
+				text.indexOf("3. Question `q2`, on the whole document") > questions,
+		);
+		assert.match(text, /Revise the document for the comments, then publish/);
+		assert.match(text, /Answer each question with the artifact_reply tool/);
+	});
+
+	it("a follow-up quotes the question and the exchange so far", () => {
+		const text = artifactFollowUpMessage({
+			artifact,
+			comment: {
+				...quoted,
+				id: "q1",
+				text: "Why the app?",
+				replies: [
+					{ id: "r1", author: "board-3", text: "It is **local**.", at: "t" },
+					{ id: "r2", author: "user", text: "And offline?", at: "t" },
+				],
+			},
+			nameOf: (id) => (id === "board-3" ? "Writer" : id),
+		});
+		assert.equal(
+			text,
+			[
+				'[helm] The user followed up on their question `q1` about the artifact "Plan" (id `plan`, latest v2, helm://artifact/board/plan).',
+				"",
+				'On v2, under "Plan", line 5:',
+				"   > Drafts live in the app.",
+				"",
+				"The exchange so far:",
+				"",
+				"   User (the question):",
+				"   Why the app?",
+				"",
+				"   Writer (board-3):",
+				"   It is **local**.",
+				"",
+				"The follow-up:",
+				"",
+				"   And offline?",
+				"",
+				"Answer the follow-up (comment id `q1`) with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.",
+			].join("\n"),
+		);
 	});
 });

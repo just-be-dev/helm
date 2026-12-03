@@ -4,7 +4,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
+import { Artifact, ArtifactComment, ArtifactVersion, OutputFile } from "./artifacts.ts";
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import {
@@ -216,6 +216,22 @@ export const ArtifactPreviewEvent = MutableStruct({
 }).annotate({ identifier: "ArtifactPreviewEvent" });
 export interface ArtifactPreviewEvent extends Schema.Schema.Type<typeof ArtifactPreviewEvent> {}
 
+/**
+ * A question on an artifact changed (DESIGN.md "Artifacts", Comments): an agent answered it
+ * (`artifact.reply`) or the user followed it up (`artifact.followUp`). `comment` is the whole
+ * comment as stored, its replies included. Drafts and revision comments publish no event.
+ */
+export const ArtifactCommentEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("artifact.comment"),
+	captainId: Schema.String,
+	artifactId: Schema.String,
+	comment: ArtifactComment,
+	/** The thread that answered (an `artifact.reply`); absent for the user's follow-up. */
+	threadId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ArtifactCommentEvent" });
+export interface ArtifactCommentEvent extends Schema.Schema.Type<typeof ArtifactCommentEvent> {}
+
 /** A thread declared a file it produced (`output.add`). */
 export const OutputAddedEvent = MutableStruct({
 	...EventBase.fields,
@@ -389,6 +405,7 @@ export const HelmEvent = Schema.Union([
 	NetworkChangedEvent,
 	ArtifactPublishedEvent,
 	ArtifactPreviewEvent,
+	ArtifactCommentEvent,
 	OutputAddedEvent,
 	CommandChangedEvent,
 ]).annotate({ identifier: "HelmEvent" });
@@ -421,6 +438,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"network.changed",
 	"artifact.published",
 	"artifact.preview",
+	"artifact.comment",
 	"output.added",
 	"command.changed",
 ];

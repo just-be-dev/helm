@@ -186,6 +186,7 @@ const SCENES: &[Scene] = &[
     ("artifact-comments", sample::artifact_comments),
     ("artifact-margin", sample::artifact_margin),
     ("artifact-edit", sample::artifact_edit),
+    ("artifact-question", sample::artifact_question),
     ("artifact-find", sample::artifact_find),
     ("artifact-find-margin", sample::artifact_find_margin),
     ("artifact-cards", sample::artifact_cards),
