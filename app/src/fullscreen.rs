@@ -182,7 +182,7 @@ fn centred(c: El) -> El {
 pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     // The margin shows when the scroll view (the window's width) has room (`annotate::wide`).
     let margin = crate::annotate::takes_comments(p) && s.win_w >= crate::annotate::MARGIN_MIN_W;
-    let doc = crate::annotate::document(k, cx, p, crate::artifacts::body(s, k, p));
+    let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, p));
     let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(48.0).child(doc);
     let mut page = col().key("artifact-full").w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
     // After the document is built: the counter reads its matches (`find.rs`).

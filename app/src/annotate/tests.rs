@@ -441,3 +441,110 @@ fn the_send_result_parses() {
     assert_eq!(r.to.fallback_from.as_deref(), Some("board-3"));
     assert_eq!(r.sent[0].anchor.as_ref().unwrap().headings, ["A"]);
 }
+
+// ---------------------------------------------------------------- questions
+
+fn question_app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::artifact_question(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1100.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+/// A text ending in "?" asks unless the user picks Comment; the composer says what it does.
+#[test]
+fn the_composer_asks_or_comments() {
+    let mut rt = app();
+    press(&mut rt, "comment-note");
+    assert!(rt.find("comment-kind").is_some(), "Comment / Ask");
+    rt.paste("Why the load event?");
+    frames(&mut rt);
+    assert!(notes(&rt).composer.as_ref().unwrap().asks(), "a question mark asks");
+    rt.update(|s, _| s.comment_ask(false));
+    assert!(!notes(&rt).composer.as_ref().unwrap().asks(), "the user's pick wins");
+    rt.update(|s, _| s.comment_ask(true));
+    rt.update(|s, _| s.comment_submit());
+    frames(&mut rt);
+    let n = notes(&rt);
+    let q = n.comments[0].clone();
+    assert!(q.is_question() && q.sent_at.is_none(), "kept as a question (not connected: not sent)");
+    assert_eq!(n.drafts().count(), 1);
+    assert!(rt.find(&format!("comment-{}-ask", q.id)).is_some(), "an unsent question offers Ask");
+
+    let mut c = Composer { field: TextEdit::new("Add a section."), ..Default::default() };
+    assert!(!c.asks());
+    c.field = TextEdit::new("Is this right?  ");
+    assert!(c.asks());
+}
+
+/// Answers and follow-ups show under the question, oldest first; a question whose last word is
+/// the user's waits.
+#[test]
+fn a_question_shows_its_answers() {
+    let rt = question_app();
+    for key in ["comment-q1-replies", "comment-q1-reply-r1", "comment-q1-reply-r2", "comment-q1-reply-r3", "comment-q1-unread"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    let (_, y1) = rt.find("comment-q1-reply-r1").unwrap();
+    let (_, y3) = rt.find("comment-q1-reply-r3").unwrap();
+    assert!(y1 < y3, "oldest first");
+    assert!(rt.find("comment-q1-waiting").is_none(), "answered");
+    let n = notes(&rt);
+    let q2 = n.comments.iter().find(|c| c.id == "q2").unwrap();
+    assert!(waiting(q2));
+    assert!(!waiting(n.comments.iter().find(|c| c.id == "q1").unwrap()));
+    assert!(!waiting(n.comments.iter().find(|c| c.id == "c3").unwrap()), "a comment never waits");
+}
+
+/// Follow up: the text shows under the question at once and it waits; an answer arriving as an
+/// `artifact.comment` event replaces it with the stored exchange and marks the card.
+#[test]
+fn a_follow_up_waits_for_its_answer() {
+    let mut rt = question_app();
+    press(&mut rt, "comment-q1");
+    assert!(notes(&rt).unread.is_empty(), "pressing the card reads the answer");
+    press(&mut rt, "comment-q1-follow");
+    assert!(rt.find(FOLLOW_INPUT_KEY).is_some());
+    rt.paste("Who sets data-ready?");
+    frames(&mut rt);
+    rt.update(|s, _| s.follow_up_send());
+    frames(&mut rt);
+    let q = notes(&rt).comments.iter().find(|c| c.id == "q1").cloned().unwrap();
+    assert_eq!(q.replies.last().map(|r| (r.id.as_str(), r.text.as_str())), Some(("pending", "Who sets data-ready?")));
+    assert!(waiting(&q) && rt.find("comment-q1-waiting").is_some());
+
+    // helmd stores it and the thread answers.
+    let mut stored = q.clone();
+    stored.replies.pop();
+    for (id, author, text) in [("r4", "user", "Who sets data-ready?"), ("r5", "board-3", "The form, once the token is in.")] {
+        stored.replies.push(ArtifactCommentReply { id: id.into(), author: author.into(), text: text.into(), at: "2026-11-24T18:40:00Z".into() });
+    }
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.current = None);
+    let event: HelmEvent = serde_json::from_value(json!({
+        "seq": 9, "time": "2026-11-24T18:40:00Z", "type": "artifact.comment", "captainId": "board", "artifactId": "checkout-flake",
+        "threadId": "board-3", "comment": {
+            "id": "q1", "version": 3, "kind": "question", "text": stored.text, "createdAt": stored.created_at, "updatedAt": stored.updated_at,
+            "sentAt": stored.sent_at, "sentTo": { "threadId": "board-3", "captainId": "board" },
+            "replies": stored.replies.iter().map(|r| json!({ "id": r.id, "author": r.author, "text": r.text, "at": r.at })).collect::<Vec<_>>(),
+        },
+    }))
+    .unwrap();
+    rt.update(move |s, _| s.on_artifact_comment(&event));
+    settle(&mut rt);
+    let n = notes(&rt);
+    let q = n.comments.iter().find(|c| c.id == "q1").unwrap();
+    assert_eq!(q.replies.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["r1", "r2", "r3", "r4", "r5"]);
+    assert!(!waiting(q));
+    assert_eq!(n.unread, ["q1"]);
+    assert!(rt.find("comment-q1-reply-r5").is_some() && rt.find("comment-q1-unread").is_some());
+}
+
+/// The send button and the sent note count comments and questions apart.
+#[test]
+fn counts_name_comments_and_questions() {
+    let c = |kind: Option<&str>| ArtifactComment { kind: kind.map(str::to_string), ..Default::default() };
+    assert_eq!(counted([c(None), c(Some("comment"))].iter()), "2 comments");
+    assert_eq!(counted([c(Some("question"))].iter()), "1 question");
+    assert_eq!(counted([c(None), c(Some("question")), c(Some("question"))].iter()), "1 comment and 2 questions");
+}
