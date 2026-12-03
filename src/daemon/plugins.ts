@@ -4,6 +4,7 @@
 
 import { defaultProfilesPlugin } from "./profiles/index.ts";
 import type { DaemonPlugin } from "./context.ts";
+import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
@@ -19,6 +20,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultSettingsPlugin,
 	defaultProfilesPlugin,
 	defaultLiveReloadPlugin,
+	defaultBrowserSyncPlugin,
 	defaultUsagePlugin,
 	defaultHistoryPlugin,
 	defaultWorkPlugin,

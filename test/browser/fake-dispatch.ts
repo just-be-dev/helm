@@ -3,8 +3,9 @@
  * test and `scripts/browser-e2e.ts`): helmd's Dispatch host starts a fake Pi child, and this
  * responder does what Dispatch's router does with a browser message. It writes the Dispatch session
  * the way Pi and the Dispatch extension would (the user's message, a `helm-routed` entry, then a
- * `helm-reply` entry when the captain answers), sends the message to the first matched captain with
- * `captain.send`, and answers itself when nothing matched.
+ * `helm-reply` entry when the captain answers), sends the message with `captain.send` to the captain
+ * its typed text addresses (`@handle`, read by the router's own `parseAddress`/`readMentions`), else to
+ * the first matched captain, and answers itself when nothing matched.
  */
 
 import { randomUUID } from "node:crypto";
@@ -12,6 +13,8 @@ import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { splitBrowserContext } from "../../src/browser/context-block.ts";
 import type { HelmClient } from "../../src/client/index.ts";
+import { toMentionCaptain } from "../../src/extension/dispatch/mentions.ts";
+import { parseAddress, readMentions } from "../../src/extension/dispatch/router.ts";
 import type { FakeReply, FakeTurnInput } from "../../src/pi-child/fake.ts";
 
 export interface FakeDispatch {
@@ -27,6 +30,17 @@ function entry(file: string, value: Record<string, unknown>): void {
 		appendFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: "s0", timestamp: now(), cwd: "/" })}\n`);
 	}
 	appendFileSync(file, `${JSON.stringify({ id: randomUUID().slice(0, 8), timestamp: now(), ...value })}\n`);
+}
+
+/** The captain the typed text addresses or alone mentions, as Dispatch's router reads it. */
+async function addressed(client: HelmClient, body: string): Promise<{ captainId: string; name: string } | undefined> {
+	if (!body.includes("@")) return undefined;
+	const captains = (await client.request("captain.list", {})).captains.map(toMentionCaptain);
+	const address = parseAddress(body, captains);
+	if (address.kind === "match") return { captainId: address.captain.id, name: address.captain.name };
+	const mentioned = readMentions(body, captains);
+	if (mentioned.kind === "one") return { captainId: mentioned.captain.id, name: mentioned.captain.name };
+	return undefined;
 }
 
 function now(): string {
@@ -45,7 +59,8 @@ export function fakeDispatch(
 			if (child.options.env?.HELM_ROLE !== "dispatch") return captainReply(text);
 			const file = child.options.sessionFile;
 			const messageId = `m-${randomUUID()}`;
-			const target = splitBrowserContext(text)?.hints[0];
+			const parts = splitBrowserContext(text);
+			const target = (await addressed(client, parts?.body ?? text)) ?? parts?.hints[0];
 			if (!target) {
 				// Dispatch's model answers: Pi records the user's message, then the reply.
 				routed.push({ text, messageId });

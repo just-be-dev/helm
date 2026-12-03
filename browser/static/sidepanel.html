@@ -10,6 +10,7 @@
 			<span class="brand">Helm</span>
 			<span id="status" class="status" title="helmd connection">connecting…</span>
 		</header>
+		<div id="notice" class="notice small" hidden><span id="notice-text"></span><button id="notice-action" type="button" hidden></button><button id="notice-close" type="button" title="Dismiss">×</button></div>
 		<div id="match-line" class="muted small" title=""></div>
 		<main id="conversation" aria-live="polite"></main>
 		<footer id="composer">
@@ -20,9 +21,22 @@
 				<label title="Attach the page's recent console errors"><input id="opt-console" type="checkbox" checked /> Console errors</label>
 				<label title="Add the picked elements and the viewport (the URL, title and matched captain always go, for routing)"><input id="opt-context" type="checkbox" checked /> Page context</label>
 			</div>
-			<textarea id="input" rows="3" placeholder="What should change on this page? Dispatch routes it. (⌘↵ to send)"></textarea>
+			<div id="attachments"></div>
+			<div class="input-wrap">
+				<div id="mentions" class="mentions" role="listbox" aria-label="Captains" hidden></div>
+				<textarea
+					id="input"
+					rows="3"
+					role="combobox"
+					aria-autocomplete="list"
+					aria-controls="mentions"
+					aria-expanded="false"
+					placeholder="What should change on this page? @ addresses a captain; otherwise Dispatch routes it. ↵ sends, ⇧↵ new line."
+				></textarea>
+			</div>
 			<div class="row end">
 				<span id="error" class="error small"></span>
+				<span id="address" class="address small"></span>
 				<button id="send" type="button" class="primary">Send</button>
 			</div>
 		</footer>

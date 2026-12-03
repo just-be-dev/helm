@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { ImageInput } from "../protocol/attachments.ts";
 import type { HelmEvent } from "../protocol/events.ts";
 import { MutableStruct } from "../protocol/schema.ts";
+import type { ComposeResult } from "./compose.ts";
 import type { CaptainHint } from "./context-block.ts";
 import type { MatchResult } from "./match.ts";
 
@@ -39,6 +40,12 @@ export const SendParams = MutableStruct({
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageInput))),
 }).annotate({ identifier: "BrowserSendParams" });
 export interface SendParams extends Schema.Schema.Type<typeof SendParams> {}
+export const MentionsParams = MutableStruct({
+	/** The composer's text (what the user typed, no `[browser]` block). */
+	text: Schema.String,
+	/** The cursor, a UTF-16 offset into `text`. Default: the end. */
+	cursor: Schema.optionalKey(Schema.Finite),
+}).annotate({ identifier: "BrowserMentionsParams" });
 
 /**
  * One line of the conversation the panel shows, from the Dispatch transcript: the messages sent from
@@ -76,6 +83,11 @@ export interface BrowserMethods {
 	conversation: { params: { limit?: number }; result: { items: ConversationItem[] } };
 	/** `dispatch.send`: the message reaches Dispatch as the user's, like one typed in the Helm app. */
 	send: { params: SendParams; result: { disposition: "started" | "queued" | "handled" } };
+	/**
+	 * The composer's `@` completion at the cursor (captains from helmd, Dispatch's own matching) and
+	 * where the text is addressed (`compose.ts`).
+	 */
+	mentions: { params: { text: string; cursor?: number }; result: ComposeResult };
 	/** Start pushing helmd events (captain replies, so the panel shows them live). */
 	subscribe: { params: undefined; result: { subscribed: true } };
 }

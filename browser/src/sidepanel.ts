@@ -7,8 +7,17 @@
 
 import { splitBrowserContext } from "../../src/browser/context-block.ts";
 import type { BrowserMethods, BrowserPush, ConversationItem } from "../../src/browser/messages.ts";
+import { isSlashCommand } from "./compose-text.ts";
+import { Composer } from "./composer.ts";
 import { type ConsoleError, composeMessage, type PageContext, type PickedElement } from "./context.ts";
 import { HostError, NativeLink } from "./native.ts";
+import { PANEL_PORT, type ToPanel, UPDATED_KEY, type UpdatedNote, updatedNoteText } from "./update.ts";
+
+declare const HELM_BUILD_ID: string;
+
+/** `chrome.storage.local` keys: the unsent draft (it survives the panel closing and self-updates), and sent messages for ↑. */
+const DRAFT_KEY = "helmDraft";
+const HISTORY_KEY = "helmHistory";
 
 type MatchResult = BrowserMethods["match"]["result"];
 
@@ -42,8 +51,15 @@ const els = {
 	optConsole: $<HTMLInputElement>("opt-console"),
 	optContext: $<HTMLInputElement>("opt-context"),
 	input: $<HTMLTextAreaElement>("input"),
+	mentions: $("mentions"),
+	address: $("address"),
+	attachments: $("attachments"),
 	send: $<HTMLButtonElement>("send"),
 	error: $("error"),
+	notice: $("notice"),
+	noticeText: $("notice-text"),
+	noticeAction: $<HTMLButtonElement>("notice-action"),
+	noticeClose: $<HTMLButtonElement>("notice-close"),
 };
 
 const state: {
@@ -81,6 +97,67 @@ function showError(message: string): void {
 	els.error.textContent = message;
 }
 
+function showNotice(text: string, action?: { label: string; run: () => void }): void {
+	els.noticeText.textContent = text;
+	els.noticeAction.hidden = !action;
+	els.noticeAction.textContent = action?.label ?? "";
+	els.noticeAction.onclick = action ? () => action.run() : null;
+	els.notice.hidden = false;
+}
+els.noticeClose.addEventListener("click", () => {
+	els.notice.hidden = true;
+});
+
+// --- the composer (Dispatch's: `@` mentions, Enter to send, ↑ history, pasted images) ---
+
+const composer = new Composer(
+	{ input: els.input, list: els.mentions, address: els.address, attachments: els.attachments },
+	{
+		mentions: (text, cursor) => link.request("mentions", { text, cursor }),
+		submit: () => void send(),
+		changed: () => saveDraft(),
+		historyChanged: (entries) => void chrome.storage.local.set({ [HISTORY_KEY]: entries }).catch(() => undefined),
+		error: showError,
+	},
+);
+
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+/** Keep the unsent text and picked elements (not the images: storage is small) across reloads. */
+function saveDraft(): void {
+	clearTimeout(draftTimer);
+	draftTimer = setTimeout(() => {
+		const draft = { text: composer.text, picked: state.picked, url: state.tab?.url };
+		void chrome.storage.local.set({ [DRAFT_KEY]: draft }).catch(() => undefined);
+	}, 200);
+}
+
+async function restore(): Promise<void> {
+	const stored = await chrome.storage.local.get([DRAFT_KEY, HISTORY_KEY, UPDATED_KEY]).catch(() => ({}) as Record<string, unknown>);
+	const history = stored[HISTORY_KEY];
+	if (Array.isArray(history)) composer.restoreHistory(history.map(String));
+	const draft = stored[DRAFT_KEY] as { text?: string; picked?: PickedElement[]; url?: string } | undefined;
+	if (draft?.text && !composer.text) composer.setText(draft.text);
+	if (draft?.picked?.length) restoredPicked = { url: draft.url, picked: draft.picked };
+	const note = updatedNoteText(stored[UPDATED_KEY] as UpdatedNote | undefined);
+	if (note) showNotice(note);
+	if (stored[UPDATED_KEY]) void chrome.storage.local.remove(UPDATED_KEY).catch(() => undefined);
+}
+
+// The service worker reloads the extension when helmd rebuilt it, but not under an open panel:
+// it says so here, and reloads when the panel closes (or now, on request).
+const worker = chrome.runtime.connect({ name: PANEL_PORT });
+worker.onMessage.addListener((message: ToPanel) => {
+	if (message.type !== "update-ready") return;
+	showNotice("A new version of the Helm extension is ready; it loads when you close this panel.", {
+		label: "Reload now",
+		run: () => {
+			saveDraft();
+			setTimeout(() => worker.postMessage({ type: "reload-now" }), 250);
+		},
+	});
+});
+document.documentElement.dataset.build = HELM_BUILD_ID;
+
 // Stored per-origin captain choices are from the panel's old captain picker: drop them.
 void chrome.storage.local.remove("overrides").catch(() => undefined);
 
@@ -107,6 +184,8 @@ async function currentTab(): Promise<Tab | undefined> {
 }
 
 let loadSeq = 0;
+/** Picked elements from the saved draft, until the first tab load decides whether they apply. */
+let restoredPicked: { url?: string; picked: PickedElement[] } | undefined;
 
 async function loadTab(): Promise<void> {
 	const seq = ++loadSeq;
@@ -115,7 +194,11 @@ async function loadTab(): Promise<void> {
 	const sameUrl = tab && state.tab && tab.url === state.tab.url && tab.id === state.tab.id;
 	state.tab = tab;
 	if (sameUrl) return;
-	if (!state.picking) state.picked = [];
+	if (!state.picking) {
+		// The restored draft's elements belong to the page they were picked on.
+		state.picked = restoredPicked && restoredPicked.url === tab?.url ? restoredPicked.picked : [];
+		restoredPicked = undefined;
+	}
 	renderPicked();
 	try {
 		const hello = await link.request("hello");
@@ -309,6 +392,7 @@ function renderPicked(): void {
 		remove.addEventListener("click", () => {
 			state.picked.splice(i, 1);
 			renderPicked();
+			saveDraft();
 		});
 		pill.append(label, remove);
 		els.picked.append(pill);
@@ -340,6 +424,7 @@ async function pickElements(): Promise<void> {
 		});
 		const picked = res?.result as PickedElement[] | null | undefined;
 		if (picked && state.tab?.id === tab.id) state.picked.push(...picked);
+		saveDraft();
 	} catch (error) {
 		showError(`Cannot pick on this page: ${(error as Error).message}`);
 	} finally {
@@ -376,9 +461,12 @@ async function screenshot(windowId: number): Promise<string> {
 const REPLY_WAIT_MS = 10 * 60_000;
 
 async function send(): Promise<void> {
-	const typed = els.input.value.trim();
-	if (!typed && state.picked.length === 0) return;
+	const typed = composer.text.trim();
+	const pasted = composer.images.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+	if (!typed && state.picked.length === 0 && pasted.length === 0) return;
 	showError("");
+	// A slash command goes to Dispatch as typed (with pasted images), like one typed in the Helm app.
+	if (isSlashCommand(typed)) return deliver(typed, typed, pasted, false);
 	const tab = state.tab;
 	let context: PageContext | undefined;
 	const images: Array<{ mimeType: string; data: string; name: string }> = [];
@@ -400,12 +488,24 @@ async function send(): Promise<void> {
 			showError(`No screenshot: ${(error as Error).message}`);
 		}
 	}
-	const text = composeMessage(context, typed || "(see the picked elements)");
+	images.push(...pasted);
+	const fallback = state.picked.length > 0 ? "(see the picked elements)" : "(see the attached image)";
+	const text = composeMessage(context, typed || fallback);
+	await deliver(text, typed, images, true);
+}
+
+async function deliver(
+	text: string,
+	typed: string,
+	images: Array<{ mimeType: string; data: string; name: string }>,
+	clearPicked: boolean,
+): Promise<void> {
 	const pending: LiveItem = { role: "user", text, timestamp: new Date().toISOString(), status: "sending" };
 	state.live.push(pending);
 	state.waitUntil = Date.now() + REPLY_WAIT_MS;
-	els.input.value = "";
-	state.picked = [];
+	composer.sent(typed);
+	if (clearPicked) state.picked = [];
+	saveDraft();
 	renderPicked();
 	renderConversation();
 	try {
@@ -421,12 +521,6 @@ async function send(): Promise<void> {
 
 els.pick.addEventListener("click", () => void pickElements());
 els.send.addEventListener("click", () => void send());
-els.input.addEventListener("keydown", (e) => {
-	if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-		e.preventDefault();
-		void send();
-	}
-});
 
 chrome.tabs.onActivated.addListener(() => void loadTab());
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
@@ -438,4 +532,4 @@ chrome.windows.onFocusChanged.addListener(() => void loadTab());
 
 setStatus("wait", "connecting…");
 renderConversation();
-void loadTab();
+void restore().finally(() => void loadTab());

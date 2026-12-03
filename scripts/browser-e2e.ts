@@ -14,7 +14,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { EXTENSION_ID, NATIVE_HOST_NAME } from "../src/browser/messages.ts";
@@ -115,9 +115,15 @@ class Cdp {
 class Tab {
 	private readonly cdp: Cdp;
 	readonly sessionId: string;
-	constructor(cdp: Cdp, sessionId: string) {
+	readonly targetId: string;
+	constructor(cdp: Cdp, sessionId: string, targetId = "") {
 		this.cdp = cdp;
 		this.sessionId = sessionId;
+		this.targetId = targetId;
+	}
+	/** Close the tab (from the browser session: the tab's own session may never answer). */
+	async close(): Promise<void> {
+		await this.cdp.send("Target.closeTarget", { targetId: this.targetId }).catch(() => undefined);
 	}
 	send(method: string, params: Record<string, unknown> = {}) {
 		return this.cdp.send(method, params, this.sessionId);
@@ -156,7 +162,7 @@ class Tab {
 async function openTab(cdp: Cdp, url: string, width: number, height: number): Promise<Tab> {
 	const { targetId } = await cdp.send("Target.createTarget", { url, newWindow: true, width, height });
 	const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-	const tab = new Tab(cdp, String(sessionId));
+	const tab = new Tab(cdp, String(sessionId), String(targetId));
 	await tab.send("Page.enable");
 	await tab.send("Runtime.enable");
 	await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
@@ -243,8 +249,9 @@ async function main(): Promise<void> {
 			[
 				...(flag("--headed") ? [] : ["--headless=new"]),
 				`--user-data-dir=${profile}`,
-				`--load-extension=${extDir}`,
-				`--disable-extensions-except=${extDir}`,
+				// Loaded below with Extensions.loadUnpacked, like "Load unpacked": an extension from
+				// --load-extension does not come back from chrome.runtime.reload().
+				"--enable-unsafe-extension-debugging",
 				"--remote-debugging-port=0",
 				"--no-first-run",
 				"--no-default-browser-check",
@@ -258,10 +265,21 @@ async function main(): Promise<void> {
 			},
 		);
 		children.push(chromeProc);
+		const chromeLog = join(out, "chrome.log");
+		writeFileSync(chromeLog, "");
+		chromeProc.stderr?.on("data", (d: Buffer) => appendFileSync(chromeLog, d));
 		const portFile = join(profile, "DevToolsActivePort");
 		await waitFor(() => existsSync(portFile) && readFileSync(portFile, "utf8").includes("\n"), 20_000);
 		const [port, path] = readFileSync(portFile, "utf8").trim().split("\n");
 		cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
+		const loaded = await cdp.send("Extensions.loadUnpacked", { path: extDir });
+		assert.equal(loaded.id, EXTENSION_ID, "the extension's id (fixed by its key)");
+		// Developer mode on, as in the user's Chrome (needed to load unpacked): without it Chrome
+		// disables an unpacked extension when it reloads itself.
+		const extensionsPage = await openTab(cdp, "chrome://extensions/", 800, 600);
+		await extensionsPage.until("!!chrome.developerPrivate", "chrome://extensions");
+		await extensionsPage.eval("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })");
+		await extensionsPage.close();
 
 		const page = await openTab(cdp, pageUrl, 1100, 720);
 		await page.until("document.readyState === 'complete'", "the test page");
@@ -341,14 +359,164 @@ async function main(): Promise<void> {
 			10_000,
 		);
 		await panel.screenshot(join(out, "panel-after-reply.png"));
+
+		await mentionStep(panel, dispatch, h, out);
+		await reloadStep(cdp, panel, extDir, out);
 		console.log(`ok: browser extension E2E passed (screenshots in ${out})`);
 	} finally {
 		cdp?.close();
 		for (const c of children) c.kill();
+		// Chrome's helper processes may keep its stderr open after it exits.
+		for (const c of children) c.stderr?.destroy();
 		await h.close();
 		if (flag("--keep")) console.log(`kept ${home}`);
 		else cleanup();
 	}
+}
+
+type Harness = Awaited<ReturnType<typeof boot>>;
+
+async function key(tab: Tab, key: string, code = key, keyCode = 0): Promise<void> {
+	await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode });
+	await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+}
+
+/** Type `@`, pick Docs from the list with the keyboard, send: Dispatch routes it to Docs by the mention. */
+async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>, h: Harness, out: string) {
+	const docs = (await h.client.request("captain.list", {})).captains.find((c) => c.captain.name === "Docs")?.captain;
+	assert.ok(docs);
+	await panel.send("Page.bringToFront");
+	await panel.eval("document.getElementById('input').focus()");
+	await panel.send("Input.insertText", { text: "@" });
+	await panel.until("document.querySelectorAll('#mentions .mention').length === 2", "the captain list after @");
+	const all = await panel.eval<string[]>(
+		"[...document.querySelectorAll('#mentions .mention')].map((e) => e.dataset.handle)",
+	);
+	assert.deepEqual([...all].sort(), ["acme-site", "docs"], "every captain after a bare @");
+	await panel.send("Input.insertText", { text: "d" });
+	await panel.until(
+		"document.querySelector('#mentions .mention.active')?.dataset.handle === 'docs'",
+		"Docs first for @d",
+	);
+	await panel.screenshot(join(out, "panel-mention-list.png"));
+	// ↓ then ↑ comes back to the first row; Tab inserts it.
+	await key(panel, "ArrowDown", "ArrowDown", 40);
+	await key(panel, "ArrowUp", "ArrowUp", 38);
+	await key(panel, "Tab", "Tab", 9);
+	await panel.until("document.getElementById('input').value === '@docs '", "the inserted mention");
+	assert.equal(await panel.eval<boolean>("document.getElementById('mentions').hidden"), true, "the list closed");
+	await panel.send("Input.insertText", { text: "add the new pricing page to the docs" });
+	await panel.until("document.getElementById('address').textContent === '→ Docs'", "the address hint");
+	await panel.screenshot(join(out, "panel-mention-addressed.png"));
+	const before = dispatch.routed.length;
+	await key(panel, "Enter", "Enter", 13);
+	await waitFor(() => dispatch.routed.length > before, 10_000);
+	const sent = dispatch.routed[before];
+	assert.ok(sent?.text.startsWith("@docs add the new pricing page to the docs\n\n[browser]"), sent?.text);
+	assert.equal(sent?.captainId, docs.id, "routed by the mention, not the page's captain");
+	await panel.until(
+		"[...document.querySelectorAll('.msg.user')].at(-1)?.querySelector('.route')?.textContent === '→ Docs'",
+		"→ Docs",
+		10_000,
+	);
+	console.log("ok: @docs reached Dispatch and went to Docs");
+}
+
+async function workerId(cdp: Cdp): Promise<string | undefined> {
+	const url = `chrome-extension://${EXTENSION_ID}/background.js`;
+	const { targetInfos } = (await cdp.send("Target.getTargets")) as {
+		targetInfos: Array<{ targetId: string; type: string; url: string }>;
+	};
+	return targetInfos.find((i) => i.type === "service_worker" && i.url === url)?.targetId;
+}
+
+async function workerTarget(cdp: Cdp): Promise<Tab> {
+	const targetId = await workerId(cdp);
+	assert.ok(targetId, "the extension's service worker");
+	const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+	const tab = new Tab(cdp, String(sessionId));
+	await tab.send("Runtime.enable");
+	return tab;
+}
+
+/** The extension reloaded: its service worker runs build `id`. */
+async function workerRuns(cdp: Cdp, id: string): Promise<void> {
+	let seen = "";
+	for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+		// A worker that is shutting down may never answer: give each try a second.
+		seen = await Promise.race([
+			workerTarget(cdp).then((w) => w.eval<string>("`(${globalThis.helmBuildId})`")),
+			new Promise<string>((r) => setTimeout(() => r("no answer"), 1000)),
+		]).catch((e: Error) => e.message);
+		if (seen.includes(`(${id})`)) return;
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	const { targetInfos } = (await cdp.send("Target.getTargets")) as {
+		targetInfos: Array<{ type: string; url: string }>;
+	};
+	throw new Error(
+		`the extension did not reload to ${id} (worker: ${seen}; targets: ${targetInfos.map((t) => `${t.type} ${t.url}`).join(", ")})`,
+	);
+}
+
+const buildId = (dir: string) =>
+	(JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { buildId: string }).buildId;
+
+/**
+ * A new build on disk (another build id): with the panel open the extension offers "Reload now" and
+ * keeps the draft through the reload; with the panel closed it reloads by itself.
+ */
+async function reloadStep(cdp: Cdp, panel: Tab, extDir: string, out: string) {
+	const first = buildId(extDir);
+	assert.equal(await panel.eval<string>("document.documentElement.dataset.build"), first);
+	await buildExtension(extDir, { salt: "e2e-reload-1" });
+	const second = buildId(extDir);
+	assert.notEqual(second, first);
+	await panel.eval("document.getElementById('input').focus()");
+	await panel.send("Input.insertText", { text: "a draft that survives the update" });
+	await (await workerTarget(cdp)).eval("helmCheckForUpdate()");
+	await panel.until("document.getElementById('notice-action').textContent === 'Reload now'", "the update notice");
+	await panel.screenshot(join(out, "panel-update-ready.png"));
+	await panel.eval("document.getElementById('notice-action').click()");
+	await workerRuns(cdp, second);
+
+	const reopen = async (what: string) => {
+		for (const deadline = Date.now() + 15_000; ; ) {
+			const p = await openTab(cdp, `chrome-extension://${EXTENSION_ID}/sidepanel.html`, 400, 720);
+			const build = await p
+				.until<string>("!!chrome.storage && document.documentElement.dataset.build", "the panel", 3000)
+				.catch(() => undefined);
+			if (build === what) return p;
+			await p.close();
+			if (Date.now() > deadline) throw new Error(`the extension did not reload to ${what} (panel shows ${build})`);
+			await new Promise((r) => setTimeout(r, 500));
+		}
+	};
+	const updated = await reopen(second);
+	await updated
+		.until("document.getElementById('input').value === 'a draft that survives the update'", "the draft")
+		.catch(async (error) => {
+			const seen = await updated.eval<string>(
+				"chrome.storage.local.get(null).then((s) => JSON.stringify(s) + ' | input: ' + document.getElementById('input').value)",
+			);
+			throw new Error(`${(error as Error).message}; ${seen}`);
+		});
+	await updated.until(
+		`document.getElementById('notice-text').textContent.includes('${first} → ${second}')`,
+		"the updated note",
+	);
+	await updated.screenshot(join(out, "panel-updated.png"));
+	console.log(`ok: reloaded ${first} → ${second} from the panel`);
+
+	// Closing the panel lets the worker reload on its own.
+	await buildExtension(extDir, { salt: "e2e-reload-2" });
+	const third = buildId(extDir);
+	console.log("closing the panel");
+	await updated.close();
+	await workerRuns(cdp, third);
+	const last = await reopen(third);
+	await last.close();
+	console.log(`ok: reloaded ${second} → ${third} once the panel closed`);
 }
 
 await main();

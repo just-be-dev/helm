@@ -229,3 +229,112 @@ button:disabled {
 .error {
 	color: var(--err);
 }
+.notice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 12px;
+	background: var(--user);
+	border-bottom: 1px solid var(--line);
+}
+.notice[hidden] {
+	display: none;
+}
+.notice span {
+	flex: 1;
+}
+.notice button {
+	padding: 1px 8px;
+}
+#notice-close {
+	border: 0;
+	background: none;
+}
+.input-wrap {
+	position: relative;
+}
+.mentions {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: calc(100% + 4px);
+	max-height: 240px;
+	overflow-y: auto;
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+	padding: 4px;
+	z-index: 10;
+}
+.mentions[hidden] {
+	display: none;
+}
+.mention {
+	display: flex;
+	flex-direction: column;
+	padding: 5px 8px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.mention.active {
+	background: var(--user);
+}
+.mention .label {
+	font-weight: 600;
+}
+.mention.create .label,
+.mention.archived .label {
+	color: var(--warn);
+}
+.mention .desc {
+	font-size: 11px;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.address {
+	flex: 1;
+	text-align: right;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--accent);
+	font-weight: 600;
+}
+.address.warn {
+	color: var(--warn);
+}
+.address.err {
+	color: var(--err);
+}
+#error:empty {
+	display: none;
+}
+#attachments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+#attachments:empty {
+	display: none;
+}
+.thumb {
+	position: relative;
+}
+.thumb img {
+	height: 44px;
+	border-radius: 4px;
+	border: 1px solid var(--line);
+	display: block;
+}
+.thumb button {
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	border-radius: 50%;
+	padding: 0 5px;
+	font-size: 11px;
+	line-height: 16px;
+}

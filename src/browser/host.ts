@@ -10,6 +10,8 @@ import type { HelmClient, Subscription } from "../client/index.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
 import { decodeJson } from "../protocol/schema.ts";
+import { cachedMentionSource, type MentionSource, toMentionCaptain } from "../extension/dispatch/mentions.ts";
+import { compose } from "./compose.ts";
 import { type CaptainHint, MAX_HINTS } from "./context-block.ts";
 import { browserConversation, DEFAULT_CONVERSATION } from "./conversation.ts";
 import { encodeFrame, FrameDecoder, FrameTooLargeError, MAX_HOST_MESSAGE_BYTES } from "./framing.ts";
@@ -21,6 +23,7 @@ import {
 	ConversationParams,
 	FORWARDED_EVENTS,
 	MatchParams,
+	MentionsParams,
 	SendParams,
 } from "./messages.ts";
 
@@ -45,6 +48,11 @@ export class NativeHost {
 	private connecting: Promise<HelmClient> | undefined;
 	private subscription: Subscription | undefined;
 	private closed = false;
+	/** Captains for `@` completion, cached a few seconds while the user types. */
+	private readonly captains: MentionSource = cachedMentionSource(async () => {
+		const { captains } = await (await this.helm()).request("captain.list", { includeArchived: true });
+		return captains.map(toMentionCaptain);
+	});
 
 	constructor(options: NativeHostOptions) {
 		this.options = options;
@@ -137,6 +145,11 @@ export class NativeHost {
 					...(p.images?.length ? { images: p.images } : {}),
 				});
 				return { disposition: result.disposition };
+			}
+			case "mentions": {
+				const p = decode(MentionsParams, params);
+				const captains = (await this.captains(new AbortController().signal)) ?? [];
+				return compose(p.text, p.cursor ?? p.text.length, captains);
 			}
 			case "subscribe": {
 				if (!this.subscription) {

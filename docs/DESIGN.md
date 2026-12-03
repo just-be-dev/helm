@@ -1939,11 +1939,17 @@ Chrome for Testing) work the same; Firefox is out of scope.
 | --- | --- | --- |
 | `browser/manifest.json`, `browser/static/` | Chrome | MV3 manifest (pinned `key`, so the id is always `kekaopemlgfhfhmdakkmhfgiaeimkebj`), side panel HTML/CSS |
 | `browser/src/sidepanel.ts` | side panel | UI; talks to the native host over `chrome.runtime.connectNative` (`native.ts`) |
+| `browser/src/composer.ts`, `compose-text.ts` | side panel | the input box: `@` completion, address line, history, pasted images (see "Composer") |
+| `browser/src/background.ts`, `update.ts` | service worker | self-reload when `browser/dist` holds a newer build (see "Updates") |
 | `browser/src/picker.ts` | page, main world, on demand | element picker (`chrome.scripting`), selectors (`selector.ts`), styles, framework source hints |
 | `browser/src/console-hook.ts` | page, main world, document_start | keeps the last 20 console errors, exceptions, rejections |
 | `browser/src/context.ts` | side panel | the `[browser]` context block put after the user's text |
 | `src/browser/` | Node (native host) | framing, the host (`host.ts`), tab matching (`match.ts`), dev server lookup (`ports.ts`), the panel↔host messages (`messages.ts`), the panel's conversation from the Dispatch transcript (`conversation.ts`) |
 | `src/browser/context-block.ts` | all three | the block's header and hint lines, and `splitBrowserContext`, which Dispatch's router uses |
+| `src/browser/compose.ts` | Node (native host) | the `mentions` request: completion rows and the address, with Dispatch's own `findMention`/`parseAddress`/`readMentions` |
+| `src/browser/build-id.ts`, `scripts/browser-build.ts` | Node | the build id of the extension's inputs; the build, swapped into `browser/dist` whole |
+| `src/browser/host-files.ts` | Node | the wrapper and host manifests, for `helm browser install` and helmd |
+| `src/daemon/browser-sync/` | helmd | rebuilds dist and rewrites the host files when they are out of date |
 | `src/cli/browser.ts` | CLI | `helm browser install|uninstall|status` |
 
 **Connection.** No port is opened: Chrome starts the native host `dev.helm.browser` (a
@@ -1958,7 +1964,8 @@ The manifest's `allowed_origins` lists only the pinned extension id.
 
 **Panel ↔ host messages** (`src/browser/messages.ts`, requests carry an `id`): `hello`,
 `match { url }` (the match below, plus `hints`: the candidates as the block names them),
-`conversation { limit? }` (from `dispatch.read`, see below), `send { text, images? }`
+`conversation { limit? }` (from `dispatch.read`, see below), `mentions { text, cursor }` (see
+"Composer"), `send { text, images? }`
 (`dispatch.send`: helmd's hosted Dispatch gets it as the user's message, exactly as the Helm app
 sends it), `subscribe` (then `{ push: "event" }` for `captain.reply`, and `{ push: "status" }`
 when helmd drops or returns). Like the app, sending fails while Dispatch is open in a terminal
@@ -2037,6 +2044,55 @@ Dispatch's own assistant text until the user's next message. The panel folds the
 context". A pushed `captain.reply` to one of those message ids shows at once; while a reply is
 awaited (up to 10 minutes) the panel re-reads the transcript, so Dispatch's own replies and the
 label appear without a push.
+
+**Composer.** The panel's input follows the Helm app's and the terminal Dispatch's composer. Typing
+`@` at the start of the message (or after a space, as Dispatch's `findMention` reads it) asks the
+host for `mentions { text, cursor }`; the host lists captains (`captain.list`, cached 5 s) and
+answers with the same rows Dispatch's popup shows: `@handle`, the purpose line, archived captains
+marked, and a "Create captain “x”" row when nothing matches exactly. ↑/↓ move, Tab or Enter accepts,
+Esc closes. Accepting writes `@handle ` (the alias, else the id, then a space), the exact token
+Dispatch's `parseAddress` reads as an address, so the router sends the message to that captain
+without asking the classifier; the hint in the `[browser]` block does not override it. The same
+reply carries the address of the whole text, shown under the field as in the app: `→ Docs`,
+`creates captain “x”`, `@x is archived: /captain unarchive it first`, `matches a, b: Helm will ask
+which` or `mentions A, B: Dispatch decides`.
+Enter sends, ⇧↵/⌥↵ insert a newline (⌘↵ also sends). ↑ in an empty field (or on the first line
+while walking) recalls earlier messages, ↓ walks forward; the last 100 are kept in
+`chrome.storage.local`, with the draft (text and picked elements, per tab URL). A pasted image is
+added as a thumbnail and sent with the message, like a screenshot. A message starting with `/`
+(`/captain list`, `/to …`) goes to Dispatch as typed, without the `[browser]` block, so Dispatch
+runs the command. Skipped: the Helm app's drop of image files (the side panel gets drops from the
+page, not files) and Dispatch's `!queue`/`!steer` prefixes, which only make sense from the
+terminal.
+
+**Updates.** The extension is loaded unpacked from `browser/dist` of the checkout, so an update is
+"rebuild dist, then make Chrome reload it". Both happen without the user:
+
+1. *Build id.* `scripts/browser-build.ts` hashes everything a build reads (the TypeScript sources,
+   the static files, the manifest, the build script) into a 12-character build id
+   (`src/browser/build-id.ts`). It is baked into the bundles (`HELM_BUILD_ID`), added to the
+   manifest's `version_name` (`0.1.0 (3f2a…)`, visible on `chrome://extensions`), and written to
+   `dist/build.json`. Each build is made in a sibling directory and renamed over `dist` in one
+   step, so Chrome never reads a half-written build.
+2. *Rebuild.* helmd's `browser-sync` plugin, when helmd runs from a checkout with `dev.liveReload`
+   on and `browser/dist` was built once (the extension is in use), hashes the inputs every 3 s.
+   When they differ from `dist/build.json` and stayed the same over one more poll (an edit, merge
+   or checkout has settled), it runs the build. A failed build is logged and retried only after
+   the sources change again. Since helmd restarts after a merge (live reload), its start also
+   catches a dist left stale while it was down. At start it also rewrites the native host's
+   wrapper and manifests (`syncHostFiles`) when this Helm would write them differently, and only
+   if `helm browser install` ran before.
+3. *Reload.* The service worker fetches its own `/build.json` (an unpacked extension's files are
+   read from disk) at start, every minute (`chrome.alarms`) and when the last panel closes, and
+   compares it with its `HELM_BUILD_ID`. When they differ and no panel is open it calls
+   `chrome.runtime.reload()`. With a panel open it does not (a reload closes the panel): it tells
+   the panel, which says a new version is ready with **Reload now**; the reload happens on
+   that click or when the panel closes. Before reloading it stores `{ from, to }`; the reopened
+   panel shows "Helm extension updated (from → to)" once and restores the draft from storage.
+
+Chrome disables an unpacked extension that reloads itself unless Developer mode is on, which it
+must be to load one unpacked anyway (`browser:e2e` turns it on in its profile). `helm browser
+install` still exists for the first install and as a fallback (it builds and registers too).
 
 **Not in the first version:** Firefox; a store-published extension; screenshots of one element;
 network errors; streaming partial replies; answering needs-you items from the panel.

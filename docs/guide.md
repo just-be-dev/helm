@@ -2087,7 +2087,7 @@ at: point at elements, say what should change, and Dispatch sends it to the capt
 page. The captain gets the URL, the elements' selectors, text, styles and source location, and the
 page's recent console errors.
 
-**Install** (once, and again after `git pull`):
+**Install** (once):
 
 ```sh
 helm browser install
@@ -2096,13 +2096,26 @@ helm browser install
 It registers the native messaging host `dev.helm.browser` with every Chromium browser it finds
 (Chrome always), builds the extension into `browser/dist` of the Helm checkout, and prints the
 steps: open `chrome://extensions`, turn on Developer mode, **Load unpacked** →
-`<checkout>/browser/dist`. The extension's id is always `kekaopemlgfhfhmdakkmhfgiaeimkebj`. After
-an update press reload on its card. `helm browser status` shows what is registered;
-`helm browser uninstall` removes it (remove the extension at `chrome://extensions`).
+`<checkout>/browser/dist`. The extension's id is always `kekaopemlgfhfhmdakkmhfgiaeimkebj`.
+`helm browser status` shows what is registered; `helm browser uninstall` removes it (remove the
+extension at `chrome://extensions`).
+
+**Updates are automatic.** When the extension's sources change in the checkout helmd runs from (a
+merge, a `git pull`, an edit) and [live reload](#live-reload) is on, helmd rebuilds `browser/dist`
+within a few seconds, and the extension reloads itself within a minute. If the side panel is open
+it waits: the panel says a new version is ready, with **Reload now**, or it reloads when you
+close the panel. Your draft survives, and the panel says "Helm extension updated". helmd also keeps
+the native host registration current. `chrome://extensions` shows the build id in the version
+(`0.1.0 (3f2a…)`). As a fallback (live reload off, or helmd not running from a checkout), run
+`helm browser install` and press reload on the extension's card.
 
 **Use.** Pin Helm from the puzzle menu and click it to open the side panel. **⌖ Pick elements**
 lets you click elements on the page (click again to unpick, Enter to finish, Esc to cancel); they
-show as pills above the input. **⌘↵** sends. Every message goes to Dispatch as yours, like one
+show as pills above the input. **Enter** sends (⇧↵ for a new line). The input works like Dispatch's:
+type `@` for a list of captains (↑↓, Tab or Enter to pick, Esc to close); `@docs ` at the start
+sends the message to Docs whatever the page is, and the line under the input says where it will
+go (`→ Docs`). ↑ in an empty input recalls earlier messages, a pasted image goes along with the
+message, and `/captain list` or other Dispatch commands run as in the app. Every message goes to Dispatch as yours, like one
 typed in the Helm app, and Dispatch's router sends it on; you never pick a captain. The panel shows
 your message with where it went ("→ Acme site") and the reply, from the captain or from Dispatch.
 

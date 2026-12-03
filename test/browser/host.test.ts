@@ -203,6 +203,20 @@ describe("native host bridge to helmd", () => {
 			assert.equal(unknown.captainId, undefined);
 			assert.deepEqual(unknown.hints, []);
 
+			type Mentions = {
+				query?: string;
+				rows: Array<{ handle: string }>;
+				address?: { kind: string; captainId?: string };
+			};
+			const all = (await host.call("mentions", { text: "@" })).result as Mentions;
+			assert.equal(all.query, "");
+			assert.deepEqual(all.rows.map((r) => r.handle).sort(), ["other", "site"]);
+			const typed = (await host.call("mentions", { text: "@si fix", cursor: 3 })).result as Mentions;
+			assert.equal(typed.rows[0]?.handle, "site");
+			const addressed = (await host.call("mentions", { text: "@site fix" })).result as Mentions;
+			assert.equal(addressed.query, undefined);
+			assert.deepEqual(addressed.address, { kind: "match", captainId: "site", name: "Site" });
+
 			assert.deepEqual((await host.call("subscribe")).result, { subscribed: true });
 			const text = [
 				"make the button blue",
