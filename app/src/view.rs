@@ -1558,6 +1558,11 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         head = head.child(live);
     }
     body = body.child(head);
+    // The captain's own thread (state, cost, last reply) right under the header: the first thing
+    // to read. Crew threads keep their list at the bottom.
+    if let Some(d) = detail {
+        body = body.child(col().key("captain-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
+    }
     if let Some(c) = digest {
         let dg = &c.digest;
         if !dg.headline.is_empty() {
@@ -1585,16 +1590,13 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         body = body.child(files);
     }
 
-    // With tasks, crew threads are reached through their task rows: the list keeps the captain's
-    // own thread and any crew thread without a task.
+    // With tasks, crew threads are reached through their task rows: the list keeps any crew
+    // thread without a task.
     let tasks = s.tasks.by_captain.get(id);
-    let mut threads: Vec<&Thread> = Vec::new();
-    if let Some(d) = detail {
-        threads.push(&d.thread);
-        threads.extend(d.crew_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))));
-    }
+    let threads: Vec<&Thread> =
+        detail.map(|d| d.crew_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))).collect()).unwrap_or_default();
     if !threads.is_empty() {
-        let title = if tasks.is_some() && threads.len() == 1 { "Captain thread".to_string() } else { format!("Threads ({})", threads.len()) };
+        let title = format!("Crew threads ({})", threads.len());
         let mut list = col().key("threads").gap(6.0).child(label(k, &title));
         for t in threads {
             list = list.child(thread_row(s, k, t));
