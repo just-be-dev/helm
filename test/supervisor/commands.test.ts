@@ -202,7 +202,7 @@ describe("proposed commands: helmd", () => {
 
 		const digest = h.ctx.store.getDigest("board");
 		assert.equal(digest.needsYou.length, 0, "resolved by itself");
-		assert.equal(digest.done[0]?.id, item.id);
+		assert.ok(!digest.done.some((i) => i.id === item.id), "a finished command card does not go to done");
 		const history = await h.client.request("needsYou.history", { captainId: "board" });
 		const record = history.records.find((r) => r.itemId === item.id);
 		assert.equal(record?.outcome, "resolved");
@@ -294,6 +294,7 @@ describe("proposed commands: helmd", () => {
 		assert.equal(captainId, "board");
 		assert.equal(item.threadId, thread.id, "the card names the crew thread");
 		assert.equal(item.command?.proposedBy, thread.id);
+		assert.equal(item.source?.threadId, thread.id, "the card links to the proposing conversation");
 		const { command } = await app.request("command.run", { itemId: item.id, command: "gh auth login" });
 		writeFileSync(join(command.run!.resultDir, "exit"), "0");
 		await waitFor(() => receivedBy(world, /gh auth login/), 3000);

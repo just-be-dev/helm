@@ -4,6 +4,8 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { checkNeedsYouAnswer } from "../../src/daemon/supervisor/handlers.ts";
 import { needsYouAnswerMessage } from "../../src/daemon/supervisor/messages.ts";
@@ -12,6 +14,7 @@ import {
 	ErrorCode,
 	type HelmError,
 	indexRecords,
+	NEEDS_YOU_CONTEXT_MAX,
 	type NeedsYouRecord,
 	needsYouItemState,
 } from "../../src/protocol/index.ts";
@@ -91,6 +94,43 @@ describe("needs-you answers: pure parts", () => {
 		assert.equal(ok?.askedAt, "2026-01-01T00:00:00Z");
 		assert.equal(fresh?.askedAt, "2026-01-02T00:00:00Z");
 	});
+
+	it("keeps context and source across a digest replacement; new and reworded items get the new source", () => {
+		const first = { threadId: "board-captain", entryId: "e1" };
+		const prev = normalizeDigest(
+			{
+				headline: "h",
+				needsYou: [
+					{ id: "db", text: "Which migration?", context: "Why it matters.", source: first } as never,
+					{ id: "ok", text: "Approve?", source: first } as never,
+				],
+			},
+			"2026-01-01T00:00:00Z",
+		);
+		assert.deepEqual(prev.needsYou[0]?.source, first, "a stored digest keeps the source");
+		assert.equal(prev.needsYou[0]?.context, "Why it matters.");
+		const later = { threadId: "board-captain", entryId: "e9" };
+		const next = normalizeDigest(
+			{
+				headline: "h",
+				needsYou: [
+					{ id: "db", text: "Which migration?", source: { threadId: "forged" } } as never,
+					{ id: "ok", text: "Approve the plan?", context: "New context." },
+					{ id: "new", text: "New one" },
+				],
+			},
+			"2026-01-02T00:00:00Z",
+			prev,
+			later,
+		);
+		const [db, ok, fresh] = next.needsYou;
+		assert.deepEqual(db?.source, first, "unchanged: where it was first asked; input sources are ignored");
+		assert.equal(db?.context, "Why it matters.", "context kept when the input leaves it out");
+		assert.deepEqual(ok?.source, later, "reworded: asked again");
+		assert.equal(ok?.context, "New context.");
+		assert.deepEqual(fresh?.source, later);
+		assert.equal(fresh?.context, undefined);
+	});
 });
 
 describe("needs-you answers: helmd", () => {
@@ -164,14 +204,91 @@ describe("needs-you answers: helmd", () => {
 		assert.equal(kept.digest.needsYou[0]?.answer?.option, "Blue/green");
 		assert.equal(kept.digest.needsYou[0]?.options?.length, 2);
 
-		// Resolved: gone from needsYou, into done.
+		// Resolved: gone from needsYou, and not into done (done holds outcomes).
 		const resolved = await captain.request("digest.needsYou", { resolve: "db" });
 		assert.equal(resolved.digest.needsYou.length, 0);
-		assert.equal(resolved.digest.done[0]?.id, "db");
+		assert.equal(resolved.digest.done.length, 0);
 		await assert.rejects(
 			h.client.request("needsYou.answer", { itemId: "db", text: "again" }),
 			isCode(ErrorCode.NotFound),
 		);
+	});
+
+	it("stores context and a recommended option, and records the thread and entry that added the item", async () => {
+		const world = new FakePiWorld();
+		const { h, captain } = await bootBoard(world);
+		const sessionFile = h.supervisor.thread("board-captain").sessionFile;
+		mkdirSync(dirname(sessionFile), { recursive: true });
+		const entries = [
+			{ type: "session", id: "s0" },
+			{ type: "message", id: "u1", message: { role: "user", content: "what about Done?" } },
+			{ type: "message", id: "a1", message: { role: "assistant", content: [{ type: "text", text: "Options…" }] } },
+			{ type: "thinking_level_change", id: "t1" },
+		];
+		writeFileSync(sessionFile, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+
+		const context = "The Done section repeats Tasks.\n\nI recommend **Outcomes only**.";
+		const added = await captain.request("digest.needsYou", {
+			add: {
+				id: "done",
+				text: "Captain view's Done section: keep or collapse?",
+				context: `${context}\n\n`,
+				options: [
+					{ label: "Outcomes only", description: "Keep it, retitle it", recommended: true },
+					{ label: "Collapse it", recommended: false },
+				],
+			},
+		});
+		const item = added.digest.needsYou.find((i) => i.id === "done");
+		assert.equal(item?.context, context);
+		assert.deepEqual(item?.options, [
+			{ label: "Outcomes only", description: "Keep it, retitle it", recommended: true },
+			{ label: "Collapse it" },
+		]);
+		assert.deepEqual(item?.source, { threadId: "board-captain", entryId: "a1" }, "the newest message entry");
+
+		// A whole digest from the captain records it for its new items too.
+		const set = await captain.request("digest.set", {
+			digest: {
+				headline: "h",
+				needsYou: [
+					{ id: "done", text: item?.text ?? "" },
+					{ id: "x", text: "Other?" },
+				],
+			},
+		});
+		assert.deepEqual(set.digest.needsYou[0]?.source, item?.source);
+		assert.equal(set.digest.needsYou[0]?.context, context, "kept when left out");
+		assert.deepEqual(set.digest.needsYou[1]?.source, { threadId: "board-captain", entryId: "a1" });
+
+		// The user's own connection (CLI, app) has no thread: no source.
+		const cli = await h.client.request("digest.needsYou", {
+			captainId: "board",
+			add: { id: "cli", text: "From the CLI" },
+		});
+		assert.equal(cli.digest.needsYou.find((i) => i.id === "cli")?.source, undefined);
+
+		for (const [add, pattern] of [
+			[{ text: "x", context: 3 }, /context/],
+			[{ text: "x", context: "y".repeat(NEEDS_YOU_CONTEXT_MAX + 1) }, /context is longer than/],
+			[
+				{
+					text: "x",
+					options: [
+						{ label: "A", recommended: true },
+						{ label: "B", recommended: true },
+					],
+				},
+				/recommend at most one option/,
+			],
+			[{ text: "x", options: [{ label: "A", recommended: "yes" }] }, /recommended/],
+		] as const) {
+			await assert.rejects(captain.request("digest.needsYou", { add: add as never }), (e: HelmError) => {
+				assert.equal(e.code, ErrorCode.InvalidParams);
+				assert.match(e.message, pattern);
+				return true;
+			});
+		}
 	});
 
 	it("validates options on add and answers against the item", async () => {

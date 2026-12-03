@@ -9,6 +9,7 @@ import { buildCaptainPrompt, CAPTAIN_RULES_SECTION, CAPTAIN_SECTION } from "../.
 import { loadSelfFromFiles } from "../../src/extension/captain/self.ts";
 import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/captain/tools.ts";
 import { notImplemented } from "../../src/protocol/errors.ts";
+import { NEEDS_YOU_CONTEXT_MAX } from "../../src/protocol/model.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
 import { grow, sessionWithModel, templateSummary, tick } from "../compaction/helpers.ts";
 import { waitFor } from "../helpers.ts";
@@ -340,7 +341,7 @@ describe("captain module", () => {
 		assert.deepEqual(after.needsYou, digest.needsYou);
 	});
 
-	it("task_update digest: true adds the outcome to the done list", async () => {
+	it("task_update done with an outcome does not touch the digest (the outcome is the done line)", async () => {
 		const task = {
 			id: "board-1",
 			captainId: "board",
@@ -362,24 +363,14 @@ describe("captain module", () => {
 			api.pi,
 			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-captain" }),
 		);
-		await assert.rejects(
-			runTool(api.tools, "task_update", { taskId: "board-1", status: "cancelled", digest: true }),
-			/needs status "done" and an `outcome`/,
-		);
 		const { text } = await runTool(api.tools, "task_update", {
 			taskId: "board-1",
 			status: "done",
 			outcome: "Flake fixed (merged)",
-			digest: true,
 		});
-		assert.deepEqual(helm.calls.at(-1)?.params, {
-			captainId: "board",
-			add: { text: "Flake fixed (merged)", threadId: "board-1" },
-		});
-		assert.match(
-			text,
-			/is done\.\nAdded to your digest's done list \(\S+\)\. Digest: needs you \d+, in progress \d+, done \d+\.$/,
-		);
+		assert.equal(helm.calls.at(-1)?.method, "task.update");
+		assert.ok(!helm.calls.some((c) => c.method === "digest.done"));
+		assert.equal(text, 'Task board-1 "Fix flaky e2e" is done.');
 	});
 
 	it("notes appends to and reads the Drive's NOTES.md, by section or tail", async () => {
@@ -464,6 +455,28 @@ describe("captain module", () => {
 		await assert.rejects(
 			runTool(api.tools, "needs_you", { action: "add", text: "x", allowText: false }),
 			/allowText: false needs `options`/,
+		);
+	});
+
+	it("needs_you passes context and a recommended option, trimmed, and refuses a context over the limit", async () => {
+		const options = [
+			{ label: "Outcomes only", description: "Keep it, retitle it 'Recent outcomes'", recommended: true },
+			{ label: "Collapse it" },
+		];
+		const context = "The Done section repeats Tasks.\n\nI recommend **Outcomes only**.";
+		await runTool(api.tools, "needs_you", {
+			action: "add",
+			text: "Captain view's Done section: keep or collapse?",
+			context: `  ${context}\n`,
+			options,
+		});
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			captainId: "board",
+			add: { text: "Captain view's Done section: keep or collapse?", context, options },
+		});
+		await assert.rejects(
+			runTool(api.tools, "needs_you", { action: "add", text: "x", context: "y".repeat(NEEDS_YOU_CONTEXT_MAX + 1) }),
+			/context is \d+ characters; the limit is/,
 		);
 	});
 

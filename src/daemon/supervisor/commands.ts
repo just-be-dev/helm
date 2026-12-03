@@ -33,7 +33,7 @@ import { newDigestItemId } from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
 import { expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
-import type { Digests } from "./digests.ts";
+import { askedFrom, type Digests } from "./digests.ts";
 import { errorMessage } from "./util.ts";
 
 export interface CommandParts {
@@ -318,6 +318,8 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 			command,
 		};
 		if (thread.role === "crew") item.threadId = thread.id;
+		const source = askedFrom(ctx, thread.id);
+		if (source) item.source = source;
 		const digest = digests.addCommandItem(captain.id, item);
 		const stored = digest.needsYou.find((i) => i.id === item.id) ?? item;
 		publish(captain.id, stored, "proposed");

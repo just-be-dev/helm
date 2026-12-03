@@ -25,6 +25,7 @@ import type { HelmEvent } from "../../protocol/events.ts";
 import type { RoutingSuggestParams, RoutingSuggestResult } from "../../protocol/methods.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR, type RoutingSuggestionRecord } from "../../protocol/model.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { recentOutcomes } from "../../store/digest.ts";
 import { errorMessage } from "../supervisor/util.ts";
 import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
 import {
@@ -126,7 +127,8 @@ export class Router {
 				name: c.name,
 				purpose: c.purpose,
 				needsYou: digest.needsYou.map((i) => i.text),
-				done: digest.done.map((i) => i.text), // newest first
+				// Done tasks' outcomes, then outcomes without a task; newest first.
+				done: recentOutcomes(store.listTasks({ captainId: c.id }), digest.done).map((i) => i.text),
 			};
 			if (c.alias) p.alias = c.alias;
 			if (digest.headline) p.headline = digest.headline;

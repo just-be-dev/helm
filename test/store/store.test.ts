@@ -12,6 +12,8 @@ import {
 	loadConfig,
 	normalizeDigest,
 	RoutingLog,
+	recentOutcomes,
+	renderCaptainDigest,
 	readJson,
 	renderGlobalDigest,
 	resolveHelmHome,
@@ -102,6 +104,28 @@ describe("HelmStore", () => {
 		assert.equal(reloaded.allocateThreadId("board"), "board-3");
 		assert.equal(reloaded.allocateCaptainId("Board"), "board-2");
 		assert.equal(reloaded.getThread("board-1")?.sessionFile, join(cp.sessionsDir, "board-1.jsonl"));
+	});
+
+	it("drops resolved needs-you items from an older digest.json's done list on load", () => {
+		const paths = helmPaths(home, testEnv(home));
+		const store = new HelmStore(paths);
+		store.createCaptain(makeCaptain("board"));
+		const digest = {
+			headline: "h",
+			needsYou: [],
+			inProgress: [],
+			done: [
+				{ id: "q", text: "Merge it?", answer: { text: "yes", answeredAt: "t", messageId: "a-1" } },
+				{ id: "o", text: "Deployed docs" },
+			],
+			updatedAt: "t",
+		};
+		writeJsonAtomic(store.captainPaths("board").digestJson, digest);
+		const again = new HelmStore(paths);
+		assert.deepEqual(
+			again.getDigest("board").done.map((i) => i.id),
+			["o"],
+		);
 	});
 
 	it("marks running threads interrupted", () => {
@@ -314,5 +338,44 @@ describe("digest helpers", () => {
 		assert.match(renderGlobalDigest([]), /0 captains/);
 		assert.equal(slugify("Warp Agent — Codemode!"), "warp-agent-codemode");
 		assert.equal(slugify("!!!"), "x");
+	});
+
+	it("keeps resolved needs-you items and command cards out of done (older files had them)", () => {
+		const answer = { option: "Yes", answeredAt: "t", messageId: "a-1", delivered: true };
+		const d = normalizeDigest({
+			headline: "h",
+			done: [
+				{ id: "q", text: "Merge it?", answer },
+				{ id: "c", text: "Run it", command: { command: "ls", why: "w", proposedAt: "t" } },
+				{ id: "o", text: "Deployed docs" },
+			],
+		} as never);
+		assert.deepEqual(
+			d.done.map((i) => i.id),
+			["o"],
+		);
+	});
+
+	it("recent outcomes: done tasks' outcomes newest first, then outcomes without a task", () => {
+		const task = (id: string, status: string, endedAt: string, outcome?: string) =>
+			({ id, title: `T${id}`, status, endedAt, ...(outcome ? { outcome } : {}) }) as never;
+		const tasks = [
+			task("b-1", "done", "2026-12-01T00:00:00Z", "Old"),
+			task("b-2", "done", "2026-12-03T00:00:00Z", "New"),
+			task("b-3", "cancelled", "2026-12-04T00:00:00Z", "Not needed"),
+			task("b-4", "done", "2026-12-05T00:00:00Z"),
+		];
+		const done = [
+			{ id: "x", text: "Tb-2 merged", threadId: "b-2" },
+			{ id: "y", text: "Deployed docs" },
+		];
+		assert.deepEqual(
+			recentOutcomes(tasks, done).map((i) => i.text),
+			["Tb-2: New", "Tb-1: Old", "Deployed docs"],
+		);
+		assert.equal(recentOutcomes(tasks, done, 1).length, 1);
+		const md = renderCaptainDigest("Board", normalizeDigest({ headline: "h", done }), tasks);
+		assert.match(md, /## Recently done\n\n- Tb-2: New \(`b-2`\)\n- Tb-1: Old \(`b-1`\)\n- Deployed docs\n/);
+		assert.doesNotMatch(md, /## Done/);
 	});
 });

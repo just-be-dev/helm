@@ -326,12 +326,12 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
         let n = t.dependents.len();
         meta = meta.child(ui::line(text(format!("{n} waiting on it")).font(k.ty.small).color(k.c.text_faint)));
     }
-    let sub = t
-        .thread
-        .as_ref()
-        .and_then(|th| th.needs.clone().or_else(|| th.error.clone()))
-        .or_else(|| task.outcome.clone())
-        .filter(|s| !s.trim().is_empty());
+    // A finished task's line is its outcome (the captain's done line); an open one's, what its
+    // thread waits for or why it failed.
+    let ended = matches!(t.phase.as_str(), "done" | "cancelled");
+    let outcome = task.outcome.clone().filter(|o| !o.trim().is_empty());
+    let live = t.thread.as_ref().and_then(|th| th.needs.clone().or_else(|| th.error.clone())).filter(|s| !s.trim().is_empty());
+    let sub = if ended { outcome.or(live) } else { live.or(outcome) };
     let what = if open_thread { format!("Open thread {}", task.title) } else { format!("Open task {}", task.title) };
     let mut c = col()
         .key(row_key(&task.id))

@@ -92,6 +92,7 @@ export class RecentWork {
 		const missing = this.ctx.store.listCaptains().filter((c) => !this.state(c.id).log.exists());
 		if (missing.length > 0) this.backfill(new Set(missing.map((c) => c.id)));
 		for (const c of this.ctx.store.listCaptains()) this.extractor.seedDigest(c.id, this.ctx.store.getDigest(c.id));
+		this.extractor.seedTasks(this.ctx.store.listTasks());
 	}
 
 	private backfill(ids: Set<string>): void {
