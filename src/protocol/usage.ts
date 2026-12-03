@@ -12,9 +12,13 @@
  * Only the user's connections (dispatch, CLI, the Helm app) may call `usage.summary`.
  */
 
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
+
 /** Time ranges `usage.summary` accepts. Days are helmd's local days; `today` starts at local midnight. */
 export const USAGE_RANGES = ["today", "7d", "30d", "all"] as const;
-export type UsageRange = (typeof USAGE_RANGES)[number];
+export const UsageRange = Schema.Literals(USAGE_RANGES);
+export type UsageRange = typeof UsageRange.Type;
 
 export function isUsageRange(value: unknown): value is UsageRange {
 	return typeof value === "string" && (USAGE_RANGES as readonly string[]).includes(value);
@@ -30,7 +34,8 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
  */
 export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "summary", "classifier"] as const;
-export type UsageRole = (typeof USAGE_ROLES)[number];
+export const UsageRole = Schema.Literals(USAGE_ROLES);
+export type UsageRole = typeof UsageRole.Type;
 
 /**
  * How a model call is paid for, from the credential its provider had in the charter's `auth.json`
@@ -42,122 +47,139 @@ export type UsageRole = (typeof USAGE_ROLES)[number];
  * - `other`: no stored credential (a key from the environment or `models.json`, a local model).
  */
 export const USAGE_BILLING = ["subscription", "api", "other"] as const;
-export type UsageBilling = (typeof USAGE_BILLING)[number];
+export const UsageBilling = Schema.Literals(USAGE_BILLING);
+export type UsageBilling = typeof UsageBilling.Type;
 
 /** Token counts and cost of a group of model calls. */
-export interface UsageTotals {
+export const UsageTotals = MutableStruct({
 	/** Model calls (assistant messages, summaries, classifier calls). */
-	calls: number;
+	calls: Schema.Finite,
 	/** Uncached input tokens. */
-	inputTokens: number;
-	outputTokens: number;
-	cacheReadTokens: number;
-	cacheWriteTokens: number;
+	inputTokens: Schema.Finite,
+	outputTokens: Schema.Finite,
+	cacheReadTokens: Schema.Finite,
+	cacheWriteTokens: Schema.Finite,
 	/** Everything at API prices: real spend and the API-equivalent of subscription calls. */
-	costUsd: number;
+	costUsd: Schema.Finite,
 	/** Part of `costUsd` covered by a subscription (API-equivalent, not billed). Absent from an older helmd. */
-	subscriptionUsd?: number;
+	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 	/** Part of `costUsd` billed at API rates (API keys). Absent from an older helmd. */
-	apiUsd?: number;
-}
+	apiUsd: Schema.optionalKey(Schema.Finite),
+});
+export interface UsageTotals extends Schema.Schema.Type<typeof UsageTotals> {}
 
-export interface UsageByBilling extends UsageTotals {
-	billing: UsageBilling;
-}
+export const UsageByBilling = MutableStruct({
+	...UsageTotals.fields,
+	billing: UsageBilling,
+});
+export interface UsageByBilling extends Schema.Schema.Type<typeof UsageByBilling> {}
 
-export interface UsageByRole extends UsageTotals {
-	role: UsageRole;
-}
+export const UsageByRole = MutableStruct({
+	...UsageTotals.fields,
+	role: UsageRole,
+});
+export interface UsageByRole extends Schema.Schema.Type<typeof UsageByRole> {}
 
-export interface UsageByModel extends UsageTotals {
+export const UsageByModel = MutableStruct({
+	...UsageTotals.fields,
 	/** "provider/id", or "unknown". */
-	model: string;
-}
+	model: Schema.String,
+});
+export interface UsageByModel extends Schema.Schema.Type<typeof UsageByModel> {}
 
-export interface UsageByCaptain extends UsageTotals {
-	captainId: string;
+export const UsageByCaptain = MutableStruct({
+	...UsageTotals.fields,
+	captainId: Schema.String,
 	/** Absent when the captain no longer exists. */
-	name?: string;
-	archived?: boolean;
-}
+	name: Schema.optionalKey(Schema.String),
+	archived: Schema.optionalKey(Schema.Boolean),
+});
+export interface UsageByCaptain extends Schema.Schema.Type<typeof UsageByCaptain> {}
 
-export interface UsageByCharter extends UsageTotals {
+export const UsageByCharter = MutableStruct({
+	...UsageTotals.fields,
 	/** Charter id (`main` for captains without one, Dispatch and its classifier). */
-	charterId: string;
+	charterId: Schema.String,
 	/** Absent when the charter no longer exists. */
-	name?: string;
-}
+	name: Schema.optionalKey(Schema.String),
+});
+export interface UsageByCharter extends Schema.Schema.Type<typeof UsageByCharter> {}
 
-export interface UsageByThread extends UsageTotals {
-	threadId: string;
-	captainId: string;
-	role: "captain" | "crew";
+export const UsageByThread = MutableStruct({
+	...UsageTotals.fields,
+	threadId: Schema.String,
+	captainId: Schema.String,
+	role: Schema.Literals(["captain", "crew"]),
 	/** Thread name; for a captain's own thread, the captain's name. Absent when the thread is gone. */
-	name?: string;
-	kind?: string;
+	name: Schema.optionalKey(Schema.String),
+	kind: Schema.optionalKey(Schema.String),
 	/** The thread's model now ("provider/id"). */
-	model?: string;
-	state?: string;
-	archived: boolean;
+	model: Schema.optionalKey(Schema.String),
+	state: Schema.optionalKey(Schema.String),
+	archived: Schema.Boolean,
 	/** Part of `costUsd` spent on compaction summaries of this thread. */
-	compactionUsd: number;
-}
+	compactionUsd: Schema.Finite,
+});
+export interface UsageByThread extends Schema.Schema.Type<typeof UsageByThread> {}
 
 /** One bar of the trend: a local day (`YYYY-MM-DD`), or an hour (`YYYY-MM-DDTHH`, local) for `today`. */
-export interface UsageTrendPoint {
-	start: string;
-	costUsd: number;
+export const UsageTrendPoint = MutableStruct({
+	start: Schema.String,
+	costUsd: Schema.Finite,
 	/** Part of `costUsd` covered by a subscription. */
-	subscriptionUsd?: number;
-	calls: number;
-}
+	subscriptionUsd: Schema.optionalKey(Schema.Finite),
+	calls: Schema.Finite,
+});
+export interface UsageTrendPoint extends Schema.Schema.Type<typeof UsageTrendPoint> {}
 
-export interface UsageSummaryParams {
+export const UsageSummaryParams = MutableStruct({
 	/** Default `7d`. */
-	range?: UsageRange;
+	range: Schema.optionalKey(UsageRange),
 	/** Rows of `byThread` (default 20, at most 200). */
-	topThreads?: number;
+	topThreads: Schema.optionalKey(Schema.Finite),
 	/** Restrict to one captain (its threads, its compactions; no Dispatch or classifier). */
-	captainId?: string;
-}
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface UsageSummaryParams extends Schema.Schema.Type<typeof UsageSummaryParams> {}
 
-export interface UsageSummaryResult {
-	range: UsageRange;
+export const UsageSummaryResult = MutableStruct({
+	range: UsageRange,
 	/** ISO start of the range (absent for `all`). */
-	since?: string;
+	since: Schema.optionalKey(Schema.String),
 	/** ISO time the summary was made. */
-	until: string;
-	total: UsageTotals;
+	until: Schema.String,
+	total: UsageTotals,
 	/**
 	 * Share of prompt tokens read from the cache: cacheRead / (input + cacheRead + cacheWrite).
 	 * 0 when there were none.
 	 */
-	cacheReadShare: number;
+	cacheReadShare: Schema.Finite,
 	/** Every billing mode, in `USAGE_BILLING` order (zero rows included). Absent from an older helmd. */
-	byBilling?: UsageByBilling[];
+	byBilling: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByBilling))),
 	/** Every role, in `USAGE_ROLES` order (zero rows included). */
-	byRole: UsageByRole[];
+	byRole: Schema.mutable(Schema.Array(UsageByRole)),
 	/** By cost, highest first. */
-	byModel: UsageByModel[];
+	byModel: Schema.mutable(Schema.Array(UsageByModel)),
 	/** By cost, highest first. */
-	byCaptain: UsageByCaptain[];
+	byCaptain: Schema.mutable(Schema.Array(UsageByCaptain)),
 	/**
 	 * By cost, highest first: each captain's usage under the charter it sails under now (a captain
 	 * moved to another charter counts there for its whole history). Absent from an older helmd.
 	 */
-	byCharter?: UsageByCharter[];
+	byCharter: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByCharter))),
 	/** The top threads by cost, highest first (`topThreads`). */
-	byThread: UsageByThread[];
+	byThread: Schema.mutable(Schema.Array(UsageByThread)),
 	/** Threads with any usage in the range (`byThread` may be cut short). */
-	threadCount: number;
+	threadCount: Schema.Finite,
 	/** Hours for `today`, days otherwise (zero-filled, oldest first). */
-	trendUnit: "hour" | "day";
-	trend: UsageTrendPoint[];
+	trendUnit: Schema.Literals(["hour", "day"]),
+	trend: Schema.mutable(Schema.Array(UsageTrendPoint)),
 	/** ISO time of the oldest usage the ledger holds (absent when empty). */
-	firstAt?: string;
+	firstAt: Schema.optionalKey(Schema.String),
 	/** What the numbers do not include, in plain words. */
-	notes: string[];
-}
+	notes: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface UsageSummaryResult extends Schema.Schema.Type<typeof UsageSummaryResult> {}
 
 export function emptyUsageTotals(): UsageTotals {
 	return {
@@ -227,13 +249,14 @@ const padEnd = (s: string, n: number): string => (s.length >= n ? s : s + " ".re
 const padStart = (s: string, n: number): string => (s.length >= n ? s : " ".repeat(n - s.length) + s);
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export interface UsageTextOptions {
+export const UsageTextOptions = MutableStruct({
 	/** Rows of the captain and thread lists (default 5 and 10). */
-	captains?: number;
-	threads?: number;
+	captains: Schema.optionalKey(Schema.Finite),
+	threads: Schema.optionalKey(Schema.Finite),
 	/** Leave out the by-day bars (Dispatch's compact /costs). */
-	trend?: boolean;
-}
+	trend: Schema.optionalKey(Schema.Boolean),
+});
+export interface UsageTextOptions extends Schema.Schema.Type<typeof UsageTextOptions> {}
 
 /**
  * "billed at API rates: $1.20 · API-equivalent, covered by subscription: $4.87 · other: $0.10":
@@ -342,46 +365,56 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 // ---------------------------------------------------------------- subscription limits (usage.limits)
 
 /** One rate-limit window of a subscription: how much of it is used and when it starts over. */
-export interface SubscriptionWindow {
+export const SubscriptionWindow = MutableStruct({
 	/** `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, … (the provider's names). */
-	id: string;
+	id: Schema.String,
 	/** "5-hour", "weekly", "weekly (Opus)". */
-	label: string;
+	label: Schema.String,
 	/** Used, 0–100. Left is `100 - utilization`. */
-	utilization: number;
+	utilization: Schema.Finite,
 	/** When the window starts over (ISO); absent when the provider gives none. */
-	resetsAt?: string;
-}
+	resetsAt: Schema.optionalKey(Schema.String),
+});
+export interface SubscriptionWindow extends Schema.Schema.Type<typeof SubscriptionWindow> {}
 
 /** The limits of one subscription login (a Claude Pro/Max OAuth credential in a charter's auth.json). */
-export interface SubscriptionLimits {
-	charterId: string;
-	charterName?: string;
+export const SubscriptionLimits = MutableStruct({
+	charterId: Schema.String,
+	charterName: Schema.optionalKey(Schema.String),
 	/** Pi's provider id of the credential (`anthropic`, `pi-sub-anthropic`, …). */
-	provider: string;
+	provider: Schema.String,
 	/** `claude`: the only subscription Helm can read limits of today. */
-	service: "claude";
+	service: Schema.Literal("claude"),
 	/** The login's account email, when auth.json records it. */
-	account?: string;
+	account: Schema.optionalKey(Schema.String),
 	/** `ok`: windows filled in. `expired`: the access token expired (Pi refreshes it the next time a model call uses it). `error`: the request failed. */
-	status: "ok" | "expired" | "error";
-	error?: string;
+	status: Schema.Literals(["ok", "expired", "error"]),
+	error: Schema.optionalKey(Schema.String),
 	/** Active windows, shortest first. */
-	windows: SubscriptionWindow[];
+	windows: Schema.mutable(Schema.Array(SubscriptionWindow)),
 	/** Pay-as-you-go credits past the plan limits, when enabled. */
-	extraUsage?: { usedUsd: number; limitUsd: number; utilization: number };
+	extraUsage: Schema.optionalKey(
+		MutableStruct({
+			usedUsd: Schema.Finite,
+			limitUsd: Schema.Finite,
+			utilization: Schema.Finite,
+		}),
+	),
 	/** When the numbers were fetched (ISO). */
-	fetchedAt: string;
-}
+	fetchedAt: Schema.String,
+});
+export interface SubscriptionLimits extends Schema.Schema.Type<typeof SubscriptionLimits> {}
 
-export interface UsageLimitsParams {
+export const UsageLimitsParams = MutableStruct({
 	/** Skip the cache (default: answers up to a minute old are reused). */
-	refresh?: boolean;
-}
+	refresh: Schema.optionalKey(Schema.Boolean),
+});
+export interface UsageLimitsParams extends Schema.Schema.Type<typeof UsageLimitsParams> {}
 
-export interface UsageLimitsResult {
-	logins: SubscriptionLimits[];
-}
+export const UsageLimitsResult = MutableStruct({
+	logins: Schema.mutable(Schema.Array(SubscriptionLimits)),
+});
+export interface UsageLimitsResult extends Schema.Schema.Type<typeof UsageLimitsResult> {}
 
 /** "in 3h 20m", "in 2d 4h", "now". */
 export function formatResetIn(resetsAt: string | undefined, now: number = Date.now()): string {

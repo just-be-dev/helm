@@ -41,13 +41,28 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 ## Dependencies
 
 - `src/protocol`, `src/store`, `src/pi-child`, `src/daemon`, `src/client`: **Node built-ins
-  only at runtime.** helmd and the CLI start outside Pi, where Pi's packages are not
-  guaranteed to resolve. `import type` from `@earendil-works/pi-coding-agent` is fine (erased).
+  and `effect` only at runtime.** helmd and the CLI start outside Pi, where Pi's packages are
+  not guaranteed to resolve; `effect` is a regular `dependency`. Import it by module
+  (`import * as Schema from "effect/Schema"`), not from the `effect` barrel. `import type` from `@earendil-works/pi-coding-agent` is fine (erased).
 - `src/extension/**` runs inside Pi and may import `@earendil-works/pi-coding-agent`,
   `@earendil-works/pi-ai`, `@earendil-works/pi-tui`, and `typebox` at runtime. These are
   `peerDependencies` (Pi provides them; never add them to `dependencies`) and devDependencies
   pinned to Pi 1.5.2 for types.
 - Adding any other dependency needs a reason in the commit message. Keep them few.
+
+## Protocol schemas
+
+- Every shape in `src/protocol/` that crosses a process boundary is an Effect Schema with its
+  type derived from it: `export const Thread = MutableStruct({...})` plus
+  `export interface Thread extends Schema.Schema.Type<typeof Thread> {}`. Schemas describe the
+  JSON as it is (no transformations), so `JSON.stringify` stays the encoder.
+- Decode at the boundary only (socket lines, files read from `~/.helm`) with `decodeJson` /
+  `decodeJsonOrThrow` from `src/protocol/schema.ts`; the rest of the code is plain TS.
+- Add a field: add it to the schema (`Schema.optionalKey(...)` for new optional fields), run
+  `mise run protocol:json-schema`, and mirror it in `app/src/protocol.rs` if the app reads it.
+  `test/protocol/` fails when the JSON Schema or the Rust mirror is out of date.
+- Protocol modules import each other's schemas at runtime, so keep the import graph acyclic
+  (shared building blocks live in `model.ts`).
 
 ## Module boundaries (do not cross without saying so in your report)
 

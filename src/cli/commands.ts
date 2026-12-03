@@ -5,6 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { formatRead, formatSearch } from "../client/history-format.ts";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
 import { autoCaptainParams } from "../protocol/auto-captain.ts";
@@ -16,6 +17,7 @@ import {
 } from "../protocol/captain-settings.ts";
 import { findCharter } from "../protocol/charters.ts";
 import type { CaptainReplyEvent } from "../protocol/events.ts";
+import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
 import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
 import {
 	DELIVERY_MODES,
@@ -25,8 +27,6 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../protocol/model.ts";
-import { formatRead, formatSearch } from "../client/history-format.ts";
-import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
 import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import {
 	formatCostSplit,

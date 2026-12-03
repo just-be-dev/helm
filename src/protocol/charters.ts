@@ -20,7 +20,11 @@
  * Secret values never leave helmd: results say which providers hold a credential and of what kind.
  */
 
-import type { ModelRef } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { CharterChoice, CharterChoiceBy, type ModelRef } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
+
+export { CharterChoice, CharterChoiceBy };
 
 /** The built-in charter: Pi's own agent directory and its auth.json. */
 export const MAIN_CHARTER_ID = "main";
@@ -46,125 +50,135 @@ export const CHARTER_PROVIDERS = [
 ] as const;
 
 /** A charter as stored in charters.json (no secrets). */
-export interface CharterRecord {
-	id: string;
-	name: string;
+export const CharterRecord = MutableStruct({
+	id: Schema.String,
+	name: Schema.String,
 	/** What it is for ("personal projects", "work at Acme"): what picks it for a new captain. */
-	description?: string;
-	createdAt: string;
-	updatedAt: string;
-}
+	description: Schema.optionalKey(Schema.String),
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
+});
+export interface CharterRecord extends Schema.Schema.Type<typeof CharterRecord> {}
 
 /** One stored credential, described without its value. */
-export interface CharterCredentialStatus {
-	provider: string;
+export const CharterCredentialStatus = MutableStruct({
+	provider: Schema.String,
 	/** `api_key`: a key. `oauth`: a subscription login (`pi auth login`). `other`: a shape Helm does not edit. */
-	kind: "api_key" | "oauth" | "other";
+	kind: Schema.Literals(["api_key", "oauth", "other"]),
 	/** For `oauth`: when the current access token expires (ISO). Pi refreshes it when used. */
-	expiresAt?: string;
+	expiresAt: Schema.optionalKey(Schema.String),
 	/** For `api_key`: the last 4 characters of a key of 16 or more, so the card can say "••••1234". */
-	keyHint?: string;
-}
+	keyHint: Schema.optionalKey(Schema.String),
+});
+export interface CharterCredentialStatus extends Schema.Schema.Type<typeof CharterCredentialStatus> {}
 
 /** A charter as clients see it. */
-export interface CharterInfo extends CharterRecord {
+export const CharterInfo = MutableStruct({
+	...CharterRecord.fields,
 	/** New captains get it when nothing else picks one. Exactly one charter is the default. */
-	default: boolean;
+	default: Schema.Boolean,
 	/** `main`: Pi's own agent directory. */
-	builtin: boolean;
+	builtin: Schema.Boolean,
 	/** The Pi agent directory its children run with (`PI_CODING_AGENT_DIR`). */
-	agentDir: string;
+	agentDir: Schema.String,
 	/** Credentials stored in its auth.json, without values. */
-	credentials: CharterCredentialStatus[];
+	credentials: Schema.mutable(Schema.Array(CharterCredentialStatus)),
 	/** Captains (archived included) that sail under it. */
-	captains: string[];
-}
-
-/** How a captain got its charter. */
-export type CharterChoiceBy = "user" | "classifier" | "default";
-
-/** Recorded on the captain: how its charter was chosen and why. */
-export interface CharterChoice {
-	by: CharterChoiceBy;
-	/** Plain words, e.g. "classifier: Personal 0.86 (personal side project)". */
-	reason: string;
-	at: string;
-}
+	captains: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface CharterInfo extends Schema.Schema.Type<typeof CharterInfo> {}
 
 // ---------------------------------------------------------------- methods
 
-export type CharterListParams = Record<string, never>;
-export interface CharterListResult {
-	charters: CharterInfo[];
-	defaultId: string;
-}
+export const CharterListParams = MutableStruct({});
+export type CharterListParams = typeof CharterListParams.Type;
+export const CharterListResult = MutableStruct({
+	charters: Schema.mutable(Schema.Array(CharterInfo)),
+	defaultId: Schema.String,
+});
+export interface CharterListResult extends Schema.Schema.Type<typeof CharterListResult> {}
 
-export interface CharterCreateParams {
-	name: string;
+export const CharterCreateParams = MutableStruct({
+	name: Schema.String,
 	/** Slug; derived from `name` when omitted. */
-	id?: string;
-	description?: string;
+	id: Schema.optionalKey(Schema.String),
+	description: Schema.optionalKey(Schema.String),
 	/** Make it the default. */
-	makeDefault?: boolean;
-}
-export interface CharterCreateResult {
-	charter: CharterInfo;
-}
+	makeDefault: Schema.optionalKey(Schema.Boolean),
+});
+export interface CharterCreateParams extends Schema.Schema.Type<typeof CharterCreateParams> {}
+export const CharterCreateResult = MutableStruct({
+	charter: CharterInfo,
+});
+export interface CharterCreateResult extends Schema.Schema.Type<typeof CharterCreateResult> {}
 
-export interface CharterUpdateParams {
-	charterId: string;
+export const CharterUpdateParams = MutableStruct({
+	charterId: Schema.String,
 	/** `null` (or "") clears the description. */
-	patch: { name?: string; description?: string | null };
-}
-export interface CharterUpdateResult {
-	charter: CharterInfo;
-}
+	patch: MutableStruct({
+		name: Schema.optionalKey(Schema.String),
+		description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	}),
+});
+export interface CharterUpdateParams extends Schema.Schema.Type<typeof CharterUpdateParams> {}
+export const CharterUpdateResult = MutableStruct({
+	charter: CharterInfo,
+});
+export interface CharterUpdateResult extends Schema.Schema.Type<typeof CharterUpdateResult> {}
 
-export interface CharterDeleteParams {
-	charterId: string;
-}
-export interface CharterDeleteResult {
-	deleted: true;
-}
+export const CharterDeleteParams = MutableStruct({
+	charterId: Schema.String,
+});
+export interface CharterDeleteParams extends Schema.Schema.Type<typeof CharterDeleteParams> {}
+export const CharterDeleteResult = MutableStruct({
+	deleted: Schema.Literal(true),
+});
+export interface CharterDeleteResult extends Schema.Schema.Type<typeof CharterDeleteResult> {}
 
-export interface CharterSetDefaultParams {
-	charterId: string;
-}
-export interface CharterSetDefaultResult {
-	charter: CharterInfo;
-}
+export const CharterSetDefaultParams = MutableStruct({
+	charterId: Schema.String,
+});
+export interface CharterSetDefaultParams extends Schema.Schema.Type<typeof CharterSetDefaultParams> {}
+export const CharterSetDefaultResult = MutableStruct({
+	charter: CharterInfo,
+});
+export interface CharterSetDefaultResult extends Schema.Schema.Type<typeof CharterSetDefaultResult> {}
 
-export interface CharterSetCredentialsParams {
-	charterId: string;
+export const CharterSetCredentialsParams = MutableStruct({
+	charterId: Schema.String,
 	/** API keys to store, by provider. Trimmed; an empty value is an error (use `clear`). */
-	set?: Record<string, string>;
+	set: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
 	/** Providers whose stored credential (key or login) is removed. */
-	clear?: string[];
-}
-export interface CharterSetCredentialsResult {
-	charter: CharterInfo;
+	clear: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface CharterSetCredentialsParams extends Schema.Schema.Type<typeof CharterSetCredentialsParams> {}
+export const CharterSetCredentialsResult = MutableStruct({
+	charter: CharterInfo,
 	/** Providers whose stored credential changed. */
-	changed: string[];
-}
+	changed: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface CharterSetCredentialsResult extends Schema.Schema.Type<typeof CharterSetCredentialsResult> {}
 
-export interface CharterLoginParams {
-	charterId: string;
+export const CharterLoginParams = MutableStruct({
+	charterId: Schema.String,
 	/** Default `anthropic`. */
-	provider?: string;
-}
+	provider: Schema.optionalKey(Schema.String),
+});
+export interface CharterLoginParams extends Schema.Schema.Type<typeof CharterLoginParams> {}
 /**
  * What to run in a terminal to log the charter in: Pi's own `pi auth login <provider>` with
  * `env` added (Pi's login needs an interactive terminal, so helmd cannot run it). helmd has
  * prepared the agent directory.
  */
-export interface CharterLoginResult {
-	charter: CharterInfo;
-	provider: string;
+export const CharterLoginResult = MutableStruct({
+	charter: CharterInfo,
+	provider: Schema.String,
 	/** Environment to add (`PI_CODING_AGENT_DIR`; empty for `main`). */
-	env: Record<string, string>;
+	env: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
 	/** Arguments after the pi command. */
-	args: string[];
-}
+	args: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface CharterLoginResult extends Schema.Schema.Type<typeof CharterLoginResult> {}
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -207,10 +221,30 @@ export function captainProviders(captain: { model: ModelRef; crewModels: Record<
  * 2. With more than one charter that has a description, a classifier decides (`classify`).
  * 3. Otherwise the default charter.
  */
-export type CharterDecision =
-	| { kind: "explicit"; charterId: string }
-	| { kind: "classify"; candidates: Array<{ id: string; name: string; description: string }> }
-	| { kind: "default"; charterId: string; reason: string };
+export const CharterDecision = Schema.Union([
+	MutableStruct({
+		kind: Schema.Literal("explicit"),
+		charterId: Schema.String,
+	}),
+	MutableStruct({
+		kind: Schema.Literal("classify"),
+		candidates: Schema.mutable(
+			Schema.Array(
+				MutableStruct({
+					id: Schema.String,
+					name: Schema.String,
+					description: Schema.String,
+				}),
+			),
+		),
+	}),
+	MutableStruct({
+		kind: Schema.Literal("default"),
+		charterId: Schema.String,
+		reason: Schema.String,
+	}),
+]);
+export type CharterDecision = typeof CharterDecision.Type;
 
 export function decideCharter(
 	list: { charters: ReadonlyArray<{ id: string; name: string; description?: string }>; defaultId: string },

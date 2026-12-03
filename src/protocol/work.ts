@@ -5,28 +5,23 @@
  * Each piece links back to the log entries that drove it (the captain's memory and the CLI).
  */
 
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
+
 /** What one work-log entry records. */
-export type WorkLogKind =
-	/** The user asked the captain something (`captain.message`, source `user`). */
-	| "ask"
-	/** The user answered a needs-you item (a `needsYou.answer` delivery). */
-	| "answer"
-	/** A schedule fired a task at the captain. */
-	| "schedule"
-	/** The captain's reply at the end of a turn. */
-	| "reply"
-	/** The captain started a crew thread; `text` is the brief. */
-	| "crew_start"
-	/** A crew thread's turn settled; `text` is its report. */
-	| "crew_report"
-	/** A crew thread was archived, or ended in error. */
-	| "crew_end"
-	/** The captain asked the user something (a needs-you item was added). */
-	| "needs_you"
-	/** A needs-you item left the open list (`outcome`, with the user's answer when there was one). */
-	| "resolved"
-	/** The captain listed something as done in its digest. */
-	| "done";
+export const WorkLogKind = Schema.Literals([
+	"ask",
+	"answer",
+	"schedule",
+	"reply",
+	"crew_start",
+	"crew_report",
+	"crew_end",
+	"needs_you",
+	"resolved",
+	"done",
+]);
+export type WorkLogKind = typeof WorkLogKind.Type;
 
 export const WORK_LOG_KINDS: readonly WorkLogKind[] = [
 	"ask",
@@ -41,31 +36,32 @@ export const WORK_LOG_KINDS: readonly WorkLogKind[] = [
 	"done",
 ];
 
-export interface WorkLogEntry {
+export const WorkLogEntry = MutableStruct({
 	/** `e<seq>` of the event it came from, `e<seq>.<n>` for the n-th entry of one event. */
-	id: string;
+	id: Schema.String,
 	/** Seq of the event it came from. */
-	seq: number;
+	seq: Schema.Finite,
 	/** ISO 8601. */
-	time: string;
-	kind: WorkLogKind;
+	time: Schema.String,
+	kind: WorkLogKind,
 	/** Excerpt (see `WORK_TEXT_MAX`). */
-	text: string;
+	text: Schema.String,
 	/** `captain.message` id (ask, answer, schedule), or the user message a reply answers. */
-	messageId?: string;
-	threadId?: string;
-	threadName?: string;
+	messageId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+	threadName: Schema.optionalKey(Schema.String),
 	/** Needs-you or done item id. */
-	itemId?: string;
+	itemId: Schema.optionalKey(Schema.String),
 	/** Commit hashes named in the text (done items, replies, reports). */
-	commits?: string[];
+	commits: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** Cost of a crew turn (crew_report). */
-	costUsd?: number;
+	costUsd: Schema.optionalKey(Schema.Finite),
 	/** resolved: `resolved` or `dropped`; crew_end: `archived` or `error`. */
-	outcome?: string;
+	outcome: Schema.optionalKey(Schema.String),
 	/** resolved: the user's answer (option or words). */
-	answer?: string;
-}
+	answer: Schema.optionalKey(Schema.String),
+});
+export interface WorkLogEntry extends Schema.Schema.Type<typeof WorkLogEntry> {}
 
 /** Text kept per log entry: requests and briefs longest, reports next, the rest shorter. */
 export const WORK_TEXT_MAX = { ask: 2000, brief: 2000, report: 1200, other: 600 } as const;
@@ -73,78 +69,83 @@ export const WORK_TEXT_MAX = { ask: 2000, brief: 2000, report: 1200, other: 600 
 export const WORK_LOG_MAX = 1000;
 export const WORK_LOG_MAX_DAYS = 30;
 
-export type WorkStatus = "done" | "in_progress" | "waiting" | "abandoned";
+export const WorkStatus = Schema.Literals(["done", "in_progress", "waiting", "abandoned"]);
+export type WorkStatus = typeof WorkStatus.Type;
 export const WORK_STATUSES: readonly WorkStatus[] = ["done", "in_progress", "waiting", "abandoned"];
 
 /** What a piece of work links to; helmd derives these from the log entries the model cited. */
-export interface WorkSources {
+export const WorkSources = MutableStruct({
 	/** Work-log entry ids. */
-	logIds: string[];
+	logIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** User messages (asks and answers). */
-	messageIds: string[];
+	messageIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** Crew threads. */
-	threadIds: string[];
+	threadIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** Needs-you items. */
-	needsYouIds: string[];
-	commits: string[];
-}
-
-/** One piece of work. */
-export interface WorkEntry {
-	/** Stable across summaries: `w-<n>`. */
-	id: string;
-	/** Short, e.g. "Text wrapping in the app". */
-	title: string;
-	/** A few sentences: what was asked and why, what was done, decisions, outcome. */
-	summary: string;
-	status: WorkStatus;
-	/** Commit, branch or state in a few words, e.g. "merged 9a134ec". */
-	outcome?: string;
-	/** Time of the oldest and newest log entry it covers. */
-	startedAt?: string;
-	updatedAt: string;
-	sources: WorkSources;
-	/** Spend of its crew threads (`Thread.usage.costUsd`), when it has any. */
-	costUsd?: number;
-	/** The driving context, in `work.recent` with `context: true` only. */
-	context?: WorkContext;
-}
+	needsYouIds: Schema.mutable(Schema.Array(Schema.String)),
+	commits: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface WorkSources extends Schema.Schema.Type<typeof WorkSources> {}
 
 /** The log entries behind a piece of work, for a view to expand. */
-export interface WorkContext {
+export const WorkContext = MutableStruct({
 	/** The user's requests and answers, oldest first. */
-	asks: WorkLogEntry[];
+	asks: Schema.mutable(Schema.Array(WorkLogEntry)),
 	/** Crew briefs (crew_start), oldest first. */
-	briefs: WorkLogEntry[];
+	briefs: Schema.mutable(Schema.Array(WorkLogEntry)),
 	/** Needs-you items and how they ended. */
-	decisions: WorkLogEntry[];
+	decisions: Schema.mutable(Schema.Array(WorkLogEntry)),
 	/** The newest crew report or captain reply: the outcome as the agents put it. */
-	latest?: WorkLogEntry;
-}
+	latest: Schema.optionalKey(WorkLogEntry),
+});
+export interface WorkContext extends Schema.Schema.Type<typeof WorkContext> {}
 
-export interface WorkSummary {
-	captainId: string;
+/** One piece of work. */
+export const WorkEntry = MutableStruct({
+	/** Stable across summaries: `w-<n>`. */
+	id: Schema.String,
+	/** Short, e.g. "Text wrapping in the app". */
+	title: Schema.String,
+	/** A few sentences: what was asked and why, what was done, decisions, outcome. */
+	summary: Schema.String,
+	status: WorkStatus,
+	/** Commit, branch or state in a few words, e.g. "merged 9a134ec". */
+	outcome: Schema.optionalKey(Schema.String),
+	/** Time of the oldest and newest log entry it covers. */
+	startedAt: Schema.optionalKey(Schema.String),
+	updatedAt: Schema.String,
+	sources: WorkSources,
+	/** Spend of its crew threads (`Thread.usage.costUsd`), when it has any. */
+	costUsd: Schema.optionalKey(Schema.Finite),
+	/** The driving context, in `work.recent` with `context: true` only. */
+	context: Schema.optionalKey(WorkContext),
+});
+export interface WorkEntry extends Schema.Schema.Type<typeof WorkEntry> {}
+
+export const WorkSummary = MutableStruct({
+	captainId: Schema.String,
 	/**
 	 * What the user sees: one short paragraph (2–4 sentences) of what shipped or finished lately, or
 	 * one line saying nothing did. Rewritten by every update; absent in summaries written before it
 	 * existed (helmd writes one on the next update).
 	 */
-	recap?: string;
+	recap: Schema.optionalKey(Schema.String),
 	/** Newest first. At most `recentWork.maxEntries`. The detail behind `recap`. */
-	entries: WorkEntry[];
+	entries: Schema.mutable(Schema.Array(WorkEntry)),
 	/** Older work in one short paragraph ("" when none). */
-	earlier: string;
+	earlier: Schema.String,
 	/** Number of the next new entry id (`w-<n>`), so ids are never reused. */
-	nextId?: number;
+	nextId: Schema.optionalKey(Schema.Finite),
 	/** Seq of the newest log entry folded in. */
-	throughSeq: number;
-	updatedAt: string;
+	throughSeq: Schema.Finite,
+	updatedAt: Schema.String,
 	/** Model that wrote the last update, "provider/id". */
-	model?: string;
+	model: Schema.optionalKey(Schema.String),
 	/** Cost of the last update, and of all updates so far. */
-	lastCostUsd?: number;
-	totalCostUsd?: number;
-}
+	lastCostUsd: Schema.optionalKey(Schema.Finite),
+	totalCostUsd: Schema.optionalKey(Schema.Finite),
+});
+export interface WorkSummary extends Schema.Schema.Type<typeof WorkSummary> {}
 
 /** Limits on what the model may write (helmd cuts longer text). */
 export const WORK_TITLE_MAX = 80;
@@ -153,32 +154,36 @@ export const WORK_OUTCOME_MAX = 80;
 export const WORK_EARLIER_MAX = 1200;
 export const WORK_RECAP_MAX = 600;
 
-export interface WorkRecentParams {
+export const WorkRecentParams = MutableStruct({
 	/** Omit on a captain connection (its own). Required for the user's clients. */
-	captainId?: string;
+	captainId: Schema.optionalKey(Schema.String),
 	/** Fill `WorkEntry.context` from the log. Default false. */
-	context?: boolean;
-}
-export interface WorkRecentResult {
+	context: Schema.optionalKey(Schema.Boolean),
+});
+export interface WorkRecentParams extends Schema.Schema.Type<typeof WorkRecentParams> {}
+export const WorkRecentResult = MutableStruct({
 	/** Undefined until the first summary. */
-	summary?: WorkSummary;
+	summary: Schema.optionalKey(WorkSummary),
 	/** Log entries newer than the summary (not folded in yet). */
-	pending: number;
+	pending: Schema.Finite,
 	/** A summary is being written now. */
-	running: boolean;
+	running: Schema.Boolean,
 	/** The last attempt failed (cleared by the next success). */
-	lastError?: string;
-}
+	lastError: Schema.optionalKey(Schema.String),
+});
+export interface WorkRecentResult extends Schema.Schema.Type<typeof WorkRecentResult> {}
 
-export interface WorkSummarizeParams {
-	captainId?: string;
-}
-export interface WorkSummarizeResult {
+export const WorkSummarizeParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface WorkSummarizeParams extends Schema.Schema.Type<typeof WorkSummarizeParams> {}
+export const WorkSummarizeResult = MutableStruct({
 	/** True when a summary started (or one was already running). */
-	started: boolean;
+	started: Schema.Boolean,
 	/** Why not, when `started` is false (nothing new, turned off). */
-	reason?: string;
-}
+	reason: Schema.optionalKey(Schema.String),
+});
+export interface WorkSummarizeResult extends Schema.Schema.Type<typeof WorkSummarizeResult> {}
 
 // ---------------------------------------------------------------------------- text forms
 

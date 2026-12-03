@@ -9,7 +9,9 @@
  * in its activity strip.
  */
 
-import type { ThreadState } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { ThreadState } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 /** helmd pushes at most one `activity` notification per this many milliseconds per subscriber. */
 export const ACTIVITY_THROTTLE_MS = 1000;
@@ -27,74 +29,83 @@ export const ACTIVITY_SUMMARISING = "summarising context in the background";
 export const ACTIVITY_COMPACTING = "compacting its context";
 
 /** One thing a thread did: a tool call, or a phase like "compacting its context". */
-export interface ActivityStep {
+export const ActivityStep = MutableStruct({
 	/** ISO time it started. */
-	at: string;
+	at: Schema.String,
 	/** Plain words, e.g. "running mise run check", "editing src/x.ts". */
-	text: string;
+	text: Schema.String,
 	/** The Pi tool name, for tool calls. */
-	tool?: string;
+	tool: Schema.optionalKey(Schema.String),
 	/** Set when it finished. */
-	durationMs?: number;
+	durationMs: Schema.optionalKey(Schema.Finite),
 	/** The tool call failed. */
-	error?: boolean;
-}
+	error: Schema.optionalKey(Schema.Boolean),
+});
+export interface ActivityStep extends Schema.Schema.Type<typeof ActivityStep> {}
 
 /** What one thread is doing. Present while it runs; `activity.get` with a `threadId` also returns the last run. */
-export interface ThreadActivity {
-	threadId: string;
-	captainId: string;
-	role: "captain" | "crew";
+export const ThreadActivity = MutableStruct({
+	threadId: Schema.String,
+	captainId: Schema.String,
+	role: Schema.Literals(["captain", "crew"]),
 	/** The thread's name (for a captain's own thread, the captain's name). */
-	name: string;
-	state: ThreadState;
+	name: Schema.String,
+	state: ThreadState,
 	/** ISO time the current (or last) run started. Absent while it waits for a slot. */
-	runStartedAt?: string;
+	runStartedAt: Schema.optionalKey(Schema.String),
 	/** ISO time the last run ended; absent while it runs. */
-	runEndedAt?: string;
+	runEndedAt: Schema.optionalKey(Schema.String),
 	/** Plain words for what it is doing now, e.g. "running mise run check", "thinking", "waiting for a free slot". */
-	doing: string;
+	doing: Schema.String,
 	/** ISO time `doing` started. */
-	doingSince: string;
+	doingSince: Schema.String,
 	/** Tool calls in this run so far. */
-	toolCalls: number;
+	toolCalls: Schema.Finite,
 	/** Cost of this run so far (assistant messages that ended), USD. */
-	costUsd: number;
+	costUsd: Schema.Finite,
 	/** The newest steps, oldest first. */
-	recent: ActivityStep[];
-}
+	recent: Schema.mutable(Schema.Array(ActivityStep)),
+});
+export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity> {}
 
-export interface ActivityGetParams {
+export const ActivityGetParams = MutableStruct({
 	/** One thread, with up to `ACTIVITY_MAX_STEPS` steps (its last run when it is not running). */
-	threadId?: string;
+	threadId: Schema.optionalKey(Schema.String),
 	/** Only this captain's threads. */
-	captainId?: string;
-}
-export interface ActivityGetResult {
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface ActivityGetParams extends Schema.Schema.Type<typeof ActivityGetParams> {}
+export const ActivityGetResult = MutableStruct({
 	/** Running threads (or the one asked for), captains first. */
-	threads: ThreadActivity[];
-}
+	threads: Schema.mutable(Schema.Array(ThreadActivity)),
+});
+export interface ActivityGetResult extends Schema.Schema.Type<typeof ActivityGetResult> {}
 
-export interface ActivitySubscribeParams {
+export const ActivitySubscribeParams = MutableStruct({
 	/** Only this captain's threads. */
-	captainId?: string;
-}
-export interface ActivitySubscribeResult {
-	subscriptionId: string;
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface ActivitySubscribeParams extends Schema.Schema.Type<typeof ActivitySubscribeParams> {}
+export const ActivitySubscribeResult = MutableStruct({
+	subscriptionId: Schema.String,
 	/** The picture now; notifications replace it. */
-	threads: ThreadActivity[];
-}
+	threads: Schema.mutable(Schema.Array(ThreadActivity)),
+});
+export interface ActivitySubscribeResult extends Schema.Schema.Type<typeof ActivitySubscribeResult> {}
 
-export interface ActivityUnsubscribeParams {
-	subscriptionId: string;
-}
-export interface ActivityUnsubscribeResult {
-	unsubscribed: boolean;
-}
+export const ActivityUnsubscribeParams = MutableStruct({
+	subscriptionId: Schema.String,
+});
+export interface ActivityUnsubscribeParams extends Schema.Schema.Type<typeof ActivityUnsubscribeParams> {}
+export const ActivityUnsubscribeResult = MutableStruct({
+	unsubscribed: Schema.Boolean,
+});
+export interface ActivityUnsubscribeResult extends Schema.Schema.Type<typeof ActivityUnsubscribeResult> {}
 
 /** Server → client: the whole picture of running threads, replacing the previous one. */
 export const ACTIVITY_NOTIFICATION = "activity";
-export interface ActivityNotificationParams {
-	subscriptionId: string;
-	threads: ThreadActivity[];
-}
+export const ActivityNotificationParams = MutableStruct({
+	subscriptionId: Schema.String,
+	threads: Schema.mutable(Schema.Array(ThreadActivity)),
+});
+export interface ActivityNotificationParams extends Schema.Schema.Type<typeof ActivityNotificationParams> {}

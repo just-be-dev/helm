@@ -10,6 +10,7 @@
  */
 
 import { appendFileSync } from "node:fs";
+import { readTranscript } from "../../pi-child/transcript.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import {
 	HISTORY_KINDS,
@@ -21,13 +22,12 @@ import {
 	type HistoryStatsResult,
 	isHistoryKind,
 } from "../../protocol/history.ts";
-import { readTranscript } from "../../pi-child/transcript.ts";
 import type { ConnectionInfo, DaemonContext, DaemonPlugin } from "../context.ts";
 import { redact } from "./extract.ts";
 import { HistoryIndex } from "./index-db.ts";
 
-export { HistoryIndex, KIND_WEIGHTS, quoteTerms } from "./index-db.ts";
 export { redact, rowsOfLine } from "./extract.ts";
+export { HistoryIndex, KIND_WEIGHTS, quoteTerms } from "./index-db.ts";
 
 export interface HistoryPluginOptions {
 	/** Index this long after a turn settles. Default 3 s. */

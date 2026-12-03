@@ -6,37 +6,43 @@
  * existing ones without updating every consumer.
  */
 
-import type { ImageRef } from "./attachments.ts";
-import type { CharterChoice } from "./charters.ts";
-import type { CrewModelChoice } from "./crew-models.ts";
-import type { TaskCounts } from "./tasks.ts";
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import { ImageRef } from "./attachments.ts";
+import { MutableStruct } from "./schema.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const ThinkingLevel = Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export type ThinkingLevel = typeof ThinkingLevel.Type;
 export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** A model reference. Serialized in config files as the string "provider/id". */
-export interface ModelRef {
-	provider: string;
-	id: string;
-}
+export const ModelRef = MutableStruct({
+	provider: Schema.String,
+	id: Schema.String,
+});
+export interface ModelRef extends Schema.Schema.Type<typeof ModelRef> {}
 
 /** Which model a captain uses for each kind of crew work. */
-export interface CrewModelPolicy {
-	coding: ModelRef;
-	simple: ModelRef;
-	trivial: ModelRef;
-}
+export const CrewModelPolicy = MutableStruct({
+	coding: ModelRef,
+	simple: ModelRef,
+	trivial: ModelRef,
+});
+export interface CrewModelPolicy extends Schema.Schema.Type<typeof CrewModelPolicy> {}
 
-export type CrewKind = keyof CrewModelPolicy;
+export const CrewKind = Schema.Literals(["coding", "simple", "trivial"]);
+export type CrewKind = typeof CrewKind.Type;
 export const CREW_KINDS: readonly CrewKind[] = ["coding", "simple", "trivial"];
 
 /** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `dispatch` also hosts the UI. */
-export type HelmRole = "dispatch" | "captain" | "crew" | "cli";
+export const HelmRole = Schema.Literals(["dispatch", "captain", "crew", "cli"]);
+export type HelmRole = typeof HelmRole.Type;
 export const HELM_ROLES: readonly HelmRole[] = ["dispatch", "captain", "crew", "cli"];
 
 /** Roles the Pi extension can run in (`HELM_ROLE`). */
-export type ExtensionRole = "dispatch" | "captain" | "crew";
+export const ExtensionRole = Schema.Literals(["dispatch", "captain", "crew"]);
+export type ExtensionRole = typeof ExtensionRole.Type;
 
 /**
  * Role names from before Dispatch was renamed (it was "the bridge"), still accepted in `hello`
@@ -44,7 +50,10 @@ export type ExtensionRole = "dispatch" | "captain" | "crew";
  * old extension code may still be loaded while a live reload is under way.
  */
 export const LEGACY_ROLE_ALIASES = { bridge: "dispatch" } as const satisfies Record<string, HelmRole>;
-export type LegacyHelmRole = keyof typeof LEGACY_ROLE_ALIASES;
+export const LegacyHelmRole = Schema.Literals(
+	Object.keys(LEGACY_ROLE_ALIASES) as Array<keyof typeof LEGACY_ROLE_ALIASES>,
+);
+export type LegacyHelmRole = typeof LegacyHelmRole.Type;
 
 /** The legacy name an older helmd knows a role by (`dispatch` → `bridge`), if any. */
 export function legacyRoleName(role: string): LegacyHelmRole | undefined {
@@ -82,7 +91,16 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  *   A message to a stopped thread without `heldBy` starts a run.
  * - `archived`: finished; hidden from lists by default; messages are rejected (`InvalidState`).
  */
-export type ThreadState = "idle" | "running" | "needs_input" | "interrupted" | "error" | "stopped" | "archived";
+export const ThreadState = Schema.Literals([
+	"idle",
+	"running",
+	"needs_input",
+	"interrupted",
+	"error",
+	"stopped",
+	"archived",
+]);
+export type ThreadState = typeof ThreadState.Type;
 export const THREAD_STATES: readonly ThreadState[] = [
 	"idle",
 	"running",
@@ -93,209 +111,279 @@ export const THREAD_STATES: readonly ThreadState[] = [
 	"archived",
 ];
 
-export type CaptainState = "active" | "archived";
+export const CaptainState = Schema.Literals(["active", "archived"]);
+export type CaptainState = typeof CaptainState.Type;
 
 /** Per-captain overrides of the global `limits` config. */
-export interface CaptainLimits {
-	maxCrew?: number;
-}
+export const CaptainLimits = MutableStruct({
+	maxCrew: Schema.optionalKey(Schema.Finite),
+});
+export interface CaptainLimits extends Schema.Schema.Type<typeof CaptainLimits> {}
 
-export interface Captain {
+/** USD per million tokens. */
+export const CrewModelPrice = MutableStruct({
+	input: Schema.Finite,
+	output: Schema.Finite,
+	cacheRead: Schema.optionalKey(Schema.Finite),
+	cacheWrite: Schema.optionalKey(Schema.Finite),
+});
+export interface CrewModelPrice extends Schema.Schema.Type<typeof CrewModelPrice> {}
+
+/** One entry of an allowlist. */
+export const CrewModelChoice = MutableStruct({
+	model: ModelRef,
+	/** Highest thinking level a captain may pick with this model. Absent: any. */
+	maxThinking: Schema.optionalKey(ThinkingLevel),
+	/** One line: what the model is good for (shown to the captain). */
+	goodFor: Schema.optionalKey(Schema.String),
+	/** Fallback price when Pi's model registry does not know the model. */
+	price: Schema.optionalKey(CrewModelPrice),
+});
+export interface CrewModelChoice extends Schema.Schema.Type<typeof CrewModelChoice> {}
+
+/** How a captain got its charter. */
+export const CharterChoiceBy = Schema.Literals(["user", "classifier", "default"]);
+export type CharterChoiceBy = typeof CharterChoiceBy.Type;
+
+/** Recorded on the captain: how its charter was chosen and why. */
+export const CharterChoice = MutableStruct({
+	by: CharterChoiceBy,
+	/** Plain words, e.g. "classifier: Personal 0.86 (personal side project)". */
+	reason: Schema.String,
+	at: Schema.String,
+});
+export interface CharterChoice extends Schema.Schema.Type<typeof CharterChoice> {}
+
+export const Captain = MutableStruct({
 	/** Slug, unique, also the directory name under captains/. */
-	id: string;
+	id: Schema.String,
 	/** Display name. */
-	name: string;
+	name: Schema.String,
 	/** Short name for addressing, e.g. "mob". */
-	alias?: string;
+	alias: Schema.optionalKey(Schema.String),
 	/**
 	 * Names and aliases it had before a rename, newest first: hidden handles that still resolve an
 	 * exact `@old` after every current handle (`src/protocol/captain-names.ts`). Never completed.
 	 */
-	formerAliases?: string[];
+	formerAliases: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** One or two sentences; the router's main signal. */
-	purpose: string;
+	purpose: Schema.String,
 	/** Crew threads start from this directory. */
-	projectDir?: string;
+	projectDir: Schema.optionalKey(Schema.String),
 	/** The captain's own model. */
-	model: ModelRef;
+	model: ModelRef,
 	/** Thinking level of the captain's own thread. */
-	thinking?: ThinkingLevel;
-	crewModels: CrewModelPolicy;
+	thinking: Schema.optionalKey(ThinkingLevel),
+	crewModels: CrewModelPolicy,
 	/**
 	 * The models its crew may run on (`src/protocol/crew-models.ts`). Absent: config's
 	 * `models.crewAllowed`. The `crewModels` are allowed either way.
 	 */
-	crewAllowed?: CrewModelChoice[];
-	limits?: CaptainLimits;
+	crewAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(CrewModelChoice))),
+	limits: Schema.optionalKey(CaptainLimits),
 	/**
 	 * The charter it sails under (`src/protocol/charters.ts`): whose credentials it, its crew, their
 	 * summaries and side calls use. Absent: `main`, Pi's own login (as before charters existed).
 	 */
-	charter?: string;
+	charter: Schema.optionalKey(Schema.String),
 	/** How `charter` was chosen and why. */
-	charterChoice?: CharterChoice;
+	charterChoice: Schema.optionalKey(CharterChoice),
 	/** The captain's own thread id (`<slug>-captain`). */
-	threadId: string;
-	state: CaptainState;
-	createdAt: string;
-	updatedAt: string;
-	archivedAt?: string;
-}
+	threadId: Schema.String,
+	state: CaptainState,
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
+	archivedAt: Schema.optionalKey(Schema.String),
+});
+export interface Captain extends Schema.Schema.Type<typeof Captain> {}
 
-export interface ThreadUsage {
+export const ThreadUsage = MutableStruct({
 	/** Settled runs (one prompt and everything Pi did until `agent_settled`). */
-	turns: number;
-	inputTokens: number;
-	outputTokens: number;
-	cacheReadTokens?: number;
-	cacheWriteTokens?: number;
+	turns: Schema.Finite,
+	inputTokens: Schema.Finite,
+	outputTokens: Schema.Finite,
+	cacheReadTokens: Schema.optionalKey(Schema.Finite),
+	cacheWriteTokens: Schema.optionalKey(Schema.Finite),
 	/** At API prices: real spend plus the API-equivalent of calls on a subscription login. */
-	costUsd: number;
+	costUsd: Schema.Finite,
 	/** Part of `costUsd` covered by a subscription login (not billed). Absent: none, or an older helmd. */
-	subscriptionUsd?: number;
-}
+	subscriptionUsd: Schema.optionalKey(Schema.Finite),
+});
+export interface ThreadUsage extends Schema.Schema.Type<typeof ThreadUsage> {}
 
-export interface WorktreeInfo {
-	path: string;
-	branch: string;
-	baseBranch: string;
+export const WorktreeInfo = MutableStruct({
+	path: Schema.String,
+	branch: Schema.String,
+	baseBranch: Schema.String,
 	/** Root of the repository the worktree was created from. */
-	repo: string;
-}
+	repo: Schema.String,
+});
+export interface WorktreeInfo extends Schema.Schema.Type<typeof WorktreeInfo> {}
 
-export interface Thread {
+export const Thread = MutableStruct({
 	/** e.g. "board-12" for crew, "board-captain" for the captain's own thread. */
-	id: string;
-	captainId: string;
-	role: "captain" | "crew";
+	id: Schema.String,
+	captainId: Schema.String,
+	role: Schema.Literals(["captain", "crew"]),
 	/** Short, human. */
-	name: string;
+	name: Schema.String,
 	/** The first message (crew). */
-	task?: string;
+	task: Schema.optionalKey(Schema.String),
 	/** Crew kind the model was chosen by, when it was chosen by kind. */
-	kind?: CrewKind;
-	cwd: string;
-	worktree?: WorktreeInfo;
-	model: ModelRef;
-	thinking: ThinkingLevel;
+	kind: Schema.optionalKey(CrewKind),
+	cwd: Schema.String,
+	worktree: Schema.optionalKey(WorktreeInfo),
+	model: ModelRef,
+	thinking: ThinkingLevel,
 	/** Absolute path of the Pi session file (`captains/<slug>/sessions/<thread-id>.jsonl`). */
-	sessionFile: string;
-	state: ThreadState;
+	sessionFile: Schema.String,
+	state: ThreadState,
 	/** Final assistant text of the last turn, truncated (see `LAST_REPLY_MAX_CHARS`). */
-	lastReply?: string;
+	lastReply: Schema.optionalKey(Schema.String),
 	/** What it waits on, when `needs_input`. */
-	needs?: string;
+	needs: Schema.optionalKey(Schema.String),
 	/** Error message, when `error`. */
-	error?: string;
+	error: Schema.optionalKey(Schema.String),
 	/** Set while a turn waits for a slot under `limits.maxRunningThreads` (ISO time it started waiting). */
-	queuedSince?: string;
+	queuedSince: Schema.optionalKey(Schema.String),
 	/**
 	 * Set while another program owns the session file (`thread.release`), e.g. "helm open (pid 4242)".
 	 * helmd starts no child for the thread until `thread.reclaim`; deliveries wait (`waiting`).
 	 */
-	heldBy?: string;
+	heldBy: Schema.optionalKey(Schema.String),
 	/**
 	 * ISO time a draining restart paused the thread's run at a tool boundary (state `interrupted`).
 	 * The next helmd resumes it with a `[helm]` note and clears this.
 	 */
-	pausedForRestart?: string;
+	pausedForRestart: Schema.optionalKey(Schema.String),
 	/** ISO time the thread's latest run began as the resume after such a pause; cleared when another run starts. */
-	resumedAfterRestart?: string;
+	resumedAfterRestart: Schema.optionalKey(Schema.String),
 	/**
 	 * ISO time the thread's last run failed on a network error (state `interrupted`): helmd resumes
 	 * it by itself once the network is back (docs/DESIGN.md "Offline"). Cleared when a run starts.
 	 */
-	waitingForNetwork?: string;
+	waitingForNetwork: Schema.optionalKey(Schema.String),
 	/** The network error that stopped it, one line (with `waitingForNetwork`). */
-	networkError?: string;
-	usage: ThreadUsage;
-	createdAt: string;
-	updatedAt: string;
-	lastTurnAt?: string;
-	archivedAt?: string;
-}
+	networkError: Schema.optionalKey(Schema.String),
+	usage: ThreadUsage,
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
+	lastTurnAt: Schema.optionalKey(Schema.String),
+	archivedAt: Schema.optionalKey(Schema.String),
+});
+export interface Thread extends Schema.Schema.Type<typeof Thread> {}
 
 /** Maximum length of `Thread.lastReply` and of reply text in events. */
 export const LAST_REPLY_MAX_CHARS = 4000;
 
-export interface DigestItem {
-	id: string;
-	text: string;
-	threadId?: string;
-	link?: string;
+export const NeedsYouOption = MutableStruct({
+	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
+	label: Schema.String,
+	description: Schema.optionalKey(Schema.String),
+});
+export interface NeedsYouOption extends Schema.Schema.Type<typeof NeedsYouOption> {}
+
+export const NeedsYouAnswer = MutableStruct({
+	/** Label of the option the user picked. */
+	option: Schema.optionalKey(Schema.String),
+	/** What the user wrote (with or without an option). */
+	text: Schema.optionalKey(Schema.String),
+	answeredAt: Schema.String,
+	/** The `messageId` the answer was delivered to the captain with. */
+	messageId: Schema.String,
+	/** Who answered: the connection's client name (e.g. "helm-dispatch", "helm-app", "helm-cli"). */
+	by: Schema.optionalKey(Schema.String),
+});
+export interface NeedsYouAnswer extends Schema.Schema.Type<typeof NeedsYouAnswer> {}
+
+export const CommandShell = Schema.Literals(["zsh", "bash", "sh"]);
+export type CommandShell = typeof CommandShell.Type;
+
+export const CommandRun = MutableStruct({
+	startedAt: Schema.String,
+	/** Who clicked Run: the connection's client name (e.g. "helm-app"). */
+	by: Schema.optionalKey(Schema.String),
+	/** The directory it actually ran in (the proposal's, or the home directory when that was gone). */
+	cwd: Schema.String,
+	/**
+	 * The private directory where the terminal's wrapper writes `exit` (the status) and `output.log`
+	 * (a transcript, when output is shared); helmd watches it and removes those files.
+	 */
+	resultDir: Schema.String,
+	/** The exit status; 129/130/143 when the window was closed or the run interrupted. */
+	exitCode: Schema.optionalKey(Schema.Finite),
+	endedAt: Schema.optionalKey(Schema.String),
+	/** The last lines of output (ANSI and control characters removed), when shared. */
+	outputTail: Schema.optionalKey(Schema.String),
+	/** Set when the run could not be followed (its result directory vanished without a status). */
+	lost: Schema.optionalKey(Schema.Boolean),
+});
+export interface CommandRun extends Schema.Schema.Type<typeof CommandRun> {}
+
+/** A command proposed to the user (`DigestItem.command`). helmd owns every field. */
+export const CommandProposal = MutableStruct({
+	/** Exactly what runs, shown verbatim (one script; may span lines). */
+	command: Schema.String,
+	/** Why the proposer needs it run. */
+	why: Schema.String,
+	/** The interpreter that runs it (found on the terminal's PATH). */
+	shell: CommandShell,
+	/** The absolute directory it runs in (checked to exist when proposed). */
+	cwd: Schema.String,
+	/** Set when the proposed directory did not exist and `cwd` fell back to the home directory. */
+	cwdNote: Schema.optionalKey(Schema.String),
+	/**
+	 * Whether the last lines of its output go back to the proposer with the exit status (default
+	 * true). False for commands that print secrets: only the exit status goes back.
+	 */
+	shareOutput: Schema.Boolean,
+	/** The thread that proposed it (the captain's own thread or one of its crew). */
+	proposedBy: Schema.String,
+	proposedAt: Schema.String,
+	/** Set once the user clicked Run (`command.run`); `exitCode` once it ended. */
+	run: Schema.optionalKey(CommandRun),
+	/** Set when the user declined it (`command.decline`). */
+	declined: Schema.optionalKey(
+		MutableStruct({
+			at: Schema.String,
+			by: Schema.optionalKey(Schema.String),
+			text: Schema.optionalKey(Schema.String),
+		}),
+	),
+});
+export interface CommandProposal extends Schema.Schema.Type<typeof CommandProposal> {}
+
+export const DigestItem = MutableStruct({
+	id: Schema.String,
+	text: Schema.String,
+	threadId: Schema.optionalKey(Schema.String),
+	link: Schema.optionalKey(Schema.String),
 	/**
 	 * Needs-you items only: choices the captain offers (the user picks one, like a question dialog).
 	 * At most `NEEDS_YOU_OPTIONS_MAX`, labels unique (case-insensitive).
 	 */
-	options?: NeedsYouOption[];
+	options: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouOption))),
 	/**
 	 * Needs-you items only: whether the user may answer in their own words. Default true; false
 	 * needs `options` (the user must pick one).
 	 */
-	allowText?: boolean;
+	allowText: Schema.optionalKey(Schema.Boolean),
 	/** Needs-you items only: when the item was first added (set by helmd). */
-	askedAt?: string;
+	askedAt: Schema.optionalKey(Schema.String),
 	/**
 	 * Needs-you items only: the user's answer (`needsYou.answer`), set by helmd. The item stays open
 	 * ("answered, waiting for the captain") until the captain resolves it. Cleared when the captain
 	 * rewords the item (a new question).
 	 */
-	answer?: NeedsYouAnswer;
+	answer: Schema.optionalKey(NeedsYouAnswer),
 	/**
 	 * Needs-you items only: a shell command a captain or crew thread proposes for the user to run
 	 * (`command.propose`, DESIGN.md "Proposed commands"), set by helmd. Such an item is a command
 	 * card (Run, Copy, Decline) instead of a question; it resolves by itself when the run ends.
 	 */
-	command?: CommandProposal;
-}
-
-/** A command proposed to the user (`DigestItem.command`). helmd owns every field. */
-export interface CommandProposal {
-	/** Exactly what runs, shown verbatim (one script; may span lines). */
-	command: string;
-	/** Why the proposer needs it run. */
-	why: string;
-	/** The interpreter that runs it (found on the terminal's PATH). */
-	shell: CommandShell;
-	/** The absolute directory it runs in (checked to exist when proposed). */
-	cwd: string;
-	/** Set when the proposed directory did not exist and `cwd` fell back to the home directory. */
-	cwdNote?: string;
-	/**
-	 * Whether the last lines of its output go back to the proposer with the exit status (default
-	 * true). False for commands that print secrets: only the exit status goes back.
-	 */
-	shareOutput: boolean;
-	/** The thread that proposed it (the captain's own thread or one of its crew). */
-	proposedBy: string;
-	proposedAt: string;
-	/** Set once the user clicked Run (`command.run`); `exitCode` once it ended. */
-	run?: CommandRun;
-	/** Set when the user declined it (`command.decline`). */
-	declined?: { at: string; by?: string; text?: string };
-}
-
-export interface CommandRun {
-	startedAt: string;
-	/** Who clicked Run: the connection's client name (e.g. "helm-app"). */
-	by?: string;
-	/** The directory it actually ran in (the proposal's, or the home directory when that was gone). */
-	cwd: string;
-	/**
-	 * The private directory where the terminal's wrapper writes `exit` (the status) and `output.log`
-	 * (a transcript, when output is shared); helmd watches it and removes those files.
-	 */
-	resultDir: string;
-	/** The exit status; 129/130/143 when the window was closed or the run interrupted. */
-	exitCode?: number;
-	endedAt?: string;
-	/** The last lines of output (ANSI and control characters removed), when shared. */
-	outputTail?: string;
-	/** Set when the run could not be followed (its result directory vanished without a status). */
-	lost?: boolean;
-}
-
-export type CommandShell = "zsh" | "bash" | "sh";
+	command: Schema.optionalKey(CommandProposal),
+});
+export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];
 
 /** Limits of a proposed command. */
@@ -305,23 +393,8 @@ export const COMMAND_WHY_MAX_CHARS = 2000;
 export const COMMAND_TAIL_LINES = 40;
 export const COMMAND_TAIL_CHARS = 3000;
 
-export interface NeedsYouOption {
-	/** Short, at most `NEEDS_YOU_LABEL_MAX` characters. */
-	label: string;
-	description?: string;
-}
-
-export interface NeedsYouAnswer {
-	/** Label of the option the user picked. */
-	option?: string;
-	/** What the user wrote (with or without an option). */
-	text?: string;
-	answeredAt: string;
-	/** The `messageId` the answer was delivered to the captain with. */
-	messageId: string;
-	/** Who answered: the connection's client name (e.g. "helm-dispatch", "helm-app", "helm-cli"). */
-	by?: string;
-}
+export const NeedsYouOutcome = Schema.Literals(["resolved", "dropped"]);
+export type NeedsYouOutcome = typeof NeedsYouOutcome.Type;
 
 /**
  * A needs-you item that left the captain's open list, kept by helmd (`needsYou.history`,
@@ -329,29 +402,28 @@ export interface NeedsYouAnswer {
  * after the 10-item `done` list moved on and across restarts. helmd keeps the newest
  * `NEEDS_YOU_HISTORY_MAX` per captain in `captains/<slug>/needs-you-history.json`.
  */
-export interface NeedsYouRecord {
-	captainId: string;
-	itemId: string;
+export const NeedsYouRecord = MutableStruct({
+	captainId: Schema.String,
+	itemId: Schema.String,
 	/** The item's text when it left the list. */
-	text: string;
+	text: Schema.String,
 	/**
 	 * - `resolved`: the captain dealt with it (`needs_you resolve`, or a `digest_set` that moved it to
 	 *   `done` or left out an answered item).
 	 * - `dropped`: no longer needed (`needs_you resolve` with `drop`, or a `digest_set` that left out
 	 *   an unanswered item without listing it as done).
 	 */
-	outcome: NeedsYouOutcome;
+	outcome: NeedsYouOutcome,
 	/** How it left: the `needs_you` tool (`digest.needsYou`) or a whole-digest `digest_set`. */
-	via: "needsYou" | "digest";
+	via: Schema.Literals(["needsYou", "digest"]),
 	/** The user's answer, when they had answered it. */
-	answer?: NeedsYouAnswer;
+	answer: Schema.optionalKey(NeedsYouAnswer),
 	/** A proposed command's item: the proposal as it ended (with its run, or declined). */
-	command?: CommandProposal;
-	askedAt?: string;
-	resolvedAt: string;
-}
-
-export type NeedsYouOutcome = "resolved" | "dropped";
+	command: Schema.optionalKey(CommandProposal),
+	askedAt: Schema.optionalKey(Schema.String),
+	resolvedAt: Schema.String,
+});
+export interface NeedsYouRecord extends Schema.Schema.Type<typeof NeedsYouRecord> {}
 
 export const NEEDS_YOU_HISTORY_MAX = 200;
 
@@ -359,89 +431,122 @@ export const NEEDS_YOU_OPTIONS_MAX = 6;
 export const NEEDS_YOU_LABEL_MAX = 60;
 export const NEEDS_YOU_DESCRIPTION_MAX = 200;
 
-/** Per-captain structured digest; the source of truth for DIGEST.md. */
-export interface Digest {
-	/** One line, at most `DIGEST_HEADLINE_MAX` characters. */
-	headline: string;
-	/** Decisions and blockers that are the user's. */
-	needsYou: DigestItem[];
-	inProgress: DigestItem[];
-	/**
-	 * Recent outcomes, newest first; helmd keeps the first (newest) `DIGEST_DONE_MAX`.
-	 * `digest.done` and resolved needs-you items go on top.
-	 */
-	done: DigestItem[];
-	updatedAt: string;
-	/**
-	 * Where the captain's project is live (helmd-owned: set with `digest.deployment`, never by
-	 * `digest.set`, which keeps the stored list). Omitted when there are none.
-	 */
-	deployments?: Deployment[];
-}
-
-export const DIGEST_HEADLINE_MAX = 100;
-export const DIGEST_DONE_MAX = 10;
-
 /**
  * One place a captain's project is deployed. Keyed by `label` (case-insensitive), or by `url`
  * when it has no label: setting "prod" again replaces the old prod entry instead of adding one.
  */
-export interface Deployment {
+export const Deployment = MutableStruct({
 	/** An absolute http(s) URL. */
-	url: string;
+	url: Schema.String,
 	/** Short name, e.g. "prod", "staging", "docs". */
-	label?: string;
+	label: Schema.optionalKey(Schema.String),
 	/** Where it runs, e.g. "Cloudflare Workers (devtools-fm)". */
-	env?: string;
+	env: Schema.optionalKey(Schema.String),
 	/** One line, e.g. "deployed from main at 1a2b3c". */
-	note?: string;
-	updatedAt: string;
-}
-export type DeploymentInput = Omit<Deployment, "updatedAt">;
+	note: Schema.optionalKey(Schema.String),
+	updatedAt: Schema.String,
+});
+export interface Deployment extends Schema.Schema.Type<typeof Deployment> {}
+
+/** Per-captain structured digest; the source of truth for DIGEST.md. */
+export const Digest = MutableStruct({
+	/** One line, at most `DIGEST_HEADLINE_MAX` characters. */
+	headline: Schema.String,
+	/** Decisions and blockers that are the user's. */
+	needsYou: Schema.mutable(Schema.Array(DigestItem)),
+	inProgress: Schema.mutable(Schema.Array(DigestItem)),
+	/**
+	 * Recent outcomes, newest first; helmd keeps the first (newest) `DIGEST_DONE_MAX`.
+	 * `digest.done` and resolved needs-you items go on top.
+	 */
+	done: Schema.mutable(Schema.Array(DigestItem)),
+	updatedAt: Schema.String,
+	/**
+	 * Where the captain's project is live (helmd-owned: set with `digest.deployment`, never by
+	 * `digest.set`, which keeps the stored list). Omitted when there are none.
+	 */
+	deployments: Schema.optionalKey(Schema.mutable(Schema.Array(Deployment))),
+});
+export interface Digest extends Schema.Schema.Type<typeof Digest> {}
+
+export const DIGEST_HEADLINE_MAX = 100;
+export const DIGEST_DONE_MAX = 10;
+export const DeploymentInput = MutableStruct(Struct.omit(Deployment.fields, ["updatedAt"]));
+export type DeploymentInput = typeof DeploymentInput.Type;
 /** At most this many deployments per captain; setting one more drops the oldest. */
 export const DEPLOYMENTS_MAX = 8;
 export const DEPLOYMENT_LABEL_MAX = 24;
 export const DEPLOYMENT_URL_MAX = 2000;
 export const DEPLOYMENT_TEXT_MAX = 200;
+export const DigestItemInput = MutableStruct({
+	id: Schema.optionalKey(Schema.String),
+	text: Schema.String,
+	threadId: Schema.optionalKey(Schema.String),
+	link: Schema.optionalKey(Schema.String),
+	/** Needs-you items only (see `DigestItem.options`). Kept from the open item with the same id when omitted. */
+	options: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouOption))),
+	allowText: Schema.optionalKey(Schema.Boolean),
+});
+export interface DigestItemInput extends Schema.Schema.Type<typeof DigestItemInput> {}
 
 /** A digest as a captain submits it: item ids are optional and assigned by helmd. */
-export interface DigestInput {
-	headline: string;
-	needsYou?: DigestItemInput[];
-	inProgress?: DigestItemInput[];
-	done?: DigestItemInput[];
-}
-export interface DigestItemInput {
-	id?: string;
-	text: string;
-	threadId?: string;
-	link?: string;
-	/** Needs-you items only (see `DigestItem.options`). Kept from the open item with the same id when omitted. */
-	options?: NeedsYouOption[];
-	allowText?: boolean;
-}
+export const DigestInput = MutableStruct({
+	headline: Schema.String,
+	needsYou: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
+	inProgress: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
+	done: Schema.optionalKey(Schema.mutable(Schema.Array(DigestItemInput))),
+});
+export interface DigestInput extends Schema.Schema.Type<typeof DigestInput> {}
+
+/**
+ * What a task is doing, derived:
+ * - `blocked` / `ready`: pending, with / without an unfinished blocker;
+ * - `running`, `needs_input`, `stopped`: active, from its thread (`interrupted` counts as running);
+ * - `reported`: active, its thread is idle after a run: the captain should review and accept it;
+ * - `failed`: active, its thread is in `error`;
+ * - `done`, `cancelled`: the stored status.
+ */
+export const TASK_PHASES = [
+	"needs_input",
+	"failed",
+	"reported",
+	"stopped",
+	"running",
+	"ready",
+	"blocked",
+	"done",
+	"cancelled",
+] as const;
+export const TaskPhase = Schema.Literals(TASK_PHASES);
+export type TaskPhase = typeof TaskPhase.Type;
+
+/** Counts by phase, for the sidebar and status lines. */
+export const TaskCounts = Schema.Record(TaskPhase, Schema.mutableKey(Schema.optionalKey(Schema.Finite)));
+export type TaskCounts = typeof TaskCounts.Type;
 
 /** One captain's line in the global roll-up. */
-export interface CaptainDigest {
-	captainId: string;
-	name: string;
-	alias?: string;
-	state: CaptainState;
-	digest: Digest;
+export const CaptainDigest = MutableStruct({
+	captainId: Schema.String,
+	name: Schema.String,
+	alias: Schema.optionalKey(Schema.String),
+	state: CaptainState,
+	digest: Digest,
 	/** Crew + captain threads currently `running`. */
-	running: number;
+	running: Schema.Finite,
 	/** Threads currently `needs_input`. */
-	needsInput: number;
+	needsInput: Schema.Finite,
 	/** State of the captain's own thread. */
-	captainThreadState: ThreadState;
+	captainThreadState: ThreadState,
 	/** The captain's own thread is `interrupted` waiting for the network (`Thread.waitingForNetwork`). */
-	captainWaitingForNetwork?: true;
+	captainWaitingForNetwork: Schema.optionalKey(Schema.Literal(true)),
 	/** The captain's tasks by phase, done and cancelled left out (docs/design/tasks.md). Absent when it has none. */
-	taskCounts?: TaskCounts;
-}
+	taskCounts: Schema.optionalKey(TaskCounts),
+});
+export interface CaptainDigest extends Schema.Schema.Type<typeof CaptainDigest> {}
 
 /** How a message is delivered to a thread (see DESIGN.md "Delivery"). */
-export type DeliveryMode = "queue" | "steer" | "interrupt";
+export const DeliveryMode = Schema.Literals(["queue", "steer", "interrupt"]);
+export type DeliveryMode = typeof DeliveryMode.Type;
 export const DELIVERY_MODES: readonly DeliveryMode[] = ["queue", "steer", "interrupt"];
 
 /**
@@ -452,151 +557,183 @@ export const DELIVERY_MODES: readonly DeliveryMode[] = ["queue", "steer", "inter
  * - `interrupted`: the run was aborted and a new turn started with the message.
  * - `waiting`: `limits.maxRunningThreads` was reached; the turn starts when a slot frees up.
  */
-export type DeliveryOutcome = "started" | "queued" | "steered" | "interrupted" | "waiting";
+export const DeliveryOutcome = Schema.Literals(["started", "queued", "steered", "interrupted", "waiting"]);
+export type DeliveryOutcome = typeof DeliveryOutcome.Type;
 
-export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export const Weekday = Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+export type Weekday = typeof Weekday.Type;
 
-export type ScheduleSpec =
-	| { kind: "interval"; everyMinutes: number; startAt?: string }
-	| { kind: "daily"; time: string /* "HH:MM", local time of the helmd machine */; days?: Weekday[] }
-	| { kind: "once"; at: string /* ISO 8601 */ };
+export const ScheduleSpec = Schema.Union([
+	MutableStruct({
+		kind: Schema.Literal("interval"),
+		everyMinutes: Schema.Finite,
+		startAt: Schema.optionalKey(Schema.String),
+	}),
+	MutableStruct({
+		kind: Schema.Literal("daily"),
+		time: Schema.String,
+		days: Schema.optionalKey(Schema.mutable(Schema.Array(Weekday))),
+	}),
+	MutableStruct({
+		kind: Schema.Literal("once"),
+		at: Schema.String,
+	}),
+]);
+export type ScheduleSpec = typeof ScheduleSpec.Type;
 
-export interface Schedule {
-	id: string;
-	captainId: string;
+export const Schedule = MutableStruct({
+	id: Schema.String,
+	captainId: Schema.String,
 	/** Message sent to the captain when it fires. */
-	task: string;
-	spec: ScheduleSpec;
-	enabled: boolean;
-	nextRunAt?: string;
-	lastRunAt?: string;
-	createdAt: string;
-	updatedAt: string;
-}
+	task: Schema.String,
+	spec: ScheduleSpec,
+	enabled: Schema.Boolean,
+	nextRunAt: Schema.optionalKey(Schema.String),
+	lastRunAt: Schema.optionalKey(Schema.String),
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
+});
+export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
 
 /** Which router step decided (DESIGN.md "The router"). */
 /** `router`: helmd's one-call router decided (`router.mode` "direct", `routing.suggest`). */
-export type RoutingStep = "command" | "address" | "classifier" | "escalation" | "router";
+export const RoutingStep = Schema.Literals(["command", "address", "classifier", "escalation", "router"]);
+export type RoutingStep = typeof RoutingStep.Type;
 
 /** Target of a routing decision: a captain id, `helm` (Helm itself), or `unclear`. */
-export type RouteTarget = string;
+export const RouteTarget = Schema.String;
+export type RouteTarget = typeof RouteTarget.Type;
 export const ROUTE_HELM = "helm";
 export const ROUTE_UNCLEAR = "unclear";
 
-export interface RoutingDecisionRecord {
-	kind: "decision";
-	time: string;
+export const RoutingDecisionRecord = MutableStruct({
+	kind: Schema.Literal("decision"),
+	time: Schema.String,
 	/** Id of the user message (also used by `captain.send` and `captain.reply`). */
-	messageId: string;
-	text: string;
-	step: RoutingStep;
+	messageId: Schema.String,
+	text: Schema.String,
+	step: RoutingStep,
 	/** Captain id, `helm`, or `unclear`. For escalation: what the Dispatch model decided, if anything. */
-	target?: RouteTarget;
-	mode?: DeliveryMode;
+	target: Schema.optionalKey(RouteTarget),
+	mode: Schema.optionalKey(DeliveryMode),
 	/** Classifier probabilities by label, when the classifier ran. */
-	scores?: Record<string, number>;
+	scores: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.Finite))),
 	/** Classifier label and model, e.g. "clef" and "cloudflare-workers-ai/@cf/cloudflare/clef-flash". */
-	classifier?: { label: string; model?: string; latencyMs?: number; error?: string };
-	note?: string;
+	classifier: Schema.optionalKey(
+		MutableStruct({
+			label: Schema.String,
+			model: Schema.optionalKey(Schema.String),
+			latencyMs: Schema.optionalKey(Schema.Finite),
+			error: Schema.optionalKey(Schema.String),
+		}),
+	),
+	note: Schema.optionalKey(Schema.String),
 	/** Images of the message (references), so `routing.correct` resends them too. */
-	images?: ImageRef[];
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
 	/**
 	 * Split messages (src/protocol/split.ts): this record is part `part` (1-based) of `parts`, all
 	 * under the same `messageId`. `text` is the part (shared preamble and segment), `message` the
 	 * whole message the captain also got for context.
 	 */
-	part?: number;
-	parts?: number;
-	message?: string;
+	part: Schema.optionalKey(Schema.Finite),
+	parts: Schema.optionalKey(Schema.Finite),
+	message: Schema.optionalKey(Schema.String),
 	/**
 	 * The router did not know and sent the message to the captain the user last wrote to (step
 	 * "router", `routing.suggest`'s sticky fallback). The feed marks it and offers a move.
 	 */
-	guessed?: boolean;
-}
+	guessed: Schema.optionalKey(Schema.Boolean),
+});
+export interface RoutingDecisionRecord extends Schema.Schema.Type<typeof RoutingDecisionRecord> {}
 
 /**
  * What helmd's one-call router (`routing.suggest`) answered for a message, written by helmd on every
  * call: in `router.mode` "shadow" it is only a comparison (`helm routing report` matches it against
  * where the message went), in "direct" the Dispatch extension also routes by it and logs a decision.
  */
-export interface RoutingSuggestionRecord {
-	kind: "suggestion";
-	time: string;
-	messageId: string;
-	text: string;
+export const RoutingSuggestionRecord = MutableStruct({
+	kind: Schema.Literal("suggestion"),
+	time: Schema.String,
+	messageId: Schema.String,
+	text: Schema.String,
 	/** `router.mode` when it was asked. */
-	mode: "shadow" | "direct";
+	mode: Schema.Literals(["shadow", "direct"]),
 	/** Final answer: a captain id (the model's or the sticky one), or `unclear` (the user has to pick). */
-	target: RouteTarget;
+	target: RouteTarget,
 	/** What the model said, before the fallback: a captain id, `unclear`, or absent when the call failed. */
-	modelTarget?: RouteTarget;
+	modelTarget: Schema.optionalKey(RouteTarget),
 	/** `target` is the sticky captain, not the model's pick. */
-	guessed?: boolean;
+	guessed: Schema.optionalKey(Schema.Boolean),
 	/** "provider/id". */
-	model: string;
+	model: Schema.String,
 	/** Wall time of the call, Pi start included. */
-	latencyMs: number;
-	costUsd?: number;
-	error?: string;
+	latencyMs: Schema.Finite,
+	costUsd: Schema.optionalKey(Schema.Finite),
+	error: Schema.optionalKey(Schema.String),
 	/** The model's few words of why. */
-	why?: string;
-}
+	why: Schema.optionalKey(Schema.String),
+});
+export interface RoutingSuggestionRecord extends Schema.Schema.Type<typeof RoutingSuggestionRecord> {}
 
-export interface RoutingCorrectionRecord {
-	kind: "correction";
-	time: string;
-	messageId?: string;
-	text: string;
-	fromCaptainId?: string;
-	toCaptainId: string;
+export const RoutingCorrectionRecord = MutableStruct({
+	kind: Schema.Literal("correction"),
+	time: Schema.String,
+	messageId: Schema.optionalKey(Schema.String),
+	text: Schema.String,
+	fromCaptainId: Schema.optionalKey(Schema.String),
+	toCaptainId: Schema.String,
 	/** The part of a split message that moved (`RoutingDecisionRecord.part`). */
-	part?: number;
-}
+	part: Schema.optionalKey(Schema.Finite),
+});
+export interface RoutingCorrectionRecord extends Schema.Schema.Type<typeof RoutingCorrectionRecord> {}
 
-export type RoutingRecord = RoutingDecisionRecord | RoutingCorrectionRecord | RoutingSuggestionRecord;
+export const RoutingRecord = Schema.Union([RoutingDecisionRecord, RoutingCorrectionRecord, RoutingSuggestionRecord]);
+export type RoutingRecord = typeof RoutingRecord.Type;
+
+export const TranscriptToolCall = MutableStruct({
+	id: Schema.String,
+	name: Schema.String,
+	args: Schema.Record(Schema.String, Schema.mutableKey(Schema.Unknown)),
+});
+export interface TranscriptToolCall extends Schema.Schema.Type<typeof TranscriptToolCall> {}
+
+export const TranscriptUsage = MutableStruct({
+	input: Schema.Finite,
+	output: Schema.Finite,
+	cacheRead: Schema.Finite,
+	cacheWrite: Schema.Finite,
+	costUsd: Schema.Finite,
+});
+export interface TranscriptUsage extends Schema.Schema.Type<typeof TranscriptUsage> {}
 
 /** One item of a thread transcript, read from the Pi session file. */
-export interface TranscriptItem {
+export const TranscriptItem = MutableStruct({
 	/** Pi session entry id; a durable cursor (`thread.read` `sinceEntryId`). */
-	entryId: string;
-	timestamp: string;
-	role: "user" | "assistant" | "tool" | "custom" | "summary";
-	text: string;
-	toolName?: string;
-	isError?: boolean;
+	entryId: Schema.String,
+	timestamp: Schema.String,
+	role: Schema.Literals(["user", "assistant", "tool", "custom", "summary"]),
+	text: Schema.String,
+	toolName: Schema.optionalKey(Schema.String),
+	isError: Schema.optionalKey(Schema.Boolean),
 	/** Custom messages: Pi's `customType`. */
-	customType?: string;
+	customType: Schema.optionalKey(Schema.String),
 	/** Tool results: the call it answers (`TranscriptToolCall.id`). */
-	toolCallId?: string;
+	toolCallId: Schema.optionalKey(Schema.String),
 	/** Tool results: how long the tool ran. Assistant messages: how long the model took. */
-	durationMs?: number;
+	durationMs: Schema.optionalKey(Schema.Finite),
 	/** Tool results of `edit`: the unified diff Pi produced. */
-	diff?: string;
+	diff: Schema.optionalKey(Schema.String),
 	/** Assistant messages: the model's thinking text, when it wrote any. */
-	thinking?: string;
+	thinking: Schema.optionalKey(Schema.String),
 	/** Assistant messages: the tool calls it made, with their arguments (long strings cut). */
-	toolCalls?: TranscriptToolCall[];
-	model?: string;
+	toolCalls: Schema.optionalKey(Schema.mutable(Schema.Array(TranscriptToolCall))),
+	model: Schema.optionalKey(Schema.String),
 	/** Assistant messages: tokens and cost of that one model call. */
-	usage?: TranscriptUsage;
+	usage: Schema.optionalKey(TranscriptUsage),
 	/** Assistant messages: `stop`, `toolUse`, `error`, `aborted`, … */
-	stopReason?: string;
-	errorMessage?: string;
+	stopReason: Schema.optionalKey(Schema.String),
+	errorMessage: Schema.optionalKey(Schema.String),
 	/** Compaction summaries: the context size before compacting. */
-	tokensBefore?: number;
-}
-
-export interface TranscriptToolCall {
-	id: string;
-	name: string;
-	args: Record<string, unknown>;
-}
-
-export interface TranscriptUsage {
-	input: number;
-	output: number;
-	cacheRead: number;
-	cacheWrite: number;
-	costUsd: number;
-}
+	tokensBefore: Schema.optionalKey(Schema.Finite),
+});
+export interface TranscriptItem extends Schema.Schema.Type<typeof TranscriptItem> {}

@@ -3,7 +3,9 @@
  * launcher (which starts Dispatch), and the Helm extension (which reads them).
  */
 
-import { type ExtensionRole, resolveRole } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { ExtensionRole, resolveRole } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 export const ENV = {
 	/** `dispatch`, `captain`, or `crew`. Unset: the extension registers nothing. */
@@ -74,14 +76,15 @@ export function withoutGitRepoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return out;
 }
 
-export interface HelmEnv {
-	role?: ExtensionRole;
-	home?: string;
-	socket?: string;
-	threadId?: string;
-	captainId?: string;
-	token?: string;
-}
+export const HelmEnv = MutableStruct({
+	role: Schema.optionalKey(ExtensionRole),
+	home: Schema.optionalKey(Schema.String),
+	socket: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+	captainId: Schema.optionalKey(Schema.String),
+	token: Schema.optionalKey(Schema.String),
+});
+export interface HelmEnv extends Schema.Schema.Type<typeof HelmEnv> {}
 
 /** `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`. */
 export function parseExtensionRole(value: string | undefined): ExtensionRole | undefined {

@@ -3,323 +3,395 @@
  * `src/store/config.ts`; this file has no I/O so the extension and the daemon share it.
  */
 
-import { type AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
-import { type CrewModelChoice, parseCrewModelChoice } from "./crew-models.ts";
+import * as Schema from "effect/Schema";
+import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
+import { parseCrewModelChoice } from "./crew-models.ts";
 import { ENV } from "./env.ts";
-import { type CrewModelPolicy, type ModelRef, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
+import { CrewModelChoice, type CrewModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
-/** The config file as written by the user: every field optional, models as "provider/id" strings. */
-export interface HelmConfigFile {
-	models?: {
-		dispatch?: string;
-		captain?: string;
-		crew?: { coding?: string; simple?: string; trivial?: string };
-		/**
-		 * The models captains may pick for crew threads (`src/protocol/crew-models.ts`), each
-		 * `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { input,
-		 * output, cacheRead?, cacheWrite? } }` (USD per MTok; used when Pi's model registry has no price),
-		 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. A captain's own
-		 * list (`helm captain set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
-		 */
-		crewAllowed?: unknown[];
-		/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
-		dispatchThinking?: string;
-	};
-	router?: {
-		classifiers?: string[];
-		minConfidence?: number;
-		minMargin?: number;
-		timeoutMs?: number;
-		/** How many recent corrections are passed to the classifier as examples. */
-		maxCorrections?: number;
-		/**
-		 * Auto-split: when two or more captains each score at least this, the Dispatch model is asked
-		 * whether the message holds separate requests for them. Only checked for a message that
-		 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up captain in real
-		 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
-		 */
-		splitMinScore?: number;
-		/**
-		 * Which router decides an unaddressed message (docs/proposals/dispatch-routing.md, phase 1):
-		 * - `current` (default): the classifier, escalating to the Dispatch model;
-		 * - `shadow`: as `current`, and helmd's one-call router (`routing.suggest`) also runs and logs
-		 *   what it would have done (`helm routing report` compares);
-		 * - `direct`: the one-call router decides; `unclear` goes to the captain you last wrote to
-		 *   (within `stickyMinutes`, marked guessed), else you pick.
-		 */
-		mode?: string;
-		/** Model of the one-call router, "provider/id". Default: `models.dispatch`. */
-		model?: string;
-		/** How long the one-call router may take (Pi start included) before it counts as failed. Default 8000. */
-		suggestTimeoutMs?: number;
-		/** An `unclear` message goes to the captain you last wrote to within this many minutes. Default 30. */
-		stickyMinutes?: number;
-	};
-	limits?: {
-		maxRunningThreads?: number;
-		maxCrewPerCaptain?: number;
-		idleStopSeconds?: number;
-		/** A run longer than this is aborted and the thread set to `error`. Default 180. */
-		turnTimeoutMinutes?: number;
-		/** Silence from a running child after which helmd checks that it still answers. Default 10. */
-		stallMinutes?: number;
-		/** A crew tool call running this long is reported to its captain (once). 0: never. Default 20. */
-		toolCallAlertMinutes?: number;
-		/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
-		reapLeftovers?: boolean;
-	};
-	digest?: { widgetLines?: number };
-	/** Images a user message may carry to a captain (DESIGN.md "Images"). */
-	attachments?: {
-		/** Images per message. Default 8. */
-		maxImages?: number;
-		/** Bytes of one image. Default 10 MiB. */
-		maxImageBytes?: number;
-		/** Bytes of all images of one message. Default 24 MiB. */
-		maxTotalBytes?: number;
-	};
-	pi?: {
-		/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
-		command?: string;
-		/** Extra arguments appended to the command line of every Pi helm starts (dispatch and children). */
-		extraArgs?: string[];
-		/** Arguments for captain children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
-		captainArgs?: string[];
-		/** Arguments for crew children only, after `extraArgs`. */
-		crewArgs?: string[];
-		/**
-		 * Tools crew children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
-		 * keep their fixed prompt small. Default {@link DEFAULT_CREW_EXCLUDE_TOOLS}; `[]` keeps every tool.
-		 */
-		crewExcludeTools?: string[];
-		/**
-		 * Skills crew children leave out of their prompt (names or `*` patterns). Default
-		 * {@link DEFAULT_CREW_EXCLUDE_SKILLS}; `[]` keeps every skill.
-		 */
-		crewExcludeSkills?: string[];
-		/**
-		 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
-		 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
-		 * "default" leaves the variable alone. Defaults: captain and dispatch "long", crew "default".
-		 */
-		cacheRetention?: { captain?: CacheRetention; crew?: CacheRetention; dispatch?: CacheRetention };
-	};
-	/** Helm's background compaction of captain, crew and Dispatch sessions (docs/guide.md "Compaction"). */
-	compaction?: CompactionConfigFile;
-	/** Each captain's rolling "Recent work" summary (docs/guide.md "Recent work"). */
-	recentWork?: {
-		/** Off: helmd still keeps the work log, but writes no summaries. Default true. */
-		enabled?: boolean;
-		/** Model of the summary, "provider/id". Default: `compaction.model`. */
-		model?: string;
-		/** At most one automatic summary per captain this often. Default 30. */
-		minIntervalMinutes?: number;
-		/** Pieces of work kept in the summary; older ones fold into "earlier". Default 12. */
-		maxEntries?: number;
-	};
-	/** Where the user's projects live. */
-	projects?: {
-		/**
-		 * Projects root: a bare or relative `projectDir` ("shell", "work/shell") of a new captain
-		 * resolves under it. Default: unset, which means `~/Code` when that directory exists.
-		 */
-		root?: string;
-	};
-	/** Cloudflare, for the Dispatch classifier (Workers AI). */
-	cloudflare?: {
-		/**
-		 * OAuth login (`helm cloudflare login`), used instead of an API key when present. The Client ID
-		 * is that of an OAuth client the user creates in the Cloudflare dashboard (docs/guide.md,
-		 * "Cloudflare login"); `HELM_CLOUDFLARE_CLIENT_ID` overrides it.
-		 */
-		oauth?: {
-			clientId?: string;
-			/** Scopes to request. Default: account-settings.read, ai.read, ai.write, offline_access. */
-			scopes?: string[];
-			/** The loopback redirect URL registered on the client. Default http://localhost:8971/oauth/callback. */
-			redirectUri?: string;
-		};
-	};
-	/** helmd itself. */
-	daemon?: {
-		/**
-		 * A draining restart (`helm daemon restart --drain`, live reload) lets running turns finish
-		 * for this long, then pauses the rest at a tool boundary; they resume after the restart. Default 5.
-		 */
-		restartGraceMinutes?: number;
-	};
-	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
-	dev?: {
-		/** Watch the checkout and pick up new commits on `branch`. Default true; no effect from an npm install. */
-		liveReload?: boolean;
-		/** The branch to follow. Default "main". Nothing happens while the checkout is on another branch. */
-		branch?: string;
-		/** A new commit must stay put this long (no further commits, no merge in progress) before it applies. Default 5. */
-		settleSeconds?: number;
-		/** helmd restarts after nothing has run for this long. Default 10. */
-		quietSeconds?: number;
-		/**
-		 * How live reload restarts helmd on new code: "drain" (default: no new turns start, running ones
-		 * get `daemon.restartGraceMinutes`, then pause and resume after the restart) or "idle" (wait until
-		 * nothing runs, however long that takes).
-		 */
-		restartMode?: RestartMode;
-		/** Rebuild and install the Helm app when app/ changed (only when it is installed). Default true. */
-		appInstall?: boolean;
-		/** Shell command that builds and installs the app, run in the checkout. Default "mise run app:install". */
-		appInstallCommand?: string;
-		/** Shell command run when package.json or package-lock.json changed. Default "npm install --no-save --no-audit --no-fund". */
-		installCommand?: string;
-	};
-}
+export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
+export const CacheRetention = Schema.Literals(CACHE_RETENTIONS);
+export type CacheRetention = typeof CacheRetention.Type;
+
+/** What a `compaction.<role>` section may override. */
+export const CompactionRoleFile = MutableStruct({
+	enabled: Schema.optionalKey(Schema.Boolean),
+	model: Schema.optionalKey(Schema.String),
+	/** Prompt tokens at which the background summary starts. */
+	startTokens: Schema.optionalKey(Schema.Finite),
+	/** Prompt tokens at which the held summary replaces the old history. */
+	swapTokens: Schema.optionalKey(Schema.Finite),
+	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	/** Captain only: compact after this many idle minutes (0 off). Under the cache TTL. */
+	idleCompactMinutes: Schema.optionalKey(Schema.Finite),
+	/** Captain only: the idle compaction needs a context of at least this many tokens. */
+	idleCompactMinTokens: Schema.optionalKey(Schema.Finite),
+});
+export interface CompactionRoleFile extends Schema.Schema.Type<typeof CompactionRoleFile> {}
+
+export const CompactionConfigFile = MutableStruct({
+	/** Off: Helm never compacts; Pi's own compaction (near the model's context window) still does. */
+	enabled: Schema.optionalKey(Schema.Boolean),
+	/** Model of the background summary, "provider/id". The session's model when it cannot be found. */
+	model: Schema.optionalKey(Schema.String),
+	/** Recent conversation kept verbatim after a compaction (about). */
+	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	/** Failed background summaries after which Helm falls back to Pi's own compaction. */
+	maxFailures: Schema.optionalKey(Schema.Finite),
+	/** How long a compaction Pi starts itself waits for a summary still being written. */
+	waitSeconds: Schema.optionalKey(Schema.Finite),
+	captain: Schema.optionalKey(CompactionRoleFile),
+	crew: Schema.optionalKey(CompactionRoleFile),
+	dispatch: Schema.optionalKey(CompactionRoleFile),
+});
+export interface CompactionConfigFile extends Schema.Schema.Type<typeof CompactionConfigFile> {}
 
 /** How helmd restarts once asked to (`daemon.restart`, live reload): see `PendingRestart.mode`. */
 export const RESTART_MODES = ["drain", "idle"] as const;
-export type RestartMode = (typeof RESTART_MODES)[number];
+export const RestartMode = Schema.Literals(RESTART_MODES);
+export type RestartMode = typeof RestartMode.Type;
 
-export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
-export type CacheRetention = (typeof CACHE_RETENTIONS)[number];
+/** The config file as written by the user: every field optional, models as "provider/id" strings. */
+export const HelmConfigFile = MutableStruct({
+	models: Schema.optionalKey(
+		MutableStruct({
+			dispatch: Schema.optionalKey(Schema.String),
+			captain: Schema.optionalKey(Schema.String),
+			crew: Schema.optionalKey(
+				MutableStruct({
+					coding: Schema.optionalKey(Schema.String),
+					simple: Schema.optionalKey(Schema.String),
+					trivial: Schema.optionalKey(Schema.String),
+				}),
+			),
+			/**
+			 * The models captains may pick for crew threads (`src/protocol/crew-models.ts`), each
+			 * `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { input,
+			 * output, cacheRead?, cacheWrite? } }` (USD per MTok; used when Pi's model registry has no price),
+			 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. A captain's own
+			 * list (`helm captain set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
+			 */
+			crewAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
+			/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
+			dispatchThinking: Schema.optionalKey(Schema.String),
+		}),
+	),
+	router: Schema.optionalKey(
+		MutableStruct({
+			classifiers: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			minConfidence: Schema.optionalKey(Schema.Finite),
+			minMargin: Schema.optionalKey(Schema.Finite),
+			timeoutMs: Schema.optionalKey(Schema.Finite),
+			/** How many recent corrections are passed to the classifier as examples. */
+			maxCorrections: Schema.optionalKey(Schema.Finite),
+			/**
+			 * Auto-split: when two or more captains each score at least this, the Dispatch model is asked
+			 * whether the message holds separate requests for them. Only checked for a message that
+			 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up captain in real
+			 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
+			 */
+			splitMinScore: Schema.optionalKey(Schema.Finite),
+			/**
+			 * Which router decides an unaddressed message (docs/proposals/dispatch-routing.md, phase 1):
+			 * - `current` (default): the classifier, escalating to the Dispatch model;
+			 * - `shadow`: as `current`, and helmd's one-call router (`routing.suggest`) also runs and logs
+			 *   what it would have done (`helm routing report` compares);
+			 * - `direct`: the one-call router decides; `unclear` goes to the captain you last wrote to
+			 *   (within `stickyMinutes`, marked guessed), else you pick.
+			 */
+			mode: Schema.optionalKey(Schema.String),
+			/** Model of the one-call router, "provider/id". Default: `models.dispatch`. */
+			model: Schema.optionalKey(Schema.String),
+			/** How long the one-call router may take (Pi start included) before it counts as failed. Default 8000. */
+			suggestTimeoutMs: Schema.optionalKey(Schema.Finite),
+			/** An `unclear` message goes to the captain you last wrote to within this many minutes. Default 30. */
+			stickyMinutes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	limits: Schema.optionalKey(
+		MutableStruct({
+			maxRunningThreads: Schema.optionalKey(Schema.Finite),
+			maxCrewPerCaptain: Schema.optionalKey(Schema.Finite),
+			idleStopSeconds: Schema.optionalKey(Schema.Finite),
+			/** A run longer than this is aborted and the thread set to `error`. Default 180. */
+			turnTimeoutMinutes: Schema.optionalKey(Schema.Finite),
+			/** Silence from a running child after which helmd checks that it still answers. Default 10. */
+			stallMinutes: Schema.optionalKey(Schema.Finite),
+			/** A crew tool call running this long is reported to its captain (once). 0: never. Default 20. */
+			toolCallAlertMinutes: Schema.optionalKey(Schema.Finite),
+			/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
+			reapLeftovers: Schema.optionalKey(Schema.Boolean),
+		}),
+	),
+	digest: Schema.optionalKey(
+		MutableStruct({
+			widgetLines: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	/** Images a user message may carry to a captain (DESIGN.md "Images"). */
+	attachments: Schema.optionalKey(
+		MutableStruct({
+			/** Images per message. Default 8. */
+			maxImages: Schema.optionalKey(Schema.Finite),
+			/** Bytes of one image. Default 10 MiB. */
+			maxImageBytes: Schema.optionalKey(Schema.Finite),
+			/** Bytes of all images of one message. Default 24 MiB. */
+			maxTotalBytes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	pi: Schema.optionalKey(
+		MutableStruct({
+			/** Command used to start Pi children. Default "pi" (resolved on PATH). `HELM_PI_BIN` overrides. */
+			command: Schema.optionalKey(Schema.String),
+			/** Extra arguments appended to the command line of every Pi helm starts (dispatch and children). */
+			extraArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/** Arguments for captain children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
+			captainArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/** Arguments for crew children only, after `extraArgs`. */
+			crewArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Tools crew children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
+			 * keep their fixed prompt small. Default {@link DEFAULT_CREW_EXCLUDE_TOOLS}; `[]` keeps every tool.
+			 */
+			crewExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Skills crew children leave out of their prompt (names or `*` patterns). Default
+			 * {@link DEFAULT_CREW_EXCLUDE_SKILLS}; `[]` keeps every skill.
+			 */
+			crewExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
+			 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
+			 * "default" leaves the variable alone. Defaults: captain and dispatch "long", crew "default".
+			 */
+			cacheRetention: Schema.optionalKey(
+				MutableStruct({
+					captain: Schema.optionalKey(CacheRetention),
+					crew: Schema.optionalKey(CacheRetention),
+					dispatch: Schema.optionalKey(CacheRetention),
+				}),
+			),
+		}),
+	),
+	/** Helm's background compaction of captain, crew and Dispatch sessions (docs/guide.md "Compaction"). */
+	compaction: Schema.optionalKey(CompactionConfigFile),
+	/** Each captain's rolling "Recent work" summary (docs/guide.md "Recent work"). */
+	recentWork: Schema.optionalKey(
+		MutableStruct({
+			/** Off: helmd still keeps the work log, but writes no summaries. Default true. */
+			enabled: Schema.optionalKey(Schema.Boolean),
+			/** Model of the summary, "provider/id". Default: `compaction.model`. */
+			model: Schema.optionalKey(Schema.String),
+			/** At most one automatic summary per captain this often. Default 30. */
+			minIntervalMinutes: Schema.optionalKey(Schema.Finite),
+			/** Pieces of work kept in the summary; older ones fold into "earlier". Default 12. */
+			maxEntries: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	/** Where the user's projects live. */
+	projects: Schema.optionalKey(
+		MutableStruct({
+			/**
+			 * Projects root: a bare or relative `projectDir` ("shell", "work/shell") of a new captain
+			 * resolves under it. Default: unset, which means `~/Code` when that directory exists.
+			 */
+			root: Schema.optionalKey(Schema.String),
+		}),
+	),
+	/** Cloudflare, for the Dispatch classifier (Workers AI). */
+	cloudflare: Schema.optionalKey(
+		MutableStruct({
+			/**
+			 * OAuth login (`helm cloudflare login`), used instead of an API key when present. The Client ID
+			 * is that of an OAuth client the user creates in the Cloudflare dashboard (docs/guide.md,
+			 * "Cloudflare login"); `HELM_CLOUDFLARE_CLIENT_ID` overrides it.
+			 */
+			oauth: Schema.optionalKey(
+				MutableStruct({
+					clientId: Schema.optionalKey(Schema.String),
+					/** Scopes to request. Default: account-settings.read, ai.read, ai.write, offline_access. */
+					scopes: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+					/** The loopback redirect URL registered on the client. Default http://localhost:8971/oauth/callback. */
+					redirectUri: Schema.optionalKey(Schema.String),
+				}),
+			),
+		}),
+	),
+	/** helmd itself. */
+	daemon: Schema.optionalKey(
+		MutableStruct({
+			/**
+			 * A draining restart (`helm daemon restart --drain`, live reload) lets running turns finish
+			 * for this long, then pauses the rest at a tool boundary; they resume after the restart. Default 5.
+			 */
+			restartGraceMinutes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
+	dev: Schema.optionalKey(
+		MutableStruct({
+			/** Watch the checkout and pick up new commits on `branch`. Default true; no effect from an npm install. */
+			liveReload: Schema.optionalKey(Schema.Boolean),
+			/** The branch to follow. Default "main". Nothing happens while the checkout is on another branch. */
+			branch: Schema.optionalKey(Schema.String),
+			/** A new commit must stay put this long (no further commits, no merge in progress) before it applies. Default 5. */
+			settleSeconds: Schema.optionalKey(Schema.Finite),
+			/** helmd restarts after nothing has run for this long. Default 10. */
+			quietSeconds: Schema.optionalKey(Schema.Finite),
+			/**
+			 * How live reload restarts helmd on new code: "drain" (default: no new turns start, running ones
+			 * get `daemon.restartGraceMinutes`, then pause and resume after the restart) or "idle" (wait until
+			 * nothing runs, however long that takes).
+			 */
+			restartMode: Schema.optionalKey(RestartMode),
+			/** Rebuild and install the Helm app when app/ changed (only when it is installed). Default true. */
+			appInstall: Schema.optionalKey(Schema.Boolean),
+			/** Shell command that builds and installs the app, run in the checkout. Default "mise run app:install". */
+			appInstallCommand: Schema.optionalKey(Schema.String),
+			/** Shell command run when package.json or package-lock.json changed. Default "npm install --no-save --no-audit --no-fund". */
+			installCommand: Schema.optionalKey(Schema.String),
+		}),
+	),
+});
+export interface HelmConfigFile extends Schema.Schema.Type<typeof HelmConfigFile> {}
 
-/** What a `compaction.<role>` section may override. */
-export interface CompactionRoleFile {
-	enabled?: boolean;
-	model?: string;
-	/** Prompt tokens at which the background summary starts. */
-	startTokens?: number;
-	/** Prompt tokens at which the held summary replaces the old history. */
-	swapTokens?: number;
-	keepRecentTokens?: number;
-	/** Captain only: compact after this many idle minutes (0 off). Under the cache TTL. */
-	idleCompactMinutes?: number;
-	/** Captain only: the idle compaction needs a context of at least this many tokens. */
-	idleCompactMinTokens?: number;
-}
+export const CompactionRoleConfig = MutableStruct({
+	enabled: Schema.optionalKey(Schema.Boolean),
+	model: Schema.optionalKey(Schema.String),
+	startTokens: Schema.Finite,
+	swapTokens: Schema.Finite,
+	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	idleCompactMinutes: Schema.Finite,
+	idleCompactMinTokens: Schema.Finite,
+});
+export interface CompactionRoleConfig extends Schema.Schema.Type<typeof CompactionRoleConfig> {}
 
-export interface CompactionConfigFile {
-	/** Off: Helm never compacts; Pi's own compaction (near the model's context window) still does. */
-	enabled?: boolean;
-	/** Model of the background summary, "provider/id". The session's model when it cannot be found. */
-	model?: string;
-	/** Recent conversation kept verbatim after a compaction (about). */
-	keepRecentTokens?: number;
-	/** Failed background summaries after which Helm falls back to Pi's own compaction. */
-	maxFailures?: number;
-	/** How long a compaction Pi starts itself waits for a summary still being written. */
-	waitSeconds?: number;
-	captain?: CompactionRoleFile;
-	crew?: CompactionRoleFile;
-	dispatch?: CompactionRoleFile;
-}
-
-export interface CompactionRoleConfig {
-	enabled?: boolean;
-	model?: string;
-	startTokens: number;
-	swapTokens: number;
-	keepRecentTokens?: number;
-	idleCompactMinutes: number;
-	idleCompactMinTokens: number;
-}
-
-export interface CompactionConfig {
-	enabled: boolean;
-	model: string;
-	keepRecentTokens: number;
-	maxFailures: number;
-	waitSeconds: number;
-	captain: CompactionRoleConfig;
-	crew: CompactionRoleConfig;
-	dispatch: CompactionRoleConfig;
-}
+export const CompactionConfig = MutableStruct({
+	enabled: Schema.Boolean,
+	model: Schema.String,
+	keepRecentTokens: Schema.Finite,
+	maxFailures: Schema.Finite,
+	waitSeconds: Schema.Finite,
+	captain: CompactionRoleConfig,
+	crew: CompactionRoleConfig,
+	dispatch: CompactionRoleConfig,
+});
+export interface CompactionConfig extends Schema.Schema.Type<typeof CompactionConfig> {}
 
 /** The compaction settings of one role: the shared values with the role's overrides applied. */
-export interface CompactionSettings {
-	enabled: boolean;
-	model: string;
-	startTokens: number;
-	swapTokens: number;
-	keepRecentTokens: number;
-	maxFailures: number;
-	waitMs: number;
+export const CompactionSettings = MutableStruct({
+	enabled: Schema.Boolean,
+	model: Schema.String,
+	startTokens: Schema.Finite,
+	swapTokens: Schema.Finite,
+	keepRecentTokens: Schema.Finite,
+	maxFailures: Schema.Finite,
+	waitMs: Schema.Finite,
 	/** Idle minutes before helmd compacts the thread's session (0: never). Captains only. */
-	idleCompactMinutes: number;
+	idleCompactMinutes: Schema.Finite,
 	/** Context floor for the idle compaction. */
-	idleCompactMinTokens: number;
-}
+	idleCompactMinTokens: Schema.Finite,
+});
+export interface CompactionSettings extends Schema.Schema.Type<typeof CompactionSettings> {}
 
 /** `router.mode`: see `HelmConfigFile.router.mode`. */
 export const ROUTER_MODES = ["current", "shadow", "direct"] as const;
-export type RouterMode = (typeof ROUTER_MODES)[number];
+export const RouterMode = Schema.Literals(ROUTER_MODES);
+export type RouterMode = typeof RouterMode.Type;
 
 export const COMPACTION_ROLES = ["captain", "crew", "dispatch"] as const;
-export type CompactionRole = (typeof COMPACTION_ROLES)[number];
+export const CompactionRole = Schema.Literals(COMPACTION_ROLES);
+export type CompactionRole = typeof CompactionRole.Type;
 
 /** The resolved config: defaults applied. */
-export interface HelmConfig {
-	models: {
-		dispatch: string;
-		captain: string;
-		crew: { coding: string; simple: string; trivial: string };
+export const HelmConfig = MutableStruct({
+	models: MutableStruct({
+		dispatch: Schema.String,
+		captain: Schema.String,
+		crew: MutableStruct({
+			coding: Schema.String,
+			simple: Schema.String,
+			trivial: Schema.String,
+		}),
 		/** The global crew model allowlist (see `HelmConfigFile.models.crewAllowed`). */
-		crewAllowed: CrewModelChoice[];
-		dispatchThinking?: ThinkingLevel;
-	};
-	router: {
-		classifiers: string[];
-		minConfidence: number;
-		minMargin: number;
-		timeoutMs: number;
-		maxCorrections: number;
-		splitMinScore: number;
-		mode: RouterMode;
+		crewAllowed: Schema.mutable(Schema.Array(CrewModelChoice)),
+		dispatchThinking: Schema.optionalKey(ThinkingLevel),
+	}),
+	router: MutableStruct({
+		classifiers: Schema.mutable(Schema.Array(Schema.String)),
+		minConfidence: Schema.Finite,
+		minMargin: Schema.Finite,
+		timeoutMs: Schema.Finite,
+		maxCorrections: Schema.Finite,
+		splitMinScore: Schema.Finite,
+		mode: RouterMode,
 		/** Empty: `models.dispatch`. */
-		model: string;
-		suggestTimeoutMs: number;
-		stickyMinutes: number;
-	};
-	limits: {
-		maxRunningThreads: number;
-		maxCrewPerCaptain: number;
-		idleStopSeconds: number;
-		turnTimeoutMinutes: number;
-		stallMinutes: number;
-		toolCallAlertMinutes: number;
-		reapLeftovers: boolean;
-	};
-	digest: { widgetLines: number };
-	attachments: AttachmentLimits;
+		model: Schema.String,
+		suggestTimeoutMs: Schema.Finite,
+		stickyMinutes: Schema.Finite,
+	}),
+	limits: MutableStruct({
+		maxRunningThreads: Schema.Finite,
+		maxCrewPerCaptain: Schema.Finite,
+		idleStopSeconds: Schema.Finite,
+		turnTimeoutMinutes: Schema.Finite,
+		stallMinutes: Schema.Finite,
+		toolCallAlertMinutes: Schema.Finite,
+		reapLeftovers: Schema.Boolean,
+	}),
+	digest: MutableStruct({
+		widgetLines: Schema.Finite,
+	}),
+	attachments: AttachmentLimits,
 	/**
 	 * `extraArgs` go to every Pi helm starts (dispatch and children); `captainArgs` and `crewArgs`
 	 * (WP7) only to captain or crew children, after `extraArgs`.
 	 */
-	pi: {
-		command: string;
-		extraArgs: string[];
-		captainArgs: string[];
-		crewArgs: string[];
-		crewExcludeTools: string[];
-		crewExcludeSkills: string[];
-		cacheRetention: Record<"captain" | "crew" | "dispatch", CacheRetention>;
-	};
-	compaction: CompactionConfig;
+	pi: MutableStruct({
+		command: Schema.String,
+		extraArgs: Schema.mutable(Schema.Array(Schema.String)),
+		captainArgs: Schema.mutable(Schema.Array(Schema.String)),
+		crewArgs: Schema.mutable(Schema.Array(Schema.String)),
+		crewExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
+		crewExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
+		cacheRetention: Schema.Record(Schema.Literals(["captain", "crew", "dispatch"]), Schema.mutableKey(CacheRetention)),
+	}),
+	compaction: CompactionConfig,
 	/** `model` empty: `compaction.model`. */
-	recentWork: { enabled: boolean; model: string; minIntervalMinutes: number; maxEntries: number };
+	recentWork: MutableStruct({
+		enabled: Schema.Boolean,
+		model: Schema.String,
+		minIntervalMinutes: Schema.Finite,
+		maxEntries: Schema.Finite,
+	}),
 	/** `root` empty: unset (see `HelmConfigFile.projects.root`). */
-	projects: { root: string };
+	projects: MutableStruct({
+		root: Schema.String,
+	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
-	cloudflare: { oauth: { clientId: string; scopes: string[]; redirectUri: string } };
-	daemon: { restartGraceMinutes: number };
-	dev: {
-		liveReload: boolean;
-		branch: string;
-		settleSeconds: number;
-		quietSeconds: number;
-		restartMode: RestartMode;
-		appInstall: boolean;
-		appInstallCommand: string;
-		installCommand: string;
-	};
-}
+	cloudflare: MutableStruct({
+		oauth: MutableStruct({
+			clientId: Schema.String,
+			scopes: Schema.mutable(Schema.Array(Schema.String)),
+			redirectUri: Schema.String,
+		}),
+	}),
+	daemon: MutableStruct({
+		restartGraceMinutes: Schema.Finite,
+	}),
+	dev: MutableStruct({
+		liveReload: Schema.Boolean,
+		branch: Schema.String,
+		settleSeconds: Schema.Finite,
+		quietSeconds: Schema.Finite,
+		restartMode: RestartMode,
+		appInstall: Schema.Boolean,
+		appInstallCommand: Schema.String,
+		installCommand: Schema.String,
+	}),
+});
+export interface HelmConfig extends Schema.Schema.Type<typeof HelmConfig> {}
 
 /**
  * Tools crew leave out by default. Across 81 crew sessions (May 2026), `todo` and `lens_diagnostics`
@@ -917,3 +989,30 @@ export function crewModelPolicy(config: HelmConfig): CrewModelPolicy {
 		trivial: mustParseModelRef(config.models.crew.trivial),
 	};
 }
+
+/**
+ * A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). Timeline
+ * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `waiting` (mode `idle`) or `draining`
+ * (mode `drain`, until `deadline`) → `pausing` (draining past the deadline: running turns stop at a
+ * tool boundary) → helmd restarts.
+ */
+export const PendingRestart = MutableStruct({
+	reason: Schema.String,
+	/** ISO 8601: when the restart was asked for. */
+	since: Schema.String,
+	/** What runs right now (thread ids, "dispatch"); empty when the quiet period is counting down. */
+	waitingFor: Schema.mutable(Schema.Array(Schema.String)),
+	/**
+	 * `idle`: wait until nothing has run for `dev.quietSeconds`, however long that takes. `drain`: start
+	 * no new turns (messages wait on disk), let running ones finish until `deadline`, then pause the
+	 * rest; paused threads resume after the restart. Absent from a helmd before drain: `idle`.
+	 */
+	mode: Schema.optionalKey(RestartMode),
+	/** Absent from a helmd before drain: `waiting`. */
+	phase: Schema.optionalKey(Schema.Literals(["scheduled", "waiting", "draining", "pausing"])),
+	/** ISO 8601: a scheduled restart (`at`) begins then. */
+	at: Schema.optionalKey(Schema.String),
+	/** ISO 8601, mode `drain`: when threads still running are paused. Set once draining begins. */
+	deadline: Schema.optionalKey(Schema.String),
+});
+export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart> {}

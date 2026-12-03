@@ -34,6 +34,7 @@
 		"AGENTS.md"
 	],
 	"scripts": {
+		"prepare": "effect-tsgo patch",
 		"prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/templates dist/extension/captain/"
 	},
 	"peerDependencies": {
@@ -56,8 +57,12 @@
 		"@biomejs/biome": "2.6.8",
 		"@earendil-works/pi-coding-agent": "1.5.2",
 		"@earendil-works/pi-tui": "1.5.2",
+		"@effect/tsgo": "0.74.3",
 		"@types/node": "24.19.2",
 		"typebox": "1.3.27",
 		"typescript": "7.0.2"
+	},
+	"dependencies": {
+		"effect": "4.2.0"
 	}
 }

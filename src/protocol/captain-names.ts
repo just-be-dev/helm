@@ -11,6 +11,9 @@
  * handle) nor to the classifier.
  */
 
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
+
 /** The longest captain name. */
 export const CAPTAIN_NAME_MAX = 64;
 /** How many former handles a captain keeps (newest first). */
@@ -19,12 +22,13 @@ export const FORMER_ALIASES_MAX = 8;
 export const ALIAS_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 export const ALIAS_RULE = "alias may hold letters, digits, - and _ (at most 32)";
 
-interface Named {
-	id: string;
-	name: string;
-	alias?: string;
-	formerAliases?: string[];
-}
+const Named = MutableStruct({
+	id: Schema.String,
+	name: Schema.String,
+	alias: Schema.optionalKey(Schema.String),
+	formerAliases: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+interface Named extends Schema.Schema.Type<typeof Named> {}
 
 /** The handles a captain answers to now: id, name, alias (lower case). */
 export function currentHandles(c: Named): string[] {

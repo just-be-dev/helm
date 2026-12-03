@@ -10,34 +10,29 @@
  * Pure helpers, no I/O: helmd, the captain extension and the CLI share them.
  */
 
+import * as Schema from "effect/Schema";
 import { formatModelRef, parseModelRef } from "./config.ts";
-import type { CrewKind, ModelRef, ThinkingLevel, Thread } from "./model.ts";
-import { CREW_KINDS, THINKING_LEVELS } from "./model.ts";
+import {
+	CREW_KINDS,
+	CrewKind,
+	CrewModelChoice,
+	CrewModelPrice,
+	type ModelRef,
+	THINKING_LEVELS,
+	type ThinkingLevel,
+	type Thread,
+} from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";
 
-/** USD per million tokens. */
-export interface CrewModelPrice {
-	input: number;
-	output: number;
-	cacheRead?: number;
-	cacheWrite?: number;
-}
-
-/** One entry of an allowlist. */
-export interface CrewModelChoice {
-	model: ModelRef;
-	/** Highest thinking level a captain may pick with this model. Absent: any. */
-	maxThinking?: ThinkingLevel;
-	/** One line: what the model is good for (shown to the captain). */
-	goodFor?: string;
-	/** Fallback price when Pi's model registry does not know the model. */
-	price?: CrewModelPrice;
-}
+export { CrewModelChoice, CrewModelPrice };
 
 /** An entry of a captain's effective list: also the kinds whose default model it is. */
-export interface AllowedCrewModel extends CrewModelChoice {
-	kinds?: CrewKind[];
-}
+export const AllowedCrewModel = MutableStruct({
+	...CrewModelChoice.fields,
+	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(CrewKind))),
+});
+export interface AllowedCrewModel extends Schema.Schema.Type<typeof AllowedCrewModel> {}
 
 /** The order of thinking levels (off = 0). */
 export function thinkingRank(level: ThinkingLevel): number {

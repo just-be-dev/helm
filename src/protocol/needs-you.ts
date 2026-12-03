@@ -5,7 +5,9 @@
  * digest (open, answered) and in helmd's record of items that left the list (`NeedsYouRecord`).
  */
 
-import type { Digest, DigestItem, NeedsYouAnswer, NeedsYouRecord } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { type Digest, DigestItem, NeedsYouAnswer, type NeedsYouRecord } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 /**
  * - `open`: on the list, not answered.
@@ -15,17 +17,19 @@ import type { Digest, DigestItem, NeedsYouAnswer, NeedsYouRecord } from "./model
  * - `closed`: not on the list and no record of how it ended (an item from before the record
  *   existed, or past its bound).
  */
-export type NeedsYouItemState = "open" | "answered" | "resolved" | "dropped" | "closed";
+export const NeedsYouItemState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]);
+export type NeedsYouItemState = typeof NeedsYouItemState.Type;
 
-export interface NeedsYouItemStatus {
-	state: NeedsYouItemState;
+export const NeedsYouItemStatus = MutableStruct({
+	state: NeedsYouItemState,
 	/** The user's answer, when there is one (answered, or resolved/dropped after an answer). */
-	answer?: NeedsYouAnswer;
+	answer: Schema.optionalKey(NeedsYouAnswer),
 	/** When it left the list. */
-	resolvedAt?: string;
+	resolvedAt: Schema.optionalKey(Schema.String),
 	/** The current item while it is open or answered. */
-	item?: DigestItem;
-}
+	item: Schema.optionalKey(DigestItem),
+});
+export interface NeedsYouItemStatus extends Schema.Schema.Type<typeof NeedsYouItemStatus> {}
 
 /** The records by `captainId` + `itemId` (the newest wins), for repeated lookups. */
 export type NeedsYouRecordIndex = Map<string, NeedsYouRecord>;
@@ -70,7 +74,8 @@ export function needsYouItemState(
  * any answered item waits for the captain; `resolved` when every item ended and at least one was
  * resolved; `dropped` when the rest were dropped (or closed); `closed` when no item's end is known.
  */
-export type NeedsYouCardState = "open" | "answered" | "resolved" | "dropped" | "closed";
+export const NeedsYouCardState = Schema.Literals(["open", "answered", "resolved", "dropped", "closed"]);
+export type NeedsYouCardState = typeof NeedsYouCardState.Type;
 
 export function needsYouCardState(states: readonly NeedsYouItemState[]): NeedsYouCardState {
 	if (states.includes("open")) return "open";

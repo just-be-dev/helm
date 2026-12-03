@@ -12,6 +12,9 @@
  * helmd's environment sets the variable. Non-secret ids (account, gateway) are echoed back.
  */
 
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
+
 /** One editable credential. `env` is the environment variable Pi (or Helm) reads otherwise. */
 export const CREDENTIAL_FIELDS = {
 	cloudflareApiKey: { label: "Cloudflare API key", env: "CLOUDFLARE_API_KEY", secret: true },
@@ -22,7 +25,8 @@ export const CREDENTIAL_FIELDS = {
 	typesafeApiKey: { label: "TypeSafe API key", env: "TYPESAFE_API_KEY", secret: true },
 } as const;
 
-export type CredentialField = keyof typeof CREDENTIAL_FIELDS;
+export const CredentialField = Schema.Literals(Object.keys(CREDENTIAL_FIELDS) as Array<keyof typeof CREDENTIAL_FIELDS>);
+export type CredentialField = typeof CredentialField.Type;
 
 export const CREDENTIAL_FIELD_NAMES = Object.keys(CREDENTIAL_FIELDS) as CredentialField[];
 
@@ -30,71 +34,79 @@ export function isCredentialField(value: unknown): value is CredentialField {
 	return typeof value === "string" && Object.hasOwn(CREDENTIAL_FIELDS, value);
 }
 
-export interface CredentialStatus {
-	field: CredentialField;
-	label: string;
+export const CredentialStatus = MutableStruct({
+	field: CredentialField,
+	label: Schema.String,
 	/** The environment variable that also supplies it. */
-	env: string;
-	secret: boolean;
+	env: Schema.String,
+	secret: Schema.Boolean,
 	/** Stored in Pi's auth.json (by Settings, `/login`, or `pi auth login`). */
-	stored: boolean;
+	stored: Schema.Boolean,
 	/** The stored value, for non-secret fields only (account and gateway ids). Never for secrets. */
-	value?: string;
+	value: Schema.optionalKey(Schema.String),
 	/** helmd's own environment sets `env` (Dispatch the app hosts inherits it). */
-	environment: boolean;
+	environment: Schema.Boolean,
 	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth" (`/login openrouter`). */
-	storedKind?: "oauth";
-}
+	storedKind: Schema.optionalKey(Schema.Literal("oauth")),
+});
+export interface CredentialStatus extends Schema.Schema.Type<typeof CredentialStatus> {}
 
 /**
  * A classifier candidate (`router.classifiers`) as far as helmd can tell from stored credentials
  * and its own environment. Only a Pi process can say whether Pi knows the model and whether a call
  * works: `/helm-doctor --live` in Dispatch.
  */
-export interface ClassifierCandidateStatus {
+export const ClassifierCandidateStatus = MutableStruct({
 	/** "provider/id" as configured. */
-	model: string;
-	provider?: string;
+	model: Schema.String,
+	provider: Schema.optionalKey(Schema.String),
 	/**
 	 * `ready`: the provider's credentials are present. `no-credentials`: some are missing (see
 	 * `missing`). `unchecked`: a provider Settings does not manage. `invalid`: not "provider/id".
 	 */
-	status: "ready" | "no-credentials" | "unchecked" | "invalid";
+	status: Schema.Literals(["ready", "no-credentials", "unchecked", "invalid"]),
 	/** Labels of the missing fields, for `no-credentials`. */
-	missing?: string[];
+	missing: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** Where the credential comes from, for `ready`. `oauth`: the `helm cloudflare login` (Workers AI). */
-	source?: "settings" | "environment" | "login" | "oauth";
-}
+	source: Schema.optionalKey(Schema.Literals(["settings", "environment", "login", "oauth"])),
+});
+export interface ClassifierCandidateStatus extends Schema.Schema.Type<typeof ClassifierCandidateStatus> {}
 
-export type SettingsGetParams = Record<string, never>;
+export const SettingsGetParams = MutableStruct({});
+export type SettingsGetParams = typeof SettingsGetParams.Type;
 
-export interface SettingsGetResult {
-	credentials: CredentialStatus[];
-	classifiers: ClassifierCandidateStatus[];
+export const SettingsGetResult = MutableStruct({
+	credentials: Schema.mutable(Schema.Array(CredentialStatus)),
+	classifiers: Schema.mutable(Schema.Array(ClassifierCandidateStatus)),
 	/** Pi's auth.json that holds the stored credentials. */
-	authFile: string;
+	authFile: Schema.String,
 	/** `projects.root` as configured ("" when unset). */
-	projectsRoot?: string;
+	projectsRoot: Schema.optionalKey(Schema.String),
 	/** The root in effect: the configured one, else `~/Code` when it exists, else "". */
-	projectsRootEffective?: string;
-}
+	projectsRootEffective: Schema.optionalKey(Schema.String),
+});
+export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
-export interface SettingsSetProjectsRootParams {
+export const SettingsSetProjectsRootParams = MutableStruct({
 	/** The new `projects.root` (`~` allowed, absolute after expansion); "" removes the setting. */
-	root: string;
-}
+	root: Schema.String,
+});
+export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof SettingsSetProjectsRootParams> {}
 
-export interface SettingsSetCredentialsParams {
+export const SettingsSetCredentialsParams = MutableStruct({
 	/** Fields to store, by name. Values are trimmed; an empty value is an error (use `clear`). */
-	set?: Partial<Record<CredentialField, string>>;
+	set: Schema.optionalKey(Schema.Record(CredentialField, Schema.mutableKey(Schema.optionalKey(Schema.String)))),
 	/** Fields to remove. Clearing the gateway id removes the gateway token too. */
-	clear?: CredentialField[];
-}
+	clear: Schema.optionalKey(Schema.mutable(Schema.Array(CredentialField))),
+});
+export interface SettingsSetCredentialsParams extends Schema.Schema.Type<typeof SettingsSetCredentialsParams> {}
 
-export interface SettingsSetCredentialsResult extends SettingsGetResult {
+export const SettingsSetCredentialsResult = MutableStruct({
+	...SettingsGetResult.fields,
 	/** Fields whose stored state changed. */
-	changed: CredentialField[];
-}
+	changed: Schema.mutable(Schema.Array(CredentialField)),
+});
+export interface SettingsSetCredentialsResult extends Schema.Schema.Type<typeof SettingsSetCredentialsResult> {}
 
 /** Longest accepted credential value. */
 export const MAX_CREDENTIAL_LENGTH = 4096;

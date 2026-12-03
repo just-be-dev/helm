@@ -19,7 +19,9 @@
  * - Results are always objects so fields can be added later.
  */
 
-import type {
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import {
 	ActivityGetParams,
 	ActivityGetResult,
 	ActivitySubscribeParams,
@@ -27,7 +29,7 @@ import type {
 	ActivityUnsubscribeParams,
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
-import type {
+import {
 	ArtifactCommentsParams,
 	ArtifactCommentsResult,
 	ArtifactDeleteCommentParams,
@@ -47,8 +49,8 @@ import type {
 	OutputListParams,
 	OutputListResult,
 } from "./artifacts.ts";
-import type { ImageAttachment, ImageRef } from "./attachments.ts";
-import type {
+import { ImageAttachment, ImageRef } from "./attachments.ts";
+import {
 	CharterChoiceBy,
 	CharterCreateParams,
 	CharterCreateResult,
@@ -65,9 +67,9 @@ import type {
 	CharterUpdateParams,
 	CharterUpdateResult,
 } from "./charters.ts";
-import type { HelmConfig, RestartMode } from "./config.ts";
-import type { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
-import type {
+import { HelmConfig, PendingRestart } from "./config.ts";
+import { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
+import {
 	DispatchAbortParams,
 	DispatchAbortResult,
 	DispatchNewParams,
@@ -89,8 +91,8 @@ import type {
 	DispatchUnsubscribeParams,
 	DispatchUnsubscribeResult,
 } from "./dispatch.ts";
-import type { HelmEvent, HelmEventType } from "./events.ts";
-import type {
+import { HelmEvent, HelmEventType } from "./events.ts";
+import {
 	HistoryReadParams,
 	HistoryReadResult,
 	HistoryRebuildParams,
@@ -100,7 +102,7 @@ import type {
 	HistoryStatsParams,
 	HistoryStatsResult,
 } from "./history.ts";
-import type {
+import {
 	Captain,
 	CaptainDigest,
 	CaptainLimits,
@@ -132,15 +134,16 @@ import type {
 	ThreadUsage,
 	TranscriptItem,
 } from "./model.ts";
-import type { NetworkStatus } from "./network.ts";
-import type {
+import { NetworkStatus } from "./network.ts";
+import { MutableStruct } from "./schema.ts";
+import {
 	SettingsGetParams,
 	SettingsGetResult,
 	SettingsSetCredentialsParams,
 	SettingsSetCredentialsResult,
 	SettingsSetProjectsRootParams,
 } from "./settings.ts";
-import type {
+import {
 	TaskGetParams,
 	TaskGetResult,
 	TaskListParams,
@@ -150,258 +153,287 @@ import type {
 	TaskUpdateParams,
 	TaskUpdateResult,
 } from "./tasks.ts";
-import type { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
-import type { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
+import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
+
+export { PendingRestart };
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 export const PROTOCOL_VERSION = 1;
 
 // ---------------------------------------------------------------- hello / status / config
 
-export interface HelloParams {
+export const HelloParams = MutableStruct({
 	/** Also accepted: a legacy name from `LEGACY_ROLE_ALIASES` (`bridge`), as the role it stands for. */
-	role: HelmRole | LegacyHelmRole;
-	protocolVersion: number;
+	role: Schema.Union([HelmRole, LegacyHelmRole]),
+	protocolVersion: Schema.Finite,
 	/** Required for `captain` and `crew`: the thread the child runs. */
-	threadId?: string;
+	threadId: Schema.optionalKey(Schema.String),
 	/** Required for `captain` and `crew`: `HELM_TOKEN` from the child's environment. */
-	token?: string;
+	token: Schema.optionalKey(Schema.String),
 	/** Free-form client description for logs, e.g. { name: "helm-extension", version, pid }. */
-	client?: { name: string; version?: string; pid?: number };
-}
+	client: Schema.optionalKey(
+		MutableStruct({
+			name: Schema.String,
+			version: Schema.optionalKey(Schema.String),
+			pid: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+});
+export interface HelloParams extends Schema.Schema.Type<typeof HelloParams> {}
 
-export interface HelloResult {
-	protocolVersion: number;
-	daemon: DaemonInfo;
-	connectionId: string;
-	role: HelmRole;
-	/** For `captain` and `crew` connections: who this child is. */
-	self?: { thread: Thread; captain: Captain; drivePath: string };
-}
-
-export interface DaemonInfo {
-	pid: number;
-	version: string;
-	startedAt: string;
-	home: string;
-	socket: string;
+export const DaemonInfo = MutableStruct({
+	pid: Schema.Finite,
+	version: Schema.String,
+	startedAt: Schema.String,
+	home: Schema.String,
+	socket: Schema.String,
 	/** A restart waiting for helmd to be idle (`daemon.restart { whenIdle }`, live reload). */
-	pendingRestart?: PendingRestart;
+	pendingRestart: Schema.optionalKey(PendingRestart),
 	/** Live reload: the checkout and commit helmd follows, when it is on (docs/guide.md "Live reload"). */
-	liveReload?: { checkout: string; branch: string; commit?: string };
+	liveReload: Schema.optionalKey(
+		MutableStruct({
+			checkout: Schema.String,
+			branch: Schema.String,
+			commit: Schema.optionalKey(Schema.String),
+		}),
+	),
 	/** The network as helmd's connectivity monitor sees it (docs/DESIGN.md "Offline"). Absent from older helmd. */
-	network?: NetworkStatus;
-}
+	network: Schema.optionalKey(NetworkStatus),
+});
+export interface DaemonInfo extends Schema.Schema.Type<typeof DaemonInfo> {}
 
-/**
- * A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). Timeline
- * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `waiting` (mode `idle`) or `draining`
- * (mode `drain`, until `deadline`) → `pausing` (draining past the deadline: running turns stop at a
- * tool boundary) → helmd restarts.
- */
-export interface PendingRestart {
-	reason: string;
-	/** ISO 8601: when the restart was asked for. */
-	since: string;
-	/** What runs right now (thread ids, "dispatch"); empty when the quiet period is counting down. */
-	waitingFor: string[];
-	/**
-	 * `idle`: wait until nothing has run for `dev.quietSeconds`, however long that takes. `drain`: start
-	 * no new turns (messages wait on disk), let running ones finish until `deadline`, then pause the
-	 * rest; paused threads resume after the restart. Absent from a helmd before drain: `idle`.
-	 */
-	mode?: RestartMode;
-	/** Absent from a helmd before drain: `waiting`. */
-	phase?: "scheduled" | "waiting" | "draining" | "pausing";
-	/** ISO 8601: a scheduled restart (`at`) begins then. */
-	at?: string;
-	/** ISO 8601, mode `drain`: when threads still running are paused. Set once draining begins. */
-	deadline?: string;
-}
+export const HelloResult = MutableStruct({
+	protocolVersion: Schema.Finite,
+	daemon: DaemonInfo,
+	connectionId: Schema.String,
+	role: HelmRole,
+	/** For `captain` and `crew` connections: who this child is. */
+	self: Schema.optionalKey(
+		MutableStruct({
+			thread: Thread,
+			captain: Captain,
+			drivePath: Schema.String,
+		}),
+	),
+});
+export interface HelloResult extends Schema.Schema.Type<typeof HelloResult> {}
 
-export interface DaemonRestartParams {
+export const DaemonRestartParams = MutableStruct({
 	/** Wait until no thread turn runs (and nothing has for `dev.quietSeconds`). Default false: restart now, interrupting running turns. */
-	whenIdle?: boolean;
+	whenIdle: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Drain: start no new turns (messages wait on disk and are delivered after the restart), let
 	 * running turns finish for `graceMinutes`, then pause the rest at a tool boundary; they resume
 	 * on the new helmd. Wins over `whenIdle`.
 	 */
-	drain?: boolean;
+	drain: Schema.optionalKey(Schema.Boolean),
 	/** ISO 8601: begin the restart then instead of now (with `drain`, or `whenIdle`; neither means `drain`). Survives a helmd crash. */
-	at?: string;
+	at: Schema.optionalKey(Schema.String),
 	/** Drain grace period; default `daemon.restartGraceMinutes`. */
-	graceMinutes?: number;
+	graceMinutes: Schema.optionalKey(Schema.Finite),
 	/** Cancel a pending restart instead. */
-	cancel?: boolean;
-	reason?: string;
-}
-export interface DaemonRestartResult {
+	cancel: Schema.optionalKey(Schema.Boolean),
+	reason: Schema.optionalKey(Schema.String),
+});
+export interface DaemonRestartParams extends Schema.Schema.Type<typeof DaemonRestartParams> {}
+export const DaemonRestartResult = MutableStruct({
 	/** helmd restarts now (it answers first). */
-	restarting: boolean;
+	restarting: Schema.Boolean,
 	/** A restart waits (scheduled, for idle, or draining: `pendingRestart` in `status.daemon`). */
-	pending?: PendingRestart;
+	pending: Schema.optionalKey(PendingRestart),
 	/** `cancel`: whether a pending restart was cancelled. */
-	cancelled?: boolean;
-}
+	cancelled: Schema.optionalKey(Schema.Boolean),
+});
+export interface DaemonRestartResult extends Schema.Schema.Type<typeof DaemonRestartResult> {}
 
-export interface StatusParams {
+export const StatusParams = MutableStruct({
 	/** Include archived captains in `captains`. Default false. */
-	includeArchived?: boolean;
-}
+	includeArchived: Schema.optionalKey(Schema.Boolean),
+});
+export interface StatusParams extends Schema.Schema.Type<typeof StatusParams> {}
 
-export interface StatusResult {
-	daemon: DaemonInfo & { uptimeSeconds: number };
+export const StatusResult = MutableStruct({
+	daemon: MutableStruct({
+		...DaemonInfo.fields,
+		uptimeSeconds: Schema.Finite,
+	}),
 	/** Seq of the newest event in the log (0 when empty). */
-	headSeq: number;
+	headSeq: Schema.Finite,
 	/** Seq of the oldest event still in the log (see `EventsSubscribeResult.oldestSeq`). */
-	oldestSeq?: number;
-	counts: {
-		captains: number;
-		threads: number;
-		running: number;
-		needsInput: number;
+	oldestSeq: Schema.optionalKey(Schema.Finite),
+	counts: MutableStruct({
+		captains: Schema.Finite,
+		threads: Schema.Finite,
+		running: Schema.Finite,
+		needsInput: Schema.Finite,
 		/** Turns waiting for a slot under `limits.maxRunningThreads`. */
-		waiting: number;
+		waiting: Schema.Finite,
 		/** Live Pi child processes. */
-		processes: number;
-	};
+		processes: Schema.Finite,
+	}),
 	/** Usage summed over all threads (archived included), for cost guardrails and `helm status`. */
-	usage: ThreadUsage;
+	usage: ThreadUsage,
 	/** Per captain roll-up, needs-you first (same order as the global DIGEST.md). */
-	captains: CaptainDigest[];
-}
+	captains: Schema.mutable(Schema.Array(CaptainDigest)),
+});
+export interface StatusResult extends Schema.Schema.Type<typeof StatusResult> {}
 
 /**
  * `network.report`: a client's model call failed with what looks like a network error
  * (`isNetworkError`). helmd checks the network now (instead of on its own backoff) and returns
  * what it found; while offline it keeps checking and publishes `network.changed` when it is back.
  */
-export interface NetworkReportParams {
+export const NetworkReportParams = MutableStruct({
 	/** The error text, one line. */
-	error: string;
-}
-export interface NetworkReportResult {
-	network: NetworkStatus;
-}
+	error: Schema.String,
+});
+export interface NetworkReportParams extends Schema.Schema.Type<typeof NetworkReportParams> {}
+export const NetworkReportResult = MutableStruct({
+	network: NetworkStatus,
+});
+export interface NetworkReportResult extends Schema.Schema.Type<typeof NetworkReportResult> {}
 
-export type ConfigGetParams = Record<string, never>;
-export interface ConfigGetResult {
-	config: HelmConfig;
+export const ConfigGetParams = MutableStruct({});
+export type ConfigGetParams = typeof ConfigGetParams.Type;
+export const ConfigGetResult = MutableStruct({
+	config: HelmConfig,
 	/** Absolute path of config.json (may not exist). */
-	path: string;
-	warnings: string[];
-}
+	path: Schema.String,
+	warnings: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface ConfigGetResult extends Schema.Schema.Type<typeof ConfigGetResult> {}
 
-export interface ShutdownParams {
+export const ShutdownParams = MutableStruct({
 	/**
 	 * Do not wait for orderly child stops beyond a short deadline: each Pi child gets about 1 s
 	 * after stdin closes (instead of 5 s) before it is signalled. Default false. Either way
 	 * running turns are cut short and marked `interrupted` on the next start.
 	 */
-	force?: boolean;
-}
-export interface ShutdownResult {
-	ok: true;
-}
+	force: Schema.optionalKey(Schema.Boolean),
+});
+export interface ShutdownParams extends Schema.Schema.Type<typeof ShutdownParams> {}
+export const ShutdownResult = MutableStruct({
+	ok: Schema.Literal(true),
+});
+export interface ShutdownResult extends Schema.Schema.Type<typeof ShutdownResult> {}
 
 // ---------------------------------------------------------------- captains
 
-export interface CaptainCreateParams {
-	name: string;
-	purpose: string;
+export const CaptainCreateParams = MutableStruct({
+	name: Schema.String,
+	purpose: Schema.String,
 	/** Slug; derived from `name` when omitted. */
-	id?: string;
-	alias?: string;
-	projectDir?: string;
-	model?: ModelRef;
-	thinking?: ThinkingLevel;
-	crewModels?: Partial<CrewModelPolicy>;
-	limits?: CaptainLimits;
+	id: Schema.optionalKey(Schema.String),
+	alias: Schema.optionalKey(Schema.String),
+	projectDir: Schema.optionalKey(Schema.String),
+	model: Schema.optionalKey(ModelRef),
+	thinking: Schema.optionalKey(ThinkingLevel),
+	crewModels: Schema.optionalKey(MutableStruct(Struct.map(CrewModelPolicy.fields, Schema.optionalKey))),
+	limits: Schema.optionalKey(CaptainLimits),
 	/**
 	 * Charter id (`charter.list`). Default: the default charter. `charterChoice` says how the
 	 * caller chose it (Dispatch's classifier); helmd records it on the captain.
 	 */
-	charter?: string;
-	charterChoice?: { by: CharterChoiceBy; reason: string };
+	charter: Schema.optionalKey(Schema.String),
+	charterChoice: Schema.optionalKey(
+		MutableStruct({
+			by: CharterChoiceBy,
+			reason: Schema.String,
+		}),
+	),
 	/**
 	 * First user message to the captain. It is delivered as the user's message (source "user",
 	 * so the captain's answer is a `captain.reply` with `inReplyToUser`), after a `[helm]` setup
 	 * note built from `purpose`. Default: only the setup note, as a system message.
 	 */
-	firstMessage?: string;
+	firstMessage: Schema.optionalKey(Schema.String),
 	/** Correlation id of `firstMessage`; generated when omitted. Ignored without `firstMessage`. */
-	messageId?: string;
+	messageId: Schema.optionalKey(Schema.String),
 	/** Images that go with `firstMessage` (as in `captain.send`). Refused without `firstMessage`. */
-	images?: ImageAttachment[];
-}
-export interface CaptainCreateResult {
-	captain: Captain;
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
+});
+export interface CaptainCreateParams extends Schema.Schema.Type<typeof CaptainCreateParams> {}
+export const CaptainCreateResult = MutableStruct({
+	captain: Captain,
 	/** Set when helmd created the missing project directory (`captain.projectDir` is the absolute path). */
-	projectDirCreated?: boolean;
-	thread: Thread;
+	projectDirCreated: Schema.optionalKey(Schema.Boolean),
+	thread: Thread,
 	/** Set when `firstMessage` was given: its id (echoed in `captain.message` and `captain.reply`). */
-	messageId?: string;
+	messageId: Schema.optionalKey(Schema.String),
 	/** What happened to the first message (absent when it could not be delivered; helmd logs why). */
-	delivery?: DeliveryOutcome;
+	delivery: Schema.optionalKey(DeliveryOutcome),
 	/** The stored images of the first message, when it had any. */
-	images?: ImageRef[];
-}
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
+});
+export interface CaptainCreateResult extends Schema.Schema.Type<typeof CaptainCreateResult> {}
 
-export interface CaptainListParams {
-	includeArchived?: boolean;
-}
-export interface CaptainListResult {
-	captains: CaptainInfo[];
-}
+export const CaptainListParams = MutableStruct({
+	includeArchived: Schema.optionalKey(Schema.Boolean),
+});
+export interface CaptainListParams extends Schema.Schema.Type<typeof CaptainListParams> {}
 
 /** A captain with what Dispatch and router need about it. */
-export interface CaptainInfo {
-	captain: Captain;
+export const CaptainInfo = MutableStruct({
+	captain: Captain,
 	/** The captain's own thread. */
-	thread: Thread;
-	digest: Digest;
-	crew: { total: number; running: number; needsInput: number };
-}
+	thread: Thread,
+	digest: Digest,
+	crew: MutableStruct({
+		total: Schema.Finite,
+		running: Schema.Finite,
+		needsInput: Schema.Finite,
+	}),
+});
+export interface CaptainInfo extends Schema.Schema.Type<typeof CaptainInfo> {}
+export const CaptainListResult = MutableStruct({
+	captains: Schema.mutable(Schema.Array(CaptainInfo)),
+});
+export interface CaptainListResult extends Schema.Schema.Type<typeof CaptainListResult> {}
 
-export interface CaptainGetParams {
-	captainId?: string;
-}
-export interface CaptainGetResult extends CaptainInfo {
+export const CaptainGetParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface CaptainGetParams extends Schema.Schema.Type<typeof CaptainGetParams> {}
+export const CaptainGetResult = MutableStruct({
+	...CaptainInfo.fields,
 	/** Crew threads, archived excluded. */
-	crewThreads: Thread[];
-	drivePath: string;
+	crewThreads: Schema.mutable(Schema.Array(Thread)),
+	drivePath: Schema.String,
 	/** The models its crew may run on: its allowlist with the kind models (absent from older helmd). */
-	crewChoices?: AllowedCrewModel[];
-}
+	crewChoices: Schema.optionalKey(Schema.mutable(Schema.Array(AllowedCrewModel))),
+});
+export interface CaptainGetResult extends Schema.Schema.Type<typeof CaptainGetResult> {}
 
-export interface CaptainUpdateParams {
-	captainId: string;
+export const CaptainUpdateParams = MutableStruct({
+	captainId: Schema.String,
 	/** `null` clears an optional field. */
-	patch: {
-		name?: string;
-		alias?: string | null;
-		purpose?: string;
-		projectDir?: string | null;
-		model?: ModelRef;
-		thinking?: ThinkingLevel;
-		crewModels?: Partial<CrewModelPolicy>;
+	patch: MutableStruct({
+		name: Schema.optionalKey(Schema.String),
+		alias: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		purpose: Schema.optionalKey(Schema.String),
+		projectDir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		model: Schema.optionalKey(ModelRef),
+		thinking: Schema.optionalKey(ThinkingLevel),
+		crewModels: Schema.optionalKey(MutableStruct(Struct.map(CrewModelPolicy.fields, Schema.optionalKey))),
 		/** Replace the captain's crew model allowlist; `null` returns to config's `models.crewAllowed`. */
-		crewAllowed?: CrewModelChoice[] | null;
+		crewAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(CrewModelChoice)))),
 		/** Add (or replace, by model) entries of the allowlist (the captain's own, else a copy of the global one). */
-		crewAllowedAdd?: CrewModelChoice[];
+		crewAllowedAdd: Schema.optionalKey(Schema.mutable(Schema.Array(CrewModelChoice))),
 		/** Remove these models from the allowlist (the kind models stay allowed). */
-		crewAllowedRemove?: ModelRef[];
-		limits?: CaptainLimits | null;
+		crewAllowedRemove: Schema.optionalKey(Schema.mutable(Schema.Array(ModelRef))),
+		limits: Schema.optionalKey(Schema.NullOr(CaptainLimits)),
 		/** Charter id. Its threads restart on it before their next run. */
-		charter?: string;
-	};
-}
-export interface CaptainUpdateResult {
-	captain: Captain;
+		charter: Schema.optionalKey(Schema.String),
+	}),
+});
+export interface CaptainUpdateParams extends Schema.Schema.Type<typeof CaptainUpdateParams> {}
+export const CaptainUpdateResult = MutableStruct({
+	captain: Captain,
 	/** Set when helmd created the missing project directory. */
-	projectDirCreated?: boolean;
-}
+	projectDirCreated: Schema.optionalKey(Schema.Boolean),
+});
+export interface CaptainUpdateResult extends Schema.Schema.Type<typeof CaptainUpdateResult> {}
 
 /**
  * Rename a captain (user only): a new display name, and optionally a new alias. The id stays, so
@@ -409,208 +441,239 @@ export interface CaptainUpdateResult {
  * as hidden handles (`Captain.formerAliases`). Publishes `captain.changed` (`updated`, with
  * `renamedFrom`).
  */
-export interface CaptainRenameParams {
-	captainId: string;
+export const CaptainRenameParams = MutableStruct({
+	captainId: Schema.String,
 	/** The new display name (unique among captains, case-insensitive). */
-	name: string;
+	name: Schema.String,
 	/** The new alias; `null` or `""` removes it; omitted keeps the current one. */
-	alias?: string | null;
-}
-export interface CaptainRenameResult {
-	captain: Captain;
+	alias: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export interface CaptainRenameParams extends Schema.Schema.Type<typeof CaptainRenameParams> {}
+export const CaptainRenameResult = MutableStruct({
+	captain: Captain,
 	/** False when the name and alias were already these (nothing changed, no event). */
-	changed: boolean;
-}
+	changed: Schema.Boolean,
+});
+export interface CaptainRenameResult extends Schema.Schema.Type<typeof CaptainRenameResult> {}
 
-export interface CaptainArchiveParams {
-	captainId: string;
-}
-export interface CaptainArchiveResult {
-	captain: Captain;
-}
+export const CaptainArchiveParams = MutableStruct({
+	captainId: Schema.String,
+});
+export interface CaptainArchiveParams extends Schema.Schema.Type<typeof CaptainArchiveParams> {}
+export const CaptainArchiveResult = MutableStruct({
+	captain: Captain,
+});
+export interface CaptainArchiveResult extends Schema.Schema.Type<typeof CaptainArchiveResult> {}
 
-export interface CaptainUnarchiveParams {
-	captainId: string;
-}
-export interface CaptainUnarchiveResult {
-	captain: Captain;
-}
+export const CaptainUnarchiveParams = MutableStruct({
+	captainId: Schema.String,
+});
+export interface CaptainUnarchiveParams extends Schema.Schema.Type<typeof CaptainUnarchiveParams> {}
+export const CaptainUnarchiveResult = MutableStruct({
+	captain: Captain,
+});
+export interface CaptainUnarchiveResult extends Schema.Schema.Type<typeof CaptainUnarchiveResult> {}
 
-export interface CaptainDeleteParams {
-	captainId: string;
+export const CaptainDeleteParams = MutableStruct({
+	captainId: Schema.String,
 	/** Also remove the crew worktrees. Default false. */
-	removeWorktrees?: boolean;
-}
-export interface CaptainDeleteResult {
-	deleted: true;
+	removeWorktrees: Schema.optionalKey(Schema.Boolean),
+});
+export interface CaptainDeleteParams extends Schema.Schema.Type<typeof CaptainDeleteParams> {}
+export const CaptainDeleteResult = MutableStruct({
+	deleted: Schema.Literal(true),
 	/**
 	 * With `removeWorktrees`: worktrees that were kept because git refused to remove them
 	 * (uncommitted or untracked work; removal never uses --force). Omitted when none.
 	 */
-	keptWorktrees?: string[];
-}
+	keptWorktrees: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface CaptainDeleteResult extends Schema.Schema.Type<typeof CaptainDeleteResult> {}
 
 /** Routing metadata Dispatch attaches to a routed user message. */
-export interface RouteInfo {
-	step: RoutingDecisionRecord["step"];
+export const RouteInfo = MutableStruct({
+	step: RoutingDecisionRecord.fields.step,
 	/** Classifier label, e.g. "clef". */
-	classifier?: string;
-	probability?: number;
-}
+	classifier: Schema.optionalKey(Schema.String),
+	probability: Schema.optionalKey(Schema.Finite),
+});
+export interface RouteInfo extends Schema.Schema.Type<typeof RouteInfo> {}
 
-export interface CaptainSendParams {
-	captainId: string;
-	text: string;
+export const CaptainSendParams = MutableStruct({
+	captainId: Schema.String,
+	text: Schema.String,
 	/** Default `queue`. */
-	mode?: DeliveryMode;
+	mode: Schema.optionalKey(DeliveryMode),
 	/**
 	 * True when the text is the user's message (the reply then appears in Dispatch as an answer,
 	 * `captain.reply.inReplyToUser`). Default true for `dispatch` and `cli`.
 	 */
-	fromUser?: boolean;
+	fromUser: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Correlation id; generated when omitted. Echoed in `captain.message` and `captain.reply`.
 	 * helmd delivers a given id at most once per captain (see `CaptainSendResult.duplicate`).
 	 */
-	messageId?: string;
-	route?: RouteInfo;
+	messageId: Schema.optionalKey(Schema.String),
+	route: Schema.optionalKey(RouteInfo),
 	/**
 	 * Images that go with the text (DESIGN.md "Images"): inline (`{ mimeType, data }`, base64) or
 	 * stored before (`{ id, mimeType }`). helmd checks them against `attachments` in config.json,
 	 * stores them once under `<HELM_HOME>/attachments/`, and delivers them to the captain's Pi as
 	 * image content of the user message. With images, `text` may be empty.
 	 */
-	images?: ImageAttachment[];
-}
-export interface CaptainSendResult {
-	captainId: string;
-	threadId: string;
-	messageId: string;
-	delivery: DeliveryOutcome;
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
+});
+export interface CaptainSendParams extends Schema.Schema.Type<typeof CaptainSendParams> {}
+export const CaptainSendResult = MutableStruct({
+	captainId: Schema.String,
+	threadId: Schema.String,
+	messageId: Schema.String,
+	delivery: DeliveryOutcome,
 	/**
 	 * True when helmd had already accepted this `messageId` for this captain (a retry, or the same
 	 * request twice at once): nothing was delivered again, and `delivery` is the original outcome
 	 * (`waiting` when the original send failed in Pi but the message was kept). Remembered across
 	 * helmd restarts for the most recent 2000 ids.
 	 */
-	duplicate?: boolean;
+	duplicate: Schema.optionalKey(Schema.Boolean),
 	/** The stored images of the message, when it had any (also in `captain.message`). */
-	images?: ImageRef[];
-}
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
+});
+export interface CaptainSendResult extends Schema.Schema.Type<typeof CaptainSendResult> {}
 
 // ---------------------------------------------------------------- threads
 
-export interface ThreadStartParams {
+export const ThreadStartParams = MutableStruct({
 	/** Implied for a captain connection. */
-	captainId?: string;
+	captainId: Schema.optionalKey(Schema.String),
 	/** Required unless `taskId` is given (then the task's title). */
-	name?: string;
+	name: Schema.optionalKey(Schema.String),
 	/** The brief. Required unless `taskId` is given (then the task's brief). */
-	task?: string;
+	task: Schema.optionalKey(Schema.String),
 	/** Picks the model from the captain's crew policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
-	kind?: CrewKind;
-	model?: ModelRef;
-	thinking?: ThinkingLevel;
+	kind: Schema.optionalKey(CrewKind),
+	model: Schema.optionalKey(ModelRef),
+	thinking: Schema.optionalKey(ThinkingLevel),
 	/**
 	 * Work in a new git worktree on its own branch. Default true when the working directory (`cwd`,
 	 * else the captain's projectDir) is inside a git repository, any repository. `false` uses the
 	 * directory itself (the user's checkout).
 	 */
-	worktree?: boolean;
+	worktree: Schema.optionalKey(Schema.Boolean),
 	/** A branch or commit of that repository (not starting with "-"). Default: its current branch. */
-	baseBranch?: string;
+	baseBranch: Schema.optionalKey(Schema.String),
 	/**
 	 * Working directory. Inside a git repository (with a worktree): the same place in the
 	 * thread's worktree of that repository. Otherwise used as given. Default: the captain's
 	 * projectDir (or its place in the worktree; a scratch directory when the captain has no project).
 	 */
-	cwd?: string;
+	cwd: Schema.optionalKey(Schema.String),
 	/**
 	 * Start this task (docs/design/tasks.md): the thread gets the task's id, and `name`/`task`
 	 * default to its title and brief (a "Depends on" section about its blockers is appended). A
 	 * blocked task is refused unless `force`; a task that already has a thread is refused.
 	 * Without it, a task is created for the new thread on the fly.
 	 */
-	taskId?: string;
+	taskId: Schema.optionalKey(Schema.String),
 	/** Start the task even though some of its blockers are not done. */
-	force?: boolean;
-}
-export interface ThreadStartResult {
-	thread: Thread;
-	delivery: DeliveryOutcome;
-}
+	force: Schema.optionalKey(Schema.Boolean),
+});
+export interface ThreadStartParams extends Schema.Schema.Type<typeof ThreadStartParams> {}
+export const ThreadStartResult = MutableStruct({
+	thread: Thread,
+	delivery: DeliveryOutcome,
+});
+export interface ThreadStartResult extends Schema.Schema.Type<typeof ThreadStartResult> {}
 
-export interface ThreadListParams {
-	captainId?: string;
-	role?: "captain" | "crew";
-	states?: ThreadState[];
+export const ThreadListParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	role: Schema.optionalKey(Schema.Literals(["captain", "crew"])),
+	states: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadState))),
 	/** Default false. */
-	includeArchived?: boolean;
-}
-export interface ThreadListResult {
-	threads: Thread[];
-}
+	includeArchived: Schema.optionalKey(Schema.Boolean),
+});
+export interface ThreadListParams extends Schema.Schema.Type<typeof ThreadListParams> {}
+export const ThreadListResult = MutableStruct({
+	threads: Schema.mutable(Schema.Array(Thread)),
+});
+export interface ThreadListResult extends Schema.Schema.Type<typeof ThreadListResult> {}
 
-export interface ThreadGetParams {
-	threadId?: string;
-}
-export interface ThreadGetResult {
-	thread: Thread;
-}
+export const ThreadGetParams = MutableStruct({
+	threadId: Schema.optionalKey(Schema.String),
+});
+export interface ThreadGetParams extends Schema.Schema.Type<typeof ThreadGetParams> {}
+export const ThreadGetResult = MutableStruct({
+	thread: Thread,
+});
+export interface ThreadGetResult extends Schema.Schema.Type<typeof ThreadGetResult> {}
 
-export interface ThreadReadParams {
-	threadId: string;
+export const ThreadReadParams = MutableStruct({
+	threadId: Schema.String,
 	/** Include transcript items. Default false (state and last reply only). */
-	transcript?: boolean;
+	transcript: Schema.optionalKey(Schema.Boolean),
 	/** Pi session entry id: only items after it. */
-	sinceEntryId?: string;
+	sinceEntryId: Schema.optionalKey(Schema.String),
 	/** Pi session entry id: only items before it (paging back through older history). */
-	beforeEntryId?: string;
+	beforeEntryId: Schema.optionalKey(Schema.String),
 	/** Keep the last N items. Default 50. */
-	limit?: number;
+	limit: Schema.optionalKey(Schema.Finite),
 	/** Also return the last reply in full, read from the session file (`Thread.lastReply` is cut). */
-	fullReply?: boolean;
-}
-export interface ThreadReadResult {
-	thread: Thread;
+	fullReply: Schema.optionalKey(Schema.Boolean),
+});
+export interface ThreadReadParams extends Schema.Schema.Type<typeof ThreadReadParams> {}
+export const ThreadReadResult = MutableStruct({
+	thread: Thread,
 	/** With `fullReply`: the text of the thread's last assistant message that has text, uncut. */
-	lastReplyFull?: string;
+	lastReplyFull: Schema.optionalKey(Schema.String),
 	/** `truncated`: `limit` dropped older items after `sinceEntryId`. */
-	transcript?: { items: TranscriptItem[]; lastEntryId?: string; truncated?: boolean };
-}
+	transcript: Schema.optionalKey(
+		MutableStruct({
+			items: Schema.mutable(Schema.Array(TranscriptItem)),
+			lastEntryId: Schema.optionalKey(Schema.String),
+			truncated: Schema.optionalKey(Schema.Boolean),
+		}),
+	),
+});
+export interface ThreadReadResult extends Schema.Schema.Type<typeof ThreadReadResult> {}
 
-export interface ThreadSendParams {
-	threadId: string;
-	text: string;
+export const ThreadSendParams = MutableStruct({
+	threadId: Schema.String,
+	text: Schema.String,
 	/**
 	 * Crew only: run on this model (and/or `thinking`) from the next run on, e.g. to retry a task a
 	 * cheaper model got stuck on. Checked against the captain's crew model allowlist.
 	 */
-	model?: ModelRef | string;
-	thinking?: ThinkingLevel;
+	model: Schema.optionalKey(Schema.Union([ModelRef, Schema.String])),
+	thinking: Schema.optionalKey(ThinkingLevel),
 	/** Default `queue`. */
-	mode?: DeliveryMode;
-}
-export interface ThreadSendResult {
-	threadId: string;
-	delivery: DeliveryOutcome;
-}
+	mode: Schema.optionalKey(DeliveryMode),
+});
+export interface ThreadSendParams extends Schema.Schema.Type<typeof ThreadSendParams> {}
+export const ThreadSendResult = MutableStruct({
+	threadId: Schema.String,
+	delivery: DeliveryOutcome,
+});
+export interface ThreadSendResult extends Schema.Schema.Type<typeof ThreadSendResult> {}
 
-export interface ThreadStopParams {
-	threadId: string;
-}
-export interface ThreadStopResult {
-	thread: Thread;
-}
+export const ThreadStopParams = MutableStruct({
+	threadId: Schema.String,
+});
+export interface ThreadStopParams extends Schema.Schema.Type<typeof ThreadStopParams> {}
+export const ThreadStopResult = MutableStruct({
+	thread: Thread,
+});
+export interface ThreadStopResult extends Schema.Schema.Type<typeof ThreadStopResult> {}
 
-export interface ThreadArchiveParams {
-	threadId: string;
+export const ThreadArchiveParams = MutableStruct({
+	threadId: Schema.String,
 	/** Default false: the worktree is kept. */
-	removeWorktree?: boolean;
-}
-export interface ThreadArchiveResult {
-	thread: Thread;
-}
+	removeWorktree: Schema.optionalKey(Schema.Boolean),
+});
+export interface ThreadArchiveParams extends Schema.Schema.Type<typeof ThreadArchiveParams> {}
+export const ThreadArchiveResult = MutableStruct({
+	thread: Thread,
+});
+export interface ThreadArchiveResult extends Schema.Schema.Type<typeof ThreadArchiveResult> {}
 
 /**
  * Crew worktrees (WP9). `worktree.list` describes the git worktree of every crew thread that has
@@ -620,48 +683,53 @@ export interface ThreadArchiveResult {
  * refuses one with modified or untracked files; the branch is deleted only when it is merged
  * into the thread's base branch.
  */
-export interface WorktreeListParams {
-	captainId?: string;
+export const WorktreeListParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
 	/** Also list worktrees whose directory no longer exists. Default false. */
-	includeRemoved?: boolean;
-}
-export interface CrewWorktree {
-	threadId: string;
-	captainId: string;
-	threadName: string;
-	threadState: ThreadState;
-	path: string;
-	branch: string;
-	baseBranch: string;
-	repo: string;
+	includeRemoved: Schema.optionalKey(Schema.Boolean),
+});
+export interface WorktreeListParams extends Schema.Schema.Type<typeof WorktreeListParams> {}
+export const CrewWorktree = MutableStruct({
+	threadId: Schema.String,
+	captainId: Schema.String,
+	threadName: Schema.String,
+	threadState: ThreadState,
+	path: Schema.String,
+	branch: Schema.String,
+	baseBranch: Schema.String,
+	repo: Schema.String,
 	/** The worktree directory exists. */
-	exists: boolean;
+	exists: Schema.Boolean,
 	/** The branch still exists. */
-	branchExists: boolean;
+	branchExists: Schema.Boolean,
 	/** Modified, staged or untracked files (ignored files do not count). Absent when unknown. */
-	dirty?: boolean;
+	dirty: Schema.optionalKey(Schema.Boolean),
 	/** Every commit of the branch is in the base branch. Absent when unknown. */
-	merged?: boolean;
+	merged: Schema.optionalKey(Schema.Boolean),
 	/** `worktree.remove` would remove it. */
-	removable: boolean;
+	removable: Schema.Boolean,
 	/** Why not, or what removal will also do. */
-	note?: string;
-}
-export interface WorktreeListResult {
-	worktrees: CrewWorktree[];
-}
-export interface WorktreeRemoveParams {
-	threadId: string;
+	note: Schema.optionalKey(Schema.String),
+});
+export interface CrewWorktree extends Schema.Schema.Type<typeof CrewWorktree> {}
+export const WorktreeListResult = MutableStruct({
+	worktrees: Schema.mutable(Schema.Array(CrewWorktree)),
+});
+export interface WorktreeListResult extends Schema.Schema.Type<typeof WorktreeListResult> {}
+export const WorktreeRemoveParams = MutableStruct({
+	threadId: Schema.String,
 	/** Delete the branch too when it is merged into its base branch. Default true. */
-	deleteMergedBranch?: boolean;
-}
-export interface WorktreeRemoveResult {
-	worktree: CrewWorktree;
-	removed: boolean;
-	branchDeleted: boolean;
+	deleteMergedBranch: Schema.optionalKey(Schema.Boolean),
+});
+export interface WorktreeRemoveParams extends Schema.Schema.Type<typeof WorktreeRemoveParams> {}
+export const WorktreeRemoveResult = MutableStruct({
+	worktree: CrewWorktree,
+	removed: Schema.Boolean,
+	branchDeleted: Schema.Boolean,
 	/** The thread was archived by this call (it was finished but not archived). */
-	archived: boolean;
-}
+	archived: Schema.Boolean,
+});
+export interface WorktreeRemoveResult extends Schema.Schema.Type<typeof WorktreeRemoveResult> {}
 
 /**
  * Hand a thread's session file to another program, e.g. `helm open <thread>`: helmd stops the
@@ -669,82 +737,94 @@ export interface WorktreeRemoveResult {
  * `Thread.heldBy`, and starts no child for it until `thread.reclaim`. Messages delivered
  * meanwhile (crew reports, `crew_send`) wait with outcome `waiting`.
  */
-export interface ThreadReleaseParams {
-	threadId: string;
+export const ThreadReleaseParams = MutableStruct({
+	threadId: Schema.String,
 	/** Shown in `Thread.heldBy`, e.g. "helm open (pid 4242)". */
-	heldBy: string;
+	heldBy: Schema.String,
 	/** Wait for the current run to settle instead of aborting it. Default false. */
-	waitForTurn?: boolean;
+	waitForTurn: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Return the thread's token (WP7), so the process that opens the session can load the Helm
 	 * extension in the thread's role (captain or crew tools). Only the CLI may ask.
 	 */
-	withToken?: boolean;
-}
-export interface ThreadReleaseResult {
-	thread: Thread;
+	withToken: Schema.optionalKey(Schema.Boolean),
+});
+export interface ThreadReleaseParams extends Schema.Schema.Type<typeof ThreadReleaseParams> {}
+export const ThreadReleaseResult = MutableStruct({
+	thread: Thread,
 	/** Absolute path of the session file, now free to open. */
-	sessionFile: string;
+	sessionFile: Schema.String,
 	/** With `withToken`: the thread's `HELM_TOKEN`, valid while the thread exists. */
-	token?: string;
+	token: Schema.optionalKey(Schema.String),
 	/**
 	 * Environment the interactive Pi needs for the captain's charter (`PI_CODING_AGENT_DIR`; cli
 	 * only, absent for `main`), so it runs on the same credentials as helmd's process did.
 	 */
-	env?: Record<string, string>;
-}
+	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
+});
+export interface ThreadReleaseResult extends Schema.Schema.Type<typeof ThreadReleaseResult> {}
 
 /** Give a released thread back to helmd (the CLI calls this when the interactive Pi exits). */
-export interface ThreadReclaimParams {
-	threadId: string;
-}
-export interface ThreadReclaimResult {
-	thread: Thread;
+export const ThreadReclaimParams = MutableStruct({
+	threadId: Schema.String,
+});
+export interface ThreadReclaimParams extends Schema.Schema.Type<typeof ThreadReclaimParams> {}
+export const ThreadReclaimResult = MutableStruct({
+	thread: Thread,
 	/** Messages that waited while it was held and are now being delivered. */
-	delivered: number;
-}
+	delivered: Schema.Finite,
+});
+export interface ThreadReclaimResult extends Schema.Schema.Type<typeof ThreadReclaimResult> {}
 
 // ---------------------------------------------------------------- crew-only
 
-export interface CrewReportParams {
+export const CrewReportParams = MutableStruct({
 	/** Implied for a crew connection. */
-	threadId?: string;
-	title: string;
+	threadId: Schema.optionalKey(Schema.String),
+	title: Schema.String,
 	/** Markdown body. */
-	body: string;
-}
-export interface CrewReportResult {
+	body: Schema.String,
+});
+export interface CrewReportParams extends Schema.Schema.Type<typeof CrewReportParams> {}
+export const CrewReportResult = MutableStruct({
 	/** Absolute path of the file written under the Drive's reports/. */
-	path: string;
-}
+	path: Schema.String,
+});
+export interface CrewReportResult extends Schema.Schema.Type<typeof CrewReportResult> {}
 
-export interface CrewAskParams {
-	threadId?: string;
-	question: string;
-}
-export interface CrewAskResult {
-	thread: Thread;
-}
+export const CrewAskParams = MutableStruct({
+	threadId: Schema.optionalKey(Schema.String),
+	question: Schema.String,
+});
+export interface CrewAskParams extends Schema.Schema.Type<typeof CrewAskParams> {}
+export const CrewAskResult = MutableStruct({
+	thread: Thread,
+});
+export interface CrewAskResult extends Schema.Schema.Type<typeof CrewAskResult> {}
 
 // ---------------------------------------------------------------- digests
 
-export interface DigestSetParams {
-	captainId?: string;
-	digest: DigestInput;
-}
-export interface DigestSetResult {
-	digest: Digest;
-}
+export const DigestSetParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	digest: DigestInput,
+});
+export interface DigestSetParams extends Schema.Schema.Type<typeof DigestSetParams> {}
+export const DigestSetResult = MutableStruct({
+	digest: Digest,
+});
+export interface DigestSetResult extends Schema.Schema.Type<typeof DigestSetResult> {}
 
-export interface DigestGetParams {
+export const DigestGetParams = MutableStruct({
 	/** Omit for the global roll-up of all active captains. */
-	captainId?: string;
-}
-export interface DigestGetResult {
-	captains: CaptainDigest[];
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface DigestGetParams extends Schema.Schema.Type<typeof DigestGetParams> {}
+export const DigestGetResult = MutableStruct({
+	captains: Schema.mutable(Schema.Array(CaptainDigest)),
 	/** Rendered Markdown: the captain's DIGEST.md, or the global DIGEST.md. */
-	markdown: string;
-}
+	markdown: Schema.String,
+});
+export interface DigestGetResult extends Schema.Schema.Type<typeof DigestGetResult> {}
 
 /**
  * Add one item on top of a captain's `done` list without resending the list (the captain's
@@ -752,49 +832,55 @@ export interface DigestGetResult {
  * text moves to the top instead of showing twice; the list keeps the newest `DIGEST_DONE_MAX`.
  * `headline`, when given, replaces the headline in the same write. Publishes `digest.changed`.
  */
-export interface DigestDoneParams {
-	captainId?: string;
-	add: DigestItemInput;
-	headline?: string;
-}
-export interface DigestDoneResult {
-	digest: Digest;
+export const DigestDoneParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	add: DigestItemInput,
+	headline: Schema.optionalKey(Schema.String),
+});
+export interface DigestDoneParams extends Schema.Schema.Type<typeof DigestDoneParams> {}
+export const DigestDoneResult = MutableStruct({
+	digest: Digest,
 	/** Id of the added item. */
-	itemId: string;
-}
+	itemId: Schema.String,
+});
+export interface DigestDoneResult extends Schema.Schema.Type<typeof DigestDoneResult> {}
 
-export interface DigestNeedsYouParams {
-	captainId?: string;
+export const DigestNeedsYouParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
 	/** Add an item. */
-	add?: DigestItemInput;
+	add: Schema.optionalKey(DigestItemInput),
 	/** Resolve (remove) an item by id; it moves to the top of `done` unless `drop` is true. */
-	resolve?: string;
-	drop?: boolean;
-}
+	resolve: Schema.optionalKey(Schema.String),
+	drop: Schema.optionalKey(Schema.Boolean),
+});
+export interface DigestNeedsYouParams extends Schema.Schema.Type<typeof DigestNeedsYouParams> {}
 /**
  * Set or remove one of a captain's deployments (`Digest.deployments`): the captain's
  * `deployment` tool, `helm captain links`, the app's captain view. `set` replaces the entry with
  * the same label (or, without a label, the same URL); `remove` takes a label or a URL. Publishes
  * `digest.changed`.
  */
-export interface DigestDeploymentParams {
-	captainId?: string;
-	set?: DeploymentInput;
-	remove?: string;
-}
-export interface DigestDeploymentResult {
-	digest: Digest;
+export const DigestDeploymentParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	set: Schema.optionalKey(DeploymentInput),
+	remove: Schema.optionalKey(Schema.String),
+});
+export interface DigestDeploymentParams extends Schema.Schema.Type<typeof DigestDeploymentParams> {}
+export const DigestDeploymentResult = MutableStruct({
+	digest: Digest,
 	/** The stored entry (`set`). */
-	deployment?: Deployment;
+	deployment: Schema.optionalKey(Deployment),
 	/** Whether `remove` found an entry. */
-	removed?: boolean;
-}
+	removed: Schema.optionalKey(Schema.Boolean),
+});
+export interface DigestDeploymentResult extends Schema.Schema.Type<typeof DigestDeploymentResult> {}
 
-export interface DigestNeedsYouResult {
-	digest: Digest;
+export const DigestNeedsYouResult = MutableStruct({
+	digest: Digest,
 	/** Id of the added item. */
-	itemId?: string;
-}
+	itemId: Schema.optionalKey(Schema.String),
+});
+export interface DigestNeedsYouResult extends Schema.Schema.Type<typeof DigestNeedsYouResult> {}
 
 /**
  * The user answers one of a captain's needs-you items (Dispatch's `/needs`, the app's answer
@@ -803,41 +889,45 @@ export interface DigestNeedsYouResult {
  * on the item (`DigestItem.answer`) and publishes `digest.changed`. The item stays open until the
  * captain resolves it. Answering again replaces the answer and delivers again.
  */
-export interface NeedsYouAnswerParams {
+export const NeedsYouAnswerParams = MutableStruct({
 	/** The captain the item belongs to. Optional: helmd finds the item among active captains. */
-	captainId?: string;
-	itemId: string;
+	captainId: Schema.optionalKey(Schema.String),
+	itemId: Schema.String,
 	/** Label of one of the item's `options` (matched case-insensitively). */
-	option?: string;
+	option: Schema.optionalKey(Schema.String),
 	/** The user's own words; required unless `option` is given. Refused when the item has `allowText: false`. */
-	text?: string;
+	text: Schema.optionalKey(Schema.String),
 	/** Correlation id of the delivery (as in `captain.send`); generated when omitted. */
-	messageId?: string;
+	messageId: Schema.optionalKey(Schema.String),
 	/** Default `queue`. */
-	mode?: DeliveryMode;
+	mode: Schema.optionalKey(DeliveryMode),
 	/** Images that go with the answer (as in `captain.send`). They do not count as an answer by themselves. */
-	images?: ImageAttachment[];
-}
-export interface NeedsYouAnswerResult {
-	captainId: string;
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
+});
+export interface NeedsYouAnswerParams extends Schema.Schema.Type<typeof NeedsYouAnswerParams> {}
+export const NeedsYouAnswerResult = MutableStruct({
+	captainId: Schema.String,
 	/** The item with its `answer`. */
-	item: DigestItem;
-	digest: Digest;
-	send: CaptainSendResult;
-}
+	item: DigestItem,
+	digest: Digest,
+	send: CaptainSendResult,
+});
+export interface NeedsYouAnswerResult extends Schema.Schema.Type<typeof NeedsYouAnswerResult> {}
 
 /**
  * How needs-you items ended (`NeedsYouRecord`), so a card shown earlier can say "resolved" or
  * "no longer needed". Open and answered items are in the digest; this has only items that left
  * the open list. Oldest first.
  */
-export interface NeedsYouHistoryParams {
+export const NeedsYouHistoryParams = MutableStruct({
 	/** One captain. Omit for every captain (dispatch and CLI roles; a captain gets its own). */
-	captainId?: string;
-}
-export interface NeedsYouHistoryResult {
-	records: NeedsYouRecord[];
-}
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface NeedsYouHistoryParams extends Schema.Schema.Type<typeof NeedsYouHistoryParams> {}
+export const NeedsYouHistoryResult = MutableStruct({
+	records: Schema.mutable(Schema.Array(NeedsYouRecord)),
+});
+export interface NeedsYouHistoryResult extends Schema.Schema.Type<typeof NeedsYouHistoryResult> {}
 
 // ---------------------------------------------------------------- proposed commands
 
@@ -848,30 +938,32 @@ export interface NeedsYouHistoryResult {
  * lines when `shareOutput`) or the user's decline goes back to the proposing thread as a `[helm]`
  * note, and the item resolves by itself.
  */
-export interface CommandProposeParams {
+export const CommandProposeParams = MutableStruct({
 	/** Exactly what runs: one script, may span lines. At most `COMMAND_MAX_CHARS`. */
-	command: string;
+	command: Schema.String,
 	/** Why it is needed, for the user. At most `COMMAND_WHY_MAX_CHARS`. */
-	why: string;
+	why: Schema.String,
 	/**
 	 * The directory to run in (absolute, or `~/…`). Default: the proposing thread's directory. A
 	 * directory that does not exist falls back to the home directory with a note on the card.
 	 */
-	cwd?: string;
+	cwd: Schema.optionalKey(Schema.String),
 	/** The item's one-line text. Default: "Run `<first line of the command>`". */
-	title?: string;
+	title: Schema.optionalKey(Schema.String),
 	/** Whether the output's last lines come back with the exit status. Default true. */
-	shareOutput?: boolean;
+	shareOutput: Schema.optionalKey(Schema.Boolean),
 	/** The interpreter. Default `zsh`. */
-	shell?: CommandShell;
+	shell: Schema.optionalKey(CommandShell),
 	/** cli only: the thread that proposes (captains and crew always propose as themselves). */
-	threadId?: string;
-}
-export interface CommandProposeResult {
-	captainId: string;
-	item: DigestItem;
-	digest: Digest;
-}
+	threadId: Schema.optionalKey(Schema.String),
+});
+export interface CommandProposeParams extends Schema.Schema.Type<typeof CommandProposeParams> {}
+export const CommandProposeResult = MutableStruct({
+	captainId: Schema.String,
+	item: DigestItem,
+	digest: Digest,
+});
+export interface CommandProposeResult extends Schema.Schema.Type<typeof CommandProposeResult> {}
 
 /**
  * The user clicked Run on a proposed command. `command` is the text the user saw and must equal
@@ -880,148 +972,172 @@ export interface CommandProposeResult {
  * command in the user's terminal with a wrapper that writes the exit status (and, when shared, a
  * transcript) into `run.resultDir`, which helmd watches. A run already started is refused.
  */
-export interface CommandRunParams {
-	captainId?: string;
-	itemId: string;
+export const CommandRunParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	itemId: Schema.String,
 	/** The text the user saw and accepted; refused unless it is the proposal's. */
-	command: string;
+	command: Schema.String,
 	/**
 	 * `false`: the user keeps this run's output to themselves (only the exit status goes back),
 	 * whatever the proposal asked. The user can only turn sharing off, not on.
 	 */
-	shareOutput?: boolean;
-}
-export interface CommandRunResult {
-	captainId: string;
-	item: DigestItem;
-	command: CommandProposal;
-}
+	shareOutput: Schema.optionalKey(Schema.Boolean),
+});
+export interface CommandRunParams extends Schema.Schema.Type<typeof CommandRunParams> {}
+export const CommandRunResult = MutableStruct({
+	captainId: Schema.String,
+	item: DigestItem,
+	command: CommandProposal,
+});
+export interface CommandRunResult extends Schema.Schema.Type<typeof CommandRunResult> {}
 
 /**
  * The run of `command.run` could not start (the terminal would not open): the item is open
  * again, and the proposer is not told. `error` is logged with the event.
  */
-export interface CommandCancelParams {
-	captainId?: string;
-	itemId: string;
-	error?: string;
-}
-export interface CommandCancelResult {
-	captainId: string;
-	item: DigestItem;
-}
+export const CommandCancelParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	itemId: Schema.String,
+	error: Schema.optionalKey(Schema.String),
+});
+export interface CommandCancelParams extends Schema.Schema.Type<typeof CommandCancelParams> {}
+export const CommandCancelResult = MutableStruct({
+	captainId: Schema.String,
+	item: DigestItem,
+});
+export interface CommandCancelResult extends Schema.Schema.Type<typeof CommandCancelResult> {}
 
 /** The user declined a proposed command: the proposer gets a `[helm]` note, the item is dropped. */
-export interface CommandDeclineParams {
-	captainId?: string;
-	itemId: string;
+export const CommandDeclineParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	itemId: Schema.String,
 	/** The user's reason, passed on. */
-	text?: string;
-}
-export interface CommandDeclineResult {
-	captainId: string;
-	command: CommandProposal;
-	digest: Digest;
-}
+	text: Schema.optionalKey(Schema.String),
+});
+export interface CommandDeclineParams extends Schema.Schema.Type<typeof CommandDeclineParams> {}
+export const CommandDeclineResult = MutableStruct({
+	captainId: Schema.String,
+	command: CommandProposal,
+	digest: Digest,
+});
+export interface CommandDeclineResult extends Schema.Schema.Type<typeof CommandDeclineResult> {}
 
 // ---------------------------------------------------------------- schedules
 
-export interface ScheduleSetParams {
-	captainId?: string;
+export const ScheduleSetParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
 	/** Update this schedule; create a new one when omitted. */
-	scheduleId?: string;
-	task: string;
-	spec: ScheduleSpec;
-	enabled?: boolean;
-}
-export interface ScheduleSetResult {
-	schedule: Schedule;
-}
+	scheduleId: Schema.optionalKey(Schema.String),
+	task: Schema.String,
+	spec: ScheduleSpec,
+	enabled: Schema.optionalKey(Schema.Boolean),
+});
+export interface ScheduleSetParams extends Schema.Schema.Type<typeof ScheduleSetParams> {}
+export const ScheduleSetResult = MutableStruct({
+	schedule: Schedule,
+});
+export interface ScheduleSetResult extends Schema.Schema.Type<typeof ScheduleSetResult> {}
 
-export interface ScheduleListParams {
-	captainId?: string;
-}
-export interface ScheduleListResult {
-	schedules: Schedule[];
-}
+export const ScheduleListParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface ScheduleListParams extends Schema.Schema.Type<typeof ScheduleListParams> {}
+export const ScheduleListResult = MutableStruct({
+	schedules: Schema.mutable(Schema.Array(Schedule)),
+});
+export interface ScheduleListResult extends Schema.Schema.Type<typeof ScheduleListResult> {}
 
-export interface ScheduleCancelParams {
-	scheduleId: string;
-}
-export interface ScheduleCancelResult {
-	cancelled: boolean;
-}
+export const ScheduleCancelParams = MutableStruct({
+	scheduleId: Schema.String,
+});
+export interface ScheduleCancelParams extends Schema.Schema.Type<typeof ScheduleCancelParams> {}
+export const ScheduleCancelResult = MutableStruct({
+	cancelled: Schema.Boolean,
+});
+export interface ScheduleCancelResult extends Schema.Schema.Type<typeof ScheduleCancelResult> {}
 
 // ---------------------------------------------------------------- events
 
-export interface EventsSubscribeParams {
+export const EventsSubscribeParams = MutableStruct({
 	/** Replay events with seq > sinceSeq before live ones. Omit for live events only. */
-	sinceSeq?: number;
+	sinceSeq: Schema.optionalKey(Schema.Finite),
 	/** Only these event types. Default all. */
-	types?: HelmEventType[];
+	types: Schema.optionalKey(Schema.mutable(Schema.Array(HelmEventType))),
 	/** Only events about this captain (events without a captainId still pass). */
-	captainId?: string;
-}
-export interface EventsSubscribeResult {
-	subscriptionId: string;
+	captainId: Schema.optionalKey(Schema.String),
+});
+export interface EventsSubscribeParams extends Schema.Schema.Type<typeof EventsSubscribeParams> {}
+export const EventsSubscribeResult = MutableStruct({
+	subscriptionId: Schema.String,
 	/** Newest seq at the moment of subscribing. Replayed events have seq <= headSeq. */
-	headSeq: number;
+	headSeq: Schema.Finite,
 	/** Number of events that will be replayed. */
-	replayCount: number;
+	replayCount: Schema.Finite,
 	/**
 	 * Seq of the oldest event still in the log (helmd compacts events.jsonl). A `sinceSeq` below
 	 * `oldestSeq - 1` missed the events in between. Absent from helmd before compaction existed.
 	 */
-	oldestSeq?: number;
-}
+	oldestSeq: Schema.optionalKey(Schema.Finite),
+});
+export interface EventsSubscribeResult extends Schema.Schema.Type<typeof EventsSubscribeResult> {}
 
-export interface EventsUnsubscribeParams {
-	subscriptionId: string;
-}
-export interface EventsUnsubscribeResult {
-	unsubscribed: boolean;
-}
+export const EventsUnsubscribeParams = MutableStruct({
+	subscriptionId: Schema.String,
+});
+export interface EventsUnsubscribeParams extends Schema.Schema.Type<typeof EventsUnsubscribeParams> {}
+export const EventsUnsubscribeResult = MutableStruct({
+	unsubscribed: Schema.Boolean,
+});
+export interface EventsUnsubscribeResult extends Schema.Schema.Type<typeof EventsUnsubscribeResult> {}
 
 /** Server → client notification carrying one event: `{"jsonrpc":"2.0","method":"event","params":...}`. */
-export interface EventNotificationParams {
-	subscriptionId: string;
-	event: HelmEvent;
-}
+export const EventNotificationParams = MutableStruct({
+	subscriptionId: Schema.String,
+	event: HelmEvent,
+});
+export interface EventNotificationParams extends Schema.Schema.Type<typeof EventNotificationParams> {}
 export const EVENT_NOTIFICATION = "event";
 
 // ---------------------------------------------------------------- routing
 
-export interface RoutingLogParams {
-	record: Omit<RoutingDecisionRecord, "kind" | "time"> & { time?: string };
-}
-export interface RoutingLogResult {
-	record: RoutingDecisionRecord;
-}
+export const RoutingLogParams = MutableStruct({
+	record: MutableStruct({
+		...Struct.omit(RoutingDecisionRecord.fields, ["kind", "time"]),
+		time: Schema.optionalKey(Schema.String),
+	}),
+});
+export interface RoutingLogParams extends Schema.Schema.Type<typeof RoutingLogParams> {}
+export const RoutingLogResult = MutableStruct({
+	record: RoutingDecisionRecord,
+});
+export interface RoutingLogResult extends Schema.Schema.Type<typeof RoutingLogResult> {}
 
-export interface RoutingCorrectParams {
+export const RoutingCorrectParams = MutableStruct({
 	/** The routed message being corrected. Default: the newest decision with a captain target. */
-	messageId?: string;
-	toCaptainId: string;
+	messageId: Schema.optionalKey(Schema.String),
+	toCaptainId: Schema.String,
 	/** Also deliver the message to `toCaptainId`. Default true. */
-	resend?: boolean;
+	resend: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Which part of a split message moves (1-based, `RoutingDecisionRecord.part`). Omitted: the
 	 * newest decision of the message, as before. The part is framed again for its new captain.
 	 */
-	part?: number;
-}
-export interface RoutingCorrectResult {
-	record: RoutingCorrectionRecord;
+	part: Schema.optionalKey(Schema.Finite),
+});
+export interface RoutingCorrectParams extends Schema.Schema.Type<typeof RoutingCorrectParams> {}
+export const RoutingCorrectResult = MutableStruct({
+	record: RoutingCorrectionRecord,
 	/** Set when the message was resent. */
-	send?: CaptainSendResult;
+	send: Schema.optionalKey(CaptainSendResult),
 	/** The delivery mode of the resend: the original decision's mode (default `queue`). Set with `send`. */
-	mode?: DeliveryMode;
+	mode: Schema.optionalKey(DeliveryMode),
 	/**
 	 * Set when the captain the message was taken from (`record.fromCaptainId`) was told, with a
 	 * `[helm]` steer, that the message was not for it. False when that could not be delivered.
 	 */
-	fromNotified?: boolean;
-}
+	fromNotified: Schema.optionalKey(Schema.Boolean),
+});
+export interface RoutingCorrectResult extends Schema.Schema.Type<typeof RoutingCorrectResult> {}
 
 /**
  * helmd's one-call router (docs/proposals/dispatch-routing.md, phase 1): one model call with no
@@ -1029,137 +1145,406 @@ export interface RoutingCorrectResult {
  * timeout fall back to the captain the user last wrote to within `router.stickyMinutes`. helmd
  * appends a `RoutingSuggestionRecord` for every call. It never sends the message: the caller does.
  */
-export interface RoutingSuggestParams {
+export const RoutingSuggestParams = MutableStruct({
 	/** The router's id of the user message (as later passed to `captain.send`). */
-	messageId: string;
+	messageId: Schema.String,
 	/** The message without directives. */
-	text: string;
+	text: Schema.String,
 	/** The message carries images (the model is told, it does not see them). */
-	hasImages?: boolean;
+	hasImages: Schema.optionalKey(Schema.Boolean),
 	/** Written into the record. Default: `router.mode` when that is "shadow" or "direct", else "shadow". */
-	mode?: "shadow" | "direct";
-}
-export interface RoutingSuggestResult {
-	record: RoutingSuggestionRecord;
-}
+	mode: Schema.optionalKey(Schema.Literals(["shadow", "direct"])),
+});
+export interface RoutingSuggestParams extends Schema.Schema.Type<typeof RoutingSuggestParams> {}
+export const RoutingSuggestResult = MutableStruct({
+	record: RoutingSuggestionRecord,
+});
+export interface RoutingSuggestResult extends Schema.Schema.Type<typeof RoutingSuggestResult> {}
 
-export interface RoutingRecentParams {
+export const RoutingRecentParams = MutableStruct({
 	/** Default 50. */
-	limit?: number;
-	kind?: RoutingRecord["kind"];
-}
-export interface RoutingRecentResult {
-	records: RoutingRecord[];
-}
+	limit: Schema.optionalKey(Schema.Finite),
+	kind: Schema.optionalKey(Schema.Literals(["decision", "correction", "suggestion"])),
+});
+export interface RoutingRecentParams extends Schema.Schema.Type<typeof RoutingRecentParams> {}
+export const RoutingRecentResult = MutableStruct({
+	records: Schema.mutable(Schema.Array(RoutingRecord)),
+});
+export interface RoutingRecentResult extends Schema.Schema.Type<typeof RoutingRecentResult> {}
 
 // ---------------------------------------------------------------- the method table
 
-export interface HelmMethods {
-	hello: { params: HelloParams; result: HelloResult };
-	status: { params: StatusParams; result: StatusResult };
-	"config.get": { params: ConfigGetParams; result: ConfigGetResult };
-	shutdown: { params: ShutdownParams; result: ShutdownResult };
-
-	"captain.create": { params: CaptainCreateParams; result: CaptainCreateResult };
-	"captain.list": { params: CaptainListParams; result: CaptainListResult };
-	"captain.get": { params: CaptainGetParams; result: CaptainGetResult };
-	"captain.update": { params: CaptainUpdateParams; result: CaptainUpdateResult };
-	"captain.rename": { params: CaptainRenameParams; result: CaptainRenameResult };
-	"captain.archive": { params: CaptainArchiveParams; result: CaptainArchiveResult };
-	"captain.unarchive": { params: CaptainUnarchiveParams; result: CaptainUnarchiveResult };
-	"captain.delete": { params: CaptainDeleteParams; result: CaptainDeleteResult };
-	"captain.send": { params: CaptainSendParams; result: CaptainSendResult };
-
-	"thread.start": { params: ThreadStartParams; result: ThreadStartResult };
-	"thread.list": { params: ThreadListParams; result: ThreadListResult };
-	"thread.get": { params: ThreadGetParams; result: ThreadGetResult };
-	"thread.read": { params: ThreadReadParams; result: ThreadReadResult };
-	"thread.send": { params: ThreadSendParams; result: ThreadSendResult };
-	"thread.stop": { params: ThreadStopParams; result: ThreadStopResult };
-	"thread.archive": { params: ThreadArchiveParams; result: ThreadArchiveResult };
-	"thread.release": { params: ThreadReleaseParams; result: ThreadReleaseResult };
-	"thread.reclaim": { params: ThreadReclaimParams; result: ThreadReclaimResult };
-	"worktree.list": { params: WorktreeListParams; result: WorktreeListResult };
-	"worktree.remove": { params: WorktreeRemoveParams; result: WorktreeRemoveResult };
-
-	"crew.report": { params: CrewReportParams; result: CrewReportResult };
-	"crew.ask": { params: CrewAskParams; result: CrewAskResult };
-
-	"digest.set": { params: DigestSetParams; result: DigestSetResult };
-	"digest.get": { params: DigestGetParams; result: DigestGetResult };
-	"digest.needsYou": { params: DigestNeedsYouParams; result: DigestNeedsYouResult };
-	"digest.done": { params: DigestDoneParams; result: DigestDoneResult };
-	"digest.deployment": { params: DigestDeploymentParams; result: DigestDeploymentResult };
-	"needsYou.answer": { params: NeedsYouAnswerParams; result: NeedsYouAnswerResult };
-	"needsYou.history": { params: NeedsYouHistoryParams; result: NeedsYouHistoryResult };
-	"command.propose": { params: CommandProposeParams; result: CommandProposeResult };
-	"command.run": { params: CommandRunParams; result: CommandRunResult };
-	"command.cancel": { params: CommandCancelParams; result: CommandCancelResult };
-	"command.decline": { params: CommandDeclineParams; result: CommandDeclineResult };
-
-	"schedule.set": { params: ScheduleSetParams; result: ScheduleSetResult };
-	"schedule.list": { params: ScheduleListParams; result: ScheduleListResult };
-	"schedule.cancel": { params: ScheduleCancelParams; result: ScheduleCancelResult };
-
-	"events.subscribe": { params: EventsSubscribeParams; result: EventsSubscribeResult };
-	"events.unsubscribe": { params: EventsUnsubscribeParams; result: EventsUnsubscribeResult };
-
-	"routing.log": { params: RoutingLogParams; result: RoutingLogResult };
-	"routing.correct": { params: RoutingCorrectParams; result: RoutingCorrectResult };
-	"routing.recent": { params: RoutingRecentParams; result: RoutingRecentResult };
-	"routing.suggest": { params: RoutingSuggestParams; result: RoutingSuggestResult };
-
-	"dispatch.state": { params: DispatchStateParams; result: DispatchStateResult };
-	"dispatch.open": { params: DispatchOpenParams; result: DispatchOpenResult };
-	"dispatch.send": { params: DispatchSendParams; result: DispatchSendResult };
-	"dispatch.read": { params: DispatchReadParams; result: DispatchReadResult };
-	"dispatch.abort": { params: DispatchAbortParams; result: DispatchAbortResult };
-	"dispatch.respond": { params: DispatchRespondParams; result: DispatchRespondResult };
-	"dispatch.new": { params: DispatchNewParams; result: DispatchNewResult };
-	"dispatch.stop": { params: DispatchStopParams; result: DispatchStopResult };
-	"dispatch.subscribe": { params: DispatchSubscribeParams; result: DispatchSubscribeResult };
-	"dispatch.unsubscribe": { params: DispatchUnsubscribeParams; result: DispatchUnsubscribeResult };
-
-	"settings.get": { params: SettingsGetParams; result: SettingsGetResult };
-	"settings.setProjectsRoot": { params: SettingsSetProjectsRootParams; result: SettingsGetResult };
-	"settings.setCredentials": { params: SettingsSetCredentialsParams; result: SettingsSetCredentialsResult };
-
-	"charter.list": { params: CharterListParams; result: CharterListResult };
-	"charter.create": { params: CharterCreateParams; result: CharterCreateResult };
-	"charter.update": { params: CharterUpdateParams; result: CharterUpdateResult };
-	"charter.delete": { params: CharterDeleteParams; result: CharterDeleteResult };
-	"charter.setDefault": { params: CharterSetDefaultParams; result: CharterSetDefaultResult };
-	"charter.setCredentials": { params: CharterSetCredentialsParams; result: CharterSetCredentialsResult };
-	"charter.login": { params: CharterLoginParams; result: CharterLoginResult };
-
-	"daemon.restart": { params: DaemonRestartParams; result: DaemonRestartResult };
-	"activity.get": { params: ActivityGetParams; result: ActivityGetResult };
-	"activity.subscribe": { params: ActivitySubscribeParams; result: ActivitySubscribeResult };
-	"activity.unsubscribe": { params: ActivityUnsubscribeParams; result: ActivityUnsubscribeResult };
-	"usage.summary": { params: UsageSummaryParams; result: UsageSummaryResult };
-	"usage.limits": { params: UsageLimitsParams; result: UsageLimitsResult };
-	"history.search": { params: HistorySearchParams; result: HistorySearchResult };
-	"history.read": { params: HistoryReadParams; result: HistoryReadResult };
-	"history.stats": { params: HistoryStatsParams; result: HistoryStatsResult };
-	"history.rebuild": { params: HistoryRebuildParams; result: HistoryRebuildResult };
-	"work.recent": { params: WorkRecentParams; result: WorkRecentResult };
-	"task.plan": { params: TaskPlanParams; result: TaskPlanResult };
-	"task.update": { params: TaskUpdateParams; result: TaskUpdateResult };
-	"task.list": { params: TaskListParams; result: TaskListResult };
-	"task.get": { params: TaskGetParams; result: TaskGetResult };
-	"work.summarize": { params: WorkSummarizeParams; result: WorkSummarizeResult };
-	"network.report": { params: NetworkReportParams; result: NetworkReportResult };
-
-	"artifact.publish": { params: ArtifactPublishParams; result: ArtifactPublishResult };
-	"artifact.list": { params: ArtifactListParams; result: ArtifactListResult };
-	"artifact.get": { params: ArtifactGetParams; result: ArtifactGetResult };
-	"artifact.comments": { params: ArtifactCommentsParams; result: ArtifactCommentsResult };
-	"artifact.saveComment": { params: ArtifactSaveCommentParams; result: ArtifactSaveCommentResult };
-	"artifact.deleteComment": { params: ArtifactDeleteCommentParams; result: ArtifactDeleteCommentResult };
-	"artifact.sendComments": { params: ArtifactSendCommentsParams; result: ArtifactSendCommentsResult };
-	"output.add": { params: OutputAddParams; result: OutputAddResult };
-	"output.list": { params: OutputListParams; result: OutputListResult };
-}
+export const HelmMethods = MutableStruct({
+	hello: MutableStruct({
+		params: HelloParams,
+		result: HelloResult,
+	}),
+	status: MutableStruct({
+		params: StatusParams,
+		result: StatusResult,
+	}),
+	"config.get": MutableStruct({
+		params: ConfigGetParams,
+		result: ConfigGetResult,
+	}),
+	shutdown: MutableStruct({
+		params: ShutdownParams,
+		result: ShutdownResult,
+	}),
+	"captain.create": MutableStruct({
+		params: CaptainCreateParams,
+		result: CaptainCreateResult,
+	}),
+	"captain.list": MutableStruct({
+		params: CaptainListParams,
+		result: CaptainListResult,
+	}),
+	"captain.get": MutableStruct({
+		params: CaptainGetParams,
+		result: CaptainGetResult,
+	}),
+	"captain.update": MutableStruct({
+		params: CaptainUpdateParams,
+		result: CaptainUpdateResult,
+	}),
+	"captain.rename": MutableStruct({
+		params: CaptainRenameParams,
+		result: CaptainRenameResult,
+	}),
+	"captain.archive": MutableStruct({
+		params: CaptainArchiveParams,
+		result: CaptainArchiveResult,
+	}),
+	"captain.unarchive": MutableStruct({
+		params: CaptainUnarchiveParams,
+		result: CaptainUnarchiveResult,
+	}),
+	"captain.delete": MutableStruct({
+		params: CaptainDeleteParams,
+		result: CaptainDeleteResult,
+	}),
+	"captain.send": MutableStruct({
+		params: CaptainSendParams,
+		result: CaptainSendResult,
+	}),
+	"thread.start": MutableStruct({
+		params: ThreadStartParams,
+		result: ThreadStartResult,
+	}),
+	"thread.list": MutableStruct({
+		params: ThreadListParams,
+		result: ThreadListResult,
+	}),
+	"thread.get": MutableStruct({
+		params: ThreadGetParams,
+		result: ThreadGetResult,
+	}),
+	"thread.read": MutableStruct({
+		params: ThreadReadParams,
+		result: ThreadReadResult,
+	}),
+	"thread.send": MutableStruct({
+		params: ThreadSendParams,
+		result: ThreadSendResult,
+	}),
+	"thread.stop": MutableStruct({
+		params: ThreadStopParams,
+		result: ThreadStopResult,
+	}),
+	"thread.archive": MutableStruct({
+		params: ThreadArchiveParams,
+		result: ThreadArchiveResult,
+	}),
+	"thread.release": MutableStruct({
+		params: ThreadReleaseParams,
+		result: ThreadReleaseResult,
+	}),
+	"thread.reclaim": MutableStruct({
+		params: ThreadReclaimParams,
+		result: ThreadReclaimResult,
+	}),
+	"worktree.list": MutableStruct({
+		params: WorktreeListParams,
+		result: WorktreeListResult,
+	}),
+	"worktree.remove": MutableStruct({
+		params: WorktreeRemoveParams,
+		result: WorktreeRemoveResult,
+	}),
+	"crew.report": MutableStruct({
+		params: CrewReportParams,
+		result: CrewReportResult,
+	}),
+	"crew.ask": MutableStruct({
+		params: CrewAskParams,
+		result: CrewAskResult,
+	}),
+	"digest.set": MutableStruct({
+		params: DigestSetParams,
+		result: DigestSetResult,
+	}),
+	"digest.get": MutableStruct({
+		params: DigestGetParams,
+		result: DigestGetResult,
+	}),
+	"digest.needsYou": MutableStruct({
+		params: DigestNeedsYouParams,
+		result: DigestNeedsYouResult,
+	}),
+	"digest.done": MutableStruct({
+		params: DigestDoneParams,
+		result: DigestDoneResult,
+	}),
+	"digest.deployment": MutableStruct({
+		params: DigestDeploymentParams,
+		result: DigestDeploymentResult,
+	}),
+	"needsYou.answer": MutableStruct({
+		params: NeedsYouAnswerParams,
+		result: NeedsYouAnswerResult,
+	}),
+	"needsYou.history": MutableStruct({
+		params: NeedsYouHistoryParams,
+		result: NeedsYouHistoryResult,
+	}),
+	"command.propose": MutableStruct({
+		params: CommandProposeParams,
+		result: CommandProposeResult,
+	}),
+	"command.run": MutableStruct({
+		params: CommandRunParams,
+		result: CommandRunResult,
+	}),
+	"command.cancel": MutableStruct({
+		params: CommandCancelParams,
+		result: CommandCancelResult,
+	}),
+	"command.decline": MutableStruct({
+		params: CommandDeclineParams,
+		result: CommandDeclineResult,
+	}),
+	"schedule.set": MutableStruct({
+		params: ScheduleSetParams,
+		result: ScheduleSetResult,
+	}),
+	"schedule.list": MutableStruct({
+		params: ScheduleListParams,
+		result: ScheduleListResult,
+	}),
+	"schedule.cancel": MutableStruct({
+		params: ScheduleCancelParams,
+		result: ScheduleCancelResult,
+	}),
+	"events.subscribe": MutableStruct({
+		params: EventsSubscribeParams,
+		result: EventsSubscribeResult,
+	}),
+	"events.unsubscribe": MutableStruct({
+		params: EventsUnsubscribeParams,
+		result: EventsUnsubscribeResult,
+	}),
+	"routing.log": MutableStruct({
+		params: RoutingLogParams,
+		result: RoutingLogResult,
+	}),
+	"routing.correct": MutableStruct({
+		params: RoutingCorrectParams,
+		result: RoutingCorrectResult,
+	}),
+	"routing.recent": MutableStruct({
+		params: RoutingRecentParams,
+		result: RoutingRecentResult,
+	}),
+	"routing.suggest": MutableStruct({
+		params: RoutingSuggestParams,
+		result: RoutingSuggestResult,
+	}),
+	"dispatch.state": MutableStruct({
+		params: DispatchStateParams,
+		result: DispatchStateResult,
+	}),
+	"dispatch.open": MutableStruct({
+		params: DispatchOpenParams,
+		result: DispatchOpenResult,
+	}),
+	"dispatch.send": MutableStruct({
+		params: DispatchSendParams,
+		result: DispatchSendResult,
+	}),
+	"dispatch.read": MutableStruct({
+		params: DispatchReadParams,
+		result: DispatchReadResult,
+	}),
+	"dispatch.abort": MutableStruct({
+		params: DispatchAbortParams,
+		result: DispatchAbortResult,
+	}),
+	"dispatch.respond": MutableStruct({
+		params: DispatchRespondParams,
+		result: DispatchRespondResult,
+	}),
+	"dispatch.new": MutableStruct({
+		params: DispatchNewParams,
+		result: DispatchNewResult,
+	}),
+	"dispatch.stop": MutableStruct({
+		params: DispatchStopParams,
+		result: DispatchStopResult,
+	}),
+	"dispatch.subscribe": MutableStruct({
+		params: DispatchSubscribeParams,
+		result: DispatchSubscribeResult,
+	}),
+	"dispatch.unsubscribe": MutableStruct({
+		params: DispatchUnsubscribeParams,
+		result: DispatchUnsubscribeResult,
+	}),
+	"settings.get": MutableStruct({
+		params: SettingsGetParams,
+		result: SettingsGetResult,
+	}),
+	"settings.setProjectsRoot": MutableStruct({
+		params: SettingsSetProjectsRootParams,
+		result: SettingsGetResult,
+	}),
+	"settings.setCredentials": MutableStruct({
+		params: SettingsSetCredentialsParams,
+		result: SettingsSetCredentialsResult,
+	}),
+	"charter.list": MutableStruct({
+		params: CharterListParams,
+		result: CharterListResult,
+	}),
+	"charter.create": MutableStruct({
+		params: CharterCreateParams,
+		result: CharterCreateResult,
+	}),
+	"charter.update": MutableStruct({
+		params: CharterUpdateParams,
+		result: CharterUpdateResult,
+	}),
+	"charter.delete": MutableStruct({
+		params: CharterDeleteParams,
+		result: CharterDeleteResult,
+	}),
+	"charter.setDefault": MutableStruct({
+		params: CharterSetDefaultParams,
+		result: CharterSetDefaultResult,
+	}),
+	"charter.setCredentials": MutableStruct({
+		params: CharterSetCredentialsParams,
+		result: CharterSetCredentialsResult,
+	}),
+	"charter.login": MutableStruct({
+		params: CharterLoginParams,
+		result: CharterLoginResult,
+	}),
+	"daemon.restart": MutableStruct({
+		params: DaemonRestartParams,
+		result: DaemonRestartResult,
+	}),
+	"activity.get": MutableStruct({
+		params: ActivityGetParams,
+		result: ActivityGetResult,
+	}),
+	"activity.subscribe": MutableStruct({
+		params: ActivitySubscribeParams,
+		result: ActivitySubscribeResult,
+	}),
+	"activity.unsubscribe": MutableStruct({
+		params: ActivityUnsubscribeParams,
+		result: ActivityUnsubscribeResult,
+	}),
+	"usage.summary": MutableStruct({
+		params: UsageSummaryParams,
+		result: UsageSummaryResult,
+	}),
+	"usage.limits": MutableStruct({
+		params: UsageLimitsParams,
+		result: UsageLimitsResult,
+	}),
+	"history.search": MutableStruct({
+		params: HistorySearchParams,
+		result: HistorySearchResult,
+	}),
+	"history.read": MutableStruct({
+		params: HistoryReadParams,
+		result: HistoryReadResult,
+	}),
+	"history.stats": MutableStruct({
+		params: HistoryStatsParams,
+		result: HistoryStatsResult,
+	}),
+	"history.rebuild": MutableStruct({
+		params: HistoryRebuildParams,
+		result: HistoryRebuildResult,
+	}),
+	"work.recent": MutableStruct({
+		params: WorkRecentParams,
+		result: WorkRecentResult,
+	}),
+	"task.plan": MutableStruct({
+		params: TaskPlanParams,
+		result: TaskPlanResult,
+	}),
+	"task.update": MutableStruct({
+		params: TaskUpdateParams,
+		result: TaskUpdateResult,
+	}),
+	"task.list": MutableStruct({
+		params: TaskListParams,
+		result: TaskListResult,
+	}),
+	"task.get": MutableStruct({
+		params: TaskGetParams,
+		result: TaskGetResult,
+	}),
+	"work.summarize": MutableStruct({
+		params: WorkSummarizeParams,
+		result: WorkSummarizeResult,
+	}),
+	"network.report": MutableStruct({
+		params: NetworkReportParams,
+		result: NetworkReportResult,
+	}),
+	"artifact.publish": MutableStruct({
+		params: ArtifactPublishParams,
+		result: ArtifactPublishResult,
+	}),
+	"artifact.list": MutableStruct({
+		params: ArtifactListParams,
+		result: ArtifactListResult,
+	}),
+	"artifact.get": MutableStruct({
+		params: ArtifactGetParams,
+		result: ArtifactGetResult,
+	}),
+	"artifact.comments": MutableStruct({
+		params: ArtifactCommentsParams,
+		result: ArtifactCommentsResult,
+	}),
+	"artifact.saveComment": MutableStruct({
+		params: ArtifactSaveCommentParams,
+		result: ArtifactSaveCommentResult,
+	}),
+	"artifact.deleteComment": MutableStruct({
+		params: ArtifactDeleteCommentParams,
+		result: ArtifactDeleteCommentResult,
+	}),
+	"artifact.sendComments": MutableStruct({
+		params: ArtifactSendCommentsParams,
+		result: ArtifactSendCommentsResult,
+	}),
+	"output.add": MutableStruct({
+		params: OutputAddParams,
+		result: OutputAddResult,
+	}),
+	"output.list": MutableStruct({
+		params: OutputListParams,
+		result: OutputListResult,
+	}),
+});
+export interface HelmMethods extends Schema.Schema.Type<typeof HelmMethods> {}
 
 export type HelmMethod = keyof HelmMethods;
 export type ParamsOf<M extends HelmMethod> = HelmMethods[M]["params"];

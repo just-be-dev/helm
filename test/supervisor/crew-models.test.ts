@@ -6,11 +6,11 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import type { HelmClient } from "../../src/client/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { captainSettingsPatch } from "../../src/protocol/captain-settings.ts";
 import { resolveConfig } from "../../src/protocol/config.ts";
 import { checkCrewChoice, effectiveCrewModels, formatRunLine, parseAllowSpec } from "../../src/protocol/crew-models.ts";
-import type { HelmClient } from "../../src/client/index.ts";
 import type { CrewModelPolicy, HelmError, Thread } from "../../src/protocol/index.ts";
 import { ErrorCode } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";

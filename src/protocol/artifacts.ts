@@ -8,10 +8,13 @@
  *   thread declared (`output.add`). helmd keeps the index; nothing scans worktrees.
  */
 
-import type { DeliveryOutcome } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { DeliveryOutcome } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image"] as const;
-export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+export const ArtifactKind = Schema.Literals(ARTIFACT_KINDS);
+export type ArtifactKind = typeof ArtifactKind.Type;
 
 /** File extension of a version's file, by kind (images: by their type). */
 export const ARTIFACT_TEXT_EXTENSIONS: Readonly<Record<Exclude<ArtifactKind, "image">, string>> = {
@@ -33,66 +36,70 @@ export const ARTIFACT_LIMITS = {
 	maxOutputs: 1000,
 } as const;
 
-export interface ArtifactVersion {
+export const ArtifactVersion = MutableStruct({
 	/** 1, 2, … */
-	version: number;
+	version: Schema.Finite,
 	/** The thread that published this version. */
-	threadId: string;
-	title: string;
-	kind: ArtifactKind;
+	threadId: Schema.String,
+	title: Schema.String,
+	kind: ArtifactKind,
 	/** File name inside the artifact's directory (`v2.md`). */
-	file: string;
-	bytes: number;
-	mimeType: string;
-	createdAt: string;
+	file: Schema.String,
+	bytes: Schema.Finite,
+	mimeType: Schema.String,
+	createdAt: Schema.String,
 	/** What changed, from the publisher. */
-	note?: string;
+	note: Schema.optionalKey(Schema.String),
 	/**
 	 * HTML versions, in `artifact.list`/`artifact.get` replies only (never stored in
 	 * artifact.json): the absolute path of the page's rendered preview (a PNG next to the version,
 	 * `v2.preview.png`) once helmd made one. Absent while it is being made or when it failed.
 	 */
-	preview?: string;
+	preview: Schema.optionalKey(Schema.String),
 	/** HTML versions, in replies only: helmd could not render a preview (it does not retry). */
-	previewFailed?: boolean;
-}
+	previewFailed: Schema.optionalKey(Schema.Boolean),
+});
+export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
-export interface Artifact {
+export const Artifact = MutableStruct({
 	/** Slug, unique per captain. */
-	id: string;
-	captainId: string;
+	id: Schema.String,
+	captainId: Schema.String,
 	/** The thread that published the first version. */
-	threadId: string;
+	threadId: Schema.String,
 	/** Latest version's title and kind. */
-	title: string;
-	kind: ArtifactKind;
+	title: Schema.String,
+	kind: ArtifactKind,
 	/** Latest version number. */
-	version: number;
-	createdAt: string;
-	updatedAt: string;
+	version: Schema.Finite,
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
 	/** Oldest first. */
-	versions: ArtifactVersion[];
-}
+	versions: Schema.mutable(Schema.Array(ArtifactVersion)),
+});
+export interface Artifact extends Schema.Schema.Type<typeof Artifact> {}
 
 export const OUTPUT_KINDS = ["report", "artifact", "file"] as const;
-export type OutputKind = (typeof OUTPUT_KINDS)[number];
+export const OutputKind = Schema.Literals(OUTPUT_KINDS);
+export type OutputKind = typeof OutputKind.Type;
 
-export interface OutputFile {
+export const OutputFile = MutableStruct({
 	/** Absolute path. For an artifact: its latest version's file. */
-	path: string;
-	threadId: string;
-	kind: OutputKind;
-	title?: string;
+	path: Schema.String,
+	threadId: Schema.String,
+	kind: OutputKind,
+	title: Schema.optionalKey(Schema.String),
 	/** `kind: "artifact"` only. */
-	artifactId?: string;
+	artifactId: Schema.optionalKey(Schema.String),
 	/** `kind: "artifact"` only: the latest version. */
-	version?: number;
-	time: string;
+	version: Schema.optionalKey(Schema.Finite),
+	time: Schema.String,
 	/** Set by `output.list` at the call. */
-	bytes?: number;
+	bytes: Schema.optionalKey(Schema.Finite),
 	/** Set by `output.list`: the file is gone. */
-	missing?: boolean;
-}
+	missing: Schema.optionalKey(Schema.Boolean),
+});
+export interface OutputFile extends Schema.Schema.Type<typeof OutputFile> {}
 
 export const ARTIFACT_LINK_PREFIX = "helm://artifact/";
 
@@ -102,11 +109,12 @@ export function artifactLink(captainId: string, id: string, version?: number): s
 	return version === undefined ? base : `${base}?v=${version}`;
 }
 
-export interface ArtifactLinkTarget {
-	captainId: string;
-	id: string;
-	version?: number;
-}
+export const ArtifactLinkTarget = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+	version: Schema.optionalKey(Schema.Finite),
+});
+export interface ArtifactLinkTarget extends Schema.Schema.Type<typeof ArtifactLinkTarget> {}
 
 /** The target of an artifact link, or undefined for anything else. */
 export function parseArtifactLink(link: string): ArtifactLinkTarget | undefined {
@@ -135,77 +143,87 @@ export const ARTIFACT_HTML_CSP =
 
 // ---------------------------------------------------------------- methods
 
-export interface ArtifactPublishParams {
+export const ArtifactPublishParams = MutableStruct({
 	/** CLI only; captains and crew publish into their own captain. */
-	captainId?: string;
+	captainId: Schema.optionalKey(Schema.String),
 	/** The publishing thread. Captains and crew: their own (omit). CLI: optional, default the captain's thread. */
-	threadId?: string;
+	threadId: Schema.optionalKey(Schema.String),
 	/** Omit for a new artifact; an existing id adds a version. */
-	id?: string;
-	title: string;
-	kind: ArtifactKind;
+	id: Schema.optionalKey(Schema.String),
+	title: Schema.String,
+	kind: ArtifactKind,
 	/** The text (markdown, HTML, SVG, mermaid). One of `body` and `path`. */
-	body?: string;
+	body: Schema.optionalKey(Schema.String),
 	/** An absolute path of a file to copy (an image, or a large text file). */
-	path?: string;
-	note?: string;
-}
+	path: Schema.optionalKey(Schema.String),
+	note: Schema.optionalKey(Schema.String),
+});
+export interface ArtifactPublishParams extends Schema.Schema.Type<typeof ArtifactPublishParams> {}
 
-export interface ArtifactPublishResult {
-	artifact: Artifact;
-	version: ArtifactVersion;
+export const ArtifactPublishResult = MutableStruct({
+	artifact: Artifact,
+	version: ArtifactVersion,
 	/** `helm://artifact/<captainId>/<id>`: put it in a message as a Markdown link. */
-	link: string;
-}
+	link: Schema.String,
+});
+export interface ArtifactPublishResult extends Schema.Schema.Type<typeof ArtifactPublishResult> {}
 
-export interface ArtifactListParams {
-	captainId?: string;
+export const ArtifactListParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
 	/** Only artifacts this thread published a version of. */
-	threadId?: string;
-}
+	threadId: Schema.optionalKey(Schema.String),
+});
+export interface ArtifactListParams extends Schema.Schema.Type<typeof ArtifactListParams> {}
 
-export interface ArtifactListResult {
+export const ArtifactListResult = MutableStruct({
 	/** Newest change first. */
-	artifacts: Artifact[];
-}
+	artifacts: Schema.mutable(Schema.Array(Artifact)),
+});
+export interface ArtifactListResult extends Schema.Schema.Type<typeof ArtifactListResult> {}
 
-export interface ArtifactGetParams {
-	captainId?: string;
-	id: string;
+export const ArtifactGetParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	id: Schema.String,
 	/** Default the latest. */
-	version?: number;
-}
+	version: Schema.optionalKey(Schema.Finite),
+});
+export interface ArtifactGetParams extends Schema.Schema.Type<typeof ArtifactGetParams> {}
 
-export interface ArtifactGetResult {
-	artifact: Artifact;
-	version: ArtifactVersion;
+export const ArtifactGetResult = MutableStruct({
+	artifact: Artifact,
+	version: ArtifactVersion,
 	/** Absolute path of the version's file. */
-	path: string;
+	path: Schema.String,
 	/** The body, for text kinds. */
-	text?: string;
-}
+	text: Schema.optionalKey(Schema.String),
+});
+export interface ArtifactGetResult extends Schema.Schema.Type<typeof ArtifactGetResult> {}
 
-export interface OutputAddParams {
+export const OutputAddParams = MutableStruct({
 	/** Captains and crew: their own thread (omit). */
-	threadId?: string;
+	threadId: Schema.optionalKey(Schema.String),
 	/** Absolute path of an existing regular file. */
-	path: string;
-	title?: string;
-}
+	path: Schema.String,
+	title: Schema.optionalKey(Schema.String),
+});
+export interface OutputAddParams extends Schema.Schema.Type<typeof OutputAddParams> {}
 
-export interface OutputAddResult {
-	file: OutputFile;
-}
+export const OutputAddResult = MutableStruct({
+	file: OutputFile,
+});
+export interface OutputAddResult extends Schema.Schema.Type<typeof OutputAddResult> {}
 
-export interface OutputListParams {
-	captainId?: string;
-	threadId?: string;
-}
+export const OutputListParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+});
+export interface OutputListParams extends Schema.Schema.Type<typeof OutputListParams> {}
 
-export interface OutputListResult {
+export const OutputListResult = MutableStruct({
 	/** Newest first. */
-	files: OutputFile[];
-}
+	files: Schema.mutable(Schema.Array(OutputFile)),
+});
+export interface OutputListResult extends Schema.Schema.Type<typeof OutputListResult> {}
 
 // ---------------------------------------------------------------- comments
 
@@ -230,89 +248,105 @@ export const ARTIFACT_COMMENT_LIMITS = {
  * after the text moved) can find it again: the exact source text, a little of the text around
  * it, and its offset.
  */
-export interface ArtifactCommentAnchor {
+export const ArtifactCommentAnchor = MutableStruct({
 	/** The passage's markdown source, exactly as it is in the version's text. */
-	quote: string;
+	quote: Schema.String,
 	/** Source text just before the passage (up to a few dozen characters). */
-	prefix: string;
+	prefix: Schema.String,
 	/** Source text just after the passage. */
-	suffix: string;
+	suffix: Schema.String,
 	/** UTF-8 byte offset of `quote` in the version's text. */
-	start: number;
+	start: Schema.Finite,
 	/** 1-based line of the passage's first character. */
-	line: number;
+	line: Schema.Finite,
 	/** The headings the passage is under, outermost first (`["Design", "Storage"]`). */
-	headings?: string[];
+	headings: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** The passage as the panel drew it (no markup), for display. */
-	text?: string;
-}
+	text: Schema.optionalKey(Schema.String),
+});
+export interface ArtifactCommentAnchor extends Schema.Schema.Type<typeof ArtifactCommentAnchor> {}
 
-export interface ArtifactCommentTarget {
+export const ArtifactCommentTarget = MutableStruct({
 	/** The thread the comments went to. */
-	threadId: string;
-	captainId: string;
+	threadId: Schema.String,
+	captainId: Schema.String,
 	/** Sent to the captain instead of the publishing thread, which was archived or gone. */
-	fallbackFrom?: string;
-}
+	fallbackFrom: Schema.optionalKey(Schema.String),
+});
+export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
 
-export interface ArtifactComment {
+export const ArtifactComment = MutableStruct({
 	/** Unique within the artifact (`[A-Za-z0-9_-]`, at most 64); the app makes it. */
-	id: string;
+	id: Schema.String,
 	/** The version the comment was made on. */
-	version: number;
+	version: Schema.Finite,
 	/** None: a note on the whole document. */
-	anchor?: ArtifactCommentAnchor;
-	text: string;
-	createdAt: string;
-	updatedAt: string;
+	anchor: Schema.optionalKey(ArtifactCommentAnchor),
+	text: Schema.String,
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
 	/** Set when sent; a sent comment can no longer be edited. */
-	sentAt?: string;
-	sentTo?: ArtifactCommentTarget;
-}
+	sentAt: Schema.optionalKey(Schema.String),
+	sentTo: Schema.optionalKey(ArtifactCommentTarget),
+});
+export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
-export interface ArtifactCommentsParams {
-	captainId: string;
+export const ArtifactCommentsParams = MutableStruct({
+	captainId: Schema.String,
 	/** The artifact. */
-	id: string;
-}
+	id: Schema.String,
+});
+export interface ArtifactCommentsParams extends Schema.Schema.Type<typeof ArtifactCommentsParams> {}
 
-export interface ArtifactCommentsResult {
+export const ArtifactCommentsResult = MutableStruct({
 	/** Oldest first. */
-	comments: ArtifactComment[];
-}
+	comments: Schema.mutable(Schema.Array(ArtifactComment)),
+});
+export interface ArtifactCommentsResult extends Schema.Schema.Type<typeof ArtifactCommentsResult> {}
 
-export interface ArtifactSaveCommentParams {
-	captainId: string;
-	id: string;
+export const ArtifactSaveCommentParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
 	/** A new comment, or a draft's new text (same `id`); helmd sets the times. */
-	comment: { id: string; version: number; anchor?: ArtifactCommentAnchor; text: string };
-}
+	comment: MutableStruct({
+		id: Schema.String,
+		version: Schema.Finite,
+		anchor: Schema.optionalKey(ArtifactCommentAnchor),
+		text: Schema.String,
+	}),
+});
+export interface ArtifactSaveCommentParams extends Schema.Schema.Type<typeof ArtifactSaveCommentParams> {}
 
-export interface ArtifactSaveCommentResult {
-	comment: ArtifactComment;
-}
+export const ArtifactSaveCommentResult = MutableStruct({
+	comment: ArtifactComment,
+});
+export interface ArtifactSaveCommentResult extends Schema.Schema.Type<typeof ArtifactSaveCommentResult> {}
 
-export interface ArtifactDeleteCommentParams {
-	captainId: string;
-	id: string;
-	commentId: string;
-}
+export const ArtifactDeleteCommentParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+	commentId: Schema.String,
+});
+export interface ArtifactDeleteCommentParams extends Schema.Schema.Type<typeof ArtifactDeleteCommentParams> {}
 
-export interface ArtifactDeleteCommentResult {
-	deleted: boolean;
-}
+export const ArtifactDeleteCommentResult = MutableStruct({
+	deleted: Schema.Boolean,
+});
+export interface ArtifactDeleteCommentResult extends Schema.Schema.Type<typeof ArtifactDeleteCommentResult> {}
 
-export interface ArtifactSendCommentsParams {
-	captainId: string;
-	id: string;
+export const ArtifactSendCommentsParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
 	/** Default every draft. */
-	commentIds?: string[];
-}
+	commentIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface ArtifactSendCommentsParams extends Schema.Schema.Type<typeof ArtifactSendCommentsParams> {}
 
-export interface ArtifactSendCommentsResult {
+export const ArtifactSendCommentsResult = MutableStruct({
 	/** The comments sent, now marked sent. */
-	sent: ArtifactComment[];
-	to: ArtifactCommentTarget;
-	delivery: DeliveryOutcome;
-	messageId: string;
-}
+	sent: Schema.mutable(Schema.Array(ArtifactComment)),
+	to: ArtifactCommentTarget,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+});
+export interface ArtifactSendCommentsResult extends Schema.Schema.Type<typeof ArtifactSendCommentsResult> {}

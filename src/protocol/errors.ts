@@ -3,6 +3,9 @@
  * implementation-defined range (-32000 to -32099).
  */
 
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
+
 export const ErrorCode = {
 	// JSON-RPC 2.0
 	ParseError: -32700,
@@ -35,11 +38,12 @@ export const ErrorCode = {
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
-export interface HelmErrorShape {
-	code: number;
-	message: string;
-	data?: unknown;
-}
+export const HelmErrorShape = MutableStruct({
+	code: Schema.Finite,
+	message: Schema.String,
+	data: Schema.optionalKey(Schema.Unknown),
+});
+export interface HelmErrorShape extends Schema.Schema.Type<typeof HelmErrorShape> {}
 
 /** An error with a JSON-RPC code. Thrown by handlers; rejected by the client. */
 export class HelmError extends Error {

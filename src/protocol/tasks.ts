@@ -7,36 +7,30 @@
  * the state of the task's thread (`taskPhase`), so the two never disagree.
  */
 
+import * as Schema from "effect/Schema";
 import { formatModelRef } from "./config.ts";
-import type { CrewKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "./model.ts";
+import {
+	CrewKind,
+	ModelRef,
+	TASK_PHASES,
+	TaskCounts,
+	TaskPhase,
+	ThinkingLevel,
+	type Thread,
+	ThreadState,
+} from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";
 
-export const TASK_STATUSES = ["pending", "active", "done", "cancelled"] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+export { TASK_PHASES, TaskCounts, TaskPhase };
 
-/**
- * What a task is doing, derived:
- * - `blocked` / `ready`: pending, with / without an unfinished blocker;
- * - `running`, `needs_input`, `stopped`: active, from its thread (`interrupted` counts as running);
- * - `reported`: active, its thread is idle after a run: the captain should review and accept it;
- * - `failed`: active, its thread is in `error`;
- * - `done`, `cancelled`: the stored status.
- */
-export const TASK_PHASES = [
-	"needs_input",
-	"failed",
-	"reported",
-	"stopped",
-	"running",
-	"ready",
-	"blocked",
-	"done",
-	"cancelled",
-] as const;
-export type TaskPhase = (typeof TASK_PHASES)[number];
+export const TASK_STATUSES = ["pending", "active", "done", "cancelled"] as const;
+export const TaskStatus = Schema.Literals(TASK_STATUSES);
+export type TaskStatus = typeof TaskStatus.Type;
 
 /** Who created a task. `migration`: helmd made it for a thread that existed before tasks. */
-export type TaskCreatedBy = "captain" | "user" | "migration";
+export const TaskCreatedBy = Schema.Literals(["captain", "user", "migration"]);
+export type TaskCreatedBy = typeof TaskCreatedBy.Type;
 
 /** Longest task title (one line). */
 export const TASK_TITLE_MAX = 120;
@@ -45,51 +39,53 @@ export const TASK_OUTCOME_MAX = 300;
 /** Most tasks one `task.plan` call creates. */
 export const TASK_PLAN_MAX = 50;
 
-export interface Task {
+/** A finished task's run, for later analysis of which model choices pay off. */
+export const TaskRun = MutableStruct({
+	model: ModelRef,
+	thinking: ThinkingLevel,
+	kind: Schema.optionalKey(CrewKind),
+	turns: Schema.Finite,
+	costUsd: Schema.Finite,
+	subscriptionUsd: Schema.optionalKey(Schema.Finite),
+	/** How the task ended. */
+	status: Schema.Literals(["done", "cancelled"]),
+	endedAt: Schema.String,
+});
+export interface TaskRun extends Schema.Schema.Type<typeof TaskRun> {}
+
+export const Task = MutableStruct({
 	/** "helm-34": the same id space as crew threads; the task's thread gets this id. */
-	id: string;
-	captainId: string;
+	id: Schema.String,
+	captainId: Schema.String,
 	/** Short, human: the thread's name once it starts. */
-	title: string;
+	title: Schema.String,
 	/** The full text the thread gets as its first message. */
-	brief: string;
-	status: TaskStatus;
+	brief: Schema.String,
+	status: TaskStatus,
 	/** Ids of tasks of the same captain this one waits on (until each is `done`). */
-	blockedBy: string[];
+	blockedBy: Schema.mutable(Schema.Array(Schema.String)),
 	/** A task this one belongs under (grouping, display only). */
-	parent?: string;
+	parent: Schema.optionalKey(Schema.String),
 	/**
 	 * How to run it: `crew_start { taskId }` uses `model` and `thinking` unless it passes its own,
 	 * else picks the model by `kind`. Checked against the captain's crew model allowlist.
 	 */
-	kind?: CrewKind;
-	model?: ModelRef;
-	thinking?: ThinkingLevel;
+	kind: Schema.optionalKey(CrewKind),
+	model: Schema.optionalKey(ModelRef),
+	thinking: Schema.optionalKey(ThinkingLevel),
 	/** One line, set when the task ends (done or cancelled). */
-	outcome?: string;
+	outcome: Schema.optionalKey(Schema.String),
 	/** What its thread ran on and spent, recorded when the task ended after its thread ran. */
-	run?: TaskRun;
-	createdBy: TaskCreatedBy;
-	createdAt: string;
-	updatedAt: string;
+	run: Schema.optionalKey(TaskRun),
+	createdBy: TaskCreatedBy,
+	createdAt: Schema.String,
+	updatedAt: Schema.String,
 	/** When its thread started. */
-	startedAt?: string;
+	startedAt: Schema.optionalKey(Schema.String),
 	/** When it became done or cancelled. */
-	endedAt?: string;
-}
-
-/** A finished task's run, for later analysis of which model choices pay off. */
-export interface TaskRun {
-	model: ModelRef;
-	thinking: ThinkingLevel;
-	kind?: CrewKind;
-	turns: number;
-	costUsd: number;
-	subscriptionUsd?: number;
-	/** How the task ended. */
-	status: "done" | "cancelled";
-	endedAt: string;
-}
+	endedAt: Schema.optionalKey(Schema.String),
+});
+export interface Task extends Schema.Schema.Type<typeof Task> {}
 
 /** The record of a task's run from its thread. */
 export function taskRunOf(
@@ -119,28 +115,27 @@ export function taskEffortText(task: Pick<Task, "model" | "thinking">): string {
 }
 
 /** The part of a task's thread that task views show. */
-export interface TaskThreadInfo {
-	state: ThreadState;
-	branch?: string;
-	needs?: string;
-	error?: string;
-	lastTurnAt?: string;
-}
+export const TaskThreadInfo = MutableStruct({
+	state: ThreadState,
+	branch: Schema.optionalKey(Schema.String),
+	needs: Schema.optionalKey(Schema.String),
+	error: Schema.optionalKey(Schema.String),
+	lastTurnAt: Schema.optionalKey(Schema.String),
+});
+export interface TaskThreadInfo extends Schema.Schema.Type<typeof TaskThreadInfo> {}
 
 /** A task with what helmd derives for it. */
-export interface TaskInfo {
-	task: Task;
-	phase: TaskPhase;
+export const TaskInfo = MutableStruct({
+	task: Task,
+	phase: TaskPhase,
 	/** Blockers that are not done yet (the reason a pending task is `blocked`). */
-	waitingOn: string[];
+	waitingOn: Schema.mutable(Schema.Array(Schema.String)),
 	/** Tasks that list this one in `blockedBy`. */
-	dependents: string[];
+	dependents: Schema.mutable(Schema.Array(Schema.String)),
 	/** The task's thread, once started. */
-	thread?: TaskThreadInfo;
-}
-
-/** Counts by phase, for the sidebar and status lines. */
-export type TaskCounts = Partial<Record<TaskPhase, number>>;
+	thread: Schema.optionalKey(TaskThreadInfo),
+});
+export interface TaskInfo extends Schema.Schema.Type<typeof TaskInfo> {}
 
 /** The phase of an active task, from its thread. */
 export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undefined): TaskPhase {
@@ -267,73 +262,82 @@ export function formatTaskDetail(info: TaskInfo): string {
 // ---------------------------------------------------------------- methods
 
 /** One task of a plan. `key` names it within the plan, so other items can depend on it before it has an id. */
-export interface TaskPlanItem {
-	key?: string;
-	title: string;
-	brief: string;
-	kind?: CrewKind;
+export const TaskPlanItem = MutableStruct({
+	key: Schema.optionalKey(Schema.String),
+	title: Schema.String,
+	brief: Schema.String,
+	kind: Schema.optionalKey(CrewKind),
 	/** Model "provider/id" for its thread (on the captain's allowlist). */
-	model?: string | ModelRef;
+	model: Schema.optionalKey(Schema.Union([Schema.String, ModelRef])),
 	/** Thinking level for its thread (within the model's cap). */
-	thinking?: ThinkingLevel;
+	thinking: Schema.optionalKey(ThinkingLevel),
 	/** Task ids, or keys of items of the same plan. */
-	blockedBy?: string[];
+	blockedBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** A task id or a key of the same plan. */
-	parent?: string;
-}
+	parent: Schema.optionalKey(Schema.String),
+});
+export interface TaskPlanItem extends Schema.Schema.Type<typeof TaskPlanItem> {}
 
-export interface TaskPlanParams {
+export const TaskPlanParams = MutableStruct({
 	/** Implied for a captain connection. */
-	captainId?: string;
-	tasks: TaskPlanItem[];
-}
-export interface TaskPlanResult {
-	tasks: Task[];
+	captainId: Schema.optionalKey(Schema.String),
+	tasks: Schema.mutable(Schema.Array(TaskPlanItem)),
+});
+export interface TaskPlanParams extends Schema.Schema.Type<typeof TaskPlanParams> {}
+export const TaskPlanResult = MutableStruct({
+	tasks: Schema.mutable(Schema.Array(Task)),
 	/** Of the new tasks, those ready to start now. */
-	ready: string[];
+	ready: Schema.mutable(Schema.Array(Schema.String)),
 	/** Keys of the plan → the ids they got. */
-	keys: Record<string, string>;
-}
+	keys: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
+});
+export interface TaskPlanResult extends Schema.Schema.Type<typeof TaskPlanResult> {}
 
-export interface TaskUpdateParams {
-	taskId: string;
-	title?: string;
-	brief?: string;
-	kind?: CrewKind;
+export const TaskUpdateParams = MutableStruct({
+	taskId: Schema.String,
+	title: Schema.optionalKey(Schema.String),
+	brief: Schema.optionalKey(Schema.String),
+	kind: Schema.optionalKey(CrewKind),
 	/** Model "provider/id"; null clears it. */
-	model?: string | ModelRef | null;
+	model: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, ModelRef]))),
 	/** Thinking level; null clears it. */
-	thinking?: ThinkingLevel | null;
+	thinking: Schema.optionalKey(Schema.NullOr(ThinkingLevel)),
 	/** A task id; null removes it. */
-	parent?: string | null;
-	addBlockedBy?: string[];
-	removeBlockedBy?: string[];
+	parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	addBlockedBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	removeBlockedBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/**
 	 * `done` (accept the work; archives the thread, keeping its worktree), `cancelled` (stops and
 	 * archives the thread), or `pending` (reopen a task that never started).
 	 */
-	status?: TaskStatus;
-	outcome?: string;
-}
-export interface TaskUpdateResult {
-	task: Task;
+	status: Schema.optionalKey(TaskStatus),
+	outcome: Schema.optionalKey(Schema.String),
+});
+export interface TaskUpdateParams extends Schema.Schema.Type<typeof TaskUpdateParams> {}
+export const TaskUpdateResult = MutableStruct({
+	task: Task,
 	/** Tasks this change made ready (their last blocker became done). */
-	ready: string[];
-}
+	ready: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface TaskUpdateResult extends Schema.Schema.Type<typeof TaskUpdateResult> {}
 
-export interface TaskListParams {
+export const TaskListParams = MutableStruct({
 	/** Implied for a captain connection; omitted by the user: every active captain. */
-	captainId?: string;
+	captainId: Schema.optionalKey(Schema.String),
 	/** Also done and cancelled tasks. Default false. */
-	includeDone?: boolean;
-}
-export interface TaskListResult {
-	tasks: TaskInfo[];
-}
+	includeDone: Schema.optionalKey(Schema.Boolean),
+});
+export interface TaskListParams extends Schema.Schema.Type<typeof TaskListParams> {}
+export const TaskListResult = MutableStruct({
+	tasks: Schema.mutable(Schema.Array(TaskInfo)),
+});
+export interface TaskListResult extends Schema.Schema.Type<typeof TaskListResult> {}
 
-export interface TaskGetParams {
-	taskId: string;
-}
-export interface TaskGetResult {
-	task: TaskInfo;
-}
+export const TaskGetParams = MutableStruct({
+	taskId: Schema.String,
+});
+export interface TaskGetParams extends Schema.Schema.Type<typeof TaskGetParams> {}
+export const TaskGetResult = MutableStruct({
+	task: TaskInfo,
+});
+export interface TaskGetResult extends Schema.Schema.Type<typeof TaskGetResult> {}

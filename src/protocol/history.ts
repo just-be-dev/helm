@@ -10,104 +10,123 @@
  * indexed, never the user's other Pi sessions.
  */
 
-import type { TranscriptItem } from "./model.ts";
+import * as Schema from "effect/Schema";
+import { TranscriptItem } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 /** What a history row holds. `summary` (compaction summaries) is left out of searches by default. */
 export const HISTORY_KINDS = ["user", "assistant", "tool_call", "tool_result", "summary"] as const;
-export type HistoryKind = (typeof HISTORY_KINDS)[number];
+export const HistoryKind = Schema.Literals(HISTORY_KINDS);
+export type HistoryKind = typeof HistoryKind.Type;
 
 export function isHistoryKind(value: unknown): value is HistoryKind {
 	return typeof value === "string" && (HISTORY_KINDS as readonly string[]).includes(value);
 }
 
-export interface HistorySearchParams {
+export const HistorySearchParams = MutableStruct({
 	/**
 	 * FTS5 syntax: words (all must match), "a phrase", prefix*, OR, NOT. A query FTS5 cannot parse
 	 * is retried with each word quoted. Empty: the newest entries that match the filters.
 	 */
-	query: string;
+	query: Schema.String,
 	/** A captain id, or "all". Default: the caller's own captain (captain, crew); every captain (dispatch, cli). */
-	captainId?: string;
+	captainId: Schema.optionalKey(Schema.String),
 	/** Only this thread (a crew thread's id is its task's id). */
-	threadId?: string;
+	threadId: Schema.optionalKey(Schema.String),
 	/** Default: every kind but `summary`. */
-	kinds?: HistoryKind[];
+	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(HistoryKind))),
 	/** ISO time, a day (`2026-11-29`), or a duration back from now (`90m`, `24h`, `7d`). */
-	since?: string;
-	until?: string;
+	since: Schema.optionalKey(Schema.String),
+	until: Schema.optionalKey(Schema.String),
 	/** Default 10, at most 50. */
-	limit?: number;
+	limit: Schema.optionalKey(Schema.Finite),
 	/** At most this many hits from one thread. Default 3; 0 for no cap. */
-	perThread?: number;
-}
+	perThread: Schema.optionalKey(Schema.Finite),
+});
+export interface HistorySearchParams extends Schema.Schema.Type<typeof HistorySearchParams> {}
 
-export interface HistoryHit {
+export const HistoryHit = MutableStruct({
 	/** `<threadId>:<entryId>`: pass it to `history.read`. */
-	ref: string;
-	captainId: string;
-	threadId: string;
-	threadName?: string;
-	kind: HistoryKind;
+	ref: Schema.String,
+	captainId: Schema.String,
+	threadId: Schema.String,
+	threadName: Schema.optionalKey(Schema.String),
+	kind: HistoryKind,
 	/** Tool calls and results: the tool. */
-	tool?: string;
-	isError?: boolean;
-	time: string;
+	tool: Schema.optionalKey(Schema.String),
+	isError: Schema.optionalKey(Schema.Boolean),
+	time: Schema.String,
 	/** Matching text around the hit, the hit words in «». */
-	snippet: string;
-}
+	snippet: Schema.String,
+});
+export interface HistoryHit extends Schema.Schema.Type<typeof HistoryHit> {}
 
-export interface HistorySearchResult {
-	hits: HistoryHit[];
+export const HistorySearchResult = MutableStruct({
+	hits: Schema.mutable(Schema.Array(HistoryHit)),
 	/** Rows that match in scope (before the per-thread cap). */
-	total: number;
+	total: Schema.Finite,
 	/** Set when the query was rewritten because FTS5 could not parse it. */
-	rewrittenQuery?: string;
+	rewrittenQuery: Schema.optionalKey(Schema.String),
 	/** Session files the index has not caught up with yet (backfill running). */
-	pending?: number;
-}
+	pending: Schema.optionalKey(Schema.Finite),
+});
+export interface HistorySearchResult extends Schema.Schema.Type<typeof HistorySearchResult> {}
 
-export interface HistoryReadParams {
+export const HistoryReadParams = MutableStruct({
 	/** A hit's ref, `<threadId>:<entryId>`. */
-	ref: string;
+	ref: Schema.String,
 	/** Entries before the ref. Default 3, at most 50. */
-	before?: number;
+	before: Schema.optionalKey(Schema.Finite),
 	/** Entries after the ref. Default 8, at most 50. */
-	after?: number;
+	after: Schema.optionalKey(Schema.Finite),
 	/** Each entry's text is cut to this many characters. Default 2000. */
-	maxChars?: number;
-}
+	maxChars: Schema.optionalKey(Schema.Finite),
+});
+export interface HistoryReadParams extends Schema.Schema.Type<typeof HistoryReadParams> {}
 
-export interface HistoryReadResult {
-	captainId: string;
-	threadId: string;
-	threadName?: string;
-	items: TranscriptItem[];
+export const HistoryReadResult = MutableStruct({
+	captainId: Schema.String,
+	threadId: Schema.String,
+	threadName: Schema.optionalKey(Schema.String),
+	items: Schema.mutable(Schema.Array(TranscriptItem)),
 	/** Refs of the first and last item: read again around them to page. */
-	firstRef?: string;
-	lastRef?: string;
+	firstRef: Schema.optionalKey(Schema.String),
+	lastRef: Schema.optionalKey(Schema.String),
 	/** More entries exist before `firstRef` / after `lastRef`. */
-	moreBefore: boolean;
-	moreAfter: boolean;
-}
+	moreBefore: Schema.Boolean,
+	moreAfter: Schema.Boolean,
+});
+export interface HistoryReadResult extends Schema.Schema.Type<typeof HistoryReadResult> {}
 
-export type HistoryStatsParams = Record<string, never>;
+export const HistoryStatsParams = MutableStruct({});
+export type HistoryStatsParams = typeof HistoryStatsParams.Type;
 
-export interface HistoryStatsResult {
-	path: string;
-	rows: number;
-	sources: number;
-	bytes: number;
-	pending: number;
+export const HistoryStatsResult = MutableStruct({
+	path: Schema.String,
+	rows: Schema.Finite,
+	sources: Schema.Finite,
+	bytes: Schema.Finite,
+	pending: Schema.Finite,
 	/** Per captain: indexed rows. */
-	byCaptain: Array<{ captainId: string; rows: number }>;
+	byCaptain: Schema.mutable(
+		Schema.Array(
+			MutableStruct({
+				captainId: Schema.String,
+				rows: Schema.Finite,
+			}),
+		),
+	),
 	/** The last completed full pass. */
-	lastScanAt?: string;
-	lastScanMs?: number;
-}
+	lastScanAt: Schema.optionalKey(Schema.String),
+	lastScanMs: Schema.optionalKey(Schema.Finite),
+});
+export interface HistoryStatsResult extends Schema.Schema.Type<typeof HistoryStatsResult> {}
 
-export type HistoryRebuildParams = Record<string, never>;
+export const HistoryRebuildParams = MutableStruct({});
+export type HistoryRebuildParams = typeof HistoryRebuildParams.Type;
 
-export interface HistoryRebuildResult {
+export const HistoryRebuildResult = MutableStruct({
 	/** The rebuild runs in the background; `history.stats` shows progress (`pending`). */
-	started: boolean;
-}
+	started: Schema.Boolean,
+});
+export interface HistoryRebuildResult extends Schema.Schema.Type<typeof HistoryRebuildResult> {}

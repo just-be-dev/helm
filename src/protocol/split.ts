@@ -10,20 +10,25 @@
  * sending). A reply's `inReplyTo` is that shared id, which ties each reply to the message.
  */
 
-/** Which part of a split message a send or a routing record is (1-based `index`). */
-export interface SplitPartInfo {
-	index: number;
-	count: number;
-}
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
 
-export interface FrameSplitInput {
+/** Which part of a split message a send or a routing record is (1-based `index`). */
+export const SplitPartInfo = MutableStruct({
+	index: Schema.Finite,
+	count: Schema.Finite,
+});
+export interface SplitPartInfo extends Schema.Schema.Type<typeof SplitPartInfo> {}
+
+export const FrameSplitInput = MutableStruct({
 	/** What this captain is asked to do: the shared preamble (if any) and its segment, mention removed. */
-	part: string;
+	part: Schema.String,
 	/** The whole message as the user wrote it. */
-	message: string;
+	message: Schema.String,
 	/** Names of the captains that got the other parts (this captain excluded). */
-	others: readonly string[];
-}
+	others: Schema.Array(Schema.String),
+});
+export interface FrameSplitInput extends Schema.Schema.Type<typeof FrameSplitInput> {}
 
 function list(names: readonly string[]): string {
 	if (names.length <= 1) return names.join("");

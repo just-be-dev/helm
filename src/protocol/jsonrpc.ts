@@ -7,37 +7,46 @@
  */
 
 import { StringDecoder } from "node:string_decoder";
-import type { HelmErrorShape } from "./errors.ts";
+import * as Schema from "effect/Schema";
+import { HelmErrorShape } from "./errors.ts";
+import { MutableStruct } from "./schema.ts";
 
-export type JsonRpcId = string | number;
+export const JsonRpcId = Schema.Union([Schema.String, Schema.Finite]);
+export type JsonRpcId = typeof JsonRpcId.Type;
 
-export interface JsonRpcRequest {
-	jsonrpc: "2.0";
-	id: JsonRpcId;
-	method: string;
-	params?: unknown;
-}
+export const JsonRpcRequest = MutableStruct({
+	jsonrpc: Schema.Literal("2.0"),
+	id: JsonRpcId,
+	method: Schema.String,
+	params: Schema.optionalKey(Schema.Unknown),
+});
+export interface JsonRpcRequest extends Schema.Schema.Type<typeof JsonRpcRequest> {}
 
-export interface JsonRpcNotification {
-	jsonrpc: "2.0";
-	method: string;
-	params?: unknown;
-}
+export const JsonRpcNotification = MutableStruct({
+	jsonrpc: Schema.Literal("2.0"),
+	method: Schema.String,
+	params: Schema.optionalKey(Schema.Unknown),
+});
+export interface JsonRpcNotification extends Schema.Schema.Type<typeof JsonRpcNotification> {}
 
-export interface JsonRpcSuccess {
-	jsonrpc: "2.0";
-	id: JsonRpcId;
-	result: unknown;
-}
+export const JsonRpcSuccess = MutableStruct({
+	jsonrpc: Schema.Literal("2.0"),
+	id: JsonRpcId,
+	result: Schema.Unknown,
+});
+export interface JsonRpcSuccess extends Schema.Schema.Type<typeof JsonRpcSuccess> {}
 
-export interface JsonRpcFailure {
-	jsonrpc: "2.0";
-	id: JsonRpcId | null;
-	error: HelmErrorShape;
-}
+export const JsonRpcFailure = MutableStruct({
+	jsonrpc: Schema.Literal("2.0"),
+	id: Schema.NullOr(JsonRpcId),
+	error: HelmErrorShape,
+});
+export interface JsonRpcFailure extends Schema.Schema.Type<typeof JsonRpcFailure> {}
 
-export type JsonRpcResponse = JsonRpcSuccess | JsonRpcFailure;
-export type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcResponse;
+export const JsonRpcResponse = Schema.Union([JsonRpcSuccess, JsonRpcFailure]);
+export type JsonRpcResponse = typeof JsonRpcResponse.Type;
+export const JsonRpcMessage = Schema.Union([JsonRpcRequest, JsonRpcNotification, JsonRpcResponse]);
+export type JsonRpcMessage = typeof JsonRpcMessage.Type;
 
 export function isRequest(msg: unknown): msg is JsonRpcRequest {
 	const m = msg as Partial<JsonRpcRequest> | null;

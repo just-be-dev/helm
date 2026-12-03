@@ -11,10 +11,13 @@
  */
 
 import { createHash } from "node:crypto";
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
 
 /** The image types Helm accepts: what the model providers Pi talks to take as image input. */
 export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-export type ImageMimeType = (typeof IMAGE_MIME_TYPES)[number];
+export const ImageMimeType = Schema.Literals(IMAGE_MIME_TYPES);
+export type ImageMimeType = typeof ImageMimeType.Type;
 
 /** File extension of each type (the stored file is `<id>.<ext>`). */
 export const IMAGE_EXTENSIONS: Readonly<Record<ImageMimeType, string>> = {
@@ -34,40 +37,44 @@ export const IMAGE_FILE_EXTENSIONS: Readonly<Record<string, ImageMimeType>> = {
 };
 
 /** An image sent inline. */
-export interface ImageInput {
+export const ImageInput = MutableStruct({
 	/** One of `IMAGE_MIME_TYPES`. helmd checks it against the bytes. */
-	mimeType: string;
+	mimeType: Schema.String,
 	/** The image file's bytes, base64-encoded. */
-	data: string;
+	data: Schema.String,
 	/** File name to show (e.g. "screenshot.png"); never a path helmd reads. */
-	name?: string;
-}
+	name: Schema.optionalKey(Schema.String),
+});
+export interface ImageInput extends Schema.Schema.Type<typeof ImageInput> {}
 
 /** A stored image (`<HELM_HOME>/attachments/<id>.<ext>`). Small: this is what events carry. */
-export interface ImageRef {
+export const ImageRef = MutableStruct({
 	/** SHA-256 of the bytes, hex. */
-	id: string;
-	mimeType: ImageMimeType;
+	id: Schema.String,
+	mimeType: ImageMimeType,
 	/** Size of the file in bytes. */
-	bytes: number;
-	name?: string;
+	bytes: Schema.Finite,
+	name: Schema.optionalKey(Schema.String),
 	/** Pixel size, when the header says. */
-	width?: number;
-	height?: number;
-}
+	width: Schema.optionalKey(Schema.Finite),
+	height: Schema.optionalKey(Schema.Finite),
+});
+export interface ImageRef extends Schema.Schema.Type<typeof ImageRef> {}
 
 /** An image in a request: inline (`data`) or a reference to a stored one (`id`, no `data`). */
-export type ImageAttachment = ImageInput | ImageRef;
+export const ImageAttachment = Schema.Union([ImageInput, ImageRef]);
+export type ImageAttachment = typeof ImageAttachment.Type;
 
 /** Limits on the images of one message (`attachments` in config.json). */
-export interface AttachmentLimits {
+export const AttachmentLimits = MutableStruct({
 	/** Images per message. */
-	maxImages: number;
+	maxImages: Schema.Finite,
 	/** Bytes of one image (decoded). */
-	maxImageBytes: number;
+	maxImageBytes: Schema.Finite,
 	/** Bytes of all images of one message together (decoded). */
-	maxTotalBytes: number;
-}
+	maxTotalBytes: Schema.Finite,
+});
+export interface AttachmentLimits extends Schema.Schema.Type<typeof AttachmentLimits> {}
 
 export const DEFAULT_ATTACHMENT_LIMITS: AttachmentLimits = {
 	maxImages: 8,

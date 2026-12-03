@@ -4,34 +4,37 @@
  * limit, and its charter. Both turn the same options into a `captain.update` patch and print the same summary.
  */
 
+import * as Schema from "effect/Schema";
 import { CHARTER_ID_PATTERN } from "./charters.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import { type CrewModelChoice, parseAllowSpec } from "./crew-models.ts";
 import type { CaptainUpdateParams } from "./methods.ts";
 import { type Captain, CREW_KINDS, type CrewKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
+import { MutableStruct } from "./schema.ts";
 
 /** The thinking level a captain without its own runs at (helmd's default). */
 export const DEFAULT_CAPTAIN_THINKING: ThinkingLevel = "medium";
 
-export interface CaptainSettingsInput {
+export const CaptainSettingsInput = MutableStruct({
 	/** The captain's own model, "provider/id". */
-	model?: string | undefined;
-	thinking?: string | undefined;
+	model: Schema.optionalKey(Schema.String),
+	thinking: Schema.optionalKey(Schema.String),
 	/** Crew models by kind, "provider/id". */
-	coding?: string | undefined;
-	simple?: string | undefined;
-	trivial?: string | undefined;
+	coding: Schema.optionalKey(Schema.String),
+	simple: Schema.optionalKey(Schema.String),
+	trivial: Schema.optionalKey(Schema.String),
 	/** A whole number ≥ 1, or "default" to follow `limits.maxCrewPerCaptain`. */
-	maxCrew?: string | undefined;
+	maxCrew: Schema.optionalKey(Schema.String),
 	/** Charter id (`helm charter list`); callers resolve a name to the id first. */
-	charter?: string | undefined;
+	charter: Schema.optionalKey(Schema.String),
 	/** Add to the crew model allowlist: "provider/id[:maxThinking]", comma-separated. */
-	allow?: string | undefined;
+	allow: Schema.optionalKey(Schema.String),
 	/** Remove from the crew model allowlist: "provider/id", comma-separated. */
-	disallow?: string | undefined;
+	disallow: Schema.optionalKey(Schema.String),
 	/** Replace the allowlist ("provider/id[:maxThinking]", comma-separated), or "default" for config's list. */
-	allowed?: string | undefined;
-}
+	allowed: Schema.optionalKey(Schema.String),
+});
+export interface CaptainSettingsInput extends Schema.Schema.Type<typeof CaptainSettingsInput> {}
 
 export const CAPTAIN_SETTINGS_USAGE =
 	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--charter id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";

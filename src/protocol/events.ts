@@ -3,10 +3,11 @@
  * helmd assigns `seq` (monotonic, starting at 1, never reused) and `time` when it appends.
  */
 
-import type { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
-import type { ImageRef } from "./attachments.ts";
-import type { PendingRestart } from "./methods.ts";
-import type {
+import * as Schema from "effect/Schema";
+import { Artifact, ArtifactVersion, OutputFile } from "./artifacts.ts";
+import { ImageRef } from "./attachments.ts";
+import { PendingRestart } from "./config.ts";
+import {
 	Captain,
 	CommandProposal,
 	DeliveryMode,
@@ -18,211 +19,249 @@ import type {
 	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
-import type { NetworkStatus } from "./network.ts";
-import type { Task } from "./tasks.ts";
+import { NetworkStatus } from "./network.ts";
+import { MutableStruct } from "./schema.ts";
+import { Task } from "./tasks.ts";
 
-interface EventBase {
-	seq: number;
+const EventBase = MutableStruct({
+	seq: Schema.Finite,
 	/** ISO 8601. */
-	time: string;
+	time: Schema.String,
 	/** Set on every event about a captain or one of its threads; used by subscription filters. */
-	captainId?: string;
-	threadId?: string;
-}
+	captainId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+});
 
 /** helmd started; `interrupted` lists threads that were running when it last stopped. */
-export interface DaemonStartedEvent extends EventBase {
-	type: "daemon.started";
-	pid: number;
-	version: string;
-	interrupted: string[];
+export const DaemonStartedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("daemon.started"),
+	pid: Schema.Finite,
+	version: Schema.String,
+	interrupted: Schema.mutable(Schema.Array(Schema.String)),
 	/**
 	 * Threads a draining restart paused (`Thread.pausedForRestart`): they resume by themselves now,
 	 * with a `[helm]` note, and their captains get no report about it. Absent from older helmd.
 	 */
-	resumed?: string[];
-}
+	resumed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface DaemonStartedEvent extends Schema.Schema.Type<typeof DaemonStartedEvent> {}
 
 /**
  * A restart was asked for, moved on, or was dropped (`daemon.restart`, live reload; `PendingRestart`
  * has the timeline). Published when it is scheduled, when it starts waiting or draining, when what
  * it waits for changes, when it starts pausing threads, and when it is cancelled or happens.
  */
-export interface DaemonRestartEvent extends EventBase {
-	type: "daemon.restart";
-	phase: "scheduled" | "waiting" | "draining" | "pausing" | "cancelled" | "restarting";
+export const DaemonRestartEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("daemon.restart"),
+	phase: Schema.Literals(["scheduled", "waiting", "draining", "pausing", "cancelled", "restarting"]),
 	/** The restart as `status.daemon.pendingRestart` shows it; absent once cancelled or restarting. */
-	pending?: PendingRestart;
-	reason: string;
-}
+	pending: Schema.optionalKey(PendingRestart),
+	reason: Schema.String,
+});
+export interface DaemonRestartEvent extends Schema.Schema.Type<typeof DaemonRestartEvent> {}
 
-export interface DaemonStoppingEvent extends EventBase {
-	type: "daemon.stopping";
-	reason: string;
-}
+export const DaemonStoppingEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("daemon.stopping"),
+	reason: Schema.String,
+});
+export interface DaemonStoppingEvent extends Schema.Schema.Type<typeof DaemonStoppingEvent> {}
 
-export interface CaptainChangedEvent extends EventBase {
-	type: "captain.changed";
-	captainId: string;
-	change: "created" | "updated" | "archived" | "unarchived" | "deleted";
+export const CaptainChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("captain.changed"),
+	captainId: Schema.String,
+	change: Schema.Literals(["created", "updated", "archived", "unarchived", "deleted"]),
 	/** The captain after the change (before it, for `deleted`). */
-	captain: Captain;
+	captain: Captain,
 	/** Set on an `updated` that changed the name or alias: what they were before. */
-	renamedFrom?: { name: string; alias?: string };
-}
+	renamedFrom: Schema.optionalKey(
+		MutableStruct({
+			name: Schema.String,
+			alias: Schema.optionalKey(Schema.String),
+		}),
+	),
+});
+export interface CaptainChangedEvent extends Schema.Schema.Type<typeof CaptainChangedEvent> {}
 
 /** A message was delivered to a captain (from the user via Dispatch or CLI, a schedule, or a report). */
-export interface CaptainMessageEvent extends EventBase {
-	type: "captain.message";
-	captainId: string;
-	threadId: string;
-	messageId: string;
-	text: string;
-	source: "user" | "schedule" | "report" | "system";
-	mode: DeliveryMode;
-	delivery: DeliveryOutcome;
+export const CaptainMessageEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("captain.message"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	messageId: Schema.String,
+	text: Schema.String,
+	source: Schema.Literals(["user", "schedule", "report", "system"]),
+	mode: DeliveryMode,
+	delivery: DeliveryOutcome,
 	/** Images that went with the message: references only, the bytes are in `<HELM_HOME>/attachments/`. */
-	images?: ImageRef[];
-}
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
+});
+export interface CaptainMessageEvent extends Schema.Schema.Type<typeof CaptainMessageEvent> {}
 
 /**
  * A captain's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true or
  * `needsYouChanged` is true; other captain turns only move the digest.
  */
-export interface CaptainReplyEvent extends EventBase {
-	type: "captain.reply";
-	captainId: string;
-	threadId: string;
+export const CaptainReplyEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("captain.reply"),
+	captainId: Schema.String,
+	threadId: Schema.String,
 	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
-	text: string;
+	text: Schema.String,
 	/** The turn answered a message the user sent. */
-	inReplyToUser: boolean;
+	inReplyToUser: Schema.Boolean,
 	/** `messageId` of the (latest) user message it answers, when `inReplyToUser`. */
-	inReplyTo?: string;
+	inReplyTo: Schema.optionalKey(Schema.String),
 	/** Every user message the run answered, oldest first, when several were queued into one run. */
-	inReplyToAll?: string[];
+	inReplyToAll: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** The captain's needs-you list changed during the turn. */
-	needsYouChanged: boolean;
+	needsYouChanged: Schema.Boolean,
 	/**
 	 * Set when the run ended with an error (a provider error after some text): `text` is what the
 	 * captain wrote before it failed, and the thread is now in `error`.
 	 */
-	error?: string;
-}
+	error: Schema.optionalKey(Schema.String),
+});
+export interface CaptainReplyEvent extends Schema.Schema.Type<typeof CaptainReplyEvent> {}
 
-export interface ThreadCreatedEvent extends EventBase {
-	type: "thread.created";
-	captainId: string;
-	threadId: string;
-	thread: Thread;
-}
+export const ThreadCreatedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.created"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	thread: Thread,
+});
+export interface ThreadCreatedEvent extends Schema.Schema.Type<typeof ThreadCreatedEvent> {}
 
 /**
  * A thread's state changed. Also published with `state` equal to `prev` ("error") when a thread
  * already in `error` failed to start again, so a message that waited for it is not silent.
  */
-export interface ThreadStateEvent extends EventBase {
-	type: "thread.state";
-	captainId: string;
-	threadId: string;
-	state: ThreadState;
-	prev: ThreadState;
-	needs?: string;
-	error?: string;
+export const ThreadStateEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.state"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	state: ThreadState,
+	prev: ThreadState,
+	needs: Schema.optionalKey(Schema.String),
+	error: Schema.optionalKey(Schema.String),
 	/**
 	 * A draining restart paused the thread (`interrupted`, `Thread.pausedForRestart`), or it resumed
 	 * after one (`running`).
 	 */
-	restart?: "paused" | "resumed";
+	restart: Schema.optionalKey(Schema.Literals(["paused", "resumed"])),
 	/**
 	 * The run failed on a network error and the thread now waits for the network (`interrupted`,
 	 * `Thread.waitingForNetwork`), or its resume after that started (`running`).
 	 */
-	networkWait?: "waiting" | "resumed";
-}
+	networkWait: Schema.optionalKey(Schema.Literals(["waiting", "resumed"])),
+});
+export interface ThreadStateEvent extends Schema.Schema.Type<typeof ThreadStateEvent> {}
 
 /** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
-export interface ThreadReplyEvent extends EventBase {
-	type: "thread.reply";
-	captainId: string;
-	threadId: string;
-	role: "captain" | "crew";
+export const ThreadReplyEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.reply"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	role: Schema.Literals(["captain", "crew"]),
 	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
-	text: string;
-	aborted: boolean;
+	text: Schema.String,
+	aborted: Schema.Boolean,
 	/** Usage of this turn only. */
-	usage: ThreadUsage;
-}
+	usage: ThreadUsage,
+});
+export interface ThreadReplyEvent extends Schema.Schema.Type<typeof ThreadReplyEvent> {}
 
-export interface ThreadReportEvent extends EventBase {
-	type: "thread.report";
-	captainId: string;
-	threadId: string;
-	title: string;
-	path: string;
-}
+export const ThreadReportEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.report"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	title: Schema.String,
+	path: Schema.String,
+});
+export interface ThreadReportEvent extends Schema.Schema.Type<typeof ThreadReportEvent> {}
 
 /** A thread published an artifact version (`artifact.publish`). */
-export interface ArtifactPublishedEvent extends EventBase {
-	type: "artifact.published";
-	captainId: string;
-	threadId: string;
-	artifact: Artifact;
-	version: ArtifactVersion;
-	link: string;
-}
+export const ArtifactPublishedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("artifact.published"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	artifact: Artifact,
+	version: ArtifactVersion,
+	link: Schema.String,
+});
+export interface ArtifactPublishedEvent extends Schema.Schema.Type<typeof ArtifactPublishedEvent> {}
 
 /**
  * helmd finished rendering an HTML artifact version's preview (`ArtifactVersion.preview`): `preview`
  * is the PNG's absolute path, or `failed` is set when it could not render one.
  */
-export interface ArtifactPreviewEvent extends EventBase {
-	type: "artifact.preview";
-	captainId: string;
-	artifactId: string;
-	version: number;
-	preview?: string;
-	failed?: boolean;
-}
+export const ArtifactPreviewEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("artifact.preview"),
+	captainId: Schema.String,
+	artifactId: Schema.String,
+	version: Schema.Finite,
+	preview: Schema.optionalKey(Schema.String),
+	failed: Schema.optionalKey(Schema.Boolean),
+});
+export interface ArtifactPreviewEvent extends Schema.Schema.Type<typeof ArtifactPreviewEvent> {}
 
 /** A thread declared a file it produced (`output.add`). */
-export interface OutputAddedEvent extends EventBase {
-	type: "output.added";
-	captainId: string;
-	threadId: string;
-	file: OutputFile;
-}
+export const OutputAddedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("output.added"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	file: OutputFile,
+});
+export interface OutputAddedEvent extends Schema.Schema.Type<typeof OutputAddedEvent> {}
 
-export interface ThreadArchivedEvent extends EventBase {
-	type: "thread.archived";
-	captainId: string;
-	threadId: string;
-	thread: Thread;
-}
+export const ThreadArchivedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.archived"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	thread: Thread,
+});
+export interface ThreadArchivedEvent extends Schema.Schema.Type<typeof ThreadArchivedEvent> {}
 
-export interface DigestChangedEvent extends EventBase {
-	type: "digest.changed";
-	captainId: string;
-	digest: Digest;
-	needsYouChanged: boolean;
+export const DigestChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("digest.changed"),
+	captainId: Schema.String,
+	digest: Digest,
+	needsYouChanged: Schema.Boolean,
 	/**
 	 * Needs-you items this change took off the open list, as helmd recorded them (see
 	 * `NeedsYouRecord`). Absent when none left (and from a helmd before the record existed).
 	 */
-	resolved?: NeedsYouRecord[];
-}
+	resolved: Schema.optionalKey(Schema.mutable(Schema.Array(NeedsYouRecord))),
+});
+export interface DigestChangedEvent extends Schema.Schema.Type<typeof DigestChangedEvent> {}
 
 /**
  * Tasks of a captain were created or changed (docs/design/tasks.md). `tasks` holds each changed
  * task as it is now; `ready` the ids this change made ready to start (a last blocker became done).
  * A thread's state changes are `thread.state` events; they do not repeat here.
  */
-export interface TaskChangedEvent extends EventBase {
-	type: "task.changed";
-	captainId: string;
-	tasks: Task[];
-	ready?: string[];
-}
+export const TaskChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("task.changed"),
+	captainId: Schema.String,
+	tasks: Schema.mutable(Schema.Array(Task)),
+	ready: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface TaskChangedEvent extends Schema.Schema.Type<typeof TaskChangedEvent> {}
 
 /**
  * A proposed command (`DigestItem.command`, DESIGN.md "Proposed commands") changed: proposed by a
@@ -230,42 +269,49 @@ export interface TaskChangedEvent extends EventBase {
  * the user, or cancelled (the terminal could not be opened; the item is open again). The record
  * of who proposed what, when, and how it ended.
  */
-export interface CommandChangedEvent extends EventBase {
-	type: "command.changed";
-	captainId: string;
+export const CommandChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("command.changed"),
+	captainId: Schema.String,
 	/** The proposing thread. */
-	threadId: string;
-	itemId: string;
-	phase: "proposed" | "started" | "ended" | "declined" | "cancelled";
-	command: CommandProposal;
-}
+	threadId: Schema.String,
+	itemId: Schema.String,
+	phase: Schema.Literals(["proposed", "started", "ended", "declined", "cancelled"]),
+	command: CommandProposal,
+});
+export interface CommandChangedEvent extends Schema.Schema.Type<typeof CommandChangedEvent> {}
 
-export interface ScheduleFiredEvent extends EventBase {
-	type: "schedule.fired";
-	captainId: string;
-	schedule: Schedule;
-}
+export const ScheduleFiredEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("schedule.fired"),
+	captainId: Schema.String,
+	schedule: Schedule,
+});
+export interface ScheduleFiredEvent extends Schema.Schema.Type<typeof ScheduleFiredEvent> {}
 
 /**
  * Stored classifier credentials changed (`settings.setCredentials`). Names the fields only, never
  * values. Dispatch drops its cached classifier choice so the change applies to the next message.
  */
-export interface SettingsChangedEvent extends EventBase {
-	type: "settings.changed";
-	fields: string[];
-}
+export const SettingsChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("settings.changed"),
+	fields: Schema.mutable(Schema.Array(Schema.String)),
+});
+export interface SettingsChangedEvent extends Schema.Schema.Type<typeof SettingsChangedEvent> {}
 
 /** What a change to Helm's checkout touches (live reload, `dev.reload`). */
-export interface ReloadParts {
+export const ReloadParts = MutableStruct({
 	/** Code helmd runs (its import graph from src/daemon/main.ts): helmd restarts when idle. */
-	daemon: boolean;
+	daemon: Schema.Boolean,
 	/** Code the Pi extension runs: Pi processes reload or restart on it. */
-	extension: boolean;
+	extension: Schema.Boolean,
 	/** app/: the Helm app is rebuilt and installed. */
-	app: boolean;
+	app: Schema.Boolean,
 	/** package.json or package-lock.json: dependencies are installed first. */
-	deps: boolean;
-}
+	deps: Schema.Boolean,
+});
+export interface ReloadParts extends Schema.Schema.Type<typeof ReloadParts> {}
 
 /**
  * Live reload (docs/guide.md "Live reload"): helmd noticed new commits on the followed branch of
@@ -279,60 +325,78 @@ export interface ReloadParts {
  * - `restart_pending`: helmd restarts once nothing runs (`waitingFor` says what still does).
  * - `restarting`: helmd restarts now; clients reconnect.
  */
-export interface DevReloadEvent extends EventBase {
-	type: "dev.reload";
-	phase: "ready" | "deps_failed" | "app_building" | "app_installed" | "app_failed" | "restart_pending" | "restarting";
+export const DevReloadEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("dev.reload"),
+	phase: Schema.Literals([
+		"ready",
+		"deps_failed",
+		"app_building",
+		"app_installed",
+		"app_failed",
+		"restart_pending",
+		"restarting",
+	]),
 	/** Commits: what helmd ran before, and the new head of the branch. */
-	from: string;
-	to: string;
-	parts: ReloadParts;
+	from: Schema.String,
+	to: Schema.String,
+	parts: ReloadParts,
 	/** One line for people. */
-	text: string;
-	error?: string;
-	waitingFor?: string[];
-}
+	text: Schema.String,
+	error: Schema.optionalKey(Schema.String),
+	waitingFor: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+});
+export interface DevReloadEvent extends Schema.Schema.Type<typeof DevReloadEvent> {}
 
 /** A captain's recent-work summary was rewritten (`work.recent` has it). */
-export interface WorkChangedEvent extends EventBase {
-	type: "work.changed";
-	captainId: string;
-	updatedAt: string;
-	entries: number;
-}
+export const WorkChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("work.changed"),
+	captainId: Schema.String,
+	updatedAt: Schema.String,
+	entries: Schema.Finite,
+});
+export interface WorkChangedEvent extends Schema.Schema.Type<typeof WorkChangedEvent> {}
 
 /** helmd's connectivity monitor saw the network go away or come back (docs/DESIGN.md "Offline"). */
-export interface NetworkChangedEvent extends EventBase {
-	type: "network.changed";
-	network: NetworkStatus;
+export const NetworkChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("network.changed"),
+	network: NetworkStatus,
 	/** When it came back: since when it was offline (ISO 8601). */
-	offlineSince?: string;
-}
+	offlineSince: Schema.optionalKey(Schema.String),
+});
+export interface NetworkChangedEvent extends Schema.Schema.Type<typeof NetworkChangedEvent> {}
 
-export type HelmEvent =
-	| DaemonStartedEvent
-	| DaemonStoppingEvent
-	| DaemonRestartEvent
-	| CaptainChangedEvent
-	| CaptainMessageEvent
-	| CaptainReplyEvent
-	| ThreadCreatedEvent
-	| ThreadStateEvent
-	| ThreadReplyEvent
-	| ThreadReportEvent
-	| ThreadArchivedEvent
-	| DigestChangedEvent
-	| TaskChangedEvent
-	| ScheduleFiredEvent
-	| SettingsChangedEvent
-	| DevReloadEvent
-	| WorkChangedEvent
-	| NetworkChangedEvent
-	| ArtifactPublishedEvent
-	| ArtifactPreviewEvent
-	| OutputAddedEvent
-	| CommandChangedEvent;
+export const HelmEvent = Schema.Union([
+	DaemonStartedEvent,
+	DaemonStoppingEvent,
+	DaemonRestartEvent,
+	CaptainChangedEvent,
+	CaptainMessageEvent,
+	CaptainReplyEvent,
+	ThreadCreatedEvent,
+	ThreadStateEvent,
+	ThreadReplyEvent,
+	ThreadReportEvent,
+	ThreadArchivedEvent,
+	DigestChangedEvent,
+	TaskChangedEvent,
+	ScheduleFiredEvent,
+	SettingsChangedEvent,
+	DevReloadEvent,
+	WorkChangedEvent,
+	NetworkChangedEvent,
+	ArtifactPublishedEvent,
+	ArtifactPreviewEvent,
+	OutputAddedEvent,
+	CommandChangedEvent,
+]);
+export type HelmEvent = typeof HelmEvent.Type;
 
-export type HelmEventType = HelmEvent["type"];
+/** Every event `type`, taken from the union's members. */
+export const HelmEventType = Schema.Union(HelmEvent.members.map((m) => m.fields.type));
+export type HelmEventType = typeof HelmEventType.Type;
 
 export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"daemon.started",

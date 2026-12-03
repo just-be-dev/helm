@@ -9,18 +9,23 @@
  * returned (auth rejected, 4xx, model not found). Pure; no Node APIs.
  */
 
-/** `online`: the last check (or the last call) reached the network. `offline`: checks fail; helmd retries them with backoff. */
-export type NetworkState = "online" | "offline";
+import * as Schema from "effect/Schema";
+import { MutableStruct } from "./schema.ts";
 
-export interface NetworkStatus {
-	state: NetworkState;
+/** `online`: the last check (or the last call) reached the network. `offline`: checks fail; helmd retries them with backoff. */
+export const NetworkState = Schema.Literals(["online", "offline"]);
+export type NetworkState = typeof NetworkState.Type;
+
+export const NetworkStatus = MutableStruct({
+	state: NetworkState,
 	/** ISO 8601: when it entered this state (helmd's start for the first `online`). */
-	since: string;
+	since: Schema.String,
 	/** While offline: the error that showed it (one line). */
-	error?: string;
+	error: Schema.optionalKey(Schema.String),
 	/** While offline: when helmd checks again (ISO 8601). */
-	nextCheckAt?: string;
-}
+	nextCheckAt: Schema.optionalKey(Schema.String),
+});
+export interface NetworkStatus extends Schema.Schema.Type<typeof NetworkStatus> {}
 
 /** Error codes of Node's networking layer (and Bun's fetch) that mean the network, not the provider. */
 const NETWORK_CODES = [
