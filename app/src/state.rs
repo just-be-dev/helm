@@ -154,6 +154,8 @@ pub struct App {
     pub attachments: crate::attach::Attachments,
     /// Images of transcript messages, read from helmd's attachment store.
     pub media: crate::attach::Media,
+    /// The hover preview of a message's images (`peek.rs`).
+    pub peek: crate::peek::Peek,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -222,6 +224,7 @@ impl Default for App {
             needs_history: None,
             attachments: Default::default(),
             media: Default::default(),
+            peek: Default::default(),
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),

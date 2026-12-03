@@ -129,6 +129,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
     }
     mention_popup(s, k, &mut layer);
+    crate::peek::layer(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
     layer.extend(crate::annotate::floating(s, k, cx));
     for dialog in s.dispatch.dialogs.iter().take(1) {

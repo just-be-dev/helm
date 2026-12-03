@@ -402,6 +402,15 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
+/// `feed` with the release-notes screenshot decoded, for hovering the "You:" line's image icon
+/// (`peek.rs`): a script moves the pointer onto `feed-…-images` and the preview opens.
+pub fn feed_peek(s: &mut App) {
+    feed(s);
+    // The talk with the image and a few around it, so it is on screen.
+    s.items.retain(|i| i.entry_id.starts_with(['g', 'y']) || ["f1", "f2", "f4", "f5"].contains(&i.entry_id.as_str()));
+    s.media.samples.insert("img-g1".into(), crate::attach::sample_pixels(300, 200, [40, 70, 120], [180, 90, 140]));
+}
+
 /// The same session as `feed`, in the transcript (the toolbar's Transcript button).
 pub fn feed_transcript(s: &mut App) {
     feed(s);

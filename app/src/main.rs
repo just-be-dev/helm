@@ -28,6 +28,7 @@ mod markup;
 mod mention;
 mod needs;
 mod notice;
+mod peek;
 mod profiles;
 mod protocol;
 mod recent;
@@ -145,7 +146,8 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
     fullscreen::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx);
-    lightbox::poll(s, now, tx) || expired
+    let peeked = peek::poll(s, now);
+    lightbox::poll(s, now, tx) || expired || peeked
 }
 
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
@@ -218,6 +220,7 @@ const SCENES: &[Scene] = &[
     ("feed-long", sample::feed_long),
     ("feed-cards", sample::feed_cards),
     ("feed-transcript", sample::feed_transcript),
+    ("feed-peek", sample::feed_peek),
 ];
 
 fn main() {

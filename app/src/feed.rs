@@ -865,7 +865,7 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .child(text("You:").font(k.ty.small_medium).color(k.c.text_faint))
             .child(ui::line(text(view::one_line(m, 160)).key(format!("{fkey}-request")).font(k.ty.small).color(k.c.text_base)).grow(1.0));
         if !t.images.is_empty() {
-            you = you.child(images_mark(k, t.images.len()));
+            you = you.child(crate::peek::mark(k, format!("{fkey}-images"), &t.images));
         }
         what = what.child(you);
     }
@@ -916,16 +916,6 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         None => r.child(who),
     };
     r.child(text(clock(&t.last, offset)).font(k.ty.small).color(k.c.text_faint))
-}
-
-/// "Has 2 images": an image icon and the count (an emoji would need a font the app lacks).
-fn images_mark(k: &Kit, n: usize) -> El {
-    row()
-        .gap(3.0)
-        .center_y()
-        .help(if n == 1 { "1 image".to_string() } else { format!("{n} images") })
-        .child(rune::icon(&glyphs::FILE_IMAGE, 12.0).color(k.c.icon_muted))
-        .child(text(n.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
 /// A one-line row: mark, who, what, thread chips, time.
@@ -1093,7 +1083,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .child(text("You:").font(k.ty.small_medium).color(k.c.text_faint))
             .child(ui::line(text(view::one_line(m, 240)).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
         if !t.images.is_empty() {
-            you = you.child(images_mark(k, t.images.len()));
+            you = you.child(crate::peek::mark(k, format!("{key}-you-images"), &t.images));
         }
         body = body.child(you);
         let routed: Vec<String> = t.routes.iter().map(view::route_label).collect();
