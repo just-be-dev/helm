@@ -168,6 +168,8 @@ pub struct App {
     pub commands: crate::command::Commands,
     /// Captains' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
+    /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
+    pub markup: crate::markup::Markup,
 }
 
 impl Default for App {
@@ -227,6 +229,7 @@ impl Default for App {
             find: Default::default(),
             commands: Default::default(),
             tasks: Default::default(),
+            markup: Default::default(),
         }
     }
 }
@@ -252,7 +255,7 @@ impl App {
         self.call(method, params, done)
     }
 
-    fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
+    pub(crate) fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
         if let Some(client) = &self.client {
             client.call(method, params, done)
         }

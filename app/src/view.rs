@@ -140,6 +140,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() && s.need.as_ref().is_none_or(|p| p.quiet) {
         crate::tasks::sheet(s, k, &mut layer);
     }
+    // Annotating the UI: over everything else (`markup.rs`).
+    crate::markup::layer(s, k, cx, &mut layer);
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
     if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
         return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
