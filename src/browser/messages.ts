@@ -11,7 +11,7 @@
 import * as Schema from "effect/Schema";
 import { ImageInput } from "../protocol/attachments.ts";
 import type { HelmEvent } from "../protocol/events.ts";
-import type { DeliveryOutcome, DigestItem, Deployment, ThreadState } from "../protocol/model.ts";
+import type { DeliveryOutcome, Deployment, DigestItem, ThreadState } from "../protocol/model.ts";
 import { MutableStruct } from "../protocol/schema.ts";
 import type { MatchResult } from "./match.ts";
 

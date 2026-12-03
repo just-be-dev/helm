@@ -36,8 +36,8 @@ import { HelmError } from "../protocol/errors.ts";
 import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
-import { charterCommand } from "./charters.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
+import { charterCommand } from "./charters.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
 	answerCommand,
