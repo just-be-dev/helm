@@ -83,8 +83,8 @@ options:
     why: >-
       The app needs libghostty-vt anyway to draw the screen, and Rust has PTYs (portable-pty is
       already in the tree). helmd needs no change: the app writes the same `exit` and
-      `output.log` into `resultDir` that the terminal wrapper writes today. Cost: a running
-      command dies if the app quits (ask before quitting; it reports exit 129).
+      `output.log` into `resultDir` that the terminal wrapper writes today. A run survives the app
+      quitting through a small PTY host process per run (see "The PTY host").
     recommended: true
   - key: helmd
     label: In helmd, streamed to the app
@@ -117,6 +117,36 @@ command in, as today, since only the app calls `command.run`. A run looks like t
 If the run cannot start (the PTY fails to open), the app calls `command.cancel` as it does today
 when the terminal fails to open.
 
+### The PTY host: runs outlive the app
+
+The app does not own the PTY directly. Each run gets a small process of its own, the **PTY host**:
+the app's own executable started as `helm-app --pty-host` (argv[0] `helm-pty-host`), in a process
+group of its own, with the run (script, shell, cwd, `resultDir`, size, login environment) written
+to its stdin as JSON. The host binds `resultDir/pty.sock`, waits (up to 5 s) for the app that
+launched it to attach, then spawns the command in the PTY and writes `pid`, `output.log` and
+`exit` exactly as above. So a command survives the app quitting or relaunching, including
+`mise run app:install` run from a card, which quits and replaces the very app it started from.
+
+* **Attach protocol** (`app/src/host.rs`): frames of one kind byte, a big-endian u32 length and
+  the payload. Host to app: `O` output, `H` typing hidden (1/0), `X` exit code. App to host: `I`
+  input, `R` resize (cols, rows as u16), `S` Stop (the host runs the SIGINT/SIGTERM/SIGKILL
+  ladder). On attach the host first sends what the command printed so far (the last 4 MB, held
+  in memory, so an unshared run's screen never touches the disk).
+* **Re-attach:** whenever `status` arrives, the app looks for open items whose run is inline,
+  has no exit and is not lost, and has a `pty.sock` but no terminal in the app, and attaches to
+  them. The card shows the screen so far and goes on live, with Stop and typing.
+* **A run that ended while the app was away:** helmd's watcher reads `exit` as before, so the
+  relaunched app shows the card finished (`Ran · exit 0`) and the agent has its note.
+* **The installer:** Rune's `mac-app` finds running copies of the app by their command line
+  (`ps`, the executable's path). The host's argv[0] is `helm-pty-host`, so it is not taken for
+  the app and the installer neither waits for it nor quits it. It keeps running the old binary's
+  inode after the bundle is replaced.
+* With nothing attached the host still runs the command to its end and writes the result; it
+  removes `pty.sock` and exits when the command ends. While the app runs it reaps its hosts;
+  after that launchd does.
+
+There is no quit guard any more: quitting the app leaves the command running.
+
 ### The card
 
 * **Before the run:** the primary button is **Run** (inline). The secondary button **Open in
@@ -132,8 +162,8 @@ when the terminal fails to open.
   note: 130 Ctrl-C, 143 stopped). The terminal collapses to its last lines and can be expanded
   and scrolled through its scrollback. The scrollback is held in memory only and dropped when the
   item is dismissed.
-* **Quitting the app with a run in progress** asks for confirmation. If the user quits anyway,
-  the app sends SIGHUP and writes `exit` 129.
+* **Quitting the app with a run in progress** leaves the command running under its PTY host;
+  the relaunched app re-attaches to it (see "The PTY host").
 
 Rendering: Rune's `grid()` element is built for exactly this. It draws rows of narrow-cell text
 with styled spans, wide cells pinned to their column, background fills, a caret, and caches each
@@ -237,7 +267,7 @@ options:
    * the `helm-vt` crate and the mise task that fetches the pinned prebuilt library
    * the inline run in the card: PTY, grid view, keys, resize, Stop, exit badge, the hidden-input
      badge
-   * the `resultDir` contract (`exit`, `output.log`, `pid`) and the quit guard
+   * the `resultDir` contract (`exit`, `output.log`, `pid`) and the quit guard (since replaced by the PTY host)
    * `inline` in `command.run` and `CommandRun`; helmd's note wording; the `pid` liveness check
    * "Open in terminal" kept, unchanged
    * sample scenes for `app:snap` (running, password prompt, alternate screen, ended)
@@ -246,7 +276,7 @@ options:
    * `output.txt` from the formatter, preferred by helmd
    * the app's other terminal launches run inline too (see "Other Run buttons" below)
    * a Settings switch "Run commands in: Helm / my terminal"
-3. **Later, if wanted:** a helmd-hosted PTY (survives app restarts), and plain user shells in the
+3. **Later, if wanted:** (done: runs survive app restarts through the app's PTY host), and plain user shells in the
    app.
 
 ### Files touched (phase 1)
@@ -260,7 +290,8 @@ options:
 | `app/src/terminal_view.rs` (new) | The grid element from `helm-vt` frames, the dirty-row cache, the `on_key` mapping. |
 | `app/src/command.rs` | The card's Run → inline, "Open in terminal" secondary, running and ended states. |
 | `app/src/run.rs` | Reuse body-file preparation for the inline runner; the wrapper writes `pid`. |
-| `app/src/state.rs`, `app/src/main.rs` | Runs held in state; the quit guard. |
+| `app/src/host.rs` (later) | The PTY host process and its attach protocol (runs outlive the app). |
+| `app/src/state.rs`, `app/src/main.rs` | Runs held in state; re-attach on `status`; `--pty-host` entry. |
 | `app/src/protocol.rs`, `app/src/sample.rs` | Mirror `CommandRun.inline`; sample scenes. |
 | `src/protocol/methods.ts`, `src/protocol/model.ts`, `docs/protocol.schema.json` | `inline?` on `CommandRunParams` and `CommandRun`. |
 | `src/daemon/supervisor/commands.ts` | Record `inline`; note wording and `exitHint` for inline runs; `pid` liveness makes a run `lost`. |

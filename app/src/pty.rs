@@ -1,5 +1,5 @@
-//! An inline run of a proposed command: the command in a PTY the app owns
-//! (docs/design/inline-command-runner.md). This module is the process side, with no UI: spawn,
+//! An inline run of a proposed command: the command in a PTY, owned by the run's PTY host
+//! (`host.rs`, docs/design/inline-command-runner.md). This module is the process side, with no UI: spawn,
 //! the reader and waiter threads, input, resize, Stop's signal ladder, and the files helmd reads
 //! in the run's result directory, the same contract the terminal wrapper keeps (`run.rs`):
 //!
@@ -9,7 +9,7 @@
 //!   it is never created, so the bytes never reach the disk.
 //! - `exit`: the exit status, written atomically (`exit.tmp`, then a rename) once the command
 //!   ended and its last output is in `output.log`. A command killed by a signal reports
-//!   128 + the signal, as a shell does (130 Ctrl-C, 143 Stop's SIGTERM, 129 the app quitting).
+//!   128 + the signal, as a shell does (130 Ctrl-C, 143 Stop's SIGTERM, 129 a hang-up).
 //!
 //! The app never logs or stores keystrokes: [`Pty::write`] goes straight to the PTY. A password
 //! prompt turns echo off, so what the user types there is not in the output at all.
@@ -59,7 +59,6 @@ pub struct Pty {
     writer: Writer,
     pid: i32,
     exited: Arc<AtomicBool>,
-    result: Option<PathBuf>,
     stopping: bool,
 }
 
@@ -118,8 +117,7 @@ pub fn spawn(spec: &Spec<'_>, on_event: impl Fn(Event) + Send + Sync + 'static) 
         .map_err(|e| format!("could not start the reader: {e}"))?;
     let exited = Arc::new(AtomicBool::new(false));
     let done = exited.clone();
-    let result = spec.result.map(Path::to_path_buf);
-    let to = result.clone();
+    let to = spec.result.map(Path::to_path_buf);
     std::thread::Builder::new()
         .name("helm-pty-wait".into())
         .spawn(move || {
@@ -135,7 +133,7 @@ pub fn spawn(spec: &Spec<'_>, on_event: impl Fn(Event) + Send + Sync + 'static) 
             on_event(Event::Exited(code));
         })
         .map_err(|e| format!("could not start the waiter: {e}"))?;
-    Ok(Pty { master: pair.master, writer, pid, exited, result, stopping: false })
+    Ok(Pty { master: pair.master, writer, pid, exited, stopping: false })
 }
 
 fn open_log(dir: &Path) -> std::io::Result<std::fs::File> {
@@ -203,10 +201,6 @@ impl Pty {
         self.pid
     }
 
-    pub fn writer(&self) -> Writer {
-        self.writer.clone()
-    }
-
     /// Whether the command ended (its `exit` is written).
     pub fn exited(&self) -> bool {
         self.exited.load(Ordering::SeqCst)
@@ -252,20 +246,9 @@ impl Pty {
         });
     }
 
+    #[cfg(test)]
     pub fn stopping(&self) -> bool {
         self.stopping
-    }
-
-    /// The app is quitting: SIGHUP the command (as a closed terminal window would) and record
-    /// 129 now, since the waiter may not get to write it before the process ends.
-    pub fn hang_up(&self) {
-        if self.exited() {
-            return;
-        }
-        signal(self.pid, Signal::SIGHUP);
-        if let Some(dir) = &self.result {
-            let _ = write_atomic(dir, "exit", "129\n");
-        }
     }
 }
 
@@ -466,17 +449,6 @@ mod tests {
         run.pty.stop();
         let (_, code) = read_until(&run, "\u{0}never");
         assert!(matches!(code, Some(143 | 137)), "{code:?}");
-        let _ = std::fs::remove_dir_all(&run.dir);
-    }
-
-    #[test]
-    fn hang_up_records_129() {
-        let run = start("echo up; sleep 30", false, "hup");
-        let _ = read_until(&run, "up");
-        run.pty.hang_up();
-        assert_eq!(file(&run.dir, "exit").as_deref(), Some("129\n"));
-        let (_, code) = read_until(&run, "\u{0}never");
-        assert_eq!(code, Some(129));
         let _ = std::fs::remove_dir_all(&run.dir);
     }
 
