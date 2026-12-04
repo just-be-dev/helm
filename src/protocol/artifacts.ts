@@ -372,7 +372,9 @@ export const ArtifactCommentTarget = MutableStruct({
 export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
 
 export const DECISION_ANSWER_STATES = ["draft", "sent"] as const;
-export const DecisionAnswerState = Schema.Literals(DECISION_ANSWER_STATES).annotate({ identifier: "DecisionAnswerState" });
+export const DecisionAnswerState = Schema.Literals(DECISION_ANSWER_STATES).annotate({
+	identifier: "DecisionAnswerState",
+});
 export type DecisionAnswerState = typeof DecisionAnswerState.Type;
 
 /** What the user answered before a change, for "changed (was: …)". */

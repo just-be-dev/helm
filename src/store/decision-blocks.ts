@@ -105,7 +105,10 @@ export function parseDecisionBlocks(text: string): DecisionParse {
 		}
 		const parsed = parseBlock(lines, i, open[1]);
 		errors.push(...parsed.errors);
-		const end = parsed.closeLine === undefined ? total : Math.min(total, (starts[parsed.closeLine] as number) + lineBytes(lines, parsed.closeLine));
+		const end =
+			parsed.closeLine === undefined
+				? total
+				: Math.min(total, (starts[parsed.closeLine] as number) + lineBytes(lines, parsed.closeLine));
 		if (parsed.block) {
 			const first = ids.get(parsed.block.id);
 			if (first !== undefined) {
@@ -316,7 +319,10 @@ function blockScalar(
 	while (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 	if (!folded) return { value: parts.join("\n"), next: i };
 	// Folded: lines join with spaces, a blank line is a newline.
-	const value = parts.reduce((acc, p) => (p === "" ? `${acc}\n` : acc === "" || acc.endsWith("\n") ? acc + p : `${acc} ${p}`), "");
+	const value = parts.reduce(
+		(acc, p) => (p === "" ? `${acc}\n` : acc === "" || acc.endsWith("\n") ? acc + p : `${acc} ${p}`),
+		"",
+	);
 	return { value, next: i };
 }
 
@@ -541,7 +547,8 @@ function checkProps(
 	errors: string[],
 ): Parsed | undefined {
 	const before = errors.length;
-	for (const [k, v] of values) if (!KEYS.has(k)) errors.push(`line ${v.line}: unknown prop "${k}" (props: ${[...KEYS].join(", ")})`);
+	for (const [k, v] of values)
+		if (!KEYS.has(k)) errors.push(`line ${v.line}: unknown prop "${k}" (props: ${[...KEYS].join(", ")})`);
 	const typeAt = values.get("type");
 	let type: DecisionType = "choose";
 	if (typeAt) {

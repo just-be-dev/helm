@@ -320,7 +320,8 @@ export function artifactCommentsMessage(input: {
 
 /** One answer as the agent reads it: `B. One link per invited guest`, `a, c`, or the quoted text. */
 function answerText(block: DecisionBlock | undefined, picks: readonly string[], text: string | undefined): string {
-	if (picks.length === 0) return `"${oneLine(text ?? "")}"${block?.type === "text" ? "   (free text)" : "   (their own answer, none of the options)"}`;
+	if (picks.length === 0)
+		return `"${oneLine(text ?? "")}"${block?.type === "text" ? "   (free text)" : "   (their own answer, none of the options)"}`;
 	return picks
 		.map((k) => {
 			const label = block?.options.find((o) => o.key === k)?.label;
@@ -372,7 +373,8 @@ export function artifactDecisionsMessage(input: {
 			const same = block?.type === "choose" ? a.picks[0] === rec[0] : rec.every((k) => a.picks.includes(k));
 			out[0] += same ? "   (as recommended)" : `   (differs from your recommendation ${rec.join(", ")})`;
 		}
-		if (a.previous) out[0] += `   (was: ${answerText(block, a.previous.picks, a.previous.picks.length ? undefined : a.previous.text)})`;
+		if (a.previous)
+			out[0] += `   (was: ${answerText(block, a.previous.picks, a.previous.picks.length ? undefined : a.previous.text)})`;
 		if (a.picks.length > 0 && a.text) out.push(`    note: "${oneLine(a.text)}"`);
 		return out;
 	};

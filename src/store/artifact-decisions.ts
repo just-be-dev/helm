@@ -85,7 +85,9 @@ function delivered(a: DecisionAnswer | undefined, block: DecisionBlock): boolean
 	if (!a) return false;
 	if (a.state !== "sent" && !a.sentAt) return false;
 	// A changed draft: the sent answer is in `previous`; the draft's own picks are checked too.
-	const sent: DecisionAnswer = a.previous ? { ...a, picks: a.previous.picks, ...(a.previous.text !== undefined ? { text: a.previous.text } : {}) } : a;
+	const sent: DecisionAnswer = a.previous
+		? { ...a, picks: a.previous.picks, ...(a.previous.text !== undefined ? { text: a.previous.text } : {}) }
+		: a;
 	return answerFitsBlock(sent, block);
 }
 
@@ -94,7 +96,15 @@ function delivered(a: DecisionAnswer | undefined, block: DecisionBlock): boolean
  * In document order.
  */
 export function openBlocks(blocks: readonly DecisionBlock[], answers: readonly DecisionAnswer[]): DecisionBlock[] {
-	return blocks.filter((b) => !b.optional && !b.settled && !delivered(answers.find((a) => a.blockId === b.id), b));
+	return blocks.filter(
+		(b) =>
+			!b.optional &&
+			!b.settled &&
+			!delivered(
+				answers.find((a) => a.blockId === b.id),
+				b,
+			),
+	);
 }
 
 /** What a publish found: counts, and warnings on settled blocks that differ from the user's answers. */
@@ -182,7 +192,8 @@ export function decide(
 		if (!text) throw invalidParams("text is required");
 	} else {
 		for (const k of picks)
-			if (!block.options.some((o) => o.key === k)) throw invalidParams(`"${k}" is not an option of decision ${block.id}`);
+			if (!block.options.some((o) => o.key === k))
+				throw invalidParams(`"${k}" is not an option of decision ${block.id}`);
 		if (block.type === "choose" && picks.length > 1) throw invalidParams(`decision ${block.id} takes one option`);
 		if (picks.length === 0 && !text) throw invalidParams("pick an option or write an answer");
 	}
