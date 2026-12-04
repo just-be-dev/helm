@@ -592,7 +592,7 @@ function needsYou(ctx: CaptainToolContext) {
 Helm records the turn that added the item, and the user can open your conversation at that point.
 \`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It disappears from the list (it does not go to \`done\`); pass \`drop: true\` when it simply became moot rather than handled.
 
-When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you.`,
+When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you. Decisions written as decision blocks in a published document already get an item; don't add another for them.`,
 		promptSnippet: "Add or resolve one needs-you item on your digest",
 		parameters: Type.Object({
 			action: stringEnum(["add", "resolve"] as const),

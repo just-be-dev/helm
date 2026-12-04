@@ -35,7 +35,7 @@ options:
 \`\`\`
 ::
 
-The id is stable across versions (answers key on it; keep option keys stable too). When a decision is made, publish the next version with "settled: sqlite" (a key, a list of keys, or the text) in its props; "optional: true" marks one the document does not wait on. A malformed block fails the publish with its line.
+The id is stable across versions (answers key on it; keep option keys stable too). When a decision is made, publish the next version with "settled: sqlite" (a key, a list of keys, or the text) in its props; "optional: true" marks one the document does not wait on. A malformed block fails the publish with its line. Helm puts one needs-you item on your digest for a document with open decisions and closes it when they are answered, so do not add your own needs-you item for them; just link the document in your reply.
 
 The result has a link (helm://artifact/…). Put it in your message as a Markdown link, e.g. [Design notes](helm://artifact/…), so the user can open it; Helm also lists it in your report.`,
 		promptSnippet: "Publish a document, diagram, image or HTML page for the user (versioned, shown in the Helm app)",
