@@ -32,6 +32,7 @@ mod notice;
 mod peek;
 mod profiles;
 mod protocol;
+mod pty;
 mod recent;
 mod refresh;
 mod reload;
@@ -40,6 +41,7 @@ mod sample;
 mod settings;
 mod state;
 mod tasks;
+mod terminal_view;
 mod thread;
 mod ui;
 mod view;
@@ -141,6 +143,14 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
     .collect()
 }
 
+/// Helm › Quit Helm (⌘Q): asks first while a proposed command runs in a card
+/// (`terminal_view.rs`); otherwise quits. It takes ⌘Q from the built-in Quit, which (with the
+/// Dock's Quit and logout) still quits at once, hanging the command up.
+fn quit_menu_item() -> Option<MenuItem<App>> {
+    let key: Shortcut = "mod+q".parse().ok()?;
+    Some(MenuItem::new("Quit Helm…", |s: &mut App, tx| s.ask_quit(tx)).id("quit-guarded").key_equivalent(key))
+}
+
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
 /// the moment one changes).
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -154,6 +164,8 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
 fn on_quit(s: &mut App, _: &mut Tx) {
     s.on_app_quit();
+    // A command still running in a card ends with the app (SIGHUP, exit 129 for its proposer).
+    s.terminals.hang_up_all();
 }
 
 type Scene = (&'static str, fn(&mut App));
@@ -173,6 +185,10 @@ const SCENES: &[Scene] = &[
     ("proposed", sample::proposed),
     ("proposed-panel", sample::proposed_panel),
     ("proposed-captain", sample::proposed_captain),
+    ("inline-running", sample::inline_running),
+    ("inline-password", sample::inline_password),
+    ("inline-fullscreen", sample::inline_fullscreen),
+    ("inline-ended", sample::inline_ended),
     ("captain", sample::captain),
     ("restart", sample::restart),
     ("recent", sample::recent),
@@ -243,6 +259,9 @@ fn main() {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     // Holding ⌥ while annotating lifts the catcher so clicks reach the app (`markup.rs`).
     let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit).on_modifiers(|s: &mut App, mods, _| markup::on_modifiers(s, mods));
+    if let Some(item) = quit_menu_item() {
+        app = app.menu_item(item);
+    }
     if let Some(item) = reload_menu_item() {
         app = app.menu_item(item);
     }
@@ -285,6 +304,8 @@ fn main() {
             }
             let to_ui: ToUi<App> = Arc::new(move |job| handle.update(job));
             if !rune::tooling::is_headless() {
+                // The login shell's PATH for inline runs, read once before the first Run.
+                pty::warm_login_env();
                 s.reload.restore_path = Some(paths.restore.clone());
                 reload::tick(to_ui.clone());
                 if let Ok(exe) = std::env::current_exe() {

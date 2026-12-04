@@ -2066,13 +2066,28 @@ console block's output lines removed, and the window then stays on a shell in th
 **Commands a captain proposes.** When a captain or crew thread needs you to run something (a login,
 a token rotation), it proposes the command with `propose_command` instead of describing it. It
 shows as a needs-you card: what it is for, the exact command, the directory and who proposed it,
-with **Run**, **Copy** and **Decline**. Run opens it straight away in a new window of your default terminal
-(or `HELM_TERMINAL`) in that directory: no Return to press, since your click was the go-ahead. You see
-the output there and answer its prompts. When it ends, the window stays on a shell, the captain
-gets the exit status and the output's last lines (untick *Share the output's last lines* to send
-only the status), and the card shows `✓ Ran · exit 0`. Decline tells the captain it did not run;
-*Stop waiting* on a running command stops the card from waiting for its result. Nothing runs
-unless you click Run.
+with **Run**, **Open in terminal**, **Copy** and **Decline**. Nothing runs unless you click Run or
+Open in terminal.
+
+- **Run** runs it right in the card, in that directory: the answer panel opens on a terminal that
+  takes your typing, so you can answer prompts, type a password or 2FA code, or use a full-screen
+  program (the terminal grows while one is on screen). ⌘V pastes; other ⌘ shortcuts stay the
+  app's. While a program reads a password, the card says *Typing is hidden*: what you type is not
+  shown and never goes to the proposer. **Stop** interrupts it (Ctrl-C, then harder after a few
+  seconds). When it ends the card shows `✓ Ran · exit 0` (or `✗ Ran · exit 2`) under the final
+  screen. Quitting Helm while a command runs asks first, and stops it if you quit.
+  ![A proposed command run in the card: its output, a password typed with typing hidden, and the exit status](images/inline-run.png)
+- **Open in terminal** opens it straight away in a new window of your default terminal (or
+  `HELM_TERMINAL`), as before: no Return to press, the window stays on a shell afterwards.
+
+Either way the captain gets the exit status and the output's last 40 lines (escape codes removed;
+untick *Share the output's last lines* to send only the status), and the item is resolved. Decline
+tells the captain it did not run; *Stop waiting* on a command running in your terminal stops the
+card from waiting for its result.
+
+The inline terminal is Ghostty's terminal emulation (libghostty-vt). `mise run app:vt` (run by
+the other `app:*` tasks) downloads the prebuilt library once into `~/.cache/helm/ghostty-vt-1.0.2`;
+offline, point `GHOSTTY_VT_ZIP` at a copy of the zip.
 
 **Decisions in a document.** A plan or design doc can carry `::decision{#id}` blocks (the syntax
 is in the `artifact_publish` tool description and DESIGN.md "Decisions"). The panel draws each as a
@@ -2105,7 +2120,7 @@ offer (never without asking) a pull request upstream when a change is done. The 
 says *Created a Helm captain and sent 2 annotations*.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `inline-running`/`inline-password`/`inline-fullscreen`/`inline-ended` (a command running in the card), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).

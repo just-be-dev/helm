@@ -1,6 +1,6 @@
 # Inline command runner
 
-Status: design settled, not built yet (helm-68). The spike code is in `spikes/ghostty-vt/`.
+Status: phase 1 built (helm-68): see DESIGN.md "Inline runs". The spike became `app/crates/helm-vt`; its original code is in commit `10ba05e` (`spikes/ghostty-vt/`).
 
 The user decided:
 
@@ -27,7 +27,7 @@ even `vim`) must keep working. "Open in terminal" stays available.
 
 ## Spike results: libghostty-vt is usable today
 
-The spike (`spikes/ghostty-vt/`, about 500 lines) runs a command on a PTY with `portable-pty`
+The spike (`spikes/ghostty-vt/` in commit `10ba05e`, about 500 lines) runs a command on a PTY with `portable-pty`
 (already in the app's tree through Rune). It feeds the output to **libghostty-vt 1.0.2**, reads
 the screen back as a grid, and encodes keys for the program with libghostty-vt's key encoder.
 Results on this Mac (macOS 27.0.1, arm64):

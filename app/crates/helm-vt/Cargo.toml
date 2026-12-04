@@ -1,0 +1,10 @@
+[package]
+name = "helm-vt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A safe wrapper over libghostty-vt 1.0.2 (terminal emulation) for the Helm app"
+links = "ghostty-vt"
+
+[lib]
+path = "src/lib.rs"

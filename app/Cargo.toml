@@ -7,6 +7,10 @@ license = "Apache-2.0"
 publish = false
 description = "Native desktop client for Helm (helmd), built with Rune."
 
+# The app's own crates: `helm-vt` wraps libghostty-vt (its tests run with `cargo test --workspace`).
+[workspace]
+members = ["crates/helm-vt"]
+
 [[bin]]
 name = "helm-app"
 path = "src/main.rs"
@@ -19,6 +23,12 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "1f1d68c4f07f9f814e86b065cffe685f9a694606" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Inline runs of proposed commands (`pty.rs`, `terminal.rs`): libghostty-vt's terminal emulation
+# through the app's own safe wrapper (the only crate with `unsafe`), and a PTY. portable-pty is
+# WezTerm's; nix (already under portable-pty) gives safe termios, signals and waitpid.
+helm-vt = { path = "crates/helm-vt" }
+portable-pty = "0.9"
+nix = { version = "0.28", default-features = false, features = ["term", "signal", "process"] }
 
 # Which app opens `.command` files (the user's default terminal), via NSWorkspace's safe bindings
 # (the app forbids unsafe code). Both are already in the tree through Rune's winit.

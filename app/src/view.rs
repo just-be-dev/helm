@@ -134,6 +134,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() && s.need.as_ref().is_none_or(|p| p.quiet) {
         crate::tasks::sheet(s, k, &mut layer);
     }
+    crate::terminal_view::quit_sheet(s, k, &mut layer);
     // Annotating the UI: over everything else (`markup.rs`).
     crate::markup::layer(s, k, cx, &mut layer);
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
@@ -595,7 +596,8 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if panel.quiet {
         return;
     }
-    let Some(item) = s.need_item(&panel.captain_id, &panel.item_id) else {
+    let kept = s.command_item(&panel.captain_id, &panel.item_id);
+    let Some(item) = kept.as_ref() else {
         // Resolved while open: say so instead of a stale question.
         Dialog::new("need-panel", "Resolved")
             .open(true)

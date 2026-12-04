@@ -831,6 +831,73 @@ pub fn proposed_panel(s: &mut App) {
     s.open_need("ops", "n-7");
 }
 
+/// `proposed`'s running command (n-6) as an inline run in the app, its card open in the answer
+/// panel with `screen` replayed into its terminal (`terminal_view.rs`; no process behind it).
+fn inline_run<'a>(s: &'a mut App, screen: &str, ended: Option<i32>) -> &'a mut crate::terminal_view::Terminal {
+    proposed(s);
+    let status = s.status.as_mut().expect("proposed() sets status");
+    if let Some(item) = status.captains.iter_mut().find(|c| c.captain_id == "ops").and_then(|c| c.digest.needs_you.iter_mut().find(|i| i.id == "n-6"))
+        && let Some(run) = item.command.as_mut().and_then(|c| c.run.as_mut())
+    {
+        run.inline = true;
+        run.exit_code = ended.map(i64::from);
+    }
+    s.open_need("ops", "n-6");
+    let key = ("ops".to_string(), "n-6".to_string());
+    let mut t = crate::terminal_view::Terminal::replay(84, crate::terminal_view::ROWS, screen.as_bytes());
+    if let Some(code) = ended {
+        t.ended(code);
+    }
+    s.terminals.insert(key.clone(), t);
+    s.terminals.get_mut(&key).expect("just inserted")
+}
+
+const PNPM: &str = "\x1b[1m$ pnpm install --frozen-lockfile\x1b[0m\r\n\x1b[90mLockfile is up to date, resolution step is skipped\x1b[0m\r\nPackages: \x1b[32m+1184\x1b[0m\r\n\x1b[32m++++++++++++++++++++++++++++++++++++++++\x1b[0m\r\nProgress: resolved 1184, reused 1184, downloaded 0, added 1184, \x1b[1mdone\x1b[0m\r\n\r\n\x1b[36mdependencies:\x1b[0m\r\n+ \x1b[1mdrizzle-orm\x1b[0m 0.44.2\r\n+ \x1b[1mhono\x1b[0m 4.9.1 \x1b[90m(4.9.4 is available)\x1b[0m\r\n\r\nDone in 3.1s · 日本語 ✓ 🚀\r\n\x1b[1m$ pnpm db:migrate --env staging\x1b[0m\r\n\x1b[33m⚠\x1b[0m 2 pending migrations: \x1b[1m0041_add_episodes\x1b[0m, \x1b[1m0042_backfill_slugs\x1b[0m\r\nApply them to \x1b[41;97m staging \x1b[0m? (y/N) ";
+
+/// An inline run streaming colourful output and waiting at a y/N prompt.
+pub fn inline_running(s: &mut App) {
+    inline_run(s, PNPM, None);
+}
+
+/// An inline run at a password prompt: echo off, so the card says typing is hidden.
+pub fn inline_password(s: &mut App) {
+    let t = inline_run(
+        s,
+        "\x1b[1m$ pnpm db:migrate --env staging\x1b[0m\r\nConnecting to staging as \x1b[1mdeploy\x1b[0m\r\nPassword for deploy@db.staging: ",
+        None,
+    );
+    t.replay_hidden();
+}
+
+/// An inline run of a full-screen program (the alternate screen: the terminal grows).
+pub fn inline_fullscreen(s: &mut App) {
+    let mut screen =
+        String::from("\x1b[?1049h\x1b[H\x1b[44;97m  GNU nano 8.4          staging.env                          Modified  \x1b[0m\r\n\r\n");
+    for line in [
+        "DATABASE_URL=postgres://deploy@db.staging:5432/app",
+        "PGSSLMODE=require",
+        "MIGRATIONS_DIR=./drizzle",
+        "# 0042 needs the slug index",
+        "SLUG_BACKFILL_BATCH=500",
+    ] {
+        screen.push_str(line);
+        screen.push_str("\r\n");
+    }
+    screen.push_str("\x1b[28;1H\x1b[7m^G\x1b[0m Help    \x1b[7m^O\x1b[0m Write Out  \x1b[7m^W\x1b[0m Where Is  \x1b[7m^K\x1b[0m Cut    \x1b[7m^X\x1b[0m Exit\x1b[4;27H");
+    inline_run(s, &screen, None);
+}
+
+/// An inline run that ended with exit 0: the terminal shrinks to its lines, the exit shows.
+pub fn inline_ended(s: &mut App) {
+    inline_run(
+        s,
+        &format!(
+            "{PNPM}y\r\n\x1b[32m✓\x1b[0m 0041_add_episodes \x1b[90m(212 ms)\x1b[0m\r\n\x1b[32m✓\x1b[0m 0042_backfill_slugs \x1b[90m(1.8 s)\x1b[0m\r\n"
+        ),
+        Some(0),
+    );
+}
+
 /// The proposed commands of `proposed` in Ops's captain pane.
 pub fn proposed_captain(s: &mut App) {
     proposed(s);

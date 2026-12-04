@@ -309,7 +309,7 @@ pub fn working_dir(project_dir: Option<&str>, home: Option<&Path>) -> PathBuf {
     project_dir.map(expand).filter(|p| p.is_dir()).or_else(|| home.map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-fn home() -> Option<PathBuf> {
+pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
@@ -330,28 +330,37 @@ fn prepare_with(
     temp: &Path,
     wrapper: impl FnOnce(&Path, &str, &Path, &Path) -> String,
 ) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
     let home = home();
     let dir = working_dir(project_dir, home.as_deref());
+    let (scratch, body) = write_body(cmd, temp)?;
+    let text = wrapper(&dir, &tilde(&dir, home.as_deref()), &body, &scratch);
+    write_private(&scratch, "run.command", 0o700, &text)
+}
+
+/// Writes `cmd`'s script into a fresh private directory under `temp` (`0700`, the script `0600`)
+/// and returns (the directory, the script). The caller removes the directory when the run ends.
+pub fn write_body(cmd: &Command, temp: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let scratch = temp.join(format!("helm-run-{}-{stamp}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::DirBuilder::new().mode(0o700).create(&scratch)?;
-    let write = |name: &str, mode: u32, text: &str| -> std::io::Result<PathBuf> {
-        use std::io::Write;
-        let path = scratch.join(name);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&path)?;
-        f.write_all(text.as_bytes())?;
-        Ok(path)
-    };
     let mut script = cmd.script.clone();
     if !script.ends_with('\n') {
         script.push('\n');
     }
-    let body = write("command.sh", 0o600, &script)?;
-    let text = wrapper(&dir, &tilde(&dir, home.as_deref()), &body, &scratch);
-    write("run.command", 0o700, &text)
+    let body = write_private(&scratch, "command.sh", 0o600, &script)?;
+    Ok((scratch, body))
+}
+
+fn write_private(dir: &Path, name: &str, mode: u32, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(name);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&path)?;
+    f.write_all(text.as_bytes())?;
+    Ok(path)
 }
 
 /// Opens `cmd` in the terminal (see the module docs). The error is for the user.

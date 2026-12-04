@@ -2,12 +2,15 @@
 //! (`propose_command`, helmd's `command.propose`); it arrives as a needs-you item with `command`.
 //! The card shows why, the exact command, where it runs and who proposed it, with three buttons:
 //!
-//! - **Run**: `command.run` (helmd records the run and makes a private result directory), then
-//!   the command opens in the user's terminal and runs at once (`run::open_accepted_in_terminal`);
-//!   the click was the consent, so there is no second "press Return". The terminal stays visible
-//!   and interactive (browser logins, 2FA prompts). When it ends, the wrapper writes the exit
-//!   status (and a transcript, when output is shared) for helmd, which tells the proposer and
-//!   resolves the item. If the terminal does not open, `command.cancel` makes the item open again.
+//! - **Run**: `command.run` with `inline` (helmd records the run and makes a private result
+//!   directory), then the command runs in a PTY of the app's own, drawn in the card as a terminal
+//!   that takes the keyboard (`pty.rs`, `terminal_view.rs`): browser logins, 2FA and password
+//!   prompts work there. The click was the consent, so it starts at once. **Stop** interrupts it.
+//!   When it ends, the app writes the exit status (and the raw output, when shared) into the
+//!   result directory, as the terminal wrapper does, and helmd tells the proposer and resolves the
+//!   item. If the PTY does not start, `command.cancel` makes the item open again.
+//! - **Open in terminal**: the same, but in the user's terminal app (`run::open_accepted_in_terminal`,
+//!   the default terminal such as Rex), where the wrapper writes the result.
 //! - **Copy**: the command to the clipboard; the item stays open.
 //! - **Decline**: `command.decline`; the proposer is told it did not run, the item is dropped.
 //!   While a run is going the same button reads **Stop waiting** (the proposer hears the result is
@@ -149,15 +152,30 @@ fn proposer(s: &App, captain_id: &str, captain_name: &str, c: &CommandProposal) 
 }
 
 impl App {
+    /// The item a command card shows: the open one, else (once helmd resolved it) the copy its
+    /// inline run kept, with the run's exit, so the card goes on showing the finished screen.
+    pub fn command_item(&self, captain_id: &str, item_id: &str) -> Option<DigestItem> {
+        if let Some(item) = self.need_item(captain_id, item_id) {
+            return Some(item.clone());
+        }
+        let t = self.terminals.get(&(captain_id.to_string(), item_id.to_string()))?;
+        let mut item = t.item.clone()?;
+        if let Some(run) = item.command.as_mut().and_then(|c| c.run.as_mut()) {
+            run.exit_code = run.exit_code.or(t.exit.map(i64::from));
+        }
+        Some(item)
+    }
+
     /// The open item a click acts on, with its command.
     fn open_command(&self, captain_id: &str, item_id: &str) -> Option<(DigestItem, CommandProposal)> {
         let item = self.need_item(captain_id, item_id)?;
         Some((item.clone(), item.command.clone()?))
     }
 
-    /// Run on a command card (see the module docs).
-    pub fn run_proposed(&mut self, captain_id: &str, item_id: &str) {
-        let Some((_, c)) = self.open_command(captain_id, item_id) else { return };
+    /// Run on a command card: in the card's own terminal (`inline`), or in the user's terminal
+    /// app ("Open in terminal", see the module docs).
+    pub fn run_proposed(&mut self, captain_id: &str, item_id: &str, inline: bool) {
+        let Some((item, c)) = self.open_command(captain_id, item_id) else { return };
         if c.run.is_some() || c.declined.is_some() {
             return;
         }
@@ -174,7 +192,8 @@ impl App {
         let (cid, iid) = (captain_id.to_string(), item_id.to_string());
         let shown = c.command.clone();
         let share = self.commands.shares(captain_id, item_id, &c);
-        self.call_public("command.run", json!({ "captainId": cid, "itemId": iid, "command": shown, "shareOutput": share }), move |s, _, reply| {
+        let params = json!({ "captainId": cid, "itemId": iid, "command": shown, "shareOutput": share, "inline": inline });
+        self.call_public("command.run", params, move |s, tx, reply| {
             let started = reply.map_err(|e| crate::state::dispatch_error_text(&e)).and_then(|v| {
                 let run: Option<CommandRun> = v.pointer("/command/run").cloned().and_then(|r| serde_json::from_value(r).ok());
                 run.ok_or_else(|| "helmd did not start the run".to_string())
@@ -188,10 +207,29 @@ impl App {
             };
             // What runs is the text the user saw on the card (helmd checked it is the proposal).
             let cmd = crate::run::Command { script: shown, interpreter: interpreter(&c.shell) };
-            let report = crate::run::Report { result: Path::new(&run.result_dir), share_output: share };
-            let opened = if cfg!(test) { Ok(()) } else { crate::run::open_accepted_in_terminal(&cmd, &run.cwd, &from, &report) };
+            let opened = if cfg!(test) {
+                Ok(())
+            } else if inline {
+                let mut item = item;
+                if let Some(c) = item.command.as_mut() {
+                    c.run = Some(run.clone());
+                }
+                s.start_inline(&cid, &iid, &cmd, &run, share, item)
+            } else {
+                let report = crate::run::Report { result: Path::new(&run.result_dir), share_output: share };
+                crate::run::open_accepted_in_terminal(&cmd, &run.cwd, &from, &report)
+            };
             match opened {
-                Ok(()) => s.commands.finish(&cid, &iid, None),
+                Ok(()) => {
+                    s.commands.finish(&cid, &iid, None);
+                    if inline {
+                        // The run's terminal is in the item's panel: open it and type there.
+                        if s.need.as_ref().is_none_or(|p| p.captain_id != cid || p.item_id != iid) {
+                            s.open_need(&cid, &iid);
+                        }
+                        tx.focus_when_shown(crate::terminal_view::focus_key("need-command"), false);
+                    }
+                }
                 Err(e) => {
                     s.call_public("command.cancel", json!({ "captainId": cid, "itemId": iid, "error": e }), |s, _, _| s.refresh_status());
                     s.commands.finish(&cid, &iid, Some(e));
@@ -199,6 +237,41 @@ impl App {
             }
             s.refresh_status();
         });
+    }
+
+    /// The command in a PTY of the app's own, shown in the card (`terminal_view.rs`).
+    fn start_inline(
+        &mut self,
+        captain_id: &str,
+        item_id: &str,
+        cmd: &crate::run::Command,
+        run: &CommandRun,
+        share: bool,
+        item: DigestItem,
+    ) -> Result<(), String> {
+        let to_ui = self.client.as_ref().map(|c| c.to_ui()).ok_or("not connected to helmd")?;
+        let key = (captain_id.to_string(), item_id.to_string());
+        let cwd = std::path::PathBuf::from(&run.cwd);
+        let spec = crate::pty::Spec {
+            script: &cmd.script,
+            interpreter: cmd.interpreter,
+            cwd: &cwd,
+            result: Some(Path::new(&run.result_dir)),
+            share_output: share,
+            size: (self.terminals.cols, crate::terminal_view::ROWS),
+            env: crate::pty::login_env(),
+        };
+        let mut t = crate::terminal_view::start(&spec, key.clone(), to_ui)?;
+        t.item = Some(item);
+        self.terminals.insert(key, t);
+        Ok(())
+    }
+
+    /// Stop on a card whose command runs in the app.
+    pub fn stop_inline(&mut self, captain_id: &str, item_id: &str) {
+        if let Some(t) = self.terminals.get_mut(&(captain_id.to_string(), item_id.to_string())) {
+            t.stop();
+        }
     }
 
     /// Decline (or, while it runs, Stop waiting) on a command card.
@@ -245,13 +318,15 @@ pub fn outcome(c: &CommandProposal) -> Option<(&'static str, String, Tone)> {
     let at = |t: &str| if t.is_empty() { String::new() } else { format!(" · {}", ago(t)) };
     Some(match phase(c) {
         Phase::Proposed => return None,
+        Phase::Running if run?.inline => ("▶", format!("Running here{}", at(&run?.started_at)), Tone::Busy),
         Phase::Running => ("▶", format!("Running in your terminal{}", at(&run?.started_at)), Tone::Busy),
         Phase::Ended(0) => ("✓", format!("Ran · exit 0{}", at(run?.ended_at.as_deref().unwrap_or_default())), Tone::Good),
         Phase::Ended(code) => {
             let why = match code {
                 130 => " (interrupted)",
+                129 if run?.inline => " (Helm quit while it ran)",
                 129 => " (terminal closed)",
-                143 => " (terminated)",
+                143 => " (stopped)",
                 _ => "",
             };
             ("✗", format!("Ran · exit {code}{why}{}", at(run?.ended_at.as_deref().unwrap_or_default())), Tone::Bad)
@@ -364,6 +439,20 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
             );
         }
     }
+    let run_key = (captain_id.to_string(), item_id.to_string());
+    if let Some(t) = s.terminals.get(&run_key) {
+        if t.hidden {
+            body = body.child(
+                row()
+                    .key(format!("{key}-hidden"))
+                    .gap(6.0)
+                    .center_y()
+                    .child(Badge::new("🔒 Typing is hidden").variant(BadgeVariant::Accent).build(k))
+                    .child(ui::line(text("What you type here is not shown and never goes to the proposer.").font(k.ty.small).color(k.c.text_faint))),
+            );
+        }
+        body = body.child(crate::terminal_view::view(t, &run_key, key));
+    }
     if let Some(e) = s.commands.error(captain_id, item_id) {
         body = body.child(ui::para(text(e.to_string()).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)));
     }
@@ -410,18 +499,48 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
     }
     if ph == Phase::Proposed {
         let (cid, iid) = (captain_id.to_string(), item_id.to_string());
-        let app = crate::run::terminal_name();
         bar = bar.child(
-            Button::new(if busy { "Opening…" } else { "Run" })
+            Button::new(if busy { "Starting…" } else { "Run" })
                 .icon(&glyphs::TRIANGLE_RIGHT)
                 .variant(ButtonVariant::Submit)
                 .control_size(ControlSize::Small)
                 .disabled(busy || offline)
-                .help(format!("Run it now in {app}; you see its output there and can answer its prompts"))
-                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid))
+                .help("Run it now here, in this card; you see its output and can answer its prompts")
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, true))
                 .build(k)
                 .key(format!("{key}-run")),
         );
+        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let app = crate::run::terminal_name();
+        bar = bar.child(
+            Button::new("Open in terminal")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .disabled(busy || offline)
+                .help(format!("Run it in {app} instead; the result still goes back"))
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, false))
+                .build(k)
+                .key(format!("{key}-external")),
+        );
+    }
+    let run_key = (captain_id.to_string(), item_id.to_string());
+    if ph == Phase::Running
+        && let Some(t) = s.terminals.get(&run_key).filter(|t| t.running())
+    {
+        // A run in the app: Stop signals it (the proposer gets its real exit status).
+        let (cid, iid) = run_key;
+        bar = bar.child(el().grow(1.0));
+        bar = bar.child(
+            Button::new(if t.stopping() { "Stopping…" } else { "Stop" })
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .disabled(t.stopping())
+                .help("Interrupt the command (Ctrl-C), then end it if it does not stop")
+                .on_press(move |s: &mut App| s.stop_inline(&cid, &iid))
+                .build(k)
+                .key(format!("{key}-stop")),
+        );
+        return bar;
     }
     bar = bar.child(el().grow(1.0));
     let (cid, iid) = (captain_id.to_string(), item_id.to_string());
@@ -522,23 +641,23 @@ mod tests {
     fn run_needs_helmd_and_fires_once() {
         // Offline: nothing is sent, the card says why.
         let mut s = app_with(json!({}), false);
-        s.run_proposed("ops", "n1");
+        s.run_proposed("ops", "n1", true);
         assert!(!s.commands.pending("ops", "n1"));
         assert_eq!(s.commands.error("ops", "n1"), Some("not connected to helmd"));
         // Connected: the click is in flight until helmd answers; a second click does nothing.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "n1");
+        s.run_proposed("ops", "n1", true);
         assert!(s.commands.pending("ops", "n1"));
         assert!(!s.commands.start("ops", "n1"), "already in flight");
         // A command that already ran or was declined is not run again.
         for extra in [json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r" } }), json!({ "declined": { "at": "x" } })] {
             let mut s = app_with(extra, true);
-            s.run_proposed("ops", "n1");
+            s.run_proposed("ops", "n1", true);
             assert!(!s.commands.pending("ops", "n1"));
         }
         // An item that is not a proposed command is not run.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "nope");
+        s.run_proposed("ops", "nope", true);
         assert!(!s.commands.pending("ops", "nope"));
     }
 

@@ -103,7 +103,7 @@ pub fn helm_bin() -> PathBuf {
 }
 
 /// The user's login shell: `SHELL`, else the account's shell (`dscl`), else zsh.
-fn login_shell() -> PathBuf {
+pub fn login_shell() -> PathBuf {
     if let Some(shell) = std::env::var_os("SHELL").filter(|v| !v.is_empty()).map(PathBuf::from).filter(|p| p.exists()) {
         return shell;
     }
@@ -189,6 +189,11 @@ impl<S: 'static> Client<S> {
     /// Run `job` on the UI thread between frames (work finished on another thread).
     pub fn post(&self, job: Job<S>) {
         (self.inner.to_ui)(job)
+    }
+
+    /// The UI thread's queue, for a worker thread that outlives this call (`terminal.rs`).
+    pub fn to_ui(&self) -> ToUi<S> {
+        self.inner.to_ui.clone()
     }
 
     pub fn call(&self, method: &str, params: Value, done: impl FnOnce(&mut S, &mut Tx, Reply) + Send + 'static) {

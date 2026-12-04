@@ -1470,7 +1470,8 @@ Nothing runs without that click.
   text it showed) and the item has not run. It records `run { startedAt, by, cwd, resultDir }`
   (cwd falls back to `~` if it vanished meanwhile) with a fresh private (0700) result directory
   under `run/commands/`. `shareOutput: false` keeps this run's output from the proposer; the user
-  can only turn sharing off, never on. The app then opens the command in the user's terminal
+  can only turn sharing off, never on. With `inline` the app runs it in the card (see "Inline
+  runs"); otherwise ("Open in terminal") it opens the command in the user's terminal
   (`run::open_accepted_in_terminal`; `HELM_TERMINAL` picks the app as for Run on code blocks).
   The command is written to a private script file and run by the named interpreter in the cwd
   (no Return prompt: the click was the acceptance). The wrapper shows a header (who proposed it,
@@ -1496,31 +1497,67 @@ Nothing runs without that click.
 - **App.** A command item renders as a command card (`app/src/command.rs`, self-contained so it
   can become a feed item): title, why, the command in a code block, `in <dir> · from <proposer> ·
   <age>`, the cwd note, then a *Share the output's last lines* checkbox (only when the proposal
-  shares), **Run**, **Copy** and **Decline** while open, *Running in your terminal* plus Copy and
-  Stop waiting while it runs, and the outcome (`✓ Ran · exit 0` with the output tail, `✗ Ran ·
+  shares), **Run** (inline, below), **Open in terminal**, **Copy** and **Decline** while open,
+  the terminal with **Stop** (inline) or *Running in your terminal* plus Copy and Stop waiting
+  while it runs, and the outcome (`✓ Ran · exit 0` with the output tail, `✗ Ran ·
   exit 2`, `Declined; it did not run`) after. The card appears in the Dispatch transcript's
   needs-you card (titled `<captain> proposes a command`), the captain pane's Needs you list, and
   the answer panel. The needs-you strip shows `running` for a running command. The TUI Dispatch
   lists command items like other needs-you items but cannot run them; answering one says to use
   the app.
 
-#### Inline terminal (designed, not built)
+#### Inline runs (the app's own terminal)
 
-An inline run panel in the app would need a PTY (`portable-pty`, about 1 day of wiring: spawn the
-interpreter on a PTY in the cwd, a reader thread feeding `AppHandle::update`, writes from key
-events, resize on layout), a terminal emulator (`alacritty_terminal` or `vt100` for the grid,
-scrollback, alternate screen, colours), and a Rune widget that draws the grid as monospace rich
-text with a cursor and turns focused `on_key` events into terminal input sequences (arrows,
-Ctrl-keys, paste, IME). Rune has focusable elements with `on_key`, rich text spans and
-`AppHandle::update`, but no terminal widget, so the emulator-to-Rune renderer, key mapping,
-selection/copy and performance on large output are new work: about 4–6 days for a usable
-minimal panel and more for full-screen programs (`vim`, `less`), mouse reporting and wide
-characters. It would also put a second interactive shell surface in the app that has to handle
-secrets in scrollback and the app quitting mid-run. v1 therefore runs in the user's own
-terminal, which already handles browser logins, 2FA prompts and full-screen programs. The card's
-actions are built so a *Run inline* button can be added beside Run later: the same
-`command.run`, with the panel writing `exit`/`output.log` to the result directory as the wrapper
-does.
+Run on a command card runs the command **in the card**, in a PTY the app owns; *Open in
+terminal* beside it keeps the external path above. Design and decisions:
+`docs/design/inline-command-runner.md`.
+
+- **Protocol.** `command.run { …, inline: true }` records `run.inline`. helmd's note then says
+  "in the Helm app", and exit 129 reads "the Helm app quit while it ran" (for an external run it
+  means the window was closed). The result directory contract is the wrapper's, plus a `pid` file:
+  the app writes the command's pid right after the spawn, and helmd ends a run as `lost` when that
+  process is gone for `PID_GONE_MS` (5 s) with no `exit` (the app crashed). A missing `pid` (an
+  external run, an older app) changes nothing.
+- **Process (`app/src/pty.rs`).** `portable-pty` spawns the interpreter on the script file
+  (`run::write_body`), in the cwd, with the user's login-shell environment (read once at launch,
+  as the app does for helmd) and `TERM=xterm-256color`. A reader thread appends the PTY's bytes to
+  `output.log` (only when shared; with `shareOutput: false` the file is never created) and hands
+  them to the UI; a waiter thread writes `exit` atomically after the last output is drained.
+  Killed by a signal, the status is 128 + the signal. **Stop** sends SIGINT to the process group,
+  then SIGTERM after 2 s and SIGKILL after 4 s while it still runs. Keystrokes go straight to the
+  PTY and are never logged or stored.
+- **Screen (`app/crates/helm-vt`, `app/src/terminal_view.rs`).** `helm-vt` is a safe wrapper over
+  libghostty-vt 1.0.2 (Ghostty's terminal emulation, C API): the prebuilt macOS XCFramework that
+  `mise run app:vt` fetches into `~/.cache/helm/ghostty-vt-1.0.2` (`GHOSTTY_VT_DIR`; SHA-256
+  pinned; `GHOSTTY_VT_ZIP` for an offline copy), linked statically, bindings committed (no Zig, no
+  bindgen). Output wakes the UI thread once per batch (`Feed`); each update copies the screen and
+  rebuilds only changed rows as Rune `GridRow`s (ASCII as one styled line, wide or non-ASCII cells
+  pinned to their columns, backgrounds and the cursor as fills), drawn with Rune's `grid`. The
+  card's width sets the columns (`on_layout`); 16 rows, 30 on the alternate screen. Keys: text as
+  UTF-8, named keys and Ctrl chords through libghostty's encoder (cursor-key and keypad modes),
+  ⌘V as a (bracketed when asked) paste; other ⌘ chords stay the app's. Starting a run opens the
+  answer panel and focuses its terminal.
+- **Secrets.** The card shows *Typing is hidden* while the program reads with echo off and
+  canonical mode on (`tcgetattr` on the PTY: a password or 2FA prompt; full-screen programs turn
+  canonical mode off too). Echo off means the typed text is not in the output, so it is in neither
+  `output.log` nor the note. The live test types a password and checks both the note and the
+  drawn screen for it.
+- **After the run.** helmd cleans the tail as for external runs (last `COMMAND_TAIL_LINES` = 40
+  lines, at most `COMMAND_TAIL_CHARS` = 3000 characters, escape codes and carriage returns
+  removed) and resolves the item. The terminal keeps a copy of the item, so the open panel goes on
+  showing the finished screen with `Ran · exit N`; closing the panel forgets it.
+- **Quitting.** ⌘Q (the app's own Quit item) asks first while a command runs ("Keep running" /
+  "Quit"); quitting hangs the runs up (SIGHUP, exit 129). Rune's `on_quit` cannot veto a quit, so a
+  quit from elsewhere (the Dock) hangs them up without asking.
+- **Elsewhere.** The TUI Dispatch and the browser extension cannot run commands (as before); the
+  app is the only runner.
+- **Tests.** `cargo test --workspace` in `app/`: `helm-vt` (screen, styles, wide cells, alternate
+  screen, key modes, bracketed paste, replies, reflow), `pty::` (real PTYs: output and exit, Stop's
+  ladder, hang-up, hidden typing, unshared output never written, resize), `terminal_view::`.
+  `test/supervisor/commands.test.ts`: inline notes, lost runs by pid. `test/live/inline-run.live.ts`
+  (no model calls): a real helmd and the built app clicking Run, typing a password and checking
+  the captain's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
+  `inline-ended`.
 
 ## Recent work
 

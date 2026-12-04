@@ -185,6 +185,8 @@ pub struct App {
     pub find: crate::find::Find,
     /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
     pub commands: crate::command::Commands,
+    /// Proposed commands running (or ended) in the app's own terminal (`terminal_view.rs`).
+    pub terminals: crate::terminal_view::Terminals,
     /// Captains' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
@@ -251,6 +253,7 @@ impl Default for App {
             artifacts: Default::default(),
             find: Default::default(),
             commands: Default::default(),
+            terminals: Default::default(),
             tasks: Default::default(),
             markup: Default::default(),
         }
@@ -1091,7 +1094,12 @@ impl App {
     }
 
     pub fn close_need(&mut self) {
-        self.need = None;
+        // A finished inline run of an item helmd resolved has nowhere else to show: let it go.
+        if let Some(p) = self.need.take()
+            && self.need_item(&p.captain_id, &p.item_id).is_none()
+        {
+            self.terminals.remove_ended(&(p.captain_id, p.item_id));
+        }
     }
 
     /// Send the panel's answer (`needsYou.answer`). The panel closes when helmd took it; the item
