@@ -18,6 +18,25 @@ export function artifactPublish(ctx: { client: ClientSource }) {
 
 Use it for a deliverable the user should read or see (a design doc, a plan, an architecture diagram, a chart, a screenshot); use report (crew) or your final message for notes about your own work. HTML pages cannot load anything from the network: put styles, scripts and images inline.
 
+A markdown document can ask the user to decide something in place: a decision block, which the app draws as a card the user answers (their answers come back to you in one message, with their comments).
+
+::decision{#storage}
+Where do we keep the drafts?
+
+\`\`\`yaml [props]
+type: choose            # choose (one), multi (any), or text (free answer; "default:" suggests one)
+options:
+  - key: sqlite
+    label: SQLite file
+    why: One file, no server.
+    recommended: true
+  - key: kv
+    label: Workers KV
+\`\`\`
+::
+
+The id is stable across versions (answers key on it; keep option keys stable too). When a decision is made, publish the next version with "settled: sqlite" (a key, a list of keys, or the text) in its props; "optional: true" marks one the document does not wait on. A malformed block fails the publish with its line.
+
 The result has a link (helm://artifact/…). Put it in your message as a Markdown link, e.g. [Design notes](helm://artifact/…), so the user can open it; Helm also lists it in your report.`,
 		promptSnippet: "Publish a document, diagram, image or HTML page for the user (versioned, shown in the Helm app)",
 		parameters: Type.Object({

@@ -773,6 +773,82 @@ pub struct ArtifactVersion {
     pub preview: Option<String>,
     /// HTML versions: helmd could not render a preview; none is coming.
     pub preview_failed: bool,
+    /// Markdown versions: the `::decision` blocks, in document order (`decide.rs`).
+    pub decisions: Vec<DecisionBlock>,
+}
+
+/// One option of a `::decision` block.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionOption {
+    pub key: String,
+    pub label: String,
+    /// Markdown: what picking it means.
+    pub why: Option<String>,
+    pub recommended: bool,
+}
+
+/// A `::decision{#id}` block of a markdown version, as helmd parsed it at publish.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionBlock {
+    pub id: String,
+    /// Inline markdown.
+    pub question: String,
+    /// `choose`, `multi` or `text`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub options: Vec<DecisionOption>,
+    /// `text`: the suggested answer.
+    pub default: Option<String>,
+    /// The author's final answer: option keys, or the text.
+    pub settled: Vec<String>,
+    pub optional: bool,
+    /// UTF-8 byte range of the block in the version's text.
+    pub start: usize,
+    pub end: usize,
+    pub line: u32,
+}
+
+/// What the user answered before a change.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionPrevious {
+    pub picks: Vec<String>,
+    pub text: Option<String>,
+}
+
+/// The user's answer to one block (`decisions.json`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionAnswer {
+    pub block_id: String,
+    pub version: u32,
+    pub picks: Vec<String>,
+    pub text: Option<String>,
+    /// `draft` or `sent`.
+    pub state: String,
+    pub answered_at: String,
+    pub sent_at: Option<String>,
+    pub previous: Option<DecisionPrevious>,
+    pub changed: bool,
+    /// The latest version no longer fits it: asks to confirm again.
+    pub stale: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactDecisionsResult {
+    pub version: u32,
+    pub blocks: Vec<DecisionBlock>,
+    pub answers: Vec<DecisionAnswer>,
+    pub open: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactDecideResult {
+    pub answer: Option<DecisionAnswer>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -902,6 +978,8 @@ pub struct ArtifactSaveCommentResult {
 #[serde(rename_all = "camelCase", default)]
 pub struct ArtifactSendCommentsResult {
     pub sent: Vec<ArtifactComment>,
+    /// The decisions sent with them (`includeDecisions`).
+    pub decisions: Vec<DecisionAnswer>,
     pub to: ArtifactCommentTarget,
     /// `started`, `queued`, `steered`, `interrupted` or `waiting`.
     pub delivery: String,

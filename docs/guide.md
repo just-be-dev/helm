@@ -2074,6 +2074,17 @@ only the status), and the card shows `✓ Ran · exit 0`. Decline tells the capt
 *Stop waiting* on a running command stops the card from waiting for its result. Nothing runs
 unless you click Run.
 
+**Decisions in a document.** A plan or design doc can carry `::decision{#id}` blocks (the syntax
+is in the `artifact_publish` tool description and DESIGN.md "Decisions"). The panel draws each as a
+card in the document: pick an option (or tick several, or write the answer), add a note if you
+like, and the pick is saved as a draft; the bar says how many are still open ("1 of 2 decisions
+open"). "Send" delivers the drafts together with your comments, in one message to the thread that
+published the document. Until every decision is sent or settled, Needs you holds one item for the
+document ("<title>: 1 of 2 decisions open") that opens it. You can change a sent answer; it goes
+again marked as a change. When the next version changes a block so your answer no longer fits,
+its card asks you to confirm again; when the author has written the decision down (`settled:`),
+the card shows it as settled.
+
 **Annotating the app.** To tell Helm what to change in its own UI, press the pen in the toolbar
 (every view has it; its tooltip says *Annotate UI (⇧⌘A)*), ⇧⌘A, or View › Annotate UI. While
 **picking**, the element under the pointer is outlined: click to pick it (or drag for a free

@@ -1384,6 +1384,93 @@ pub fn artifact_edit(s: &mut App) {
         Some(crate::annotate::Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field, ask: None });
 }
 
+/// A plan with live decisions: a `choose` block answered (a draft, with a note, against the
+/// recommendation), a `multi` block still open, a `text` block the author settled; a comment on
+/// the text between them. Wide, so the comment sits in the margin.
+pub fn artifact_decisions(s: &mut App) {
+    artifact(s);
+    let doc = DECISIONS_DOC;
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let g = p.got.as_mut().unwrap();
+    let span = |id: &str| {
+        let start = doc.find(&format!("::decision{{#{id}}}")).unwrap();
+        let end = start + doc[start..].find("\n::\n").unwrap() + 4;
+        (start, end)
+    };
+    let opt = |key: &str, label: &str, why: &str, recommended: bool| crate::protocol::DecisionOption {
+        key: key.into(),
+        label: label.into(),
+        why: (!why.is_empty()).then(|| why.into()),
+        recommended,
+    };
+    let block = |id: &str, question: &str, kind: &str, options: Vec<crate::protocol::DecisionOption>| {
+        let (start, end) = span(id);
+        crate::protocol::DecisionBlock { id: id.into(), question: question.into(), kind: kind.into(), options, start, end, ..Default::default() }
+    };
+    g.version.title = "Guest booking plan".into();
+    g.version.decisions = vec![
+        block(
+            "booking-link",
+            "Which **booking link** model for v1?",
+            "choose",
+            vec![
+                opt("a", "One reusable link per show", "What was asked for, and what Calendly does.", true),
+                opt("b", "One link per invited guest", "Tracks who booked; one more step for the host.", false),
+            ],
+        ),
+        block(
+            "notify",
+            "Who gets an email when a guest books?",
+            "multi",
+            vec![
+                opt("host", "The host", "", true),
+                opt("guest", "The guest", "A confirmation with the call link.", true),
+                opt("team", "The whole team", "", false),
+            ],
+        ),
+        crate::protocol::DecisionBlock {
+            settled: vec!["90 days".into()],
+            ..block("retention", "How long do we keep guest data?", "text", Vec::new())
+        },
+    ];
+    p.text = Some(doc.into());
+    g.text = Some(doc.into());
+    p.decisions = crate::decide::Decisions {
+        answers: vec![crate::protocol::DecisionAnswer {
+            block_id: "booking-link".into(),
+            version: 3,
+            picks: vec!["b".into()],
+            text: Some("Guests need their own slots; we can add reusable links later.".into()),
+            state: "draft".into(),
+            answered_at: "2026-11-24T17:50:00Z".into(),
+            ..Default::default()
+        }],
+        open: vec!["booking-link".into(), "notify".into()],
+        total: 3,
+        loaded: true,
+        ..Default::default()
+    };
+    let q = "the host shares one link";
+    let start = doc.find(q).unwrap();
+    p.notes.loaded = true;
+    p.notes.comments = vec![crate::protocol::ArtifactComment {
+        id: "c1".into(),
+        version: 3,
+        anchor: Some(crate::annotate::anchor_at(doc, start..start + q.len(), q)),
+        text: "Mention the calendar invite too.".into(),
+        created_at: "2026-11-24T17:50:00Z".into(),
+        updated_at: "2026-11-24T17:50:00Z".into(),
+        ..Default::default()
+    }];
+    s.inspector.set_width(720.0);
+}
+
+pub const DECISIONS_DOC: &str = "# Guest booking\n\nGuests book a slot on a show; today the host shares one link by hand.\n\n## Links\n\n\
+::decision{#booking-link}\nWhich **booking link** model for v1?\n\n```yaml [props]\ntype: choose\noptions:\n  - key: a\n    label: One reusable link per show\n    recommended: true\n  - key: b\n    label: One link per invited guest\n```\n::\n\n\
+## Emails\n\nEvery booking sends at most one email per person.\n\n\
+::decision{#notify}\nWho gets an email when a guest books?\n\n```yaml [props]\ntype: multi\noptions:\n  - key: host\n    label: The host\n  - key: guest\n    label: The guest\n  - key: team\n    label: The whole team\n```\n::\n\n\
+## Retention\n\n::decision{#retention}\nHow long do we keep guest data?\n\n```yaml [props]\ntype: text\nsettled: 90 days\n```\n::\n\nThe end.\n";
+
 /// Questions in the margin: one answered (markdown), followed up and answered again, its new
 /// answer not yet looked at; another still waiting for its answer.
 pub fn artifact_question(s: &mut App) {

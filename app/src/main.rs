@@ -18,6 +18,7 @@ mod captain_settings;
 mod client;
 mod command;
 mod costs;
+mod decide;
 mod deployments;
 mod feed;
 mod find;
@@ -207,6 +208,7 @@ const SCENES: &[Scene] = &[
     ("artifact-comments", sample::artifact_comments),
     ("artifact-margin", sample::artifact_margin),
     ("artifact-edit", sample::artifact_edit),
+    ("artifact-decisions", sample::artifact_decisions),
     ("artifact-question", sample::artifact_question),
     ("artifact-find", sample::artifact_find),
     ("artifact-find-margin", sample::artifact_find_margin),

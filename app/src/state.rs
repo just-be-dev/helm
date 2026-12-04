@@ -445,6 +445,9 @@ impl App {
         if event.kind == "artifact.comment" {
             self.on_artifact_comment(event);
         }
+        if event.kind == "artifact.decision" {
+            self.on_artifact_decision(event);
+        }
         if matches!(event.kind.as_str(), "artifact.published" | "output.added")
             && let Some(captain) = &event.captain_id
         {

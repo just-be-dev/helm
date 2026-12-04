@@ -981,6 +981,65 @@ user's pick wins).
   item, no needs-you). Both methods publish `artifact.comment { captainId, artifactId, threadId?,
   comment }`; the panel showing that artifact takes the comment as stored.
 
+### Decisions
+
+A markdown artifact can ask the user to decide something where the trade-offs are written down: a
+Comark block component, portable to Obsidian and other Comark readers rather than a Helm-only
+fence. There is no Plan entity; decisions belong to the artifact (`artifact.decide`,
+`artifact.decisions`).
+
+````md
+::decision{#booking-link}
+Which **booking link** model for v1?
+
+```yaml [props]
+type: choose            # choose | multi | text
+options:
+  - key: a
+    label: One reusable link per show
+    why: What was asked for.       # markdown
+    recommended: true
+  - key: b
+    label: One link per invited guest
+```
+::
+````
+
+- **Parsing** (`src/store/decision-blocks.ts`). helmd parses the blocks at `artifact.publish` and
+  keeps them on the version (`ArtifactVersion.decisions`: id, question, type, options, `default`,
+  `settled`, `optional`, and the block's UTF-8 byte range and line). The props are a documented
+  YAML subset parsed by hand (no dependency): `key: value` pairs, an `options` list of flat maps,
+  plain/quoted scalars, booleans, flow and block lists, `|`/`>` block scalars, `#` comments.
+  Anything else, a duplicate id, an unknown `settled` key or a limit (`DECISION_LIMITS`: 50
+  blocks, 20 options) fails the publish with an error naming the line. Fence lines inside code
+  blocks are not live, so a document can show an example.
+- **Answers** (`src/store/artifact-decisions.ts`) live in `drive/artifacts/<id>/decisions.json`,
+  one per block id: `picks` (option keys), `text` (a `text` answer, or a note), `state` `draft` or
+  `sent`, and `previous` when a sent answer was changed. Only the latest version takes answers
+  (`artifact.decide { captainId, id, version, blockId, picks, text?, clear? }`). An answer carries
+  over to a new version while the block keeps its id, type and the picked keys; otherwise
+  `artifact.decisions` marks it `stale` and the card asks the user to confirm again. A block the
+  author wrote `settled:` into shows as decided and is never open. **Open** = not optional, not
+  settled, and without a fitting sent answer.
+- **Delivery.** Draft answers go with the comments' Send (`artifact.sendComments` with
+  `includeDecisions`), in one message to the same thread as the comments:
+  `[helm] The user decided in "<title>" (artifact <id>, vN): …`, each with its question and the
+  pick, marked when it differs from the recommendation or changes an earlier answer, then the
+  blocks still open, and the instruction to record the answers with `settled:` in the next
+  version. Every change publishes `artifact.decision { captainId, artifactId, blockId, answer? }`.
+- **Needs you.** One digest item per document with open blocks ("<title>: 1 of 2 decisions open",
+  `link` to the artifact, the open questions as context; `decision-digest.ts`), added at publish,
+  updated on every answer and send, and closed once nothing is open. A document with nine
+  decisions makes one item, not nine.
+- **In the app** (`app/src/decide.rs`). The panel cuts the document at the blocks' byte ranges:
+  the text between them draws as markdown (each part keyed `s<n>`, so a selection maps back to
+  source bytes and comments anchor as before; find searches the text with the blocks blanked
+  out), each block as a card: the question, radio rows (`choose`) or checkboxes (`multi`) with
+  label and `why`, a "Recommended" badge, a note field (the answer field for `text`), and the
+  state (Open, Draft, Changed, Sent, Confirm again, Settled). A pick saves a draft at once; the
+  bar shows "1 of 2 decisions open" and "Send 1 comment and 1 decision". Older versions show their
+  cards read-only; Source shows the raw blocks.
+
 ## Compaction
 
 *Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and Dispatch

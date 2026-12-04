@@ -158,13 +158,36 @@ pub fn pieces(sel: &TextSelection) -> Vec<Piece> {
 /// The source bytes a selection covers, from its first piece's first byte to its last piece's
 /// last; None when nothing in the document is selected. A piece whose path names no text of the
 /// parse (a rune-kit that draws differently) is looked up by its text instead.
+#[cfg(test)]
 pub fn source_range(src: &str, pieces: &[Piece]) -> Option<Range<usize>> {
+    source_range_in(src, &[], pieces)
+}
+
+/// [`source_range`] in a document drawn in parts (`decide.rs`): a piece whose path starts with
+/// a segment key (`s3/…`) is mapped in that segment's text, then moved to the whole source.
+pub fn source_range_in(src: &str, segs: &[crate::decide::Segment], pieces: &[Piece]) -> Option<Range<usize>> {
+    let map = |p: &Piece| -> Option<Vec<Range<usize>>> {
+        let Some((i, under)) = crate::decide::split_segment(&p.path).filter(|_| !segs.is_empty()) else {
+            return piece_ranges(src, p);
+        };
+        let r = segs.get(i).filter(|s| s.block.is_none())?.range.clone();
+        let local = Piece { path: under.to_string(), ..p.clone() };
+        Some(piece_ranges(src.get(r.clone())?, &local)?.into_iter().map(|x| x.start + r.start..x.end + r.start).collect())
+    };
+    let first = pieces.iter().find_map(map)?;
+    let last = pieces.iter().rev().find_map(map)?;
+    let (start, end) = (first.first()?.start, last.last()?.end);
+    (start < end).then(|| balanced(src, start..end))
+}
+
+/// Where piece `p` is in `src`, as source ranges; None when it covers nothing.
+fn piece_ranges(src: &str, p: &Piece) -> Option<Vec<Range<usize>>> {
     let rendered = Rendered::new(src);
     let texts: Vec<&str> = rendered.texts().collect();
     let all = slots(src);
     // Where a piece is in its block's visible text: its selected text, at the place nearest to
     // where its offset says (the drawn text has isolates the parse has not, so offsets drift).
-    let map = |p: &Piece| -> Option<Vec<Range<usize>>> {
+    {
         let want = visible(&p.text);
         if want.trim().is_empty() {
             return None;
@@ -186,11 +209,7 @@ pub fn source_range(src: &str, pieces: &[Piece]) -> Option<Range<usize>> {
             }
         }
         rendered.find(src, want.trim(), Case::Sensitive).into_iter().next()
-    };
-    let first = pieces.iter().find_map(&map)?;
-    let last = pieces.iter().rev().find_map(&map)?;
-    let (start, end) = (first.first()?.start, last.last()?.end);
-    (start < end).then(|| balanced(src, start..end))
+    }
 }
 
 /// `range` grown over the emphasis and code marks it leaves open (`*submit* click` rather
@@ -232,9 +251,9 @@ pub fn anchor_at(src: &str, range: Range<usize>, shown: &str) -> ArtifactComment
 }
 
 /// The selection's anchor in `src`, or None when it covers nothing of the document.
-pub fn selection_anchor(src: &str, sel: &TextSelection) -> Option<ArtifactCommentAnchor> {
+pub fn selection_anchor(src: &str, segs: &[crate::decide::Segment], sel: &TextSelection) -> Option<ArtifactCommentAnchor> {
     let pieces = pieces(sel);
-    let range = source_range(src, &pieces)?;
+    let range = source_range_in(src, segs, &pieces)?;
     let shown = pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
     Some(anchor_at(src, range, shown.trim()))
 }
@@ -387,6 +406,12 @@ fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
     (p.kind == "markdown" && !p.show_source).then_some((g.artifact.captain_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
 }
 
+/// The parts the panel's document is drawn in (none when it is drawn whole).
+fn doc_segments(p: &Panel) -> Vec<crate::decide::Segment> {
+    let shown = p.text.as_deref().map_or(0, |t| crate::artifacts::clipped(t).0.len());
+    crate::decide::panel_segments(p, shown)
+}
+
 /// Whether the panel's document takes comments (and so draws the margin when wide).
 pub fn takes_comments(p: &Panel) -> bool {
     commentable(p).is_some()
@@ -394,7 +419,7 @@ pub fn takes_comments(p: &Panel) -> bool {
 
 /// "Sent 2 comments to …", with where they went and whether they wait.
 pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
-    let what = counted(r.sent.iter());
+    let what = with_decisions(&r.sent, r.decisions.len());
     let name = s.thread_name(&r.to.captain_id, &r.to.thread_id);
     let mut note = match &r.to.fallback_from {
         Some(from) => {
@@ -406,6 +431,16 @@ pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
         note.push_str(" It is busy; they wait in its queue.");
     }
     note
+}
+
+/// "2 comments", "1 decision", "1 comment and 2 decisions".
+fn with_decisions(comments: &[ArtifactComment], decisions: usize) -> String {
+    let d = if decisions == 1 { "1 decision".to_string() } else { format!("{decisions} decisions") };
+    match (comments.is_empty(), decisions) {
+        (_, 0) => counted(comments.iter()),
+        (true, _) => d,
+        (false, _) => format!("{} and {d}", counted(comments.iter())),
+    }
 }
 
 /// "2 comments", "1 question", "1 comment and 2 questions".
@@ -453,7 +488,8 @@ impl App {
     /// The document's selection changed: keep it as an anchor for "Comment".
     pub fn on_doc_selection(&mut self, change: &SelectionChange) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let anchor = commentable(p).zip(change.selection()).and_then(|((.., src), sel)| selection_anchor(src, sel));
+        let segs = doc_segments(p);
+        let anchor = commentable(p).zip(change.selection()).and_then(|((.., src), sel)| selection_anchor(src, &segs, sel));
         p.notes.selection = anchor;
         p.notes.selecting = change.dragging();
     }
@@ -470,8 +506,9 @@ impl App {
     /// nothing is selected.
     pub fn comment_start(&mut self, tx: &mut Tx) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let segs = doc_segments(p);
         let Some((.., version, src)) = commentable(p) else { return };
-        let fresh = tx.text_selection().and_then(|sel| selection_anchor(src, sel));
+        let fresh = tx.text_selection().and_then(|sel| selection_anchor(src, &segs, sel));
         let picked = fresh.or_else(|| p.notes.selection.clone());
         p.notes.selection = None;
         if picked.is_none() && p.notes.composer.as_ref().is_some_and(|c| !c.field.text.trim().is_empty()) {
@@ -605,13 +642,14 @@ impl App {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
         let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
-        if p.notes.sending || p.notes.drafts().next().is_none() {
+        let decisions = p.decisions.drafts();
+        if p.notes.sending || (p.notes.drafts().next().is_none() && decisions == 0) {
             return;
         }
         let ids: Vec<String> = p.notes.drafts().map(|c| c.id.clone()).collect();
         p.notes.sending = true;
         p.notes.error = None;
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentIds": ids });
+        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentIds": ids, "includeDecisions": decisions > 0 });
         self.call_public("artifact.sendComments", params, move |s, _, reply| match reply {
             Ok(v) => s.on_comments_sent(&captain_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
             Err(e) => {
@@ -626,12 +664,14 @@ impl App {
     /// helmd sent them: they show as sent, with where they went.
     pub fn on_comments_sent(&mut self, captain_id: &str, artifact_id: &str, r: ArtifactSendCommentsResult) {
         let note = sent_note(self, &r);
+        let decided = r.decisions.clone();
         let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
         notes.sending = false;
         for c in r.sent {
             notes.upsert(c);
         }
         notes.sent_note = Some(crate::notice::Notice::success(note));
+        self.on_decisions_sent(captain_id, artifact_id, decided);
     }
 
     /// Send one question now (`artifact.sendComments` with its id), apart from the drafts.
@@ -921,6 +961,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     let (..) = commentable(p)?;
     let n = &p.notes;
     let drafts = n.drafts().count();
+    let decisions = p.decisions.drafts();
     let mut note = small("Note on document", ButtonVariant::Ghost)
         .help("A comment on the whole document; select text to comment on a passage")
         .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
@@ -929,14 +970,20 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
         note = note.shortcut("cmd+alt+m");
     }
     let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(note.build(k).key("comment-note")).child(el_grow());
-    if drafts > 0 {
-        let what = if drafts == 1 { "1 draft".to_string() } else { format!("{drafts} drafts") };
+    let d = &p.decisions;
+    if d.loaded && d.total > 0 {
+        let open = crate::decide::open_text(d.open.len(), d.total);
+        r = r.child(text(open).key("decision-count").font(k.ty.small).color(k.c.text_faint));
+    }
+    if drafts + decisions > 0 {
+        let what = if drafts + decisions == 1 { "1 draft".to_string() } else { format!("{} drafts", drafts + decisions) };
         r = r.child(text(what).key("comment-count").font(k.ty.small).color(k.c.text_faint));
-        let label = if n.sending { "Sending…".to_string() } else { format!("Send {}", counted(n.drafts())) };
+        let these: Vec<ArtifactComment> = n.drafts().cloned().collect();
+        let label = if n.sending { "Sending…".to_string() } else { format!("Send {}", with_decisions(&these, decisions)) };
         r = r.child(
             small(&label, ButtonVariant::Submit)
                 .disabled(n.sending || !s.connected())
-                .help("Send the comments to the thread that published this, as one message")
+                .help("Send the comments and decisions to the thread that published this, as one message")
                 .on_press(|s: &mut App| s.comments_send())
                 .build(k)
                 .key("comments-send"),

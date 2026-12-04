@@ -13,7 +13,7 @@ fn doc_view(_: &Doc, _: &mut rune::Cx<Doc>) -> El {
     col().key("root").child(
         col()
             .key(DOC_KEY)
-            .on_selection_change(|s: &mut Doc, ch, _| s.sel = ch.selection().and_then(|sel| selection_anchor(DOC, sel)))
+            .on_selection_change(|s: &mut Doc, ch, _| s.sel = ch.selection().and_then(|sel| selection_anchor(DOC, &[], sel)))
             .child(rune_kit::Markdown::new(DOC).on_link(|_: &mut Doc, _| {}).selectable(true).build(&k)),
     )
 }
@@ -285,6 +285,7 @@ fn the_panel_comments_on_a_selection() {
         sent: vec![sent],
         to: crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None },
         delivery: "queued".into(),
+        ..Default::default()
     };
     rt.update(move |s, _| s.on_comments_sent("board", "checkout-flake", result.clone()));
     frames(&mut rt);
@@ -418,9 +419,14 @@ fn the_sent_note_names_the_thread_or_the_captain() {
         captain_id: "board".into(),
         fallback_from: fallback.map(str::to_string),
     };
-    let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default(); 2], to: to(None), delivery: "started".into() };
+    let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default(); 2], to: to(None), delivery: "started".into(), ..Default::default() };
     assert!(sent_note(&s, &r).starts_with("Sent 2 comments to "), "{}", sent_note(&s, &r));
-    let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default()], to: to(Some("board-3")), delivery: "started".into() };
+    let r = ArtifactSendCommentsResult {
+        sent: vec![ArtifactComment::default()],
+        to: to(Some("board-3")),
+        delivery: "started".into(),
+        ..Default::default()
+    };
     let note = sent_note(&s, &r);
     assert!(note.starts_with("Sent 1 comment to the captain"), "{note}");
     assert!(note.contains("archived or gone"), "{note}");

@@ -148,6 +148,8 @@ pub struct Panel {
     pub show_source: bool,
     /// A markdown artifact's comments (`annotate.rs`).
     pub notes: crate::annotate::Notes,
+    /// A markdown artifact's `::decision` answers (`decide.rs`).
+    pub decisions: crate::decide::Decisions,
 }
 
 impl Panel {
@@ -305,8 +307,10 @@ impl App {
         panel.picture = picture;
         panel.error = None;
         panel.notes = Default::default();
+        panel.decisions = Default::default();
         panel.got = Some(got);
         s.load_comments();
+        s.load_decisions();
     }
 
     /// Another version of the artifact in the panel.
@@ -464,7 +468,7 @@ fn kind_label(kind: &str) -> &str {
     }
 }
 
-fn clipped(t: &str) -> (String, bool) {
+pub(crate) fn clipped(t: &str) -> (String, bool) {
     match t.char_indices().nth(MAX_SHOWN_CHARS) {
         Some((i, _)) => (t[..i].to_string(), true),
         None => (t.to_string(), false),
@@ -601,12 +605,16 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
         ("markdown", Some(t)) => {
             let (shown, cut) = clipped(t);
             let comments = if p.got.is_some() { crate::annotate::highlights(k, p) } else { Vec::new() };
-            let md = crate::links::markdown(shown.clone()).selectable(true).highlights(crate::find::highlights(s, k, &shown, comments));
-            let doc = col()
-                .key(crate::annotate::DOC_KEY)
-                .w_full()
-                .on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change))
-                .child(md.build(k));
+            let segs = crate::decide::panel_segments(p, shown.len());
+            let doc = col().key(crate::annotate::DOC_KEY).w_full().on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change));
+            let doc = if segs.is_empty() {
+                let md = crate::links::markdown(shown.clone()).selectable(true).highlights(crate::find::highlights(s, k, &shown, comments));
+                doc.child(md.build(k))
+            } else {
+                // Cut at the `::decision` blocks: find sees only the text drawn as text.
+                let all = crate::find::highlights(s, k, &crate::decide::masked(&shown, &segs), comments);
+                doc.gap(14.0).children(crate::decide::document(s, k, p, &shown, &segs, &all))
+            };
             let mut c = col().w_full().gap(6.0).child(doc);
             if cut {
                 c = c.child(note(k, "Shortened here; the file has the rest."));
