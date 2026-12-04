@@ -1003,10 +1003,10 @@ pub(crate) static EXTERNAL: Icon = Icon {
 };
 
 /// The icon action that opens a needs-you item's `link`, or None when it has none that opens: a
-/// `helm://artifact/…` link opens the artifact panel (a document icon, "Open design doc: <title>"
+/// `helm://artifact/…` link opens the artifact expanded to the whole window (a document icon, "Open design doc: <title>"
 /// once the artifact's title is known) or, for an HTML page, the browser (an external-link icon,
-/// "Open <title> in browser"); an http(s) link the browser (an external-link icon). The
-/// same path as a link clicked in a message (`App::open_link`).
+/// "Open <title> in browser"); an http(s) link the browser (an external-link icon)
+/// (`App::open_link_expanded`; a link clicked in a message opens the panel instead).
 pub(crate) fn link_action(s: &App, k: &Kit, key: impl Into<String>, link: Option<&str>) -> Option<El> {
     let url = link.map(str::trim).filter(|l| !l.is_empty())?.to_string();
     let (icon, label, help) = if let Some(t) = crate::artifacts::parse_link(&url) {
@@ -1028,7 +1028,7 @@ pub(crate) fn link_action(s: &App, k: &Kit, key: impl Into<String>, link: Option
     } else {
         return None;
     };
-    Some(icon_action(icon, label, help).on_press(move |s: &mut App| s.open_link(&url)).build(k).key(key.into()))
+    Some(icon_action(icon, label, help).on_press(move |s: &mut App| s.open_link_expanded(&url)).build(k).key(key.into()))
 }
 
 /// Opacity of a card's icon actions at rest; 1 while the card is hovered or focused within.
@@ -2050,10 +2050,14 @@ mod tests {
         click(&mut rt, "feed-f6-card-link-n1");
         let t = rt.state.artifacts.panel.as_ref().and_then(|p| p.target.clone()).expect("the artifact panel opened");
         assert_eq!((t.captain_id.as_str(), t.id.as_str()), ("board", "checkout-flake"));
-        assert!(rt.find("feed-f6-card").is_some(), "the click is the icon's own: the card stays open");
+        assert!(rt.state.is_expanded(), "it opens expanded, not in the sidebar");
+        rt.frame(0.0);
+        assert!(rt.find("artifact-full").is_some(), "the full screen view shows");
+        assert!(rt.state.toggle_expanded() && rt.state.artifacts.panel.is_some(), "collapsing leaves it in the panel");
+        assert!(rt.state.feed.is_open("f6"), "the click is the icon's own: the card stays open");
         let mut rt = scene(crate::sample::feed);
         click(&mut rt, "need-board-n1-link");
-        assert!(rt.state.artifacts.panel.is_some(), "the pinned row's icon opens the panel too");
+        assert!(rt.state.is_expanded(), "the pinned row's icon opens it expanded too");
         let mut rt = scene(crate::sample::feed);
         click(&mut rt, "need-board-n2-link");
         assert_eq!(crate::links::take_opened(), ["https://github.com/acme/shop/pull/12"]);

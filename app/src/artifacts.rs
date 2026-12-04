@@ -242,6 +242,18 @@ impl App {
         }
     }
 
+    /// A needs-you item's link: an artifact opens expanded to the whole window (an HTML page
+    /// still goes to the browser, an image stays in the panel); anything else as `open_link`.
+    /// Esc or the exit button drop back to the panel, as after ⇧⌘F.
+    pub fn open_link_expanded(&mut self, url: &str) {
+        let Some(t) = parse_link(url) else { return crate::links::open(url) };
+        self.open_artifact(t);
+        if self.artifacts.panel.as_ref().is_some_and(crate::fullscreen::expandable) {
+            self.artifacts.full.restore = Some(0.0);
+            self.artifacts.full.on = true;
+        }
+    }
+
     /// Open an artifact (one version, or the latest): an HTML page in the browser, anything else
     /// in the panel. A page the app does not know yet as one finds out from `artifact.get` and
     /// then leaves the panel for the browser.
@@ -302,6 +314,10 @@ impl App {
         };
         let Some(panel) = s.artifacts.panel.as_mut() else { return };
         panel.kind = got.version.kind.clone();
+        if !crate::fullscreen::expandable(panel) {
+            // An image asked for expanded stays in the panel; the next document opens there too.
+            s.artifacts.full.on = false;
+        }
         // A page's source is never shown: the panel draws its preview.
         panel.text = if got.version.kind == "html" { None } else { got.text.clone() };
         panel.picture = picture;
