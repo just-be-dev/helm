@@ -22,7 +22,8 @@ use helm_vt::{Cell, Frame, Key as VtKey, Mods as VtMods, Rgb, Vt};
 use rune::{Color, El, GridRow, Key, KeyEvent, Span, TextStyle, Tx, grid};
 
 use crate::client::ToUi;
-use crate::pty::{Event, Pty};
+use crate::host::Remote as Pty;
+use crate::pty::Event;
 use crate::state::App;
 
 /// Rows while the program draws line by line, and on the alternate screen.
@@ -350,13 +351,6 @@ impl Terminal {
             p.stop();
         }
     }
-
-    /// The app is quitting.
-    pub fn hang_up(&self) {
-        if let Some(p) = &self.pty {
-            p.hang_up();
-        }
-    }
 }
 
 /// What a key press does.
@@ -420,15 +414,15 @@ struct Feed {
 #[derive(Debug)]
 pub struct Terminals {
     runs: HashMap<RunKey, Terminal>,
-    /// The quit confirmation is showing.
-    pub confirm_quit: bool,
     /// The columns the last laid-out terminal had: a new run starts at that width.
     pub cols: u16,
+    /// Runs the app could not re-attach to (not tried again).
+    unreachable: std::collections::HashSet<RunKey>,
 }
 
 impl Default for Terminals {
     fn default() -> Terminals {
-        Terminals { runs: HashMap::new(), confirm_quit: false, cols: COLS }
+        Terminals { runs: HashMap::new(), cols: COLS, unreachable: Default::default() }
     }
 }
 
@@ -452,29 +446,27 @@ impl Terminals {
         }
     }
 
-    /// How many commands are running in the app.
-    pub fn running(&self) -> usize {
-        self.runs.values().filter(|t| t.running()).count()
+    /// Whether to try attaching to `key`'s host: no terminal for it yet, and no failed try.
+    pub fn may_attach(&self, key: &RunKey) -> bool {
+        !self.runs.contains_key(key) && !self.unreachable.contains(key)
     }
 
-    pub fn hang_up_all(&self) {
-        for t in self.runs.values() {
-            t.hang_up();
-        }
+    pub fn unreachable(&mut self, key: RunKey) {
+        self.unreachable.insert(key);
     }
 }
 
-/// Starts `spec` in a PTY with a terminal for it; output and the exit come back through `to_ui`.
-pub fn start(spec: &crate::pty::Spec<'_>, key: RunKey, to_ui: ToUi<App>) -> Result<Terminal, String> {
+/// Where a run's output and exit go: the reader appends to a [`Feed`] and the UI thread drains it.
+fn on_event(key: RunKey, to_ui: ToUi<App>) -> impl Fn(Event) + Send + Sync + 'static {
     let feed = Arc::new(Feed { buf: Mutex::new(Vec::new()), posted: AtomicBool::new(false) });
-    let pty = crate::pty::spawn(spec, move |event| match event {
+    move |event| match event {
         Event::Output(bytes) => {
-            feed.buf.lock().unwrap().extend_from_slice(&bytes);
+            feed.buf.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&bytes);
             if !feed.posted.swap(true, Ordering::AcqRel) {
                 let (feed, key) = (feed.clone(), key.clone());
                 to_ui(Box::new(move |s: &mut App, _: &mut Tx| {
                     feed.posted.store(false, Ordering::Release);
-                    let bytes = std::mem::take(&mut *feed.buf.lock().unwrap());
+                    let bytes = std::mem::take(&mut *feed.buf.lock().unwrap_or_else(|e| e.into_inner()));
                     if let Some(t) = s.terminals.get_mut(&key) {
                         t.feed(&bytes);
                     }
@@ -490,14 +482,34 @@ pub fn start(spec: &crate::pty::Spec<'_>, key: RunKey, to_ui: ToUi<App>) -> Resu
                 s.refresh_status();
             }));
         }
-    })?;
+    }
+}
+
+/// The terminal over a run's host connection.
+fn over(pty: Pty, cols: u16, rows: u16) -> Terminal {
     let writer = pty.writer();
-    let vt = Vt::new(spec.size.0, spec.size.1, move |reply| {
+    let vt = Vt::new(cols, rows, move |reply| {
         if let Ok(mut w) = writer.lock() {
             let _ = std::io::Write::write_all(&mut *w, reply);
         }
     });
-    Ok(Terminal::with(vt, Some(pty), spec.size.0))
+    Terminal::with(vt, Some(pty), cols)
+}
+
+/// Starts `spec` under a PTY host (`host.rs`) with a terminal for it; output and the exit come
+/// back through `to_ui`.
+pub fn start(spec: &crate::pty::Spec<'_>, key: RunKey, to_ui: ToUi<App>) -> Result<Terminal, String> {
+    let pty = crate::host::launch(spec, on_event(key, to_ui))?;
+    Ok(over(pty, spec.size.0, spec.size.1))
+}
+
+/// Attaches to a run still going under its host (the app relaunched while it ran): the host
+/// replays what it printed so far, then streams.
+pub fn reattach(result_dir: &std::path::Path, key: RunKey, cols: u16, to_ui: ToUi<App>) -> Result<Terminal, String> {
+    let pty = crate::host::attach(result_dir, Arc::new(on_event(key, to_ui)))?;
+    // The command may have drawn for another width: tell it this card's.
+    pty.resize(cols, ROWS);
+    Ok(over(pty, cols, ROWS))
 }
 
 /// The terminal element for run `key`: the grid in its dark box, focused while it runs.
@@ -551,59 +563,6 @@ pub fn view(t: &Terminal, key: &RunKey, el_key: &str) -> El {
         );
     }
     boxed
-}
-
-impl App {
-    /// ⌘Q: quit, or ask first while a command runs in a card.
-    pub fn ask_quit(&mut self, tx: &mut Tx) {
-        if self.terminals.running() == 0 {
-            tx.quit();
-        } else {
-            self.terminals.confirm_quit = true;
-        }
-    }
-}
-
-/// "Quit while a command runs?" (from [`App::ask_quit`]).
-pub fn quit_sheet(s: &App, k: &rune_kit::Kit, layer: &mut Vec<El>) {
-    use rune_kit::{Button, ButtonVariant, ControlSize, Dialog};
-    if !s.terminals.confirm_quit {
-        return;
-    }
-    let n = s.terminals.running();
-    let what = if n == 1 { "A proposed command is still running".to_string() } else { format!("{n} proposed commands are still running") };
-    let buttons = rune::row()
-        .w_full()
-        .gap(8.0)
-        .px(16.0)
-        .pb(16.0)
-        .child(rune::el().grow(1.0))
-        .child(
-            Button::new("Keep running")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut App| s.terminals.confirm_quit = false)
-                .build(k)
-                .key("quit-keep"),
-        )
-        .child(
-            Button::new("Quit")
-                .variant(ButtonVariant::Danger)
-                .control_size(ControlSize::Regular)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                    s.terminals.confirm_quit = false;
-                    tx.quit();
-                })
-                .build(k)
-                .key("quit-anyway"),
-        );
-    Dialog::new("quit-confirm", "Quit Helm?")
-        .open(true)
-        .fit()
-        .width(420.0)
-        .description(format!("{what} in Helm. Quitting ends it, and its proposer hears it exited 129."))
-        .child(buttons)
-        .on_close(|s: &mut App| s.terminals.confirm_quit = false)
-        .build(k, layer);
 }
 
 #[cfg(test)]

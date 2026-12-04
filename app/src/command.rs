@@ -267,6 +267,37 @@ impl App {
         Ok(())
     }
 
+    /// Re-attaches to inline runs still going under their hosts (`host.rs`) that have no terminal
+    /// here: the app relaunched while they ran. Called when `status` arrives.
+    pub fn reattach_runs(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(to_ui) = self.client.as_ref().map(|c| c.to_ui()) else { return };
+        let mut going = Vec::new();
+        for d in self.captain_digests() {
+            for item in &d.digest.needs_you {
+                let Some(run) = item.command.as_ref().and_then(|c| c.run.as_ref()) else { continue };
+                let key = (d.captain_id.clone(), item.id.clone());
+                if run.inline && run.exit_code.is_none() && !run.lost && self.terminals.may_attach(&key) {
+                    going.push((key, Path::new(&run.result_dir).to_path_buf(), item.clone()));
+                }
+            }
+        }
+        for (key, dir, item) in going {
+            if !dir.join(crate::host::SOCKET).exists() {
+                continue;
+            }
+            match crate::terminal_view::reattach(&dir, key.clone(), self.terminals.cols, to_ui.clone()) {
+                Ok(mut t) => {
+                    t.item = Some(item);
+                    self.terminals.insert(key, t);
+                }
+                Err(_) => self.terminals.unreachable(key),
+            }
+        }
+    }
+
     /// Stop on a card whose command runs in the app.
     pub fn stop_inline(&mut self, captain_id: &str, item_id: &str) {
         if let Some(t) = self.terminals.get_mut(&(captain_id.to_string(), item_id.to_string())) {

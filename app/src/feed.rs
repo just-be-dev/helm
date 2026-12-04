@@ -1503,6 +1503,15 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     .build(k)
                     .key(format!("{key}-run")),
             );
+            let (c2, i2) = (cid.clone(), iid.clone());
+            acts = acts.child(
+                small_button("Open in terminal", ButtonVariant::Outline)
+                    .disabled(busy || offline)
+                    .help(format!("Run it in {} instead; the result still goes back", crate::run::terminal_name()))
+                    .on_press(move |s: &mut App| s.run_proposed(&c2, &i2, false))
+                    .build(k)
+                    .key(format!("{key}-external")),
+            );
         } else if let Some((mark, words, _)) = command::outcome(cmd) {
             acts = acts.child(ui::line(text(format!("{mark} {words}")).font(k.ty.small).color(k.c.text_accent)));
         }

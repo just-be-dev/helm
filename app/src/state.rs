@@ -575,6 +575,7 @@ impl App {
             s.status_loading = false;
             if let Ok(v) = reply {
                 s.status = Some(parse(v));
+                s.reattach_runs();
             }
             if std::mem::take(&mut s.status_again) {
                 s.refresh_status();
