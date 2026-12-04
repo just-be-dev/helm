@@ -33,7 +33,7 @@ import { formatRunLine } from "../../protocol/crew-models.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
-import { isNetworkError, networkErrorLine } from "../../protocol/network.ts";
+import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
@@ -48,6 +48,7 @@ import {
 	INTERRUPTED_CAPTAIN_NOTE,
 	INTERRUPTED_CREW_NOTE,
 	RESUME_AFTER_CANCELLED_RESTART_NOTE,
+	RESUME_AFTER_LOCK_NOTE,
 	RESUME_AFTER_NETWORK_NOTE,
 	RESUME_AFTER_RESTART_NOTE,
 	type ReportItem,
@@ -110,6 +111,11 @@ export interface SupervisorOptions {
 	 * row (the last one repeats). Default 0, 10 s, 30 s, 60 s, 120 s.
 	 */
 	networkResumeDelaysMs?: number[];
+	/**
+	 * Before retrying a run that failed on a held credential-store lock: the base delay; the actual
+	 * delay is jittered to between it and twice it. Default 2 s.
+	 */
+	lockRetryDelayMs?: number;
 	/** More environment for a captain's or crew thread's Pi process (the shell reaper's, `shells.ts`). */
 	childEnv?: (thread: Thread) => Record<string, string>;
 }
@@ -141,6 +147,12 @@ export const MAX_RESTART_WAKES = 2;
  * and its captain is told, as for any other failure (docs/DESIGN.md "Offline").
  */
 export const MAX_NETWORK_RESUMES = 5;
+
+/**
+ * Lock-retry limit: helm retries a run that failed because another Pi process held the
+ * credential-store lock at most this many times in a row; past it the thread goes to `error`.
+ */
+export const MAX_LOCK_RETRIES = 3;
 
 const NETWORK_RESUME_DELAYS_MS = [0, 10_000, 30_000, 60_000, 120_000];
 
@@ -224,6 +236,10 @@ class ThreadRunner {
 	reportFiles: string[] = [];
 	/** Waits out the backoff before resuming after a network error (the network is back). */
 	networkTimer: NodeJS.Timeout | undefined;
+	/** Waits out the jittered delay before retrying a run that hit a held credential-store lock. */
+	lockTimer: NodeJS.Timeout | undefined;
+	/** Lock retries in a row (in memory: a helmd restart starts over). */
+	lockRetries = 0;
 
 	constructor(id: string, pending: PendingState) {
 		this.id = id;
@@ -356,6 +372,7 @@ export class Supervisor {
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
 			billing: options.billing ?? defaultBilling(ctx),
 			networkResumeDelaysMs: options.networkResumeDelaysMs ?? NETWORK_RESUME_DELAYS_MS,
+			lockRetryDelayMs: options.lockRetryDelayMs ?? 2000,
 			childEnv: options.childEnv,
 		};
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
@@ -1497,10 +1514,18 @@ export class Supervisor {
 			settled?.errorMessage !== undefined &&
 			isNetworkError(settled.errorMessage) &&
 			(r.pending.networkResumes ?? 0) < MAX_NETWORK_RESUMES;
+		// The run failed because another Pi process held the credential-store lock: retry it shortly.
+		const lockWait =
+			!networkWait &&
+			!aborted &&
+			!this.closing &&
+			settled?.errorMessage !== undefined &&
+			isCredentialLockError(settled.errorMessage) &&
+			r.lockRetries < MAX_LOCK_RETRIES;
 		// This run answered its user messages (a shutdown that cut it short keeps them for the next start,
 		// and a run that resumes after a network error answers them then).
 		const paused = run.abortReason === "restart";
-		if (!r.run && !(this.closing && aborted) && !paused && !networkWait) this.setRunUserIds(r, undefined);
+		if (!r.run && !(this.closing && aborted) && !paused && !networkWait && !lockWait) this.setRunUserIds(r, undefined);
 		this.persist(r);
 
 		const newRun = r.run !== undefined;
@@ -1534,6 +1559,24 @@ export class Supervisor {
 			this.armIdleTimer(r);
 			return;
 		}
+		if (lockWait) {
+			// Same as a network wait: no report and no captain reply; the retry continues the turn.
+			if (!newRun) {
+				this.slots.release(r.id);
+				r.pending.inbox.unshift(...stranded);
+				if (run.reportFiles.length > 0) r.reportFiles.push(...run.reportFiles.splice(0));
+				if (thread.state !== "archived") this.retryAfterLock(r, settled?.errorMessage ?? "");
+				else this.persist(r);
+			}
+			this.armIdleTimer(r);
+			return;
+		}
+		let lockNote = "";
+		if (r.lockRetries > 0) {
+			if (settled?.errorMessage && isCredentialLockError(settled.errorMessage))
+				lockNote = ` (helm retried it ${r.lockRetries} times and stopped there; send it a message to continue)`;
+			r.lockRetries = 0;
+		}
 		if (r.pending.restartWakes) {
 			delete r.pending.restartWakes; // a run settled: the restart-wake limit starts over
 			this.persist(r);
@@ -1555,7 +1598,7 @@ export class Supervisor {
 			statePatch.error = this.timeoutMessage();
 		} else if (settled?.errorMessage && !settled.aborted) {
 			state = "error";
-			statePatch.error = settled.errorMessage + networkNote;
+			statePatch.error = settled.errorMessage + networkNote + lockNote;
 		} else if (r.ask) {
 			state = "needs_input";
 			statePatch.needs = r.ask;
@@ -2174,11 +2217,50 @@ export class Supervisor {
 		r.networkTimer = undefined;
 	}
 
+	// ------------------------------------------------------------ credential-store lock
+
+	/**
+	 * The thread's run failed because another Pi process held the credential-store lock (several
+	 * refreshing one OAuth token at once). Mark it `interrupted`, queue the retry note and start it
+	 * after a jittered delay, so the processes that collided do not collide again. Caller holds the lock.
+	 */
+	private retryAfterLock(r: ThreadRunner, error: string): void {
+		r.lockRetries += 1;
+		if (!r.pending.inbox.some((d) => d.lock)) {
+			const note: Delivery = {
+				text: RESUME_AFTER_LOCK_NOTE,
+				mode: "queue",
+				source: "system",
+				time: new Date().toISOString(),
+				lock: true,
+			};
+			r.pending.inbox.unshift(note, ...r.pending.deferred.splice(0));
+		}
+		this.persist(r);
+		const base = this.options.lockRetryDelayMs;
+		const delay = Math.round(base + Math.random() * base);
+		this.log.warn(
+			`${r.id}: run failed on a held credential-store lock (${networkErrorLine(error)}); retrying in ${delay} ms (attempt ${r.lockRetries} of ${MAX_LOCK_RETRIES})`,
+		);
+		this.updateThread(r.id, { state: "interrupted" });
+		if (r.lockTimer) clearTimeout(r.lockTimer);
+		r.lockTimer = setTimeout(() => {
+			r.lockTimer = undefined;
+			if (this.closing) return;
+			this.background(r, "retry after a held credential-store lock", async () => void (await this.drainLocked(r)));
+		}, delay);
+		r.lockTimer.unref?.();
+	}
+
 	/** A stop, release or hold ends a wait for the network: nothing resumes by itself. */
 	private cancelNetworkWait(r: ThreadRunner): void {
 		this.clearNetworkTimer(r);
+		// Nor does a pending credential-lock retry.
+		if (r.lockTimer) clearTimeout(r.lockTimer);
+		r.lockTimer = undefined;
+		r.lockRetries = 0;
 		const before = r.pending.inbox.length;
-		r.pending.inbox = r.pending.inbox.filter((d) => !d.network);
+		r.pending.inbox = r.pending.inbox.filter((d) => !d.network && !d.lock);
 		const thread = this.ctx.store.getThread(r.id);
 		if (thread?.waitingForNetwork) this.updateThread(r.id, { waitingForNetwork: undefined, networkError: undefined });
 		if (before !== r.pending.inbox.length || r.pending.networkResumes) {

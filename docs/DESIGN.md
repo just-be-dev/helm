@@ -1287,6 +1287,16 @@ When the host loses its connection, Helm waits for it instead of failing every c
   wait. The app, `/helm`, the dashboard and the header widget show the state as "waiting for
   network" (`CaptainDigest.captainWaitingForNetwork` for a captain's own thread), muted, not as
   trouble.
+- **Held credential-store lock** (`isCredentialLockError`, `src/protocol/network.ts`): Pi
+  takes a file lock on its auth store to refresh a subscription OAuth token; when several Pi
+  processes refresh at once, one fails with "Credential store modify failed for … Lock file is
+  already being held" (proper-lockfile `ELOCKED`). This is not a network error. The supervisor
+  puts the thread `interrupted`, queues a `lock: true` resume note (`RESUME_AFTER_LOCK_NOTE`) and
+  starts it after a jittered delay (`lockRetryDelayMs`, default 2 s, so 2–4 s), so the colliding
+  processes do not collide again. A failed attempt sends no crew report and no captain reply.
+  After `MAX_LOCK_RETRIES` (3) in a row the thread goes to `error` with a note saying so, and the
+  captain gets the one report. The count is in memory only; a clean settle, stop, release or hold
+  resets it.
 - **Dispatch** (`DispatchOffline`, `src/extension/dispatch/offline.ts`): when the Dispatch model's
   run fails on the network, Dispatch reports it to helmd and replaces the red error with a
   status line (`OFFLINE_TEXT`, in the terminal footer and in the app, which shows the failed
