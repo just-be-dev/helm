@@ -2,8 +2,10 @@
  * The user's comments on an artifact (docs/DESIGN.md "Artifacts", Comments):
  * `drive/artifacts/<id>/comments.json`, `{ comments: ArtifactComment[] }` oldest first. Drafts
  * until sent, then kept with `sentAt` and `sentTo`. A question (`kind: "question"`) keeps its
- * side thread in `replies`: the agents' answers and the user's follow-ups. Files from before
- * questions have neither field: their comments are revision comments. helmd is the only writer.
+ * side thread in `replies`: the agents' answers and the user's follow-ups. An answer may carry a
+ * proposed change (`proposal`); accepting it adds a draft revision comment (`proposedIn` names
+ * the question and reply). Files from before questions have none of these fields: their comments
+ * are revision comments, their replies propose nothing. helmd is the only writer.
  */
 
 import { join } from "node:path";
@@ -16,6 +18,8 @@ import {
 	type ArtifactCommentKind,
 	type ArtifactCommentReply,
 	type ArtifactCommentTarget,
+	ARTIFACT_PROPOSAL_ACTIONS,
+	type ArtifactReplyProposal,
 } from "../protocol/artifacts.ts";
 import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
 import { artifactDir } from "./artifacts.ts";
@@ -170,8 +174,20 @@ export function deleteComment(cp: CaptainPaths, artifactId: string, commentId: s
 	const comments = readComments(cp, artifactId);
 	const at = comments.findIndex((x) => x.id === commentId);
 	if (at < 0) return false;
-	if (comments[at]?.sentAt) throw invalidState(`comment ${commentId} was sent; it stays`);
+	const gone = comments[at] as ArtifactComment;
+	if (gone.sentAt) throw invalidState(`comment ${commentId} was sent; it stays`);
 	comments.splice(at, 1);
+	// A draft made from a proposed change: the proposal is open again.
+	const from = gone.proposedIn;
+	if (from) {
+		const qi = comments.findIndex((x) => x.id === from.commentId);
+		const q = comments[qi];
+		const replies = q?.replies?.map((r) => {
+			if (r.id !== from.replyId || r.proposal?.commentId !== commentId) return r;
+			return { ...r, proposal: { text: r.proposal.text } };
+		});
+		if (q && replies) comments[qi] = { ...q, replies };
+	}
 	writeComments(cp, artifactId, comments);
 	return true;
 }
@@ -232,19 +248,28 @@ export function checkReplyText(value: unknown): string {
 	return checkString(value, "text", ARTIFACT_COMMENT_LIMITS.maxReplyChars, true).trim();
 }
 
+/** A proposed change's text (or the user's note on it): absent or blank is none. */
+function checkProposalText(value: unknown, name: string): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	const text = checkString(value, name, ARTIFACT_COMMENT_LIMITS.maxProposalChars, false).trim();
+	return text || undefined;
+}
+
 /**
  * Add a reply to a sent question (`openQuestion` must allow it): an agent's answer (`author` its
- * thread id) or the user's follow-up (`author: "user"`, with where it was sent).
+ * thread id, with the change it proposes, if any) or the user's follow-up (`author: "user"`, with
+ * where it was sent).
  */
 export function addReply(
 	cp: CaptainPaths,
 	artifactId: string,
 	commentId: string,
-	input: { author: string; text: string; sentTo?: ArtifactCommentTarget },
+	input: { author: string; text: string; sentTo?: ArtifactCommentTarget; proposal?: unknown },
 	now = new Date(),
 ): { comment: ArtifactComment; reply: ArtifactCommentReply } {
 	openQuestion(cp, artifactId, commentId);
 	const text = checkReplyText(input.text);
+	const proposal = checkProposalText(input.proposal, "proposal");
 	const comments = readComments(cp, artifactId);
 	const at = comments.findIndex((x) => x.id === commentId);
 	const old = comments[at] as ArtifactComment;
@@ -256,8 +281,81 @@ export function addReply(
 		at: now.toISOString(),
 	};
 	if (input.sentTo) reply.sentTo = input.sentTo;
+	if (proposal) reply.proposal = { text: proposal };
 	const comment: ArtifactComment = { ...old, replies: [...replies, reply], updatedAt: reply.at };
 	comments[at] = comment;
 	writeComments(cp, artifactId, comments);
 	return { comment, reply };
+}
+
+/**
+ * Accept or dismiss the change a reply proposes (`artifact.resolveProposal`). Accept adds a draft
+ * revision comment on the question's version and passage, written as the user's: the proposal
+ * (or `text`, the user's edit of it), then `note`. Only an open proposal on a question resolves.
+ */
+export function resolveProposal(
+	cp: CaptainPaths,
+	artifact: Artifact,
+	input: { commentId: unknown; replyId: unknown; action: unknown; text?: unknown; note?: unknown },
+	now = new Date(),
+): { comment: ArtifactComment; draft?: ArtifactComment } {
+	const { commentId, replyId, action } = input;
+	if (typeof commentId !== "string" || !commentId) throw invalidParams("commentId is required");
+	if (typeof replyId !== "string" || !replyId) throw invalidParams("replyId is required");
+	if (typeof action !== "string" || !(ARTIFACT_PROPOSAL_ACTIONS as readonly string[]).includes(action))
+		throw invalidParams(`action must be one of ${ARTIFACT_PROPOSAL_ACTIONS.join(", ")}`);
+	const comments = readComments(cp, artifact.id);
+	const at = comments.findIndex((x) => x.id === commentId);
+	const question = comments[at];
+	if (!question) throw notFound(`comment ${commentId} on artifact ${artifact.id}`);
+	if (!isQuestion(question)) throw invalidState(`comment ${commentId} is not a question`);
+	const replies = question.replies ?? [];
+	const ri = replies.findIndex((r) => r.id === replyId);
+	const reply = replies[ri];
+	if (!reply) throw notFound(`reply ${replyId} on question ${commentId}`);
+	if (!reply.proposal) throw invalidState(`reply ${replyId} proposes no change`);
+	if (reply.proposal.state)
+		throw invalidState(`the change reply ${replyId} proposes was already ${reply.proposal.state}`);
+	const time = now.toISOString();
+	const proposal: ArtifactReplyProposal = { text: reply.proposal.text, resolvedAt: time };
+	let draft: ArtifactComment | undefined;
+	if (action === "accept") {
+		const body = checkProposalText(input.text, "text") ?? reply.proposal.text;
+		const note = checkProposalText(input.note, "note");
+		const text = note ? `${body}\n\n${note}` : body;
+		if (text.length > ARTIFACT_COMMENT_LIMITS.maxTextChars)
+			throw invalidParams(`the comment is longer than ${ARTIFACT_COMMENT_LIMITS.maxTextChars} characters`);
+		if (comments.length >= ARTIFACT_COMMENT_LIMITS.maxComments)
+			throw new HelmError(
+				ErrorCode.LimitReached,
+				`artifact ${artifact.id} has ${ARTIFACT_COMMENT_LIMITS.maxComments} comments`,
+			);
+		const id = uniqueId(comments, `${commentId}-${replyId}`.slice(0, ARTIFACT_COMMENT_LIMITS.maxIdChars - 4));
+		draft = {
+			id,
+			version: question.version,
+			text,
+			createdAt: time,
+			updatedAt: time,
+			proposedIn: { commentId, replyId },
+		};
+		if (question.anchor) draft.anchor = question.anchor;
+		proposal.state = "accepted";
+		proposal.commentId = id;
+		comments.push(draft);
+	} else {
+		proposal.state = "dismissed";
+	}
+	const updated = replies.map((r, i) => (i === ri ? { ...r, proposal } : r));
+	const comment: ArtifactComment = { ...question, replies: updated, updatedAt: time };
+	comments[at] = comment;
+	writeComments(cp, artifact.id, comments);
+	return draft ? { comment, draft } : { comment };
+}
+
+/** `base`, or `base-2`, `base-3`… : the first id no comment has. */
+function uniqueId(comments: readonly ArtifactComment[], base: string): string {
+	const taken = new Set(comments.map((c) => c.id));
+	if (!taken.has(base)) return base;
+	for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }

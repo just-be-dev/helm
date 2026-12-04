@@ -7552,6 +7552,34 @@
 				"question"
 			]
 		},
+		"ArtifactProposalState": {
+			"type": "string",
+			"enum": [
+				"accepted",
+				"dismissed"
+			]
+		},
+		"ArtifactReplyProposal": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/ArtifactProposalState"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"resolvedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactCommentReply": {
 			"type": "object",
 			"properties": {
@@ -7569,6 +7597,9 @@
 				},
 				"sentTo": {
 					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"proposal": {
+					"$ref": "#/$defs/ArtifactReplyProposal"
 				}
 			},
 			"required": [
@@ -7576,6 +7607,22 @@
 				"author",
 				"text",
 				"at"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCommentSource": {
+			"type": "object",
+			"properties": {
+				"commentId": {
+					"type": "string"
+				},
+				"replyId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"commentId",
+				"replyId"
 			],
 			"additionalProperties": true
 		},
@@ -7614,6 +7661,9 @@
 					"items": {
 						"$ref": "#/$defs/ArtifactCommentReply"
 					}
+				},
+				"proposedIn": {
+					"$ref": "#/$defs/ArtifactCommentSource"
 				}
 			},
 			"required": [
@@ -8019,6 +8069,9 @@
 				},
 				"text": {
 					"type": "string"
+				},
+				"proposal": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -8041,6 +8094,59 @@
 			"required": [
 				"comment",
 				"reply"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactResolveProposalParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"replyId": {
+					"type": "string"
+				},
+				"action": {
+					"type": "string",
+					"enum": [
+						"accept",
+						"dismiss"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id",
+				"commentId",
+				"replyId",
+				"action"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactResolveProposalResult": {
+			"type": "object",
+			"properties": {
+				"comment": {
+					"$ref": "#/$defs/ArtifactComment"
+				},
+				"draft": {
+					"$ref": "#/$defs/ArtifactComment"
+				}
+			},
+			"required": [
+				"comment"
 			],
 			"additionalProperties": true
 		},
@@ -9671,6 +9777,22 @@
 					],
 					"additionalProperties": true
 				},
+				"artifact.resolveProposal": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactResolveProposalParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactResolveProposalResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -9800,6 +9922,7 @@
 				"artifact.decide",
 				"artifact.followUp",
 				"artifact.reply",
+				"artifact.resolveProposal",
 				"output.add",
 				"output.list"
 			],

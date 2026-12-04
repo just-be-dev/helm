@@ -524,7 +524,13 @@ fn a_follow_up_waits_for_its_answer() {
     let mut stored = q.clone();
     stored.replies.pop();
     for (id, author, text) in [("r4", "user", "Who sets data-ready?"), ("r5", "board-3", "The form, once the token is in.")] {
-        stored.replies.push(ArtifactCommentReply { id: id.into(), author: author.into(), text: text.into(), at: "2026-11-24T18:40:00Z".into() });
+        stored.replies.push(ArtifactCommentReply {
+            id: id.into(),
+            author: author.into(),
+            text: text.into(),
+            at: "2026-11-24T18:40:00Z".into(),
+            ..Default::default()
+        });
     }
     rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.current = None);
     let event: HelmEvent = serde_json::from_value(json!({
@@ -553,4 +559,122 @@ fn counts_name_comments_and_questions() {
     assert_eq!(counted([c(None), c(Some("comment"))].iter()), "2 comments");
     assert_eq!(counted([c(Some("question"))].iter()), "1 question");
     assert_eq!(counted([c(None), c(Some("question")), c(Some("question"))].iter()), "1 comment and 2 questions");
+}
+
+// ---------------------------------------------------------------- proposed changes
+
+/// Run the oldest call the app made without a client with `reply`; its method and params.
+fn answer_call(rt: &mut Runtime<App>, reply: crate::client::Reply) -> (String, serde_json::Value) {
+    let (method, params, done) = rt.state.calls.borrow_mut().remove(0);
+    rt.update(move |s, tx| done(s, tx, reply));
+    settle(rt);
+    (method, params)
+}
+
+fn question(rt: &Runtime<App>) -> ArtifactComment {
+    notes(rt).comments.iter().find(|c| c.id == "q1").cloned().unwrap()
+}
+
+/// The answer's proposed change shows under it with Accept, Edit and Dismiss; Accept asks helmd
+/// for a draft on the question's passage, which then waits in the drafts and goes with Send.
+#[test]
+fn accepting_a_proposal_adds_a_draft_sent_with_the_next_send() {
+    let mut rt = question_app();
+    for key in ["comment-q1-proposal-r3", "comment-q1-proposal-r3-accept", "comment-q1-proposal-r3-edit", "comment-q1-proposal-r3-dismiss"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    let drafts_before = notes(&rt).drafts().count();
+    rt.update(|s, _| s.proposal_resolve("q1", "r3", true));
+    rt.update(|s, _| s.proposal_resolve("q1", "r3", true));
+    assert_eq!(rt.state.calls.borrow().len(), 1, "one accept at a time");
+    // helmd's answer: the question with its proposal accepted, and the draft.
+    let q = question(&rt);
+    let mut stored = q.clone();
+    let pr = stored.replies[2].proposal.as_mut().unwrap();
+    pr.state = Some("accepted".into());
+    pr.comment_id = Some("q1-r3".into());
+    let reply = json!({
+        "comment": {
+            "id": "q1", "version": 3, "kind": "question", "text": q.text, "createdAt": q.created_at, "updatedAt": q.updated_at,
+            "sentAt": q.sent_at, "anchor": q.anchor,
+            "replies": stored.replies.iter().map(|r| {
+                let mut v = json!({ "id": r.id, "author": r.author, "text": r.text, "at": r.at });
+                if let Some(p) = &r.proposal {
+                    v["proposal"] = json!({ "text": p.text, "state": p.state, "commentId": p.comment_id });
+                }
+                v
+            }).collect::<Vec<_>>(),
+        },
+        "draft": { "id": "q1-r3", "version": 3, "text": stored.replies[2].proposal.as_ref().unwrap().text, "anchor": q.anchor,
+                   "createdAt": "t", "updatedAt": "t", "proposedIn": { "commentId": "q1", "replyId": "r3" } },
+    });
+    let (method, params) = answer_call(&mut rt, Ok(reply));
+    assert_eq!(method, "artifact.resolveProposal");
+    assert_eq!(params["action"], "accept");
+    assert_eq!((params["commentId"].as_str(), params["replyId"].as_str()), (Some("q1"), Some("r3")));
+    assert!(params.get("text").is_none() && params.get("note").is_none(), "accepted as written");
+    let n = notes(&rt);
+    assert_eq!(n.drafts().count(), drafts_before + 1);
+    let draft = n.comments.iter().find(|c| c.id == "q1-r3").unwrap();
+    assert_eq!(draft.anchor, q.anchor, "on the question's passage");
+    assert!(draft.sent_at.is_none() && !draft.is_question());
+    assert!(rt.find("comment-q1-proposal-r3-accept").is_none(), "no more buttons");
+    assert!(rt.find("comment-q1-proposal-r3-state").is_some(), "Accepted · in your drafts");
+    assert!(rt.find("comment-q1-r3-tag").is_some(), "the draft says where it came from");
+
+    // Send: the draft goes with the others, in one artifact.sendComments.
+    rt.update(|s, _| s.comments_send());
+    let (method, params) = answer_call(&mut rt, Err(crate::client::RpcError { code: -1, message: "offline".into() }));
+    assert_eq!(method, "artifact.sendComments");
+    let ids: Vec<&str> = params["commentIds"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    assert!(ids.contains(&"q1-r3"), "{ids:?}");
+}
+
+/// Dismiss resolves the proposal (no draft); Edit sends the edited text and the note.
+#[test]
+fn a_proposal_dismisses_or_is_edited_first() {
+    let mut rt = question_app();
+    rt.update(|s, _| s.proposal_edit_start("q1", "r3"));
+    settle(&mut rt);
+    assert!(rt.find(PROPOSAL_INPUT_KEY).is_some() && rt.find(PROPOSAL_NOTE_KEY).is_some());
+    rt.update(|s, _| {
+        let e = s.artifacts.panel.as_mut().unwrap().notes.proposal_edit.as_mut().unwrap();
+        e.field = TextEdit::new("Set data-ready on the form.");
+        e.note = TextEdit::new("Keep the load wait as a fallback.");
+    });
+    rt.update(|s, _| s.proposal_resolve("q1", "r3", true));
+    let (_, params) = answer_call(&mut rt, Err(crate::client::RpcError { code: -1, message: "nope".into() }));
+    assert_eq!(params["text"], "Set data-ready on the form.");
+    assert_eq!(params["note"], "Keep the load wait as a fallback.");
+    assert!(notes(&rt).proposal_edit.is_some(), "a refusal keeps the edit");
+    assert_eq!(notes(&rt).error.as_deref(), Some("nope"));
+
+    rt.update(|s, _| s.proposal_edit_cancel());
+    rt.update(|s, _| s.proposal_resolve("q1", "r3", false));
+    let q = question(&rt);
+    let mut replies: Vec<serde_json::Value> =
+        q.replies.iter().map(|r| json!({ "id": r.id, "author": r.author, "text": r.text, "at": r.at })).collect();
+    replies[2]["proposal"] = json!({ "text": "x", "state": "dismissed", "resolvedAt": "t" });
+    let reply = json!({ "comment": { "id": "q1", "version": 3, "kind": "question", "text": q.text, "createdAt": "t", "updatedAt": "t",
+                                     "sentAt": q.sent_at, "anchor": q.anchor, "replies": replies } });
+    let drafts = notes(&rt).drafts().count();
+    let (_, params) = answer_call(&mut rt, Ok(reply));
+    assert_eq!(params["action"], "dismiss");
+    assert_eq!(notes(&rt).drafts().count(), drafts, "no draft");
+    assert_eq!(question(&rt).replies[2].proposal.as_ref().unwrap().state.as_deref(), Some("dismissed"));
+    assert!(rt.find("comment-q1-proposal-r3-dismiss").is_none());
+    assert!(rt.find("comment-q1-proposal-r3-state").is_some(), "Dismissed");
+}
+
+/// Replies from before proposals (no `proposal`) parse and show no box.
+#[test]
+fn old_replies_propose_nothing() {
+    let c: ArtifactComment = serde_json::from_value(json!({
+        "id": "q", "version": 1, "text": "Why?", "createdAt": "t", "updatedAt": "t", "kind": "question", "sentAt": "t",
+        "replies": [{ "id": "r1", "author": "board-3", "text": "Because.", "at": "t" }],
+    }))
+    .unwrap();
+    assert!(c.replies[0].proposal.is_none() && c.proposed_in.is_none());
+    let rt = question_app();
+    assert!(rt.find("comment-q1-proposal-r1").is_none(), "r1 proposes nothing");
 }

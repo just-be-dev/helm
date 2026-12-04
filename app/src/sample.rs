@@ -1514,6 +1514,7 @@ pub fn artifact_question(s: &mut App) {
         author: author.into(),
         text: text.into(),
         at: at.into(),
+        proposal: None,
     };
     let to = Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None });
     let p = s.artifacts.panel.as_mut().unwrap();
@@ -1522,7 +1523,7 @@ pub fn artifact_question(s: &mut App) {
     p.notes.comments.push(crate::protocol::ArtifactComment {
         id: "q1".into(),
         version: 3,
-        anchor: Some(at("Wait for the iframe's `load` event")),
+        anchor: Some(at("before the iframe's `load` event")),
         text: "Why the load event and not a token check?".into(),
         created_at: "2026-11-24T18:10:00Z".into(),
         updated_at: "2026-11-24T18:31:00Z".into(),
@@ -1537,13 +1538,16 @@ pub fn artifact_question(s: &mut App) {
                 "2026-11-24T18:14:00Z",
             ),
             reply("r2", "user", "Could the page expose a ready flag instead?", "2026-11-24T18:25:00Z"),
-            reply(
-                "r3",
-                "board-3",
-                "Yes: `data-ready` on the form. That is a change to the page, so leave a comment if you want it.",
-                "2026-11-24T18:31:00Z",
-            ),
+            crate::protocol::ArtifactCommentReply {
+                proposal: Some(crate::protocol::ArtifactReplyProposal {
+                    text: "- Set `data-ready` on the form once the token is in\n- Wait for `[data-ready]` instead of the iframe's `load` event"
+                        .into(),
+                    ..Default::default()
+                }),
+                ..reply("r3", "board-3", "Yes: `data-ready` on the form. That is a change to the page; I put it below.", "2026-11-24T18:31:00Z")
+            },
         ],
+        ..Default::default()
     });
     p.notes.comments.push(crate::protocol::ArtifactComment {
         id: "q2".into(),
@@ -1556,6 +1560,7 @@ pub fn artifact_question(s: &mut App) {
         sent_to: to,
         kind: Some("question".into()),
         replies: Vec::new(),
+        ..Default::default()
     });
     p.notes.unread = vec!["q1".into()];
 }

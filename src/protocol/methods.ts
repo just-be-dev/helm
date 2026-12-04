@@ -48,6 +48,8 @@ import {
 	ArtifactPublishResult,
 	ArtifactReplyParams,
 	ArtifactReplyResult,
+	ArtifactResolveProposalParams,
+	ArtifactResolveProposalResult,
 	ArtifactSaveCommentParams,
 	ArtifactSaveCommentResult,
 	ArtifactSendCommentsParams,
@@ -1585,6 +1587,10 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactReplyParams,
 		result: ArtifactReplyResult,
 	}),
+	"artifact.resolveProposal": Schema.Struct({
+		params: ArtifactResolveProposalParams,
+		result: ArtifactResolveProposalResult,
+	}),
 	"output.add": Schema.Struct({
 		params: OutputAddParams,
 		result: OutputAddResult,
@@ -1753,6 +1759,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// The user's follow-up on a question; an agent's answer to one (its own captain's artifacts).
 	"artifact.followUp": USER,
 	"artifact.reply": ["cli", "captain", "crew"],
+	// The user accepts (a draft comment) or dismisses the change an answer proposes.
+	"artifact.resolveProposal": USER,
 	"output.add": ["cli", "captain", "crew"],
 	"output.list": ALL,
 };

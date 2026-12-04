@@ -966,6 +966,20 @@ user's pick wins).
   the user spoke last, and a "Follow up" field. A new answer marks the card ("New answer") until
   it is pressed. A question asked on the shown version sits beside its passage; older ones fold
   under "Earlier" with the sent comments.
+- **Proposed changes.** When an answer suggests a change, the agent puts it in `artifact_reply`'s
+  `proposal` (one short paragraph or a list, markdown, at most 4,000 characters) instead of asking
+  the user to leave a comment. The panel shows it under the answer as a "Proposed change" box with
+  **Accept**, **Edit** (change the text and add a note first) and **Dismiss**.
+  `artifact.resolveProposal { captainId, id, commentId, replyId, action: "accept" | "dismiss",
+  text?, note? }` (user only) resolves it. Accept adds a draft comment (a revision comment, the
+  user's, `proposedIn: { commentId, replyId }`) on the question's passage and version, with the
+  proposal's text, or `text` when edited, and the note after a blank line. It goes with the next
+  "Send" like any draft, batched with the other drafts and decisions rather than sent at once,
+  and its message says it is a change the agent proposed and the user accepted. Dismiss only
+  marks it. The reply keeps `proposal: { text, state?: "accepted" | "dismissed", commentId?,
+  resolvedAt? }` (no `state` while open; `commentId` is the draft). Each proposal resolves once;
+  deleting its draft before Send opens it again. Replies without `proposal` (older files) propose
+  nothing.
 - **Storage.** `drive/artifacts/<id>/comments.json`, written by helmd only. `ArtifactComment.kind`
   is `"comment"` (the default; older files have none) or `"question"`; a question keeps
   `replies: [{ id, author, text, at, sentTo? }]`, where `author` is `"user"` or the answering
@@ -976,7 +990,7 @@ user's pick wins).
   publish"). A follow-up (`artifact.followUp { captainId, id, commentId, text }`, user only)
   stores the user's reply and sends a message quoting the passage, the question and the
   exchange so far, so the agent has the context even after a compaction.
-- **`artifact_reply`** (captain and crew): `{ artifactId, commentId, text }` → `artifact.reply`,
+- **`artifact_reply`** (captain and crew): `{ artifactId, commentId, text, proposal? }` → `artifact.reply`,
   which appends the answer to a sent question and changes nothing else (no version, no digest
   item, no needs-you). Both methods publish `artifact.comment { captainId, artifactId, threadId?,
   comment }`; the panel showing that artifact takes the comment as stored.

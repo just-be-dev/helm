@@ -2087,6 +2087,13 @@ again marked as a change. When the next version changes a block so your answer n
 its card asks you to confirm again; when the author has written the decision down (`settled:`),
 the card shows it as settled.
 
+**Questions and proposed changes.** In a document's panel, a comment ending in "?" is sent as a
+question at once and answered under it, without a new version. When the answer suggests a change,
+the agent attaches it as a **Proposed change** box under its answer: **Accept** adds it to your
+drafts as your comment on the same passage (it says "Proposed change, accepted"), **Edit** lets you
+reword it or add a note first, and **Dismiss** drops it. An accepted change waits with your other
+drafts and goes with the next "Send"; delete the draft before then and the box offers Accept again.
+
 **Annotating the app.** To tell Helm what to change in its own UI, press the pen in the toolbar
 (every view has it; its tooltip says *Annotate UI (⇧⌘A)*), ⇧⌘A, or View › Annotate UI. While
 **picking**, the element under the pointer is outlined: click to pick it (or drag for a free

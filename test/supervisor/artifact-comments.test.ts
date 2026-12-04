@@ -247,4 +247,137 @@ describe("supervisor: artifact comments", () => {
 			(e) => code(e) === ErrorCode.InvalidState,
 		);
 	});
+
+	it("a proposed change: stored with the answer, accepted into the drafts on the question's passage, delivered on Send", async () => {
+		const { h, world, crewId, crew } = await setup();
+		const base = { captainId: "board", id: "plan" };
+		await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "q1", version: 1, anchor, text: "Why the app?", kind: "question" },
+		});
+		await h.client.request("artifact.sendComments", { ...base, commentIds: ["q1"] });
+		await waitFor(() =>
+			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user asked a question")),
+		);
+		const tool = artifactReply({ client: async () => crew });
+		const answered = await tool.execute(
+			"call-1",
+			{ id: "plan", commentId: "q1", text: "It is local.", proposal: "- Say drafts live in helmd\n- Add a diagram" },
+			undefined,
+			undefined,
+			// SAFETY: the tool reads nothing from Pi's context.
+			{} as never,
+		);
+		const first = answered.content[0];
+		assert.match(first?.type === "text" ? first.text : "", /with your proposed change/);
+		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === crewId);
+		assert.deepEqual(ev.comment.replies?.[0]?.proposal, { text: "- Say drafts live in helmd\n- Add a diagram" });
+		await crew.request("artifact.reply", {
+			id: "plan",
+			commentId: "q1",
+			text: "Or not.",
+			proposal: "Drop the section.",
+		});
+		await crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "No change.", proposal: "  " });
+
+		let { comments } = await h.client.request("artifact.comments", base);
+		const replies = comments.find((c) => c.id === "q1")?.replies ?? [];
+		assert.deepEqual(
+			replies.map((r) => r.proposal?.text),
+			["- Say drafts live in helmd\n- Add a diagram", "Drop the section.", undefined],
+			"stored with its reply; a blank proposal is none",
+		);
+		await assert.rejects(
+			crew.request("artifact.resolveProposal", { ...base, commentId: "q1", replyId: "r1", action: "accept" }),
+			(e) => code(e) === ErrorCode.Forbidden,
+			"only the user accepts",
+		);
+		await assert.rejects(
+			h.client.request("artifact.resolveProposal", { ...base, commentId: "q1", replyId: "r3", action: "accept" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"r3 proposes nothing",
+		);
+
+		const accepted = await h.client.request("artifact.resolveProposal", {
+			...base,
+			commentId: "q1",
+			replyId: "r1",
+			action: "accept",
+			note: "Keep it short.",
+		});
+		const draft = accepted.draft;
+		assert.ok(draft);
+		assert.equal(draft.sentAt, undefined, "a draft, not sent");
+		assert.equal(draft.kind, undefined, "a revision comment");
+		assert.equal(draft.version, 1);
+		assert.deepEqual(draft.anchor, comments.find((c) => c.id === "q1")?.anchor, "on the question's passage");
+		assert.equal(draft.text, "- Say drafts live in helmd\n- Add a diagram\n\nKeep it short.");
+		assert.deepEqual(draft.proposedIn, { commentId: "q1", replyId: "r1" });
+		assert.equal(accepted.comment.replies?.[0]?.proposal?.state, "accepted");
+		assert.equal(accepted.comment.replies?.[0]?.proposal?.commentId, draft.id);
+		await h.event("artifact.comment", (e) => e.comment.replies?.[0]?.proposal?.state === "accepted");
+		await assert.rejects(
+			h.client.request("artifact.resolveProposal", { ...base, commentId: "q1", replyId: "r1", action: "dismiss" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"resolved once",
+		);
+
+		const dismissed = await h.client.request("artifact.resolveProposal", {
+			...base,
+			commentId: "q1",
+			replyId: "r2",
+			action: "dismiss",
+		});
+		assert.equal(dismissed.draft, undefined);
+		assert.equal(dismissed.comment.replies?.[1]?.proposal?.state, "dismissed");
+		assert.ok(dismissed.comment.replies?.[1]?.proposal?.resolvedAt);
+
+		// The accepted draft goes with the next Send, through the usual comment route.
+		const sent = await h.client.request("artifact.sendComments", base);
+		assert.deepEqual(
+			sent.sent.map((c) => c.id),
+			[draft.id],
+		);
+		assert.deepEqual(sent.to, { threadId: crewId, captainId: "board" });
+		const got = await waitFor(() =>
+			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user left a comment")),
+		);
+		assert.match(got.text, /A change you proposed in your answer to question `q1`, accepted by the user, on v1/);
+		assert.match(got.text, /> Drafts live in the app\./);
+		assert.match(got.text, /Say drafts live in helmd/);
+		assert.match(got.text, /Keep it short\./);
+		assert.match(got.text, /publish the new version with artifact_publish/);
+		({ comments } = await h.client.request("artifact.comments", base));
+		assert.ok(comments.find((c) => c.id === draft.id)?.sentAt);
+	});
+
+	it("deleting an accepted proposal's draft opens the proposal again", async () => {
+		const { h, crew } = await setup();
+		const base = { captainId: "board", id: "plan" };
+		await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "q1", version: 1, text: "Shorter?", kind: "question" },
+		});
+		await h.client.request("artifact.sendComments", { ...base, commentIds: ["q1"] });
+		await crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "Yes.", proposal: "Cut the intro." });
+		const { draft } = await h.client.request("artifact.resolveProposal", {
+			...base,
+			commentId: "q1",
+			replyId: "r1",
+			action: "accept",
+			text: "Cut the intro and the outro.",
+		});
+		assert.equal(draft?.text, "Cut the intro and the outro.", "the user's edit");
+		assert.equal(draft?.anchor, undefined, "a whole-document question gives a whole-document comment");
+		await h.client.request("artifact.deleteComment", { ...base, commentId: draft?.id ?? "" });
+		const { comments } = await h.client.request("artifact.comments", base);
+		assert.deepEqual(comments.find((c) => c.id === "q1")?.replies?.[0]?.proposal, { text: "Cut the intro." });
+		const again = await h.client.request("artifact.resolveProposal", {
+			...base,
+			commentId: "q1",
+			replyId: "r1",
+			action: "accept",
+		});
+		assert.equal(again.draft?.text, "Cut the intro.");
+	});
 });
