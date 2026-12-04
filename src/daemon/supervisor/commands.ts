@@ -2,8 +2,9 @@
  * Proposed commands (DESIGN.md "Proposed commands"): a captain or crew thread proposes a shell
  * command (`command.propose`); it shows as a needs-you item with `command` (a command card with
  * Run, Copy, Decline). Nothing runs until the user clicks Run in the Helm app, which calls
- * `command.run` and opens the command in the user's terminal with a wrapper that writes the exit
- * status (and, when shared, a transcript) into a private result directory helmd made. helmd polls
+ * `command.run` and runs the command in its own terminal inside the card (`inline`), or opens it in
+ * the user's terminal with a wrapper. Either runner writes the process id, then the exit status
+ * (and, when shared, a transcript) into a private result directory helmd made. helmd polls
  * those directories, and when a status appears it records the run, tells the proposing thread
  * ("[helm] The user ran your proposed command …: exit 0", with the output's last lines), and
  * resolves the item. Decline tells the proposer and drops the item.
@@ -42,10 +43,18 @@ export interface CommandParts {
 	notify: (thread: Thread, text: string) => Promise<void>;
 	/** How often result directories are checked (tests pass a short one). Default 1000 ms. */
 	pollMs?: number;
+	/** How long a run's `pid` must be gone without `exit` before it is lost (tests). Default 5000 ms. */
+	pidGoneMs?: number;
 }
 
 /** Longest item text (the card's one line). */
 const TITLE_MAX_CHARS = 120;
+
+/**
+ * How long the process named in `pid` must have been gone, with no `exit` written, before the run
+ * counts as lost: the runner writes `exit` a moment after its child ends.
+ */
+const PID_GONE_MS = 5000;
 
 /** Bytes read from the end of a transcript for its tail. */
 const TRANSCRIPT_READ_BYTES = 64 * 1024;
@@ -160,14 +169,14 @@ function readEnd(path: string): string {
 /** The note to the proposer when the run ended. */
 export function ranMessage(item: Pick<DigestItem, "id">, command: CommandProposal): string {
 	const run = command.run!;
-	const where = tilde(run.cwd);
+	const where = run.inline ? `the Helm app, in ${tilde(run.cwd)}` : tilde(run.cwd);
 	if (run.lost) {
 		return [
 			`[helm] The user ran your proposed command ${mention(command.command)} (item \`${item.id}\`) in ${where}, but helmd lost track of the run: there is no exit status. Check its effect before relying on it.`,
 		].join("\n");
 	}
 	const lines = [
-		`[helm] The user ran your proposed command ${mention(command.command)} (item \`${item.id}\`) in ${where}: exit ${run.exitCode}${exitHint(run.exitCode)}.`,
+		`[helm] The user ran your proposed command ${mention(command.command)} (item \`${item.id}\`) in ${where}: exit ${run.exitCode}${exitHint(run.exitCode, run.inline === true)}.`,
 	];
 	if (!command.shareOutput) lines.push("", "Its output was not shared.");
 	else if (run.outputTail)
@@ -177,8 +186,8 @@ export function ranMessage(item: Pick<DigestItem, "id">, command: CommandProposa
 	return lines.join("\n");
 }
 
-function exitHint(code: number | undefined): string {
-	if (code === 129) return " (the terminal window was closed)";
+function exitHint(code: number | undefined, inline: boolean): string {
+	if (code === 129) return inline ? " (the Helm app quit while it ran)" : " (the terminal window was closed)";
 	if (code === 130) return " (interrupted with Ctrl-C)";
 	if (code === 143) return " (terminated)";
 	return "";
@@ -210,6 +219,28 @@ interface Watch {
 	captainId: string;
 	itemId: string;
 	resultDir: string;
+	/** When the process in `pid` was first seen gone with no `exit` (ms since the epoch). */
+	goneSince?: number;
+}
+
+/**
+ * Whether the process a runner wrote to `resultDir/pid` is gone. `false` when there is no such
+ * file (an older runner) or it is still alive (EPERM: alive, owned by someone else).
+ */
+export function pidGone(resultDir: string): boolean {
+	let pid: number;
+	try {
+		pid = Number.parseInt(readFileSync(join(resultDir, "pid"), "utf8").trim(), 10);
+	} catch {
+		return false;
+	}
+	if (!Number.isInteger(pid) || pid <= 1) return false;
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH";
+	}
 }
 
 export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts): () => void {
@@ -338,6 +369,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		mkdirSync(resultDir, { mode: 0o700 });
 		const run: CommandProposal["run"] = { startedAt: new Date().toISOString(), cwd: where, resultDir };
 		if (h.conn.clientName) run.by = h.conn.clientName;
+		if (params.inline === true) run.inline = true;
 		// The user may keep the output to themselves for this run (never turn sharing on).
 		const shareOutput = command.shareOutput && params.shareOutput !== false;
 		const changed = digests.updateItem(captain.id, item.id, (it) => ({
@@ -421,7 +453,11 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		}
 	};
 
-	/** One result directory: done when `exit` is there; lost when the directory is gone. */
+	/**
+	 * One result directory: done when `exit` is there; lost when the directory is gone, or when the
+	 * process in its `pid` file has been gone for `PID_GONE_MS` without writing `exit` (the app or
+	 * the terminal crashed).
+	 */
 	const check = async (w: Watch): Promise<void> => {
 		const exitFile = join(w.resultDir, "exit");
 		let exitCode: number | undefined;
@@ -431,7 +467,14 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 			exitCode = Number.isFinite(code) ? code : 1;
 		} else if (!existsSync(w.resultDir)) {
 			lost = true;
+		} else if (pidGone(w.resultDir)) {
+			w.goneSince ??= Date.now();
+			if (Date.now() - w.goneSince < (parts.pidGoneMs ?? PID_GONE_MS)) return;
+			// One last look: the runner may have written `exit` just now.
+			if (existsSync(exitFile)) return;
+			lost = true;
 		} else {
+			w.goneSince = undefined;
 			return;
 		}
 		unwatch(w.itemId);

@@ -31,6 +31,8 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	htmlPreview?: HtmlPreviewRenderer | null;
 	/** How often proposed commands' result directories are checked (default 1000 ms). */
 	commandPollMs?: number;
+	/** How long a run's `pid` must be gone without an `exit` before it counts as lost (tests). */
+	commandPidGoneMs?: number;
 	/** Finds and kills processes threads' shell commands left running (`shells.ts`). Default: one on `run/shells`; null: none. */
 	shells?: ShellReaper | null;
 	/** How often the long tool-call watchdog looks (default 30 s). */
@@ -72,6 +74,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			digests,
 			notify: handlers.notifyThread,
 			...(options.commandPollMs !== undefined ? { pollMs: options.commandPollMs } : {}),
+			...(options.commandPidGoneMs !== undefined ? { pidGoneMs: options.commandPidGoneMs } : {}),
 		});
 		const activity = new ActivityTracker(ctx.store);
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));

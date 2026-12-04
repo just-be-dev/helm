@@ -979,9 +979,10 @@ export interface CommandProposeResult extends Schema.Schema.Type<typeof CommandP
 /**
  * The user clicked Run on a proposed command. `command` is the text the user saw and must equal
  * the proposal's, so nothing but what was shown runs. helmd records the run, makes a private
- * result directory, and returns the directory to run in; the caller (the Helm app) opens the
- * command in the user's terminal with a wrapper that writes the exit status (and, when shared, a
- * transcript) into `run.resultDir`, which helmd watches. A run already started is refused.
+ * result directory, and returns the directory to run in; the caller (the Helm app) runs the command
+ * in its inline terminal (`inline: true`) or opens it in the user's terminal with a wrapper. Either
+ * writes the process id, the exit status (and, when shared, a transcript) into `run.resultDir`,
+ * which helmd watches. A run already started is refused.
  */
 export const CommandRunParams = MutableStruct({
 	captainId: Schema.optionalKey(Schema.String),
@@ -993,6 +994,8 @@ export const CommandRunParams = MutableStruct({
 	 * whatever the proposal asked. The user can only turn sharing off, not on.
 	 */
 	shareOutput: Schema.optionalKey(Schema.Boolean),
+	/** `true`: the caller runs it in its own terminal view (the app's inline runner); recorded as `run.inline`. */
+	inline: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "CommandRunParams" });
 export interface CommandRunParams extends Schema.Schema.Type<typeof CommandRunParams> {}
 export const CommandRunResult = MutableStruct({

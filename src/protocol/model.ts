@@ -313,17 +313,26 @@ export const CommandRun = MutableStruct({
 	/** The directory it actually ran in (the proposal's, or the home directory when that was gone). */
 	cwd: Schema.String,
 	/**
-	 * The private directory where the terminal's wrapper writes `exit` (the status) and `output.log`
-	 * (a transcript, when output is shared); helmd watches it and removes those files.
+	 * The private directory where the runner (the terminal's wrapper, or the app's inline terminal)
+	 * writes `pid` (the process it started), `exit` (the status) and `output.log` (a transcript,
+	 * when output is shared); helmd watches it and removes those files.
 	 */
 	resultDir: Schema.String,
-	/** The exit status; 129/130/143 when the window was closed or the run interrupted. */
+	/** The exit status; 129/130/143 when the window (or the Helm app) closed or the run was interrupted. */
 	exitCode: Schema.optionalKey(Schema.Finite),
 	endedAt: Schema.optionalKey(Schema.String),
 	/** The last lines of output (ANSI and control characters removed), when shared. */
 	outputTail: Schema.optionalKey(Schema.String),
-	/** Set when the run could not be followed (its result directory vanished without a status). */
+	/**
+	 * Set when the run could not be followed: its result directory vanished without a status, or
+	 * the process named in its `pid` file is gone and wrote none.
+	 */
 	lost: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * It runs in the Helm app's own terminal (inline in the command card), not in the user's
+	 * terminal app. The app writes the same `exit`, `output.log` and `pid` files.
+	 */
+	inline: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "CommandRun" });
 export interface CommandRun extends Schema.Schema.Type<typeof CommandRun> {}
 

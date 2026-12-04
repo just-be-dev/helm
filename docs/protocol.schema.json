@@ -735,6 +735,9 @@
 				},
 				"lost": {
 					"type": "boolean"
+				},
+				"inline": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -3427,6 +3430,9 @@
 					"type": "string"
 				},
 				"shareOutput": {
+					"type": "boolean"
+				},
+				"inline": {
 					"type": "boolean"
 				}
 			},

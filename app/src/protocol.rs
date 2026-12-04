@@ -178,13 +178,17 @@ pub struct CommandRun {
     pub by: Option<String>,
     /// The directory it actually runs in.
     pub cwd: String,
-    /// Where the terminal's wrapper writes `exit` and `output.log` for helmd.
+    /// Where the runner (the inline terminal, or the terminal's wrapper) writes `pid`, `exit` and
+    /// `output.log` for helmd.
     pub result_dir: String,
     pub exit_code: Option<i64>,
     pub ended_at: Option<String>,
     pub output_tail: Option<String>,
-    /// The result directory vanished before an exit status was written.
+    /// The result directory vanished (or the process in its `pid` file died) before an exit
+    /// status was written.
     pub lost: bool,
+    /// It runs in the app's own terminal, inline in the command card (`command.run`'s `inline`).
+    pub inline: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

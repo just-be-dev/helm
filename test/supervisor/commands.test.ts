@@ -92,6 +92,10 @@ describe("proposed commands: pure parts", () => {
 			/secret/,
 		);
 		assert.match(ranMessage({ id: "c1" }, { ...base, run: { ...run, lost: true } }), /lost track of the run/);
+		// Run inline in the app: the note says where, and 129 means the app quit.
+		const inline = ranMessage({ id: "c1" }, { ...base, run: { ...run, inline: true, exitCode: 129 } });
+		assert.match(inline, /\(item `c1`\) in the Helm app, in ~: exit 129 \(the Helm app quit while it ran\)\./);
+		assert.match(ranMessage({ id: "c1" }, { ...base, run: { ...run, exitCode: 129 } }), /terminal window was closed/);
 		const declined = declinedMessage({ id: "c1" }, base, "not now");
 		assert.match(declined, /^\[helm\] The user declined your proposed command `npm test`/);
 		assert.match(declined, /> not now/);
@@ -116,7 +120,7 @@ describe("proposed commands: helmd", () => {
 
 	async function setup() {
 		const world = new FakePiWorld();
-		h = await boot(home, { world, plugin: { commandPollMs: 20 } });
+		h = await boot(home, { world, plugin: { commandPollMs: 20, commandPidGoneMs: 100 } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
 		const captain = await h.child("captain", "board-captain");
@@ -323,5 +327,47 @@ describe("proposed commands: helmd", () => {
 		const ended = await h.event("command.changed", (e) => e.phase === "ended");
 		assert.equal(ended.command.run?.lost, true);
 		await waitFor(() => receivedBy(world, /lost track/), 3000);
+	});
+
+	it("records an inline run and says so in the note", async () => {
+		const { h, world, captain, app } = await setup();
+		const { item } = await captain.request("command.propose", { command: "wrangler login", why: "w" });
+		const { command } = await app.request("command.run", { itemId: item.id, command: "wrangler login", inline: true });
+		assert.equal(command.run?.inline, true);
+		writeFileSync(join(command.run!.resultDir, "pid"), String(process.pid));
+		writeFileSync(join(command.run!.resultDir, "output.log"), "\u001b[1mLogged in\u001b[0m\r\n");
+		writeFileSync(join(command.run!.resultDir, "exit"), "0");
+		const ended = await h.event("command.changed", (e) => e.phase === "ended");
+		assert.equal(ended.command.run?.inline, true);
+		assert.equal(ended.command.run?.outputTail, "Logged in");
+		const note = await waitFor(() => receivedBy(world, /wrangler login/), 3000);
+		assert.match(note, /in the Helm app, in .*: exit 0\./);
+		const { item: plain } = await captain.request("command.propose", { command: "ls", why: "w" });
+		const { command: ext } = await app.request("command.run", { itemId: plain.id, command: "ls" });
+		assert.equal(ext.run?.inline, undefined, "a run in the user's terminal is not inline");
+	});
+
+	it("marks a run lost when the process in its pid file is gone without an exit; a live or missing pid waits", async () => {
+		const { h, world, captain, app } = await setup();
+		const { spawnSync } = await import("node:child_process");
+		// A pid that existed and is gone now.
+		const dead = spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+		const { item: alive } = await captain.request("command.propose", { command: "alive", why: "w" });
+		const { command: a } = await app.request("command.run", { itemId: alive.id, command: "alive", inline: true });
+		writeFileSync(join(a.run!.resultDir, "pid"), String(process.pid));
+		const { item: old } = await captain.request("command.propose", { command: "old-runner", why: "w" });
+		await app.request("command.run", { itemId: old.id, command: "old-runner" });
+		const { item } = await captain.request("command.propose", { command: "crashed", why: "w", shareOutput: true });
+		const { command } = await app.request("command.run", { itemId: item.id, command: "crashed", inline: true });
+		writeFileSync(join(command.run!.resultDir, "pid"), dead);
+		writeFileSync(join(command.run!.resultDir, "output.log"), "partial\n");
+		const ended = await h.event("command.changed", (e) => e.phase === "ended" && e.itemId === item.id);
+		assert.equal(ended.command.run?.lost, true);
+		assert.equal(ended.command.run?.exitCode, undefined);
+		await waitFor(() => receivedBy(world, /`crashed`.*lost track/), 3000);
+		await new Promise((r) => setTimeout(r, 300));
+		const open = h.ctx.store.getDigest("board").needsYou.map((i) => i.id);
+		assert.ok(open.includes(alive.id), "a live pid keeps the run going");
+		assert.ok(open.includes(old.id), "a run without a pid file (an older runner) keeps going");
 	});
 });
