@@ -224,7 +224,7 @@ const FOLLOW_UP_HISTORY = 12;
 const FOLLOW_UP_ENTRY_CHARS = 2000;
 
 type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
-	Partial<Pick<ArtifactComment, "id" | "kind">>;
+	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn">>;
 
 const indent = (text: string): string[] =>
 	text
@@ -240,7 +240,12 @@ function commentPlace(
 	question: boolean,
 ): string[] {
 	const old = c.version !== artifact.version ? ` (the latest is v${artifact.version})` : "";
-	const label = question && c.id ? `Question \`${c.id}\`, on` : "On";
+	const label =
+		question && c.id
+			? `Question \`${c.id}\`, on`
+			: c.proposedIn
+				? `A change you proposed in your answer to question \`${c.proposedIn.commentId}\`, accepted by the user, on`
+				: "On";
 	if (!c.anchor) {
 		return [`${numbered}${label} the whole document, v${c.version}${old}:`];
 	}
@@ -257,7 +262,7 @@ function count(n: number, one: string, many: string): string {
 }
 
 function questionRule(artifactId: string, what: string): string {
-	return `Answer ${what} with the artifact_reply tool (id \`${artifactId}\` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.`;
+	return `Answer ${what} with the artifact_reply tool (id \`${artifactId}\` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, put it in the tool's \`proposal\` (one short paragraph or a list) instead of asking the user to leave a comment: they accept it in one click and it comes back as a comment to revise for.`;
 }
 
 /**
@@ -440,7 +445,13 @@ export function artifactFollowUpMessage(input: {
 	} else {
 		lines.push("", "   User (the question):", ...indent(truncateText(comment.text, FOLLOW_UP_ENTRY_CHARS)));
 	}
-	for (const r of shown) lines.push("", `   ${who(r.author)}:`, ...indent(truncateText(r.text, FOLLOW_UP_ENTRY_CHARS)));
+	for (const r of shown) {
+		lines.push("", `   ${who(r.author)}:`, ...indent(truncateText(r.text, FOLLOW_UP_ENTRY_CHARS)));
+		if (r.proposal) {
+			const state = r.proposal.state ? `, ${r.proposal.state} by the user` : ", not yet accepted";
+			lines.push("", `   Proposed change${state}:`, ...indent(truncateText(r.proposal.text, FOLLOW_UP_ENTRY_CHARS)));
+		}
+	}
 	lines.push("", "The follow-up:", "", ...indent(latest?.text ?? ""));
 	lines.push("", questionRule(artifact.id, `the follow-up (comment id \`${comment.id}\`)`));
 	return lines.join("\n");

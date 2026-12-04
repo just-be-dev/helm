@@ -28,7 +28,7 @@ use serde_json::json;
 use crate::artifacts::Panel;
 use crate::protocol::{
     ARTIFACT_REPLY_USER, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentReply, ArtifactCommentsResult, ArtifactFollowUpResult,
-    ArtifactSaveCommentResult, ArtifactSendCommentsResult, HelmEvent,
+    ArtifactReplyProposal, ArtifactResolveProposalResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult, HelmEvent,
 };
 use crate::state::App;
 use crate::ui;
@@ -37,6 +37,9 @@ use crate::ui;
 pub const DOC_KEY: &str = "artifact-md";
 /// The comment composer's text field.
 pub const INPUT_KEY: &str = "comment-input";
+/// The field of a proposed change being edited before it is accepted, and its note.
+pub const PROPOSAL_INPUT_KEY: &str = "comment-proposal-input";
+pub const PROPOSAL_NOTE_KEY: &str = "comment-proposal-note";
 /// The follow-up field under a question.
 pub const FOLLOW_INPUT_KEY: &str = "comment-follow-input";
 /// Characters of source context kept before and after a passage.
@@ -344,6 +347,21 @@ pub struct Notes {
     pub follow_up: Option<FollowUp>,
     /// Questions with an answer the user has not looked at yet (their card not pressed since).
     pub unread: Vec<String>,
+    /// The proposed change being edited before it is accepted.
+    pub proposal_edit: Option<ProposalEdit>,
+    /// Proposed changes being accepted or dismissed (`artifact.resolveProposal`), as
+    /// `(question id, reply id)`.
+    pub resolving: Vec<(String, String)>,
+}
+
+/// A proposed change the user edits before accepting it: its text, prefilled, and a note.
+#[derive(Clone, Default)]
+pub struct ProposalEdit {
+    /// The question's comment id.
+    pub comment_id: String,
+    pub reply_id: String,
+    pub field: TextEdit,
+    pub note: TextEdit,
 }
 
 /// The user's follow-up on a sent question, written in its card.
@@ -379,6 +397,11 @@ impl Composer {
 /// Whether a question waits for an answer: nothing answered it yet, or the user followed up last.
 pub fn waiting(c: &ArtifactComment) -> bool {
     c.is_question() && c.sent_at.is_some() && c.replies.last().is_none_or(ArtifactCommentReply::by_user)
+}
+
+/// The proposed change of reply `reply_id` on question `comment_id`.
+fn proposal_of<'a>(n: &'a Notes, comment_id: &str, reply_id: &str) -> Option<&'a ArtifactReplyProposal> {
+    n.comments.iter().find(|c| c.id == comment_id)?.replies.iter().find(|r| r.id == reply_id)?.proposal.as_ref()
 }
 
 impl Notes {
@@ -622,7 +645,16 @@ impl App {
         if !p.notes.comments.iter().any(|c| c.id == id && c.sent_at.is_none()) {
             return;
         }
+        let from = p.notes.comments.iter().find(|c| c.id == id).and_then(|c| c.proposed_in.clone());
         p.notes.comments.retain(|c| c.id != id);
+        // A draft made from a proposed change: the proposal is open again (helmd does the same).
+        if let Some(from) = from {
+            let reply =
+                p.notes.comments.iter_mut().find(|c| c.id == from.comment_id).and_then(|q| q.replies.iter_mut().find(|r| r.id == from.reply_id));
+            if let Some(pr) = reply.and_then(|r| r.proposal.as_mut()).filter(|pr| pr.comment_id.as_deref() == Some(id)) {
+                *pr = ArtifactReplyProposal { text: std::mem::take(&mut pr.text), ..Default::default() };
+            }
+        }
         if p.notes.composer.as_ref().and_then(|c| c.editing.as_deref()) == Some(id) {
             p.notes.composer = None;
         }
@@ -741,7 +773,13 @@ impl App {
         let Some(q) = p.notes.comments.iter_mut().find(|c| c.id == id) else { return };
         let before = q.clone();
         let at = crate::activity::format_iso_ms(crate::activity::now_ms());
-        q.replies.push(ArtifactCommentReply { id: "pending".into(), author: ARTIFACT_REPLY_USER.into(), text: text.clone(), at });
+        q.replies.push(ArtifactCommentReply {
+            id: "pending".into(),
+            author: ARTIFACT_REPLY_USER.into(),
+            text: text.clone(),
+            at,
+            ..Default::default()
+        });
         p.notes.error = None;
         let params = json!({ "captainId": captain_id, "id": artifact_id, "commentId": id, "text": text });
         self.call_public("artifact.followUp", params, move |s, _, reply| {
@@ -761,6 +799,72 @@ impl App {
                     }
                     notes.error = Some(e.message);
                 }
+            }
+        });
+    }
+
+    /// "Edit" on a proposed change: its text opens in a field, prefilled, with a field for a note.
+    pub fn proposal_edit_start(&mut self, comment_id: &str, reply_id: &str) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let Some(proposal) = proposal_of(&p.notes, comment_id, reply_id) else { return };
+        let mut field = TextEdit::new(proposal.text.clone());
+        field.focused = true;
+        p.notes.proposal_edit = Some(ProposalEdit { comment_id: comment_id.into(), reply_id: reply_id.into(), field, note: TextEdit::default() });
+        p.notes.current = Some(comment_id.to_string());
+    }
+
+    pub fn proposal_edit_cancel(&mut self) {
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.notes.proposal_edit = None;
+        }
+    }
+
+    /// Accept (`accept`) or dismiss a reply's proposed change (`artifact.resolveProposal`).
+    /// Accepting adds a draft comment on the question's passage, written as the user's (the text
+    /// as edited, and the note, when the edit is open), which goes with the next Send like any
+    /// draft: Send batches it with the other drafts and decisions instead of sending it alone.
+    pub fn proposal_resolve(&mut self, comment_id: &str, reply_id: &str, accept: bool) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
+        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let key = (comment_id.to_string(), reply_id.to_string());
+        let Some(proposal) = proposal_of(&p.notes, comment_id, reply_id) else { return };
+        if !proposal.is_open() || p.notes.resolving.contains(&key) {
+            return;
+        }
+        let mut params = json!({
+            "captainId": captain_id, "id": artifact_id, "commentId": comment_id, "replyId": reply_id,
+            "action": if accept { "accept" } else { "dismiss" },
+        });
+        if let Some(e) = p.notes.proposal_edit.as_ref().filter(|e| accept && e.comment_id == comment_id && e.reply_id == reply_id) {
+            let text = e.field.text.trim();
+            if text.is_empty() {
+                return;
+            }
+            if text != proposal.text.trim() {
+                params["text"] = json!(text);
+            }
+            if !e.note.text.trim().is_empty() {
+                params["note"] = json!(e.note.text.trim());
+            }
+        }
+        p.notes.resolving.push(key.clone());
+        p.notes.error = None;
+        self.call_public("artifact.resolveProposal", params, move |s, _, reply| {
+            let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
+            notes.resolving.retain(|k| k != &key);
+            match reply {
+                Ok(v) => {
+                    let r: ArtifactResolveProposalResult = serde_json::from_value(v).unwrap_or_default();
+                    notes.upsert(r.comment);
+                    if let Some(d) = r.draft {
+                        notes.upsert(d);
+                    }
+                    if notes.proposal_edit.as_ref().is_some_and(|e| e.comment_id == key.0 && e.reply_id == key.1) {
+                        notes.proposal_edit = None;
+                    }
+                }
+                Err(e) => notes.error = Some(e.message),
             }
         });
     }
@@ -1123,6 +1227,10 @@ fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str
                 .child(text("New answer").key(format!("{key}-unread")).font(k.ty.small).color(k.c.text_accent));
         }
         card = card.child(tag);
+    } else if cm.proposed_in.is_some() {
+        let tag =
+            text("Proposed change, accepted").key(format!("{key}-tag")).font(k.ty.small).color(if muted { k.c.text_faint } else { k.c.text_accent });
+        card = card.child(ui::line(tag));
     }
     if let Some(a) = &cm.anchor {
         card = card.child(passage(k, a, muted));
@@ -1219,6 +1327,9 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
         let mut m = col().key(format!("{key}-reply-{}", r.id)).w_full().gap(2.0).child(head).child(body);
         if !r.by_user() {
             m = m.pl(8.0).border_sides([0.0, 0.0, 0.0, 2.0], k.c.icon_accent);
+            if let Some(pr) = &r.proposal {
+                m = m.child(proposal_box(s, k, n, cm, &r.id, pr, key));
+            }
         }
         c = c.child(m);
     }
@@ -1241,6 +1352,146 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
             )
         }
     }
+}
+
+/// The change an answer proposes, under it: open, with Accept (into the drafts), Edit and
+/// Dismiss; being edited, with its text, a note and Add to drafts; or what became of it.
+fn proposal_box(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, reply_id: &str, pr: &ArtifactReplyProposal, key: &str) -> El {
+    let key = format!("{key}-proposal-{reply_id}");
+    let open = pr.is_open();
+    let (state, color) = match pr.state.as_deref() {
+        None => ("", k.c.text_accent),
+        Some("accepted") => {
+            let draft = pr.comment_id.as_deref().and_then(|id| n.comments.iter().find(|c| c.id == id));
+            match draft.and_then(|d| d.sent_at.as_ref()) {
+                Some(_) => ("Accepted · sent", k.c.success.icon),
+                None => ("Accepted · in your drafts", k.c.success.icon),
+            }
+        }
+        Some(_) => ("Dismissed", k.c.text_faint),
+    };
+    let mut head = row().w_full().gap(6.0).center_y().child(text("Proposed change").font(k.ty.small_medium).color(if open {
+        k.c.text_accent
+    } else {
+        k.c.text_muted
+    }));
+    if !state.is_empty() {
+        head = head.child(el_grow()).child(text(state).key(format!("{key}-state")).font(k.ty.small).color(color).nowrap());
+    }
+    let mut b = col()
+        .key(key.clone())
+        .w_full()
+        .gap(6.0)
+        .mt(4.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(if open { k.c.surface_raised_base } else { k.c.surface_weak })
+        .border(1.0, if open { k.c.border_base } else { k.c.border_weak })
+        .child(head);
+    let editing = n.proposal_edit.as_ref().filter(|e| e.comment_id == cm.id && e.reply_id == reply_id);
+    if let Some(e) = editing {
+        return b.child(proposal_fields(s, k, n, e, &key));
+    }
+    let body = crate::links::markdown(pr.text.clone())
+        .style(
+            rune_kit::markdown::MarkdownStyle::from_kit(k)
+                .body_font(k.ty.ui)
+                .text(if open { k.c.text_base } else { k.c.text_faint })
+                .list(18.0, 2.0)
+                .code_block_padding(8.0, 6.0),
+        )
+        .selectable(true)
+        .build(k);
+    b = b.child(body);
+    if !open {
+        return b;
+    }
+    let busy = n.resolving.iter().any(|(c, r)| c == &cm.id && r == reply_id);
+    let (accept, edit, dismiss) =
+        ((cm.id.clone(), reply_id.to_string()), (cm.id.clone(), reply_id.to_string()), (cm.id.clone(), reply_id.to_string()));
+    let buttons = row()
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(
+            small(if busy { "Accepting…" } else { "Accept" }, ButtonVariant::Submit)
+                .disabled(busy || !s.connected())
+                .help("Add it to your drafts as a comment on this passage; Send sends it")
+                .on_press(move |s: &mut App| s.proposal_resolve(&accept.0, &accept.1, true))
+                .build(k)
+                .key(format!("{key}-accept")),
+        )
+        .child(
+            small("Edit", ButtonVariant::Outline)
+                .disabled(busy)
+                .help("Change it, or add a note, before accepting")
+                .on_press(move |s: &mut App| s.proposal_edit_start(&edit.0, &edit.1))
+                .build(k)
+                .key(format!("{key}-edit")),
+        )
+        .child(el_grow())
+        .child(
+            small("Dismiss", ButtonVariant::GhostMuted)
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.proposal_resolve(&dismiss.0, &dismiss.1, false))
+                .build(k)
+                .key(format!("{key}-dismiss")),
+        );
+    b.child(buttons)
+}
+
+/// A proposed change being edited: its text, an optional note, Cancel and Add to drafts.
+fn proposal_fields(s: &App, k: &Kit, n: &Notes, e: &ProposalEdit, key: &str) -> El {
+    fn edit(s: &mut App) -> &mut ProposalEdit {
+        s.artifacts.panel.as_mut().expect("panel open while editing a proposal").notes.proposal_edit.as_mut().expect("proposal edit open")
+    }
+    let escape = |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+        if ev.key == rune::Key::Escape {
+            s.proposal_edit_cancel();
+            return true;
+        }
+        false
+    };
+    let ids = (e.comment_id.clone(), e.reply_id.clone());
+    let submit = ids.clone();
+    let submit2 = ids.clone();
+    let field = TextArea::new(&e.field)
+        .label("Proposed change")
+        .width(None)
+        .auto_grow(2, 10)
+        .on_edit(|s: &mut App| &mut edit(s).field)
+        .on_submit(move |s: &mut App, _: &mut Tx| s.proposal_resolve(&submit.0, &submit.1, true))
+        .on_key(escape)
+        .build(k)
+        .key(PROPOSAL_INPUT_KEY);
+    let note = TextArea::new(&e.note)
+        .label("Note")
+        .placeholder("Add a note (optional)")
+        .width(None)
+        .auto_grow(1, 4)
+        .on_edit(|s: &mut App| &mut edit(s).note)
+        .on_submit(move |s: &mut App, _: &mut Tx| s.proposal_resolve(&submit2.0, &submit2.1, true))
+        .on_key(escape)
+        .build(k)
+        .key(PROPOSAL_NOTE_KEY);
+    let busy = n.resolving.iter().any(|(c, r)| c == &ids.0 && r == &ids.1);
+    let buttons = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(el_grow())
+        .child(small("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.proposal_edit_cancel()).build(k).key(format!("{key}-cancel")))
+        .child(
+            small(if busy { "Adding…" } else { "Add to drafts" }, ButtonVariant::Submit)
+                .disabled(busy || e.field.text.trim().is_empty() || !s.connected())
+                .shortcut("cmd+enter")
+                .help("Accept it as your comment on this passage; Send sends it")
+                .on_press(move |s: &mut App| s.proposal_resolve(&ids.0, &ids.1, true))
+                .build(k)
+                .key(format!("{key}-add")),
+        );
+    col().w_full().gap(6.0).child(field).child(note).child(buttons)
 }
 
 /// The follow-up's field and its Cancel and Send.

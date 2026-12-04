@@ -88,21 +88,28 @@ export function artifactReply(ctx: { client: ClientSource }) {
 		label: "Reply on artifact",
 		description: `Answer a question the user asked on an artifact (a "[helm] The user asked …" or "followed up …" message names the artifact id and the question's comment id). The answer shows under the question in the Helm app, as a side thread on that passage.
 
-A question asks for an answer, not a change: do not revise the artifact or publish a new version because of it. If your answer suggests a change, say so in the reply; the user can then leave a comment asking for it.`,
+A question asks for an answer, not a change: never revise the artifact or publish a new version because of it. If your answer suggests a change, put the change in \`proposal\` (one short paragraph or a list) and do not tell the user to leave a comment: the app shows it under your answer with Accept and Dismiss, and an accepted proposal comes back to you as the user's comment on that passage, to revise for then.`,
 		promptSnippet: "Answer the user's question on an artifact, shown under the question (no new version)",
 		parameters: Type.Object({
 			id: Type.String({ description: "The artifact id." }),
 			commentId: Type.String({ description: "The question's comment id, from the message that asked it." }),
 			text: Type.String({ description: "Your answer, in markdown." }),
+			proposal: Type.Optional(
+				Type.String({
+					description:
+						"The change to the artifact your answer suggests, if any, as one short paragraph or a list (markdown). The user accepts it in one click.",
+				}),
+			),
 		}),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "artifact.reply", {
 				id: params.id,
 				commentId: params.commentId,
 				text: params.text,
+				...(params.proposal?.trim() ? { proposal: params.proposal } : {}),
 			});
 			return textResult(
-				`Replied to question ${result.comment.id} on artifact ${params.id}; the user sees it under the question.`,
+				`Replied to question ${result.comment.id} on artifact ${params.id}; the user sees it under the question${result.reply.proposal ? ", with your proposed change to accept or dismiss" : ""}.`,
 				result,
 			);
 		},

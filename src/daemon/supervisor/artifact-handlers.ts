@@ -28,6 +28,7 @@ import {
 	markSent,
 	openQuestion,
 	readComments,
+	resolveProposal,
 	saveComment,
 } from "../../store/artifact-comments.ts";
 import {
@@ -461,9 +462,19 @@ export function registerArtifactHandlers(
 			const { comment, reply } = addReply(cp, artifact.id, String(params.commentId ?? ""), {
 				author: thread.id,
 				text: params.text,
+				...(params.proposal !== undefined ? { proposal: params.proposal } : {}),
 			});
 			publishComment(captain.id, artifact.id, comment, thread.id);
 			return { comment, reply };
+		}),
+	);
+
+	reg.register("artifact.resolveProposal", (params) =>
+		commentsLock.run(() => {
+			const { captain, artifact } = commentedArtifact(params);
+			const result = resolveProposal(store.captainPaths(captain.id), artifact, params);
+			publishComment(captain.id, artifact.id, result.comment);
+			return result;
 		}),
 	);
 

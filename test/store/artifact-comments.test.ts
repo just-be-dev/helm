@@ -16,6 +16,7 @@ import {
 	draftsToSend,
 	markSent,
 	readComments,
+	resolveProposal,
 	saveComment,
 } from "../../src/store/artifact-comments.ts";
 import { publishArtifact } from "../../src/store/artifacts.ts";
@@ -141,6 +142,43 @@ describe("artifact comments: drafts and sending", () => {
 			(e) => code(e) === ErrorCode.InvalidState,
 			"an old comment is no question",
 		);
+	});
+
+	it("reads replies from before proposals: they propose nothing and cannot be accepted", () => {
+		const a = publish("One.\n");
+		const dir = join(cp.drive, "artifacts", a.id);
+		mkdirSync(dir, { recursive: true });
+		const q = {
+			id: "q1",
+			version: 1,
+			text: "Why?",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:02:00.000Z",
+			sentAt: "2026-01-01T00:01:00.000Z",
+			sentTo: { threadId: "board-1", captainId: "board" },
+			kind: "question",
+			replies: [{ id: "r1", author: "board-1", text: "Because.", at: "2026-01-01T00:02:00.000Z" }],
+		};
+		writeFileSync(join(dir, "comments.json"), JSON.stringify({ comments: [q] }));
+		const [c] = readComments(cp, a.id);
+		assert.deepEqual(c, q, "read as stored");
+		assert.equal(c?.replies?.[0]?.proposal, undefined);
+		assert.throws(
+			() => resolveProposal(cp, a, { commentId: "q1", replyId: "r1", action: "accept" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+		);
+		// A new answer on the old question can propose; the old one stays as it was.
+		addReply(cp, a.id, "q1", { author: "board-1", text: "Also.", proposal: "Say why." });
+		const after = readComments(cp, a.id)[0];
+		assert.deepEqual(after?.replies?.[0], q.replies[0]);
+		assert.deepEqual(after?.replies?.[1]?.proposal, { text: "Say why." });
+		assert.throws(
+			() => resolveProposal(cp, a, { commentId: "q1", replyId: "r2", action: "maybe" }),
+			(e) => code(e) === ErrorCode.InvalidParams,
+		);
+		const r = resolveProposal(cp, a, { commentId: "q1", replyId: "r2", action: "dismiss" });
+		assert.equal(r.comment.replies?.[1]?.proposal?.state, "dismissed");
+		assert.equal(readComments(cp, a.id).length, 1, "dismiss adds no comment");
 	});
 
 	it("a question round-trips with its kind and replies; only its own text is fixed once sent", () => {
@@ -269,7 +307,7 @@ describe("artifact comments: the message", () => {
 				"",
 				"   Why the app?",
 				"",
-				"Answer the question with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.",
+				"Answer the question with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, put it in the tool's `proposal` (one short paragraph or a list) instead of asking the user to leave a comment: they accept it in one click and it comes back as a comment to revise for.",
 			].join("\n"),
 		);
 	});
@@ -306,7 +344,13 @@ describe("artifact comments: the message", () => {
 				id: "q1",
 				text: "Why the app?",
 				replies: [
-					{ id: "r1", author: "board-3", text: "It is **local**.", at: "t" },
+					{
+						id: "r1",
+						author: "board-3",
+						text: "It is **local**.",
+						at: "t",
+						proposal: { text: "Say so.", state: "dismissed" },
+					},
 					{ id: "r2", author: "user", text: "And offline?", at: "t" },
 				],
 			},
@@ -328,11 +372,14 @@ describe("artifact comments: the message", () => {
 				"   Writer (board-3):",
 				"   It is **local**.",
 				"",
+				"   Proposed change, dismissed by the user:",
+				"   Say so.",
+				"",
 				"The follow-up:",
 				"",
 				"   And offline?",
 				"",
-				"Answer the follow-up (comment id `q1`) with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, say so in the reply; the user can then leave a comment asking for it.",
+				"Answer the follow-up (comment id `q1`) with the artifact_reply tool (id `plan` and the question's comment id), in markdown; the user sees the answer under the question. Do not revise the artifact or publish a new version for a question. If the answer suggests a change, put it in the tool's `proposal` (one short paragraph or a list) instead of asking the user to leave a comment: they accept it in one click and it comes back as a comment to revise for.",
 			].join("\n"),
 		);
 	});

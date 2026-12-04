@@ -937,6 +937,16 @@ pub struct ArtifactComment {
     pub kind: Option<String>,
     /// A question's side thread, oldest first.
     pub replies: Vec<ArtifactCommentReply>,
+    /// A comment made by accepting a proposed change: the question and reply it came from.
+    pub proposed_in: Option<ArtifactCommentSource>,
+}
+
+/// Where an accepted proposal's comment came from (`ArtifactCommentSource`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCommentSource {
+    pub comment_id: String,
+    pub reply_id: String,
 }
 
 impl ArtifactComment {
@@ -958,12 +968,43 @@ pub struct ArtifactCommentReply {
     /// Markdown.
     pub text: String,
     pub at: String,
+    /// An agent's answer: the change it proposes (absent in older files).
+    pub proposal: Option<ArtifactReplyProposal>,
 }
 
 impl ArtifactCommentReply {
     pub fn by_user(&self) -> bool {
         self.author == ARTIFACT_REPLY_USER
     }
+}
+
+/// A change an answer proposes (`ArtifactReplyProposal`): Accept makes it a draft comment.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactReplyProposal {
+    /// Markdown.
+    pub text: String,
+    /// `accepted` or `dismissed`; None while open.
+    pub state: Option<String>,
+    /// `accepted`: the draft comment it became.
+    pub comment_id: Option<String>,
+    pub resolved_at: Option<String>,
+}
+
+impl ArtifactReplyProposal {
+    pub fn is_open(&self) -> bool {
+        self.state.is_none()
+    }
+}
+
+/// `artifact.resolveProposal`'s result.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactResolveProposalResult {
+    /// The question, its proposal resolved.
+    pub comment: ArtifactComment,
+    /// Accept: the draft comment it became.
+    pub draft: Option<ArtifactComment>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

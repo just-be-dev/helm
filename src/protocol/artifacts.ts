@@ -325,6 +325,8 @@ export const ARTIFACT_COMMENT_LIMITS = {
 	maxReplies: 100,
 	/** Characters of a reply's text. */
 	maxReplyChars: 16000,
+	/** Characters of a reply's proposed change (and of the note the user adds on accepting it). */
+	maxProposalChars: 4000,
 } as const;
 
 /**
@@ -417,6 +419,43 @@ export interface DecisionAnswer extends Schema.Schema.Type<typeof DecisionAnswer
 /** The author of a reply that the user wrote (a follow-up); otherwise a thread id. */
 export const ARTIFACT_REPLY_USER = "user";
 
+/**
+ * What became of a reply's proposed change. Absent: open (the app offers Accept and Dismiss).
+ * `accepted`: it became a draft comment (`ArtifactReplyProposal.commentId`), sent with the next
+ * Send; `dismissed`: the user turned it down.
+ */
+export const ARTIFACT_PROPOSAL_STATES = ["accepted", "dismissed"] as const;
+export const ArtifactProposalState = Schema.Literals(ARTIFACT_PROPOSAL_STATES).annotate({
+	identifier: "ArtifactProposalState",
+});
+export type ArtifactProposalState = typeof ArtifactProposalState.Type;
+
+/**
+ * A change an agent proposes in its answer to a question (`artifact_reply`'s `proposal`): the
+ * user accepts it (it becomes a revision comment on the question's passage, in the drafts) or
+ * dismisses it, in one click (`artifact.resolveProposal`).
+ */
+export const ArtifactReplyProposal = MutableStruct({
+	/** Markdown: the change, as one short paragraph or a list. */
+	text: Schema.String,
+	/** Absent: open. */
+	state: Schema.optionalKey(ArtifactProposalState),
+	/** `accepted`: the id of the comment it became. */
+	commentId: Schema.optionalKey(Schema.String),
+	/** When it was accepted or dismissed. */
+	resolvedAt: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ArtifactReplyProposal" });
+export interface ArtifactReplyProposal extends Schema.Schema.Type<typeof ArtifactReplyProposal> {}
+
+/** A comment made by accepting a proposed change: the question and the reply that proposed it. */
+export const ArtifactCommentSource = MutableStruct({
+	/** The question's comment id. */
+	commentId: Schema.String,
+	/** The reply (on that question) whose proposal it is. */
+	replyId: Schema.String,
+}).annotate({ identifier: "ArtifactCommentSource" });
+export interface ArtifactCommentSource extends Schema.Schema.Type<typeof ArtifactCommentSource> {}
+
 /** One message of a question's side thread: an agent's answer or the user's follow-up. */
 export const ArtifactCommentReply = MutableStruct({
 	/** Unique within the comment. */
@@ -428,6 +467,8 @@ export const ArtifactCommentReply = MutableStruct({
 	at: Schema.String,
 	/** A follow-up: where it was sent (the thread that answers, or the captain). */
 	sentTo: Schema.optionalKey(ArtifactCommentTarget),
+	/** An agent's answer: the change it proposes (absent in older files and most answers). */
+	proposal: Schema.optionalKey(ArtifactReplyProposal),
 }).annotate({ identifier: "ArtifactCommentReply" });
 export interface ArtifactCommentReply extends Schema.Schema.Type<typeof ArtifactCommentReply> {}
 
@@ -448,6 +489,8 @@ export const ArtifactComment = MutableStruct({
 	kind: Schema.optionalKey(ArtifactCommentKind),
 	/** A question's side thread, oldest first: the agent's answers and the user's follow-ups. */
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ArtifactCommentReply))),
+	/** A comment made by accepting a proposed change (`artifact.resolveProposal`): where from. */
+	proposedIn: Schema.optionalKey(ArtifactCommentSource),
 }).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
@@ -555,6 +598,11 @@ export const ArtifactReplyParams = MutableStruct({
 	commentId: Schema.String,
 	/** Markdown. */
 	text: Schema.String,
+	/**
+	 * A change the answer proposes (markdown, one short paragraph or a list), shown under the
+	 * answer with Accept and Dismiss: accepting makes it a comment on the question's passage.
+	 */
+	proposal: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactReplyParams" });
 export interface ArtifactReplyParams extends Schema.Schema.Type<typeof ArtifactReplyParams> {}
 
@@ -563,6 +611,38 @@ export const ArtifactReplyResult = MutableStruct({
 	reply: ArtifactCommentReply,
 }).annotate({ identifier: "ArtifactReplyResult" });
 export interface ArtifactReplyResult extends Schema.Schema.Type<typeof ArtifactReplyResult> {}
+
+export const ARTIFACT_PROPOSAL_ACTIONS = ["accept", "dismiss"] as const;
+
+/**
+ * The user accepts or dismisses the change an answer proposes (`artifact.resolveProposal`).
+ * Accept adds a draft revision comment on the question's version and passage, written as the
+ * user's (the proposal, or `text` when they edited it, then `note`), sent with the next Send like
+ * any draft. Deleting that draft before it is sent opens the proposal again.
+ */
+export const ArtifactResolveProposalParams = MutableStruct({
+	captainId: Schema.String,
+	/** The artifact. */
+	id: Schema.String,
+	/** The question's comment id. */
+	commentId: Schema.String,
+	/** The reply whose proposal it is. */
+	replyId: Schema.String,
+	action: Schema.Literals(ARTIFACT_PROPOSAL_ACTIONS),
+	/** Accept: the proposal as the user edited it (default the proposal as written). */
+	text: Schema.optionalKey(Schema.String),
+	/** Accept: the user's note, added after the proposal. */
+	note: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ArtifactResolveProposalParams" });
+export interface ArtifactResolveProposalParams extends Schema.Schema.Type<typeof ArtifactResolveProposalParams> {}
+
+export const ArtifactResolveProposalResult = MutableStruct({
+	/** The question, its reply's proposal now accepted or dismissed. */
+	comment: ArtifactComment,
+	/** Accept: the draft comment it became. */
+	draft: Schema.optionalKey(ArtifactComment),
+}).annotate({ identifier: "ArtifactResolveProposalResult" });
+export interface ArtifactResolveProposalResult extends Schema.Schema.Type<typeof ArtifactResolveProposalResult> {}
 
 // ---------------------------------------------------------------- decisions (the user's answers)
 
