@@ -1,7 +1,16 @@
 # Inline command runner
 
-Status: design and spike (helm-68). Nothing here is built yet. The spike code is in
-`spikes/ghostty-vt/`.
+Status: design settled, not built yet (helm-68). The spike code is in `spikes/ghostty-vt/`.
+
+The user decided:
+
+* **The PTY runs in the Helm app** (not helmd).
+* **The MVP is a full interactive terminal in the card**, not a read-only stream.
+* **The protocol additions ship with the MVP:** the optional `inline` field and the `pid` file.
+* **libghostty-vt comes from Ghostty's prebuilt XCFramework**, pinned by SHA-256 (no Zig).
+
+The sections below are written to those decisions; each decision card is kept where it was
+made.
 
 ## The problem
 
@@ -54,18 +63,20 @@ Proposal: a small crate `app/crates/helm-vt`. It holds the unsafe FFI, since the
 unsafe code, and exposes a safe API like the spike's `src/vt.rs`: `write`, `resize`, `frame()`
 or dirty rows, `encode_key`, `paste`, `title`, `alternate_screen`. Its bindings are generated
 once from the 1.0 headers and checked in, so the build needs no libclang. A mise task fetches the
-pinned prebuilt zip, verifies its SHA-256 and unpacks it into the cache. A source build with Zig
-0.17.1 is the documented fallback. The 1.0 C ABI is declared stable, so bumping is a re-download.
+pinned prebuilt zip, verifies its SHA-256 and unpacks it into the cache (see the `vt-source`
+decision below). A source build with Zig 0.17.1 stays documented for anyone who wants to check the
+binary, but no task needs Zig. The 1.0 C ABI is declared stable, so bumping is a new URL and hash.
 
 ## Design
 
-### Where the PTY runs
+### Where the PTY runs: in the app
 
 ::decision{#pty-host}
 Where does the command's PTY live?
 
 ```yaml [props]
 type: choose
+settled: app
 options:
   - key: app
     label: In the Helm app
@@ -85,13 +96,17 @@ options:
 ```
 ::
 
-With the app as the host, a run looks like this:
+The PTY lives in the app. helmd keeps its current role: it records the run, owns `resultDir`,
+watches it, and writes the note to the agent. With no app open there is nothing to run a
+command in, as today, since only the app calls `command.run`. A run looks like this:
 
 1. The user clicks **Run** on the card. The app calls `command.run` (unchanged) and gets back
    `run.cwd` and `run.resultDir`.
 2. The app opens a PTY sized to the card. It spawns `<shell> <body>` in `run.cwd` with
-   `TERM=xterm-256color` and the app's environment, the same way `prepare_accepted` writes the
-   body today.
+   `TERM=xterm-256color`, writing the body file the same way `prepare_accepted` does today. The
+   environment is the user's login-shell environment, not launchd's bare one: an app opened from
+   the Dock has no mise or Homebrew PATH. The app resolves it once through `login_shell()` (as
+   `client.rs` already does for `helm daemon start`) and caches it.
 3. A reader thread hands output chunks to the UI thread through `AppHandle::update`. The UI
    thread feeds them to the terminal: `vt_write` runs at 400+ MB/s, so this is never the
    bottleneck. If output is shared, it also appends the raw bytes to `resultDir/output.log`.
@@ -144,24 +159,33 @@ full kitty-keyboard release events are out of scope.
 * **Password prompts:** the program turns off echo, so the typed characters never appear in the
   PTY output, the screen or `output.log`. The spike verified this. The app never logs or stores
   keystrokes. Keys go straight to the PTY writer.
+* **What the agent gets:** the same `[helm] The user ran your proposed command …` note as today:
+  the exit status with its hint, and when output is shared, the last 40 lines, at most 3000
+  characters (`COMMAND_TAIL_LINES`, `COMMAND_TAIL_CHARS`), with escape codes removed.
 * **Cleaning:** with `output.log` as raw PTY bytes, helmd's existing `plainOutput` regexes clean
-  it, as they do for `script` transcripts today. Optional improvement (phase 2): the app also
+  it, as they do for `script` transcripts today. Later improvement (phase 2): the app also
   writes `output.txt`, the terminal's own plain-text rendering of scrollback plus screen through
   libghostty-vt's formatter API, and helmd prefers it when it exists. That is exact for cursor
   movement and full-screen programs, where regex stripping of raw bytes is lossy.
 
 ### Protocol
 
-The MVP needs **no protocol change**: `command.run`, `resultDir`, `exit` and `output.log` are
-already runner-agnostic. Two optional additions make the notes accurate:
+`command.run`, `resultDir`, `exit` and `output.log` are already runner-agnostic, so the inline
+runner could ship without a protocol change. The MVP adds two small things anyway, so the notes
+to the agent are accurate from the start:
 
 * `CommandRunParams.inline?: boolean` → `CommandRun.inline?: boolean`, recorded by helmd. With
   it, the note to the agent can say "ran it in Helm", and `exitHint(129)` can read "Helm quit
   while it ran" instead of "the terminal window was closed". The app mirrors it with
   `#[serde(default)]`.
-* `resultDir/pid`, written by the app, so helmd can mark a run `lost` when the app crashed and
-  the process is gone. Today a run whose terminal crashed stays "running" until its directory
-  disappears; this fixes that for both runners.
+  `command.run` with `inline: true` is the only change in the method's params, and an old helmd
+  ignores the unknown key, so it is compatible both ways. Run `mise run protocol:json-schema`
+  and mirror the field in `app/src/protocol.rs`.
+* `resultDir/pid`, written by the app right after the spawn, so helmd can mark a run `lost`
+  when the app crashed and the process is gone (`process.kill(pid, 0)` fails with `ESRCH`).
+  Today a run whose terminal crashed stays "running" until its directory disappears. The
+  external-terminal wrapper can write the same file (`echo $$`), which fixes that for both
+  runners.
 
 ::decision{#protocol}
 Add the optional `inline` field (and the pid file) in the MVP, or ship with no protocol change
@@ -169,6 +193,7 @@ first?
 
 ```yaml [props]
 type: choose
+settled: with-mvp
 options:
   - key: with-mvp
     label: In the MVP
@@ -182,11 +207,16 @@ options:
 
 ### Scope and phases
 
+The MVP is the full interactive terminal: the commands that most need a PTY (logins, 2FA,
+password prompts) are exactly the ones a read-only stream would still send to the external
+terminal.
+
 ::decision{#mvp}
 What is the MVP?
 
 ```yaml [props]
 type: choose
+settled: full
 options:
   - key: full
     label: Full interactive terminal in the card
@@ -203,27 +233,71 @@ options:
 ```
 ::
 
-1. **Phase 1, MVP (app only):**
-   * the `helm-vt` crate and the mise fetch task
-   * the inline run in the card: PTY, grid view, keys, resize, Stop, exit badge
-   * the `resultDir` contract and the quit guard
-   * "Open in terminal" kept
+1. **Phase 1, MVP:**
+   * the `helm-vt` crate and the mise task that fetches the pinned prebuilt library
+   * the inline run in the card: PTY, grid view, keys, resize, Stop, exit badge, the hidden-input
+     badge
+   * the `resultDir` contract (`exit`, `output.log`, `pid`) and the quit guard
+   * `inline` in `command.run` and `CommandRun`; helmd's note wording; the `pid` liveness check
+   * "Open in terminal" kept, unchanged
    * sample scenes for `app:snap` (running, password prompt, alternate screen, ended)
-   * unit tests for the key mapping and the `exit`/`output.log` writing
 2. **Phase 2, polish:**
-   * mouse selection and copy, scrollback scrolling, bracketed paste
-   * the hidden-input badge
-   * `output.txt` from the formatter
-   * `inline` and `pid` in the protocol, if not done in phase 1
-   * a Settings switch "Run proposed commands in: Helm / Terminal"
-3. **Later, if wanted:** a helmd-hosted PTY (survives app restarts, visible to Dispatch's TUI),
-   and plain user shells in the app.
+   * mouse selection and copy, scrollback scrolling, Cmd-V through bracketed paste
+   * `output.txt` from the formatter, preferred by helmd
+   * the app's other terminal launches run inline too (see "Other Run buttons" below)
+   * a Settings switch "Run commands in: Helm / my terminal"
+3. **Later, if wanted:** a helmd-hosted PTY (survives app restarts), and plain user shells in the
+   app.
+
+### Files touched (phase 1)
+
+| Path | Change |
+| --- | --- |
+| `app/crates/helm-vt/` (new) | Safe wrapper over libghostty-vt 1.0.2: checked-in bindings, `build.rs` that links the static library from the cache dir. The only crate with `unsafe`. |
+| `mise.toml` | `app:vt` task: download the XCFramework zip, check SHA-256, unpack the macOS slice into `~/.cache/helm/ghostty-vt-1.0.2`; `app:build`/`app:check` depend on it. |
+| `app/Cargo.toml` | Path dependency on `helm-vt`; `portable-pty` (already in the lockfile through Rune). |
+| `app/src/pty.rs` (new) | A run: spawn, reader thread, writer, resize, Stop's signal ladder, the `resultDir` files, termios echo check. |
+| `app/src/terminal_view.rs` (new) | The grid element from `helm-vt` frames, the dirty-row cache, the `on_key` mapping. |
+| `app/src/command.rs` | The card's Run → inline, "Open in terminal" secondary, running and ended states. |
+| `app/src/run.rs` | Reuse body-file preparation for the inline runner; the wrapper writes `pid`. |
+| `app/src/state.rs`, `app/src/main.rs` | Runs held in state; the quit guard. |
+| `app/src/protocol.rs`, `app/src/sample.rs` | Mirror `CommandRun.inline`; sample scenes. |
+| `src/protocol/methods.ts`, `src/protocol/model.ts`, `docs/protocol.schema.json` | `inline?` on `CommandRunParams` and `CommandRun`. |
+| `src/daemon/supervisor/commands.ts` | Record `inline`; note wording and `exitHint` for inline runs; `pid` liveness makes a run `lost`. |
+| `docs/DESIGN.md` | "Proposed commands": the inline runner. |
+
+### Test plan
+
+* **`helm-vt` unit tests** (no PTY): feed fixed byte strings and assert the grid. Cover
+  colours, wide cells, `\r` overwrite, the alternate screen and the title. Assert key encodings,
+  including ArrowUp in normal and application-cursor mode, Ctrl-C and Enter.
+* **`pty.rs` tests** (real PTY, no network):
+  * `printf` plus an exit code writes `exit`, and `output.log` when shared.
+  * `read -s` with typed input never puts the input in `output.log` or the screen.
+  * With `shareOutput: false`, no `output.log` is written.
+  * Stop ends `sleep` with 130 or 143.
+  * Resize reaches the program as `SIGWINCH`.
+* **helmd tests** (`test/daemon/`):
+  * `inline` is recorded and changes the note wording.
+  * A `pid` file naming a dead process marks the run `lost`.
+  * An old-style run without `pid` behaves as today.
+* **Protocol tests:** the JSON Schema and the Rust mirror are up to date (the existing
+  `test/protocol/` checks).
+* **`mise run app:snap`:** running, password prompt with the badge, vim on the alternate screen,
+  ended with exit badge; check emoji and CJK.
+* **Manual:** `gh auth login` (browser and code), `wrangler login`, `sudo -k; sudo true`, `vim`.
+
+### Where libghostty-vt comes from
+
+The build links Ghostty's prebuilt XCFramework, pinned by SHA-256 and cached by the `app:vt`
+task. Nobody needs Zig.
 
 ::decision{#vt-source}
 How does the build get libghostty-vt?
 
 ```yaml [props]
 type: choose
+settled: prebuilt
 options:
   - key: prebuilt
     label: Ghostty's prebuilt XCFramework, SHA-256 pinned
@@ -234,6 +308,27 @@ options:
     why: No prebuilt binary to trust; costs Zig in mise and ~70 s on a cold cache.
 ```
 ::
+
+### Other surfaces
+
+* **The Helm app** is the only surface that runs proposed commands today: `command.run` is
+  `cli`-only and only the app calls it. It gets the inline runner.
+* **Dispatch in a terminal (Pi TUI) and the browser extension** do not render command cards
+  with a Run button today, so nothing changes there. If they show the item, they point to the
+  Helm app. Running inline elsewhere would need the helmd-hosted PTY (the "Later" phase).
+
+### Other Run buttons
+
+The app opens the terminal in two other places: Run on a shell block in a message
+(`view.rs` → `state.run_command` → `run::open_in_terminal`), and a profile's subscription login
+(`profiles.rs`, `pi auth login` through `run::open_script`). Neither is a proposal, so there is
+no `resultDir` or agent note. Phase 2 reuses the same terminal view for them:
+
+* A shell block opens an inline terminal under the block.
+* A profile login runs in an inline terminal in the Profiles view. The existing wait for the
+  credential finishes the step as it does now.
+
+Both keep "Open in terminal".
 
 ## Risks
 

@@ -2,7 +2,14 @@
 //! app itself forbids unsafe code). One terminal, one render state and the iterators it reuses,
 //! a key encoder, and a `frame()` that copies the visible grid out as plain Rust values.
 
-#[allow(non_camel_case_types, non_upper_case_globals, non_snake_case, dead_code, unsafe_op_in_unsafe_fn, clippy::all)]
+#[allow(
+    non_camel_case_types,
+    non_upper_case_globals,
+    non_snake_case,
+    dead_code,
+    unsafe_op_in_unsafe_fn,
+    clippy::all
+)]
 mod ffi {
     include!(concat!(env!("OUT_DIR"), "/vt.rs"));
 }
@@ -62,7 +69,12 @@ fn ok(r: ffi::GhosttyResult, what: &str) {
     assert!(r == ffi::GHOSTTY_SUCCESS, "{what} failed: {r}");
 }
 
-unsafe extern "C" fn write_pty(_t: ffi::GhosttyTerminal, ud: *mut c_void, data: *const u8, len: usize) {
+unsafe extern "C" fn write_pty(
+    _t: ffi::GhosttyTerminal,
+    ud: *mut c_void,
+    data: *const u8,
+    len: usize,
+) {
     // SAFETY: `ud` is the `Box<PtyWrite>` the `Vt` owns; called synchronously inside vt_write.
     let f = unsafe { &mut *ud.cast::<PtyWrite>() };
     f(unsafe { std::slice::from_raw_parts(data, len) });
@@ -82,17 +94,45 @@ impl Vt {
         };
         // SAFETY: plain constructor calls with out-pointers; handles are freed in Drop.
         unsafe {
-            ok(ffi::ghostty_terminal_new(null(), &mut v.term, cols, rows), "terminal_new");
+            ok(
+                ffi::ghostty_terminal_new(null(), &mut v.term, cols, rows),
+                "terminal_new",
+            );
             let _ = scrollback; // 1.0 sets the scrollback limit through an option; the default is fine here.
             let ud: *mut PtyWrite = &mut *on_write;
-            ok(ffi::ghostty_terminal_set(v.term, ffi::GHOSTTY_TERMINAL_OPT_USERDATA, ud.cast()), "userdata");
+            ok(
+                ffi::ghostty_terminal_set(v.term, ffi::GHOSTTY_TERMINAL_OPT_USERDATA, ud.cast()),
+                "userdata",
+            );
             let cb: ffi::GhosttyTerminalWritePtyFn = Some(write_pty);
-            ok(ffi::ghostty_terminal_set(v.term, ffi::GHOSTTY_TERMINAL_OPT_WRITE_PTY, std::mem::transmute::<ffi::GhosttyTerminalWritePtyFn, *const c_void>(cb)), "write_pty");
-            ok(ffi::ghostty_render_state_new(null(), &mut v.render), "render_state_new");
-            ok(ffi::ghostty_render_state_row_iterator_new(null(), &mut v.rows), "row_iterator_new");
-            ok(ffi::ghostty_render_state_row_cells_new(null(), &mut v.cells), "row_cells_new");
-            ok(ffi::ghostty_key_encoder_new(null(), &mut v.encoder), "key_encoder_new");
-            ok(ffi::ghostty_key_event_new(null(), &mut v.event), "key_event_new");
+            ok(
+                ffi::ghostty_terminal_set(
+                    v.term,
+                    ffi::GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                    std::mem::transmute::<ffi::GhosttyTerminalWritePtyFn, *const c_void>(cb),
+                ),
+                "write_pty",
+            );
+            ok(
+                ffi::ghostty_render_state_new(null(), &mut v.render),
+                "render_state_new",
+            );
+            ok(
+                ffi::ghostty_render_state_row_iterator_new(null(), &mut v.rows),
+                "row_iterator_new",
+            );
+            ok(
+                ffi::ghostty_render_state_row_cells_new(null(), &mut v.cells),
+                "row_cells_new",
+            );
+            ok(
+                ffi::ghostty_key_encoder_new(null(), &mut v.encoder),
+                "key_encoder_new",
+            );
+            ok(
+                ffi::ghostty_key_event_new(null(), &mut v.event),
+                "key_event_new",
+            );
         }
         v._on_write = on_write;
         v
@@ -105,28 +145,57 @@ impl Vt {
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
         // SAFETY: valid handle.
-        unsafe { ok(ffi::ghostty_terminal_resize(self.term, cols, rows, 8, 16), "resize") }
+        unsafe {
+            ok(
+                ffi::ghostty_terminal_resize(self.term, cols, rows, 8, 16),
+                "resize",
+            )
+        }
     }
 
     pub fn alternate_screen(&self) -> bool {
         let mut s: ffi::GhosttyTerminalScreen = 0;
         // SAFETY: out-pointer of the documented type.
-        unsafe { ok(ffi::ghostty_terminal_get(self.term, ffi::GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, (&mut s as *mut ffi::GhosttyTerminalScreen).cast()), "screen") };
+        unsafe {
+            ok(
+                ffi::ghostty_terminal_get(
+                    self.term,
+                    ffi::GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN,
+                    (&mut s as *mut ffi::GhosttyTerminalScreen).cast(),
+                ),
+                "screen",
+            )
+        };
         s == ffi::GHOSTTY_TERMINAL_SCREEN_ALTERNATE
     }
 
     pub fn scrollback_rows(&self) -> usize {
         let mut n: usize = 0;
         // SAFETY: as above (size_t).
-        unsafe { ffi::ghostty_terminal_get(self.term, ffi::GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, (&mut n as *mut usize).cast()) };
+        unsafe {
+            ffi::ghostty_terminal_get(
+                self.term,
+                ffi::GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS,
+                (&mut n as *mut usize).cast(),
+            )
+        };
         n
     }
 
     pub fn title(&self) -> String {
-        let mut s = ffi::GhosttyString { ptr: null(), len: 0 };
+        let mut s = ffi::GhosttyString {
+            ptr: null(),
+            len: 0,
+        };
         // SAFETY: the string borrows terminal memory; copied out at once.
         unsafe {
-            if ffi::ghostty_terminal_get(self.term, ffi::GHOSTTY_TERMINAL_DATA_TITLE, (&mut s as *mut ffi::GhosttyString).cast()) != ffi::GHOSTTY_SUCCESS || s.ptr.is_null() {
+            if ffi::ghostty_terminal_get(
+                self.term,
+                ffi::GHOSTTY_TERMINAL_DATA_TITLE,
+                (&mut s as *mut ffi::GhosttyString).cast(),
+            ) != ffi::GHOSTTY_SUCCESS
+                || s.ptr.is_null()
+            {
                 return String::new();
             }
             String::from_utf8_lossy(std::slice::from_raw_parts(s.ptr, s.len)).into_owned()
@@ -139,13 +208,31 @@ impl Vt {
         let mut n = 0usize;
         // SAFETY: valid handles; `text` outlives the encode call.
         unsafe {
-            ok(ffi::ghostty_key_encoder_set_from_terminal(self.encoder, self.term), "encoder from terminal");
+            ok(
+                ffi::ghostty_key_encoder_set_from_terminal(self.encoder, self.term),
+                "encoder from terminal",
+            );
             ffi::ghostty_key_event_set_action(self.event, ffi::GHOSTTY_KEY_ACTION_PRESS);
             ffi::ghostty_key_event_set_key(self.event, key);
             ffi::ghostty_key_event_set_mods(self.event, mods);
             let t = text.unwrap_or("");
-            ffi::ghostty_key_event_set_utf8(self.event, ffi::GhosttyString { ptr: t.as_ptr(), len: t.len() });
-            ok(ffi::ghostty_key_encoder_encode(self.encoder, self.event, buf.as_mut_ptr(), buf.len(), &mut n), "encode");
+            ffi::ghostty_key_event_set_utf8(
+                self.event,
+                ffi::GhosttyString {
+                    ptr: t.as_ptr(),
+                    len: t.len(),
+                },
+            );
+            ok(
+                ffi::ghostty_key_encoder_encode(
+                    self.encoder,
+                    self.event,
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    &mut n,
+                ),
+                "encode",
+            );
         }
         buf[..n].to_vec()
     }
@@ -155,7 +242,19 @@ impl Vt {
         let f = self.frame();
         f.rows
             .iter()
-            .map(|r| r.iter().map(|c| if c.text.is_empty() && c.width != 0 { " " } else { c.text.as_str() }).collect::<String>().trim_end().to_owned())
+            .map(|r| {
+                r.iter()
+                    .map(|c| {
+                        if c.text.is_empty() && c.width != 0 {
+                            " "
+                        } else {
+                            c.text.as_str()
+                        }
+                    })
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -166,36 +265,103 @@ impl Vt {
         // SAFETY: every get uses the out type the header documents; row/cell data is read
         // before the next render-state update.
         unsafe {
-            ok(ffi::ghostty_render_state_update(self.render, self.term), "render update");
+            ok(
+                ffi::ghostty_render_state_update(self.render, self.term),
+                "render update",
+            );
             let mut colors: ffi::GhosttyRenderStateColors = std::mem::zeroed();
             colors.size = std::mem::size_of::<ffi::GhosttyRenderStateColors>();
-            ok(ffi::ghostty_render_state_get(self.render, ffi::GHOSTTY_RENDER_STATE_DATA_COLORS, (&mut colors as *mut ffi::GhosttyRenderStateColors).cast()), "colors");
+            ok(
+                ffi::ghostty_render_state_get(
+                    self.render,
+                    ffi::GHOSTTY_RENDER_STATE_DATA_COLORS,
+                    (&mut colors as *mut ffi::GhosttyRenderStateColors).cast(),
+                ),
+                "colors",
+            );
             let mut cursor: ffi::GhosttyRenderStateCursor = std::mem::zeroed();
             cursor.size = std::mem::size_of::<ffi::GhosttyRenderStateCursor>();
-            ok(ffi::ghostty_render_state_get(self.render, ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR, (&mut cursor as *mut ffi::GhosttyRenderStateCursor).cast()), "cursor");
-            ok(ffi::ghostty_render_state_get(self.render, ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, (&mut self.rows as *mut ffi::GhosttyRenderStateRowIterator).cast()), "rows");
+            ok(
+                ffi::ghostty_render_state_get(
+                    self.render,
+                    ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                    (&mut cursor as *mut ffi::GhosttyRenderStateCursor).cast(),
+                ),
+                "cursor",
+            );
+            ok(
+                ffi::ghostty_render_state_get(
+                    self.render,
+                    ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                    (&mut self.rows as *mut ffi::GhosttyRenderStateRowIterator).cast(),
+                ),
+                "rows",
+            );
             let mut text = vec![0u8; 64];
             while ffi::ghostty_render_state_row_iterator_next(self.rows) {
-                ok(ffi::ghostty_render_state_row_get(self.rows, ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, (&mut self.cells as *mut ffi::GhosttyRenderStateRowCells).cast()), "cells");
+                ok(
+                    ffi::ghostty_render_state_row_get(
+                        self.rows,
+                        ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                        (&mut self.cells as *mut ffi::GhosttyRenderStateRowCells).cast(),
+                    ),
+                    "cells",
+                );
                 let mut row = Vec::new();
                 while ffi::ghostty_render_state_row_cells_next(self.cells) {
-                    let mut buf = ffi::GhosttyBuffer { ptr: text.as_mut_ptr(), cap: text.len(), len: 0 };
-                    let r = ffi::ghostty_render_state_row_cells_get(self.cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, (&mut buf as *mut ffi::GhosttyBuffer).cast());
+                    let mut buf = ffi::GhosttyBuffer {
+                        ptr: text.as_mut_ptr(),
+                        cap: text.len(),
+                        len: 0,
+                    };
+                    let r = ffi::ghostty_render_state_row_cells_get(
+                        self.cells,
+                        ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+                        (&mut buf as *mut ffi::GhosttyBuffer).cast(),
+                    );
                     if r == ffi::GHOSTTY_OUT_OF_SPACE {
                         text.resize(buf.len, 0);
-                        buf = ffi::GhosttyBuffer { ptr: text.as_mut_ptr(), cap: text.len(), len: 0 };
-                        ffi::ghostty_render_state_row_cells_get(self.cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, (&mut buf as *mut ffi::GhosttyBuffer).cast());
+                        buf = ffi::GhosttyBuffer {
+                            ptr: text.as_mut_ptr(),
+                            cap: text.len(),
+                            len: 0,
+                        };
+                        ffi::ghostty_render_state_row_cells_get(
+                            self.cells,
+                            ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+                            (&mut buf as *mut ffi::GhosttyBuffer).cast(),
+                        );
                     }
                     let mut style: ffi::GhosttyStyle = std::mem::zeroed();
-                    ok(ffi::ghostty_render_state_row_cells_get(self.cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, (&mut style as *mut ffi::GhosttyStyle).cast()), "style");
+                    ok(
+                        ffi::ghostty_render_state_row_cells_get(
+                            self.cells,
+                            ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
+                            (&mut style as *mut ffi::GhosttyStyle).cast(),
+                        ),
+                        "style",
+                    );
                     let color = |what| {
                         let mut c = ffi::GhosttyColorRgb { r: 0, g: 0, b: 0 };
-                        (ffi::ghostty_render_state_row_cells_get(self.cells, what, (&mut c as *mut ffi::GhosttyColorRgb).cast()) == ffi::GHOSTTY_SUCCESS).then_some((c.r, c.g, c.b))
+                        (ffi::ghostty_render_state_row_cells_get(
+                            self.cells,
+                            what,
+                            (&mut c as *mut ffi::GhosttyColorRgb).cast(),
+                        ) == ffi::GHOSTTY_SUCCESS)
+                            .then_some((c.r, c.g, c.b))
                     };
                     let mut raw: ffi::GhosttyCell = 0;
-                    ffi::ghostty_render_state_row_cells_get(self.cells, ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, (&mut raw as *mut ffi::GhosttyCell).cast());
+                    ffi::ghostty_render_state_row_cells_get(
+                        self.cells,
+                        ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW,
+                        (&mut raw as *mut ffi::GhosttyCell).cast(),
+                    );
                     let mut wide: ffi::GhosttyCellWide = 0;
-                    ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_WIDE, (&mut wide as *mut ffi::GhosttyCellWide).cast());
+                    ffi::ghostty_cell_get(
+                        raw,
+                        ffi::GHOSTTY_CELL_DATA_WIDE,
+                        (&mut wide as *mut ffi::GhosttyCellWide).cast(),
+                    );
                     row.push(Cell {
                         text: String::from_utf8_lossy(&text[..buf.len]).into_owned(),
                         fg: color(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR),
@@ -216,7 +382,9 @@ impl Vt {
             let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
             Frame {
                 rows,
-                cursor: cursor.viewport_has_value.then_some((cursor.viewport_x, cursor.viewport_y)),
+                cursor: cursor
+                    .viewport_has_value
+                    .then_some((cursor.viewport_x, cursor.viewport_y)),
                 cursor_visible: cursor.visible,
                 password_input: cursor.password_input,
                 fg: rgb(colors.foreground),

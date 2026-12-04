@@ -29,7 +29,14 @@ struct Session {
 
 impl Session {
     fn spawn(script: &str) -> Session {
-        let pty = native_pty_system().openpty(PtySize { rows: ROWS, cols: COLS, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let pty = native_pty_system()
+            .openpty(PtySize {
+                rows: ROWS,
+                cols: COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         let mut cmd = CommandBuilder::new("/bin/zsh");
         cmd.args(["-f", "-c", script]);
         cmd.env("TERM", "xterm-256color");
@@ -56,10 +63,22 @@ impl Session {
         });
         // Replies the terminal owes the program (cursor position reports, DA, DECRQM) go back to the PTY.
         let w = writer.clone();
-        let vt = Vt::new(COLS, ROWS, 10_000, Box::new(move |data: &[u8]| {
-            let _ = w.lock().unwrap().write_all(data);
-        }));
-        Session { vt, writer, rx, master: pty.master, child, bytes: 0 }
+        let vt = Vt::new(
+            COLS,
+            ROWS,
+            10_000,
+            Box::new(move |data: &[u8]| {
+                let _ = w.lock().unwrap().write_all(data);
+            }),
+        );
+        Session {
+            vt,
+            writer,
+            rx,
+            master: pty.master,
+            child,
+            bytes: 0,
+        }
     }
 
     /// Feeds whatever arrives for `ms` milliseconds.
@@ -100,7 +119,10 @@ impl Session {
     /// (application cursor keys, kitty keyboard flags) as Ghostty does.
     fn press(&mut self, key: vt::Key, mods: u16) {
         let out = self.vt.encode_key(key, mods, None);
-        println!("  [key {key} mods {mods} -> {:?}]", String::from_utf8_lossy(&out));
+        println!(
+            "  [key {key} mods {mods} -> {:?}]",
+            String::from_utf8_lossy(&out)
+        );
         self.writer.lock().unwrap().write_all(&out).unwrap();
     }
 
@@ -111,7 +133,14 @@ impl Session {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
-        self.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).unwrap();
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         self.vt.resize(cols, rows);
     }
 
@@ -121,7 +150,11 @@ impl Session {
         let frame = self.vt.frame();
         println!(
             "  screen={} cursor={:?} visible={} password_input={} title={:?} echo_off={:?} scrollback={} default fg={:?} bg={:?}",
-            if self.vt.alternate_screen() { "alternate" } else { "primary" },
+            if self.vt.alternate_screen() {
+                "alternate"
+            } else {
+                "primary"
+            },
             frame.cursor,
             frame.cursor_visible,
             frame.password_input,
@@ -132,7 +165,16 @@ impl Session {
             frame.bg,
         );
         for (y, row) in frame.rows.iter().enumerate() {
-            let line: String = row.iter().map(|c| if c.text.is_empty() { " " } else { c.text.as_str() }).collect();
+            let line: String = row
+                .iter()
+                .map(|c| {
+                    if c.text.is_empty() {
+                        " "
+                    } else {
+                        c.text.as_str()
+                    }
+                })
+                .collect();
             let mut runs = Vec::new();
             let mut last = String::new();
             for (x, c) in row.iter().enumerate() {
@@ -173,7 +215,12 @@ fn describe(c: &Cell) -> String {
     if let Some(b) = c.bg {
         tag.push(format!("bg#{:02x}{:02x}{:02x}", b.0, b.1, b.2));
     }
-    for (on, name) in [(c.bold, "bold"), (c.italic, "italic"), (c.inverse, "inverse"), (c.underline, "underline")] {
+    for (on, name) in [
+        (c.bold, "bold"),
+        (c.italic, "italic"),
+        (c.inverse, "inverse"),
+        (c.underline, "underline"),
+    ] {
         if on {
             tag.push(name.into());
         }
@@ -196,7 +243,9 @@ fn main() {
             println!("exit={code} bytes={}", s.bytes);
         }
         "password" => {
-            let mut s = Session::spawn(r#"printf 'Password: '; read -s pw; echo; echo "got ${#pw} chars"; read 'name?Name: '; echo "hi $name""#);
+            let mut s = Session::spawn(
+                r#"printf 'Password: '; read -s pw; echo; echo "got ${#pw} chars"; read 'name?Name: '; echo "hi $name""#,
+            );
             assert!(s.pump_until("Password:", 3000));
             s.pump(150);
             s.dump("at the password prompt");
@@ -209,10 +258,15 @@ fn main() {
             s.press(vt::KEY_ENTER, 0);
             let code = s.wait();
             s.dump("done");
-            println!("exit={code}; screen contains the password: {}", s.vt.text().contains("hunter2"));
+            println!(
+                "exit={code}; screen contains the password: {}",
+                s.vt.text().contains("hunter2")
+            );
         }
         "vim" => {
-            let mut s = Session::spawn("vim -u NONE -N -c 'normal! ihello from vim' /tmp/helm-spike-vim.txt");
+            let mut s = Session::spawn(
+                "vim -u NONE -N -c 'normal! ihello from vim' /tmp/helm-spike-vim.txt",
+            );
             s.pump(1500);
             s.dump("vim (alternate screen)");
             s.press(vt::KEY_ESCAPE, 0);
@@ -265,12 +319,19 @@ fn main() {
             let mut v = Vt::new(120, 40, 10_000, Box::new(|_| {}));
             let mut data = Vec::new();
             for i in 0..400_000 {
-                data.extend_from_slice(format!("\x1b[3{}mline {i} some text here\x1b[0m\r\n", i % 8).as_bytes());
+                data.extend_from_slice(
+                    format!("\x1b[3{}mline {i} some text here\x1b[0m\r\n", i % 8).as_bytes(),
+                );
             }
             let t3 = Instant::now();
             v.write(&data);
             let el3 = t3.elapsed();
-            println!("parser: {:.1} MB in {:?} ({:.0} MB/s)", data.len() as f64 / 1e6, el3, data.len() as f64 / 1e6 / el3.as_secs_f64());
+            println!(
+                "parser: {:.1} MB in {:?} ({:.0} MB/s)",
+                data.len() as f64 / 1e6,
+                el3,
+                data.len() as f64 / 1e6 / el3.as_secs_f64()
+            );
         }
         other => panic!("unknown scenario {other}"),
     }
