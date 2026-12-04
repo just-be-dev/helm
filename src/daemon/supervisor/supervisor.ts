@@ -2187,6 +2187,35 @@ export class Supervisor {
 		}
 	}
 
+	/**
+	 * The user asked to retry now (`network.retry`) and the network answered: resume the threads
+	 * waiting for it at once, skipping their resume backoff (`networkResumeDelaysMs`), and start what
+	 * was held. `threadId`: only that thread. Returns the ids of the threads whose resume started.
+	 */
+	retryNetworkNow(threadId?: string): string[] {
+		if (this.closing || this.draining !== "off" || !this.ctx.network.online) return [];
+		const resumed: string[] = [];
+		for (const thread of this.ctx.store.listThreads()) {
+			if (threadId !== undefined && thread.id !== threadId) continue;
+			if (!thread.waitingForNetwork || thread.heldBy) continue;
+			const r = this.runner(thread.id);
+			if (r.run) continue;
+			this.clearNetworkTimer(r);
+			resumed.push(thread.id);
+			this.background(r, "resume after a network error (retry now)", async () => void (await this.drainLocked(r)));
+		}
+		if (threadId === undefined) {
+			// What was held while offline (reports, notes) goes too, as onNetworkBack would start it.
+			for (const r of this.runners.values()) {
+				if (resumed.includes(r.id) || r.networkTimer || r.run) continue;
+				if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
+					this.background(r, "start after the network came back", async () => void (await this.drainLocked(r)));
+				}
+			}
+		}
+		return resumed;
+	}
+
 	/** The connectivity monitor says the network is back: resume what waited for it, start what was held. */
 	private onNetworkBack(): void {
 		if (this.closing || this.draining !== "off") return;

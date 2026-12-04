@@ -156,6 +156,8 @@ pub struct App {
     pub reload: crate::reload::Reload,
     /// ⌘R reloading the window in place (`refresh.rs`).
     pub refresh: crate::refresh::Refresh,
+    /// The offline footer's retry button (`network.rs`).
+    pub network_retry: crate::network::Retry,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
     /// Needs-you items expanded in Dispatch's strip (context, option descriptions), by
@@ -240,6 +242,7 @@ impl Default for App {
             recent: Default::default(),
             reload: Default::default(),
             refresh: Default::default(),
+            network_retry: Default::default(),
             need: None,
             needs_expanded: Default::default(),
             notice: None,

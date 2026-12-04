@@ -357,13 +357,9 @@ fn footer(s: &App, k: &Kit) -> El {
             .child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate())
             .child(row().w_full().child(cost_counter(s, k, &st.usage)));
     }
-    // No network: one calm line; Dispatch and the threads wait and go on by themselves.
-    if let Some(n) = s.offline() {
-        let mut help = "Helm checks again with backoff; held messages and stopped runs go on when the network is back.".to_string();
-        if let Some(e) = &n.error {
-            help = format!("{e}\n{help}");
-        }
-        c = c.child(ui::para(text("Offline: waiting for the network").key("network-offline").font(k.ty.small).color(k.c.warning.icon).help(help)));
+    // No network: one calm line and a retry button; Dispatch and the threads wait and go on by themselves.
+    if let Some(offline) = crate::network::footer(s, k) {
+        c = c.child(offline);
     }
     // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
@@ -1825,6 +1821,22 @@ fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
                 .on_press(move |s: &mut App| s.stop_thread(&id))
                 .build(k)
                 .key("thread-stop"),
+        );
+    }
+    if let Some(t) = thread
+        && t.state == "interrupted"
+        && t.waiting_for_network.is_some()
+    {
+        let id = t.id.clone();
+        let checking = s.network_retry.checking;
+        head = head.child(
+            Button::new(if checking { "Checking…" } else { "Retry now" })
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .disabled(checking)
+                .on_press(move |s: &mut App| s.retry_network(Some(id.clone())))
+                .build(k)
+                .key("thread-network-retry"),
         );
     }
     head = head.child(

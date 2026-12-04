@@ -409,6 +409,10 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				}),
 			})),
 		);
+		h.register(
+			"network.retry",
+			record("network.retry", () => ({ network: { state: "online", since: now }, resumed: [] })),
+		);
 		return undefined;
 	};
 

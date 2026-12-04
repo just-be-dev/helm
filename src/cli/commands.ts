@@ -874,3 +874,27 @@ export async function claimDispatchFromHost(client: HelmClient): Promise<void> {
 	}
 	await client.request("dispatch.stop", {});
 }
+
+/** `helm network retry [thread]`: check the network now and resume what waits for it (`network.retry`). */
+export async function networkCommand(
+	io: CliIO,
+	action: string | undefined,
+	threadId: string | undefined,
+	opts: { json: boolean },
+): Promise<number> {
+	if (action !== "retry") throw new CliError("usage: helm network retry [thread] [--json]");
+	const result = await withClient(io, (client) => client.request("network.retry", threadId ? { threadId } : {}), {
+		ensure: false,
+	});
+	if (opts.json) {
+		printJson(io, result);
+		return result.network.state === "online" ? 0 : 1;
+	}
+	if (result.network.state !== "online") {
+		io.stdout(`Still offline${result.network.error ? `: ${result.network.error}` : ""}. helmd keeps checking.\n`);
+		return 1;
+	}
+	const resumed = result.resumed.length > 0 ? ` Resumed ${result.resumed.join(", ")}.` : " Nothing was waiting.";
+	io.stdout(`Online.${resumed}\n`);
+	return 0;
+}

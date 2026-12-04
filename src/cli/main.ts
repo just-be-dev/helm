@@ -25,6 +25,7 @@
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
  *   helm browser install|uninstall|status [--json]
+ *   helm network retry [thread] [--json]
  *   helm doctor [--json]
  */
 
@@ -51,6 +52,7 @@ import {
 	dispatchCommand,
 	historyCommand,
 	needsCommand,
+	networkCommand,
 	sendCommand,
 	statusCommand,
 	taskCommand,
@@ -128,6 +130,7 @@ Usage:
   helm browser uninstall|status remove the native host registration / show it
   helm routing report           how the one-call router (router.mode shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
+  helm network retry [thread]   offline? check the network now and resume what waits for it
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -229,6 +232,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	open: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
+	network: [],
 	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	worktrees: ["remove", "all"],
@@ -559,6 +563,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "routing":
 			expectArgs(rest, 1, "helm routing report [--range today|7d|30d|all] [--json]");
 			return routingCommand(io, rest[0], { json, range: values.range });
+		case "network":
+			expectArgs(rest, 2, "helm network retry [thread] [--json]");
+			return networkCommand(io, rest[0], rest[1], { json });
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });

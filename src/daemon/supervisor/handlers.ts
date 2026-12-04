@@ -1031,6 +1031,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { thread: await sup.stopThread(thread.id, actorOf(h)) };
 	});
 
+	// The user's retry button: check the network now and, when it answers, resume what waits for it
+	// without the backoff (docs/DESIGN.md "Offline").
+	reg.register("network.retry", async (params, h) => {
+		const threadId = params?.threadId ? scopedThread(h, params.threadId, "write").id : undefined;
+		const network = await ctx.network.check();
+		const resumed = network.state === "online" ? sup.retryNetworkNow(threadId) : [];
+		ctx.log.info(
+			`network.retry${threadId ? ` (${threadId})` : ""}: ${network.state}${resumed.length ? `; resumed ${resumed.join(", ")}` : ""}`,
+		);
+		return { network, resumed };
+	});
+
 	reg.register("thread.archive", async (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.role === "captain") throw invalidParams("archive the captain with captain.archive");

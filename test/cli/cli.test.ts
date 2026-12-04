@@ -143,6 +143,39 @@ describe("CLI against helmd", () => {
 		await helm.stop();
 	});
 
+	it("network retry: online resumes, still offline exits 1", async () => {
+		let io = captureIO(env);
+		assert.equal(await runCli(["network", "retry"], io), 0);
+		assert.match(io.out.join(""), /^Online\. Nothing was waiting\.\n$/);
+		assert.deepEqual(helm.calls.at(-1), {
+			method: "network.retry",
+			params: {},
+			role: "cli",
+			captainId: undefined,
+			threadId: undefined,
+		});
+
+		await helm.stop();
+		helm = await startTestHelm({
+			overrides: {
+				"network.retry": () => ({
+					network: { state: "offline", since: new Date().toISOString(), error: "getaddrinfo ENOTFOUND example.com" },
+					resumed: [],
+				}),
+			},
+		});
+		env = { ...env, ...testEnv(helm.home) };
+		io = captureIO(env);
+		assert.equal(await runCli(["network", "retry", "board-1"], io), 1);
+		assert.match(io.out.join(""), /Still offline: getaddrinfo ENOTFOUND example\.com/);
+		assert.deepEqual(helm.calls.at(-1)?.params, { threadId: "board-1" });
+
+		io = captureIO(env);
+		assert.equal(await runCli(["network", "retry", "--json"], io), 1);
+		assert.equal(JSON.parse(io.out.join("")).network.state, "offline");
+		await assert.rejects(runCli(["network", "check"], captureIO(env)), /usage: helm network retry/);
+	});
+
 	it("status, captains, threads, and digest print text and JSON", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["status"], io), 0);

@@ -1263,6 +1263,16 @@ When the host loses its connection, Helm waits for it instead of failing every c
   { network: NetworkStatus }`, and `status()` carries the same object in `DaemonInfo.network`.
   Pi's own retry (`retry.enabled`, 3 attempts with backoff) still runs first, so helmd only sees
   a run that Pi gave up on.
+- **Retry now** (`network.retry { threadId? }`, user roles only; the app's footer button, the
+  inspector's Retry now on a waiting thread, `helm network retry [thread]`): helmd checks at once
+  (`NetworkMonitor.check`, joining a check already running) instead of waiting for its backoff.
+  Online: the supervisor's `retryNetworkNow` clears each waiting thread's resume timer and starts
+  its resume now, skipping the 0–120 s resume backoff (all waiting threads, or only `threadId`;
+  without one, held reports and notes start too, as on `network.changed`). Still offline: nothing
+  changes (the failed check reschedules the next one per the backoff). The result is
+  `{ network: NetworkStatus, resumed: threadIds }`. The app shows "Offline: checking the
+  network…" with a spinner while the call runs, and "Checked: still offline" (the error on hover)
+  under the offline line for the rest of that offline spell (`app/src/network.rs`).
 - **Threads** (supervisor): when a captain's or crew run ends with a network error, the thread
   does not go to `error`. It goes `interrupted` with `waitingForNetwork` (when) and `networkError`
   (the line). The state event carries `networkWait: "waiting"`. The first item in the inbox becomes
