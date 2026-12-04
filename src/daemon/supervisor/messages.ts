@@ -6,7 +6,14 @@
  * too (scheduler.ts).
  */
 
-import { ARTIFACT_REPLY_USER, type Artifact, type ArtifactComment, artifactLink } from "../../protocol/artifacts.ts";
+import {
+	ARTIFACT_REPLY_USER,
+	type Artifact,
+	type ArtifactComment,
+	artifactLink,
+	type DecisionAnswer,
+	type DecisionBlock,
+} from "../../protocol/artifacts.ts";
 import type { Captain, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
@@ -307,6 +314,85 @@ export function artifactCommentsMessage(input: {
 	}
 	if (questions.length > 0) {
 		lines.push("", questionRule(artifact.id, questions.length === 1 ? "the question" : "each question"));
+	}
+	return lines.join("\n");
+}
+
+/** One answer as the agent reads it: `B. One link per invited guest`, `a, c`, or the quoted text. */
+function answerText(block: DecisionBlock | undefined, picks: readonly string[], text: string | undefined): string {
+	if (picks.length === 0) return `"${oneLine(text ?? "")}"${block?.type === "text" ? "   (free text)" : "   (their own answer, none of the options)"}`;
+	return picks
+		.map((k) => {
+			const label = block?.options.find((o) => o.key === k)?.label;
+			return label ? `${k}. ${label}` : k;
+		})
+		.join(", ");
+}
+
+function oneLine(s: string): string {
+	return truncateText(s.replace(/\s+/g, " ").trim(), 300);
+}
+
+/**
+ * The user's decisions on an artifact's `::decision` blocks (DESIGN.md "Artifacts", Decisions),
+ * sent with "Send" (`artifact.sendComments`), with the comments sent alongside when there are
+ * any. Each decision: its id, question, and the pick, tagged with how it compares to the
+ * recommendation; changed answers say what they were. Then the blocks still open, and what to do:
+ * treat them as settled and republish with `settled:`.
+ */
+export function artifactDecisionsMessage(input: {
+	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	/** The latest version's blocks. */
+	blocks: readonly DecisionBlock[];
+	/** The answers sent now (drafts, `previous` the sent answer they change). */
+	answers: readonly DecisionAnswer[];
+	/** Ids of the blocks still open after this send. */
+	open: readonly string[];
+	comments?: readonly CommentForMessage[];
+	fallbackFrom?: Pick<Thread, "id" | "name">;
+}): string {
+	const { artifact, blocks } = input;
+	const link = artifactLink(artifact.captainId, artifact.id);
+	const lines = [
+		`[helm] The user decided in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}):`,
+	];
+	if (input.fallbackFrom)
+		lines.push(
+			"",
+			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the decisions came to you: act on them yourself or hand them to a crew thread.`,
+		);
+	const fresh = input.answers.filter((a) => !a.previous);
+	const changed = input.answers.filter((a) => a.previous);
+	const item = (a: DecisionAnswer): string[] => {
+		const block = blocks.find((b) => b.id === a.blockId);
+		const question = block ? ` "${oneLine(block.question)}"` : "";
+		const out = [`- ${a.blockId}${question} → ${answerText(block, a.picks, a.picks.length ? undefined : a.text)}`];
+		const rec = block?.options.filter((o) => o.recommended).map((o) => o.key) ?? [];
+		if (rec.length > 0 && a.picks.length > 0) {
+			const same = block?.type === "choose" ? a.picks[0] === rec[0] : rec.every((k) => a.picks.includes(k));
+			out[0] += same ? "   (as recommended)" : `   (differs from your recommendation ${rec.join(", ")})`;
+		}
+		if (a.previous) out[0] += `   (was: ${answerText(block, a.previous.picks, a.previous.picks.length ? undefined : a.previous.text)})`;
+		if (a.picks.length > 0 && a.text) out.push(`    note: "${oneLine(a.text)}"`);
+		return out;
+	};
+	if (fresh.length > 0) lines.push("", "Decisions", ...fresh.flatMap(item));
+	if (changed.length > 0) lines.push("", "Changed since the last send", ...changed.flatMap(item));
+	const total = blocks.filter((b) => !b.optional).length;
+	lines.push(
+		"",
+		input.open.length === 0
+			? `Nothing is open now: every decision in the document is answered or settled.`
+			: `Still open: ${input.open.join(", ")} (${input.open.length} of ${total})`,
+		"",
+		`These are the user's answers, not suggestions: treat them as settled and do not ask again. Act on them, then update the doc: publish a new version with the same id (\`${artifact.id}\`), adding \`settled: <key>\` (for a text decision, the answer) to the props of each decided block, and reword the text around it. Keep the block ids.`,
+	);
+	const comments = input.comments ?? [];
+	if (comments.length > 0) {
+		const rest = artifactCommentsMessage({ artifact, comments }).split("\n");
+		// Its first line is the header: here it reads as a continuation.
+		const head = (rest[0] ?? "").replace(/^\[helm\] The user /, "With these decisions, the user ");
+		lines.push("", "---", "", head, ...rest.slice(1));
 	}
 	return lines.join("\n");
 }

@@ -268,6 +268,11 @@ export class Digests {
 		return digest;
 	}
 
+	/** A captain's digest as stored. */
+	current(captainId: string): Digest {
+		return this.ctx.store.getDigest(captainId);
+	}
+
 	/** How a captain's needs-you items ended (or every active captain's), oldest first. */
 	history(captainId: string | undefined): NeedsYouRecord[] {
 		const store = this.ctx.store;

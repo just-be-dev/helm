@@ -36,6 +36,67 @@ export const ARTIFACT_LIMITS = {
 	maxOutputs: 1000,
 } as const;
 
+// ---------------------------------------------------------------- decision blocks
+
+/**
+ * Live decisions in a markdown artifact (DESIGN.md "Artifacts", Decisions): a Comark block
+ * component `::decision{#id}` … `::` whose body is the question and whose ```` ```yaml [props] ````
+ * block holds the options. helmd parses the blocks once at publish (`src/store/decision-blocks.ts`)
+ * and keeps them on the version; the app draws each as a card. The user's answers live in
+ * `drive/artifacts/<id>/decisions.json` (`src/store/artifact-decisions.ts`).
+ */
+export const DECISION_TYPES = ["choose", "multi", "text"] as const;
+export const DecisionType = Schema.Literals(DECISION_TYPES).annotate({ identifier: "DecisionType" });
+export type DecisionType = typeof DecisionType.Type;
+
+export const DECISION_LIMITS = {
+	maxBlocks: 50,
+	maxOptions: 20,
+	maxIdChars: 64,
+	maxQuestionChars: 2000,
+	maxLabelChars: 200,
+	maxWhyChars: 2000,
+	/** A text answer or a note. */
+	maxTextChars: 8000,
+} as const;
+
+export const DecisionOption = MutableStruct({
+	/** Slug, unique in the block: what the user's answer and `settled` name. */
+	key: Schema.String,
+	label: Schema.String,
+	/** Markdown: what picking it means. */
+	why: Schema.optionalKey(Schema.String),
+	/** The author's recommendation (at most one in a `choose` block). */
+	recommended: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "DecisionOption" });
+export interface DecisionOption extends Schema.Schema.Type<typeof DecisionOption> {}
+
+export const DecisionBlock = MutableStruct({
+	/** The component's `#id`: unique in the document and stable across versions (answers key on it). */
+	id: Schema.String,
+	/** The component's body before the props block: the question, inline Markdown. */
+	question: Schema.String,
+	type: DecisionType,
+	/** `choose` and `multi`; empty for `text`. */
+	options: Schema.mutable(Schema.Array(DecisionOption)),
+	/** `text` only: the suggested answer. */
+	default: Schema.optionalKey(Schema.String),
+	/**
+	 * Written by the author once the decision is made: the option keys taken (`choose`: one;
+	 * `multi`: any), or the final answer (`text`: one string). A settled block shows as decided.
+	 */
+	settled: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** The document does not wait on it (not counted as open). */
+	optional: Schema.optionalKey(Schema.Boolean),
+	/** UTF-8 byte offset of the `::decision` line in the version's text. */
+	start: Schema.Finite,
+	/** UTF-8 byte offset just past the closing `::` line (its newline included). */
+	end: Schema.Finite,
+	/** 1-based line of the `::decision` line. */
+	line: Schema.Finite,
+}).annotate({ identifier: "DecisionBlock" });
+export interface DecisionBlock extends Schema.Schema.Type<typeof DecisionBlock> {}
+
 export const ArtifactVersion = MutableStruct({
 	/** 1, 2, … */
 	version: Schema.Finite,
@@ -58,6 +119,10 @@ export const ArtifactVersion = MutableStruct({
 	preview: Schema.optionalKey(Schema.String),
 	/** HTML versions, in replies only: helmd could not render a preview (it does not retry). */
 	previewFailed: Schema.optionalKey(Schema.Boolean),
+	/** Markdown versions with `::decision` components: the parsed blocks, in document order. */
+	decisions: Schema.optionalKey(Schema.mutable(Schema.Array(DecisionBlock))),
+	/** Published with `decisionsNeedYou: false`: the open decisions add no needs-you item. */
+	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactVersion" });
 export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
@@ -157,7 +222,20 @@ export const ArtifactPublishParams = MutableStruct({
 	/** An absolute path of a file to copy (an image, or a large text file). */
 	path: Schema.optionalKey(Schema.String),
 	note: Schema.optionalKey(Schema.String),
+	/** Default true: open `::decision` blocks put one needs-you item for the document in the digest. */
+	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactPublishParams" });
+
+/** What a publish found in the version's `::decision` blocks. */
+export const DecisionSummary = MutableStruct({
+	total: Schema.Finite,
+	/** Not optional, not settled, and without a sent answer that still fits. */
+	open: Schema.Finite,
+	settled: Schema.Finite,
+	/** Things to check that did not stop the publish (a settled pick unlike the user's, a lost id). */
+	warnings: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "DecisionSummary" });
+export interface DecisionSummary extends Schema.Schema.Type<typeof DecisionSummary> {}
 export interface ArtifactPublishParams extends Schema.Schema.Type<typeof ArtifactPublishParams> {}
 
 export const ArtifactPublishResult = MutableStruct({
@@ -165,6 +243,8 @@ export const ArtifactPublishResult = MutableStruct({
 	version: ArtifactVersion,
 	/** `helm://artifact/<captainId>/<id>`: put it in a message as a Markdown link. */
 	link: Schema.String,
+	/** Markdown versions with `::decision` blocks. */
+	decisions: Schema.optionalKey(DecisionSummary),
 }).annotate({ identifier: "ArtifactPublishResult" });
 export interface ArtifactPublishResult extends Schema.Schema.Type<typeof ArtifactPublishResult> {}
 
@@ -291,6 +371,47 @@ export const ArtifactCommentTarget = MutableStruct({
 }).annotate({ identifier: "ArtifactCommentTarget" });
 export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
 
+export const DECISION_ANSWER_STATES = ["draft", "sent"] as const;
+export const DecisionAnswerState = Schema.Literals(DECISION_ANSWER_STATES).annotate({ identifier: "DecisionAnswerState" });
+export type DecisionAnswerState = typeof DecisionAnswerState.Type;
+
+/** What the user answered before a change, for "changed (was: …)". */
+export const DecisionPrevious = MutableStruct({
+	picks: Schema.mutable(Schema.Array(Schema.String)),
+	text: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DecisionPrevious" });
+export interface DecisionPrevious extends Schema.Schema.Type<typeof DecisionPrevious> {}
+
+/**
+ * The user's answer to one `::decision` block (one per block id, the latest), in
+ * `decisions.json`. A draft until sent with the comments (one Send); a sent answer can still be
+ * changed (a draft again, `previous` the sent one, re-sent marked changed).
+ */
+export const DecisionAnswer = MutableStruct({
+	blockId: Schema.String,
+	/** The version it was answered (or last changed) on. */
+	version: Schema.Finite,
+	/** Option keys picked (`choose`: at most one); empty for `text` and "Other…". */
+	picks: Schema.mutable(Schema.Array(Schema.String)),
+	/** `text`: the answer; `choose`/`multi`: the user's note (or their own answer, with no pick). */
+	text: Schema.optionalKey(Schema.String),
+	state: DecisionAnswerState,
+	answeredAt: Schema.String,
+	sentAt: Schema.optionalKey(Schema.String),
+	sentTo: Schema.optionalKey(ArtifactCommentTarget),
+	/** A draft that changes a sent answer: the answer as last sent. */
+	previous: Schema.optionalKey(DecisionPrevious),
+	/** Sent as a change of an earlier sent answer. */
+	changed: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * In replies only (never stored): the latest version no longer fits the answer (the block is
+	 * gone, its type changed, or a picked key is no longer an option). It counts as open and asks
+	 * the user to confirm again.
+	 */
+	stale: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "DecisionAnswer" });
+export interface DecisionAnswer extends Schema.Schema.Type<typeof DecisionAnswer> {}
+
 /** The author of a reply that the user wrote (a follow-up); otherwise a thread id. */
 export const ARTIFACT_REPLY_USER = "user";
 
@@ -378,12 +499,19 @@ export const ArtifactSendCommentsParams = MutableStruct({
 	id: Schema.String,
 	/** Default every draft. */
 	commentIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/**
+	 * Send the draft decisions too, in the same message (DESIGN.md "Artifacts", Decisions).
+	 * Default: true when `commentIds` is absent (a "Send all"), false when it names comments.
+	 */
+	includeDecisions: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactSendCommentsParams" });
 export interface ArtifactSendCommentsParams extends Schema.Schema.Type<typeof ArtifactSendCommentsParams> {}
 
 export const ArtifactSendCommentsResult = MutableStruct({
 	/** The comments sent, now marked sent. */
 	sent: Schema.mutable(Schema.Array(ArtifactComment)),
+	/** The decisions sent with them, now marked sent. */
+	decisions: Schema.optionalKey(Schema.mutable(Schema.Array(DecisionAnswer))),
 	to: ArtifactCommentTarget,
 	delivery: DeliveryOutcome,
 	messageId: Schema.String,
@@ -433,3 +561,45 @@ export const ArtifactReplyResult = MutableStruct({
 	reply: ArtifactCommentReply,
 }).annotate({ identifier: "ArtifactReplyResult" });
 export interface ArtifactReplyResult extends Schema.Schema.Type<typeof ArtifactReplyResult> {}
+
+// ---------------------------------------------------------------- decisions (the user's answers)
+
+export const ArtifactDecisionsParams = MutableStruct({
+	/** Captains and crew: their own captain (omit). */
+	captainId: Schema.optionalKey(Schema.String),
+	/** The artifact. */
+	id: Schema.String,
+}).annotate({ identifier: "ArtifactDecisionsParams" });
+export interface ArtifactDecisionsParams extends Schema.Schema.Type<typeof ArtifactDecisionsParams> {}
+
+export const ArtifactDecisionsResult = MutableStruct({
+	/** The latest version, whose blocks these are. */
+	version: Schema.Finite,
+	blocks: Schema.mutable(Schema.Array(DecisionBlock)),
+	/** Every answer (one per block id), `stale` set against the latest version. */
+	answers: Schema.mutable(Schema.Array(DecisionAnswer)),
+	/** Ids of the latest version's open blocks, in document order (see `DecisionSummary.open`). */
+	open: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "ArtifactDecisionsResult" });
+export interface ArtifactDecisionsResult extends Schema.Schema.Type<typeof ArtifactDecisionsResult> {}
+
+export const ArtifactDecideParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+	/** The version shown; it must be the latest (older versions are read-only). */
+	version: Schema.Finite,
+	blockId: Schema.String,
+	/** Option keys (`choose`: at most one; `text`: none). */
+	picks: Schema.mutable(Schema.Array(Schema.String)),
+	/** `text`: the answer; else an optional note. */
+	text: Schema.optionalKey(Schema.String),
+	/** Take the draft back (a changed sent answer goes back to what was sent). */
+	clear: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "ArtifactDecideParams" });
+export interface ArtifactDecideParams extends Schema.Schema.Type<typeof ArtifactDecideParams> {}
+
+export const ArtifactDecideResult = MutableStruct({
+	/** The block's answer now; absent after `clear` took back a draft that was never sent. */
+	answer: Schema.optionalKey(DecisionAnswer),
+}).annotate({ identifier: "ArtifactDecideResult" });
+export interface ArtifactDecideResult extends Schema.Schema.Type<typeof ArtifactDecideResult> {}

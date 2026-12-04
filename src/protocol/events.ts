@@ -4,7 +4,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { Artifact, ArtifactComment, ArtifactVersion, OutputFile } from "./artifacts.ts";
+import { Artifact, ArtifactComment, ArtifactVersion, DecisionAnswer, OutputFile } from "./artifacts.ts";
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import {
@@ -232,6 +232,22 @@ export const ArtifactCommentEvent = MutableStruct({
 }).annotate({ identifier: "ArtifactCommentEvent" });
 export interface ArtifactCommentEvent extends Schema.Schema.Type<typeof ArtifactCommentEvent> {}
 
+/**
+ * The user's answer to a `::decision` block changed (DESIGN.md "Artifacts", Decisions):
+ * `artifact.decide` saved or took back a draft, or a send delivered it. `answer` is absent when a
+ * never-sent draft was taken back. `open` is how many of the latest version's blocks are open.
+ */
+export const ArtifactDecisionEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("artifact.decision"),
+	captainId: Schema.String,
+	artifactId: Schema.String,
+	blockId: Schema.String,
+	answer: Schema.optionalKey(DecisionAnswer),
+	open: Schema.Finite,
+}).annotate({ identifier: "ArtifactDecisionEvent" });
+export interface ArtifactDecisionEvent extends Schema.Schema.Type<typeof ArtifactDecisionEvent> {}
+
 /** A thread declared a file it produced (`output.add`). */
 export const OutputAddedEvent = MutableStruct({
 	...EventBase.fields,
@@ -406,6 +422,7 @@ export const HelmEvent = Schema.Union([
 	ArtifactPublishedEvent,
 	ArtifactPreviewEvent,
 	ArtifactCommentEvent,
+	ArtifactDecisionEvent,
 	OutputAddedEvent,
 	CommandChangedEvent,
 ]).annotate({ identifier: "HelmEvent" });

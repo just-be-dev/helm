@@ -18,12 +18,14 @@ import {
 	type Artifact,
 	type ArtifactKind,
 	type ArtifactVersion,
+	type DecisionBlock,
 	isArtifactId,
 	isArtifactKind,
 	type OutputFile,
 } from "../protocol/artifacts.ts";
 import { IMAGE_EXTENSIONS, sniffImage } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams } from "../protocol/errors.ts";
+import { parseDecisionBlocks } from "./decision-blocks.ts";
 import { readJson, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import type { CaptainPaths } from "./paths.ts";
 import { slugify } from "./store.ts";
@@ -39,6 +41,8 @@ export interface PublishInput {
 	/** Images (or a text file read as bytes). */
 	bytes?: Uint8Array;
 	note?: string;
+	/** false: open `::decision` blocks add no needs-you item (kept on the version). */
+	decisionsNeedYou?: boolean;
 }
 
 export interface Published {
@@ -181,6 +185,7 @@ export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new
 	let ext: string;
 	let mimeType: string;
 	let bytes: number;
+	let decisions: DecisionBlock[] = [];
 	if (input.kind === "image") {
 		const raw = input.bytes;
 		if (!raw || raw.length === 0) throw invalidParams("an image artifact needs a file (path)");
@@ -201,6 +206,14 @@ export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new
 		bytes = Buffer.byteLength(text, "utf8");
 		if (bytes > ARTIFACT_LIMITS.maxTextBytes)
 			limitThrow(`body is ${bytes} bytes; at most ${ARTIFACT_LIMITS.maxTextBytes}`);
+		if (input.kind === "markdown") {
+			const parsed = parseDecisionBlocks(text);
+			if (parsed.errors.length > 0)
+				throw invalidParams(
+					`the ::decision blocks have errors (fix them and publish again):\n${parsed.errors.map((e) => `- ${e}`).join("\n")}`,
+				);
+			decisions = parsed.blocks;
+		}
 		data = text;
 		mimeType = TEXT_MIME[input.kind];
 		ext = ARTIFACT_TEXT_EXTENSIONS[input.kind];
@@ -224,6 +237,8 @@ export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new
 		mimeType,
 		createdAt: time,
 		...(note ? { note } : {}),
+		...(decisions.length > 0 ? { decisions } : {}),
+		...(decisions.length > 0 && input.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
 	};
 	const artifact: Artifact = {
 		id,

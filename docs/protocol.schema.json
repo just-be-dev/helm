@@ -3761,6 +3761,7 @@
 				"artifact.published",
 				"artifact.preview",
 				"artifact.comment",
+				"artifact.decision",
 				"output.added",
 				"command.changed"
 			]
@@ -7129,11 +7130,95 @@
 				},
 				"note": {
 					"type": "string"
+				},
+				"decisionsNeedYou": {
+					"type": "boolean"
 				}
 			},
 			"required": [
 				"title",
 				"kind"
+			],
+			"additionalProperties": true
+		},
+		"DecisionType": {
+			"type": "string",
+			"enum": [
+				"choose",
+				"multi",
+				"text"
+			]
+		},
+		"DecisionOption": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"why": {
+					"type": "string"
+				},
+				"recommended": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"key",
+				"label"
+			],
+			"additionalProperties": true
+		},
+		"DecisionBlock": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"question": {
+					"type": "string"
+				},
+				"type": {
+					"$ref": "#/$defs/DecisionType"
+				},
+				"options": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DecisionOption"
+					}
+				},
+				"default": {
+					"type": "string"
+				},
+				"settled": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"optional": {
+					"type": "boolean"
+				},
+				"start": {
+					"type": "number"
+				},
+				"end": {
+					"type": "number"
+				},
+				"line": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"question",
+				"type",
+				"options",
+				"start",
+				"end",
+				"line"
 			],
 			"additionalProperties": true
 		},
@@ -7171,6 +7256,15 @@
 					"type": "string"
 				},
 				"previewFailed": {
+					"type": "boolean"
+				},
+				"decisions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DecisionBlock"
+					}
+				},
+				"decisionsNeedYou": {
 					"type": "boolean"
 				}
 			},
@@ -7233,6 +7327,33 @@
 			],
 			"additionalProperties": true
 		},
+		"DecisionSummary": {
+			"type": "object",
+			"properties": {
+				"total": {
+					"type": "number"
+				},
+				"open": {
+					"type": "number"
+				},
+				"settled": {
+					"type": "number"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"total",
+				"open",
+				"settled",
+				"warnings"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactPublishResult": {
 			"type": "object",
 			"properties": {
@@ -7244,6 +7365,9 @@
 				},
 				"link": {
 					"type": "string"
+				},
+				"decisions": {
+					"$ref": "#/$defs/DecisionSummary"
 				}
 			},
 			"required": [
@@ -7589,11 +7713,88 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"includeDecisions": {
+					"type": "boolean"
 				}
 			},
 			"required": [
 				"captainId",
 				"id"
+			],
+			"additionalProperties": true
+		},
+		"DecisionAnswerState": {
+			"type": "string",
+			"enum": [
+				"draft",
+				"sent"
+			]
+		},
+		"DecisionPrevious": {
+			"type": "object",
+			"properties": {
+				"picks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"picks"
+			],
+			"additionalProperties": true
+		},
+		"DecisionAnswer": {
+			"type": "object",
+			"properties": {
+				"blockId": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"picks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"state": {
+					"$ref": "#/$defs/DecisionAnswerState"
+				},
+				"answeredAt": {
+					"type": "string"
+				},
+				"sentAt": {
+					"type": "string"
+				},
+				"sentTo": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"previous": {
+					"$ref": "#/$defs/DecisionPrevious"
+				},
+				"changed": {
+					"type": "boolean"
+				},
+				"stale": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"blockId",
+				"version",
+				"picks",
+				"state",
+				"answeredAt"
 			],
 			"additionalProperties": true
 		},
@@ -7604,6 +7805,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/ArtifactComment"
+					}
+				},
+				"decisions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DecisionAnswer"
 					}
 				},
 				"to": {
@@ -7622,6 +7829,100 @@
 				"delivery",
 				"messageId"
 			],
+			"additionalProperties": true
+		},
+		"ArtifactDecisionsParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactDecisionsResult": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"blocks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DecisionBlock"
+					}
+				},
+				"answers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DecisionAnswer"
+					}
+				},
+				"open": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"version",
+				"blocks",
+				"answers",
+				"open"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactDecideParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"blockId": {
+					"type": "string"
+				},
+				"picks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"clear": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"captainId",
+				"id",
+				"version",
+				"blockId",
+				"picks"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactDecideResult": {
+			"type": "object",
+			"properties": {
+				"answer": {
+					"$ref": "#/$defs/DecisionAnswer"
+				}
+			},
 			"additionalProperties": true
 		},
 		"ArtifactFollowUpParams": {
@@ -9262,6 +9563,38 @@
 					],
 					"additionalProperties": true
 				},
+				"artifact.decisions": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactDecisionsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactDecisionsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.decide": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactDecideParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactDecideResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"artifact.followUp": {
 					"type": "object",
 					"properties": {
@@ -9418,6 +9751,8 @@
 				"artifact.saveComment",
 				"artifact.deleteComment",
 				"artifact.sendComments",
+				"artifact.decisions",
+				"artifact.decide",
 				"artifact.followUp",
 				"artifact.reply",
 				"output.add",
@@ -10400,6 +10735,51 @@
 			],
 			"additionalProperties": true
 		},
+		"ArtifactDecisionEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"artifact.decision"
+					]
+				},
+				"artifactId": {
+					"type": "string"
+				},
+				"blockId": {
+					"type": "string"
+				},
+				"answer": {
+					"$ref": "#/$defs/DecisionAnswer"
+				},
+				"open": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"artifactId",
+				"blockId",
+				"open"
+			],
+			"additionalProperties": true
+		},
 		"OutputAddedEvent": {
 			"type": "object",
 			"properties": {
@@ -10549,6 +10929,9 @@
 				},
 				{
 					"$ref": "#/$defs/ArtifactCommentEvent"
+				},
+				{
+					"$ref": "#/$defs/ArtifactDecisionEvent"
 				},
 				{
 					"$ref": "#/$defs/OutputAddedEvent"

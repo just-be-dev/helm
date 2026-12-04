@@ -31,6 +31,16 @@ import {
 	saveComment,
 } from "../../store/artifact-comments.ts";
 import {
+	decide,
+	decisionSummary,
+	draftAnswers,
+	latestBlocks,
+	markAnswersSent,
+	openBlocks,
+	readAnswers,
+	withStale,
+} from "../../store/artifact-decisions.ts";
+import {
 	addOutput,
 	artifactPreviewPaths,
 	artifactVersionPath,
@@ -46,9 +56,11 @@ import {
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
+import { syncDecisionItem } from "./decision-digest.ts";
+import type { Digests } from "./digests.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
 import { type HtmlPreviewRenderer, HtmlPreviews } from "./html-preview.ts";
-import { artifactCommentsMessage, artifactFollowUpMessage } from "./messages.ts";
+import { artifactCommentsMessage, artifactDecisionsMessage, artifactFollowUpMessage } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
 
@@ -57,6 +69,7 @@ export function registerArtifactHandlers(
 	sup: Supervisor,
 	send: Pick<SupervisorHandlers, "sendAsUser">,
 	renderPreview: HtmlPreviewRenderer | null = null,
+	digests?: Digests,
 ): () => void {
 	const store = ctx.store;
 	const reg = ctx.handlers;
@@ -144,6 +157,18 @@ export function registerArtifactHandlers(
 		return { path: value, size };
 	};
 
+	/** Keep the document's decisions needs-you item in line (a digest failure never fails the call). */
+	const syncDecisions = (artifact: Artifact, opts: { by?: string; messageId?: string } = {}): void => {
+		if (!digests) return;
+		try {
+			const { blocks } = latestBlocks(artifact);
+			const open = openBlocks(blocks, readAnswers(store.captainPaths(artifact.captainId), artifact.id));
+			syncDecisionItem(digests, artifact, open, opts);
+		} catch (error) {
+			ctx.log.error(`could not update the decisions item of artifact ${artifact.id}`, error);
+		}
+	};
+
 	const outputOfArtifact = (captain: Captain, artifact: Artifact, threadId: string): OutputFile => {
 		const latest = artifact.versions[artifact.versions.length - 1];
 		if (!latest) throw new Error(`artifact ${artifact.id} has no versions`);
@@ -181,6 +206,7 @@ export function registerArtifactHandlers(
 			...(typeof params.body === "string" ? { text: params.body } : {}),
 			...(bytes ? { bytes } : {}),
 			...(params.note !== undefined ? { note: params.note } : {}),
+			...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
 		});
 		const link = artifactLink(captain.id, published.artifact.id);
 		addOutput(cp, outputOfArtifact(captain, published.artifact, thread.id));
@@ -190,7 +216,11 @@ export function registerArtifactHandlers(
 		const version = withPreview(cp, published.artifact, published.version, canRender);
 		ctx.publish({ type: "artifact.published", captainId: captain.id, threadId: thread.id, artifact, version, link });
 		wantPreview(captain.id, published.artifact, published.version);
-		return { artifact, version, link };
+		const blocks = published.version.decisions ?? [];
+		const answers = readAnswers(cp, published.artifact.id);
+		syncDecisions(published.artifact);
+		if (blocks.length === 0 && answers.length === 0) return { artifact, version, link };
+		return { artifact, version, link, decisions: decisionSummary(blocks, answers) };
 	});
 
 	reg.register("artifact.list", (params, h) => {
@@ -296,24 +326,101 @@ export function registerArtifactHandlers(
 		});
 	};
 
-	reg.register("artifact.sendComments", (params) =>
+	reg.register("artifact.decisions", (params, h) => {
+		const captain = readable(h, params.captainId);
+		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
+		const cp = store.captainPaths(captain.id);
+		const artifact = readArtifact(cp, params.id);
+		if (!artifact) throw notFound(`artifact ${params.id}`);
+		const { blocks } = latestBlocks(artifact);
+		const answers = readAnswers(cp, artifact.id);
+		return {
+			version: artifact.version,
+			blocks,
+			answers: withStale(answers, blocks),
+			open: openBlocks(blocks, answers).map((b) => b.id),
+		};
+	});
+
+	reg.register("artifact.decide", (params) =>
+		commentsLock.run(() => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			const answer = decide(cp, artifact, params);
+			const { blocks } = latestBlocks(artifact);
+			const open = openBlocks(blocks, readAnswers(cp, artifact.id));
+			ctx.publish({
+				type: "artifact.decision",
+				captainId: captain.id,
+				artifactId: artifact.id,
+				blockId: params.blockId,
+				...(answer ? { answer } : {}),
+				open: open.length,
+			});
+			return answer ? { answer } : {};
+		}),
+	);
+
+	reg.register("artifact.sendComments", (params, h) =>
 		commentsLock.run(async () => {
 			const { captain, artifact } = commentedArtifact(params);
 			const cp = store.captainPaths(captain.id);
 			const drafts = draftsToSend(cp, artifact.id, params.commentIds);
-			if (drafts.length === 0) throw invalidParams("no draft comments to send");
+			const withDecisions = params.includeDecisions ?? params.commentIds === undefined;
+			const answers = withDecisions ? draftAnswers(cp, artifact) : [];
+			if (drafts.length === 0 && answers.length === 0)
+				throw invalidParams(withDecisions ? "no draft comments or decisions to send" : "no draft comments to send");
 			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
-			const text = artifactCommentsMessage({ artifact, comments: drafts, ...(fallbackFrom ? { fallbackFrom } : {}) });
+			const { blocks } = latestBlocks(artifact);
+			let text: string;
+			if (answers.length > 0) {
+				// The open blocks once these are sent: the drafts count as delivered.
+				const after = readAnswers(cp, artifact.id).map((a) =>
+					answers.some((d) => d.blockId === a.blockId) ? { ...a, state: "sent" as const, previous: undefined } : a,
+				);
+				const open = openBlocks(blocks, after).map((b) => b.id);
+				text = artifactDecisionsMessage({
+					artifact,
+					blocks,
+					answers,
+					open,
+					comments: drafts,
+					...(fallbackFrom ? { fallbackFrom } : {}),
+				});
+			} else {
+				text = artifactCommentsMessage({ artifact, comments: drafts, ...(fallbackFrom ? { fallbackFrom } : {}) });
+			}
 			// One id per set of comments: a retry of the same send is recognized by the captain's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
 			const delivery = await send.sendAsUser(target, text, messageId);
-			const sent = markSent(
+			const sent =
+				drafts.length > 0
+					? markSent(
+							cp,
+							artifact.id,
+							drafts.map((c) => c.id),
+							to,
+						)
+					: [];
+			if (answers.length === 0) return { sent, to, delivery, messageId };
+			const decided = markAnswersSent(
 				cp,
 				artifact.id,
-				drafts.map((c) => c.id),
+				answers.map((a) => a.blockId),
 				to,
 			);
-			return { sent, to, delivery, messageId };
+			const openNow = openBlocks(blocks, readAnswers(cp, artifact.id));
+			for (const answer of decided)
+				ctx.publish({
+					type: "artifact.decision",
+					captainId: captain.id,
+					artifactId: artifact.id,
+					blockId: answer.blockId,
+					answer,
+					open: openNow.length,
+				});
+			syncDecisions(artifact, { by: h.conn.clientName ?? "", messageId });
+			return { sent, decisions: decided, to, delivery, messageId };
 		}),
 	);
 

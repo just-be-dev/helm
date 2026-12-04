@@ -66,6 +66,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			supervisor,
 			handlers,
 			options.htmlPreview === undefined ? defaultHtmlPreviewRenderer() : options.htmlPreview,
+			digests,
 		);
 		const offCommands = registerCommandHandlers(ctx, {
 			digests,
