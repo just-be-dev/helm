@@ -106,3 +106,13 @@ export function networkErrorLine(error: unknown, max = 200): string {
 
 /** The line Dispatch and the app show while offline. */
 export const OFFLINE_TEXT = "Offline: waiting for the network; your message will be sent when it's back.";
+
+/**
+ * Whether `error` is Pi failing to take its credential-store file lock (another Pi process holds
+ * it, typically while several refresh the same subscription OAuth token at once). Transient: helmd
+ * retries the run after a short jittered delay (docs/DESIGN.md "Offline").
+ */
+export function isCredentialLockError(error: unknown): boolean {
+	const text = networkErrorText(error);
+	return /credential store/i.test(text) && /lock file is already being held|ELOCKED/i.test(text);
+}

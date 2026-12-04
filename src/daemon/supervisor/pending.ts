@@ -30,6 +30,8 @@ export interface Delivery {
 	resume?: true;
 	/** helm's note that resumes a thread whose run stopped on a network error (docs/DESIGN.md "Offline"). */
 	network?: true;
+	/** helm's note that retries a run that stopped on a held credential-store lock. */
+	lock?: true;
 }
 
 export interface PendingState {

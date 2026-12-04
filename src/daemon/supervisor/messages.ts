@@ -209,6 +209,10 @@ export const RESUME_AFTER_CANCELLED_RESTART_NOTE =
 export const RESUME_AFTER_NETWORK_NOTE =
 	"[helm] Your last run stopped on a network error (the host lost its internet connection). The network is back: continue where you left off.";
 
+/** Sent to a thread whose run stopped because Pi's credential-store lock was held by another Pi process. */
+export const RESUME_AFTER_LOCK_NOTE =
+	"[helm] Your last run stopped because another Pi process held the credential-store lock (a token refresh). helm retried it: continue where you left off.";
+
 export function crashNote(code: number | null, signal: string | null): string {
 	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
 }
