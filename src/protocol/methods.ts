@@ -302,6 +302,25 @@ export const NetworkReportResult = MutableStruct({
 }).annotate({ identifier: "NetworkReportResult" });
 export interface NetworkReportResult extends Schema.Schema.Type<typeof NetworkReportResult> {}
 
+/**
+ * `network.retry`: the user asked Helm to try the network again now (the app's retry button,
+ * `helm network retry`). helmd checks at once instead of waiting for its backoff; when the network
+ * answers it resumes the threads waiting for it (`waitingForNetwork`) without their resume backoff.
+ * When it does not, nothing changes and `network` says so.
+ */
+export const NetworkRetryParams = MutableStruct({
+	/** Resume only this thread (it must be waiting for the network); omitted: every waiting thread. */
+	threadId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "NetworkRetryParams" });
+export interface NetworkRetryParams extends Schema.Schema.Type<typeof NetworkRetryParams> {}
+export const NetworkRetryResult = MutableStruct({
+	/** What the check found. */
+	network: NetworkStatus,
+	/** Threads whose resume started now (empty when still offline). */
+	resumed: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "NetworkRetryResult" });
+export interface NetworkRetryResult extends Schema.Schema.Type<typeof NetworkRetryResult> {}
+
 export const ConfigGetParams = MutableStruct({}).annotate({ identifier: "ConfigGetParams" });
 export type ConfigGetParams = typeof ConfigGetParams.Type;
 export const ConfigGetResult = MutableStruct({
@@ -1518,6 +1537,10 @@ export const HelmMethods = Schema.Struct({
 		params: NetworkReportParams,
 		result: NetworkReportResult,
 	}),
+	"network.retry": Schema.Struct({
+		params: NetworkRetryParams,
+		result: NetworkRetryResult,
+	}),
 	"artifact.publish": Schema.Struct({
 		params: ArtifactPublishParams,
 		result: ArtifactPublishResult,
@@ -1711,6 +1734,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"task.get": USER_CAPTAIN,
 	// Any Pi process whose model call failed on the network (Dispatch first of all).
 	"network.report": ALL,
+	// The user's retry button (the app, the CLI, Dispatch).
+	"network.retry": USER,
 
 	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
 	// their own captain (handlers scope it); everyone reads within their own captain.

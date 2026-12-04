@@ -28,6 +28,7 @@ mod links;
 mod markup;
 mod mention;
 mod needs;
+mod network;
 mod notice;
 mod peek;
 mod profiles;
@@ -183,6 +184,8 @@ const SCENES: &[Scene] = &[
     ("offline", sample::offline),
     ("no-network", sample::no_network),
     ("no-network-captain", sample::no_network_captain),
+    ("no-network-checking", sample::no_network_checking),
+    ("no-network-retried", sample::no_network_retried),
     ("settings", sample::settings),
     ("profiles", sample::profiles),
     ("captain-settings", sample::captain_settings),

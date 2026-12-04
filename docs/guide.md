@@ -810,7 +810,7 @@ Plain git works too (`git worktree list`, `git worktree remove <path>`, `git bra
 | `idle` | No run in progress; a message starts one. Also the state after an idle stop. If a turn is waiting for a free slot, `helm threads` shows `idle (queued)`. |
 | `running` | A run is in progress. |
 | `needs_input` | The thread asked its captain something (`ask_captain`). A message starts a run and clears it. |
-| `interrupted` | It was running when `helmd` stopped; its captain is told on restart. A message resumes it. Shown as `paused for restart` when a [draining restart](#restarting-helmd) paused it: then it resumes by itself after the restart and its captain is not told. |
+| `interrupted` | It was running when `helmd` stopped; its captain is told on restart. A message resumes it. Shown as `paused for restart` when a [draining restart](#restarting-helmd) paused it: then it resumes by itself after the restart and its captain is not told. Shown as `waiting for network` when its run failed on a network error: see [When the network is down](#when-the-network-is-down). |
 | `error` | The last run failed (a provider error after Pi's retries, a crash, a timeout). Shown with `✗`. A message starts a new run. |
 | `stopped` | The run was aborted, or the session was handed to `helm open` (shown `stopped (held)`). |
 | `archived` | Finished; hidden from lists; messages are rejected. |
@@ -1232,6 +1232,7 @@ Usage:
                                 nothing runs. --at: later (draining unless --when-idle).
   helm routing report           how the one-call router (router.mode shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
+  helm network retry [thread]   offline? check the network now and resume what waits for it
   helm doctor                   check pi, node, helmd, models, and classifier credentials
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
@@ -1262,6 +1263,7 @@ model calls), so replies and costs are placeholders.
 | `helm daemon stop [--force] [--timeout s]` | Asks `helmd` to shut down and waits (default 30 s). `--force` gives children 1 s instead of 5 s to exit. It stays stopped, also with a Dispatch open, until `helm daemon start` or `helm`. |
 | `helm daemon status` | Running or not. Exit code 3 when not running. |
 | `helm daemon logs [-n N] [-f]` | Tail `run/helmd.log` (50 lines by default); `-f` follows until Ctrl+C. |
+| `helm network retry [thread] [--json]` | While `helmd` is offline: check the network now and, if it is back, resume the threads waiting for it (all, or just `thread`) at once. Exit 1 when still offline. See [When the network is down](#when-the-network-is-down). |
 | `helm doctor [--json]` | Checks; exit 1 if any check is `✗`. Changes nothing and does not start `helmd`. |
 | `helm cloudflare login [--account id\|name] [--client-id id] [--no-browser] [--timeout s]` | Log the classifier in to Cloudflare in the browser, instead of an API key. See [Cloudflare login](#cloudflare-login-instead-of-an-api-key). |
 | `helm cloudflare status\|account [id\|name]\|logout [--json]` | How the classifier authenticates to Cloudflare / list or choose the login's account / remove (and revoke) the login. |
@@ -2105,7 +2107,7 @@ offer (never without asking) a pull request upstream when a change is done. The 
 says *Created a Helm captain and sent 2 annotations*.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `captain`, `dialog`, `offline`, `settings`, `costs`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `captain`, `dialog`, `offline`, `no-network`/`no-network-checking`/`no-network-retried` (the offline footer and its retry button), `settings`, `costs`, `images`, `viewer`, dark and light) to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
@@ -2166,6 +2168,26 @@ panel shows an error instead.
 
 If the panel says "native host missing", run `helm browser install` again. `mise run
 browser:e2e` runs the end-to-end smoke test (Chrome for Testing, a test helmd, no model calls).
+
+## When the network is down
+
+When the Mac loses its connection, Helm waits instead of failing every call. The app's sidebar
+footer says "Offline: waiting for the network" (Dispatch's terminal footer says it too), a
+thread whose run failed on the network shows `waiting for network`, and messages you type to
+Dispatch are held. `helmd` checks again after 2 s, 5 s, 10 s, 20 s, 30 s, then every minute; once
+the network answers, the waiting threads continue the same turn (with a short pause each, longer
+for a thread that failed several times) and Dispatch answers what it held.
+
+You don't have to wait for the next check:
+
+- **The app**: the refresh button (↻) at the end of the offline line checks now. While it checks
+  the line reads "Offline: checking the network…". If the network is back, the line goes away and
+  the waiting threads resume at once, without their pause; if not, "Checked: still offline"
+  appears under it (hover for the error) and `helmd` keeps checking on its own.
+- **One thread**: open a thread that is `waiting for network` and press **Retry now** in its
+  header; the same check, then only that thread resumes.
+- **The shell**: `helm network retry [thread]` does the same. It prints `Online. Resumed …` (exit
+  0) or `Still offline: <error>` (exit 1); `--json` prints the `network.retry` result.
 
 ## Restarting helmd
 

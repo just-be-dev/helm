@@ -35,15 +35,23 @@ describe("supervisor: network errors", () => {
 		cleanup();
 	});
 
-	async function start(world: FakePiWorld): Promise<Harness> {
+	async function start(
+		world: FakePiWorld,
+		timing: { resumeDelaysMs?: number[]; backoffMs?: number[] } = {},
+	): Promise<Harness> {
 		h = await boot(home, {
 			world,
-			plugin: { commandTimeoutMs: 200, stopTimeoutMs: 100, killWaitMs: 200, networkResumeDelaysMs: [0] },
+			plugin: {
+				commandTimeoutMs: 200,
+				stopTimeoutMs: 100,
+				killWaitMs: 200,
+				networkResumeDelaysMs: timing.resumeDelaysMs ?? [0],
+			},
 			network: {
 				probe: async () => {
 					if (!up) throw new Error(OFFLINE_ERROR);
 				},
-				backoffMs: [20],
+				backoffMs: timing.backoffMs ?? [20],
 			},
 		});
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
@@ -136,6 +144,54 @@ describe("supervisor: network errors", () => {
 		assert.equal(runs, MAX_NETWORK_RESUMES + 1, "the first run and one per resume");
 		const reports = h.eventsOf("captain.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
 		assert.equal(reports.length, 1, "one report, at the end");
+	});
+
+	it("network.retry: the network is back, the waiting thread resumes now (no backoff wait)", async () => {
+		const world = new FakePiWorld({
+			respond: ({ text, child }) => {
+				if (roleOf(child) === "crew" && !up) return { text: "", error: OFFLINE_ERROR };
+				return `done: ${text.slice(0, 40)}`;
+			},
+		});
+		// helmd would check again only after a minute, and resume after another minute.
+		const h = await start(world, { resumeDelaysMs: [60_000], backoffMs: [60_000] });
+		up = false;
+		await h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" });
+		await h.event("thread.state", (e) => e.threadId === "board-1" && e.networkWait === "waiting");
+		await h.event("network.changed", (e) => e.network.state === "offline");
+
+		up = true;
+		const result = await h.client.request("network.retry", {});
+		assert.equal(result.network.state, "online");
+		assert.deepEqual(result.resumed, ["board-1"]);
+		await h.event("network.changed", (e) => e.network.state === "online");
+		await waitFor(() => h.supervisor.thread("board-1").state === "idle", 2000);
+		assert.equal(h.supervisor.thread("board-1").waitingForNetwork, undefined);
+		const history = world.history(sessionOf(home, "board", "board-1"));
+		assert.ok(history.some((m) => m.role === "user" && m.text.includes(RESUME_AFTER_NETWORK_NOTE)));
+	});
+
+	it("network.retry: still offline, it says so and nothing resumes", async () => {
+		const world = new FakePiWorld({
+			respond: ({ text, child }) => {
+				if (roleOf(child) === "crew" && !up) return { text: "", error: OFFLINE_ERROR };
+				return `done: ${text.slice(0, 40)}`;
+			},
+		});
+		const h = await start(world, { resumeDelaysMs: [60_000], backoffMs: [60_000] });
+		up = false;
+		await h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" });
+		await h.event("thread.state", (e) => e.threadId === "board-1" && e.networkWait === "waiting");
+		await h.event("network.changed", (e) => e.network.state === "offline");
+
+		const result = await h.client.request("network.retry", { threadId: "board-1" });
+		assert.equal(result.network.state, "offline");
+		assert.match(result.network.error ?? "", /ENOTFOUND/);
+		assert.deepEqual(result.resumed, []);
+		await sleep(50);
+		const thread = h.supervisor.thread("board-1");
+		assert.equal(thread.state, "interrupted");
+		assert.ok(thread.waitingForNetwork, "still waiting for the network");
 	});
 
 	it("a real error (auth rejected) still ends in error at once", async () => {

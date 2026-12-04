@@ -269,6 +269,35 @@ pub fn no_network_captain(s: &mut App) {
     }
 }
 
+/// No network, the retry button pressed: "Checking…" in the footer while `network.retry` runs.
+pub fn no_network_checking(s: &mut App) {
+    no_network_captain(s);
+    s.network_retry.checking = true;
+}
+
+/// No network, a retry that found it still down ("Checked: still offline"), and the inspector open
+/// on the crew thread that waits for the network (its Retry now button).
+pub fn no_network_retried(s: &mut App) {
+    no_network_captain(s);
+    s.network_retry.note = Some(crate::network::Note {
+        since: "2026-11-24T17:41:00Z".into(),
+        text: "Checked: still offline".into(),
+        help: "getaddrinfo ENOTFOUND api.anthropic.com".into(),
+        error: false,
+    });
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "interrupted",
+                    "waitingForNetwork": "2026-11-24T17:41:00Z", "networkError": "getaddrinfo ENOTFOUND api.anthropic.com",
+                    "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
+        "transcript": { "items": [
+            { "entryId": "t1", "timestamp": "", "role": "user", "text": "Upgrade react-day-picker to v9 and fix the breaking changes." }
+        ] }
+    }))
+    .unwrap();
+    s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), ..Default::default() });
+    s.inspector.set_open(true);
+}
+
 /// src/protocol/network.ts `OFFLINE_TEXT`.
 const OFFLINE_LINE: &str = "Offline: waiting for the network; your message will be sent when it's back.";
 

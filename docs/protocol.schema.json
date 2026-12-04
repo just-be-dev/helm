@@ -7094,6 +7094,34 @@
 			],
 			"additionalProperties": true
 		},
+		"NetworkRetryParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"NetworkRetryResult": {
+			"type": "object",
+			"properties": {
+				"network": {
+					"$ref": "#/$defs/NetworkStatus"
+				},
+				"resumed": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"network",
+				"resumed"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactKind": {
 			"type": "string",
 			"enum": [
@@ -9451,6 +9479,22 @@
 					],
 					"additionalProperties": true
 				},
+				"network.retry": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NetworkRetryParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NetworkRetryResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"artifact.publish": {
 					"type": "object",
 					"properties": {
@@ -9744,6 +9788,7 @@
 				"task.get",
 				"work.summarize",
 				"network.report",
+				"network.retry",
 				"artifact.publish",
 				"artifact.list",
 				"artifact.get",
