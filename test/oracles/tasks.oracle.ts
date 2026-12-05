@@ -208,7 +208,8 @@ function model(history: History): MStep[] {
 				states.push("cycle refused");
 			}
 			if (accepted)
-				for (const [i, id] of newIds.entries()) tasks.set(id, { status: "pending", blockedBy: resolved[i]!, thread: "none" });
+				for (const [i, id] of newIds.entries())
+					tasks.set(id, { status: "pending", blockedBy: resolved[i]!, thread: "none" });
 			reportsReady = true;
 		} else if (op.kind === "update") {
 			const id = tid(op.n);
@@ -252,7 +253,7 @@ function model(history: History): MStep[] {
 			reportsReady = true;
 		} else if (op.kind === "start") {
 			const t = tasks.get(tid(op.n));
-			if (!t || t.thread !== "none" || t.status !== "pending") accepted = false;
+			if (t?.thread !== "none" || t.status !== "pending") accepted = false;
 			else if (waiting(tasks, t) && !op.force) {
 				accepted = false;
 				states.push("blocked start refused");
@@ -355,7 +356,8 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 // ---------------------------------------------------------------- the laws
 
 // SAFETY: the driver records exactly this shape at "step".
-const steps = (obs: ReadonlyArray<Observation>) => obs.filter((o) => o.checkpoint === "step").map((o) => o.value as Seen);
+const steps = (obs: ReadonlyArray<Observation>) =>
+	obs.filter((o) => o.checkpoint === "step").map((o) => o.value as Seen);
 
 function checkAccepts(obs: ReadonlyArray<Observation>, expected: MStep[]) {
 	for (const [i, seen] of steps(obs).entries()) {
@@ -395,7 +397,10 @@ function checkState(obs: ReadonlyArray<Observation>, expected: MStep[]) {
 // ---------------------------------------------------------------- histories
 
 const plan = (...items: Ref[][]): Op => ({ kind: "plan", items });
-const update = (n: number, change: { status?: "pending" | "done" | "cancelled"; add?: number[]; remove?: number[] }): Op => ({
+const update = (
+	n: number,
+	change: { status?: "pending" | "done" | "cancelled"; add?: number[]; remove?: number[] },
+): Op => ({
 	kind: "update",
 	n,
 	add: change.add ?? [],
