@@ -533,6 +533,33 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 
 // ------------------------------------------------------------------ digest_done
 
+// ------------------------------------------------------------------ answer_user
+
+function answerUser(ctx: CaptainToolContext) {
+	return defineHelmTool({
+		name: "answer_user",
+		label: "Answer the user",
+		description: `Deliver the answer to a question the user asked earlier and you deferred: when your reply to a user message started or messaged crew (crew_start, crew_send), Helm keeps that message open, and the user sees it as waiting for your answer. A later turn that takes a report from that crew and ends with text (without starting or messaging crew again) delivers its final message as the answer on its own, so you rarely need this tool. Use it to answer before your turn ends, to answer from a turn that also messages crew, or to pick the question when several are open (\`messageId\`, listed in the error when it is ambiguous). Write the answer itself, as in a reply: a few sentences, the answer first. After it, end your turn with a one-line note; your final message is not shown again.`,
+		promptSnippet: "Deliver the answer to an open question the user asked earlier",
+		parameters: Type.Object({
+			text: Type.String({ description: "The answer, as the user reads it in Dispatch." }),
+			messageId: Type.Optional(
+				Type.String({ description: "The user message it answers. Default: the only open question." }),
+			),
+		}),
+		async execute(_id, params) {
+			const text = params.text.trim();
+			if (!text) throw new Error("answer_user needs `text`");
+			const result = await callHelm(ctx.client, "captain.answer", {
+				captainId: await ctx.captainId(),
+				text,
+				...(params.messageId ? { messageId: params.messageId } : {}),
+			});
+			return textResult(`Answered "${clip(result.question, 120)}"; the user sees it under their question.`, result);
+		},
+	});
+}
+
 function digestDone(ctx: CaptainToolContext) {
 	return defineHelmTool({
 		name: "digest_done",
@@ -862,6 +889,7 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		taskUpdate(ctx),
 		digestSet(ctx),
 		digestDone(ctx),
+		answerUser(ctx),
 		needsYou(ctx),
 		notesTool(ctx),
 		deployment(ctx),
@@ -891,6 +919,7 @@ export const CAPTAIN_TOOL_NAMES = [
 	"task_update",
 	"digest_set",
 	"digest_done",
+	"answer_user",
 	"needs_you",
 	NOTES_TOOL_NAME,
 	"deployment",

@@ -279,7 +279,14 @@ function onPush(push: BrowserPush): void {
 	const event = push.event;
 	if (event.type !== "captain.reply" || !event.text.trim()) return;
 	// A reply to a message sent from the browser: show it now, the transcript follows.
-	const ids = new Set([event.inReplyTo, ...(event.inReplyToAll ?? [])].filter(Boolean));
+	// A later answer to an open question names the message in `question.messageId`.
+	const ids = new Set(
+		[
+			event.inReplyTo,
+			...(event.inReplyToAll ?? []),
+			event.question?.status === "answered" ? event.question.messageId : undefined,
+		].filter(Boolean),
+	);
 	const mine = state.conversation.some((c) => c.role === "user" && c.messageId && ids.has(c.messageId));
 	if (mine) {
 		const from = state.conversation.find((c) => c.captainId === event.captainId)?.from;

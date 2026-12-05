@@ -27,17 +27,17 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
-import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { cacheRetentionEnv, compactionSettings, crewExcludeToolArgs } from "../../protocol/config.ts";
 import { formatRunLine } from "../../protocol/crew-models.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
+import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
-import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { needsYouChanged } from "../../store/digest.ts";
+import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { truncateText } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import type { Logger } from "../log.ts";
@@ -64,6 +64,7 @@ import {
 	type PendingState,
 	savePending,
 } from "./pending.ts";
+import { QUESTION_TTL_MS, QuestionBook, type TurnFacts } from "./questions.ts";
 import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
 import { errorMessage, settleWithin, withTimeout, withTimeoutUnlessPaused } from "./util.ts";
@@ -185,6 +186,8 @@ interface ActiveRun {
 	digestBefore?: Digest;
 	dialogNoticeSent: boolean;
 	reportFiles: string[];
+	/** Captain runs: crew threads the captain started or messaged during the run (open questions). */
+	crewTouched: string[];
 	settled?: SettledRun;
 	finished: boolean;
 	probing: boolean;
@@ -375,6 +378,7 @@ export class Supervisor {
 			lockRetryDelayMs: options.lockRetryDelayMs ?? 2000,
 			childEnv: options.childEnv,
 		};
+		this.questions = new QuestionBook(ctx.store);
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
 		this.watchdog = setInterval(() => this.checkRuns(), tick);
@@ -385,6 +389,9 @@ export class Supervisor {
 	}
 
 	private offNetwork: (() => void) | undefined;
+	/** Open questions of every captain (questions.ts). */
+	readonly questions: QuestionBook;
+	private lastQuestionExpiry = 0;
 
 	get isClosing(): boolean {
 		return this.closing;
@@ -506,7 +513,14 @@ export class Supervisor {
 	 */
 	async deliver(
 		threadId: string,
-		input: { text: string; mode?: DeliveryMode; source: DeliverySource; messageId?: string; images?: ImageRef[] },
+		input: {
+			text: string;
+			mode?: DeliveryMode;
+			source: DeliverySource;
+			messageId?: string;
+			images?: ImageRef[];
+			shownText?: string;
+		},
 	): Promise<DeliveryOutcome> {
 		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
 		const thread = this.thread(threadId);
@@ -518,6 +532,7 @@ export class Supervisor {
 			time: new Date().toISOString(),
 		};
 		if (input.messageId) delivery.messageId = input.messageId;
+		if (input.shownText !== undefined && input.shownText !== input.text) delivery.shownText = input.shownText;
 		if (input.images && input.images.length > 0) delivery.images = input.images;
 		const r = this.runner(threadId);
 		const outcome = await r.lock.run(() => this.deliverLocked(r, delivery));
@@ -746,11 +761,13 @@ export class Supervisor {
 		r.pending.deferred = [];
 		// A captain's run takes every batched crew report along.
 		if (thread.role === "captain" && r.pending.reports.length > 0) {
+			const items = r.pending.reports.splice(0);
 			const report: Delivery = {
-				text: reportMessage(r.pending.reports.splice(0)),
+				text: reportMessage(items),
 				mode: "queue",
 				source: "report",
 				time: new Date().toISOString(),
+				reportThreadIds: [...new Set(items.map((item) => item.threadId))],
 			};
 			all.push(report);
 			this.publishCaptainMessage(thread, report, "started");
@@ -875,6 +892,7 @@ export class Supervisor {
 			carriedUserIds,
 			dialogNoticeSent: false,
 			reportFiles: [],
+			crewTouched: [],
 			finished: false,
 			probing: false,
 			idleProbes: 0,
@@ -1687,7 +1705,107 @@ export class Supervisor {
 		if (unique.length > 0) event.inReplyTo = unique[unique.length - 1];
 		if (unique.length > 1) event.inReplyToAll = unique;
 		if (error) event.error = error;
+		const consumed = run.deliveries.filter((d) => !stranded.includes(d));
+		const facts: TurnFacts = {
+			user: consumed
+				.filter((d) => d.source === "user" && d.messageId)
+				.map((d) => ({ messageId: d.messageId as string, text: d.shownText ?? d.text, time: d.time })),
+			text,
+			crewTouched: [...new Set(run.crewTouched)],
+			reportThreadIds: [...new Set(consumed.flatMap((d) => d.reportThreadIds ?? []))],
+			failed: error !== undefined,
+		};
+		let closed: ReturnType<QuestionBook["settle"]>["closed"] = [];
+		try {
+			const outcome = this.questions.settle(thread.captainId, facts, this.options.now(), (id) => this.crewBusy(id));
+			if (outcome.question) event.question = outcome.question;
+			closed = outcome.closed;
+		} catch (e) {
+			this.log.warn(`${thread.id}: open questions not updated: ${errorMessage(e)}`);
+		}
 		this.ctx.publish(event);
+		for (const c of closed) this.publishQuestionClosed(thread.captainId, thread.id, c.question, c.reason);
+	}
+
+	/** Whether a crew thread still works: running, queued, or waiting on an answer. */
+	private crewBusy(threadId: string): boolean {
+		const t = this.ctx.store.getThread(threadId);
+		if (!t || t.state === "archived") return false;
+		if (t.state === "running" || t.state === "needs_input" || t.queuedSince) return true;
+		const r = this.runners.get(threadId);
+		return !!r && (r.run !== undefined || r.pending.inbox.length > 0);
+	}
+
+	private publishQuestionClosed(
+		captainId: string,
+		threadId: string,
+		q: { messageId: string; text: string },
+		reason: "answered" | "superseded" | "expired",
+	): void {
+		this.ctx.publish({ type: "question.closed", captainId, threadId, messageId: q.messageId, reason, text: q.text });
+	}
+
+	/** Close open questions past their time (`QUESTION_TTL_MS`). */
+	expireQuestions(now: Date = this.options.now(), ttlMs = QUESTION_TTL_MS): void {
+		const captains = this.ctx.store.listCaptains().filter((c) => c.state !== "archived");
+		try {
+			for (const c of this.questions.expire(
+				captains.map((x) => x.id),
+				now,
+				ttlMs,
+			)) {
+				const captain = captains.find((x) => x.id === c.captainId);
+				if (captain) this.publishQuestionClosed(captain.id, captain.threadId, c.question, c.reason);
+			}
+		} catch (e) {
+			this.log.warn(`open questions not expired: ${errorMessage(e)}`);
+		}
+	}
+
+	/**
+	 * A captain started or messaged one of its crew threads (`thread.start`, `thread.send`): during
+	 * a run, the run defers its answer to that thread (open questions).
+	 */
+	noteCrewTouched(captainId: string, threadId: string): void {
+		const captain = this.ctx.store.getCaptain(captainId);
+		const run = captain ? this.runners.get(captain.threadId)?.run : undefined;
+		if (run && !run.crewTouched.includes(threadId)) run.crewTouched.push(threadId);
+	}
+
+	/**
+	 * `captain.answer`: the captain answers an open question now (its `answer_user` tool). Publishes
+	 * `captain.reply` with `question.status` "answered".
+	 */
+	answerQuestion(
+		captainId: string,
+		messageId: string | undefined,
+		text: string,
+	): { messageId: string; question: string } {
+		const captain = this.ctx.store.getCaptain(captainId);
+		if (!captain) throw notFound(`captain ${captainId}`);
+		let q: ReturnType<QuestionBook["answer"]>;
+		try {
+			q = this.questions.answer(captainId, messageId);
+		} catch (e) {
+			throw invalidState(errorMessage(e));
+		}
+		this.ctx.publish({
+			type: "captain.reply",
+			captainId,
+			threadId: captain.threadId,
+			text: truncateText(text),
+			inReplyToUser: false,
+			needsYouChanged: false,
+			question: {
+				messageId: q.messageId,
+				status: "answered",
+				text: q.text,
+				askedAt: q.askedAt,
+				threadIds: [...q.threadIds],
+				ack: q.ack,
+			},
+		});
+		return { messageId: q.messageId, question: q.text };
 	}
 
 	// ------------------------------------------------------------ reports
@@ -1936,6 +2054,10 @@ export class Supervisor {
 	private checkRuns(): void {
 		if (this.closing) return;
 		const now = Date.now();
+		if (now - this.lastQuestionExpiry >= 60_000) {
+			this.lastQuestionExpiry = now;
+			this.expireQuestions();
+		}
 		for (const r of this.runners.values()) {
 			const run = r.run;
 			const child = r.child;

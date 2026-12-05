@@ -102,7 +102,10 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 		}
 		case "captain.reply": {
 			const question = asksQuestion(event.text);
-			if (!event.inReplyToUser && !event.needsYouChanged && !question) return [];
+			// A later turn that answers an open question (DESIGN.md "Open questions") shows too: it is
+			// the answer the user waits for, though no user message started that turn.
+			const answers = event.question?.status === "answered";
+			if (!event.inReplyToUser && !event.needsYouChanged && !question && !answers) return [];
 			const at = eventTime(event);
 			// Asked: the turn added (or reworded) a needs-you item, or the text asks a question.
 			// A turn that only resolved items did not ask anything.
@@ -125,6 +128,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 				const split = state.noteSplitReply(event.inReplyTo, event.captainId);
 				if (split) details.split = split;
 			}
+			if (event.question) details.question = { ...event.question, threadIds: [...event.question.threadIds] };
 			if (catchUp) details.catchUp = true;
 			// `error` (helmd ≥ the WP7 protocol additions): the run that wrote this text ended in an error.
 			const failed = (event as typeof event & { error?: unknown }).error;

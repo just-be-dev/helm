@@ -29,6 +29,8 @@ interface ReplyDetails {
 	captainName?: string;
 	text?: string;
 	inReplyTo?: string;
+	/** A later answer to an open question: the message it answers is `question.messageId`. */
+	question?: { messageId?: string; status?: string };
 }
 
 function cut(text: string): string {
@@ -90,7 +92,9 @@ export function browserConversation(items: readonly DispatchItem[], limit = DEFA
 		}
 		if (item.role === "helm" && item.customType === "helm-reply") {
 			const d = details<ReplyDetails>(item);
-			if (!d.inReplyTo || !byMessageId.has(d.inReplyTo)) continue;
+			const answered = d.question?.status === "answered" ? d.question.messageId : undefined;
+			const to = d.inReplyTo && byMessageId.has(d.inReplyTo) ? d.inReplyTo : answered;
+			if (!to || !byMessageId.has(to)) continue;
 			const text = (d.text ?? item.text).trim();
 			if (!text) continue;
 			const reply: ConversationItem = {
