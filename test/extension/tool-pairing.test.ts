@@ -79,11 +79,26 @@ describe("pairToolCalls", () => {
 		]);
 	});
 
-	it("is wired to Pi's context hook and returns nothing when there is nothing to repair", async () => {
+	it("keeps system messages in place and lets a result follow a system message", () => {
+		// SAFETY: a transcript system message as context_with_system delivers it; only its role is read.
+		const sys = { role: "system", sections: { mcp_servers: "x" } } as unknown as AgentMessage;
+		assert.equal(
+			pairToolCalls([sys, user("go"), assistant("toolUse", "a"), sys, result("a"), sys, user("more")]),
+			undefined,
+		);
+		assert.deepEqual(shape(pairToolCalls([sys, user("go"), assistant("aborted", "x"), sys, user("again")]) ?? []), [
+			"system",
+			"user",
+			"system",
+			"user",
+		]);
+	});
+
+	it("is wired to Pi's context_with_system hook (a `context` result would rebuild the prompt head) and returns nothing when there is nothing to repair", async () => {
 		let handler: ((event: { messages: AgentMessage[] }) => unknown) | undefined;
-		// SAFETY: registerToolPairing only calls pi.on("context", …).
+		// SAFETY: registerToolPairing only calls pi.on("context_with_system", …).
 		const on = (name: string, h: typeof handler) => {
-			if (name === "context") handler = h;
+			if (name === "context_with_system") handler = h;
 		};
 		const pi = { on } as unknown as Parameters<typeof registerToolPairing>[0];
 		registerToolPairing(pi);
