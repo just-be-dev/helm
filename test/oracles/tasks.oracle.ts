@@ -489,7 +489,7 @@ oracleProperty({
 			'docs/design/tasks.md "1. Model" (state diagram, "One task, one thread") and "Tools" (task_update cycle-checked); Tasks.checkStart and statusPatch doc comments',
 		limits: "One captain; no titles, hints, parents or outcomes.",
 	},
-	owns: ["src/daemon/supervisor/tasks.ts#Tasks", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
+	owns: ["src/daemon/supervisor/tasks.ts", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
 	...common,
 	check: (_plan, obs, expected) => checkAccepts(obs, expected),
 	calibrations: [
@@ -511,7 +511,7 @@ oracleProperty({
 			'docs/design/tasks.md "1. Model" (ready: every blockedBy task is done; "Only done unblocks") and "Telling the captain" (the tool result says "Now ready: …"); Tasks.readyAfter doc',
 		limits: "As for the accepts law; the captain's report of the same list is not checked.",
 	},
-	owns: ["src/daemon/supervisor/tasks.ts#Tasks", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
+	owns: ["src/daemon/supervisor/tasks.ts", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
 	...common,
 	check: (_plan, obs, expected) => checkReady(obs, expected),
 	calibrations: [
@@ -532,7 +532,7 @@ oracleProperty({
 		authority: 'docs/design/tasks.md "1. Model" (the phase table: blocked when some blockedBy task is not done)',
 		limits: "Active phases are not told apart.",
 	},
-	owns: ["src/daemon/supervisor/tasks.ts#Tasks", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
+	owns: ["src/daemon/supervisor/tasks.ts", "src/protocol/tasks.ts#taskPhase", "src/protocol/tasks.ts#waitingOn"],
 	...common,
 	check: (_plan, obs, expected) => checkState(obs, expected),
 	calibrations: [
