@@ -1,0 +1,154 @@
+//! Context menus: a secondary press (right-click, or control-click on macOS) on a row opens a
+//! native pop-up menu (`NSMenu` through Rune's `Tx::popup_menu`) of what can be done with it.
+//!
+//! One place for every row's menu: a row says what it is (`Target`), `menu` lists the items
+//! that make sense for it now, and `pick` runs the chosen one. A new kind of row (a task, a crew
+//! thread, a needs-you item) adds a `Target` variant and its arms; `with_menu` attaches it.
+//!
+//! Headless runs and tests: the menu stays open in `Runtime::popup_menu()` until it is answered
+//! (`resolve_popup`, or a script's `{"type":"menu-pick","id":…}`).
+
+use rune::{El, PopupItem, PopupMenu, Tx};
+
+use crate::state::{App, View};
+
+/// What a menu is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The sidebar's Dispatch row.
+    Dispatch,
+    /// A captain's sidebar row.
+    Captain(String),
+    /// The sidebar's "Captains" section header: restoring archived captains.
+    Captains,
+}
+
+/// Item ids. A restore item is `restore:<captainId>`.
+pub mod item {
+    pub const OPEN: &str = "open";
+    pub const MESSAGE: &str = "message";
+    pub const SETTINGS: &str = "settings";
+    pub const DRIVE: &str = "drive";
+    pub const COPY_ID: &str = "copy-id";
+    pub const ARCHIVE: &str = "archive";
+    pub const COSTS: &str = "costs";
+    pub const RESTORE: &str = "restore:";
+    pub const NONE_ARCHIVED: &str = "none-archived";
+}
+
+/// `el` opens `target`'s menu on a secondary press, at the pointer.
+pub fn with_menu(el: El, target: Target) -> El {
+    el.on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| open(s, &target, press, tx))
+}
+
+/// Open `target`'s menu at `anchor` (a press point, or an element key).
+pub fn open(s: &mut App, target: &Target, anchor: impl Into<rune::PopupAnchor>, tx: &mut Tx) {
+    let Some(menu) = menu(s, target) else { return };
+    let target = target.clone();
+    tx.popup_menu(menu, anchor, move |s: &mut App, picked, tx| {
+        if let Some(id) = picked {
+            pick(s, &target, id, tx);
+        }
+    });
+}
+
+/// The items for `target` as things are now; `None` when there is nothing to offer.
+pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
+    let connected = s.connected();
+    let m = match target {
+        Target::Dispatch => PopupMenu::new()
+            .item(PopupItem::new(item::OPEN, "Open").symbol("bubble.left.and.bubble.right"))
+            .item(PopupItem::new(item::MESSAGE, "Message…").symbol("square.and.pencil"))
+            .separator()
+            .item(PopupItem::new(item::COSTS, "Costs").symbol("chart.bar")),
+        Target::Captain(id) => {
+            let known = s.status.as_ref().is_some_and(|st| st.captains.iter().any(|c| &c.captain_id == id && c.state != "archived"));
+            if !known {
+                return None;
+            }
+            PopupMenu::new()
+                .item(PopupItem::new(item::OPEN, "Open").symbol("arrow.up.forward.app"))
+                .item(PopupItem::new(item::MESSAGE, "Message…").symbol("square.and.pencil"))
+                .item(PopupItem::new(item::SETTINGS, "Settings").symbol("gearshape"))
+                .separator()
+                .item(PopupItem::new(item::DRIVE, "Open Drive in Finder").symbol("folder").enabled(connected || drive_path(s, id).is_some()))
+                .item(PopupItem::new(item::COPY_ID, "Copy captain id").symbol("doc.on.doc"))
+                .separator()
+                .item(PopupItem::new(item::ARCHIVE, "Archive captain…").symbol("archivebox").enabled(connected))
+        }
+        Target::Captains => {
+            let archived = crate::archive::archived(s);
+            if archived.is_empty() {
+                PopupMenu::new().item(PopupItem::new(item::NONE_ARCHIVED, "No archived captains").enabled(false))
+            } else {
+                let items =
+                    archived.iter().map(|c| PopupItem::new(format!("{}{}", item::RESTORE, c.id), format!("Restore {}", c.name)).enabled(connected));
+                PopupMenu::new().items(items)
+            }
+        }
+    };
+    Some(m)
+}
+
+/// Run the item `id` of `target`'s menu.
+pub fn pick(s: &mut App, target: &Target, id: &str, tx: &mut Tx) {
+    match target {
+        Target::Dispatch => match id {
+            item::OPEN => s.select(View::Dispatch),
+            item::MESSAGE => {
+                s.select(View::Dispatch);
+                tx.focus_when_shown("composer-field", false);
+            }
+            item::COSTS => s.open_costs(),
+            _ => {}
+        },
+        Target::Captain(cid) => match id {
+            item::OPEN => s.select(View::Captain(cid.clone())),
+            // The captain's pane addresses its composer to it (`/to <captain>`).
+            item::MESSAGE => {
+                s.select(View::Captain(cid.clone()));
+                tx.focus_when_shown("composer-field", false);
+            }
+            item::SETTINGS => s.select(View::CaptainSettings(cid.clone())),
+            item::DRIVE => reveal_drive(s, cid),
+            item::COPY_ID => {
+                tx.copy(cid.clone());
+                s.set_notice(crate::notice::Notice::success(format!("Copied “{cid}”.")));
+            }
+            item::ARCHIVE => s.ask_archive(cid),
+            _ => {}
+        },
+        Target::Captains => {
+            if let Some(cid) = id.strip_prefix(item::RESTORE) {
+                s.restore_captain(cid);
+            }
+        }
+    }
+}
+
+/// The captain's Drive, when `captain.get` has been read.
+fn drive_path(s: &App, id: &str) -> Option<String> {
+    s.captains.get(id).map(|d| d.drive_path.clone()).filter(|p| !p.is_empty())
+}
+
+/// Open the captain's Drive in Finder, reading where it is first when the app does not know.
+fn reveal_drive(s: &mut App, id: &str) {
+    if let Some(path) = drive_path(s, id) {
+        s.reveal(&path);
+        return;
+    }
+    let id = id.to_string();
+    s.call_public("captain.get", serde_json::json!({ "captainId": id }), move |s, _, reply| match reply {
+        Ok(v) => {
+            let got: crate::protocol::CaptainGetResult = serde_json::from_value(v).unwrap_or_default();
+            let path = got.drive_path.clone();
+            s.captains.insert(id, got);
+            if path.is_empty() {
+                s.set_notice(crate::notice::Notice::error("helmd did not say where that captain's Drive is."));
+            } else {
+                s.reveal(&path);
+            }
+        }
+        Err(e) => s.set_notice(crate::notice::Notice::error(format!("Could not find the Drive: {}", e.message))),
+    });
+}

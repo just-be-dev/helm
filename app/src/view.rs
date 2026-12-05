@@ -138,6 +138,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         crate::decide::cancel_sheet(s, k, &mut layer);
     }
+    // "Archive captain?" (`archive.rs`).
+    if s.dispatch.dialogs.is_empty() {
+        crate::archive::sheet(s, k, &mut layer);
+    }
     // Annotating the UI: over everything else (`markup.rs`).
     crate::markup::layer(s, k, cx, &mut layer);
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
@@ -257,14 +261,16 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .collapsed(s.captains_collapsed)
         .on_toggle(|s: &mut App, _| s.captains_collapsed = !s.captains_collapsed)
         .rows(rows);
+    // Right-click the section (its header) to restore archived captains.
+    let section = crate::menus::with_menu(section.build(k), crate::menus::Target::Captains);
     Sidebar::new()
         .label("Helm")
         .inset(0.0)
         .header_gap(4.0)
         .header_padding(0.0, 12.0)
         .row_gap(4.0)
-        .header(dispatch.build(k).key("nav-dispatch"))
-        .section(section)
+        .header(crate::menus::with_menu(dispatch.build(k).key("nav-dispatch"), crate::menus::Target::Dispatch))
+        .child(section)
         .footer(footer(s, k))
         .build(k)
 }
@@ -295,7 +301,7 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
     if let Some(live) = crate::deployments::sidebar_icon(k, &c.captain_id, &c.digest.deployments) {
         r = r.trailing(live);
     }
-    r.build(k).key(format!("nav-{}", c.captain_id))
+    crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.captain_id)), crate::menus::Target::Captain(c.captain_id.clone()))
 }
 
 pub(crate) fn avatar(name: &str, k: &Kit) -> El {

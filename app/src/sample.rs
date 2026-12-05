@@ -1325,6 +1325,23 @@ pub fn captain_settings(s: &mut App) {
     s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
 }
 
+/// "Archive Board?": the confirmation from its context menu or Settings, over its pane.
+pub fn captain_archive(s: &mut App) {
+    captain(s);
+    s.ask_archive("board");
+}
+
+/// Settings with an archived captain under "Archived captains" (Restore).
+pub fn settings_archived(s: &mut App) {
+    settings(s);
+    let mut info = crate::protocol::CaptainInfo::default();
+    info.captain.id = "old-shop".into();
+    info.captain.name = "Old shop".into();
+    info.captain.purpose = "The retired storefront: the v1 checkout and its data exports.".into();
+    info.captain.state = "archived".into();
+    s.roster = vec![info];
+}
+
 /// The settings page mid-rename: the name and alias edited (the Rename button shows), and a
 /// captain renamed before (its old names under About).
 pub fn captain_rename(s: &mut App) {

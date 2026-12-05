@@ -452,6 +452,9 @@ recreate it (that would hand crew an empty folder instead of your repository): s
   routing and the widget. Messages you send to an archived captain are refused ("captain api is
   archived"; `helm send` shows the same error) rather than kept, so nothing piles up unseen;
   `/captain unarchive` brings it back. It's the way to retire a captain without losing anything.
+  In the app, archive from a captain's sidebar row (right-click → **Archive captain…**) or its
+  Settings page (**Archive captain…**); restore from Settings → **Archived captains** or by
+  right-clicking the **Captains** header. See [Context menus](#context-menus-in-the-app).
 - **Delete** asks for confirmation (in a non-interactive host, pass `--yes`). It archives all of
   the captain's threads and moves its whole directory to `~/.helm/deleted/<id>-<timestamp>/`,
   so Drive, thread records and sessions can still be recovered by hand; the dialog says so.
@@ -2025,7 +2028,26 @@ in the chat as notices, and their questions (the fields of `/captain new`, the c
 | Composer | In the Dispatch pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates captain “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Costs | What the spend went to (click the counter at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top captains and threads (sortable by any column; click a thread to read it, a captain to open it). See [Watching spend](#watching-spend). |
-| Settings | The projects root (a text field) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
+| Settings | The projects root (a text field), archived captains (each with Restore) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
+
+
+### Context menus in the app
+
+Right-click (or control-click) a sidebar row for its menu, a native macOS menu:
+
+| Row | Items |
+| --- | --- |
+| A captain | **Open**; **Message…** (opens its pane with the composer focused, which sends `/to <captain> …`); **Settings** (its settings page); **Open Drive in Finder**; **Copy captain id**; **Archive captain…** |
+| Dispatch | **Open**; **Message…**; **Costs** |
+| The **Captains** header | **Restore <name>** for each archived captain (or "No archived captains") |
+
+**Archive captain…** asks first and says what happens: the captain's running threads stop, it
+leaves the sidebar, and its Drive, threads and worktrees are kept. Confirming calls
+`captain.archive`; if that captain's pane, settings or one of its threads was open, the app goes
+back to Dispatch (also when it was archived from a terminal). The same button is at the bottom of
+the captain's Settings page. Archived captains are listed under Settings → **Archived captains**,
+each with **Restore** (`captain.unarchive`, the same as `/captain unarchive`). Deleting a captain
+is never offered in the app; use `/captain delete`.
 
 **Starting and stopping.** If helmd is not running, the app starts it with `helm daemon start`
 (the `helm` of the checkout it was built from, else `helm` on `PATH`; `HELM_BIN` overrides),
