@@ -1141,6 +1141,28 @@ pub struct ReplyDetails {
     pub catch_up: bool,
     pub error: Option<String>,
     pub split: Option<ReplySplit>,
+    /// An open question (`captain.reply.question`): `open` on the reply that deferred to crew,
+    /// `answered` on the later reply that answers the message `message_id`.
+    pub question: Option<ReplyQuestion>,
+}
+
+/// `HelmReplyDetails.question` (`ReplyQuestion` in events.ts).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReplyQuestion {
+    pub message_id: String,
+    /// `open` or `answered`.
+    pub status: String,
+    pub text: String,
+    pub asked_at: String,
+    pub thread_ids: Vec<String>,
+    pub ack: Option<String>,
+}
+
+impl ReplyQuestion {
+    pub fn answered(&self) -> bool {
+        self.status == "answered"
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

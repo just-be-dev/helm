@@ -431,6 +431,67 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
+/// An open question (DESIGN.md "Open questions"): Board answered "Checking with a crew thread"
+/// and the question waits on `board-7`; a later talk with Docs sits below it.
+pub fn feed_question(s: &mut App) {
+    question_scene(s, false);
+}
+
+/// `feed_question` once the answer came: the report turn's reply joins the question's card,
+/// which moves below the Docs talk.
+pub fn feed_question_answered(s: &mut App) {
+    question_scene(s, true);
+}
+
+fn question_scene(s: &mut App, answered: bool) {
+    use crate::activity::{format_iso_ms, now_ms};
+    proposed(s);
+    if let Some(st) = s.status.as_mut() {
+        for c in &mut st.captains {
+            c.digest.needs_you.clear();
+        }
+    }
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let asked = ago(900);
+    let question = |status: &str| {
+        json!({ "messageId": "mq1", "status": status, "text": "which payment provider does checkout call in staging?",
+                "askedAt": asked, "threadIds": ["board-7"], "ack": "Checking with a crew thread: board-7 is reading the staging config." })
+    };
+    let mut items = json!([
+        { "entryId": "q1", "timestamp": ago(900), "role": "helm", "customType": "helm-routed", "text": "→ Board",
+          "details": { "messageId": "mq1", "text": "which payment provider does checkout call in staging?", "captainId": "board",
+                       "captainName": "Board", "step": "classifier", "classifier": "clef", "confidence": 0.91, "delivery": "queue" } },
+        { "entryId": "q2", "timestamp": ago(880), "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "mq1",
+                       "text": "Checking with a crew thread: board-7 is reading the staging config.", "question": question("open") } },
+        { "entryId": "q3", "timestamp": ago(600), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
+          "details": { "messageId": "mq3", "text": "@docs is the 0.2 changelog live?", "captainId": "docs", "captainName": "Docs",
+                       "step": "address", "delivery": "queue" } },
+        { "entryId": "q4", "timestamp": ago(560), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
+          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "mq3",
+                       "text": "Yes, it went out with the docs deploy an hour ago." } }
+    ]);
+    if answered {
+        items.as_array_mut().unwrap().push(json!(
+            { "entryId": "q5", "timestamp": ago(120), "role": "helm", "customType": "helm-reply", "text": "Board: …",
+              "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain",
+                           "text": "Staging calls **Stripe** in test mode (`STRIPE_MODE=test` in `config/staging.toml`); Adyen is only wired up in production.",
+                           "question": question("answered") } }
+        ));
+    }
+    s.items = serde_json::from_value(items).unwrap();
+    s.activity = if answered {
+        Vec::new()
+    } else {
+        serde_json::from_value::<Vec<crate::activity::ThreadActivity>>(json!([
+            { "threadId": "board-7", "captainId": "board", "role": "crew", "name": "Staging payment provider", "state": "running",
+              "runStartedAt": ago(870), "doing": "reading config/staging.toml", "doingSince": ago(30), "toolCalls": 6, "costUsd": 0.04, "recent": [] }
+        ]))
+        .unwrap()
+    };
+}
+
 /// `feed` with the release-notes screenshot decoded, for hovering the "You:" line's image icon
 /// (`peek.rs`): a script moves the pointer onto `feed-…-images` and the preview opens.
 pub fn feed_peek(s: &mut App) {

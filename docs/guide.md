@@ -111,7 +111,14 @@ with `HELM_ROLE=dispatch` in the environment. Consequences:
   `✓ board-4 "Upgrade the date picker" finished (12m, $1.84): <start of its report>`,
   `✗ … failed: <error>`, `? … is asking Board: <question>`. These lines are entries: they never
   reach the Dispatch model's context, never start a turn, and are not replayed after Dispatch was
-  closed. Other captain activity (reading crew reports, updating notes) stays out of the thread;
+  closed. **Questions a captain hands to crew** are followed up: when a captain answers your
+  message by starting or messaging a crew thread ("checking with a crew thread"), Helm keeps your
+  message open, and the captain's later answer, written when the crew reports, shows in the
+  thread as its reply to that message (`Board (answers "…")`). In the Helm app the card reads
+  *waiting on crew* with the threads and how long it has been, then *answered*, and moves to the
+  bottom when the answer lands. A question closes when answered, when the captain answers a
+  newer message of yours and its crew is done, or after three days. Other captain activity
+  (reading crew reports, updating notes) stays out of the thread;
   what a running thread is doing right now shows in the [activity widget](#live-activity-the-activity-widget-and-activity),
   not in the thread. Captains are told to put every question for you into a needs-you item as well, so the
   widget and `/digest` stay the one place to look.
@@ -546,6 +553,7 @@ The captain's tools (all talk to `helmd`):
 | `crew_stop`, `crew_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
 | `task_plan`, `task_list`, `task_update` | Plan tasks with `blockedBy` dependencies in one call (cycles refused; nothing starts); list them by phase; mark one done (accept) or cancelled, reopen it, or edit it. When a done task unblocks others the captain is told which are ready; it starts them itself. See `docs/design/tasks.md`. |
 | `digest_done` | Add one outcome that has no task on top of the digest's done list (`text`, optional `threadId`, `link`, and a new `headline`), without resending the list. A finished task's outcome is its `task_update` `outcome`; it shows on the task and in DIGEST.md's "Recently done". |
+| `answer_user` | Deliver the answer to a question the user asked earlier and the captain handed to crew (`text`, optional `messageId` when several are open; see "What appears in the thread"). Rarely needed: the final message of the turn that reads the crew's report is delivered as the answer on its own. |
 | `notes` | Append lines to the Drive's `NOTES.md` (`append`, optionally under a `section` such as "Threads"), or read it (`read`, whole, one `section`, or the last `tail` lines). |
 | `digest_set`, `needs_you` | Update its digest (lists it leaves out stay as they are, so `{ headline }` alone changes only the headline; "In progress" is derived from its active tasks, not written); add or resolve one needs-you item. `needs_you add` takes optional `options` (up to 6 `{label, description}`) and `allowText: false` for a pick-one question. When you answer an item, the captain gets `[helm] The user answered your needs-you item …` and is told to act on it and then resolve the item. |
 | `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the captain view, the sidebar, the digest and `/helm`. |
