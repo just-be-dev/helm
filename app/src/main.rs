@@ -30,6 +30,7 @@ mod links;
 mod markup;
 mod mention;
 mod menus;
+mod model_picker;
 mod needs;
 mod network;
 mod notice;
@@ -200,6 +201,7 @@ const SCENES: &[Scene] = &[
     ("settings", sample::settings),
     ("profiles", sample::profiles),
     ("captain-settings", sample::captain_settings),
+    ("captain-model-picker", sample::captain_model_picker),
     ("captain-rename", sample::captain_rename),
     ("captain-archive", sample::captain_archive),
     ("settings-archived", sample::settings_archived),

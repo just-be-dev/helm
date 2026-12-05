@@ -1323,6 +1323,28 @@ pub fn captain_settings(s: &mut App) {
     let c = s.captains["board"].captain.clone();
     s.captain_settings.fill(&c, true);
     s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
+    s.captain_settings.models_for = "board".into();
+    s.captain_settings.models = Some(models());
+}
+
+/// `models.list` for the work profile: Claude by subscription and Workers AI. No Haiku, so the
+/// Board's trivial crew model shows as unavailable.
+pub fn models() -> crate::protocol::ModelsListResult {
+    serde_json::from_value(json!({ "profileId": "work", "models": [
+        { "id": "anthropic/claude-opus-5-5", "provider": "anthropic", "name": "claude-opus-5-5", "contextWindow": 1000000 },
+        { "id": "anthropic/claude-sonnet-5-5", "provider": "anthropic", "name": "claude-sonnet-5-5", "contextWindow": 1000000 },
+        { "id": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "name": "@cf/cloudflare/clef", "contextWindow": 131072, "thinkingCap": "off" },
+        { "id": "pi-sub-anthropic/claude-opus-5-5", "provider": "pi-sub-anthropic", "name": "claude-opus-5-5", "contextWindow": 1000000 },
+        { "id": "pi-sub-anthropic/claude-sonnet-5-5", "provider": "pi-sub-anthropic", "name": "claude-sonnet-5-5", "contextWindow": 1000000 }
+    ] }))
+    .unwrap()
+}
+
+/// The captain settings page with the Trivial crew model's dropdown open.
+pub fn captain_model_picker(s: &mut App) {
+    captain_settings(s);
+    s.captain_settings.saved = None;
+    s.captain_settings.open = Some("trivial");
 }
 
 /// "Archive Board?": the confirmation from its context menu or Settings, over its pane.

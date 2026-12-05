@@ -772,6 +772,7 @@ impl App {
                 self.captain_settings.fill(&c, true);
             }
             self.load_captain(&id);
+            self.load_models(&id);
             if self.profiles.list.is_none() {
                 self.load_profiles();
             }

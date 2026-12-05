@@ -6092,6 +6092,66 @@
 			],
 			"additionalProperties": true
 		},
+		"ModelsListParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"refresh": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"AvailableModel": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"thinkingCap": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"contextWindow": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"provider",
+				"name"
+			],
+			"additionalProperties": true
+		},
+		"ModelsListResult": {
+			"type": "object",
+			"properties": {
+				"models": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/AvailableModel"
+					}
+				},
+				"profileId": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"models",
+				"profileId"
+			],
+			"additionalProperties": true
+		},
 		"HistoryKind": {
 			"type": "string",
 			"enum": [
@@ -9541,6 +9601,22 @@
 					],
 					"additionalProperties": true
 				},
+				"models.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ModelsListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ModelsListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"history.search": {
 					"type": "object",
 					"properties": {
@@ -10063,6 +10139,7 @@
 				"activity.unsubscribe",
 				"usage.summary",
 				"usage.limits",
+				"models.list",
 				"history.search",
 				"history.read",
 				"history.stats",

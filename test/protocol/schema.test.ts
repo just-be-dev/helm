@@ -25,6 +25,7 @@ import {
 } from "../../src/protocol/model.ts";
 import { decodeJson, decodeJsonOrThrow } from "../../src/protocol/schema.ts";
 import { Task } from "../../src/protocol/tasks.ts";
+import { ModelsListResult } from "../../src/protocol/models.ts";
 import { WorkLogEntry, WorkSummary } from "../../src/protocol/work.ts";
 
 const root = new URL("../../", import.meta.url);
@@ -46,6 +47,7 @@ const SCHEMAS: Record<string, Schema.Top & { readonly DecodingServices: never; r
 	"artifact-comment": ArtifactComment,
 	decisions: DecisionsFile,
 	schedule: Schedule,
+	models: ModelsListResult,
 };
 
 describe("protocol schemas: fixtures from ~/.helm", () => {

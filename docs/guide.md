@@ -590,6 +590,20 @@ Its own model and thinking apply from its next run; crew models apply to crew th
 You can also ask Dispatch in words ("switch the API captain to Sonnet"); its
 `helm_captain_update` tool takes the same settings.
 
+In the app, a captain's **Settings** page picks each model (captain model, Coding, Simple,
+Trivial) from a dropdown instead of a text field. The list comes from helmd's `models.list`:
+Pi's model registry (`pi --list-models`) run under the captain's profile, so it holds only
+models that profile has a login or key for. It is grouped by provider; a name two providers
+serve says which ("claude-opus-5-5 · pi-sub-anthropic"), and the line under the field gives the
+full `provider/id` and context window. Picking a model saves it at once (as `helm captain set`
+does). Open a dropdown with a click, or Up/Down/Space/Return on the focused field; arrows walk
+the list, Return picks, Escape closes. A model that is set but not in the list (the profile lost
+its login, or the model left Pi's catalog) stays shown, first, under **Unavailable**, with the
+field marked red and a note to pick another. The thinking buttons skip levels the captain model
+cannot do (a model without thinking offers only `off`), but always show the level that is set.
+helmd keeps each profile's list for 5 minutes; reopening a dropdown after a failed listing asks
+again.
+
 - Models are checked before anything changes: Dispatch asks Pi's model registry (the model must
   exist and Pi must have credentials for it), `helm captain set` asks `pi --list-models`. A model
   that fails the check is refused with the reason.

@@ -17,6 +17,7 @@ export * from "./history.ts";
 export * from "./jsonrpc.ts";
 export * from "./methods.ts";
 export * from "./model.ts";
+export * from "./models.ts";
 export * from "./needs-you.ts";
 export * from "./network.ts";
 export * from "./settings.ts";

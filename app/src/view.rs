@@ -73,7 +73,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
         View::Dispatch => crate::feed::pane(s, k),
         View::Captain(id) => captain_pane(s, k, id),
-        View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id),
+        View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id, &mut layer),
         View::Settings => crate::settings::settings_pane(s, k),
         View::Costs => crate::costs::costs_pane(s, k),
     };

@@ -167,6 +167,7 @@ import {
 	TaskUpdateParams,
 	TaskUpdateResult,
 } from "./tasks.ts";
+import { ModelsListParams, ModelsListResult } from "./models.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
@@ -1502,6 +1503,10 @@ export const HelmMethods = Schema.Struct({
 		params: UsageLimitsParams,
 		result: UsageLimitsResult,
 	}),
+	"models.list": Schema.Struct({
+		params: ModelsListParams,
+		result: ModelsListResult,
+	}),
 	"history.search": Schema.Struct({
 		params: HistorySearchParams,
 		result: HistorySearchResult,
@@ -1736,6 +1741,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
+	// The models a captain's profile can use (Pi's registry), for the app's model dropdowns.
+	"models.list": USER,
 	// Searchable history (docs/design/history.md). Handlers scope it: crew to their own captain,
 	// captains to their own by default and others read-only, the user's views to every captain.
 	"history.search": ALL,

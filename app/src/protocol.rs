@@ -1504,6 +1504,30 @@ pub struct UsageLimits {
     pub logins: Vec<SubscriptionLimits>,
 }
 
+// ---------------------------------------------------------------- models.list (src/protocol/models.ts)
+
+/// One model a captain's profile can use.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AvailableModel {
+    /// "provider/id".
+    pub id: String,
+    pub provider: String,
+    pub name: String,
+    /// Highest thinking level; `None`: any. "off": no reasoning.
+    pub thinking_cap: Option<String>,
+    pub context_window: Option<f64>,
+}
+
+/// `models.list`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelsListResult {
+    pub models: Vec<AvailableModel>,
+    pub profile_id: String,
+    pub error: Option<String>,
+}
+
 // ---------------------------------------------------------------- recent work (src/protocol/work.ts)
 
 /// `work.recent`: a captain's rolling summary of recent work.

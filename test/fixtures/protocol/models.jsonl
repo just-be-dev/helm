@@ -1,0 +1,2 @@
+{"models":[{"id":"anthropic/claude-haiku-4-5","provider":"anthropic","name":"claude-haiku-4-5","contextWindow":200000},{"id":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","provider":"cloudflare-workers-ai","name":"@cf/cloudflare/clef-flash","thinkingCap":"off","contextWindow":32768}],"profileId":"main"}
+{"models":[],"profileId":"work","error":"pi --list-models failed: pi: command not found"}

@@ -8,6 +8,7 @@ import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
+import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultRouterPlugin } from "./routing/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
@@ -22,6 +23,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultLiveReloadPlugin,
 	defaultBrowserSyncPlugin,
 	defaultUsagePlugin,
+	defaultModelsPlugin,
 	defaultHistoryPlugin,
 	defaultWorkPlugin,
 	defaultRouterPlugin,

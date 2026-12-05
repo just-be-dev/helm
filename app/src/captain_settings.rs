@@ -7,8 +7,9 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
 use serde_json::{Value, json};
 
+use crate::model_picker::{ModelPicker, thinking_levels};
 use crate::profiles::credential_rows;
-use crate::protocol::{Captain, ModelRef};
+use crate::protocol::{Captain, ModelRef, ModelsListResult};
 use crate::state::{App, View};
 
 pub const THINKING: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -17,10 +18,13 @@ pub const THINKING: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhi
 pub struct CaptainSettings {
     pub error: Option<String>,
     pub saved: Option<String>,
-    /// "model", "coding", "simple", "trivial": a "provider/id" field each.
-    pub fields: std::collections::HashMap<&'static str, TextEdit>,
-    /// What each field held when filled from helmd (a field is edited when it differs).
-    pub orig: std::collections::HashMap<&'static str, String>,
+    /// "model", "coding", "simple", "trivial": the "provider/id" each is set to (helmd's copy).
+    pub fields: std::collections::HashMap<&'static str, String>,
+    /// The model dropdown that is open, if any.
+    pub open: Option<&'static str>,
+    /// `models.list` for the captain shown (`None` while loading), and whose it is.
+    pub models: Option<ModelsListResult>,
+    pub models_for: String,
     /// The name and alias fields, saved together with `captain.rename`.
     pub name: TextEdit,
     pub alias: TextEdit,
@@ -49,16 +53,15 @@ fn crew_model<'a>(c: &'a Captain, kind: &str) -> &'a ModelRef {
 }
 
 impl CaptainSettings {
-    /// Load the fields from the captain. `force` (opening the page) replaces edits too; otherwise a
-    /// field the user is typing in is kept.
+    /// Load the fields from the captain. `force` (opening the page) also replaces a name being
+    /// typed; the models are always helmd's (a pick saves at once).
     pub fn fill(&mut self, c: &Captain, force: bool) {
         for key in ["model", "coding", "simple", "trivial"] {
             let value = if key == "model" { c.model.full() } else { crew_model(c, key).full() };
-            let edited = self.fields.get(key).is_some_and(|e| e.text != self.orig.get(key).cloned().unwrap_or_default());
-            if force || !edited {
-                self.fields.insert(key, TextEdit::new(&value));
-            }
-            self.orig.insert(key, value);
+            self.fields.insert(key, value);
+        }
+        if force {
+            self.open = None;
         }
         let alias = c.alias.clone().unwrap_or_default();
         if force || !self.renaming() {
@@ -74,11 +77,13 @@ impl CaptainSettings {
         self.name.text.trim() != self.orig_name || self.alias.text.trim().trim_start_matches('@') != self.orig_alias
     }
 
-    pub fn edited(&self, key: &str) -> bool {
-        match (self.fields.get(key), self.orig.get(key)) {
-            (Some(e), Some(o)) => e.text.trim() != o && !e.text.trim().is_empty(),
-            _ => false,
-        }
+    pub fn value(&self, key: &str) -> &str {
+        self.fields.get(key).map(String::as_str).unwrap_or("")
+    }
+
+    /// The listed model `id`, if the list has it.
+    pub fn model(&self, id: &str) -> Option<&crate::protocol::AvailableModel> {
+        self.models.as_ref()?.models.iter().find(|m| m.id == id)
     }
 }
 
@@ -106,15 +111,53 @@ impl App {
                 s.load_captain(&id);
                 s.load_profiles();
             }
-            Err(e) => s.captain_settings.error = Some(e.message),
+            Err(e) => {
+                s.captain_settings.error = Some(e.message);
+                s.load_captain(&id);
+            }
         });
     }
 
-    pub fn save_captain_model(&mut self, id: &str, key: &'static str) {
-        let value = self.captain_settings.fields.get(key).map(|e| e.text.clone()).unwrap_or_default();
-        match model_patch(key, &value) {
-            Some(patch) => self.captain_patch(id, patch, "Saved. It applies from the next run."),
-            None => self.captain_settings.error = Some("A model is written provider/id, e.g. anthropic/claude-sonnet-5-5.".into()),
+    /// Ask helmd for the models this captain's profile can use (`models.list`), for the dropdowns.
+    pub fn load_models(&mut self, id: &str) {
+        if self.captain_settings.models_for != id {
+            self.captain_settings.models = None;
+            self.captain_settings.models_for = id.to_string();
+        }
+        let id = id.to_string();
+        self.call_public("models.list", json!({ "captainId": id }), move |s, _, reply| {
+            if s.captain_settings.models_for != id {
+                return;
+            }
+            s.captain_settings.models = Some(match reply.map(serde_json::from_value::<ModelsListResult>) {
+                Ok(Ok(list)) => list,
+                Ok(Err(e)) => ModelsListResult { error: Some(e.to_string()), ..Default::default() },
+                Err(e) => ModelsListResult { error: Some(e.message), ..Default::default() },
+            });
+        });
+    }
+
+    /// A model picked in a dropdown: close it and save it (`captain.update`, as `helm captain set`).
+    pub fn pick_captain_model(&mut self, id: &str, key: &'static str, value: &str) {
+        self.captain_settings.open = None;
+        if self.captain_settings.value(key) == value {
+            return;
+        }
+        match model_patch(key, value) {
+            Some(patch) => {
+                // Shown at once; helmd's reply reloads the captain either way.
+                self.captain_settings.fields.insert(key, value.to_string());
+                self.captain_patch(id, patch, "Saved. It applies from the next run.");
+            }
+            None => self.captain_settings.error = Some(format!("{value} is not a provider/id model.")),
+        }
+    }
+
+    pub fn toggle_model_picker(&mut self, id: &str, key: &'static str) {
+        let cs = &mut self.captain_settings;
+        cs.open = if cs.open == Some(key) { None } else { Some(key) };
+        if cs.open.is_some() && (cs.models_for != id || cs.models.as_ref().is_some_and(|m| m.error.is_some())) {
+            self.load_models(id);
         }
     }
 
@@ -179,42 +222,35 @@ fn fact(k: &Kit, name: &str, value: &str, open: Option<String>) -> El {
         .child(v)
 }
 
-fn model_field(s: &App, k: &Kit, id: &str, key: &'static str, name: &str) -> El {
-    let blank = TextEdit::new("");
-    let edit = s.captain_settings.fields.get(key).unwrap_or(&blank);
-    let (eid, sid, bid) = (id.to_string(), id.to_string(), id.to_string());
-    let input = TextInput::new(edit)
-        .label(name.to_string())
-        .placeholder("provider/id".to_string())
-        .width(None)
-        .disabled(!s.connected())
-        .on_edit(move |s: &mut App| {
-            let _ = &eid;
-            s.captain_settings.fields.entry(key).or_default()
-        })
-        .on_submit(move |s: &mut App, _: &mut Tx| s.save_captain_model(&sid, key))
-        .build(k)
-        .key(format!("captain-model-{key}"))
-        .grow(1.0)
-        .shrink();
-    let mut r = row().w_full().gap(8.0).items_end().child(input);
-    if s.captain_settings.edited(key) {
-        r = r.child(
-            Button::new("Save")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.save_captain_model(&bid, key))
-                .build(k)
-                .key(format!("captain-model-save-{key}")),
-        );
+fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static str, name: &str) -> El {
+    let cs = &s.captain_settings;
+    let (tid, cid) = (id.to_string(), id.to_string());
+    ModelPicker {
+        key: format!("captain-model-{key}"),
+        label: name.to_string(),
+        current: cs.value(key),
+        list: cs.models.as_ref().filter(|_| cs.models_for == id),
+        open: cs.open == Some(key),
+        disabled: !s.connected(),
     }
-    r
+    .build(
+        k,
+        layer,
+        move |s: &mut App, _: &mut Tx| s.toggle_model_picker(&tid, key),
+        move |s: &mut App| {
+            if s.captain_settings.open == Some(key) {
+                s.captain_settings.open = None;
+            }
+        },
+        move |s: &mut App, v: &str, _: &mut Tx| s.pick_captain_model(&cid, key, v),
+    )
 }
 
 /// The thinking levels as small buttons (they wrap in a narrow window); the current one is outlined.
-fn thinking_row(k: &Kit, id: &str, current: &str) -> El {
+/// Levels above the captain model's cap (when helmd's list says it) are left out.
+fn thinking_row(k: &Kit, id: &str, current: &str, cap: Option<&str>) -> El {
     let mut r = row().key("captain-thinking").w_full().gap(4.0).flex_wrap();
-    for level in THINKING {
+    for level in thinking_levels(&THINKING, cap, current) {
         let cid = id.to_string();
         r = r.child(
             Button::new(level)
@@ -315,7 +351,7 @@ fn profile_block(s: &App, k: &Kit, c: &Captain) -> El {
     b
 }
 
-pub fn pane(s: &App, k: &Kit, id: &str) -> El {
+pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
     let mut body = col().key("captain-settings-body").w_full().max_w(720.0).shrink().gap(20.0).px(28.0).py(20.0);
     let back_id = id.to_string();
     body = body.child(
@@ -351,9 +387,14 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
             .w_full()
             .gap(6.0)
             .child(label(k, "Captain model"))
-            .child(model_field(s, k, id, "model", "Captain model"))
+            .child(model_field(s, k, layer, id, "model", "Captain model"))
             .child(label(k, "Thinking"))
-            .child(thinking_row(k, id, &current)),
+            .child(thinking_row(
+                k,
+                id,
+                &current,
+                s.captain_settings.model(s.captain_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
+            )),
     );
     let mut crew = col().key("captain-crew").w_full().gap(6.0).child(label(k, "Crew models"));
     let kinds = [
@@ -368,7 +409,7 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
                 .gap(2.0)
                 .child(crate::ui::line(text(name.to_string()).font(k.ty.small).color(k.c.text_muted)))
                 .child(crate::ui::para(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint)))
-                .child(model_field(s, k, id, key, name)),
+                .child(model_field(s, k, layer, id, key, name)),
         );
     }
     body = body.child(crew);
@@ -412,20 +453,136 @@ mod tests {
     }
 
     #[test]
-    fn model_fields_fill_from_the_captain_and_keep_edits_on_reload() {
+    fn model_fields_fill_from_the_captain() {
         let mut cs = CaptainSettings::default();
         cs.fill(&captain(), true);
-        assert_eq!(cs.fields["model"].text, "anthropic/opus");
-        assert_eq!(cs.fields["simple"].text, "a/b/c");
-        assert_eq!(cs.fields["trivial"].text, "");
-        assert!(!cs.edited("model"));
-        cs.fields.insert("model", TextEdit::new("anthropic/sonnet"));
-        assert!(cs.edited("model"));
-        // A live reload does not clobber a field being typed in, but opening the page does.
-        cs.fill(&captain(), false);
-        assert_eq!(cs.fields["model"].text, "anthropic/sonnet");
-        cs.fill(&captain(), true);
-        assert_eq!(cs.fields["model"].text, "anthropic/opus");
+        assert_eq!(cs.value("model"), "anthropic/opus");
+        assert_eq!(cs.value("simple"), "a/b/c");
+        assert_eq!(cs.value("trivial"), "");
+    }
+
+    use rune::{Env, Runtime};
+
+    fn app() -> Runtime<App> {
+        let mut s = App::default();
+        crate::sample::captain_settings(&mut s);
+        s.captain_settings.models = None;
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 1600.0), Env::new(true, 1.0));
+        rt.on_key = Some(crate::on_key);
+        rt.poll = Some(crate::poll);
+        settle(&mut rt);
+        rt
+    }
+
+    fn settle(rt: &mut Runtime<App>) {
+        for i in 0..4 {
+            rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+        }
+    }
+
+    fn press(rt: &mut Runtime<App>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    /// Answer the newest helmd call of `method` made without a client; its params.
+    fn answer(rt: &mut Runtime<App>, method: &str, reply: Value) -> Value {
+        let calls: Vec<_> = rt.state.calls.borrow_mut().drain(..).collect();
+        let (_, params, done) = calls.into_iter().rfind(|(m, ..)| m == method).expect(method);
+        rt.update(move |s, tx| done(s, tx, Ok(reply)));
+        settle(rt);
+        params
+    }
+
+    /// The page with `models.list` asked and answered (as opening it does).
+    fn loaded() -> Runtime<App> {
+        let mut rt = app();
+        rt.update(|s, _| s.load_models("board"));
+        let params = answer(&mut rt, "models.list", serde_json::to_value(models_json()).unwrap());
+        assert_eq!(params, json!({ "captainId": "board" }));
+        rt
+    }
+
+    fn models_json() -> Value {
+        json!({ "profileId": "work", "models": [
+            { "id": "anthropic/claude-opus-5-5", "provider": "anthropic", "name": "claude-opus-5-5", "contextWindow": 1000000 },
+            { "id": "anthropic/claude-sonnet-5-5", "provider": "anthropic", "name": "claude-sonnet-5-5" },
+            { "id": "cf/clef", "provider": "cf", "name": "clef", "thinkingCap": "off" }
+        ] })
+    }
+
+    #[test]
+    fn the_dropdown_lists_the_models_from_helmd() {
+        let mut rt = loaded();
+        assert_eq!(rt.state.captain_settings.models.as_ref().map(|m| m.models.len()), Some(3));
+        assert!(rt.find("captain-model-coding-content").is_none(), "closed until pressed");
+        press(&mut rt, "captain-model-coding-trigger");
+        assert_eq!(rt.state.captain_settings.open, Some("coding"));
+        assert!(rt.find("captain-model-coding-content").is_some(), "the listbox shows");
+        // helmd's three models, under their providers; the current one is listed (no "Unavailable").
+        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/option2").is_some());
+        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/option3").is_none());
+        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/group2").is_some(), "the cf group starts at the third option");
+        // Escape closes it.
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() });
+        settle(&mut rt);
+        assert_eq!(rt.state.captain_settings.open, None);
+    }
+
+    #[test]
+    fn the_keyboard_opens_the_dropdown_and_escape_closes_it() {
+        let mut rt = loaded();
+        rt.update(|_, tx| tx.focus("captain-model-simple-trigger", true));
+        settle(&mut rt);
+        rt.key(rune::KeyEvent { key: rune::Key::Down, mods: Default::default() });
+        settle(&mut rt);
+        assert_eq!(rt.state.captain_settings.open, Some("simple"));
+        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() });
+        settle(&mut rt);
+        assert_eq!(rt.state.captain_settings.open, None);
+    }
+
+    #[test]
+    fn picking_a_model_saves_it_through_captain_update() {
+        let mut rt = loaded();
+        press(&mut rt, "captain-model-coding-trigger");
+        press(&mut rt, "captain-model-coding-scroll-area/scroll/rows/option2");
+        assert_eq!(rt.state.captain_settings.open, None);
+        assert_eq!(rt.state.captain_settings.value("coding"), "cf/clef");
+        let params = answer(&mut rt, "captain.update", json!({}));
+        assert_eq!(params, json!({ "captainId": "board", "patch": { "crewModels": { "coding": { "provider": "cf", "id": "clef" } } } }));
+        // Picking the current value saves nothing.
+        rt.update(|s, _| s.pick_captain_model("board", "model", "anthropic/claude-opus-5-5"));
+        assert!(!rt.state.calls.borrow().iter().any(|(m, ..)| m == "captain.update"));
+    }
+
+    #[test]
+    fn an_unavailable_current_value_is_shown_and_marked() {
+        let mut rt = loaded();
+        // The trivial crew model, Haiku, is not in this profile's list.
+        assert!(rt.find("captain-model-trivial-unavailable").is_some());
+        assert!(rt.find("captain-model-coding-unavailable").is_none());
+        press(&mut rt, "captain-model-trivial-trigger");
+        assert!(rt.find("captain-model-trivial-scroll-area/scroll/rows/group0").is_some(), "listed first, under Unavailable");
+        let opts = crate::model_picker::options(&rt.state.captain_settings.models.as_ref().unwrap().models, "anthropic/claude-haiku-4-5");
+        assert_eq!((opts[0].group.as_str(), opts[0].detail.as_deref()), (crate::model_picker::UNAVAILABLE, Some("unavailable")));
+    }
+
+    #[test]
+    fn thinking_stops_at_the_captain_models_cap() {
+        let mut rt = loaded();
+        assert!(rt.find("captain-thinking-max").is_some());
+        rt.update(|s, _| {
+            s.captain_settings.fields.insert("model", "cf/clef".into());
+        });
+        settle(&mut rt);
+        assert!(rt.find("captain-thinking-off").is_some());
+        assert!(rt.find("captain-thinking-max").is_none());
+        assert!(rt.find("captain-thinking-high").is_some(), "the saved level stays visible");
     }
 
     #[test]
@@ -477,8 +634,8 @@ mod tests {
         let mut s = App::default();
         s.view = View::CaptainSettings("board".into());
         let k = rune_theme_opencode::kit(true);
-        let _ = pane(&s, k, "board");
+        let _ = pane(&s, k, "board", &mut Vec::new());
         s.captains.insert("board".into(), crate::protocol::CaptainGetResult { captain: captain(), ..Default::default() });
-        let _ = pane(&s, k, "board");
+        let _ = pane(&s, k, "board", &mut Vec::new());
     }
 }
