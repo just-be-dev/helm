@@ -12,10 +12,16 @@
  * and Anthropic then rejects every later request with "tool_use ids were found without
  * tool_result blocks". The thread can never run again.
  *
- * So the captain and crew modules repair the messages in Pi's `context` hook, before every model
- * call, the same way pi-ai does: the session file stays as it is (an append-only record), and a
- * thread already in this state recovers on its next message. When nothing needs repair the hook
- * returns nothing, so the request (and its cache prefix) is unchanged.
+ * So the captain and crew modules repair the messages before every model call, the same way pi-ai
+ * does: the session file stays as it is (an append-only record), and a thread already in this
+ * state recovers on its next message. When nothing needs repair the hook returns nothing, so the
+ * request (and its cache prefix) is unchanged.
+ *
+ * The hook is `context_with_system` (the full transcript, sent as returned), not `context`: when a
+ * `context` handler returns a changed list, Pi replays the *current* prompt sections and tools into
+ * one new leading system message, which folds every later section update (`mcp_servers`,
+ * `context_mode`, ...) into the head of the request and rewrites the whole prompt cache, on every
+ * call of that process. Here system messages stay where they are and only the broken turn changes.
  */
 
 import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -88,6 +94,11 @@ export function pairToolCalls(messages: readonly AgentMessage[]): AgentMessage[]
 
 	for (let i = 0; i < messages.length; i++) {
 		const message = messages[i] as AgentMessage;
+		// System messages (the prompt, section and tool updates) pass through and end no turn.
+		if (isRole(message, "system")) {
+			out.push(message);
+			continue;
+		}
 		if (isRole(message, "toolResult")) {
 			const id = (message as { toolCallId?: unknown }).toolCallId;
 			if (typeof id === "string" && pending.some((call) => call.id === id) && !answered.has(id)) {
@@ -116,16 +127,19 @@ export function pairToolCalls(messages: readonly AgentMessage[]): AgentMessage[]
 /** Whether every call of the assistant message at `index` has a result right after it. */
 function hasAllResults(messages: readonly AgentMessage[], index: number, calls: readonly ToolCallBlock[]): boolean {
 	const ids = new Set<string>();
-	for (let j = index + 1; j < messages.length && isRole(messages[j] as AgentMessage, "toolResult"); j++) {
+	for (let j = index + 1; j < messages.length; j++) {
+		const message = messages[j] as AgentMessage;
+		if (isRole(message, "system")) continue;
+		if (!isRole(message, "toolResult")) break;
 		const id = (messages[j] as { toolCallId?: unknown }).toolCallId;
 		if (typeof id === "string") ids.add(id);
 	}
 	return calls.every((call) => ids.has(call.id));
 }
 
-/** Repair tool-call pairing before every model call (Pi's `context` hook). */
+/** Repair tool-call pairing before every model call (Pi's `context_with_system` hook). */
 export function registerToolPairing(pi: ExtensionAPI, log?: (message: string) => void): void {
-	pi.on("context", (event) => {
+	pi.on("context_with_system", (event) => {
 		const repaired = pairToolCalls(event.messages);
 		if (!repaired) return;
 		log?.(`helm: repaired unpaired tool calls (${event.messages.length} → ${repaired.length} messages)`);

@@ -1116,7 +1116,16 @@ modules with their role). Pi compacts by itself only at `contextWindow - reserve
 earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
 
 - **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
-  role: captain 120k start / 160k swap, crew 70k / 100k, Dispatch 120k / 160k; ~25k kept verbatim.
+  role: captain 120k start / 160k swap, crew 110k / 140k, Dispatch 120k / 160k; 25k kept verbatim
+  (crew 15k). The planner's token counts are its characters / 4 estimate times `tokenScale`
+  (`plan.ts`): real prompt growth between consecutive assistant calls (their `usage`) over the
+  estimate of what came between, pairs straddling the base compaction skipped, clamped to
+  0.75-2.5, 1 with nothing to measure. Measured on crew sessions: about 1.65.
+- **Minimum growth** (`minGrowthTokens`, default 40k): after any compaction the controller neither
+  starts a summary nor swaps until the prompt is that far past its post-compaction size (the
+  first `getContextUsage().tokens` after the compaction, which Pi reports as null until the next
+  response; on `session_start`, `promptAfterBase`, the first call after the base compaction).
+  Pi's own compaction is not held back.
 - **Background summary** (`controller.ts`): at `turn_end`, `agent_before_settle` or
   `agent_settled` past `startTokens`, with no summary held or in flight and fewer than
   `maxFailures` failures, `planSummary` (`plan.ts`) walks Pi's session projection back from the
@@ -2303,18 +2312,18 @@ network errors; streaming partial replies; answering needs-you items from the pa
   "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
           "cacheRetention": { "captain": "long", "crew": "default", "dispatch": "long" } },
   "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
-                  "maxFailures": 2, "waitSeconds": 60,
+                  "minGrowthTokens": 40000, "maxFailures": 2, "waitSeconds": 60,
                   "captain": { "startTokens": 120000, "swapTokens": 160000,
                                "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-                  "crew": { "startTokens": 70000, "swapTokens": 100000 },
+                  "crew": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
                   "dispatch": { "startTokens": 120000, "swapTokens": 160000 } },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 }
 }
 ```
 
 `compaction` (see Compaction) is read by the extension through `config.get`, per role with
-`compactionSettings(config, role)`: a role section overrides `enabled`, `model` and
-`keepRecentTokens`; `startTokens` above `swapTokens` is lowered with a warning.
+`compactionSettings(config, role)`: a role section overrides `enabled`, `model`,
+`keepRecentTokens` and `minGrowthTokens`; `startTokens` above `swapTokens` is lowered with a warning.
 
 `pi.cacheRetention.<role>` (`long`, `short`, `default`) sets `PI_CACHE_RETENTION` in the
 environment of that role's Pi process (supervisor `ensureChild`, Dispatch host start): `long` is

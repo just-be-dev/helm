@@ -29,9 +29,9 @@ describe("pi.cacheRetention", () => {
 });
 
 describe("compaction config: idle and crew defaults", () => {
-	it("crew starts at 115k and swaps at 130k; captain keeps 120k/160k", () => {
+	it("crew starts at 110k and swaps at 140k; captain keeps 120k/160k", () => {
 		const { config } = resolveConfig({});
-		assert.deepEqual([config.compaction.crew.startTokens, config.compaction.crew.swapTokens], [115_000, 130_000]);
+		assert.deepEqual([config.compaction.crew.startTokens, config.compaction.crew.swapTokens], [110_000, 140_000]);
 		assert.deepEqual([config.compaction.captain.startTokens, config.compaction.captain.swapTokens], [120_000, 160_000]);
 		assert.equal(config.compaction.captain.idleCompactMinutes, 50);
 		assert.equal(config.compaction.captain.idleCompactMinTokens, 60_000);

@@ -1420,10 +1420,11 @@ that `pi --list-models` doesn't list with `✗`.
     "enabled": true,
     "model": "anthropic/claude-haiku-5-5",
     "keepRecentTokens": 25000,
+    "minGrowthTokens": 40000,
     "maxFailures": 2,
     "waitSeconds": 60,
     "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-    "crew": { "startTokens": 115000, "swapTokens": 130000, "keepRecentTokens": 20000 },
+    "crew": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
     "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
   },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 },
@@ -1478,9 +1479,10 @@ that `pi --list-models` doesn't list with `✗`.
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
 | `compaction.keepRecentTokens` | `25000` | Newest conversation kept word for word after a compaction (about). At least 1. |
+| `compaction.minGrowthTokens` | `40000` | Prompt tokens a session must grow after a compaction before Helm summarises or swaps again (no back-to-back compactions when one freed little). Pi's own compaction is not held back. 0 turns it off. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
-| `compaction.captain` / `.crew` / `.dispatch` | 120k/160k, 115k/130k (crew keeps 20k), 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `compaction.captain` / `.crew` / `.dispatch` | 120k/160k, 110k/140k (crew keeps 15k), 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `captain` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `recentWork.enabled` | `true` | Keep each captain's [recent work](#recent-work) summary. The work log is kept either way. |
 | `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
 | `recentWork.minIntervalMinutes` | `30` | At most one summary per captain this often (after its turns); `helm captain recent --update` and `/recent --update` don't wait. |
@@ -1679,8 +1681,11 @@ moment.
 **How it works** (`src/extension/compaction/`, in every captain, crew and Dispatch session):
 
 1. **Background summary.** After a turn, once the prompt has reached `startTokens` (captains
-   120k, crew 115k), Helm summarises everything before a cut point that keeps about
-   `keepRecentTokens` (25k, crew 20k) of the newest conversation word for word. The cut is always at a
+   120k, crew 110k), Helm summarises everything before a cut point that keeps about
+   `keepRecentTokens` (25k, crew 15k) of the newest conversation word for word. Tokens here are
+   real ones: the planner's characters / 4 estimate is scaled by what the provider reported for
+   the session's own calls (code and tool output come out about 1.65x the estimate, so before this
+   a crew's "20k kept" was about 40k). The cut is always at a
    finished message (a user or assistant message, never a tool result), so nothing of the turn in
    progress is summarised. The summary is written by `compaction.model` (default
    `anthropic/claude-haiku-5-5`; the session's own model when that one is not available) through
@@ -1690,7 +1695,7 @@ moment.
 2. **Held, not applied.** The summary is kept (and saved in the session file as a
    `helm-compaction` entry, so a thread whose process was stopped while idle still has it). Using
    it right away would throw away the prompt cache for every turn until compaction is due.
-3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 130k), Helm swaps the held
+3. **Swap.** Once the prompt reaches `swapTokens` (captains 160k, crew 140k), Helm swaps the held
    summary in at the next boundary between turns (Pi's `turn_end` or the end of the run, where Pi
    itself compacts): the old conversation is replaced by the summary and the kept recent part. A
    summary that is ready only after the run ended is applied while the thread is idle.
@@ -1699,8 +1704,17 @@ moment.
    plus a quarter of it, Helm first runs one *catch-up* summary in the background: the held
    summary updated with the conversation from its cut to a new cut that keeps about
    `keepRecentTokens`. The thread keeps working; the swap happens at the first boundary after the
-   catch-up is ready, or with the held summary as it is once the prompt is `keepRecentTokens / 2`
-   past `swapTokens`. A crew thread's context after a swap is about 55–70k instead of ~80k.
+   catch-up is ready, or with the held summary as it is once the prompt is `2 x keepRecentTokens`
+   (at most 30k) past `swapTokens`. A crew thread's context after a swap is the fixed prompt
+   (about 23k) plus the summary (about 4k) plus `keepRecentTokens`: about 45k with the defaults.
+   A replay of 85 crew sessions (`test/compaction/replay.ts`, summaries taking 25 s + 1 s per 1k
+   tokens) puts the median context after a swap at 53k, 35% of the size before it (the old
+   settings: 68k, 48%), with a fifth fewer swaps.
+   **Minimum growth.** After any compaction Helm does not summarise or swap again until the
+   prompt has grown `minGrowthTokens` (40k) past its size right after the compaction (the first
+   size Pi reports, or after a restart the first call after the compaction in the session file).
+   Before, 71% of crew compactions came within five minutes of the previous one, each rewriting
+   the prompt cache.
 4. **After the swap.** A captain's summary ends with a **Helm state block** read from `helmd` at
    that moment, not written by the model: its crew threads that are not archived (id, name,
    state, branch), its open needs-you items (with your answer if you gave one) and its
@@ -1737,9 +1751,11 @@ session's cached prefix), and a summary that is never used (a captain that goes 
 `startTokens` and `swapTokens`) is paid for anyway.
 
 **Why crew are lower.** A crew thread re-reads its whole context on every call, so what it costs
-grows with the context. Swapping a summary in at about 100k instead of 200k saved about ten more
-points of crew spend in a replay of real history, at the price of some detail (agents re-read a
-few files after a swap). Captains stay at 120k/160k: their cost is cache rewrites after idle gaps,
+grows with the context, and each swap rewrites the prompt cache once. What decides the cost is
+how small the context is after a swap and how much room is left before the next one: a replay of
+a week of crew history (25k calls) put 140k swap / ~45k after at about 12% under the old
+130k / ~70k, with a third fewer compactions; 120–160k were within 3% of each other once the
+after-size was small. Some detail is lost (agents re-read a few files after a swap). Captains stay at 120k/160k: their cost is cache rewrites after idle gaps,
 which idle compaction (below) handles. Raise `compaction.crew.*` if summaries hurt a big thread.
 
 ### Prompt cache and idle compaction
@@ -1750,7 +1766,7 @@ was such rewrites. Two settings cut that:
 
 - **1-hour cache** (`pi.cacheRetention`). helmd starts captain and Dispatch Pi processes with
   `PI_CACHE_RETENTION=long`, which Pi maps to `cache_control: { type: "ephemeral", ttl: "1h" }` on
-  Anthropic requests (direct API only). Crew keep Pi's default (5 minutes): they run turn after
+  Anthropic requests (Pi's own provider, and the `pi-sub-anthropic` extension since its 04a7a6a: captain calls after a 5–60 minute gap hit the cache 108 times and missed 12 from Dec 3, against 4 and 127 before). Crew keep Pi's default (5 minutes): they run turn after
   turn. **A 1-hour cache write costs 2x the base input price, against 1.25x for 5 minutes**; reads
   stay at 0.1x. It pays when the captain wakes within the hour (the common case) and loses a little
   on a captain that is never woken again. Set `pi.cacheRetention.captain` to `short` to go back. Checked live with Haiku 4.5: with the variable a 17.9k-token prefix was a 1h write (`cacheWrite1h` 17905, $0.0358 = 2x), without it a 5-minute write ($0.0224 = 1.25x).
@@ -1777,16 +1793,18 @@ values for that role):
     "enabled": true,
     "model": "anthropic/claude-haiku-5-5",
     "keepRecentTokens": 25000,
+    "minGrowthTokens": 40000,
     "maxFailures": 2,
     "waitSeconds": 60,
     "captain": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-    "crew": { "startTokens": 115000, "swapTokens": 130000, "keepRecentTokens": 20000 },
+    "crew": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
     "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
   }
 }
 ```
 
-`captain`, `crew` and `dispatch` may also set `enabled`, `model` and `keepRecentTokens`. The values
+`captain`, `crew` and `dispatch` may also set `enabled`, `model`, `keepRecentTokens` and
+`minGrowthTokens`. The values
 are absolute prompt tokens (the whole request: system prompt, tools and conversation), not a
 share of the context window. Captain and crew processes read them from `helmd` when they start
 and every five minutes after, so a change applies after `helm daemon stop` and the next start of

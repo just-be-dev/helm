@@ -14,6 +14,8 @@ import {
 	isCutPoint,
 	planCatchUp,
 	planSummary,
+	promptAfterBase,
+	tokenScale,
 } from "../../src/extension/compaction/plan.ts";
 import {
 	buildSummaryPrompt,
@@ -35,7 +37,7 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: captain 120k/160k (25k kept), crew 115k/130k (20k kept), haiku", () => {
+	it("has absolute per-role defaults: captain 120k/160k (25k kept), crew 110k/140k (15k kept), 40k growth, haiku", () => {
 		const captain = compactionSettings(DEFAULT_CONFIG, "captain");
 		assert.deepEqual(captain, {
 			enabled: true,
@@ -43,15 +45,20 @@ describe("compaction config", () => {
 			startTokens: 120_000,
 			swapTokens: 160_000,
 			keepRecentTokens: 25_000,
+			minGrowthTokens: 40_000,
 			maxFailures: 2,
 			waitMs: 60_000,
 			idleCompactMinutes: 50,
 			idleCompactMinTokens: 60_000,
 		});
 		const crew = compactionSettings(DEFAULT_CONFIG, "crew");
-		assert.equal(crew.startTokens, 115_000);
-		assert.equal(crew.swapTokens, 130_000);
-		assert.equal(crew.keepRecentTokens, 20_000);
+		assert.equal(crew.startTokens, 110_000);
+		assert.equal(crew.swapTokens, 140_000);
+		assert.equal(crew.keepRecentTokens, 15_000);
+		assert.equal(crew.minGrowthTokens, 40_000);
+		// Post-compaction ~23k fixed prompt + ~4k summary + 15k kept leaves ~95k of headroom, well
+		// under Pi's own threshold on a 200k window.
+		assert.ok(crew.swapTokens - (23_000 + 4_000 + crew.keepRecentTokens) >= 2 * crew.minGrowthTokens);
 		assert.equal(crew.idleCompactMinutes, 0, "only captains compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
 	});
@@ -63,8 +70,9 @@ describe("compaction config", () => {
 				keepRecentTokens: 30_000,
 				waitSeconds: 10,
 				maxFailures: 3,
+				minGrowthTokens: 30_000,
 				captain: { startTokens: 80_000, swapTokens: 100_000, model: "anthropic/claude-sonnet-5-5" },
-				crew: { enabled: false, keepRecentTokens: 40_000 },
+				crew: { enabled: false, keepRecentTokens: 40_000, minGrowthTokens: 0 },
 			},
 		});
 		assert.deepEqual(warnings, []);
@@ -75,11 +83,13 @@ describe("compaction config", () => {
 		assert.equal(captain.keepRecentTokens, 30_000);
 		assert.equal(captain.waitMs, 10_000);
 		assert.equal(captain.maxFailures, 3);
+		assert.equal(captain.minGrowthTokens, 30_000);
 		const crew = compactionSettings(config, "crew");
 		assert.equal(crew.enabled, false);
 		assert.equal(crew.keepRecentTokens, 40_000);
 		assert.equal(crew.model, "openai/gpt-mini");
-		assert.equal(crew.swapTokens, 130_000, "unset role values keep their defaults");
+		assert.equal(crew.minGrowthTokens, 0);
+		assert.equal(crew.swapTokens, 140_000, "unset role values keep their defaults");
 	});
 
 	it("a role may turn itself on when compaction is off globally", () => {
@@ -129,6 +139,52 @@ describe("compaction planner", () => {
 		assert.ok(plan.messages.every((m) => (m as { role: string }).role !== "system"));
 		assert.equal(plan.baseId, null);
 		assert.equal(plan.previousSummary, undefined);
+	});
+
+	it("scales its estimate by the provider's usage, so keepRecentTokens are real tokens", () => {
+		// Assistant calls that report twice the estimated growth (code and tool output tokenise denser
+		// than characters / 4).
+		const s = new FakeSession();
+		let prompt = 20_000;
+		for (let i = 0; i < 10; i++) {
+			s.turn(10_000);
+			const last = s.entries.at(-1)!;
+			(last.messages[0] as { usage?: unknown }).usage = { input: 1, cacheRead: prompt, cacheWrite: 0, output: 0 };
+			prompt += 20_000;
+		}
+		const scale = tokenScale(s.entries);
+		assert.ok(scale > 1.9 && scale < 2.1, `scale ${scale}`);
+		const plan = planSummary(s.entries, 30_000);
+		assert.ok(plan);
+		const cutIndex = s.entries.findIndex((e) => e.sourceEntry.id === plan.cutEntryId);
+		const keptEstimate = estimateEntriesTokens(s.entries.slice(cutIndex));
+		assert.ok(keptEstimate < 20_000, `about 15k estimated (30k real) kept, not 30k estimated: ${keptEstimate}`);
+		assert.ok(plan.keptTokens >= 30_000 && plan.keptTokens < 45_000, `kept ${plan.keptTokens}`);
+		assert.equal(tokenScale(new FakeSession().entries), 1, "nothing to measure: the plain estimate");
+	});
+
+	it("skips usage from before the base compaction and finds the context size after it", () => {
+		const usage = (prompt: number) => ({ input: 0, cacheRead: prompt, cacheWrite: 0, output: 0 });
+		const entry = (id: string, timestamp: string, message: Record<string, unknown>) => ({
+			sourceEntry: { type: "message", id, timestamp, message: { role: message.role as string } },
+			messages: [message],
+		});
+		const big = "x".repeat(40_000); // 10k estimated
+		const entries = [
+			{
+				sourceEntry: { type: "compaction", id: "c", summary: "s", timestamp: "2026-12-01T10:00:00Z" },
+				messages: [{ role: "compactionSummary", summary: "s" }],
+			},
+			// Kept from before the compaction: its usage is of the old, larger context.
+			entry("k1", "2026-12-01T09:00:00Z", { role: "assistant", content: big, usage: usage(150_000) }),
+			entry("k2", "2026-12-01T09:01:00Z", { role: "toolResult", content: big }),
+			entry("n1", "2026-12-01T10:01:00Z", { role: "assistant", content: big, usage: usage(50_000) }),
+			entry("n2", "2026-12-01T10:02:00Z", { role: "toolResult", content: big }),
+			entry("n3", "2026-12-01T10:03:00Z", { role: "assistant", content: big, usage: usage(80_000) }),
+		];
+		assert.equal(promptAfterBase(entries), 50_000);
+		assert.equal(tokenScale(entries), 1.5, "only n1 to n3: 30k real over 20k estimated");
+		assert.equal(promptAfterBase(entries.slice(1)), undefined, "no compaction: no floor");
 	});
 
 	it("builds on the previous compaction and has nothing to do for a short session", () => {
@@ -329,6 +385,52 @@ describe("compaction controller: the swap", () => {
 		assert.deepEqual(await c.onTurnEnd(s), [], "nothing more until the next cycle (tokens unknown)");
 	});
 
+	it("after a compaction, waits for minGrowthTokens of new context before summarising or swapping again", async () => {
+		const { s, sum, c } = rig({ keepRecentTokens: 36_000, minGrowthTokens: 40_000 });
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		sum.last().resolve();
+		await c.idle();
+		s.turn(2_000);
+		s.tokens = 165_000;
+		s.commit(await c.onTurnEnd(s));
+		assert.equal(s.entries[0]!.sourceEntry.type, "compaction");
+		// The compaction freed little: the first size Pi reports is still past startTokens and swapTokens.
+		s.turn(2_000);
+		s.tokens = 150_000;
+		assert.deepEqual(await c.onTurnEnd(s), []);
+		s.turn(2_000);
+		s.tokens = 185_000;
+		await c.onSettled(s);
+		assert.deepEqual(await c.onBeforeSettle(s, "completed"), []);
+		assert.equal(sum.calls.length, 1, "no summary within 40k of growth");
+		assert.equal(s.compactCalls, 0);
+		s.turn(20_000);
+		s.turn(20_000);
+		s.tokens = 190_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "summarises again once the context grew 40k");
+	});
+
+	it("a new process takes the floor from the first call after the compaction", async () => {
+		const { s, sum, c } = rig({ minGrowthTokens: 40_000 });
+		grow(s, 100_000);
+		s.entries.unshift({
+			sourceEntry: { type: "compaction", id: "c0", summary: "s", timestamp: "2026-12-01T10:00:00Z" },
+			messages: [{ role: "compactionSummary", summary: "s" }],
+		});
+		const last = s.entries.at(-1)!;
+		last.sourceEntry.timestamp = "2026-12-01T10:05:00Z";
+		(last.messages[0] as { usage?: unknown }).usage = { input: 0, cacheRead: 100_000, cacheWrite: 0, output: 0 };
+		c.onSessionStart(s);
+		s.tokens = 135_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 0, "35k since the compaction");
+		s.tokens = 141_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 1);
+	});
+
 	it("at swapTokens folds what arrived since the held cut into a catch-up, so ~keepRecentTokens stay", async () => {
 		const { s, sum, c } = rig();
 		grow(s, 125_000);
@@ -385,6 +487,9 @@ describe("compaction controller: the swap", () => {
 		assert.equal(sum.calls.length, 2, "catch-up started");
 		s.turn(2_000);
 		s.tokens = 175_000;
+		assert.equal((await c.onTurnEnd(s)).length, 0, "still waits within the defer (2 x keep)");
+		s.turn(2_000);
+		s.tokens = 191_000;
 		const drafts = await c.onTurnEnd(s);
 		const swap = drafts.find((d) => d.type === "compaction");
 		assert.ok(swap && swap.type === "compaction");
