@@ -1,7 +1,7 @@
 //! Highlights and comments on a markdown artifact (docs/DESIGN.md "Artifacts", Comments).
 //!
 //! The user selects text in the rendered document (Rune's selectable text), presses "Comment"
-//! (or ⌘⌥M), types and adds the comment; the passage gets a highlight. "Note on document" makes
+//! (or ⌘⌥M), types and adds the comment; the passage gets a highlight. "Comment on document" makes
 //! a comment on the whole document. Drafts can be edited and deleted until "Send N comments"
 //! delivers them, as one user message, to the thread that published the artifact (helmd falls
 //! back to its captain when that thread is archived or gone); then they show greyed, with the
@@ -20,9 +20,9 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rune::{Cx, El, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
+use rune::{Cx, El, Icon, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
 use rune_kit::markdown::{Block, Case, Highlight, Rendered, parse_cached};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, TextArea};
 use serde_json::json;
 
 use crate::artifacts::Panel;
@@ -517,7 +517,7 @@ impl App {
         p.notes.selecting = change.dragging();
     }
 
-    /// "Note on document": a comment on the whole document, whatever is selected.
+    /// "Comment on document": a comment on the whole document, whatever is selected.
     pub fn comment_note(&mut self, tx: &mut Tx) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         p.notes.selection = None;
@@ -1059,22 +1059,39 @@ fn hit(hits: &[(String, [f32; 4])], x: f32, y: f32) -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
-/// The compact header between the panel's actions and the document: "Note on document", how
-/// many drafts wait, "Send N comments", and what went wrong or what the last send did.
+static COMMENT: Icon = Icon {
+    name: "helm-comment",
+    view: 16.0,
+    body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11C3.67 11 3 10.33 3 9.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The header's "Comment on document" icon, for a document that takes comments.
+pub fn comment_button(k: &Kit, p: &Panel) -> Option<El> {
+    commentable(p)?;
+    let mut b = IconButton::new(&COMMENT)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("Comment on document")
+        .help("Comment on document; select text to comment on a passage")
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
+    // ⌘⌥M comments on the selection when there is one (the floating "Comment" has it then).
+    if p.notes.selection.is_none() {
+        b = b.shortcut("cmd+alt+m");
+    }
+    Some(b.build(k).key("comment-note"))
+}
+
+/// The compact bar between the panel's header and the document: how many drafts wait, "Send N
+/// comments", and what went wrong or what the last send did. None when there is nothing to show.
 pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     let (..) = commentable(p)?;
     let n = &p.notes;
     let drafts = n.drafts().count();
     let decisions = p.decisions.drafts();
-    let mut note = small("Note on document", ButtonVariant::Ghost)
-        .help("A comment on the whole document; select text to comment on a passage")
-        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
-    // ⌘⌥M comments on the selection when there is one (the floating "Comment" has it then).
-    if n.selection.is_none() {
-        note = note.shortcut("cmd+alt+m");
-    }
-    let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(note.build(k).key("comment-note")).child(el_grow());
     let d = &p.decisions;
+    if drafts + decisions == 0 && !(d.loaded && d.total > 0) && n.error.is_none() && n.sent_note.is_none() {
+        return None;
+    }
+    let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(el_grow());
     if d.loaded && d.total > 0 {
         r = r.children(crate::decide::plan_controls(s, k, p));
     }

@@ -263,7 +263,7 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
                 .key("artifact-full-source"),
         );
     }
-    bar.child(
+    bar.children(crate::artifacts::header_icons(k, p)).child(
         IconButton::new(&COLLAPSE)
             .variant(IconButtonVariant::GhostMuted)
             .label("Back to the panel")
