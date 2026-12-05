@@ -2125,11 +2125,14 @@ drafts and goes with the next "Send"; delete the draft before then and the box o
 **Annotating the app.** To tell Helm what to change in its own UI, press the pen in the toolbar
 (every view has it; its tooltip says *Annotate UI (⇧⌘A)*), ⇧⌘A, or View › Annotate UI. While
 **picking**, the element under the pointer is outlined: click to pick it (or drag for a free
-rectangle), write a note, press Enter, and a numbered pin marks it. Scrolling still works while
-picking, and holding ⌥ lets clicks through to the app. Esc closes the note box, then stops picking:
-the pins stay in the bar at the top (their count and numbers, **+ Annotate**, **Send**, **Discard**)
-while you use the app as usual. Switch views or captains, scroll, then **+ Annotate** (or ⇧⌘A
-again) to add more. Esc never throws notes away; Discard asks first. ⌘↩ or **Send** sends them
+rectangle), write a note, press Enter, and a numbered pin marks it. Picking then stops: the app
+gets clicks again, and the bar at the top keeps the draft (its count and numbers, **Add another**,
+**Send**, **Discard**). One annotation is the common case, so ⌘↩ or **Send** sends it right away.
+To add more, press **Add another** (or ⇧⌘A again): the next pick becomes pin 2, 3 and so on in the
+same draft. Switch views or captains or scroll in between as you like. Scrolling still works while
+picking, and holding ⌥ lets clicks through to the app. Esc steps back: it closes the note box, then
+stops picking, then asks whether to discard the draft (Esc again keeps it); Discard asks first
+too. ⌘↩ or **Send** sends them
 all as one message to the Helm captain, with a screenshot per view (and per scroll position),
 each pin drawn where it was put, and the message says which screenshot each annotation is on.
 The Helm captain is the one with id or alias `helm`, else one whose project directory is a Helm

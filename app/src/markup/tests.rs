@@ -151,11 +151,23 @@ fn two_annotations_then_send_without_helmd() {
     rt.key(plain(Key::Enter));
     settle(&mut rt);
     assert_eq!(rt.state.markup.marks.len(), 1);
-    assert!(rt.state.markup.editing.is_none() && rt.find("markup-pin-1").is_some(), "pin 1 stays on screen");
     assert_eq!(rt.state.markup.marks[0].note, "Send button is too faint");
     assert!(rt.state.markup.marks[0].view.starts_with("captain"), "{:?}", rt.state.markup.marks[0].view);
+    // One note and picking stops: no catcher, no hover; the bar stays with Send and Add another.
+    let m = &rt.state.markup;
+    assert!(m.on && !m.picking && m.editing.is_none() && m.hover.is_none(), "picking stops after a note");
+    assert!(rt.find("markup-catcher").is_none(), "the app gets clicks again");
+    assert!(rt.find("markup-bar").is_some() && rt.find("markup-send").is_some() && rt.find("markup-annotate").is_some());
+    hover(&mut rt, x, y);
+    assert!(rt.state.markup.hover.is_none() && rt.find("markup-hover").is_none(), "no hover highlight");
 
-    // 2: a drag marks a free rectangle.
+    // 2: ⇧⌘A picks again with the draft kept; a drag marks a free rectangle.
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.picking && rt.state.markup.marks.len() == 1, "⇧⌘A re-arms");
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.on && rt.state.markup.picking, "⇧⌘A again keeps picking: it doesn't leave with a draft");
     rt.pointer_move(400.0, 200.0);
     rt.frame(1.0 / 60.0);
     rt.pointer_down(400.0, 200.0);
@@ -180,12 +192,15 @@ fn two_annotations_then_send_without_helmd() {
     let m = &rt.state.markup;
     assert!(m.on && !m.picking && !m.confirm_discard && m.marks.len() == 1, "stops picking, keeps the pin");
     assert!(rt.find("markup-catcher").is_none() && rt.find("markup-annotate").is_some(), "the app is usable again");
-    // A third Esc is the app's: the draft stays.
+    // A third Esc asks to discard the draft; a fourth keeps it.
     rt.key(plain(Key::Escape));
     settle(&mut rt);
-    assert!(rt.state.markup.on && rt.state.markup.marks.len() == 1);
+    assert!(rt.state.markup.confirm_discard && rt.find("markup-discard").is_some(), "Esc then asks to discard");
+    rt.key(plain(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.state.markup.on && !rt.state.markup.confirm_discard && rt.state.markup.marks.len() == 1);
 
-    // Pick again, pin 2, then ⌘↩ from the note box adds it and sends; offline, it says so and keeps both.
+    // The panel's Add another picks again, pin 2, then ⌘↩ from the note box adds it and sends; offline, it says so and keeps both.
     press_key(&mut rt, "markup-annotate");
     assert!(rt.state.markup.picking);
     let (x, y) = rt.find("composer-send").expect("send button");
@@ -201,7 +216,7 @@ fn two_annotations_then_send_without_helmd() {
 }
 
 #[test]
-fn discard_asks_first() {
+fn one_note_sends_with_cmd_enter_without_picking() {
     let mut rt = app(crate::sample::captain);
     rt.key(toggle());
     settle(&mut rt);
@@ -210,7 +225,23 @@ fn discard_asks_first() {
     type_text(&mut rt, "faint");
     rt.key(plain(Key::Enter));
     settle(&mut rt);
-    rt.key(plain(Key::Escape));
+    assert!(!rt.state.markup.picking && rt.state.markup.marks.len() == 1);
+    rt.key(cmd_enter());
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!(m.error.as_deref(), Some("Not connected to helmd"), "⌘↩ sends the one pin");
+    assert_eq!(m.marks.len(), 1);
+}
+
+#[test]
+fn discard_asks_first() {
+    let mut rt = app(crate::sample::captain);
+    rt.key(toggle());
+    settle(&mut rt);
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    type_text(&mut rt, "faint");
+    rt.key(plain(Key::Enter));
     settle(&mut rt);
     press_key(&mut rt, "markup-discard-all");
     assert!(rt.state.markup.confirm_discard && rt.find("markup-discard").is_some(), "asks first");
@@ -237,6 +268,9 @@ fn the_app_is_used_between_annotations() {
     let m = &rt.state.markup;
     assert_eq!((m.marks.len(), m.shots.len(), m.marks[0].shot), (1, 1, 0));
     assert!(m.capture.is_none() && matches!(m.shots[0].image, Some(Err(_))), "{:?}", m.shots);
+    assert!(!m.picking && !m.shots[0].open, "picking stops; the shot closes once its screenshot is in");
+    rt.key(toggle());
+    settle(&mut rt);
 
     // The wheel over the catcher scrolls the transcript under it, and ends the shot.
     let (sx, sy) = (500.0, 300.0);
@@ -274,8 +308,6 @@ fn the_app_is_used_between_annotations() {
     type_text(&mut rt, "two");
     rt.key(plain(Key::Enter));
     settle(&mut rt);
-    rt.key(plain(Key::Escape));
-    settle(&mut rt);
     assert!(!rt.state.markup.picking && rt.state.markup.marks.len() == 2);
     rt.update(|s, _| crate::sample::settings(s));
     settle(&mut rt);
@@ -292,9 +324,9 @@ fn the_app_is_used_between_annotations() {
     let shots: Vec<usize> = m.marks.iter().map(|mk| mk.shot).collect();
     assert_eq!(shots, vec![0, 1, 2]);
     assert_ne!(m.marks[0].view, m.marks[2].view);
-    assert!(rt.find("markup-pin-3").is_some() && rt.find("markup-pin-1").is_none());
+    assert!(rt.find("markup-pin-1").is_none());
     let (title, _) = bar_text(m);
-    assert_eq!(title, "3 annotations · picking");
+    assert_eq!(title, "3 annotations · using the app");
     let text = message(&m.marks, [1180.0, 760.0], &[Ok(()), Err("x".into()), Ok(())]);
     assert!(text.contains("The 2 attached screenshots"), "{text}");
     assert!(

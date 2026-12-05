@@ -3,15 +3,15 @@
 //! ⇧⌘A (or View › Annotate UI) starts **picking**. A catcher covers the window: moving the
 //! pointer highlights the element under it, a click picks it, a drag marks a free rectangle. A
 //! note box opens beside the pick; Enter adds the annotation, drawn on the window as a numbered
-//! pin. ⌘↩ sends every annotation as one user message to the Helm captain (`/to <it> …` through
+//! pin, and stops picking (⇧⌘A or Add another picks the next pin of the same draft). ⌘↩ sends every annotation as one user message to the Helm captain (`/to <it> …` through
 //! `dispatch.send`, the composer's path), with screenshots, pins and all; a user without a Helm
 //! captain gets one first (`captain.create`, [`captain`]).
 //!
 //! Picking and using the app are separate states. Scrolling always passes through the catcher
 //! (to the viewport under the pointer, [`scroller_at`]), and holding ⌥ lifts the catcher so
-//! clicks reach the app. Esc closes the note box, then stops picking: the pins stay in a draft
-//! (the bar, with their count) while the app is used as usual, until Annotate or ⇧⌘A picks again,
-//! Send sends them, or Discard (which asks) drops them. Esc never throws notes away.
+//! clicks reach the app. Esc closes the note box, then stops picking, then asks to discard: the
+//! pins stay in a draft (the bar, with their count) while the app is used as usual, until Add
+//! another or ⇧⌘A picks again, Send or ⌘↩ sends them, or Discard (which asks) drops them.
 //!
 //! Screenshots: one per **shot**, a stretch of picking on one view without scrolling. Each pin
 //! added (re)takes its shot's screenshot right away, so it shows every pin of that shot where it
@@ -764,12 +764,14 @@ impl Markup {
 }
 
 impl App {
-    /// ⇧⌘A: start picking (from off, or from using the app), or stop picking.
+    /// ⇧⌘A: start picking (from off, or from using the app with a draft: the next pick adds to
+    /// it). Picking with nothing pinned yet, it leaves; with a draft it never drops or disarms
+    /// (Esc and the bar do that).
     pub fn markup_toggle(&mut self) {
         if !self.markup.on {
             let (note, session) = (self.markup.sent_note.take(), self.markup.session);
             self.markup = Markup { on: true, picking: true, sent_note: note, session, ..Default::default() };
-        } else if self.markup.picking {
+        } else if self.markup.picking && self.markup.marks.is_empty() && self.markup.editing.is_none() {
             self.markup_stop_picking();
         } else {
             self.markup_start_picking();
@@ -809,8 +811,8 @@ impl App {
         m.close_shots();
     }
 
-    /// Esc: cancel the discard question, else close the note box, else stop picking. While the
-    /// app is being used it is the app's (false: not taken). It never throws notes away.
+    /// Esc: cancel the discard question, else close the note box, else stop picking, else ask
+    /// whether to discard the draft. It never throws notes away without that question.
     pub fn markup_escape(&mut self) -> bool {
         let m = &mut self.markup;
         if !m.on {
@@ -825,6 +827,8 @@ impl App {
             m.editing = None;
         } else if m.picking {
             self.markup_stop_picking();
+        } else if !m.marks.is_empty() {
+            m.confirm_discard = true;
         } else {
             return false;
         }
@@ -857,6 +861,8 @@ impl App {
 
     /// Enter in the note box: the note becomes a numbered annotation, on the current shot when
     /// it is still open on this view, else on a new one; its screenshot is (re)taken now.
+    /// Picking stops (one pin is the common case): ⇧⌘A or "Add another" picks the next. The
+    /// shot stays open until its screenshot is in, so the image shows the pin.
     pub fn markup_add(&mut self) {
         let view = view_label(self);
         let m = &mut self.markup;
@@ -878,6 +884,11 @@ impl App {
         };
         m.marks.push(Mark { note, target, view, shot });
         m.retake(shot);
+        m.picking = false;
+        m.passthrough = false;
+        m.hover = None;
+        m.drag = None;
+        m.confirm_discard = false;
     }
 
     /// Undo: drop mark `i`; its screenshot goes with it when it was the only pin on it, and is
@@ -970,6 +981,10 @@ impl App {
         m.capture = None;
         if let Some(s) = m.shots.get_mut(shot) {
             s.image = Some(image);
+        }
+        // Not picking: the app is used and may scroll, so later pins start a new screenshot.
+        if !m.picking {
+            m.close_shots();
         }
         if m.send == Some(Send::Waiting) {
             self.markup_deliver();
@@ -1171,13 +1186,13 @@ fn note_key(s: &mut App, ev: &rune::KeyEvent, _: &mut Tx) -> bool {
     false
 }
 
-/// `main.rs` `on_key` while the mode is on: ⌘↩ sends while picking, Esc steps back (see
-/// [`App::markup_escape`]). True when taken; while the app is used, its keys stay its own.
+/// `main.rs` `on_key` while the mode is on: ⌘↩ sends (while picking, or with a draft), Esc
+/// steps back (see [`App::markup_escape`]). True when taken; other keys stay the app's.
 pub fn on_key(s: &mut App, ev: &rune::KeyEvent) -> bool {
     if !s.markup.on {
         return false;
     }
-    if ev.key == rune::Key::Enter && ev.mods.cmd && s.markup.picking {
+    if ev.key == rune::Key::Enter && ev.mods.cmd && (s.markup.picking || !s.markup.marks.is_empty()) {
         s.markup_send();
         return true;
     }
@@ -1395,7 +1410,7 @@ pub fn bar_text(m: &Markup) -> (String, &'static str) {
         return (format!("Sending {count} to Helm…"), "");
     }
     if !m.picking {
-        return (format!("{count} · using the app"), "Your annotations are kept · ⇧⌘A or Annotate to pick more");
+        return (format!("{count} · using the app"), "⇧⌘A or Add another to pick more · ⌘↩ sends · Esc discards");
     }
     if m.passthrough {
         return (format!("{count} · ⌥ held: using the app"), "Release ⌥ to pick again");
@@ -1443,7 +1458,15 @@ fn bar(s: &App, k: &Kit) -> El {
             top = top.child(button("Undo last", ButtonVariant::Ghost, "undo", |s| s.markup_remove(s.markup.marks.len().saturating_sub(1))));
         }
         if !m.picking {
-            top = top.child(button("+ Annotate", ButtonVariant::Ghost, "annotate", |s| s.markup_start_picking()));
+            top = top.child(
+                small("Add another", ButtonVariant::Ghost)
+                    .icon(&PEN)
+                    .help("Pick another part of the UI")
+                    .shortcut("⇧⌘A")
+                    .on_press(|s: &mut App| s.markup_start_picking())
+                    .build(k)
+                    .key(format!("{PREFIX}annotate")),
+            );
         }
         if n > 0 {
             top = top.child(button("Send", ButtonVariant::Submit, "send", |s| s.markup_send()));
