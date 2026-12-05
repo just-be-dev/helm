@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rune::{Cx, El, col, el, row, text};
+use rune::{Cx, El, Icon, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, glyphs};
 use serde_json::json;
 
@@ -512,6 +512,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if !p.kind.is_empty() {
         head = head.child(Badge::new(kind_label(&p.kind)).variant(BadgeVariant::Subtle).build(k));
     }
+    head = head.children(header_icons(k, p));
     if crate::fullscreen::expandable(p) {
         head = head.child(crate::fullscreen::expand_button(k));
     }
@@ -542,7 +543,9 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     } else if let Some(f) = &p.file {
         meta = meta.child(ui::para(text(f.path.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
     }
-    meta = meta.child(actions(k, p));
+    if let Some(a) = actions(k, p) {
+        meta = meta.child(a);
+    }
 
     let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(s, k, cx, p, body(s, k, p)));
     let mut panel = col().key("artifact-panel").w_full().h_full().min_h(0.0).child(head);
@@ -561,38 +564,58 @@ fn small_button(k: &Kit, label: &str, key: &str, f: impl Fn(&mut App) + 'static)
     Button::new(label).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(f).build(k).key(key.to_string())
 }
 
-/// Older / newer, source, open and reveal.
-fn actions(k: &Kit, p: &Panel) -> El {
+static FOLDER: Icon = Icon {
+    name: "helm-folder",
+    view: 16.0,
+    body: r#"<path d="M2.5 4.5C2.5 3.95 2.95 3.5 3.5 3.5H6.3L7.8 5H12.5C13.05 5 13.5 5.45 13.5 6V11.5C13.5 12.05 13.05 12.5 12.5 12.5H3.5C2.95 12.5 2.5 12.05 2.5 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The header's icon actions, in the panel and full screen: comment on the document, reveal
+/// its file in Finder.
+pub fn header_icons(k: &Kit, p: &Panel) -> Vec<El> {
+    let mut v: Vec<El> = crate::annotate::comment_button(k, p).into_iter().collect();
+    if let Some(path) = p.path().map(str::to_string) {
+        v.push(
+            IconButton::new(&FOLDER)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Reveal in Finder")
+                .on_press(move |_: &mut App| reveal(&path))
+                .build(k)
+                .key("artifact-reveal"),
+        );
+    }
+    v
+}
+
+/// Older / newer and open in the browser or Preview; None when there are none. (The source
+/// view is full screen's; comment and reveal are header icons.)
+fn actions(k: &Kit, p: &Panel) -> Option<El> {
+    let mut any = false;
     let mut r = row().key("artifact-actions").w_full().gap(4.0).flex_wrap().center_y();
     if let Some(g) = &p.got {
         let (v, latest) = (g.version.version, g.artifact.version);
         if v > 1 {
+            any = true;
             r = r.child(small_button(k, "‹ Older", "artifact-older", move |s| s.open_version(v - 1)));
         }
         if v < latest {
+            any = true;
             r = r.child(small_button(k, "Newer ›", "artifact-newer", move |s| s.open_version(v + 1)));
         }
-    }
-    if let Some([drawn, _]) = crate::fullscreen::source_labels(p) {
-        let label = if p.show_source { drawn } else { "Source" };
-        r = r.child(small_button(k, label, "artifact-source", |s| {
-            if let Some(p) = s.artifacts.panel.as_mut() {
-                p.show_source = !p.show_source;
-            }
-        }));
     }
     if let Some(path) = p.path().map(str::to_string) {
         // Pages open in the browser; the other kinds are shown here already.
         if p.kind == "html" {
+            any = true;
             let open = path.clone();
             r = r.child(small_button(k, "Open in browser", "artifact-open", move |_| spawn_open(&[&open])));
         }
         if p.kind == "image" {
-            r = r.child(crate::lightbox::open_in_preview(k, "artifact-preview", path.clone()));
+            any = true;
+            r = r.child(crate::lightbox::open_in_preview(k, "artifact-preview", path));
         }
-        r = r.child(small_button(k, "Reveal in Finder", "artifact-reveal", move |_| reveal(&path)));
     }
-    r
+    any.then_some(r)
 }
 
 fn note(k: &Kit, t: impl Into<String>) -> El {

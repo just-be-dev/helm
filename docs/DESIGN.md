@@ -951,8 +951,9 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 
 - **Artifact panel.** An artifact opens in the inspector's place (closing it returns to the
   thread that was open). Head: title, kind, "v2 of 3", publisher, time, the version's note;
-  "‹ Older" / "Newer ›" step through versions; "Reveal in Finder" (and "Open in browser" for
-  HTML; "Source" toggles SVG and mermaid to their text). A panel showing the latest version
+  "‹ Older" / "Newer ›" step through versions ("Open in browser" for HTML); header icons
+  comment on the document and reveal it in Finder (in full screen too, where "Source" shows
+  markdown, SVG and mermaid as text). A panel showing the latest version
   follows `artifact.published`. Body by kind:
   - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
     and links that open artifacts or the browser;
@@ -992,7 +993,7 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 
 ### Comments and questions
 
-The user marks up a markdown artifact in the panel: select a passage (or "Note on document")
+The user marks up a markdown artifact in the panel: select a passage (or the header's "Comment on document" icon)
 and write. The composer offers **Comment** or **Ask** (a text ending in "?" starts on Ask; the
 user's pick wins).
 
