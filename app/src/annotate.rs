@@ -1076,8 +1076,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(note.build(k).key("comment-note")).child(el_grow());
     let d = &p.decisions;
     if d.loaded && d.total > 0 {
-        let open = crate::decide::open_text(d.open.len(), d.total);
-        r = r.child(text(open).key("decision-count").font(k.ty.small).color(k.c.text_faint));
+        r = r.children(crate::decide::plan_controls(s, k, p));
     }
     if drafts + decisions > 0 {
         let what = if drafts + decisions == 1 { "1 draft".to_string() } else { format!("{} drafts", drafts + decisions) };

@@ -3768,6 +3768,7 @@
 				"artifact.preview",
 				"artifact.comment",
 				"artifact.decision",
+				"artifact.plan",
 				"output.added",
 				"command.changed"
 			]
@@ -7930,6 +7931,32 @@
 			],
 			"additionalProperties": true
 		},
+		"DecisionsCancelled": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"at": {
+					"type": "string"
+				},
+				"reason": {
+					"type": "string"
+				},
+				"blockIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"version",
+				"at",
+				"blockIds"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactDecisionsResult": {
 			"type": "object",
 			"properties": {
@@ -7953,6 +7980,9 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"cancelled": {
+					"$ref": "#/$defs/DecisionsCancelled"
 				}
 			},
 			"required": [
@@ -8007,6 +8037,102 @@
 					"$ref": "#/$defs/DecisionAnswer"
 				}
 			},
+			"additionalProperties": true
+		},
+		"ArtifactCancelDecisionsParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactCancelDecisionsResult": {
+			"type": "object",
+			"properties": {
+				"cancelled": {
+					"$ref": "#/$defs/DecisionsCancelled"
+				},
+				"discarded": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"to": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"cancelled",
+				"discarded",
+				"to",
+				"delivery",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactReopenDecisionsParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"captainId",
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactReopenDecisionsResult": {
+			"type": "object",
+			"properties": {
+				"open": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"to": {
+					"$ref": "#/$defs/ArtifactCommentTarget"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"open",
+				"to",
+				"delivery",
+				"messageId"
+			],
 			"additionalProperties": true
 		},
 		"ArtifactFollowUpParams": {
@@ -9751,6 +9877,38 @@
 					],
 					"additionalProperties": true
 				},
+				"artifact.cancelDecisions": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactCancelDecisionsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactCancelDecisionsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"artifact.reopenDecisions": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactReopenDecisionsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactReopenDecisionsResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"artifact.followUp": {
 					"type": "object",
 					"properties": {
@@ -9926,6 +10084,8 @@
 				"artifact.sendComments",
 				"artifact.decisions",
 				"artifact.decide",
+				"artifact.cancelDecisions",
+				"artifact.reopenDecisions",
 				"artifact.followUp",
 				"artifact.reply",
 				"artifact.resolveProposal",
@@ -10954,6 +11114,47 @@
 			],
 			"additionalProperties": true
 		},
+		"ArtifactPlanEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"artifact.plan"
+					]
+				},
+				"artifactId": {
+					"type": "string"
+				},
+				"cancelled": {
+					"$ref": "#/$defs/DecisionsCancelled"
+				},
+				"open": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"type",
+				"artifactId",
+				"open"
+			],
+			"additionalProperties": true
+		},
 		"OutputAddedEvent": {
 			"type": "object",
 			"properties": {
@@ -11106,6 +11307,9 @@
 				},
 				{
 					"$ref": "#/$defs/ArtifactDecisionEvent"
+				},
+				{
+					"$ref": "#/$defs/ArtifactPlanEvent"
 				},
 				{
 					"$ref": "#/$defs/OutputAddedEvent"

@@ -847,6 +847,26 @@ pub struct ArtifactDecisionsResult {
     pub blocks: Vec<DecisionBlock>,
     pub answers: Vec<DecisionAnswer>,
     pub open: Vec<String>,
+    /// The user cancelled the latest version's decisions (`artifact.cancelDecisions`).
+    pub cancelled: Option<DecisionsCancelled>,
+}
+
+/// The user cancelled the plan: `version`'s open decisions (`block_ids`) are dropped.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecisionsCancelled {
+    pub version: u32,
+    pub at: String,
+    pub reason: Option<String>,
+    pub block_ids: Vec<String>,
+}
+
+/// `artifact.cancelDecisions`'s result (the parts the app reads).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactCancelDecisionsResult {
+    pub cancelled: DecisionsCancelled,
+    pub discarded: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

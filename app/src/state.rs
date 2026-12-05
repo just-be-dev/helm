@@ -191,6 +191,8 @@ pub struct App {
     pub terminals: crate::terminal_view::Terminals,
     /// Captains' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
+    /// The "Cancel plan" confirmation, while open (`decide.rs`).
+    pub cancel_plan: Option<crate::decide::CancelPlan>,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
     pub markup: crate::markup::Markup,
 }
@@ -258,6 +260,7 @@ impl Default for App {
             commands: Default::default(),
             terminals: Default::default(),
             tasks: Default::default(),
+            cancel_plan: None,
             markup: Default::default(),
         }
     }
@@ -451,7 +454,7 @@ impl App {
         if event.kind == "artifact.comment" {
             self.on_artifact_comment(event);
         }
-        if event.kind == "artifact.decision" {
+        if event.kind == "artifact.decision" || event.kind == "artifact.plan" {
             self.on_artifact_decision(event);
         }
         if matches!(event.kind.as_str(), "artifact.published" | "output.added")

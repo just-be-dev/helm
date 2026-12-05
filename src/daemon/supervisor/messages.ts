@@ -409,6 +409,64 @@ export function artifactDecisionsMessage(input: {
 }
 
 /**
+ * The user cancelled the plan in an artifact (`artifact.cancelDecisions`): one message to the
+ * publisher, with the reason, saying not to act on the open decisions.
+ */
+export function artifactPlanCancelledMessage(input: {
+	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	blocks: readonly DecisionBlock[];
+	/** The blocks that were open. */
+	open: readonly string[];
+	reason?: string;
+	fallbackFrom?: Pick<Thread, "id" | "name">;
+}): string {
+	const { artifact } = input;
+	const link = artifactLink(artifact.captainId, artifact.id);
+	const lines = [
+		`[helm] The user cancelled the plan in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}).`,
+	];
+	if (input.reason) lines.push("", `Their reason: "${oneLine(input.reason)}"`);
+	if (input.fallbackFrom)
+		lines.push(
+			"",
+			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
+		);
+	const asked = input.open.map((id) => {
+		const block = input.blocks.find((b) => b.id === id);
+		return `- ${id}${block ? ` "${oneLine(block.question)}"` : ""}`;
+	});
+	lines.push(
+		"",
+		"Cancelled decisions (no answer will come):",
+		...asked,
+		"",
+		"Do not act on these decisions and do not ask them again. Update or clean up your task as you see fit (stop work that depended on the plan, tell your captain if it matters). If you publish a new version of this artifact with open decisions, they open again for the user, so only do that when you have a new plan to ask about.",
+	);
+	return lines.join("\n");
+}
+
+/** The user reopened a plan they had cancelled (`artifact.reopenDecisions`). */
+export function artifactPlanReopenedMessage(input: {
+	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	open: readonly string[];
+	fallbackFrom?: Pick<Thread, "id" | "name">;
+}): string {
+	const { artifact } = input;
+	const link = artifactLink(artifact.captainId, artifact.id);
+	const lines = [
+		`[helm] The user reopened the plan in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}), which they had cancelled.`,
+		"",
+		`Its decisions are open again (${input.open.join(", ") || "none"}): the earlier cancel no longer holds. Wait for the user's answers before acting on them.`,
+	];
+	if (input.fallbackFrom)
+		lines.push(
+			"",
+			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
+		);
+	return lines.join("\n");
+}
+
+/**
  * The user's follow-up on a question (`artifact.followUp`): the question, where it is, the
  * exchange so far (the latest messages, each cut short), and the new follow-up, for the thread
  * that answers questions on the artifact (or its captain, `fallbackFrom` as above).

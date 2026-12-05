@@ -32,13 +32,17 @@ import {
 	saveComment,
 } from "../../store/artifact-comments.ts";
 import {
+	cancelDecisions,
+	cancelledNow,
 	decide,
 	decisionSummary,
 	draftAnswers,
 	latestBlocks,
 	markAnswersSent,
 	openBlocks,
+	openNow,
 	readAnswers,
+	reopenDecisions,
 	withStale,
 } from "../../store/artifact-decisions.ts";
 import {
@@ -61,7 +65,13 @@ import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
 import { type HtmlPreviewRenderer, HtmlPreviews } from "./html-preview.ts";
-import { artifactCommentsMessage, artifactDecisionsMessage, artifactFollowUpMessage } from "./messages.ts";
+import {
+	artifactCommentsMessage,
+	artifactDecisionsMessage,
+	artifactFollowUpMessage,
+	artifactPlanCancelledMessage,
+	artifactPlanReopenedMessage,
+} from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
 
@@ -162,9 +172,9 @@ export function registerArtifactHandlers(
 	const syncDecisions = (artifact: Artifact, opts: { by?: string; messageId?: string } = {}): void => {
 		if (!digests) return;
 		try {
-			const { blocks } = latestBlocks(artifact);
-			const open = openBlocks(blocks, readAnswers(store.captainPaths(artifact.captainId), artifact.id));
-			syncDecisionItem(digests, artifact, open, opts);
+			const cp = store.captainPaths(artifact.captainId);
+			const cancelled = cancelledNow(cp, artifact);
+			syncDecisionItem(digests, artifact, openNow(cp, artifact), { ...opts, ...(cancelled ? { cancelled } : {}) });
 		} catch (error) {
 			ctx.log.error(`could not update the decisions item of artifact ${artifact.id}`, error);
 		}
@@ -335,11 +345,13 @@ export function registerArtifactHandlers(
 		if (!artifact) throw notFound(`artifact ${params.id}`);
 		const { blocks } = latestBlocks(artifact);
 		const answers = readAnswers(cp, artifact.id);
+		const cancelled = cancelledNow(cp, artifact);
 		return {
 			version: artifact.version,
 			blocks,
 			answers: withStale(answers, blocks),
-			open: openBlocks(blocks, answers).map((b) => b.id),
+			open: openNow(cp, artifact).map((b) => b.id),
+			...(cancelled ? { cancelled } : {}),
 		};
 	});
 
@@ -348,8 +360,7 @@ export function registerArtifactHandlers(
 			const { captain, artifact } = commentedArtifact(params);
 			const cp = store.captainPaths(captain.id);
 			const answer = decide(cp, artifact, params);
-			const { blocks } = latestBlocks(artifact);
-			const open = openBlocks(blocks, readAnswers(cp, artifact.id));
+			const open = openNow(cp, artifact);
 			ctx.publish({
 				type: "artifact.decision",
 				captainId: captain.id,
@@ -410,7 +421,7 @@ export function registerArtifactHandlers(
 				answers.map((a) => a.blockId),
 				to,
 			);
-			const openNow = openBlocks(blocks, readAnswers(cp, artifact.id));
+			const stillOpen = openNow(cp, artifact);
 			for (const answer of decided)
 				ctx.publish({
 					type: "artifact.decision",
@@ -418,10 +429,49 @@ export function registerArtifactHandlers(
 					artifactId: artifact.id,
 					blockId: answer.blockId,
 					answer,
-					open: openNow.length,
+					open: stillOpen.length,
 				});
 			syncDecisions(artifact, { by: h.conn.clientName ?? "", messageId });
 			return { sent, decisions: decided, to, delivery, messageId };
+		}),
+	);
+
+	reg.register("artifact.cancelDecisions", (params, h) =>
+		commentsLock.run(async () => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			const { cancelled, discarded } = cancelDecisions(cp, artifact, params);
+			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const text = artifactPlanCancelledMessage({
+				artifact,
+				blocks: latestBlocks(artifact).blocks,
+				open: cancelled.blockIds,
+				...(cancelled.reason ? { reason: cancelled.reason } : {}),
+				...(fallbackFrom ? { fallbackFrom } : {}),
+			});
+			const messageId = `artifact-plan-cancelled-${artifact.id}-${randomUUID()}`;
+			// Cancelled before the message goes: a failed delivery leaves the plan cancelled, and the
+			// error says so (the user can reopen and cancel again to resend).
+			ctx.publish({ type: "artifact.plan", captainId: captain.id, artifactId: artifact.id, cancelled, open: 0 });
+			syncDecisions(artifact, { by: h.conn.clientName ?? "", messageId });
+			const delivery = await send.sendAsUser(target, text, messageId);
+			return { cancelled, discarded, to, delivery, messageId };
+		}),
+	);
+
+	reg.register("artifact.reopenDecisions", (params) =>
+		commentsLock.run(async () => {
+			const { captain, artifact } = commentedArtifact(params);
+			const cp = store.captainPaths(captain.id);
+			reopenDecisions(cp, artifact);
+			const open = openNow(cp, artifact).map((b) => b.id);
+			ctx.publish({ type: "artifact.plan", captainId: captain.id, artifactId: artifact.id, open: open.length });
+			syncDecisions(artifact);
+			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const text = artifactPlanReopenedMessage({ artifact, open, ...(fallbackFrom ? { fallbackFrom } : {}) });
+			const messageId = `artifact-plan-reopened-${artifact.id}-${randomUUID()}`;
+			const delivery = await send.sendAsUser(target, text, messageId);
+			return { open, to, delivery, messageId };
 		}),
 	);
 

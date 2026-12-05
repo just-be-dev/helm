@@ -1045,14 +1045,29 @@ options:
   `link` to the artifact, the open questions as context; `decision-digest.ts`), added at publish,
   updated on every answer and send, and closed once nothing is open. A document with nine
   decisions makes one item, not nine.
+- **Cancel the plan** (`artifact.cancelDecisions { captainId, id, version?, reason? }`, user only).
+  When the plan is dead (the work went elsewhere, the doc is obsolete), the user drops the latest
+  version's open decisions instead of answering them: "Cancel plan" in the panel's bar or on the
+  doc's needs-you item asks first, with an optional reason. helmd records
+  `cancelled { version, at, reason?, blockIds }` in `decisions.json` (beside `answers`), discards
+  every unsent draft (a never-sent one is removed, a changed sent answer goes back to what was
+  sent), drops the needs-you item (`dropped`, answer "Plan cancelled: <reason>") and sends the
+  publisher one message, `[helm] The user cancelled the plan in "<title>" (artifact <id>, vN)`,
+  with the reason and the cancelled questions, saying not to act on them. While it holds,
+  `artifact.decisions` returns `cancelled` and no open blocks, and `artifact.decide` refuses. The
+  record only applies to its version: a later version with open decisions opens them again and
+  adds a fresh item. `artifact.reopenDecisions { captainId, id }` undoes it on the same version
+  (item back, the publisher told). Both publish `artifact.plan { captainId, artifactId,
+  cancelled?, open }`.
 - **In the app** (`app/src/decide.rs`). The panel cuts the document at the blocks' byte ranges:
   the text between them draws as markdown (each part keyed `s<n>`, so a selection maps back to
   source bytes and comments anchor as before; find searches the text with the blocks blanked
   out), each block as a card: the question, radio rows (`choose`) or checkboxes (`multi`) with
   label and `why`, a "Recommended" badge, a note field (the answer field for `text`), and the
-  state (Open, Draft, Changed, Sent, Confirm again, Settled). A pick saves a draft at once; the
-  bar shows "1 of 2 decisions open" and "Send 1 comment and 1 decision". Older versions show their
-  cards read-only; Source shows the raw blocks.
+  state (Open, Draft, Changed, Sent, Confirm again, Settled, Plan cancelled). A pick saves a draft
+  at once; the bar shows "1 of 2 decisions open", "Cancel plan" and "Send 1 comment and 1
+  decision" (once cancelled: "Plan cancelled" and "Reopen plan"; the cards take no picks and show
+  the reason). Older versions show their cards read-only; Source shows the raw blocks.
 
 ## Compaction
 

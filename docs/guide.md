@@ -2102,6 +2102,19 @@ again marked as a change. When the next version changes a block so your answer n
 its card asks you to confirm again; when the author has written the decision down (`settled:`),
 the card shows it as settled.
 
+**Cancelling a plan.** When a plan no longer matters (you went another way, the doc is obsolete),
+press **Cancel plan**, in the document's bar or on its needs-you item in Dispatch, instead of
+answering every decision. It asks first and takes an optional reason. Then the open cards read
+*Plan cancelled* and take no picks, unsent picks and notes are discarded (a changed answer goes
+back to what you sent), the needs-you item is dropped, and the agent that published the doc gets
+one message, with your reason, telling it not to act on those decisions. **Reopen plan** in the
+bar undoes it. If the agent later publishes a new version with open decisions, they are open again
+and a new needs-you item appears.
+
+![Cancel plan's confirmation, with a reason](images/cancel-plan.png)
+![A cancelled plan: the cards read "Plan cancelled", the bar offers "Reopen plan"](images/plan-cancelled.png)
+![Cancel plan on a document's needs-you item in Dispatch](images/needs-you-cancel-plan.png)
+
 **Questions and proposed changes.** In a document's panel, a comment ending in "?" is sent as a
 question at once and answered under it, without a new version. When the answer suggests a change,
 the agent attaches it as a **Proposed change** box under its answer: **Accept** adds it to your

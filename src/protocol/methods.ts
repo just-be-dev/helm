@@ -30,6 +30,8 @@ import {
 	ActivityUnsubscribeResult,
 } from "./activity.ts";
 import {
+	ArtifactCancelDecisionsParams,
+	ArtifactCancelDecisionsResult,
 	ArtifactCommentsParams,
 	ArtifactCommentsResult,
 	ArtifactDecideParams,
@@ -47,6 +49,8 @@ import {
 	ArtifactPublishParams,
 	ArtifactPublishResult,
 	ArtifactReplyParams,
+	ArtifactReopenDecisionsParams,
+	ArtifactReopenDecisionsResult,
 	ArtifactReplyResult,
 	ArtifactResolveProposalParams,
 	ArtifactResolveProposalResult,
@@ -1582,6 +1586,14 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactDecideParams,
 		result: ArtifactDecideResult,
 	}),
+	"artifact.cancelDecisions": Schema.Struct({
+		params: ArtifactCancelDecisionsParams,
+		result: ArtifactCancelDecisionsResult,
+	}),
+	"artifact.reopenDecisions": Schema.Struct({
+		params: ArtifactReopenDecisionsParams,
+		result: ArtifactReopenDecisionsResult,
+	}),
 	"artifact.followUp": Schema.Struct({
 		params: ArtifactFollowUpParams,
 		result: ArtifactFollowUpResult,
@@ -1759,6 +1771,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Decision blocks: everyone reads the answers within their own captain; the user answers.
 	"artifact.decisions": ALL,
 	"artifact.decide": USER,
+	// The user cancels a plan's open decisions (the publisher is told), or reopens them.
+	"artifact.cancelDecisions": USER,
+	"artifact.reopenDecisions": USER,
 	// The user's follow-up on a question; an agent's answer to one (its own captain's artifacts).
 	"artifact.followUp": USER,
 	"artifact.reply": ["cli", "captain", "crew"],

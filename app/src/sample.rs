@@ -1561,6 +1561,43 @@ pub fn artifact_decisions(s: &mut App) {
     s.inspector.set_width(720.0);
 }
 
+/// "Cancel plan" pressed in the panel's bar: the confirmation with a reason typed.
+pub fn artifact_plan_cancel(s: &mut App) {
+    artifact_decisions(s);
+    s.cancel_plan_from_panel();
+    if let Some(c) = s.cancel_plan.as_mut() {
+        c.reason = rune::TextEdit::new("We went with the agency's booking tool instead.");
+    }
+}
+
+/// The plan cancelled: open cards read "Plan cancelled", the bar offers "Reopen plan".
+pub fn artifact_plan_cancelled(s: &mut App) {
+    artifact_decisions(s);
+    let Some(p) = s.artifacts.panel.as_mut() else { return };
+    let d = &mut p.decisions;
+    d.answers.clear();
+    d.open.clear();
+    d.cancelled = Some(crate::protocol::DecisionsCancelled {
+        version: 3,
+        at: "2026-11-24T17:55:00Z".into(),
+        reason: Some("We went with the agency's booking tool instead.".into()),
+        block_ids: vec!["booking-link".into(), "notify".into()],
+    });
+}
+
+/// A design doc's open decisions in Dispatch's needs-you list, with "Cancel plan".
+pub fn needs_plan(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    dispatch(s);
+    let asked = format_iso_ms(now_ms() - 900 * 1000);
+    let status = s.status.as_mut().expect("dispatch() sets status");
+    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "artifact:guest-booking", "text": "Guest booking plan: 2 of 3 decisions open", "threadId": "board-3", "askedAt": asked,
+          "link": "helm://artifact/board/guest-booking" }
+    ]))
+    .unwrap();
+}
+
 pub const DECISIONS_DOC: &str = "# Guest booking\n\nGuests book a slot on a show; today the host shares one link by hand.\n\n## Links\n\n\
 ::decision{#booking-link}\nWhich **booking link** model for v1?\n\n```yaml [props]\ntype: choose\noptions:\n  - key: a\n    label: One reusable link per show\n    recommended: true\n  - key: b\n    label: One link per invited guest\n```\n::\n\n\
 ## Emails\n\nEvery booking sends at most one email per person.\n\n\

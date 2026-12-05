@@ -4,7 +4,14 @@
  */
 
 import * as Schema from "effect/Schema";
-import { Artifact, ArtifactComment, ArtifactVersion, DecisionAnswer, OutputFile } from "./artifacts.ts";
+import {
+	Artifact,
+	ArtifactComment,
+	ArtifactVersion,
+	DecisionAnswer,
+	DecisionsCancelled,
+	OutputFile,
+} from "./artifacts.ts";
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import {
@@ -248,6 +255,21 @@ export const ArtifactDecisionEvent = MutableStruct({
 }).annotate({ identifier: "ArtifactDecisionEvent" });
 export interface ArtifactDecisionEvent extends Schema.Schema.Type<typeof ArtifactDecisionEvent> {}
 
+/**
+ * The user cancelled the plan in an artifact (`artifact.cancelDecisions`; `cancelled` set) or
+ * reopened it (`artifact.reopenDecisions`; no `cancelled`). `open`: the latest version's open
+ * blocks now.
+ */
+export const ArtifactPlanEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("artifact.plan"),
+	captainId: Schema.String,
+	artifactId: Schema.String,
+	cancelled: Schema.optionalKey(DecisionsCancelled),
+	open: Schema.Finite,
+}).annotate({ identifier: "ArtifactPlanEvent" });
+export interface ArtifactPlanEvent extends Schema.Schema.Type<typeof ArtifactPlanEvent> {}
+
 /** A thread declared a file it produced (`output.add`). */
 export const OutputAddedEvent = MutableStruct({
 	...EventBase.fields,
@@ -423,6 +445,7 @@ export const HelmEvent = Schema.Union([
 	ArtifactPreviewEvent,
 	ArtifactCommentEvent,
 	ArtifactDecisionEvent,
+	ArtifactPlanEvent,
 	OutputAddedEvent,
 	CommandChangedEvent,
 ]).annotate({ identifier: "HelmEvent" });
@@ -456,6 +479,8 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"artifact.published",
 	"artifact.preview",
 	"artifact.comment",
+	"artifact.decision",
+	"artifact.plan",
 	"output.added",
 	"command.changed",
 ];

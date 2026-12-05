@@ -3,10 +3,11 @@
  * Decisions): one per artifact, in its captain's digest, kept by helmd, never by the agent.
  * "<title>: 2 of 9 decisions open", linked to the artifact. It is added or updated on every
  * publish and every answer, and closed (resolved, answered by the app) when no block is open:
- * each is answered and sent, settled, or optional.
+ * each is answered and sent, settled, or optional. When the user cancels the plan it is dropped
+ * instead ("Plan cancelled"), and a later version with open decisions adds a fresh one.
  */
 
-import { type Artifact, artifactLink, type DecisionBlock } from "../../protocol/artifacts.ts";
+import { type Artifact, artifactLink, type DecisionBlock, type DecisionsCancelled } from "../../protocol/artifacts.ts";
 import type { DigestItem } from "../../protocol/model.ts";
 import type { Digests } from "./digests.ts";
 
@@ -35,7 +36,7 @@ export function syncDecisionItem(
 	digests: Digests,
 	artifact: Artifact,
 	open: readonly DecisionBlock[],
-	opts: { by?: string; messageId?: string; now?: Date } = {},
+	opts: { by?: string; messageId?: string; now?: Date; cancelled?: DecisionsCancelled } = {},
 ): void {
 	const captainId = artifact.captainId;
 	const id = decisionItemId(artifact.id);
@@ -47,6 +48,20 @@ export function syncDecisionItem(
 	if (!wanted) {
 		if (!current) return;
 		const time = (opts.now ?? new Date()).toISOString();
+		if (opts.cancelled) {
+			const reason = opts.cancelled.reason ? `: ${opts.cancelled.reason}` : "";
+			const dropped: DigestItem = {
+				...current,
+				answer: {
+					text: `Plan cancelled${reason}`,
+					answeredAt: time,
+					messageId: opts.messageId ?? "",
+					...(opts.by ? { by: opts.by } : {}),
+				},
+			};
+			digests.closeItem(captainId, id, true, dropped);
+			return;
+		}
 		const answered: DigestItem = {
 			...current,
 			text: decisionItemText(artifact.title, 0, blocks.filter((b) => !b.optional).length),

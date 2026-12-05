@@ -19,32 +19,53 @@ import {
 	type DecisionAnswer,
 	type DecisionBlock,
 	type DecisionSummary,
+	type DecisionsCancelled,
+	type DecisionsFile,
 } from "../protocol/artifacts.ts";
 import { invalidParams, invalidState, notFound } from "../protocol/errors.ts";
 import { artifactDir } from "./artifacts.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
 import type { CaptainPaths } from "./paths.ts";
 
-interface DecisionsFile {
-	answers: DecisionAnswer[];
-}
-
 function decisionsJson(cp: CaptainPaths, id: string): string {
 	return join(artifactDir(cp, id), "decisions.json");
 }
 
-/** Every stored answer (none when the file is missing or unreadable). */
-export function readAnswers(cp: CaptainPaths, id: string): DecisionAnswer[] {
+/** The file as stored (empty when missing or unreadable). */
+function readFile(cp: CaptainPaths, id: string): DecisionsFile {
 	try {
 		const file = readJson<DecisionsFile>(decisionsJson(cp, id));
-		return Array.isArray(file?.answers) ? file.answers : [];
+		const answers = Array.isArray(file?.answers) ? file.answers : [];
+		return file?.cancelled ? { answers, cancelled: file.cancelled } : { answers };
 	} catch {
-		return [];
+		return { answers: [] };
 	}
 }
 
+/** Every stored answer (none when the file is missing or unreadable). */
+export function readAnswers(cp: CaptainPaths, id: string): DecisionAnswer[] {
+	return readFile(cp, id).answers;
+}
+
+/** Write the answers, keeping the rest of the file (a cancel). */
 function writeAnswers(cp: CaptainPaths, id: string, answers: DecisionAnswer[]): void {
-	writeJsonAtomic(decisionsJson(cp, id), { answers } satisfies DecisionsFile);
+	const { cancelled } = readFile(cp, id);
+	writeJsonAtomic(decisionsJson(cp, id), (cancelled ? { answers, cancelled } : { answers }) satisfies DecisionsFile);
+}
+
+/**
+ * The user's cancel of the plan, while it applies: it was made on the latest version. A later
+ * version opens its decisions again (the record stays, for that older version).
+ */
+export function cancelledNow(cp: CaptainPaths, artifact: Artifact): DecisionsCancelled | undefined {
+	const { cancelled } = readFile(cp, artifact.id);
+	return cancelled && cancelled.version === artifact.version ? cancelled : undefined;
+}
+
+/** The latest version's open blocks as they stand: none while the plan is cancelled. */
+export function openNow(cp: CaptainPaths, artifact: Artifact): DecisionBlock[] {
+	if (cancelledNow(cp, artifact)) return [];
+	return openBlocks(latestBlocks(artifact).blocks, readAnswers(cp, artifact.id));
 }
 
 /** The latest version's blocks (none for other kinds). */
@@ -158,6 +179,7 @@ export function decide(
 	const block = blocks.find((b) => b.id === input.blockId);
 	if (!block) throw notFound(`decision ${input.blockId} in v${version.version} of artifact ${artifact.id}`);
 	if (block.settled) throw invalidState(`decision ${block.id} is settled; ask the agent to reopen it`);
+	if (cancelledNow(cp, artifact)) throw invalidState("the plan is cancelled; reopen it to answer");
 	const answers = readAnswers(cp, artifact.id);
 	const at = answers.findIndex((a) => a.blockId === block.id);
 	const old = at >= 0 ? (answers[at] as DecisionAnswer) : undefined;
@@ -233,6 +255,7 @@ export function decide(
 
 /** The draft answers to send: every draft that fits the latest version (stale drafts wait). */
 export function draftAnswers(cp: CaptainPaths, artifact: Artifact): DecisionAnswer[] {
+	if (cancelledNow(cp, artifact)) return [];
 	const { blocks } = latestBlocks(artifact);
 	return withStale(readAnswers(cp, artifact.id), blocks).filter((a) => a.state === "draft" && !a.stale);
 }
@@ -258,4 +281,60 @@ export function markAnswersSent(
 	}
 	writeAnswers(cp, artifactId, answers);
 	return sent;
+}
+
+/**
+ * Cancel the plan: record the latest version's open blocks as cancelled and discard every unsent
+ * draft (a never-sent one is removed, a changed sent one goes back to what was sent). Returns the
+ * record and the blocks whose drafts were discarded.
+ */
+export function cancelDecisions(
+	cp: CaptainPaths,
+	artifact: Artifact,
+	input: { version?: unknown; reason?: unknown },
+	now = new Date(),
+): { cancelled: DecisionsCancelled; discarded: string[] } {
+	const { version, blocks } = latestBlocks(artifact);
+	if (!version || (input.version !== undefined && input.version !== version.version))
+		throw invalidState(`cancel on the latest version (v${artifact.version})`);
+	if (blocks.length === 0) throw invalidState(`v${version.version} of artifact ${artifact.id} has no decisions`);
+	if (input.reason !== undefined && typeof input.reason !== "string") throw invalidParams("reason must be a string");
+	const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+	if (reason.length > DECISION_LIMITS.maxTextChars)
+		throw invalidParams(`reason is longer than ${DECISION_LIMITS.maxTextChars} characters`);
+	const file = readFile(cp, artifact.id);
+	if (file.cancelled?.version === version.version) throw invalidState("the plan is already cancelled");
+	const open = openBlocks(blocks, file.answers);
+	if (open.length === 0) throw invalidState("no decision is open");
+	const discarded: string[] = [];
+	const answers: DecisionAnswer[] = [];
+	for (const a of file.answers) {
+		if (a.state !== "draft") {
+			answers.push(a);
+			continue;
+		}
+		discarded.push(a.blockId);
+		if (!a.previous) continue;
+		const back: DecisionAnswer = { ...a, picks: a.previous.picks, state: "sent" };
+		if (a.previous.text !== undefined) back.text = a.previous.text;
+		else delete back.text;
+		delete back.previous;
+		answers.push(back);
+	}
+	const cancelled: DecisionsCancelled = {
+		version: version.version,
+		at: now.toISOString(),
+		...(reason ? { reason } : {}),
+		blockIds: open.map((b) => b.id),
+	};
+	writeJsonAtomic(decisionsJson(cp, artifact.id), { answers, cancelled } satisfies DecisionsFile);
+	return { cancelled, discarded };
+}
+
+/** Undo a cancel of the latest version; the record it removed. */
+export function reopenDecisions(cp: CaptainPaths, artifact: Artifact): DecisionsCancelled {
+	const cancelled = cancelledNow(cp, artifact);
+	if (!cancelled) throw invalidState(`the plan in v${artifact.version} is not cancelled`);
+	writeJsonAtomic(decisionsJson(cp, artifact.id), { answers: readAnswers(cp, artifact.id) } satisfies DecisionsFile);
+	return cancelled;
 }

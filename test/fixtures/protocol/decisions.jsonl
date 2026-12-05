@@ -1,0 +1,4 @@
+{"answers":[{"blockId":"booking-link","version":1,"picks":["b"],"text":"redacted text","state":"sent","answeredAt":"2026-12-03T10:01:00.000Z","sentAt":"2026-12-03T10:05:00.000Z","sentTo":{"threadId":"helm-14","captainId":"helm"}}]}
+{"answers":[{"blockId":"booking-link","version":2,"picks":["a"],"state":"draft","answeredAt":"2026-12-03T11:01:00.000Z","sentAt":"2026-12-03T10:05:00.000Z","sentTo":{"threadId":"helm-14","captainId":"helm"},"previous":{"picks":["b"],"text":"redacted text"}},{"blockId":"retention","version":2,"picks":[],"text":"redacted text","state":"sent","answeredAt":"2026-12-03T11:02:00.000Z","sentAt":"2026-12-03T11:03:00.000Z","sentTo":{"threadId":"helm","captainId":"helm","fallbackFrom":"helm-14"},"changed":true}]}
+{"answers":[],"cancelled":{"version":3,"at":"2026-12-03T12:00:00.000Z","reason":"redacted text","blockIds":["booking-link","retention"]}}
+{"answers":[],"cancelled":{"version":1,"at":"2026-12-03T12:00:00.000Z","blockIds":["scope"]}}

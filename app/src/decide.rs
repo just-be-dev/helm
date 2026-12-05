@@ -9,21 +9,55 @@
 //! changed, stale (the latest version no longer fits it) or settled (the author wrote the
 //! answer down). A pick saves a draft at once (`artifact.decide`); drafts go with the comments'
 //! Send, in one message. Older versions show their cards read-only.
+//!
+//! "Cancel plan" (here, in the panel's bar, and on the doc's needs-you item in Dispatch) asks for
+//! a confirmation and an optional reason, then `artifact.cancelDecisions`: the open cards read
+//! "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
+//! version with open decisions.
 
 use std::ops::Range;
 
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::markdown::Highlight;
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Kit, RadioItem, TextArea};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, TextArea};
 use serde_json::json;
 
 use crate::artifacts::Panel;
-use crate::protocol::{ArtifactDecideResult, ArtifactDecisionsResult, DecisionAnswer, DecisionBlock};
+use crate::protocol::{
+    ArtifactCancelDecisionsResult, ArtifactDecideResult, ArtifactDecisionsResult, DecisionAnswer, DecisionBlock, DecisionsCancelled,
+};
 use crate::state::App;
 use crate::ui;
 
 /// The key of the note (or text answer) field being edited.
 pub const NOTE_KEY: &str = "decision-note";
+/// The key of the "Cancel plan" dialog's reason field.
+pub const CANCEL_REASON_KEY: &str = "cancel-plan-reason";
+
+/// The "Cancel plan" confirmation: which document, and the user's reason.
+pub struct CancelPlan {
+    pub captain_id: String,
+    pub id: String,
+    pub title: String,
+    /// The version shown in the panel; None from the needs-you item (helmd takes the latest).
+    pub version: Option<u32>,
+    pub reason: TextEdit,
+    pub sending: bool,
+    pub error: Option<String>,
+}
+
+/// The artifact id of a doc's decisions needs-you item (`artifact:<id>`, helmd's).
+pub fn decision_item_artifact(item_id: &str) -> Option<&str> {
+    item_id.strip_prefix("artifact:").filter(|id| !id.is_empty())
+}
+
+/// The document's title in a decisions item's text ("Guest booking: 2 of 9 decisions open").
+pub fn decision_item_title(text: &str) -> &str {
+    match text.rsplit_once(": ") {
+        Some((title, rest)) if rest.ends_with(" open") => title,
+        _ => text,
+    }
+}
 
 /// The panel's decisions: the user's answers and what they are doing with them.
 #[derive(Clone, Default)]
@@ -38,6 +72,10 @@ pub struct Decisions {
     /// The note (or `text` answer) being written: the block id and its field.
     pub editing: Option<(String, TextEdit)>,
     pub error: Option<String>,
+    /// The user cancelled the latest version's decisions.
+    pub cancelled: Option<DecisionsCancelled>,
+    /// "Reopen plan" in flight.
+    pub reopening: bool,
 }
 
 impl Decisions {
@@ -155,6 +193,8 @@ pub enum CardState {
     Stale,
     /// The author wrote the answer down.
     Settled,
+    /// The user cancelled the plan before answering.
+    Cancelled,
 }
 
 impl CardState {
@@ -166,7 +206,16 @@ impl CardState {
             CardState::Sent => "Sent",
             CardState::Stale => "Confirm again",
             CardState::Settled => "Settled",
+            CardState::Cancelled => "Plan cancelled",
         }
+    }
+}
+
+/// A card's state once the plan is cancelled: what was not sent or settled reads cancelled.
+pub fn with_cancel(st: CardState, cancelled: bool) -> CardState {
+    match st {
+        CardState::Open | CardState::Draft | CardState::Changed | CardState::Stale if cancelled => CardState::Cancelled,
+        _ => st,
     }
 }
 
@@ -246,6 +295,10 @@ impl App {
                     d.answers = r.answers;
                     d.open = r.open;
                     d.total = r.blocks.len();
+                    d.cancelled = r.cancelled;
+                    if d.cancelled.is_some() {
+                        d.editing = None;
+                    }
                     d.loaded = true;
                 }
                 Err(e) => d.error = (e.code != crate::client::codes::METHOD_NOT_FOUND).then_some(e.message),
@@ -364,6 +417,195 @@ impl App {
     }
 }
 
+impl App {
+    /// "Cancel plan" pressed: ask first (`cancel_sheet`).
+    pub fn cancel_plan_start(&mut self, captain_id: &str, id: &str, title: &str, version: Option<u32>) {
+        let mut reason = TextEdit::new("");
+        reason.focused = true;
+        self.cancel_plan = Some(CancelPlan {
+            captain_id: captain_id.to_string(),
+            id: id.to_string(),
+            title: title.to_string(),
+            version,
+            reason,
+            sending: false,
+            error: None,
+        });
+    }
+
+    /// The panel's "Cancel plan": the document shown, at its version.
+    pub fn cancel_plan_from_panel(&mut self) {
+        let Some(p) = self.artifacts.panel.as_ref() else { return };
+        let Some((captain_id, id, version, true)) = decidable(p) else { return };
+        // The title the panel shows: the version's, else the artifact's.
+        let title =
+            p.got.as_ref().map(|g| if g.version.title.is_empty() { g.artifact.title.clone() } else { g.version.title.clone() }).unwrap_or_default();
+        self.cancel_plan_start(&captain_id, &id, &title, Some(version));
+    }
+
+    pub fn cancel_plan_close(&mut self) {
+        if self.cancel_plan.as_ref().is_some_and(|c| !c.sending) {
+            self.cancel_plan = None;
+        }
+    }
+
+    /// Confirmed: `artifact.cancelDecisions` with the reason. The panel's cards follow the
+    /// `artifact.plan` event (or this reply).
+    pub fn cancel_plan_confirm(&mut self) {
+        let Some(c) = self.cancel_plan.as_mut().filter(|c| !c.sending) else { return };
+        c.sending = true;
+        c.error = None;
+        let (captain_id, id) = (c.captain_id.clone(), c.id.clone());
+        let mut params = json!({ "captainId": captain_id, "id": id });
+        if let Some(v) = c.version {
+            params["version"] = json!(v);
+        }
+        let reason = c.reason.text.trim();
+        if !reason.is_empty() {
+            params["reason"] = json!(reason);
+        }
+        self.call_public("artifact.cancelDecisions", params, move |s, _, reply| match reply {
+            Ok(v) => {
+                s.cancel_plan = None;
+                let r = serde_json::from_value::<ArtifactCancelDecisionsResult>(v).unwrap_or_default();
+                if let Some(d) = s.decisions_of(&captain_id, &id) {
+                    d.cancelled = Some(r.cancelled);
+                    d.editing = None;
+                    d.answers.retain(|a| !(a.state == "draft" && a.previous.is_none()));
+                    d.open.clear();
+                }
+                s.load_decisions();
+            }
+            Err(e) => {
+                if let Some(c) = s.cancel_plan.as_mut() {
+                    c.sending = false;
+                    c.error = Some(e.message);
+                }
+            }
+        });
+    }
+
+    /// "Reopen plan": undo the cancel (`artifact.reopenDecisions`).
+    pub fn reopen_plan(&mut self) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let Some((captain_id, id, _, true)) = decidable(p) else { return };
+        if p.decisions.reopening {
+            return;
+        }
+        p.decisions.reopening = true;
+        p.decisions.error = None;
+        self.call_public("artifact.reopenDecisions", json!({ "captainId": captain_id, "id": id }), move |s, _, reply| {
+            let Some(d) = s.decisions_of(&captain_id, &id) else { return };
+            d.reopening = false;
+            match reply {
+                Ok(_) => d.cancelled = None,
+                Err(e) => d.error = Some(e.message),
+            }
+            s.load_decisions();
+        });
+    }
+}
+
+/// The panel bar's plan part: "N of M open" and "Cancel plan", or "Plan cancelled" and "Reopen
+/// plan" (latest version only; an older one shows the count alone).
+pub fn plan_controls(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
+    let d = &p.decisions;
+    let latest = decidable(p).is_some_and(|(.., latest)| latest);
+    let small = |label: &str| Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small);
+    if let Some(c) = d.cancelled.as_ref().filter(|_| latest) {
+        let mut label = text("Plan cancelled").key("plan-cancelled").font(k.ty.small).color(k.c.text_faint);
+        if let Some(r) = c.reason.as_deref().filter(|r| !r.trim().is_empty()) {
+            label = label.help(format!("Your reason: {}", ui::plain(r)));
+        }
+        let reopen = small(if d.reopening { "Reopening…" } else { "Reopen plan" })
+            .disabled(d.reopening || !s.connected())
+            .help("Open the decisions again; the agent is told")
+            .on_press(|s: &mut App| s.reopen_plan())
+            .build(k)
+            .key("plan-reopen");
+        return vec![label, reopen];
+    }
+    let mut out = vec![text(open_text(d.open.len(), d.total)).key("decision-count").font(k.ty.small).color(k.c.text_faint)];
+    if latest && !d.open.is_empty() {
+        out.push(
+            small("Cancel plan")
+                .disabled(!s.connected())
+                .help("Drop the open decisions and tell the agent not to act on them")
+                .on_press(|s: &mut App| s.cancel_plan_from_panel())
+                .build(k)
+                .key("plan-cancel"),
+        );
+    }
+    out
+}
+
+/// The "Cancel plan" confirmation: what happens, an optional reason, Keep / Cancel plan.
+pub fn cancel_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some(c) = &s.cancel_plan else { return };
+    let mut body = col().key("cancel-plan").gap(10.0).w_full().px(16.0).pb(16.0).shrink();
+    body = body.child(ui::para(
+        text(
+            "Its open decisions are cancelled and their unsent picks discarded. The agent that published it is told once not to act on them. \
+             You can reopen the plan from the document.",
+        )
+        .font(k.ty.small)
+        .color(k.c.text_muted),
+    ));
+    let area = TextArea::new(&c.reason)
+        .label("Reason (optional)")
+        .placeholder("Why, for the agent (⌘↩ to cancel the plan)")
+        .width(None)
+        .auto_grow(2, 6)
+        .on_edit(|s: &mut App| &mut s.cancel_plan.as_mut().expect("cancel dialog open").reason)
+        .on_submit(|s: &mut App, _: &mut Tx| s.cancel_plan_confirm())
+        .on_key(|s: &mut App, ev, _| {
+            if ev.key == rune::Key::Escape {
+                s.cancel_plan_close();
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key(CANCEL_REASON_KEY);
+    body = body.child(area);
+    if let Some(e) = &c.error {
+        body = body.child(ui::para(text(e.clone()).key("cancel-plan-error").font(k.ty.small).color(k.c.danger.icon)));
+    }
+    let actions = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(rune::el().grow(1.0))
+        .child(
+            Button::new("Keep plan")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .disabled(c.sending)
+                .on_press(|s: &mut App| s.cancel_plan_close())
+                .build(k)
+                .key("cancel-plan-keep"),
+        )
+        .child(
+            Button::new(if c.sending { "Cancelling…" } else { "Cancel plan" })
+                .variant(ButtonVariant::Danger)
+                .control_size(ControlSize::Small)
+                .shortcut("cmd+enter")
+                .disabled(c.sending || !s.connected())
+                .on_press(|s: &mut App| s.cancel_plan_confirm())
+                .build(k)
+                .key("cancel-plan-confirm"),
+        );
+    body = body.child(actions);
+    let title = if c.title.is_empty() { "Cancel this plan?".to_string() } else { format!("Cancel the plan in “{}”?", c.title) };
+    Dialog::new("cancel-plan-sheet", crate::view::one_line(&title, 60))
+        .open(true)
+        .fit()
+        .width(480.0)
+        .child(body)
+        .on_close(|s: &mut App| s.cancel_plan_close())
+        .build(k, layer);
+}
+
 // ---------------------------------------------------------------- the card
 
 fn small(k: &Kit, label: &str, key: String, f: impl Fn(&mut App) + 'static) -> El {
@@ -374,7 +616,7 @@ fn state_badge(k: &Kit, st: CardState) -> El {
     let variant = match st {
         CardState::Open | CardState::Stale => BadgeVariant::Accent,
         CardState::Draft | CardState::Changed => BadgeVariant::Neutral,
-        CardState::Sent | CardState::Settled => BadgeVariant::Subtle,
+        CardState::Sent | CardState::Settled | CardState::Cancelled => BadgeVariant::Subtle,
     };
     Badge::new(st.label()).variant(variant).build(k)
 }
@@ -388,9 +630,10 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
     let latest = p.got.as_ref().is_some_and(|g| g.version.version == g.artifact.version);
     let d = &p.decisions;
     let a = d.answer(&b.id);
-    let st = card_state(b, a, latest);
+    let cancelled = latest && d.cancelled.is_some();
+    let st = with_cancel(card_state(b, a, latest), cancelled);
     let settled = st == CardState::Settled;
-    let can = latest && !settled && s.connected();
+    let can = latest && !settled && !cancelled && s.connected();
     // What the card shows as chosen: the author's settled keys, else the answer when it fits.
     let chosen: Vec<String> = if settled { b.settled.clone() } else { a.filter(|a| fits(b, a)).map(|a| a.picks.clone()).unwrap_or_default() };
     let key = |what: &str| format!("decision-{}-{what}", b.id);
@@ -505,6 +748,10 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
             format!("Was: {was}")
         }),
         CardState::Settled => Some("Decided in the document".into()),
+        CardState::Cancelled => d.cancelled.as_ref().map(|c| match c.reason.as_deref().filter(|r| !r.trim().is_empty()) {
+            Some(r) => format!("You cancelled the plan: {}", ui::plain(r)),
+            None => "You cancelled the plan".into(),
+        }),
         _ => None,
     };
     if !latest {

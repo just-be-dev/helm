@@ -1634,6 +1634,18 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                 .key(format!("{key}-open-conversation")),
         );
     }
+    // A doc's open decisions (`artifact:<id>`): cancel the plan from here too (`decide.rs`).
+    if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id) {
+        let (c2, a2, title) = (cid.clone(), aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
+        acts = acts.child(
+            small_button("Cancel plan", ButtonVariant::GhostMuted)
+                .disabled(!s.connected())
+                .help("Drop the document's open decisions and tell the agent not to act on them")
+                .on_press(move |s: &mut App| s.cancel_plan_start(&c2, &a2, &title, None))
+                .build(k)
+                .key(format!("{key}-cancel-plan")),
+        );
+    }
     r = r.child(acts);
     if sending {
         r = r.child(ui::line(text("Sending…").font(k.ty.small).color(k.c.text_faint)).pl(20.0));

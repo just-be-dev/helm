@@ -147,6 +147,107 @@ describe("supervisor: artifact decisions", () => {
 		assert.equal(record?.outcome, "resolved");
 	});
 
+	it("cancel the plan: drafts discarded, item dropped, publisher told once; reopen; a new version opens a fresh item", async () => {
+		const { h, world, crewId, crew } = await setup();
+		await crew.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const base = { captainId: "board", id: "guest-booking" };
+		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["a"] });
+		assert.ok(await item(h));
+
+		await assert.rejects(
+			crew.request("artifact.cancelDecisions", { ...base, version: 1 }),
+			(e) => code(e) === ErrorCode.Forbidden,
+			"only the user cancels",
+		);
+		await assert.rejects(
+			h.client.request("artifact.cancelDecisions", { ...base, version: 2 }),
+			(e) => code(e) === ErrorCode.InvalidState,
+		);
+		const cancel = await h.client.request("artifact.cancelDecisions", {
+			...base,
+			version: 1,
+			reason: "We went with the agency instead.",
+		});
+		assert.deepEqual(cancel.cancelled.blockIds, ["booking-link", "retention"]);
+		assert.equal(cancel.cancelled.reason, "We went with the agency instead.");
+		assert.deepEqual(cancel.discarded, ["booking-link"]);
+		assert.equal(cancel.to.threadId, crewId);
+
+		// The draft is gone, nothing is open, the cards read as cancelled (the app keys on `cancelled`).
+		const after = await h.client.request("artifact.decisions", base);
+		assert.deepEqual(after.answers, []);
+		assert.deepEqual(after.open, []);
+		assert.equal(after.cancelled?.version, 1);
+		await assert.rejects(
+			h.client.request("artifact.decide", { ...base, version: 1, blockId: "retention", picks: [], text: "30d" }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"a cancelled plan takes no answers",
+		);
+		await assert.rejects(
+			h.client.request("artifact.cancelDecisions", { ...base, version: 1 }),
+			(e) => code(e) === ErrorCode.InvalidState,
+			"cancelling twice",
+		);
+
+		// The item is dropped, not resolved.
+		assert.equal(await item(h), undefined);
+		const history = await h.client.request("needsYou.history", { captainId: "board" });
+		const record = history.records.find((r: NeedsYouRecord) => r.itemId === decisionItemId("guest-booking"));
+		assert.equal(record?.outcome, "dropped");
+
+		// The publisher got exactly one message.
+		const cancelMsgs = () =>
+			world.children.flatMap((c) => c.received).filter((m) => m.text.startsWith("[helm] The user cancelled the plan"));
+		const msgs = await waitFor(() => (cancelMsgs().length > 0 ? cancelMsgs() : undefined));
+		assert.equal(msgs.length, 1);
+		const text = msgs[0]?.text ?? "";
+		assert.match(text, /"Guest booking" \(artifact `guest-booking`, v1/);
+		assert.match(text, /Their reason: "We went with the agency instead\."/);
+		assert.match(text, /- retention "How long do we keep guest data\?"/);
+		assert.match(text, /Do not act on these decisions/);
+
+		// Reopen: the item is back, answers are taken again, the publisher is told.
+		const reopened = await h.client.request("artifact.reopenDecisions", base);
+		assert.deepEqual(reopened.open, ["booking-link", "retention"]);
+		assert.equal((await item(h))?.text, "Guest booking: 2 of 2 decisions open");
+		assert.equal((await h.client.request("artifact.decisions", base)).cancelled, undefined);
+		await waitFor(() =>
+			world.children.flatMap((c) => c.received).some((m) => m.text.startsWith("[helm] The user reopened the plan")),
+		);
+		await assert.rejects(h.client.request("artifact.reopenDecisions", base), (e) => code(e) === ErrorCode.InvalidState);
+
+		// Cancel again, then the agent publishes a new version with open decisions: a fresh item.
+		await h.client.request("artifact.cancelDecisions", { ...base, version: 1 });
+		assert.equal(await item(h), undefined);
+		await crew.request("artifact.publish", {
+			id: "guest-booking",
+			title: "Guest booking",
+			kind: "markdown",
+			body: doc(),
+		});
+		assert.equal((await item(h))?.text, "Guest booking: 2 of 2 decisions open");
+		const v2 = await h.client.request("artifact.decisions", base);
+		assert.equal(v2.cancelled, undefined);
+		assert.deepEqual(v2.open, ["booking-link", "retention"]);
+		assert.equal(cancelMsgs().length, 2, "one message per cancel");
+	});
+
+	it("cancelling keeps a changed sent answer as it was sent", async () => {
+		const { h, crew } = await setup();
+		await crew.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const base = { captainId: "board", id: "guest-booking" };
+		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["a"] });
+		await h.client.request("artifact.sendComments", base);
+		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["b"] });
+		const cancel = await h.client.request("artifact.cancelDecisions", { ...base, version: 1 });
+		assert.deepEqual(cancel.cancelled.blockIds, ["retention"]);
+		assert.deepEqual(cancel.discarded, ["booking-link"]);
+		const { answers } = await h.client.request("artifact.decisions", base);
+		assert.equal(answers[0]?.state, "sent");
+		assert.deepEqual(answers[0]?.picks, ["a"]);
+		assert.equal(answers[0]?.previous, undefined);
+	});
+
 	it("decisionsNeedYou: false adds no item", async () => {
 		const { h, crew } = await setup();
 		await crew.request("artifact.publish", {

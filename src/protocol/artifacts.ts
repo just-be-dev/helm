@@ -416,6 +416,29 @@ export const DecisionAnswer = MutableStruct({
 }).annotate({ identifier: "DecisionAnswer" });
 export interface DecisionAnswer extends Schema.Schema.Type<typeof DecisionAnswer> {}
 
+/**
+ * The user cancelled the plan (`artifact.cancelDecisions`): the open decisions of `version` are
+ * dropped. Its cards show "Plan cancelled" and take no answers; a later version with open
+ * decisions opens them again (the record only applies while `version` is the latest).
+ */
+export const DecisionsCancelled = MutableStruct({
+	/** The version whose decisions were cancelled. */
+	version: Schema.Finite,
+	at: Schema.String,
+	/** The user's reason, as they wrote it. */
+	reason: Schema.optionalKey(Schema.String),
+	/** The blocks that were open then, in document order. */
+	blockIds: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "DecisionsCancelled" });
+export interface DecisionsCancelled extends Schema.Schema.Type<typeof DecisionsCancelled> {}
+
+/** `drive/artifacts/<id>/decisions.json`: the user's answers, and whether they cancelled the plan. */
+export const DecisionsFile = MutableStruct({
+	answers: Schema.mutable(Schema.Array(DecisionAnswer)),
+	cancelled: Schema.optionalKey(DecisionsCancelled),
+}).annotate({ identifier: "DecisionsFile" });
+export interface DecisionsFile extends Schema.Schema.Type<typeof DecisionsFile> {}
+
 /** The author of a reply that the user wrote (a follow-up); otherwise a thread id. */
 export const ARTIFACT_REPLY_USER = "user";
 
@@ -660,8 +683,13 @@ export const ArtifactDecisionsResult = MutableStruct({
 	blocks: Schema.mutable(Schema.Array(DecisionBlock)),
 	/** Every answer (one per block id), `stale` set against the latest version. */
 	answers: Schema.mutable(Schema.Array(DecisionAnswer)),
-	/** Ids of the latest version's open blocks, in document order (see `DecisionSummary.open`). */
+	/**
+	 * Ids of the latest version's open blocks, in document order (see `DecisionSummary.open`);
+	 * none while the plan is cancelled.
+	 */
 	open: Schema.mutable(Schema.Array(Schema.String)),
+	/** The user cancelled the latest version's decisions (`artifact.cancelDecisions`). */
+	cancelled: Schema.optionalKey(DecisionsCancelled),
 }).annotate({ identifier: "ArtifactDecisionsResult" });
 export interface ArtifactDecisionsResult extends Schema.Schema.Type<typeof ArtifactDecisionsResult> {}
 
@@ -685,3 +713,47 @@ export const ArtifactDecideResult = MutableStruct({
 	answer: Schema.optionalKey(DecisionAnswer),
 }).annotate({ identifier: "ArtifactDecideResult" });
 export interface ArtifactDecideResult extends Schema.Schema.Type<typeof ArtifactDecideResult> {}
+
+/**
+ * The user cancels the plan (`artifact.cancelDecisions`, DESIGN.md "Artifacts", Decisions): the
+ * latest version's open decisions are cancelled, their unsent drafts discarded, the doc's
+ * needs-you item dropped, and the publisher told once not to act on them.
+ */
+export const ArtifactCancelDecisionsParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+	/** The version shown; it must be the latest (omit: the latest, e.g. from the needs-you item). */
+	version: Schema.optionalKey(Schema.Finite),
+	/** Why, in the user's words; sent to the publisher. */
+	reason: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ArtifactCancelDecisionsParams" });
+export interface ArtifactCancelDecisionsParams extends Schema.Schema.Type<typeof ArtifactCancelDecisionsParams> {}
+
+export const ArtifactCancelDecisionsResult = MutableStruct({
+	cancelled: DecisionsCancelled,
+	/** Blocks whose unsent drafts were discarded. */
+	discarded: Schema.mutable(Schema.Array(Schema.String)),
+	to: ArtifactCommentTarget,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+}).annotate({ identifier: "ArtifactCancelDecisionsResult" });
+export interface ArtifactCancelDecisionsResult extends Schema.Schema.Type<typeof ArtifactCancelDecisionsResult> {}
+
+/**
+ * Undo a cancel (`artifact.reopenDecisions`): the latest version's decisions are open again, the
+ * needs-you item comes back, and the publisher is told once.
+ */
+export const ArtifactReopenDecisionsParams = MutableStruct({
+	captainId: Schema.String,
+	id: Schema.String,
+}).annotate({ identifier: "ArtifactReopenDecisionsParams" });
+export interface ArtifactReopenDecisionsParams extends Schema.Schema.Type<typeof ArtifactReopenDecisionsParams> {}
+
+export const ArtifactReopenDecisionsResult = MutableStruct({
+	/** Ids of the open blocks now. */
+	open: Schema.mutable(Schema.Array(Schema.String)),
+	to: ArtifactCommentTarget,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+}).annotate({ identifier: "ArtifactReopenDecisionsResult" });
+export interface ArtifactReopenDecisionsResult extends Schema.Schema.Type<typeof ArtifactReopenDecisionsResult> {}

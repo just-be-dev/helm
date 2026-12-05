@@ -177,3 +177,106 @@ fn a_selection_after_a_card_maps_to_the_source() {
     let start = DECISIONS.find("booking sends").unwrap();
     assert_eq!((sel.start, sel.quote.as_str()), (start, "booking"));
 }
+
+// ---------------------------------------------------------------- cancel the plan
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for _ in 0..4 {
+        rt.frame(0.5);
+    }
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..4 {
+        rt.frame(0.5);
+    }
+}
+
+#[test]
+fn decision_items_name_their_artifact_and_title() {
+    assert_eq!(decision_item_artifact("artifact:guest-booking"), Some("guest-booking"));
+    assert_eq!(decision_item_artifact("n1"), None);
+    assert_eq!(decision_item_artifact("artifact:"), None);
+    assert_eq!(decision_item_title("Guest booking: plan: 2 of 9 decisions open"), "Guest booking: plan");
+    assert_eq!(decision_item_title("Something else"), "Something else");
+    assert_eq!(with_cancel(CardState::Draft, true), CardState::Cancelled);
+    assert_eq!(with_cancel(CardState::Sent, true), CardState::Sent);
+    assert_eq!(with_cancel(CardState::Settled, true), CardState::Settled);
+    assert_eq!(with_cancel(CardState::Open, false), CardState::Open);
+}
+
+/// "Cancel plan" asks first; confirming sends the reason, and the reply turns the open cards
+/// into "Plan cancelled" with the draft gone and "Reopen plan" in the bar.
+#[test]
+fn cancelling_the_plan_asks_then_cancels_the_open_cards() {
+    let mut rt = panel();
+    press(&mut rt, "plan-cancel");
+    assert!(rt.state.cancel_plan.is_some(), "the confirmation opens");
+    assert!(rt.state.calls.borrow().is_empty(), "nothing is sent before confirming");
+    assert!(rt.find("cancel-plan-confirm").is_some() && rt.find(CANCEL_REASON_KEY).is_some());
+    rt.update(|s, _| s.cancel_plan.as_mut().unwrap().reason = rune::TextEdit::new("  Went with the agency.  "));
+    press(&mut rt, "cancel-plan-confirm");
+    let (method, params, done) = rt.state.calls.borrow_mut().remove(0);
+    assert_eq!(method, "artifact.cancelDecisions");
+    assert_eq!(params["version"], 3);
+    assert_eq!(params["reason"], "Went with the agency.");
+    let reply = serde_json::json!({
+        "cancelled": { "version": 3, "at": "2026-11-24T18:00:00Z", "reason": "Went with the agency.", "blockIds": ["booking-link", "notify"] },
+        "discarded": ["booking-link"], "to": { "threadId": "board-3", "captainId": "board" },
+        "delivery": "delivered", "messageId": "m1"
+    });
+    rt.update(move |s, tx| done(s, tx, Ok(reply)));
+    settle(&mut rt);
+    assert!(rt.state.cancel_plan.is_none(), "the dialog closes");
+    assert!(decisions(&rt).answer("booking-link").is_none(), "the unsent draft is discarded");
+    assert_eq!(text_of(&rt, "decision-booking-link-state").as_deref(), Some("Plan cancelled"));
+    assert_eq!(text_of(&rt, "decision-notify-state").as_deref(), Some("Plan cancelled"));
+    assert_eq!(text_of(&rt, "decision-retention-state").as_deref(), Some("Settled"));
+    assert!(rt.find("decision-notify-o-team").is_some());
+    assert!(rt.find("plan-reopen").is_some() && rt.find("plan-cancel").is_none());
+    // The cards take no picks now.
+    let before = rt.state.calls.borrow().len();
+    press(&mut rt, "decision-notify-o-team");
+    assert!(rt.state.calls.borrow()[before..].iter().all(|(m, ..)| m != "artifact.decide"), "a cancelled card takes no answer");
+}
+
+/// "Reopen plan" undoes it.
+#[test]
+fn reopening_the_plan_opens_the_cards_again() {
+    let mut s = App::default();
+    crate::sample::artifact_plan_cancelled(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    assert_eq!(text_of(&rt, "plan-cancelled").as_deref(), Some("Plan cancelled"));
+    press(&mut rt, "plan-reopen");
+    let (method, _, done) = rt.state.calls.borrow_mut().remove(0);
+    assert_eq!(method, "artifact.reopenDecisions");
+    rt.update(move |s, tx| done(s, tx, Ok(serde_json::json!({ "open": ["booking-link", "notify"] }))));
+    settle(&mut rt);
+    assert!(decisions(&rt).cancelled.is_none());
+    assert_eq!(text_of(&rt, "decision-notify-state").as_deref(), Some("Open"));
+}
+
+/// The doc's needs-you item in Dispatch has "Cancel plan", which opens the same confirmation
+/// (no version: helmd takes the latest).
+#[test]
+fn the_needs_you_item_cancels_the_plan_too() {
+    let mut s = App::default();
+    crate::sample::needs_plan(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let key = rt.elements().into_iter().map(|e| e.path).find(|p| p.ends_with("-cancel-plan")).expect("a Cancel plan button");
+    let key = key.rsplit('/').next().unwrap().to_string();
+    press(&mut rt, &key);
+    let c = rt.state.cancel_plan.as_ref().expect("the confirmation opens");
+    assert_eq!((c.id.as_str(), c.title.as_str(), c.version), ("guest-booking", "Guest booking plan", None));
+    press(&mut rt, "cancel-plan-confirm");
+    let (method, params, _) = rt.state.calls.borrow_mut().remove(0);
+    assert_eq!(method, "artifact.cancelDecisions");
+    assert!(params.get("version").is_none() && params.get("reason").is_none(), "{params}");
+}
