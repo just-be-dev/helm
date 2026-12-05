@@ -1178,6 +1178,9 @@
 				"keepRecentTokens": {
 					"type": "number"
 				},
+				"minGrowthTokens": {
+					"type": "number"
+				},
 				"idleCompactMinutes": {
 					"type": "number"
 				},
@@ -1205,6 +1208,9 @@
 				"keepRecentTokens": {
 					"type": "number"
 				},
+				"minGrowthTokens": {
+					"type": "number"
+				},
 				"maxFailures": {
 					"type": "number"
 				},
@@ -1225,6 +1231,7 @@
 				"enabled",
 				"model",
 				"keepRecentTokens",
+				"minGrowthTokens",
 				"maxFailures",
 				"waitSeconds",
 				"captain",
@@ -11689,6 +11696,9 @@
 				"keepRecentTokens": {
 					"type": "number"
 				},
+				"minGrowthTokens": {
+					"type": "number"
+				},
 				"idleCompactMinutes": {
 					"type": "number"
 				},
@@ -11708,6 +11718,9 @@
 					"type": "string"
 				},
 				"keepRecentTokens": {
+					"type": "number"
+				},
+				"minGrowthTokens": {
 					"type": "number"
 				},
 				"maxFailures": {

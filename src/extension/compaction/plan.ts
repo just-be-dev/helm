@@ -15,6 +15,8 @@
 export interface EntryLike {
 	type: string;
 	id: string;
+	/** ISO time Pi wrote the entry. */
+	timestamp?: string;
 	customType?: string;
 	data?: unknown;
 	summary?: string;
@@ -80,6 +82,85 @@ export function estimateEntriesTokens(entries: readonly ProjectedLike[]): number
 	return total;
 }
 
+/** Bounds of the token scale (real tokens per estimated token). */
+export const MIN_TOKEN_SCALE = 0.75;
+export const MAX_TOKEN_SCALE = 2.5;
+
+/** Prompt tokens the provider reported for an assistant message (input + cache read + cache write). */
+function promptTokens(message: unknown): number | undefined {
+	const m = message as { role?: string; usage?: Record<string, unknown> } | undefined;
+	if (m?.role !== "assistant" || !m.usage) return undefined;
+	const { input, cacheRead, cacheWrite } = m.usage;
+	if (typeof input !== "number" || typeof cacheRead !== "number" || typeof cacheWrite !== "number") return undefined;
+	const total = input + cacheRead + cacheWrite;
+	return total > 0 ? total : undefined;
+}
+
+const time = (entry: EntryLike | undefined): number | undefined => {
+	const t = entry?.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
+	return Number.isFinite(t) ? t : undefined;
+};
+
+/**
+ * Real tokens per estimated token, measured on this history. The characters / 4 estimate runs low
+ * on code and tool output (about 1.65× on Helm's crew sessions: the planner kept ~25k estimated,
+ * ~43k real, where 20k was configured), so the planner scales its estimate by what the provider
+ * reported: between two assistant calls the prompt grows by what came in between (the first
+ * call's answer, tool results, user messages). Pairs that straddle the base compaction (kept
+ * entries carry their pre-compaction usage) or that shrank are skipped. 1 when there is nothing to
+ * measure.
+ */
+export function tokenScale(projected: readonly ProjectedLike[]): number {
+	const baseTime = projected[0]?.sourceEntry.type === "compaction" ? time(projected[0].sourceEntry) : undefined;
+	const hasBase = projected[0]?.sourceEntry.type === "compaction";
+	const after = (entry: EntryLike): boolean | undefined => {
+		if (!hasBase) return true;
+		const t = time(entry);
+		return t === undefined || baseTime === undefined ? undefined : t >= baseTime;
+	};
+	let real = 0;
+	let estimated = 0;
+	let prev: { index: number; tokens: number; after: boolean | undefined } | undefined;
+	for (let i = 0; i < projected.length; i++) {
+		const entry = projected[i]!;
+		const tokens = entry.messages.reduce<number | undefined>((found, m) => found ?? promptTokens(m), undefined);
+		if (tokens === undefined) continue;
+		const side = after(entry.sourceEntry);
+		if (prev && side !== undefined && side === prev.after && tokens > prev.tokens) {
+			const est = estimateEntriesTokens(projected.slice(prev.index, i));
+			if (est > 0) {
+				real += tokens - prev.tokens;
+				estimated += est;
+			}
+		}
+		prev = { index: i, tokens, after: side };
+	}
+	// Too little to measure: keep the plain estimate.
+	if (estimated < 2000) return 1;
+	return Math.min(MAX_TOKEN_SCALE, Math.max(MIN_TOKEN_SCALE, real / estimated));
+}
+
+/**
+ * The prompt of the first assistant call after the base compaction (the context size right after
+ * it), from the usage Pi recorded. Undefined without a base compaction or such a call.
+ */
+export function promptAfterBase(projected: readonly ProjectedLike[]): number | undefined {
+	const base = projected[0]?.sourceEntry;
+	if (base?.type !== "compaction") return undefined;
+	const baseTime = time(base);
+	if (baseTime === undefined) return undefined;
+	for (let i = 1; i < projected.length; i++) {
+		const entry = projected[i]!;
+		const t = time(entry.sourceEntry);
+		if (t === undefined || t < baseTime) continue;
+		for (const m of entry.messages) {
+			const tokens = promptTokens(m);
+			if (tokens !== undefined) return tokens;
+		}
+	}
+	return undefined;
+}
+
 /** The compaction the projection starts with, if any. */
 export function baseCompaction(projected: readonly ProjectedLike[]): { id: string; summary: string } | undefined {
 	const first = projected[0]?.sourceEntry;
@@ -95,9 +176,9 @@ export interface SummaryPlan<M = unknown> {
 	previousSummary?: string;
 	/** Model-visible messages before the cut, system messages left out. */
 	messages: M[];
-	/** Estimated tokens of `messages`. */
+	/** Tokens of `messages` (estimate times `tokenScale`). */
 	summarisedTokens: number;
-	/** Estimated tokens kept verbatim (the cut and after). */
+	/** Tokens kept verbatim, the cut and after (estimate times `tokenScale`). */
 	keptTokens: number;
 }
 
@@ -111,7 +192,7 @@ export function planSummary<M>(
 	minSummarisedTokens = 1,
 ): SummaryPlan<M> | undefined {
 	const base = baseCompaction(projected);
-	const plan = planFrom(projected, base ? 1 : 0, keepRecentTokens, minSummarisedTokens);
+	const plan = planFrom(projected, base ? 1 : 0, keepRecentTokens, minSummarisedTokens, tokenScale(projected));
 	if (!plan) return undefined;
 	const out: SummaryPlan<M> = { ...plan, baseId: base?.id ?? null };
 	if (base?.summary) out.previousSummary = base.summary;
@@ -134,36 +215,46 @@ export function planCatchUp<M>(
 	if ((base?.id ?? null) !== held.baseId) return undefined;
 	const start = projected.findIndex((e) => e.sourceEntry.id === held.cutEntryId);
 	if (start < (base ? 1 : 0) || !isCutPoint(projected[start]!)) return undefined;
-	const plan = planFrom(projected, start, keepRecentTokens, minSummarisedTokens);
+	const plan = planFrom(projected, start, keepRecentTokens, minSummarisedTokens, tokenScale(projected));
 	if (!plan) return undefined;
 	return { ...plan, baseId: held.baseId, previousSummary: held.summary };
 }
 
-/** Cut after `start` so that about `keepRecentTokens` stay verbatim; summarise `start` up to the cut. */
+/**
+ * Cut after `start` so that about `keepRecentTokens` stay verbatim; summarise `start` up to the cut.
+ * Token counts are the estimate times `scale` (see `tokenScale`), so they compare to real tokens.
+ */
 function planFrom<M>(
 	projected: readonly ProjectedLike<M>[],
 	start: number,
 	keepRecentTokens: number,
 	minSummarisedTokens: number,
+	scale: number,
 ): Omit<SummaryPlan<M>, "baseId"> | undefined {
+	const size = (entry: ProjectedLike<M>): number => estimateEntriesTokens([entry]) * scale;
 	let kept = 0;
 	let index = projected.length;
 	// Walk back until the kept part reaches the budget.
 	while (index > start && kept < keepRecentTokens) {
 		index--;
-		kept += estimateEntriesTokens([projected[index]!]);
+		kept += size(projected[index]!);
 	}
 	// Then back to the nearest valid cut point (keeps a bit more, never less).
 	while (index > start && !isCutPoint(projected[index]!)) {
 		index--;
-		kept += estimateEntriesTokens([projected[index]!]);
+		kept += size(projected[index]!);
 	}
 	if (index <= start || !isCutPoint(projected[index]!)) return undefined;
 	const before = projected.slice(start, index);
 	const messages = before.flatMap((e) => e.messages.filter((m) => (m as { role?: string }).role !== "system"));
-	const summarisedTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+	const summarisedTokens = Math.round(messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0) * scale);
 	if (messages.length === 0 || summarisedTokens < minSummarisedTokens) return undefined;
-	return { cutEntryId: projected[index]!.sourceEntry.id, messages, summarisedTokens, keptTokens: kept };
+	return {
+		cutEntryId: projected[index]!.sourceEntry.id,
+		messages,
+		summarisedTokens,
+		keptTokens: Math.round(kept),
+	};
 }
 
 export type HeldCheck =
@@ -184,7 +275,7 @@ export function checkHeld(
 	if ((base?.id ?? null) !== held.baseId) return { ok: false, why: "compacted" };
 	const index = projected.findIndex((e) => e.sourceEntry.id === held.cutEntryId);
 	if (index < (base ? 1 : 0) || !isCutPoint(projected[index]!)) return { ok: false, why: "gone" };
-	const keptTokens = estimateEntriesTokens(projected.slice(index));
+	const keptTokens = Math.round(estimateEntriesTokens(projected.slice(index)) * tokenScale(projected));
 	if (keptTokens > maxKeptTokens) return { ok: false, why: "stale", keptTokens };
 	return { ok: true, keptTokens };
 }

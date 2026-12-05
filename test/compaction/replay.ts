@@ -2,7 +2,7 @@
  * Replays real Pi session files through Helm's compaction controller and reports the context size
  * after each swap, the number of swaps and a prompt-cache cost estimate. Dev tool, not a test.
  *
- *   node test/compaction/replay.ts [--start 115000 --swap 130000 --keep 20000] [--latency 1] \
+ *   node test/compaction/replay.ts [--start 110000 --swap 140000 --keep 15000 --min-growth 40000] [--latency 1] \
  *     ~/.helm/captains/<captain>/sessions/<thread>.jsonl...
  *
  * The session's messages are taken in file order (the full history: Pi appends compactions, it does
@@ -26,9 +26,10 @@ import {
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
 	options: {
-		start: { type: "string", default: "115000" },
-		swap: { type: "string", default: "130000" },
-		keep: { type: "string", default: "20000" },
+		start: { type: "string", default: "110000" },
+		swap: { type: "string", default: "140000" },
+		keep: { type: "string", default: "15000" },
+		"min-growth": { type: "string", default: "40000" },
 		latency: { type: "string", default: "1" },
 		verbose: { type: "boolean", default: false },
 	},
@@ -85,6 +86,7 @@ async function replay(file: string) {
 		startTokens: Number(values.start),
 		swapTokens: Number(values.swap),
 		keepRecentTokens: Number(values.keep),
+		minGrowthTokens: Number(values["min-growth"]),
 		maxFailures: 2,
 		waitMs: 60_000,
 		idleCompactMinutes: 0,

@@ -35,6 +35,7 @@ import {
 	type ProjectedLike,
 	planCatchUp,
 	planSummary,
+	promptAfterBase,
 	type SummaryPlan,
 } from "./plan.ts";
 import { stripStateBlock, withStateBlock } from "./prompt.ts";
@@ -167,6 +168,10 @@ export class CompactionController {
 	private catchUpTried = false;
 	private lastCtx: CompactionContext | undefined;
 	private disposed = false;
+	/** The context size right after the last compaction (undefined: unknown, no gate). */
+	private floorTokens: number | undefined;
+	/** A compaction happened; the next measured context size becomes `floorTokens`. */
+	private awaitFloor = false;
 
 	constructor(deps: CompactionDeps) {
 		this.deps = deps;
@@ -210,6 +215,8 @@ export class CompactionController {
 		const branch = ctx.sessionManager.getBranch();
 		const projected = ctx.sessionManager.buildSessionProjection().entries;
 		const baseId = projected[0]?.sourceEntry.type === "compaction" ? projected[0].sourceEntry.id : null;
+		this.floorTokens = promptAfterBase(projected);
+		this.awaitFloor = baseId !== null && this.floorTokens === undefined;
 		for (let i = branch.length - 1; i >= 0; i--) {
 			const entry = branch[i]!;
 			if (entry.type === "compaction") break;
@@ -248,7 +255,7 @@ export class CompactionController {
 		this.saveNow();
 		if (!s.enabled) return;
 		const tokens = this.tokens(ctx);
-		if (tokens === undefined) return;
+		if (tokens === undefined || !this.grown(tokens, s)) return;
 		if (this.held && tokens >= s.swapTokens) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
@@ -371,7 +378,24 @@ export class CompactionController {
 		return checkHeld(this.projection(ctx), this.held!, this.maxKept(s));
 	}
 
+	/**
+	 * Whether the context grew at least `minGrowthTokens` since the last compaction, so that Helm may
+	 * summarise or swap again. The first size measured after a compaction (Pi reports none until the
+	 * next response) is the floor. Without this, a compaction that freed little (big kept turns, a
+	 * large fixed prompt) is followed by another within minutes, each one rewriting the prompt cache.
+	 */
+	private grown(tokens: number, s: CompactionSettings): boolean {
+		if (this.awaitFloor) {
+			this.awaitFloor = false;
+			this.floorTokens = tokens;
+			this.log(`compaction: context after the compaction is ${tokens} tokens`);
+		}
+		return this.floorTokens === undefined || tokens - this.floorTokens >= s.minGrowthTokens;
+	}
+
 	private reset(): void {
+		this.floorTokens = undefined;
+		this.awaitFloor = true;
 		this.held = undefined;
 		this.unsaved = false;
 		this.failures = 0;
@@ -390,7 +414,7 @@ export class CompactionController {
 		const s = await this.deps.settings();
 		if (!s.enabled) return this.saveDraft();
 		const tokens = this.tokens(ctx);
-		if (tokens === undefined) return this.saveDraft();
+		if (tokens === undefined || !this.grown(tokens, s)) return this.saveDraft();
 		if (tokens >= s.swapTokens && this.held) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
@@ -562,7 +586,7 @@ export class CompactionController {
 		this.saveNow();
 		const s = await this.deps.settings();
 		const tokens = this.tokens(ctx);
-		if (!s.enabled || tokens === undefined || tokens < s.swapTokens || !this.held) return;
+		if (!s.enabled || tokens === undefined || tokens < s.swapTokens || !this.held || !this.grown(tokens, s)) return;
 		if (this.check(ctx, s).ok && !this.deferSwap(ctx, s, tokens)) this.compactNow(ctx);
 	}
 

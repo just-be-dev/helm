@@ -23,6 +23,7 @@ export const SETTINGS: CompactionSettings = {
 	startTokens: 120_000,
 	swapTokens: 160_000,
 	keepRecentTokens: 25_000,
+	minGrowthTokens: 0,
 	maxFailures: 2,
 	waitMs: 1000,
 	idleCompactMinutes: 50,

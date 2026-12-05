@@ -23,6 +23,7 @@ export const CompactionRoleFile = MutableStruct({
 	/** Prompt tokens at which the held summary replaces the old history. */
 	swapTokens: Schema.optionalKey(Schema.Finite),
 	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	minGrowthTokens: Schema.optionalKey(Schema.Finite),
 	/** Captain only: compact after this many idle minutes (0 off). Under the cache TTL. */
 	idleCompactMinutes: Schema.optionalKey(Schema.Finite),
 	/** Captain only: the idle compaction needs a context of at least this many tokens. */
@@ -37,6 +38,11 @@ export const CompactionConfigFile = MutableStruct({
 	model: Schema.optionalKey(Schema.String),
 	/** Recent conversation kept verbatim after a compaction (about). */
 	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	/**
+	 * Prompt tokens a session must grow after a compaction before Helm summarises or swaps again
+	 * (against back-to-back compactions when little was freed). Pi's own compaction is not held back.
+	 */
+	minGrowthTokens: Schema.optionalKey(Schema.Finite),
 	/** Failed background summaries after which Helm falls back to Pi's own compaction. */
 	maxFailures: Schema.optionalKey(Schema.Finite),
 	/** How long a compaction Pi starts itself waits for a summary still being written. */
@@ -262,6 +268,7 @@ export const CompactionRoleConfig = MutableStruct({
 	startTokens: Schema.Finite,
 	swapTokens: Schema.Finite,
 	keepRecentTokens: Schema.optionalKey(Schema.Finite),
+	minGrowthTokens: Schema.optionalKey(Schema.Finite),
 	idleCompactMinutes: Schema.Finite,
 	idleCompactMinTokens: Schema.Finite,
 }).annotate({ identifier: "CompactionRoleConfig" });
@@ -271,6 +278,7 @@ export const CompactionConfig = MutableStruct({
 	enabled: Schema.Boolean,
 	model: Schema.String,
 	keepRecentTokens: Schema.Finite,
+	minGrowthTokens: Schema.Finite,
 	maxFailures: Schema.Finite,
 	waitSeconds: Schema.Finite,
 	captain: CompactionRoleConfig,
@@ -286,6 +294,8 @@ export const CompactionSettings = MutableStruct({
 	startTokens: Schema.Finite,
 	swapTokens: Schema.Finite,
 	keepRecentTokens: Schema.Finite,
+	/** Growth after a compaction before Helm compacts again. */
+	minGrowthTokens: Schema.Finite,
 	maxFailures: Schema.Finite,
 	waitMs: Schema.Finite,
 	/** Idle minutes before helmd compacts the thread's session (0: never). Captains only. */
@@ -479,13 +489,14 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		enabled: true,
 		model: "anthropic/claude-haiku-5-5",
 		keepRecentTokens: 25_000,
+		minGrowthTokens: 40_000,
 		maxFailures: 2,
 		waitSeconds: 60,
 		captain: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 50, idleCompactMinTokens: 60_000 },
 		crew: {
-			startTokens: 115_000,
-			swapTokens: 130_000,
-			keepRecentTokens: 20_000,
+			startTokens: 110_000,
+			swapTokens: 140_000,
+			keepRecentTokens: 15_000,
 			idleCompactMinutes: 0,
 			idleCompactMinTokens: 60_000,
 		},
@@ -771,6 +782,9 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("compaction.keepRecentTokens", compaction.keepRecentTokens, isAtLeastOne, (v) => {
 			c.keepRecentTokens = Math.floor(v);
 		});
+		take("compaction.minGrowthTokens", compaction.minGrowthTokens, isNumber, (v) => {
+			c.minGrowthTokens = Math.max(0, Math.floor(v));
+		});
 		take("compaction.maxFailures", compaction.maxFailures, isAtLeastOne, (v) => {
 			c.maxFailures = Math.floor(v);
 		});
@@ -791,6 +805,7 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				"startTokens",
 				"swapTokens",
 				"keepRecentTokens",
+				"minGrowthTokens",
 				"idleCompactMinutes",
 				"idleCompactMinTokens",
 			]);
@@ -809,6 +824,9 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 			});
 			take(`${where}.keepRecentTokens`, value.keepRecentTokens, isAtLeastOne, (v) => {
 				r.keepRecentTokens = Math.floor(v);
+			});
+			take(`${where}.minGrowthTokens`, value.minGrowthTokens, isNumber, (v) => {
+				r.minGrowthTokens = Math.max(0, Math.floor(v));
 			});
 			take(`${where}.idleCompactMinutes`, value.idleCompactMinutes, isNumber, (v) => {
 				r.idleCompactMinutes = Math.max(0, v);
@@ -953,6 +971,7 @@ export function compactionSettings(config: HelmConfig, role: CompactionRole): Co
 		startTokens: Math.min(r.startTokens, r.swapTokens),
 		swapTokens: r.swapTokens,
 		keepRecentTokens,
+		minGrowthTokens: r.minGrowthTokens ?? c.minGrowthTokens ?? DEFAULT_CONFIG.compaction.minGrowthTokens,
 		maxFailures: c.maxFailures,
 		waitMs: c.waitSeconds * 1000,
 		idleCompactMinutes: r.idleCompactMinutes ?? DEFAULT_CONFIG.compaction[role].idleCompactMinutes,
