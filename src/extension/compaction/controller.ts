@@ -124,10 +124,15 @@ interface InFlight {
 /**
  * The catch-up window, from `keepRecentTokens`: at the swap point, a catch-up runs when the held
  * summary would leave more than `keepRecentTokens + slack` verbatim, and the swap waits for it until
- * the prompt is `defer` past `swapTokens`.
+ * the prompt is `defer` past `swapTokens`. The catch-up summarises the whole part since the held cut, so
+ * it needs room: with a short defer the swap went in before it was ready and kept ~25k more than
+ * `keepRecentTokens` (replay of 12 crew sessions: post-swap median 69k with keep/2, 52k with 2 x keep).
+ * Capped so `swapTokens + defer` stays under a 200k window for the 160k-swap roles.
  */
+const MAX_CATCH_UP_DEFER = 30_000;
+
 export function catchUpWindow(s: CompactionSettings): { slack: number; defer: number } {
-	return { slack: Math.floor(s.keepRecentTokens / 4), defer: Math.floor(s.keepRecentTokens / 2) };
+	return { slack: Math.floor(s.keepRecentTokens / 4), defer: Math.min(2 * s.keepRecentTokens, MAX_CATCH_UP_DEFER) };
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>

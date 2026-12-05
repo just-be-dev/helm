@@ -1682,9 +1682,12 @@ moment.
    plus a quarter of it, Helm first runs one *catch-up* summary in the background: the held
    summary updated with the conversation from its cut to a new cut that keeps about
    `keepRecentTokens`. The thread keeps working; the swap happens at the first boundary after the
-   catch-up is ready, or with the held summary as it is once the prompt is `keepRecentTokens / 2`
-   past `swapTokens`. A crew thread's context after a swap is the fixed prompt (about 23k) plus
-   the summary (about 4k) plus `keepRecentTokens`: about 45k with the defaults.
+   catch-up is ready, or with the held summary as it is once the prompt is `2 x keepRecentTokens`
+   (at most 30k) past `swapTokens`. A crew thread's context after a swap is the fixed prompt
+   (about 23k) plus the summary (about 4k) plus `keepRecentTokens`: about 45k with the defaults.
+   A replay of 85 crew sessions (`test/compaction/replay.ts`, summaries taking 25 s + 1 s per 1k
+   tokens) puts the median context after a swap at 53k, 35% of the size before it (the old
+   settings: 68k, 48%), with a fifth fewer swaps.
    **Minimum growth.** After any compaction Helm does not summarise or swap again until the
    prompt has grown `minGrowthTokens` (40k) past its size right after the compaction (the first
    size Pi reports, or after a restart the first call after the compaction in the session file).
@@ -1741,7 +1744,7 @@ was such rewrites. Two settings cut that:
 
 - **1-hour cache** (`pi.cacheRetention`). helmd starts captain and Dispatch Pi processes with
   `PI_CACHE_RETENTION=long`, which Pi maps to `cache_control: { type: "ephemeral", ttl: "1h" }` on
-  Anthropic requests (direct API only). Crew keep Pi's default (5 minutes): they run turn after
+  Anthropic requests (Pi's own provider, and the `pi-sub-anthropic` extension since its 04a7a6a: captain calls after a 5–60 minute gap hit the cache 108 times and missed 12 from Dec 3, against 4 and 127 before). Crew keep Pi's default (5 minutes): they run turn after
   turn. **A 1-hour cache write costs 2x the base input price, against 1.25x for 5 minutes**; reads
   stay at 0.1x. It pays when the captain wakes within the hour (the common case) and loses a little
   on a captain that is never woken again. Set `pi.cacheRetention.captain` to `short` to go back. Checked live with Haiku 4.5: with the variable a 17.9k-token prefix was a 1h write (`cacheWrite1h` 17905, $0.0358 = 2x), without it a 5-minute write ($0.0224 = 1.25x).

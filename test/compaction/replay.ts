@@ -21,6 +21,7 @@ import {
 	estimateEntriesTokens,
 	estimateMessageTokens,
 	type ProjectedLike,
+	tokenScale,
 } from "../../src/extension/compaction/plan.ts";
 
 const { values, positionals } = parseArgs({
@@ -67,13 +68,20 @@ async function replay(file: string) {
 		.filter(Boolean)
 		.map((l): Entry => JSON.parse(l));
 	const messages = raw.filter((e) => e.type === "message" && e.message && e.message.role !== "system");
-	// Overhead: real prompt tokens minus the estimate of the conversation before the call, median of
-	// the first calls (before any compaction).
+	// Real tokens per estimated token, measured on the whole session (as the planner does on its
+	// projection). The simulated prompt is `overhead + scale x estimate`; the planner sees messages
+	// without usage (so it plans in estimated tokens) and gets `keep / scale`: the same cut it makes
+	// with the session's own usage.
+	const scale = tokenScale(
+		messages.map((e, i) => ({ sourceEntry: { type: "message", id: `s${i}` }, messages: [e.message] })),
+	);
+	// Overhead: real prompt tokens minus the scaled estimate of the conversation before the call,
+	// median of the first calls (before any compaction).
 	const samples: number[] = [];
 	for (let i = 0; i < messages.length && samples.length < 15; i++) {
 		const m = messages[i]!.message as Message;
 		if (m.role !== "assistant" || !m.usage) continue;
-		const before = messages.slice(0, i).reduce((n: number, e) => n + estimateMessageTokens(e.message), 0);
+		const before = scale * messages.slice(0, i).reduce((n: number, e) => n + estimateMessageTokens(e.message), 0);
 		const real = promptTokens(m.usage);
 		if (real > 0) samples.push(real - before);
 	}
@@ -85,7 +93,7 @@ async function replay(file: string) {
 		model: "anthropic/claude-haiku-4-5",
 		startTokens: Number(values.start),
 		swapTokens: Number(values.swap),
-		keepRecentTokens: Number(values.keep),
+		keepRecentTokens: Math.round(Number(values.keep) / scale),
 		minGrowthTokens: Number(values["min-growth"]),
 		maxFailures: 2,
 		waitMs: 60_000,
@@ -101,7 +109,7 @@ async function replay(file: string) {
 	const swaps: Array<{ before: number; after: number }> = [];
 	let summaryInput = 0;
 	let summaryCalls = 0;
-	const tokens = () => overhead + estimateEntriesTokens(projection);
+	const tokens = () => Math.round(overhead + scale * estimateEntriesTokens(projection));
 	const ctx = {
 		hasUI: false,
 		ui: { setStatus() {} },
@@ -204,16 +212,17 @@ async function replay(file: string) {
 		}
 		projection.push({
 			sourceEntry: { type: "message", id: `m${++seq}`, message: { role: m.role } },
-			messages: [m],
+			messages: [{ ...m, usage: undefined }],
 		});
 		prev = m;
 		prevTime = t;
 	}
 	c.dispose();
-	return { overhead, swaps, cost, summaryCalls, summaryInput };
+	return { overhead, scale, swaps, cost, summaryCalls, summaryInput };
 }
 
 const all: number[] = [];
+const ratios: number[] = [];
 let totalCost = 0;
 let totalSwaps = 0;
 let totalSummary = 0;
@@ -222,15 +231,16 @@ for (const file of positionals) {
 	const after = r.swaps.map((s) => Math.round(s.after / 1000));
 	const before = r.swaps.map((s) => Math.round(s.before / 1000));
 	all.push(...r.swaps.map((s) => s.after));
+	ratios.push(...r.swaps.map((s) => s.after / s.before));
 	totalCost += r.cost;
 	totalSwaps += r.swaps.length;
 	totalSummary += r.summaryInput;
 	console.log(
-		`${file.split("/").pop()}: overhead ${Math.round(r.overhead / 1000)}k, ${r.swaps.length} swaps, before ${before.join(",")}k, after ${after.join(",")}k, summaries ${r.summaryCalls}`,
+		`${file.split("/").pop()}: overhead ${Math.round(r.overhead / 1000)}k, scale ${r.scale.toFixed(2)}, ${r.swaps.length} swaps, before ${before.join(",")}k, after ${after.join(",")}k, summaries ${r.summaryCalls}`,
 	);
 }
 all.sort((a, b) => a - b);
 const q = (p: number) => Math.round((all[Math.floor(p * (all.length - 1))] ?? 0) / 1000);
 console.log(
-	`TOTAL swaps ${totalSwaps}, post-swap k: min ${q(0)} p25 ${q(0.25)} median ${q(0.5)} p75 ${q(0.75)} max ${q(1)}, cache $${totalCost.toFixed(1)}, summary input ${Math.round(totalSummary / 1000)}k`,
+	`TOTAL swaps ${totalSwaps}, post-swap k: min ${q(0)} p25 ${q(0.25)} median ${q(0.5)} p75 ${q(0.75)} max ${q(1)}, cache $${totalCost.toFixed(1)}, summary input ${Math.round(totalSummary / 1000)}k, after/before median ${(ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)] ?? 0).toFixed(2)}`,
 );

@@ -487,6 +487,9 @@ describe("compaction controller: the swap", () => {
 		assert.equal(sum.calls.length, 2, "catch-up started");
 		s.turn(2_000);
 		s.tokens = 175_000;
+		assert.equal((await c.onTurnEnd(s)).length, 0, "still waits within the defer (2 x keep)");
+		s.turn(2_000);
+		s.tokens = 191_000;
 		const drafts = await c.onTurnEnd(s);
 		const swap = drafts.find((d) => d.type === "compaction");
 		assert.ok(swap && swap.type === "compaction");
