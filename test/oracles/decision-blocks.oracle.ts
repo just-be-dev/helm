@@ -674,8 +674,6 @@ const corruptParse = (trace: ReadonlyArray<Observation>, f: (p: Parsed) => Parse
 	// SAFETY: as in `parsedOf`.
 	trace.map((o) => (o.checkpoint === "parse" ? { ...o, value: f(o.value as Parsed) } : o));
 
-const OWNS = ["src/store/decision-blocks.ts"];
-
 oracleProperty({
 	id: "decision-blocks-round-trip",
 	law: {
@@ -685,7 +683,7 @@ oracleProperty({
 			'src/store/decision-blocks.ts module doc (the subset: plain, quoted and block scalars, comments, flow and block lists; "Fence lines inside code blocks are ignored")',
 		limits: "No size limits, no {id=…} form, values from a fixed pool of tricky strings.",
 	},
-	owns: OWNS,
+	owns: ["src/store/decision-blocks.ts"],
 	histories: roundTripHistories,
 	resolve: (h: History) => render(h),
 	model: (plan: Plan) => plan.blocks,
@@ -718,7 +716,7 @@ oracleProperty({
 			'src/protocol/artifacts.ts DecisionBlock (start: "UTF-8 byte offset of the ::decision line"; end: "just past the closing :: line (its newline included)"; line); app/src/decide.rs segments cuts the text at them',
 		limits: "As for the round-trip law.",
 	},
-	owns: OWNS,
+	owns: ["src/store/decision-blocks.ts"],
 	histories: roundTripHistories,
 	resolve: (h: History) => render(h),
 	model: (plan: Plan) => plan.ranges,
@@ -744,7 +742,7 @@ oracleProperty({
 			'src/store/decision-blocks.ts module doc ("Anything else is an error naming its line, so a publish fails and the agent fixes the block at once")',
 		limits: "One breakage per document, from a fixed catalog.",
 	},
-	owns: OWNS,
+	owns: ["src/store/decision-blocks.ts"],
 	histories: {
 		arbitrary: breakArb,
 		states: Object.keys(BREAKS),
