@@ -110,8 +110,30 @@ export const CaptainMessageEvent = MutableStruct({
 export interface CaptainMessageEvent extends Schema.Schema.Type<typeof CaptainMessageEvent> {}
 
 /**
- * A captain's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true or
- * `needsYouChanged` is true; other captain turns only move the digest.
+ * An open question (DESIGN.md "Open questions"): a user message whose reply deferred the answer
+ * (the captain started or messaged crew in that turn), until the captain answers it.
+ */
+export const ReplyQuestion = MutableStruct({
+	/** The user message it is about (`captain.message.messageId`, Dispatch's `helm-routed` id). */
+	messageId: Schema.String,
+	/** `open`: this reply deferred the answer. `answered`: this reply is the answer. */
+	status: Schema.Literals(["open", "answered"]),
+	/** The user's message, truncated. */
+	text: Schema.String,
+	/** When the user asked (ISO 8601). */
+	askedAt: Schema.String,
+	/** The crew threads the answer waits on (started or messaged while it was open). */
+	threadIds: Schema.mutable(Schema.Array(Schema.String)),
+	/** `answered`: the reply that deferred it, truncated. */
+	ack: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReplyQuestion" });
+export interface ReplyQuestion extends Schema.Schema.Type<typeof ReplyQuestion> {}
+
+/**
+ * A captain's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true,
+ * `needsYouChanged` is true, or it answers an open question (`question.status` "answered"); other
+ * captain turns only move the digest. Also published, with `question` "answered", when a captain
+ * delivers an answer with its `answer_user` tool (`captain.answer`) in the middle of a turn.
  */
 export const CaptainReplyEvent = MutableStruct({
 	...EventBase.fields,
@@ -133,7 +155,29 @@ export const CaptainReplyEvent = MutableStruct({
 	 * captain wrote before it failed, and the thread is now in `error`.
 	 */
 	error: Schema.optionalKey(Schema.String),
+	/**
+	 * The reply opened a question (it answered a user message and deferred: the captain started or
+	 * messaged crew in the turn) or answers one (a later turn, typically on a crew report).
+	 */
+	question: Schema.optionalKey(ReplyQuestion),
 }).annotate({ identifier: "CaptainReplyEvent" });
+
+/**
+ * An open question closed without a reply that answers it: answered by a reply to a newer user
+ * message (`answered`), superseded by a newer question answered directly while none of its crew
+ * threads still works (`superseded`), or left open too long (`expired`).
+ */
+export const QuestionClosedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("question.closed"),
+	captainId: Schema.String,
+	threadId: Schema.String,
+	messageId: Schema.String,
+	reason: Schema.Literals(["answered", "superseded", "expired"]),
+	/** The user's message, truncated. */
+	text: Schema.String,
+}).annotate({ identifier: "QuestionClosedEvent" });
+export interface QuestionClosedEvent extends Schema.Schema.Type<typeof QuestionClosedEvent> {}
 export interface CaptainReplyEvent extends Schema.Schema.Type<typeof CaptainReplyEvent> {}
 
 export const ThreadCreatedEvent = MutableStruct({
@@ -429,6 +473,7 @@ export const HelmEvent = Schema.Union([
 	CaptainChangedEvent,
 	CaptainMessageEvent,
 	CaptainReplyEvent,
+	QuestionClosedEvent,
 	ThreadCreatedEvent,
 	ThreadStateEvent,
 	ThreadReplyEvent,
@@ -464,6 +509,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"captain.changed",
 	"captain.message",
 	"captain.reply",
+	"question.closed",
 	"thread.created",
 	"thread.state",
 	"thread.reply",

@@ -11,6 +11,7 @@
  */
 
 import type { ImageRef } from "../../protocol/attachments.ts";
+import type { ReplyQuestion } from "../../protocol/events.ts";
 import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
@@ -102,6 +103,12 @@ export interface HelmReplyDetails {
 	 * captains have replied so far, this one included ("1 of 2 replied").
 	 */
 	split?: { index: number; count: number; replied: number };
+	/**
+	 * An open question (DESIGN.md "Open questions"), from `captain.reply.question`: `open` when this
+	 * reply deferred the answer to crew work (the app shows the question as pending), `answered` when
+	 * this reply, from a later turn, is the answer to the user's message `messageId`.
+	 */
+	question?: ReplyQuestion;
 }
 
 export interface HelmNeedsYouDetails {

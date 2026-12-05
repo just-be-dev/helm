@@ -754,6 +754,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					mode,
 					source,
 					messageId,
+					...(options.shownText !== undefined ? { shownText: options.shownText } : {}),
 					...(images ? { images } : {}),
 				});
 			} catch (error) {
@@ -951,6 +952,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			text: planned ? await tasks.startBrief(planned, task) : task,
 			source: h.conn.role === "captain" ? "captain" : "user",
 		});
+		if (h.conn.role === "captain") sup.noteCrewTouched(thread.captainId, thread.id);
 		return { thread: sup.thread(thread.id), delivery };
 	});
 
@@ -1022,7 +1024,15 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			mode,
 			source: h.conn.role === "captain" ? "captain" : "user",
 		});
+		if (h.conn.role === "captain") sup.noteCrewTouched(thread.captainId, thread.id);
 		return { threadId: thread.id, delivery };
+	});
+
+	reg.register("captain.answer", (params, h) => {
+		const captain = writableCaptain(h, params.captainId);
+		const text = requireString(params.text, "text");
+		const messageId = params.messageId !== undefined ? requireString(params.messageId, "messageId") : undefined;
+		return sup.answerQuestion(captain.id, messageId, text);
 	});
 
 	reg.register("thread.stop", async (params, h) => {

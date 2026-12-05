@@ -48,9 +48,9 @@ import {
 	ArtifactListResult,
 	ArtifactPublishParams,
 	ArtifactPublishResult,
-	ArtifactReplyParams,
 	ArtifactReopenDecisionsParams,
 	ArtifactReopenDecisionsResult,
+	ArtifactReplyParams,
 	ArtifactReplyResult,
 	ArtifactResolveProposalParams,
 	ArtifactResolveProposalResult,
@@ -64,23 +64,6 @@ import {
 	OutputListResult,
 } from "./artifacts.ts";
 import { ImageAttachment, ImageRef } from "./attachments.ts";
-import {
-	ProfileChoiceBy,
-	ProfileCreateParams,
-	ProfileCreateResult,
-	ProfileDeleteParams,
-	ProfileDeleteResult,
-	ProfileListParams,
-	ProfileListResult,
-	ProfileLoginParams,
-	ProfileLoginResult,
-	ProfileSetCredentialsParams,
-	ProfileSetCredentialsResult,
-	ProfileSetDefaultParams,
-	ProfileSetDefaultResult,
-	ProfileUpdateParams,
-	ProfileUpdateResult,
-} from "./profiles.ts";
 import { HelmConfig, PendingRestart } from "./config.ts";
 import { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
 import {
@@ -149,6 +132,23 @@ import {
 	TranscriptItem,
 } from "./model.ts";
 import { NetworkStatus } from "./network.ts";
+import {
+	ProfileChoiceBy,
+	ProfileCreateParams,
+	ProfileCreateResult,
+	ProfileDeleteParams,
+	ProfileDeleteResult,
+	ProfileListParams,
+	ProfileListResult,
+	ProfileLoginParams,
+	ProfileLoginResult,
+	ProfileSetCredentialsParams,
+	ProfileSetCredentialsResult,
+	ProfileSetDefaultParams,
+	ProfileSetDefaultResult,
+	ProfileUpdateParams,
+	ProfileUpdateResult,
+} from "./profiles.ts";
 import { type DecodableSchema, MutableStruct } from "./schema.ts";
 import {
 	SettingsGetParams,
@@ -861,6 +861,25 @@ export const DigestGetResult = MutableStruct({
 export interface DigestGetResult extends Schema.Schema.Type<typeof DigestGetResult> {}
 
 /**
+ * Deliver the answer to an open question (DESIGN.md "Open questions"; the captain's `answer_user`
+ * tool): publishes `captain.reply` with `question.status` "answered", which Dispatch shows under the
+ * user's question, and closes it. `messageId` picks the question; omitted, the only open one.
+ */
+export const CaptainAnswerParams = MutableStruct({
+	captainId: Schema.optionalKey(Schema.String),
+	messageId: Schema.optionalKey(Schema.String),
+	text: Schema.String,
+}).annotate({ identifier: "CaptainAnswerParams" });
+export interface CaptainAnswerParams extends Schema.Schema.Type<typeof CaptainAnswerParams> {}
+export const CaptainAnswerResult = MutableStruct({
+	/** The question it answered. */
+	messageId: Schema.String,
+	/** The user's question, truncated. */
+	question: Schema.String,
+}).annotate({ identifier: "CaptainAnswerResult" });
+export interface CaptainAnswerResult extends Schema.Schema.Type<typeof CaptainAnswerResult> {}
+
+/**
  * Add one item on top of a captain's `done` list without resending the list (the captain's
  * `digest_done` tool: outcomes without a task). An item with the same id or
  * text moves to the top instead of showing twice; the list keeps the newest `DIGEST_DONE_MAX`.
@@ -1331,6 +1350,10 @@ export const HelmMethods = Schema.Struct({
 		params: DigestNeedsYouParams,
 		result: DigestNeedsYouResult,
 	}),
+	"captain.answer": Schema.Struct({
+		params: CaptainAnswerParams,
+		result: CaptainAnswerResult,
+	}),
 	"digest.done": Schema.Struct({
 		params: DigestDoneParams,
 		result: DigestDoneResult,
@@ -1675,6 +1698,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.get": ALL,
 	"digest.needsYou": USER_CAPTAIN,
 	"digest.done": USER_CAPTAIN,
+	// Only a captain answers its own open questions.
+	"captain.answer": ["captain"],
 	"digest.deployment": USER_CAPTAIN,
 	// Only the user answers what a captain asked the user.
 	"needsYou.answer": USER,

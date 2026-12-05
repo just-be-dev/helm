@@ -1,7 +1,7 @@
 /**
  * Helm extension, captain module (WP5).
  *
- * - Captain tools (crew_*, task_*, digest_set, digest_done, needs_you, schedule, captain_list,
+ * - Captain tools (crew_*, task_*, digest_set, digest_done, answer_user, needs_you, schedule, captain_list,
  *   captain_digest), each a thin call to helmd (`tools.ts`), and `notes` (`notes.ts`), which
  *   appends to and reads the Drive's NOTES.md directly.
  * - The system prompt addition (`prompt.ts`): added in `before_agent_start` as Pi prompt

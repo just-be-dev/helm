@@ -3145,6 +3145,40 @@
 			],
 			"additionalProperties": true
 		},
+		"CaptainAnswerParams": {
+			"type": "object",
+			"properties": {
+				"captainId": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"CaptainAnswerResult": {
+			"type": "object",
+			"properties": {
+				"messageId": {
+					"type": "string"
+				},
+				"question": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"messageId",
+				"question"
+			],
+			"additionalProperties": true
+		},
 		"DigestDoneParams": {
 			"type": "object",
 			"properties": {
@@ -3752,6 +3786,7 @@
 				"captain.changed",
 				"captain.message",
 				"captain.reply",
+				"question.closed",
 				"thread.created",
 				"thread.state",
 				"thread.reply",
@@ -8913,6 +8948,22 @@
 					],
 					"additionalProperties": true
 				},
+				"captain.answer": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/CaptainAnswerParams"
+						},
+						"result": {
+							"$ref": "#/$defs/CaptainAnswerResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"digest.done": {
 					"type": "object",
 					"properties": {
@@ -10096,6 +10147,7 @@
 				"digest.set",
 				"digest.get",
 				"digest.needsYou",
+				"captain.answer",
 				"digest.done",
 				"digest.deployment",
 				"needsYou.answer",
@@ -10425,6 +10477,44 @@
 			],
 			"additionalProperties": true
 		},
+		"ReplyQuestion": {
+			"type": "object",
+			"properties": {
+				"messageId": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"open",
+						"answered"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"askedAt": {
+					"type": "string"
+				},
+				"threadIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"ack": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"messageId",
+				"status",
+				"text",
+				"askedAt",
+				"threadIds"
+			],
+			"additionalProperties": true
+		},
 		"CaptainReplyEvent": {
 			"type": "object",
 			"properties": {
@@ -10466,6 +10556,9 @@
 				},
 				"error": {
 					"type": "string"
+				},
+				"question": {
+					"$ref": "#/$defs/ReplyQuestion"
 				}
 			},
 			"required": [
@@ -10477,6 +10570,54 @@
 				"text",
 				"inReplyToUser",
 				"needsYouChanged"
+			],
+			"additionalProperties": true
+		},
+		"QuestionClosedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"captainId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"question.closed"
+					]
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"reason": {
+					"type": "string",
+					"enum": [
+						"answered",
+						"superseded",
+						"expired"
+					]
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"captainId",
+				"threadId",
+				"type",
+				"messageId",
+				"reason",
+				"text"
 			],
 			"additionalProperties": true
 		},
@@ -11336,6 +11477,9 @@
 				},
 				{
 					"$ref": "#/$defs/CaptainReplyEvent"
+				},
+				{
+					"$ref": "#/$defs/QuestionClosedEvent"
 				},
 				{
 					"$ref": "#/$defs/ThreadCreatedEvent"

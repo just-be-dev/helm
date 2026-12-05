@@ -244,6 +244,8 @@ const SCENES: &[Scene] = &[
     ("feed", sample::feed),
     ("feed-long", sample::feed_long),
     ("feed-cards", sample::feed_cards),
+    ("feed-question", sample::feed_question),
+    ("feed-question-answered", sample::feed_question_answered),
     ("feed-transcript", sample::feed_transcript),
     ("feed-peek", sample::feed_peek),
     ("markup", sample::markup),

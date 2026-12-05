@@ -101,6 +101,7 @@ export function routedContent(d: HelmRoutedDetails): string {
 export function replyContent(d: HelmReplyDetails): string {
 	const tags = [
 		d.split ? `part ${d.split.index} of ${d.split.count}; ${d.split.replied} of ${d.split.count} replied` : "",
+		d.question?.status === "answered" ? `answers ${quote(d.question.text, 80)}` : "",
 		d.catchUp ? "while you were away" : "",
 		d.error ? `run failed: ${d.error}; may be incomplete` : "",
 	];

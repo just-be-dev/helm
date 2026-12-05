@@ -446,11 +446,16 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(thread.state, "idle");
 		assert.equal(thread.lastReply, "Fixed the fixture's race; the test passes 50/50 runs.");
 
-		// Dispatch shows the routed message and the answer to it; the report turns stay out.
+		// Dispatch shows the routed message, the acknowledgement that opened a question (the turn
+		// started crew), and the report turn that answers it (DESIGN.md "Open questions"). The
+		// report turn that only messaged crew stays out.
 		assert.equal(routed().length, 1);
 		assert.deepEqual(
-			replies().map((r) => [r.inReplyTo, r.text]),
-			[[messageId, "A crew thread is on it."]],
+			replies().map((r) => [r.inReplyTo, r.text, r.question?.status, r.question?.messageId]),
+			[
+				[messageId, "A crew thread is on it.", "open", messageId],
+				[undefined, "The login flake is fixed.", "answered", messageId],
+			],
 		);
 		assert.equal(needsYouShown().length + needsYouEntries().length, 0);
 	});

@@ -23,7 +23,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
-use crate::protocol::{CaptainDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, details};
+use crate::protocol::{CaptainDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details};
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view;
@@ -132,7 +132,20 @@ impl Talk<'_> {
     /// Its reply has come and nothing went wrong: no captain still to answer, no failed run.
     pub fn finished(&self) -> bool {
         let answered = !self.replies.is_empty() || self.helm_said().next().is_some();
-        answered && self.waiting().is_empty() && !self.failed()
+        answered && self.waiting().is_empty() && !self.failed() && self.pending().is_none()
+    }
+
+    /// A captain deferred its answer to crew (an open question) and the answer has not come yet:
+    /// the reply that deferred.
+    pub fn pending(&self) -> Option<&ReplyDetails> {
+        let (_, open) = self.replies.iter().rev().find(|(_, d)| d.question.as_ref().is_some_and(|q| !q.answered()))?;
+        let answered = self.replies.iter().any(|(_, d)| d.captain_id == open.captain_id && d.question.as_ref().is_some_and(|q| q.answered()));
+        if answered { None } else { Some(open) }
+    }
+
+    /// A reply that answers an open question of this talk.
+    pub fn is_answer(d: &ReplyDetails) -> bool {
+        d.question.as_ref().is_some_and(|q| q.answered())
     }
 
     /// A captain's run failed, or the Dispatch model did (not a lost network).
@@ -364,8 +377,10 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
 fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
     let time = item.timestamp.as_str();
     let d: ReplyDetails = details(item).unwrap_or_default();
+    // A later answer to an open question joins the talk of the message it answers.
+    let answers = d.question.as_ref().filter(|q| q.answered() && !q.message_id.is_empty()).map(|q| q.message_id.clone());
     let target = out.iter().rposition(|i| match i {
-        Item::Talk(t) => match &d.in_reply_to {
+        Item::Talk(t) => match d.in_reply_to.as_ref().or(answers.as_ref()) {
             Some(id) => t.message_ids.contains(id),
             // An older session without `inReplyTo`: the latest message to this captain it has
             // not answered yet.
@@ -797,7 +812,9 @@ fn talk_title(t: &Talk<'_>) -> String {
 
 /// The talk's headline: the first reply's first sentence, else Dispatch's, else your message.
 fn talk_headline(t: &Talk<'_>) -> String {
-    if let Some((item, d)) = t.replies.first() {
+    // An answered question: the answer, not the acknowledgement that deferred it.
+    let answer = t.replies.iter().rev().find(|(_, d)| Talk::is_answer(d));
+    if let Some((item, d)) = answer.or(t.replies.first()) {
         return headline(if d.text.is_empty() { &item.text } else { &d.text }).0;
     }
     if let Some(i) = t.helm_said().find(|i| !i.text.is_empty()) {
@@ -1075,8 +1092,13 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let people = talk_people(t);
     let waiting = t.waiting();
     let failed = t.failed();
+    let pending = t.pending();
     let (kind, kind_ink) = if failed {
         ("needs a look", k.c.warning.icon)
+    } else if pending.is_some() {
+        ("waiting on crew", k.c.text_faint)
+    } else if t.replies.iter().any(|(_, d)| Talk::is_answer(d)) {
+        ("answered", k.c.text_accent)
     } else if !t.replies.is_empty() {
         ("replied", k.c.text_accent)
     } else if !waiting.is_empty() {
@@ -1151,6 +1173,11 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         }
         if let Some(tag) = view::reply_tag(d) {
             part = part.child(ui::line(text(tag).font(k.ty.small).color(k.c.text_faint)));
+        }
+        if let Some(q) = d.question.as_ref().filter(|q| !q.answered())
+            && pending.is_some_and(|p| std::ptr::eq(p, d))
+        {
+            part = part.child(pending_line(s, k, &ikey, d, q));
         }
         if let Some(error) = &d.error {
             part = part.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
@@ -1237,6 +1264,22 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let body = col().w_full().gap(8.0).child(meta).child(body);
     let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
     col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)
+}
+
+/// Under a reply that deferred to crew: a spinner, who works on it, and how long the question has
+/// been open ("Waiting on board-1 for the answer · 12m").
+fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion) -> El {
+    let threads = if q.thread_ids.is_empty() { "crew".to_string() } else { q.thread_ids.join(", ") };
+    let since = crate::activity::elapsed(Some(&q.asked_at), crate::activity::now_ms());
+    let running = q.thread_ids.iter().any(|id| s.activity_of(id).is_some())
+        || s.captain_digests().iter().any(|c| c.captain_id == d.captain_id && c.captain_thread_state == "running");
+    let mut r = row().key(format!("{key}-pending")).gap(8.0).center_y();
+    if running {
+        r = r.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));
+    }
+    let words =
+        if since.is_empty() { format!("Waiting on {threads} for the answer") } else { format!("Waiting on {threads} for the answer · {since}") };
+    r.child(ui::line(text(words).font(k.ty.small).color(k.c.text_faint)))
 }
 
 /// A talk card's header icons after Reply: Show full reply / less (when a reply is longer than
@@ -2094,14 +2137,55 @@ mod tests {
         assert_eq!(view::route_label(&d), "→ Helm · Dispatch model · 1 image");
     }
 
+    fn question(status: &str) -> serde_json::Value {
+        json!({ "messageId": "m1", "status": status, "text": "which provider?", "askedAt": "2026-11-24T17:30:00Z", "threadIds": ["board-7"] })
+    }
+
+    /// An open question keeps its talk a pending card; the later answer (no `inReplyTo`) joins the
+    /// same talk, which moves below newer ones and is done.
+    #[test]
+    fn a_deferred_answer_joins_its_question() {
+        let mut ack = reply("b", "2026-11-24T17:31:00Z", "board", Some("m1"), "Checking with crew.");
+        ack.details.as_mut().unwrap()["question"] = question("open");
+        let mut answer = reply("e", "2026-11-24T17:50:00Z", "board", None, "Stripe in test mode.");
+        answer.details.as_mut().unwrap()["question"] = question("answered");
+        let pending = [
+            routed("a", "2026-11-24T17:30:00Z", "m1", "board", "which provider?"),
+            ack.clone(),
+            routed("c", "2026-11-24T17:40:00Z", "m2", "docs", "changelog live?"),
+            reply("d", "2026-11-24T17:41:00Z", "docs", Some("m2"), "Yes."),
+        ];
+        let items = feed(&pending);
+        assert_eq!(kinds(&items), ["talk:a+1r+0h", "talk:c+1r+0h"]);
+        let Item::Talk(t) = &items[0] else { panic!() };
+        assert!(t.pending().is_some() && !t.finished(), "waiting on crew: not done");
+        let work = Work::default();
+        assert!(!compact_talks(&items, &work, None, 0).contains("a"), "a pending question keeps its card");
+
+        let mut answered = pending.to_vec();
+        answered.push(answer);
+        let items = feed(&answered);
+        assert_eq!(kinds(&items), ["talk:c+1r+0h", "talk:a+2r+0h"], "the answer brings the question down");
+        let Item::Talk(t) = &items[1] else { panic!() };
+        assert_eq!(t.replies.len(), 2);
+        assert!(t.pending().is_none() && t.finished());
+        assert_eq!(talk_headline(t), "Stripe in test mode.", "a compact row shows the answer");
+    }
+
     /// The whole pane, as the user sees it: the sample scenes draw, the pinned strip holds the
     /// open items (commands too) and closed commands are one-line rows.
     #[test]
     fn the_feed_scenes_draw() {
         use rune::{Env, Runtime};
-        for scene in
-            [crate::sample::feed as fn(&mut App), crate::sample::dispatch, crate::sample::proposed, crate::sample::cards, crate::sample::split]
-        {
+        for scene in [
+            crate::sample::feed as fn(&mut App),
+            crate::sample::dispatch,
+            crate::sample::proposed,
+            crate::sample::cards,
+            crate::sample::split,
+            crate::sample::feed_question,
+            crate::sample::feed_question_answered,
+        ] {
             let mut s = App::default();
             scene(&mut s);
             let mut rt = Runtime::new(s, crate::view::view, (1180.0, 1000.0), Env::new(true, 1.0));

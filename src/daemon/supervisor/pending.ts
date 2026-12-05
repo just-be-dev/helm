@@ -23,6 +23,10 @@ export interface Delivery {
 	source: DeliverySource;
 	/** Correlation id of a user message (captain.send). */
 	messageId?: string;
+	/** A user message: what the user wrote, when `text` wraps it (a new captain's setup note). */
+	shownText?: string;
+	/** A report delivery: the crew threads it reports on (open questions). */
+	reportThreadIds?: string[];
 	/** Images that go with the text (references into the attachment store; DESIGN.md "Images"). */
 	images?: ImageRef[];
 	time: string;

@@ -332,6 +332,44 @@ needs-you item, so the digest stays the one place to look. Other captain turns (
 reports, updating notes) stay out of the thread and only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
 incomplete.
 
+### Open questions
+
+*Built after a user report:* asked "can you see if psychoscript is used in opencode?", a
+captain replied "I'm checking now" and started a crew thread; the real answer came in the turn
+that read the thread's report, a turn no user message started, so Dispatch dropped it (the rule
+above). Now helmd tracks such a message as an **open question**
+(`src/daemon/supervisor/questions.ts`, one `QuestionBook` for all captains, persisted in
+`captains/<id>/questions.json`):
+
+- **Open.** A captain run that answers a user message (`source: "user"` delivery with a
+  `messageId`) and in the same run starts or messages crew (`thread.start` or `thread.send` from
+  the captain's connection, recorded on the run as `crewTouched`) defers its answer. helmd opens
+  a question on the newest such message, with the crew threads it waits on and the reply as its
+  `ack`, and sets `captain.reply.question` (`status: "open"`) on that reply. *Decided:* automatic
+  detection on the tool calls, not on the reply's wording ("I'm checking"): the calls are a fact,
+  wording is a guess. A run that failed opens nothing.
+- **Answer.** A later run of that captain that consumes a report of one of the question's
+  threads (report deliveries carry `reportThreadIds`) and starts or messages no crew itself
+  answers it: its `captain.reply` carries `question.status: "answered"` with the question's
+  `messageId`. A run that defers again (messages crew once more) adds its threads to the
+  question and stays hidden. The captain can also answer explicitly with `answer_user`
+  (`captain.answer`, captain connections only): helmd publishes a `captain.reply` with the text
+  and `question.status: "answered"`. With several open questions `answer_user` needs `messageId`.
+- **Close.** A question is closed, with a `question.closed` event (`reason`), when it is
+  answered, when the captain answers a newer user message directly while none of the question's
+  threads still works (`superseded`; a busy thread keeps it open), or after
+  `QUESTION_TTL_MS` (three days, checked every minute: `expired`).
+- **Dispatch.** A `captain.reply` with `question.status: "answered"` shows like a reply to the
+  user (`HelmReplyDetails.question`; the plain text says what it answers). Other report turns
+  stay hidden as before.
+- **The app** (`app/src/feed.rs`) keeps a talk whose reply opened a question as a card marked
+  "waiting on crew", with a pending line (spinner while a thread or the captain runs, the
+  threads, the time since asking). The answer joins the same card (`question.messageId` stands
+  in for `inReplyTo`), the card moves to the bottom of the feed (its latest activity) and reads
+  "answered"; once done it folds to a row headed by the answer. The browser side panel and its
+  transcript attach the answer to the message it answers the same way; the TUI shows it as a
+  reply.
+
 What the Dispatch model sees later (WP3): routed messages, captain replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
@@ -1948,8 +1986,8 @@ cursor (`sinceEntryId`), not a Helm seq: entry ids are Pi's durable cursors and 
 transcript straight from the session file.
 
 Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `captain.reply`
-(with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, and `error` when the run failed after
-some text), `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
+(with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, `error` when the run failed after
+some text, and `question` for open questions), `question.closed`, `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
 items the change took off the open list),
 `captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
 `daemon.started` (with the threads marked `interrupted`, and those a draining restart paused as
