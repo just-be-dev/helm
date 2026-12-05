@@ -488,6 +488,9 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
             .child(projects_root_view(s, k)),
     );
+    if let Some(archived) = crate::archive::settings_list(s, k) {
+        body = body.child(archived);
+    }
     body = body.child(crate::profiles::profiles_section(s, k));
     body = body.child(
         col()

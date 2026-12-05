@@ -12,6 +12,7 @@
 mod activity;
 mod allowance;
 mod annotate;
+mod archive;
 mod artifacts;
 mod attach;
 mod captain_settings;
@@ -28,6 +29,7 @@ mod lightbox;
 mod links;
 mod markup;
 mod mention;
+mod menus;
 mod needs;
 mod network;
 mod notice;
@@ -199,6 +201,8 @@ const SCENES: &[Scene] = &[
     ("profiles", sample::profiles),
     ("captain-settings", sample::captain_settings),
     ("captain-rename", sample::captain_rename),
+    ("captain-archive", sample::captain_archive),
+    ("settings-archived", sample::settings_archived),
     ("profiles-sub", sample::profiles_sub),
     ("profiles-key", sample::profiles_key),
     ("profiles-empty", sample::profiles_empty),

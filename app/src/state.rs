@@ -195,6 +195,10 @@ pub struct App {
     pub cancel_plan: Option<crate::decide::CancelPlan>,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
     pub markup: crate::markup::Markup,
+    /// The "Archive captain?" confirmation, while open (`archive.rs`).
+    pub archive: Option<crate::archive::ArchiveConfirm>,
+    /// Captains whose `captain.unarchive` is in flight.
+    pub restoring: std::collections::HashSet<String>,
 }
 
 impl Default for App {
@@ -262,6 +266,8 @@ impl Default for App {
             tasks: Default::default(),
             cancel_plan: None,
             markup: Default::default(),
+            archive: None,
+            restoring: Default::default(),
         }
     }
 }
@@ -429,6 +435,12 @@ impl App {
         }
         if event.kind == "captain.changed" {
             self.refresh_roster();
+            // Archived elsewhere (the TUI, Dispatch): its views close here too.
+            if event.change.as_deref() == Some("archived")
+                && let Some(id) = event.captain_id.clone()
+            {
+                self.captain_archived(&id);
+            }
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();

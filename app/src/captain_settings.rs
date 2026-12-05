@@ -388,6 +388,7 @@ pub fn pane(s: &App, k: &Kit, id: &str) -> El {
         facts = facts.child(fact(k, "drive", &d.drive_path, Some(d.drive_path.clone())));
     }
     body = body.child(facts);
+    body = body.child(crate::archive::settings_button(s, k, id));
     col()
         .key("captain-settings-scroll")
         .w_full()

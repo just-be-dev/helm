@@ -733,6 +733,8 @@ pub struct HelmEvent {
     pub time: String,
     pub captain_id: Option<String>,
     pub thread_id: Option<String>,
+    /// `captain.changed`: created, updated, archived, unarchived or deleted.
+    pub change: Option<String>,
     /// `dev.reload`: how far applying new code got.
     pub phase: Option<String>,
     /// `dev.reload`: one line for people.
