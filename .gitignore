@@ -3,3 +3,6 @@ dist/
 .DS_Store
 *.log
 .helm-test/
+
+# oracle-gaps temp workspaces
+.oracle-gaps-*/
