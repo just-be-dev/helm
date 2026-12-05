@@ -78,7 +78,7 @@ run = "vitest run --config vitest.oracle.config.ts"
 
 [tasks."oracles:gaps"]
 description = "Gap check over the oracle tests: mutates the owned code and reports what no oracle kills"
-run = "oracle-gaps --package . --config vitest.oracle.config.ts --source ${ORACLE_SOURCES:-src/extension/dispatch/split.ts,src/daemon/supervisor/tasks.ts,src/browser/context-block.ts}"
+run = "oracle-gaps --package . --config vitest.oracle.config.ts --pool forks --source ${ORACLE_SOURCES:-src/extension/dispatch/split.ts,src/daemon/supervisor/tasks.ts,src/browser/context-block.ts,src/protocol/tasks.ts,src/store/decision-blocks.ts}"
 
 [tasks."test:live"]
 description = "Live end-to-end test against the real pi (makes a few cheap Anthropic calls)"

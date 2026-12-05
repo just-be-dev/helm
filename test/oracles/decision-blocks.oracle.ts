@@ -23,7 +23,8 @@ example blocks inside code fences are not live. Law *ranges*: each block's UTF-8
 and `line` is the 1-based line of `::decision`. Law *refusals*: a block broken in one of the ways
 the parser documents (no id, an unknown prop, a tab indent, a duplicate option key, two
 recommended options, a settled list of two non-options (one answer for text), an unclosed quote, a `{…}` map, a missing
-label, a nested block, a missing `::`) gives at least one error naming a line inside the block,
+label, a nested block, a missing `::`, and the rest of `BREAKS`: one per error the parser
+names) gives at least one error naming a line inside the block,
 and the block is not returned; the other blocks still are. Authority: the module doc of
 `src/store/decision-blocks.ts` ("a small subset of YAML … Anything else is an error naming its
 line", "Fence lines inside code blocks are ignored"), and `DecisionBlock`'s field docs in
@@ -35,8 +36,8 @@ examples around them), each a spec of id, question, type, options, default, sett
 plus how each value is written; `render` writes the document. Values come from a pool that holds
 the characters the subset treats specially (`#`, `:`, quotes, brackets, `true`, non-ASCII).
 
-Limits: no limits are tested (50 blocks, 20 options, long questions); no `{id="…"}` form; one
-breakage per refusal history.
+Limits: the 50-block document limit is not tested, nor the over-long label, why and default
+(which the parser cuts, not refuses); no `{id="…"}` form; one breakage per refusal history.
 */
 
 import { type Observation, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -379,10 +380,21 @@ interface Parsed {
 	errors: string[];
 	/** Each block's bytes start..end, decoded. */
 	slices: string[];
+	/** The parser threw (it never should: errors are its answer). */
+	threw?: string;
 }
 
+const threw = (got: Parsed, law: string) =>
+	violation("parse", `the parser threw: ${got.threw}`, law, { actual: got.threw, expected: "a result" });
+
 function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => void): void {
-	const result = parseDecisionBlocks(plan.text);
+	let result: ReturnType<typeof parseDecisionBlocks>;
+	try {
+		result = parseDecisionBlocks(plan.text);
+	} catch (error) {
+		observe("parse", { blocks: [], errors: [], slices: [], threw: String(error) } satisfies Parsed);
+		return;
+	}
 	const bytes = Buffer.from(plan.text, "utf8");
 	observe("parse", {
 		blocks: result.blocks,
@@ -409,6 +421,7 @@ const strip = (b: DecisionBlock) => {
 
 function checkRoundTrip(plan: Plan, obs: ReadonlyArray<Observation>) {
 	const got = parsedOf(obs);
+	if (got.threw) return threw(got, "round trip");
 	if (got.errors.length > 0)
 		return violation("parse", `errors: ${got.errors.join("; ")}`, "round trip", { actual: got.errors, expected: [] });
 	const actual = got.blocks.map(strip);
@@ -419,6 +432,7 @@ function checkRoundTrip(plan: Plan, obs: ReadonlyArray<Observation>) {
 
 function checkRanges(plan: Plan, obs: ReadonlyArray<Observation>) {
 	const got = parsedOf(obs);
+	if (got.threw) return threw(got, "ranges");
 	if (got.errors.length > 0 || got.blocks.length !== plan.ranges.length) return pass; // the round trip law's case
 	for (const [i, r] of plan.ranges.entries()) {
 		const b = got.blocks[i]!;
@@ -434,6 +448,7 @@ function checkRanges(plan: Plan, obs: ReadonlyArray<Observation>) {
 function checkRefusal(plan: Plan, obs: ReadonlyArray<Observation>) {
 	const got = parsedOf(obs);
 	const broken = plan.broken!;
+	if (got.threw) return threw(got, "refusals");
 	const inside = got.errors.filter((e) => {
 		const m = /^line (\d+):/.exec(e);
 		// An unclosed block is reported where the next one opens, naming the unclosed one's line.
@@ -444,15 +459,17 @@ function checkRefusal(plan: Plan, obs: ReadonlyArray<Observation>) {
 			actual: got.errors,
 			expected: `an error naming a line in ${broken.from}–${broken.to}`,
 		});
-	if (got.blocks.some((b) => b.id === broken.id))
+	// A duplicate id keeps the first block and refuses the second.
+	if (got.blocks.filter((b) => b.id === broken.id).length > (broken.how === "a duplicate id" ? 1 : 0))
 		return violation("parse", `${broken.how}: block ${broken.id} returned`, "refusals", {
 			actual: got.blocks.map((b) => b.id),
 			expected: `no block ${broken.id}`,
 		});
-	// A missing `::` swallows the rest of the document, so later blocks may go with it.
-	if (broken.how !== "no closing ::") {
-		// The inner block of "a nested block" may parse on its own (the outer one ends before it).
-		const ids = got.blocks.map((b) => b.id).filter((id) => id !== "nested");
+	// A missing `::` or props fence swallows the rest of the document, so later blocks may go with it.
+	if (broken.how !== "no closing ::" && broken.how !== "an unclosed props block") {
+		// The inner block of "a nested block" may parse on its own (the outer one ends before it);
+		// the first copy of "a duplicate id" is kept.
+		const ids = got.blocks.map((b) => b.id).filter((id) => id !== "nested" && id !== broken.id);
 		const want = plan.blocks.map((b) => b.id);
 		if (JSON.stringify(ids) !== JSON.stringify(want))
 			return violation("parse", `${broken.how}: the other blocks are ${ids.join(", ")}`, "refusals", {
@@ -471,13 +488,57 @@ const insertProp = (lines: string[], prop: string) => {
 	return [...lines.slice(0, at), prop, ...lines.slice(at)];
 };
 
+/** Replace the props body (between the fences) with `props`. */
+const withProps = (lines: string[], props: string) => {
+	const from = propsAt(lines);
+	const to = lines.indexOf("```", from + 1);
+	return [...lines.slice(0, from + 1), ...props.split("\n"), ...lines.slice(to)];
+};
+const ONE = "options:\n  - key: a\n    label: A";
+const many = (n: number) =>
+	`options:\n${Array.from({ length: n }, (_, i) => `  - key: k${i}\n    label: L${i}`).join("\n")}`;
+
 const BREAKS: Record<string, (lines: string[], id: string) => string[]> = {
 	"no id": (l) => ["::decision", ...l.slice(1)],
+	"an id with a dot": (l, id) => [`::decision{#${id}.x}`, ...l.slice(1)],
+	"a 65-character id": (l) => [`::decision{#${"a".repeat(65)}}`, ...l.slice(1)],
+	"a duplicate id": (l) => [...l, "", ...l],
+	"no question": (l) => [l[0]!, ...l.slice(propsAt(l))],
+	"a question over 2000 characters": (l) => [l[0]!, "q".repeat(2001), ...l.slice(propsAt(l))],
+	"text after the props": (l) => [...l.slice(0, -1), "more text", "::"],
+	"two props blocks": (l) => [...l.slice(0, -1), "```yaml [props]", "type: text", "```", "::"],
+	"an unclosed props block": (l) => l.filter((x, i) => !(x === "```" && i > propsAt(l))),
 	"an unknown prop": (l) => insertProp(l, "colour: red"),
+	"a prop given twice": (l) => insertProp(l, "optional: true\noptional: false"),
 	"a tab indent": (l) => insertProp(l, "\ttype: choose"),
+	"an indented top-level key": (l) => withProps(l, ` type: choose\n${ONE}`),
+	"a line with no colon": (l) => withProps(l, `type choose\n${ONE}`),
 	"a {…} map": (l) => insertProp(l, "default: {a: 1}"),
 	"an unclosed quote": (l) => insertProp(l, 'default: "open'),
+	"an unclosed single quote": (l) => withProps(l, `${ONE}\n    why: 'open`),
+	"text after a double-quoted value": (l) => withProps(l, `${ONE}\n    why: "x" y`),
+	"text after a single-quoted value": (l) => withProps(l, `${ONE}\n    why: 'x' y`),
 	"a bad escape": (l) => insertProp(l, 'default: "a\\qb"'),
+	"a plain value starting with &": (l) => withProps(l, `${ONE}\n    why: &x`),
+	"a plain value holding ': '": (l) => withProps(l, `${ONE}\n    why: a: b`),
+	"a key with no value": (l) => withProps(l, "options:\n  - key:\n    label: A"),
+	"list items out of line": (l) => withProps(l, `${ONE}\n   - key: b\n    label: B`),
+	"an empty list item": (l) => withProps(l, `options:\n  -\n  - key: b\n    label: B`),
+	"an unclosed flow list": (l) => withProps(l, `${ONE}\nsettled: [a`),
+	"text after a flow list": (l) => withProps(l, `${ONE}\nsettled: [a] x`),
+	"an unknown type": (l) => withProps(l, `type: pick\n${ONE}`),
+	"a choose with no options": (l) => withProps(l, "type: choose"),
+	"options as a scalar": (l) => withProps(l, "options: a"),
+	"empty options": (l) => withProps(l, "options: []"),
+	"21 options": (l) => withProps(l, many(21)),
+	"an option key with a space": (l) => withProps(l, "options:\n  - key: a b\n    label: A"),
+	"an unknown option key": (l) => withProps(l, `${ONE}\n    colour: red`),
+	"recommended not a boolean": (l) => withProps(l, `${ONE}\n    recommended: yes`),
+	"optional not a boolean": (l) => withProps(l, `${ONE}\noptional: yes`),
+	"options on a text decision": (l) => withProps(l, `type: text\n${ONE}`),
+	"a text decision settled with a list": (l) => withProps(l, "type: text\nsettled: [a, b]"),
+	"a default on a choose": (l) => withProps(l, `${ONE}\ndefault: a`),
+	"a choose settled with two keys": (l) => withProps(l, `${many(2)}\nsettled: [k0, k1]`),
 	"a nested block": (l) => [...l.slice(0, 2), "::decision{#nested}", ...l.slice(2)],
 	"no closing ::": (l) => l.slice(0, -1),
 	"no props": (l) => l.filter((_, i) => i < propsAt(l) || i === l.length - 1),
