@@ -78,8 +78,8 @@ interface BlockSpec {
 	blankBeforeProps: boolean;
 	commentLines: boolean;
 }
-/** `flow+comment`: a flow list followed by a comment that holds brackets. */
-type SettledStyle = "flow" | "flow+comment" | "block" | "scalar";
+/** `flow+comment`: a flow list followed by a comment that holds brackets; `flow+quoted`: its items quoted. */
+type SettledStyle = "flow" | "flow+comment" | "flow+quoted" | "block" | "scalar";
 type Segment = { kind: "prose"; text: string } | { kind: "example" } | { kind: "block"; spec: BlockSpec };
 interface History {
 	segments: Segment[];
@@ -140,7 +140,7 @@ const blockArb = fc.record({
 		fc.record({
 			keys: fc.array(fc.nat(3), { minLength: 1, maxLength: 2 }),
 			text: fc.constantFrom(...VALUES),
-			style: fc.constantFrom<SettledStyle>("flow", "flow+comment", "block", "scalar"),
+			style: fc.constantFrom<SettledStyle>("flow", "flow+comment", "flow+quoted", "block", "scalar"),
 		}),
 		{ nil: undefined },
 	),
@@ -286,6 +286,8 @@ function resolveBlock(spec: BlockSpec, n: number, states: Set<string>) {
 		states.add(`settled ${s.style}`);
 		if (s.style === "block" && type !== "text") props.push("settled:", ...values.map((v) => `  - ${v}`));
 		else if (s.style === "flow" && type !== "text") props.push(`settled: [${values.join(", ")}]`);
+		else if (s.style === "flow+quoted" && type !== "text")
+			props.push(`settled: [${values.map((v, i) => (i % 2 ? `'${v}'` : `"${v}"`)).join(", ")}]`);
 		else if (s.style === "flow+comment" && type !== "text")
 			props.push(`settled: [${values.join(", ")}] # not [${options[0]!.key}] yet`);
 		else if (type === "text")
@@ -539,6 +541,9 @@ const BREAKS: Record<string, (lines: string[], id: string) => string[]> = {
 	"a text decision settled with a list": (l) => withProps(l, "type: text\nsettled: [a, b]"),
 	"a default on a choose": (l) => withProps(l, `${ONE}\ndefault: a`),
 	"a choose settled with two keys": (l) => withProps(l, `${many(2)}\nsettled: [k0, k1]`),
+	"a list mixing values and maps": (l) => withProps(l, `type: multi\n${ONE}\nsettled:\n  - a\n  - key: b`),
+	"a list item holding a list": (l) => withProps(l, `type: multi\n${ONE}\nsettled:\n  - [a]`),
+	"a scalar prop given a list": (l) => withProps(l, `type: [text]\n${ONE}`),
 	"a nested block": (l) => [...l.slice(0, 2), "::decision{#nested}", ...l.slice(2)],
 	"no closing ::": (l) => l.slice(0, -1),
 	"no props": (l) => l.filter((_, i) => i < propsAt(l) || i === l.length - 1),
@@ -603,6 +608,7 @@ const roundTripStates = [
 	"label first",
 	"settled flow",
 	"settled flow+comment",
+	"settled flow+quoted",
 	"settled block",
 	"settled scalar",
 	"type choose",
@@ -659,7 +665,7 @@ const roundTripHistories = {
 			enters: [
 				"type multi",
 				"type text",
-				"settled block",
+				"settled flow+quoted",
 				"settled scalar",
 				"fenced example",
 				"crlf",
@@ -677,7 +683,7 @@ const roundTripHistories = {
 								type: "multi",
 								fenceInQuestion: true,
 								options: [opt(W("x", "plain")), opt(W("[bracketed] text", "plain"))],
-								settled: { keys: [0, 1], text: "x", style: "block" },
+								settled: { keys: [0, 1], text: "x", style: "flow+quoted" },
 							}),
 						},
 						{ kind: "example" },
@@ -717,12 +723,12 @@ const roundTripHistories = {
 		},
 		{
 			name: "a block at the end without a newline",
-			enters: ["block at end, no newline", "type choose"],
+			enters: ["block at end, no newline", "type choose", "settled block"],
 			build: (): History =>
 				doc(
 					[
 						{ kind: "prose", text: "Some prose before." },
-						{ kind: "block", spec: spec({}) },
+						{ kind: "block", spec: spec({ settled: { keys: [0], text: "x", style: "block" } }) },
 					],
 					false,
 					false,
