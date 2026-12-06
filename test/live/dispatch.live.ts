@@ -13,7 +13,7 @@
 
 import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { extensionEntryPath } from "../../src/client/index.ts";
@@ -60,6 +60,9 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, inspector, e2e tests", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
+		// No classifiers: the defaults resolve through the user's Pi credentials (a Cloudflare login
+		// reaches clef), and a local classifier would route the message before the Dispatch model sees it.
+		writeFileSync(join(home, "config.json"), JSON.stringify({ router: { classifiers: [] } }));
 		daemon = await startDaemon({
 			home,
 			env: testEnv(home),
