@@ -15,6 +15,7 @@ import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
+import { migrateAgents } from "../store/migrate-agents.ts";
 import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
@@ -138,6 +139,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		} catch (error) {
 			log.warn(`profiles: moving the old charters directory failed: ${(error as Error).message}`);
 		}
+		// captains/ → agents/ (docs/design/agents-rename.md, section 4). A failure stops the start:
+		// the marker lets the next start resume, and guessing on a half-moved home could lose state.
+		const migrated = migrateAgents(paths.home, { log: (line) => log.info(line) });
+		if (migrated.ran.length > 0) log.info(`agents rename: done (${migrated.ran.join(", ")})`);
 		const store = new HelmStore(paths);
 		for (const issue of store.loadIssues) log.warn(`could not read ${issue.path}: ${issue.error}`);
 		const events = new EventLog(paths.events);

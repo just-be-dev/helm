@@ -33,6 +33,7 @@ import {
 	type RoutingSuggestionRecord,
 } from "../../protocol/model.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
+import { captainThreadId } from "../../store/store.ts";
 import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
@@ -613,7 +614,7 @@ export class Dispatch {
 			if (!isHelmError(error, ErrorCode.PiError)) throw error;
 			result = {
 				captainId: req.captainId,
-				threadId: `${req.captainId}-captain`,
+				threadId: captainThreadId(req.captainId),
 				messageId: req.messageId,
 				delivery: "waiting",
 				kept: errorText(error),

@@ -4,7 +4,7 @@
  * - On every run (`before_agent_start`), the system prompt gets: who this thread works for and
  *   that its final message is the captain's report (`helm_crew`), its original task
  *   (`crew_task`, only once a compaction dropped the first message that carries it, so it is not
- *   sent twice), and the captain's CREW.md (`crew_rules`), re-read each time. Pi only sends a
+ *   sent twice), and the captain's THREADS.md (`crew_rules`), re-read each time. Pi only sends a
  *   section again when it changed.
  * - Skills matching `pi.crewExcludeSkills` leave the prompt (tools: helmd passes
  *   `pi.crewExcludeTools` to Pi as `--exclude-tools`).
@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CREW_EXCLUDE_SKILLS, matchesNamePattern } from "../../protocol/config.ts";
 import { readText } from "../../store/fs.ts";
+import { LEGACY_THREADS_MD, THREADS_MD } from "../../store/migrate-agents.ts";
 import { loadSelf } from "../captain/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
@@ -67,8 +68,13 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		if (task && !taskInContext(task, prompt, entries)) sections[CREW_TASK_SECTION] = buildCrewTaskSection(task);
 		else delete sections[CREW_TASK_SECTION];
 
-		const crewPath = join(self.drivePath, "CREW.md");
-		const crewMd = readText(crewPath);
+		// THREADS.md; CREW.md in a Drive from before the agents rename (one release).
+		let crewPath = join(self.drivePath, THREADS_MD);
+		let crewMd = readText(crewPath);
+		if (crewMd === undefined) {
+			crewPath = join(self.drivePath, LEGACY_THREADS_MD);
+			crewMd = readText(crewPath);
+		}
 		if (crewMd?.trim()) sections[CREW_RULES_SECTION] = buildCrewRulesSection(crewMd, crewPath);
 		else delete sections[CREW_RULES_SECTION];
 	});

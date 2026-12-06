@@ -32,7 +32,7 @@ describe("supervisor: artifacts and output files", () => {
 	async function setup(respond?: ConstructorParameters<typeof FakePiWorld>[0]) {
 		h = await boot(home, { world: new FakePiWorld(respond) });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Doc", task: "write" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
 		return { h, crewId: thread.id };
@@ -109,11 +109,11 @@ describe("supervisor: artifacts and output files", () => {
 
 	it("captains publish as their own thread; images come from a path", async () => {
 		const { h } = await setup();
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		const file = join(home, "shot.png");
 		writeFileSync(file, png(8, 6));
 		const r = await captain.request("artifact.publish", { title: "Screenshot", kind: "image", path: file });
-		assert.equal(r.artifact.threadId, "board-captain");
+		assert.equal(r.artifact.threadId, "board-agent");
 		assert.equal(r.version.mimeType, "image/png");
 		await assert.rejects(
 			captain.request("artifact.publish", { title: "x", kind: "image" }),
@@ -136,10 +136,10 @@ describe("supervisor: artifacts and output files", () => {
 			forbidden,
 		);
 		await assert.rejects(
-			crew.request("artifact.publish", { threadId: "board-captain", title: "x", kind: "markdown", body: "x" }),
+			crew.request("artifact.publish", { threadId: "board-agent", title: "x", kind: "markdown", body: "x" }),
 			forbidden,
 		);
-		await assert.rejects(crew.request("output.add", { threadId: "board-captain", path: join(home, "x") }), forbidden);
+		await assert.rejects(crew.request("output.add", { threadId: "board-agent", path: join(home, "x") }), forbidden);
 		await assert.rejects(h.client.request("output.list", {}), (e) => code(e) === ErrorCode.InvalidParams);
 	});
 
@@ -178,8 +178,8 @@ describe("supervisor: artifacts and output files", () => {
 		});
 		const harness = h;
 		await harness.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => harness.supervisor.thread("board-captain").state === "idle");
-		const captain = await harness.child("captain", "board-captain");
+		await waitFor(() => harness.supervisor.thread("board-agent").state === "idle");
+		const captain = await harness.child("captain", "board-agent");
 		const page = await captain.request("artifact.publish", { title: "Dash", kind: "html", body: "<h1>Hi</h1>" });
 		const ev = await harness.event("artifact.preview", (e) => e.artifactId === page.artifact.id);
 		assert.equal(ev.version, 1);

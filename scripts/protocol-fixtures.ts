@@ -96,9 +96,11 @@ const config = readJson(join(home, "config.json"));
 if (config !== undefined) add("config", config);
 add("event", ...readJsonl(join(home, "events.jsonl")));
 add("routing", ...readJsonl(join(home, "routing.jsonl")));
-for (const id of existsSync(join(home, "captains")) ? readdirSync(join(home, "captains")) : []) {
-	const at = (p: string) => join(home, "captains", id, p);
-	const captain = readJson(at("captain.json"));
+// agents/ and agent.json; captains/ and captain.json in a home from before the agents rename.
+const agentsDir = existsSync(join(home, "agents")) ? "agents" : "captains";
+for (const id of existsSync(join(home, agentsDir)) ? readdirSync(join(home, agentsDir)) : []) {
+	const at = (p: string) => join(home, agentsDir, id, p);
+	const captain = readJson(existsSync(at("agent.json")) ? at("agent.json") : at("captain.json"));
 	if (captain === undefined) continue;
 	add("captain", captain);
 	const digest = readJson(at("drive/digest.json"));

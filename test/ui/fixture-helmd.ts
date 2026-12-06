@@ -48,7 +48,7 @@ function world(): FixtureWorld {
 	const transcripts: Record<string, TranscriptItem[]> = {};
 	for (const c of captains) {
 		threads.push(
-			thread(`${c.captainId}-captain`, c.captainId, "captain", c.captainThreadState, {
+			thread(`${c.captainId}-agent`, c.captainId, "captain", c.captainThreadState, {
 				lastReply: `Updated the digest for ${c.name}.`,
 				updatedAt: iso(3),
 			}),
@@ -85,7 +85,7 @@ function world(): FixtureWorld {
 			updatedAt: iso(12),
 		}),
 	);
-	transcripts["board-captain"] = transcript(
+	transcripts["board-agent"] = transcript(
 		"You own the board app: inspector, e2e, release.",
 		"Started board-1 on the flake; asked you about merging #41.",
 	);

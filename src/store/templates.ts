@@ -7,14 +7,14 @@ import { readFileSync } from "node:fs";
 import { formatModelRef } from "../protocol/config.ts";
 import type { Captain } from "../protocol/model.ts";
 
-export const DRIVE_TEMPLATE_FILES = ["AGENTS.md", "CREW.md", "NOTES.md"] as const;
+export const DRIVE_TEMPLATE_FILES = ["AGENTS.md", "THREADS.md", "NOTES.md"] as const;
 export type DriveTemplateFile = (typeof DRIVE_TEMPLATE_FILES)[number];
 
 const TEMPLATE_DIR = new URL("../extension/captain/templates/", import.meta.url);
 
 const FALLBACK: Record<DriveTemplateFile, string> = {
 	"AGENTS.md": "# {{name}}: captain rules\n\nPurpose: {{purpose}}\n",
-	"CREW.md": "# Crew rules for {{name}}\n",
+	"THREADS.md": "# Crew rules for {{name}}\n",
 	"NOTES.md": "# {{name}}: notes\n",
 };
 
@@ -48,7 +48,7 @@ export function renderDriveTemplates(captain: Captain): Record<DriveTemplateFile
 	const vars = templateVariables(captain);
 	return {
 		"AGENTS.md": fillTemplate(readDriveTemplate("AGENTS.md"), vars),
-		"CREW.md": fillTemplate(readDriveTemplate("CREW.md"), vars),
+		"THREADS.md": fillTemplate(readDriveTemplate("THREADS.md"), vars),
 		"NOTES.md": fillTemplate(readDriveTemplate("NOTES.md"), vars),
 	};
 }

@@ -19,7 +19,7 @@ import { boot, type Harness } from "../supervisor/harness.ts";
 
 const userTexts = (h: Harness, captainId: string): string[] =>
 	h.world
-		.history(h.ctx.store.sessionFileFor(captainId, `${captainId}-captain`))
+		.history(h.ctx.store.sessionFileFor(captainId, `${captainId}-agent`))
 		.filter((item) => item.role === "user")
 		.map((item) => item.text);
 
@@ -52,13 +52,13 @@ describe("review: messages and state", () => {
 		await h.client.request("routing.correct", { messageId: "u1", toCaptainId: "warp" });
 		await h.event("captain.reply", (e) => e.captainId === "warp" && e.inReplyTo === "u1");
 		await waitFor(() => userTexts(h as Harness, "board").some((t) => t.startsWith("[helm] The user moved")));
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		// The user changes their mind: back to Board.
 		const back = await h.client.request("routing.correct", { messageId: "u1", toCaptainId: "board" });
 		// Board was told "It was not for you ... do not reply about it"; it must get the message again.
 		assert.notEqual(back.send?.duplicate, true, "helmd treated the move back as a duplicate and delivered nothing");
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const texts = userTexts(h, "board");
 		const lastMoved = texts.findLastIndex((t) => t.startsWith("[helm] The user moved"));
 		const lastOriginal = texts.findLastIndex((t) => t.includes("fix the flaky test") && !t.startsWith("[helm]"));
@@ -74,7 +74,7 @@ describe("review: messages and state", () => {
 		h = h1;
 		await h1.client.request("captain.create", { name: "Board", purpose: "p" });
 		await waitFor(() => h1.eventsOf("captain.reply").length === 1);
-		await waitFor(() => h1.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h1.supervisor.thread("board-agent").state === "idle");
 		world1.respond = ({ text }) => ({ text: `answer: ${text}`, delayMs: 10_000 });
 		const sent = await h1.client.request("captain.send", {
 			captainId: "board",
@@ -89,7 +89,7 @@ describe("review: messages and state", () => {
 		const world2 = new FakePiWorld({ respond: ({ text }) => `resumed: ${text.slice(0, 40)}` });
 		const h2 = await boot(home, { world: world2 });
 		h = h2;
-		const started = await h2.event("daemon.started", (e) => e.interrupted.includes("board-captain"), 5000);
+		const started = await h2.event("daemon.started", (e) => e.interrupted.includes("board-agent"), 5000);
 		const reply = await h2.event("captain.reply", (e) => e.captainId === "board" && e.seq > started.seq, 5000);
 		assert.equal(
 			reply.inReplyToUser,
@@ -142,9 +142,9 @@ describe("review: messages and state", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, plugin: { sessionInUse: async () => false } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		// helmd stops while `helm open` holds the thread; the CLI never reclaims it.
-		h.ctx.store.updateThread("board-captain", { heldBy: "helm open (pid 99999)" });
+		h.ctx.store.updateThread("board-agent", { heldBy: "helm open (pid 99999)" });
 		await h.close();
 		h = undefined;
 
@@ -156,11 +156,8 @@ describe("review: messages and state", () => {
 			messageId: "h1",
 		});
 		const reply = await h2.event("captain.reply", (e) => e.inReplyTo === "h1", 3000).catch(() => undefined);
-		assert.ok(
-			reply,
-			`message stuck: delivery=${sent.delivery}, heldBy=${h2.supervisor.thread("board-captain").heldBy}`,
-		);
-		assert.equal(h2.supervisor.thread("board-captain").heldBy, undefined);
+		assert.ok(reply, `message stuck: delivery=${sent.delivery}, heldBy=${h2.supervisor.thread("board-agent").heldBy}`);
+		assert.equal(h2.supervisor.thread("board-agent").heldBy, undefined);
 	});
 
 	it("a hold whose holder connection closed is taken back only after the session file is free", async () => {
@@ -176,14 +173,14 @@ describe("review: messages and state", () => {
 		});
 		const hh = h;
 		await hh.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => hh.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => hh.supervisor.thread("board-agent").state === "idle");
 		const holder = await HelmClient.connect({
 			socketPath: hh.daemon.paths.socket,
 			hello: { role: "cli" },
 			reconnect: false,
 		});
 		hh.clients.push(holder);
-		const released = await holder.request("thread.release", { threadId: "board-captain", heldBy: "helm open (pid 1)" });
+		const released = await holder.request("thread.release", { threadId: "board-agent", heldBy: "helm open (pid 1)" });
 		assert.equal(
 			(await hh.client.request("captain.send", { captainId: "board", text: "hi", messageId: "w1" })).delivery,
 			"waiting",
@@ -196,13 +193,13 @@ describe("review: messages and state", () => {
 		await holder.close();
 		await waitFor(() => checked.length >= 1);
 		assert.deepEqual(checked, [released.sessionFile]);
-		assert.equal(hh.supervisor.thread("board-captain").heldBy, "helm open (pid 1)");
+		assert.equal(hh.supervisor.thread("board-agent").heldBy, "helm open (pid 1)");
 		assert.equal(hh.eventsOf("captain.reply").filter((e) => e.inReplyTo === "w1").length, 0);
 
 		// Pi exits: the next check takes the thread back and the waiting message runs.
 		inUse = false;
 		await hh.event("captain.reply", (e) => e.inReplyTo === "w1", 5000);
-		assert.equal(hh.supervisor.thread("board-captain").heldBy, undefined);
+		assert.equal(hh.supervisor.thread("board-agent").heldBy, undefined);
 	});
 
 	it("a holder that reclaims normally is not checked after it disconnects", async () => {
@@ -214,15 +211,15 @@ describe("review: messages and state", () => {
 		h = await boot(home, { plugin: { sessionInUse } });
 		const hh = h;
 		await hh.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => hh.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => hh.supervisor.thread("board-agent").state === "idle");
 		const holder = await HelmClient.connect({
 			socketPath: hh.daemon.paths.socket,
 			hello: { role: "cli" },
 			reconnect: false,
 		});
 		hh.clients.push(holder);
-		await holder.request("thread.release", { threadId: "board-captain", heldBy: "helm open (pid 2)" });
-		await holder.request("thread.reclaim", { threadId: "board-captain" });
+		await holder.request("thread.release", { threadId: "board-agent", heldBy: "helm open (pid 2)" });
+		await holder.request("thread.reclaim", { threadId: "board-agent" });
 		await holder.close();
 		await new Promise((r) => setTimeout(r, 50));
 		assert.deepEqual(checked, []);

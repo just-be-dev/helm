@@ -85,11 +85,11 @@ describe("daemon.restart", () => {
 
 	it("waits for idle, shows the pending restart in status, and can be cancelled", async () => {
 		const d = await start();
-		let busy = ["board-captain"];
+		let busy = ["board-agent"];
 		d.ctx.lifecycle.addBusyCheck("test", () => busy);
 		const first = await client!.request("daemon.restart", { whenIdle: true, reason: "new code" });
 		assert.equal(first.restarting, false);
-		assert.deepEqual(first.pending?.waitingFor, ["board-captain"]);
+		assert.deepEqual(first.pending?.waitingFor, ["board-agent"]);
 		const status = await client!.request("status", {});
 		assert.equal(status.daemon.pendingRestart?.reason, "new code");
 		assert.deepEqual((await client!.request("daemon.restart", { cancel: true })).cancelled, true);
@@ -149,24 +149,24 @@ describe("supervisor: busy threads and recycling", () => {
 		await h.client.request("captain.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
 		await h.event("captain.reply", (e) => e.captainId === "mob");
 		await waitFor(() => h!.supervisor.busyThreads().length === 0);
-		assert.ok(h.supervisor.hasProcess("board-captain") && h.supervisor.hasProcess("mob-captain"));
+		assert.ok(h.supervisor.hasProcess("board-agent") && h.supervisor.hasProcess("mob-agent"));
 
 		await h.client.request("captain.send", { captainId: "board", text: "work" });
-		await waitFor(() => h!.ctx.lifecycle.busy().includes("board-captain"));
-		assert.deepEqual(h.ctx.lifecycle.busy(), ["board-captain"]);
+		await waitFor(() => h!.ctx.lifecycle.busy().includes("board-agent"));
+		assert.deepEqual(h.ctx.lifecycle.busy(), ["board-agent"]);
 
 		h.ctx.lifecycle.recycle("test");
 		// The idle captain stops now; the busy one keeps running.
-		await waitFor(() => !h!.supervisor.hasProcess("mob-captain"));
-		assert.ok(h.supervisor.hasProcess("board-captain"));
+		await waitFor(() => !h!.supervisor.hasProcess("mob-agent"));
+		assert.ok(h.supervisor.hasProcess("board-agent"));
 		hold.resolve();
 		await h.event("captain.reply", (e) => e.captainId === "board" && e.text === "ok: work");
 		// ...and stops as soon as its turn is over, not after limits.idleStopSeconds.
-		await waitFor(() => !h!.supervisor.hasProcess("board-captain"));
+		await waitFor(() => !h!.supervisor.hasProcess("board-agent"));
 		// A message starts it again (on the new code).
 		await h.client.request("captain.send", { captainId: "board", text: "again" });
 		await h.event("captain.reply", (e) => e.text === "ok: again");
-		const state = h.ctx.store.getThread("board-captain")?.state;
+		const state = h.ctx.store.getThread("board-agent")?.state;
 		assert.equal(state, "idle");
 	});
 });

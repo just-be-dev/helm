@@ -13,6 +13,7 @@ import { appendFileSync, closeSync, fstatSync, openSync, readSync } from "node:f
 import { dirname } from "node:path";
 import type { RoutingRecord } from "../protocol/model.ts";
 import { ensureDir, isNotFound, readText } from "./fs.ts";
+import { LegacyIds } from "./migrate-agents.ts";
 import { type CompactLimits, compactJsonl, fileSize, ROUTING_LIMITS } from "./rotate.ts";
 
 export class RoutingLog {
@@ -54,7 +55,9 @@ export class RoutingLog {
 		for (const line of text.split("\n")) {
 			if (line.length === 0) continue;
 			try {
-				const record = JSON.parse(line) as RoutingRecord;
+				let record = JSON.parse(line) as RoutingRecord;
+				// Lines from before the agents rename name an agent's own thread `<id>-captain`.
+				if (LegacyIds.mayHold(line)) record = new LegacyIds(dirname(this.path)).upgrade(record);
 				if (!kind || record.kind === kind) records.push(record);
 			} catch {
 				// skip a torn line

@@ -29,7 +29,9 @@ import { appendFileSync, closeSync, openSync, readdirSync, readFileSync, readSyn
 import { join, relative } from "node:path";
 import { USAGE_BILLING, type UsageBilling } from "../../protocol/usage.ts";
 import { isNotFound, writeFileAtomic } from "../../store/fs.ts";
+import { LegacyIds } from "../../store/migrate-agents.ts";
 import type { HelmPaths } from "../../store/paths.ts";
+import { isCaptainThreadId } from "../../store/store.ts";
 import { archivePath } from "../../store/rotate.ts";
 import {
 	parseLines,
@@ -155,7 +157,7 @@ function listJsonl(dir: string): string[] {
 }
 
 export interface LedgerOptions {
-	/** Role of a thread id (captain or crew), from the store. Default: `-captain` suffix → captain. */
+	/** Role of a thread id (captain or crew), from the store. Default: `-agent` (or `-captain`) suffix → captain. */
 	threadRole?: (captainId: string, threadId: string) => "captain" | "crew" | undefined;
 	/**
 	 * Billing mode of a call of `model` by a source of `captainId` (none: Dispatch, the router):
@@ -173,6 +175,7 @@ export class UsageLedger {
 	private readonly options: LedgerOptions;
 	private needsNewline = false;
 	private size = 0;
+	private legacy: LegacyIds | undefined;
 
 	constructor(paths: HelmPaths, options: LedgerOptions = {}) {
 		this.paths = paths;
@@ -215,6 +218,13 @@ export class UsageLedger {
 
 	private apply(line: LedgerLine): void {
 		if (!line || typeof line.src !== "string" || typeof line.to !== "number") return;
+		// Lines from before the agents rename: `captains/<id>/…` sources, `<id>-captain` threads. The
+		// files moved with their bytes intact, so the cursor carries over to the new path.
+		if (line.src.startsWith("captains/")) {
+			this.legacy ??= new LegacyIds(this.paths.home);
+			line.src = this.legacy.relativePath(line.src);
+			if (typeof line.t === "string") line.t = this.legacy.threadId(line.t);
+		}
 		let s = this.sources.get(line.src);
 		if (!s) {
 			// Lines written before Dispatch was renamed name its role "bridge".
@@ -273,7 +283,8 @@ export class UsageLedger {
 			for (const path of listJsonl(join(this.paths.captainsDir, captainId, "sessions"))) {
 				const threadId = path.slice(path.lastIndexOf("/") + 1, -".jsonl".length);
 				const role =
-					this.options.threadRole?.(captainId, threadId) ?? (threadId.endsWith("-captain") ? "captain" : "crew");
+					this.options.threadRole?.(captainId, threadId) ??
+					(isCaptainThreadId(threadId, captainId) ? "captain" : "crew");
 				found.push({ path, owner: { role, captainId, threadId } });
 			}
 			for (const path of listJsonl(join(this.paths.captainsDir, captainId, "work", "sessions")))

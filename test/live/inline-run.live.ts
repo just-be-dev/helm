@@ -26,8 +26,8 @@ describe("inline command runner", { skip: existsSync(APP) ? false : "app not bui
 		const h = await boot(home, { world, clientRole: "cli", plugin: { commandPollMs: 50 } });
 		try {
 			await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-			await waitFor(() => h.supervisor.thread("board-captain").state === "idle");
-			const captain = await h.child("captain", "board-captain");
+			await waitFor(() => h.supervisor.thread("board-agent").state === "idle");
+			const captain = await h.child("captain", "board-agent");
 			const project = join(home, "project");
 			mkdirSync(project);
 			const command = [

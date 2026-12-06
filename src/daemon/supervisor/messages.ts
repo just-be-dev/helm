@@ -31,12 +31,12 @@ export function firstCaptainMessage(captain: Captain, drivePath: string, userTex
 		"",
 		`Your purpose: ${captain.purpose}`,
 		"",
-		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, CREW.md the rules every crew thread reads, and NOTES.md your plan.`,
+		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, THREADS.md the rules every crew thread reads, and NOTES.md your plan.`,
 	];
 	if (captain.projectDir) lines.push(`Crew threads start from the project at ${captain.projectDir}.`);
 	lines.push(
 		"",
-		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into CREW.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
+		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
 		"",
 	);
 	if (userText?.trim()) {

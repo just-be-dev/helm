@@ -101,7 +101,7 @@ function crewStart(ctx: CaptainToolContext) {
 
 To start a planned task (task_plan), pass its \`taskId\`: the thread gets the task's id, title and brief (plus a "Depends on" section about its blockers), so \`name\` and \`task\` can be left out. A blocked task is refused unless \`force\` is true. Without \`taskId\`, a new task is created for the thread.
 
-The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, what to work on (files, modules, documents), what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's CREW.md are added for it automatically.
+The thread sees nothing of your conversation, so \`task\` must be a complete brief: the goal and why, what to work on (files, modules, documents), what is already known, what "done" means and how to verify it, and what to report. Standing rules from your Drive's THREADS.md are added for it automatically.
 
 \`kind\` picks a default model and thinking level: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Or choose \`model\` and \`thinking\` yourself from your crew model list (in your instructions); a model not on it, or thinking above its cap, is refused. A planned task's own model and thinking apply unless you pass others. Pick the cheapest model and lowest thinking that will do the job well; if it fails, move the thread to a stronger model with crew_send \`model\` rather than starting on the top model.
 

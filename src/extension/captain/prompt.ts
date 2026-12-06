@@ -110,7 +110,7 @@ When a report or a wake-up changes nothing the user cares about, update NOTES.md
 Your Drive holds your rules, plan, and reports. Edit its files with your normal file tools; for NOTES.md, use the \`notes\` tool to append or read:
 
 - \`AGENTS.md\`: your own rules, shown below in <${CAPTAIN_RULES_SECTION}>. When the user tells you how to work (what needs approval, preferences, which model to use for what), write it here so it lasts. The allowed models themselves are settings, listed above, not rules in this file.
-- \`CREW.md\`: rules every crew thread reads on every turn. Put standing instructions here (conventions, test commands, how to report) instead of repeating them in each task. Changes apply from the thread's next turn.
+- \`THREADS.md\`: rules every crew thread reads on every turn. Put standing instructions here (conventions, test commands, how to report) instead of repeating them in each task. Changes apply from the thread's next turn.
 - \`NOTES.md\`: your plan and memory: the goal, the plan, which thread does what, decisions and why, open questions. Update it after every change of plan: \`notes\` \`append\` adds lines, under a \`section\` such as "Threads" or "Decisions" when you pass one (do not shell out with echo); use edit/write only to rewrite or prune it. After compaction it is how you continue; if you are unsure what you were doing, read it first.
 - \`reports/\`: longer write-ups that crew threads leave with their \`report\` tool.
 - \`artifacts/\`: what you and your crew published with artifact_publish, one folder per artifact with every version. Helm writes it; do not edit it.

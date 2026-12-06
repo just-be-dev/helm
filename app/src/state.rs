@@ -1176,7 +1176,7 @@ impl App {
     pub fn go_to_need(&mut self, captain_id: &str, thread_id: Option<&str>) {
         self.need = None;
         self.select(View::Captain(captain_id.to_string()));
-        let thread = thread_id.map(str::to_string).unwrap_or_else(|| format!("{captain_id}-captain"));
+        let thread = thread_id.map(str::to_string).unwrap_or_else(|| crate::feed::own_thread_id(captain_id));
         self.open_thread(&thread);
     }
 

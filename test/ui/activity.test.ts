@@ -21,7 +21,7 @@ const NOW = Date.parse("2026-03-01T12:00:00.000Z");
 const ago = (sec: number) => new Date(NOW - sec * 1000).toISOString();
 
 function act(threadId: string, patch: Partial<ThreadActivity> = {}): ThreadActivity {
-	const captain = threadId.endsWith("-captain");
+	const captain = threadId.endsWith("-agent");
 	return {
 		threadId,
 		captainId: threadId.split("-")[0]!,
@@ -46,7 +46,7 @@ describe("activity widget", () => {
 	it("shows one line per running thread: who, what now, how long, how much", () => {
 		const lines = formatActivityWidget(
 			[
-				act("board-captain", { doing: "checking on board-3", costUsd: 0.42 }),
+				act("board-agent", { doing: "checking on board-3", costUsd: 0.42 }),
 				act("board-3", { doing: "running mise run check", runStartedAt: ago(725), costUsd: 1.841 }),
 				act("docs-2", {
 					name: "Changelog",
@@ -86,7 +86,7 @@ describe("activity widget", () => {
 		assert.equal(cost(0), "");
 		assert.equal(cost(0.004), "<$0.01");
 		assert.equal(cost(12.4), "$12");
-		assert.equal(activityLabel(act("board-captain")), "Board");
+		assert.equal(activityLabel(act("board-agent")), "Board");
 		assert.equal(activityLabel(act("board-3", { name: "board-3" })), "board-3");
 	});
 
@@ -164,7 +164,7 @@ describe("activity sync", () => {
 		assert.equal(sync.threads.length, 1);
 		fc.push({ subscriptionId: "other", threads: [] });
 		assert.equal(sync.threads.length, 1, "pushes of another subscription are ignored");
-		fc.push({ subscriptionId: "s1", threads: [act("a-captain"), act("a-1")] });
+		fc.push({ subscriptionId: "s1", threads: [act("a-agent"), act("a-1")] });
 		assert.equal(sync.threads.length, 2);
 
 		fc.status("reconnecting");

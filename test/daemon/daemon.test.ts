@@ -167,7 +167,7 @@ describe("helmd skeleton", () => {
 			hello: { role: "crew", threadId: "board-1", token },
 		});
 		assert.equal(crew.hello.self?.captain.id, "board");
-		assert.match(crew.hello.self?.drivePath ?? "", /captains\/board\/drive$/);
+		assert.match(crew.hello.self?.drivePath ?? "", /agents\/board\/drive$/);
 		await assert.rejects(
 			crew.request("thread.start", { name: "x", task: "y" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
@@ -289,7 +289,7 @@ describe("helmd skeleton", () => {
 					purpose: "p",
 					model: m,
 					crewModels: { coding: m, simple: m, trivial: m },
-					threadId: "c-captain",
+					threadId: "c-agent",
 					state: "active",
 					createdAt: now,
 					updatedAt: now,

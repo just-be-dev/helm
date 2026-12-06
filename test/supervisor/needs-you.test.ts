@@ -96,7 +96,7 @@ describe("needs-you answers: pure parts", () => {
 	});
 
 	it("keeps context and source across a digest replacement; new and reworded items get the new source", () => {
-		const first = { threadId: "board-captain", entryId: "e1" };
+		const first = { threadId: "board-agent", entryId: "e1" };
 		const prev = normalizeDigest(
 			{
 				headline: "h",
@@ -109,7 +109,7 @@ describe("needs-you answers: pure parts", () => {
 		);
 		assert.deepEqual(prev.needsYou[0]?.source, first, "a stored digest keeps the source");
 		assert.equal(prev.needsYou[0]?.context, "Why it matters.");
-		const later = { threadId: "board-captain", entryId: "e9" };
+		const later = { threadId: "board-agent", entryId: "e9" };
 		const next = normalizeDigest(
 			{
 				headline: "h",
@@ -149,8 +149,8 @@ describe("needs-you answers: helmd", () => {
 	async function bootBoard(world: FakePiWorld) {
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		return { h, captain: await h.child("captain", "board-captain") };
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		return { h, captain: await h.child("captain", "board-agent") };
 	}
 
 	it("adds an item with options, delivers the answer to the captain, marks it answered, then resolves", async () => {
@@ -217,7 +217,7 @@ describe("needs-you answers: helmd", () => {
 	it("stores context and a recommended option, and records the thread and entry that added the item", async () => {
 		const world = new FakePiWorld();
 		const { h, captain } = await bootBoard(world);
-		const sessionFile = h.supervisor.thread("board-captain").sessionFile;
+		const sessionFile = h.supervisor.thread("board-agent").sessionFile;
 		mkdirSync(dirname(sessionFile), { recursive: true });
 		const entries = [
 			{ type: "session", id: "s0" },
@@ -245,7 +245,7 @@ describe("needs-you answers: helmd", () => {
 			{ label: "Outcomes only", description: "Keep it, retitle it", recommended: true },
 			{ label: "Collapse it" },
 		]);
-		assert.deepEqual(item?.source, { threadId: "board-captain", entryId: "a1" }, "the newest message entry");
+		assert.deepEqual(item?.source, { threadId: "board-agent", entryId: "a1" }, "the newest message entry");
 
 		// A whole digest from the captain records it for its new items too.
 		const set = await captain.request("digest.set", {
@@ -259,7 +259,7 @@ describe("needs-you answers: helmd", () => {
 		});
 		assert.deepEqual(set.digest.needsYou[0]?.source, item?.source);
 		assert.equal(set.digest.needsYou[0]?.context, context, "kept when left out");
-		assert.deepEqual(set.digest.needsYou[1]?.source, { threadId: "board-captain", entryId: "a1" });
+		assert.deepEqual(set.digest.needsYou[1]?.source, { threadId: "board-agent", entryId: "a1" });
 
 		// The user's own connection (CLI, app) has no thread: no source.
 		const cli = await h.client.request("digest.needsYou", {

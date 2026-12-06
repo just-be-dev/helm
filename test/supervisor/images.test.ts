@@ -15,7 +15,7 @@ import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
 const captainChild = (world: FakePiWorld, captainId: string) =>
-	world.children.filter((c) => c.options.sessionFile.includes(`${captainId}-captain`));
+	world.children.filter((c) => c.options.sessionFile.includes(`${captainId}-agent`));
 
 /** Every prompt the captain's Pi processes received, with their images. */
 const received = (world: FakePiWorld, captainId: string) => captainChild(world, captainId).flatMap((c) => c.received);
@@ -37,7 +37,7 @@ describe("supervisor: images to captains", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		const shot = png(1280, 720, "shot");
 		const sent = await h.client.request("captain.send", {
@@ -70,7 +70,7 @@ describe("supervisor: images to captains", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, config: { attachments: { maxImages: 2 } } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		const only = await h.client.request("captain.send", {
 			captainId: "board",
@@ -106,9 +106,9 @@ describe("supervisor: images to captains", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.client.request("captain.send", { captainId: "board", text: "slow" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "running");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "running");
 		const img = png(3, 3, "q");
 		const queued = await h.client.request("captain.send", {
 			captainId: "board",
@@ -124,8 +124,8 @@ describe("supervisor: images to captains", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		await h.client.request("thread.release", { threadId: "board-captain", heldBy: "helm open (pid 1)" });
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		await h.client.request("thread.release", { threadId: "board-agent", heldBy: "helm open (pid 1)" });
 
 		const kept = png(5, 5, "kept");
 		const lost = png(6, 6, "lost");
@@ -138,13 +138,13 @@ describe("supervisor: images to captains", () => {
 			],
 		});
 		assert.equal(sent.delivery, "waiting");
-		const pendingFile = join(home, "captains", "board", "pending", "board-captain.json");
+		const pendingFile = join(home, "agents", "board", "pending", "board-agent.json");
 		const pending = readFileSync(pendingFile, "utf8");
 		assert.ok(pending.includes(imageId(kept)), "the pending file names the image");
 		assert.ok(!pending.includes(b64(kept)), "and holds no image data");
 
 		rmSync(join(home, "attachments", `${imageId(lost)}.png`));
-		await h.client.request("thread.reclaim", { threadId: "board-captain" });
+		await h.client.request("thread.reclaim", { threadId: "board-agent" });
 		const r = await waitFor(() => received(world, "board").find((x) => x.text.startsWith("two pictures")));
 		assert.deepEqual(r.images, [{ type: "image", mimeType: "image/png", data: b64(kept) }]);
 		assert.match(r.text, /An image the user attached could not be delivered \(no longer stored\): lost\.png 6×6/);
@@ -184,7 +184,7 @@ describe("supervisor: images to captains", () => {
 		h = await boot(home, { world });
 		for (const name of ["Board", "Warp"]) await h.client.request("captain.create", { name, purpose: "p" });
 		await waitFor(() => h?.eventsOf("captain.reply").length === 2);
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		await captain.request("digest.needsYou", { add: { id: "logo", text: "Which logo?" } });
 
 		const pick = png(8, 8, "pick");

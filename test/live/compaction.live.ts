@@ -69,11 +69,11 @@ describe("background compaction against the real pi", () => {
 		};
 		writeFileSync(join(helm.home, "config.json"), JSON.stringify(config));
 		helm.daemon.ctx.reloadConfig();
-		const sessionFile = join(helm.home, "captains", "board", "sessions", "board-1.jsonl");
+		const sessionFile = join(helm.home, "agents", "board", "sessions", "board-1.jsonl");
 		const c = new RpcPiChild({
 			command: PI,
 			sessionFile,
-			cwd: join(helm.home, "captains", "board", "drive"),
+			cwd: join(helm.home, "agents", "board", "drive"),
 			model: { provider: "anthropic", id: "claude-haiku-4-5" },
 			thinking: "off",
 			extensions: [extensionEntryPath()],

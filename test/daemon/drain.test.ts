@@ -54,7 +54,7 @@ describe("draining restart (supervisor)", () => {
 		await waitFor(() => release !== undefined);
 		const result = h.ctx.lifecycle.restart("test", { drain: true });
 		assert.equal(result.pending?.phase, "draining");
-		assert.deepEqual(result.pending?.waitingFor, ["board-captain"]);
+		assert.deepEqual(result.pending?.waitingFor, ["board-agent"]);
 		assert.equal(h.supervisor.drainState, "drain");
 		const draining = await h.event("daemon.restart", (e) => e.phase === "draining");
 		assert.equal(
@@ -65,7 +65,7 @@ describe("draining restart (supervisor)", () => {
 		// A message to an idle captain waits (on disk), and so does a crew report's captain wake.
 		const sent = await h.client.request("captain.send", { captainId: "mob", text: "later" });
 		assert.equal(sent.delivery, "waiting");
-		const onDisk = loadPending(new HelmStore(h.daemon.paths), "mob", "mob-captain");
+		const onDisk = loadPending(new HelmStore(h.daemon.paths), "mob", "mob-agent");
 		assert.deepEqual(
 			onDisk.inbox.map((d) => d.text),
 			["later"],
@@ -80,8 +80,8 @@ describe("draining restart (supervisor)", () => {
 		release?.();
 		await h.daemon.closed;
 		assert.equal(h.daemon.restartRequested, true);
-		assert.equal(h.ctx.store.getThread("board-captain")?.state, "idle", "it finished, not paused");
-		assert.equal(h.ctx.store.getThread("board-captain")?.pausedForRestart, undefined);
+		assert.equal(h.ctx.store.getThread("board-agent")?.state, "idle", "it finished, not paused");
+		assert.equal(h.ctx.store.getThread("board-agent")?.pausedForRestart, undefined);
 		assert.ok(h.events.some((e) => e.type === "captain.reply" && e.text === "ok: more"));
 		await h.close();
 
@@ -102,7 +102,7 @@ describe("draining restart (supervisor)", () => {
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
 		await h.event("captain.reply", (e) => e.captainId === "board");
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		const { thread } = await captain.request("thread.start", { name: "Long", task: "long task", worktree: false });
 		await waitFor(() => h!.ctx.store.getThread(thread.id)?.state === "running");
 		const session = h.ctx.store.getThread(thread.id)?.sessionFile;
@@ -117,7 +117,7 @@ describe("draining restart (supervisor)", () => {
 		assert.equal(stored?.state, "interrupted");
 		assert.ok(stored?.pausedForRestart);
 		// No report to the captain about a pause.
-		assert.deepEqual(h.supervisor.pendingFor("board-captain").reports, []);
+		assert.deepEqual(h.supervisor.pendingFor("board-agent").reports, []);
 		assert.ok(!h.events.some((e) => e.type === "thread.report" && e.threadId === thread.id));
 		await h.close();
 
@@ -148,11 +148,11 @@ describe("draining restart (supervisor)", () => {
 		const child = h.world.live()[0];
 		assert.ok(child);
 		child.inject({ type: "pi_event", event: { type: "compaction_start", reason: "threshold" } as never });
-		assert.deepEqual(h.supervisor.busyThreads(), ["board-captain"]);
+		assert.deepEqual(h.supervisor.busyThreads(), ["board-agent"]);
 		h.ctx.lifecycle.restart("test", { drain: true });
 		await sleep(100);
 		assert.equal(h.daemon.restartRequested, false);
-		assert.deepEqual(h.ctx.lifecycle.pendingRestart()?.waitingFor, ["board-captain"]);
+		assert.deepEqual(h.ctx.lifecycle.pendingRestart()?.waitingFor, ["board-agent"]);
 		child.inject({ type: "pi_event", event: { type: "compaction_end", reason: "threshold" } as never });
 		await h.daemon.closed;
 		assert.equal(h.daemon.restartRequested, true);
@@ -168,16 +168,16 @@ describe("draining restart (supervisor)", () => {
 		await h.client.request("captain.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
 		await h.event("captain.reply", (e) => e.captainId === "mob");
 		await h.client.request("captain.send", { captainId: "board", text: "long" });
-		await waitFor(() => h!.supervisor.busyThreads().includes("board-captain"));
+		await waitFor(() => h!.supervisor.busyThreads().includes("board-agent"));
 		// Something else stays busy, so the restart does not fire once the captain is paused.
 		h.ctx.lifecycle.addBusyCheck("test", () => ["other"]);
 		h.ctx.lifecycle.restart("test", { drain: true, graceMs: 30 });
-		await h.event("thread.state", (e) => e.threadId === "board-captain" && e.restart === "paused");
+		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.restart === "paused");
 		assert.equal((await h.client.request("captain.send", { captainId: "mob", text: "queued" })).delivery, "waiting");
 		assert.ok(h.ctx.lifecycle.cancelRestart());
 		assert.equal(h.supervisor.drainState, "off");
 		await h.event("captain.reply", (e) => e.captainId === "mob" && e.text === "ok: queued");
-		await h.event("thread.state", (e) => e.threadId === "board-captain" && e.restart === "resumed");
+		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.restart === "resumed");
 		assert.equal(h.daemon.restartRequested, false);
 	});
 });
@@ -226,7 +226,7 @@ describe("scheduled restarts (daemon.restart at)", () => {
 
 	it("begins draining at the time, then restarts", async () => {
 		const d = await start();
-		let busy = ["board-captain"];
+		let busy = ["board-agent"];
 		d.ctx.lifecycle.addBusyCheck("test", () => busy);
 		await client!.request("daemon.restart", { at: new Date(Date.now() + 100).toISOString() });
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "scheduled");

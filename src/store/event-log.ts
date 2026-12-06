@@ -15,6 +15,7 @@ import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync 
 import { dirname } from "node:path";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import { ensureDir, isNotFound } from "./fs.ts";
+import { LegacyIds } from "./migrate-agents.ts";
 import { renameLegacyProfileFields } from "./profiles.ts";
 import { type CompactLimits, compactJsonl, EVENTS_LIMITS, fileSize } from "./rotate.ts";
 
@@ -104,10 +105,13 @@ export class EventLog {
 			throw error;
 		}
 		const events: HelmEvent[] = [];
+		const legacy = new LegacyIds(dirname(this.path)); // lazy: reads nothing until used
 		for (const line of text.split("\n")) {
 			if (line.length === 0) continue;
 			try {
-				const event = JSON.parse(line) as HelmEvent;
+				let event = JSON.parse(line) as HelmEvent;
+				// Lines from before the agents rename name an agent's own thread `<id>-captain`.
+				if (LegacyIds.mayHold(line)) event = legacy.upgrade(event);
 				if (event.type === "captain.changed" && event.captain && typeof event.captain === "object") {
 					// SAFETY: only renames the legacy charter fields of the record; its shape is unchanged.
 					event.captain = renameLegacyProfileFields(

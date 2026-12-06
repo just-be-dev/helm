@@ -328,7 +328,7 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 	const h = await boot(home, { world: new FakePiWorld({ respond: () => "ok" }) });
 	try {
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		const captain = await h.child("captain", `${CAPTAIN}-captain`);
+		const captain = await h.child("captain", `${CAPTAIN}-agent`);
 		for (const op of history) {
 			const seen: Seen = { outcome: "accepted", tasks: [] };
 			try {

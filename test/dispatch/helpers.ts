@@ -35,7 +35,7 @@ export function makeCaptain(id: string, name: string, purpose: string, alias?: s
 		purpose,
 		model,
 		crewModels: { coding: model, simple: model, trivial: model },
-		threadId: `${id}-captain`,
+		threadId: `${id}-agent`,
 		state: "active",
 		createdAt: T0,
 		updatedAt: T0,
@@ -234,7 +234,7 @@ export class FakeCaptains {
 		const event = {
 			type: "captain.reply" as const,
 			captainId,
-			threadId: `${captainId}-captain`,
+			threadId: `${captainId}-agent`,
 			text,
 			inReplyToUser: options.inReplyTo !== undefined,
 			needsYouChanged: options.needsYouChanged === true,

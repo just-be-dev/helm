@@ -63,7 +63,7 @@ describe("supervisor: artifact decisions", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Doc", task: "write" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
 		const crew = await h.child("crew", thread.id);

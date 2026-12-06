@@ -47,7 +47,7 @@ export function thread(
 	return {
 		id,
 		captainId,
-		role: id.endsWith("-captain") ? "captain" : "crew",
+		role: id.endsWith("-agent") ? "captain" : "crew",
 		name,
 		cwd: "/tmp",
 		model: { provider: "anthropic", id: "claude-opus-5-5" },

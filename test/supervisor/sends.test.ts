@@ -12,7 +12,7 @@ import { boot, type Harness } from "./harness.ts";
 
 const userTexts = (h: Harness, captainId: string): string[] =>
 	h.world
-		.history(h.ctx.store.sessionFileFor(captainId, `${captainId}-captain`))
+		.history(h.ctx.store.sessionFileFor(captainId, `${captainId}-agent`))
 		.filter((item) => item.role === "user")
 		.map((item) => item.text);
 
@@ -34,7 +34,7 @@ describe("supervisor: user messages to captains", () => {
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
 		await h.client.request("captain.create", { name: "Warp", purpose: "q" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		const first = await h.client.request("captain.send", { captainId: "board", text: "fix it", messageId: "x1" });
 		assert.equal(first.delivery, "started");
@@ -48,7 +48,7 @@ describe("supervisor: user messages to captains", () => {
 			if (text === "slow") await hold.promise;
 			return `ok: ${text}`;
 		};
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const [a, b] = await Promise.all([
 			h.client.request("captain.send", { captainId: "board", text: "slow", messageId: "c1" }),
 			h.client.request("captain.send", { captainId: "board", text: "slow", messageId: "c1" }),
@@ -69,7 +69,7 @@ describe("supervisor: user messages to captains", () => {
 		assert.equal(h.eventsOf("captain.message").filter((e) => board(e, "c1")).length, 1);
 		assert.equal(userTexts(h, "board").filter((t) => t === "fix it").length, 1);
 		assert.equal(userTexts(h, "board").filter((t) => t === "slow").length, 1);
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		// After a restart helmd still knows the ids (from events.jsonl).
 		await h.close();
@@ -98,7 +98,7 @@ describe("supervisor: user messages to captains", () => {
 		const retry = await h.client.request("captain.send", { captainId: "board", text: "hi", messageId: "k1" });
 		assert.equal(retry.duplicate, true);
 		assert.equal(retry.delivery, "waiting");
-		assert.equal(h.supervisor.pendingFor("board-captain").deferred.filter((d) => d.messageId === "k1").length, 1);
+		assert.equal(h.supervisor.pendingFor("board-agent").deferred.filter((d) => d.messageId === "k1").length, 1);
 
 		await h.client.request("captain.archive", { captainId: "board" });
 		// A retry of a message the captain already has is still a duplicate.

@@ -61,7 +61,7 @@ function thread(id: string, patch: Partial<Thread> = {}): Thread {
 	return {
 		id,
 		captainId: "board",
-		role: id.endsWith("-captain") ? "captain" : "crew",
+		role: id.endsWith("-agent") ? "captain" : "crew",
 		name: id,
 		cwd: "/repo",
 		model: { provider: "p", id: "m" },
@@ -89,7 +89,7 @@ const pi = (event: Record<string, unknown>): PiChildEvent => ({ type: "pi_event"
 describe("activity: the tracker", () => {
 	it("follows a run: thinking, tool calls, writing, cost, finished", () => {
 		let now = Date.parse("2026-01-01T10:00:00.000Z");
-		const store = fakeStore([thread("board-captain"), thread("board-3", { name: "Fix login" })]);
+		const store = fakeStore([thread("board-agent"), thread("board-3", { name: "Fix login" })]);
 		const tracker = new ActivityTracker(store, { now: () => now });
 		let changes = 0;
 		tracker.onChange(() => changes++);
@@ -146,7 +146,7 @@ describe("activity: the tracker", () => {
 	it("lists running and queued threads, captains first; parallel tools show the newest", () => {
 		const store = fakeStore([
 			thread("board-3"),
-			thread("board-captain"),
+			thread("board-agent"),
 			thread("board-4", { state: "idle", queuedSince: "2026-01-01T09:00:00.000Z" }),
 			thread("board-5", { state: "idle" }),
 		]);
@@ -158,7 +158,7 @@ describe("activity: the tracker", () => {
 		assert.deepEqual(
 			snap.map((t) => [t.threadId, t.doing]),
 			[
-				["board-captain", "starting"],
+				["board-agent", "starting"],
 				["board-4", "waiting for a free slot"],
 				["board-3", "listing files"],
 			],
@@ -311,7 +311,7 @@ describe("activity: helmd methods", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread: crew } = await h.client.request("thread.start", { captainId: "board", name: "Fix", task: "plan" });
 		await waitFor(() => h?.supervisor.thread(crew.id).state === "idle");
 

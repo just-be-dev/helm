@@ -51,7 +51,7 @@ const RULES = `Rules:
 - Preserve exact file paths, commands, error messages, thread ids, branch names, commit hashes and URLs.
 - Carry forward user requests that are not done yet; drop ones that are finished or withdrawn.
 - Preserve workflow state: what is uncommitted, committed, pushed, merged, deployed.
-- Do not include standing instructions (system prompt, AGENTS.md, CREW.md, rules files): they are supplied again separately.
+- Do not include standing instructions (system prompt, AGENTS.md, THREADS.md, rules files): they are supplied again separately.
 - Do not mention that this is a summary or a compaction.`;
 
 const ROLE_NOTES: Record<CompactionRole, string> = {

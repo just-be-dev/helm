@@ -221,8 +221,8 @@ describe("review: socket skeleton", () => {
 			s,
 			[
 				hello("captain", {}, 1),
-				hello("captain", { threadId: "x-captain" }, 2),
-				hello("captain", { threadId: "x-captain", token: "" }, 3),
+				hello("captain", { threadId: "x-agent" }, 2),
+				hello("captain", { threadId: "x-agent", token: "" }, 3),
 				hello("crew", { threadId: "x-1", token: "A".repeat(32) }, 4),
 				hello("crew", { threadId: { length: 1 }, token: ["a"] }, 5),
 			],
@@ -273,7 +273,7 @@ describe("review: scoping of captain and crew connections", () => {
 		const { a, b } = await twoCaptains(h);
 		const crew = await h.child("crew", a.id);
 		await forbidden(crew.request("thread.get", { threadId: b.id }));
-		await forbidden(crew.request("thread.get", { threadId: "board-captain" }));
+		await forbidden(crew.request("thread.get", { threadId: "board-agent" }));
 		await forbidden(crew.request("thread.send", { threadId: b.id, text: "x" }));
 		await forbidden(crew.request("thread.read", { threadId: a.id, transcript: true }));
 		await forbidden(crew.request("crew.report", { threadId: b.id, title: "x", body: "y" }));
@@ -297,7 +297,7 @@ describe("review: scoping of captain and crew connections", () => {
 	it("SOUND: a captain connection cannot act on another captain's threads", async () => {
 		h = await boot(home);
 		const { b } = await twoCaptains(h);
-		const cap = await h.child("captain", "board-captain");
+		const cap = await h.child("captain", "board-agent");
 		for (const m of ["thread.send", "thread.stop", "thread.archive"] as const)
 			await forbidden(cap.request(m, { threadId: b.id, text: "x" } as never));
 		await forbidden(cap.request("thread.read", { threadId: b.id, transcript: true }));
@@ -342,7 +342,7 @@ describe("review: scoping of captain and crew connections", () => {
 			status.captains.map((c) => c.captainId),
 			["board"],
 		);
-		const cap = await h.child("captain", "board-captain");
+		const cap = await h.child("captain", "board-agent");
 		assert.deepEqual((await cap.request("status", {})).captains.map((c) => c.captainId).sort(), ["board", "warp"]);
 	});
 
@@ -353,8 +353,8 @@ describe("review: scoping of captain and crew connections", () => {
 	it("FIXED: a captain connection does not survive the deletion of its captain", async () => {
 		h = await boot(home);
 		await h.client.request("captain.create", { name: "Board", purpose: "old" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		const old = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const old = await h.child("captain", "board-agent");
 		await h.client.request("captain.delete", { captainId: "board" });
 		await h.client.request("captain.create", { id: "board", name: "Board", purpose: "a different captain" });
 		// the connection itself is gone, whatever it asks
@@ -370,7 +370,7 @@ describe("review: scoping of captain and crew connections", () => {
 		h = await boot(home);
 		const { a } = await twoCaptains(h);
 		const crew = await h.child("crew", a.id);
-		const cap = await h.child("captain", "board-captain");
+		const cap = await h.child("captain", "board-agent");
 		await h.client.request("thread.archive", { threadId: a.id });
 		await assert.rejects(crew.request("crew.report", { title: "late", body: "b" }));
 		assert.equal((await cap.request("thread.get", { threadId: a.id })).thread.state, "archived");
@@ -407,10 +407,10 @@ describe("review: hello token edge cases", () => {
 	it("FIXED: a non-ASCII token of the right length is Unauthorized, not InternalError", async () => {
 		h = await boot(home);
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		const real = h.ctx.tokens.issue("board-captain");
+		const real = h.ctx.tokens.issue("board-agent");
 		const bad = `é${real.slice(1)}`;
 		assert.equal(bad.length, real.length);
-		const [r] = await raw(h.daemon.paths.socket, [hello("captain", { threadId: "board-captain", token: bad })], 1);
+		const [r] = await raw(h.daemon.paths.socket, [hello("captain", { threadId: "board-agent", token: bad })], 1);
 		assert.equal(codeOf(r as never), ErrorCode.Unauthorized, JSON.stringify(r));
 	});
 });

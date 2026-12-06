@@ -100,7 +100,7 @@ test("helmd reports a crew thread's long call to its captain, once, without stop
 		cleanup();
 	});
 	await h.client.request("captain.create", { name: "Board", purpose: "p" });
-	await waitFor(() => h.supervisor.thread("board-captain").state === "idle");
+	await waitFor(() => h.supervisor.thread("board-agent").state === "idle");
 	const { thread: crew } = await h.client.request("thread.start", { captainId: "board", name: "Fix", task: "plan" });
 	await waitFor(() => h.supervisor.thread(crew.id).state === "idle");
 	const captainChild = world.children.find((c) => roleOf(c) === "captain" && c.status === "ready");

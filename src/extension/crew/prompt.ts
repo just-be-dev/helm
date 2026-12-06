@@ -1,6 +1,6 @@
 /**
  * The crew thread's system prompt addition: who it works for, that no human watches, and that
- * its final message of a turn is the report its captain reads. The captain's CREW.md follows in
+ * its final message of a turn is the report its captain reads. The captain's THREADS.md follows in
  * its own section, re-read before every run so rule changes apply from the next turn.
  */
 
@@ -48,7 +48,7 @@ You cannot start other Helm threads. The captain's standing rules for crew threa
 export function buildCrewRulesSection(crewMd: string, path: string): string {
 	const body =
 		crewMd.length > MAX_RULES_CHARS
-			? `${crewMd.slice(0, MAX_RULES_CHARS)}\n\n[CREW.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
+			? `${crewMd.slice(0, MAX_RULES_CHARS)}\n\n[THREADS.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
 			: crewMd;
 	return `Rules from your captain, ${path} (re-read before every turn):\n\n${body.trim()}`;
 }

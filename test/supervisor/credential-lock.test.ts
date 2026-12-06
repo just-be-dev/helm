@@ -18,7 +18,7 @@ import { boot, type Harness, roleOf } from "./harness.ts";
 const LOCK_ERROR = "Credential store modify failed for pi-sub-anthropic: Lock file is already being held";
 
 function sessionOf(home: string, captainId: string, threadId: string): string {
-	return join(home, "captains", captainId, "sessions", `${threadId}.jsonl`);
+	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
 }
 
 describe("supervisor: held credential-store lock", () => {
@@ -40,7 +40,7 @@ describe("supervisor: held credential-store lock", () => {
 			plugin: { commandTimeoutMs: 200, stopTimeoutMs: 100, killWaitMs: 200, lockRetryDelayMs: 5 },
 		});
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
 
@@ -113,10 +113,10 @@ describe("supervisor: held credential-store lock", () => {
 		await waitFor(() => h.eventsOf("captain.reply").length > replies, 3000);
 		assert.equal(h.eventsOf("captain.reply").length, replies + 1);
 		assert.equal(
-			h.eventsOf("thread.state").some((e) => e.threadId === "board-captain" && e.state === "error"),
+			h.eventsOf("thread.state").some((e) => e.threadId === "board-agent" && e.state === "error"),
 			false,
 		);
-		const texts = world.history(sessionOf(home, "board", "board-captain")).map((m) => m.text);
+		const texts = world.history(sessionOf(home, "board", "board-agent")).map((m) => m.text);
 		assert.ok(texts.some((t) => t.includes(RESUME_AFTER_LOCK_NOTE)));
 	});
 

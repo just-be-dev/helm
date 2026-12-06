@@ -118,7 +118,7 @@ describe("usage billing: ledger rows and summaries", () => {
 		const paths = helmPaths(home);
 		const now = new Date().toISOString();
 		write(
-			join(home, "captains", "board", "sessions", "board-1.jsonl"),
+			join(home, "agents", "board", "sessions", "board-1.jsonl"),
 			jsonl([assistant(now, SUB, 4), assistant(now, SUB, 0.5), assistant(now, KEY, 1), assistant(now, ENV_ONLY, 0.25)]),
 		);
 		const resolver = new BillingResolver(paths, { PI_CODING_AGENT_DIR: agentDir(home) }, () => undefined);

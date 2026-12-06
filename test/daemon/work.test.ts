@@ -114,7 +114,7 @@ describe("work log: extraction", () => {
 		feed(4, {
 			type: "thread.reply",
 			captainId: "board",
-			threadId: "board-captain",
+			threadId: "board-agent",
 			role: "captain",
 			text: "not logged: the captain's reply comes as captain.reply",
 			aborted: false,
@@ -153,7 +153,7 @@ describe("work log: extraction", () => {
 		feed(8, {
 			type: "captain.reply",
 			captainId: "board",
-			threadId: "board-captain",
+			threadId: "board-agent",
 			text: "Merged as 77aa001.",
 			inReplyTo: "a-1",
 		});
@@ -650,7 +650,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["captain", "cli", "dispatch"]);
 		const h = await bootBoard();
 		await h.client.request("captain.create", { name: "Docs", purpose: "p" });
-		const board = await h.child("captain", "board-captain");
+		const board = await h.child("captain", "board-agent");
 		const mine = await board.request("work.recent", {});
 		assert.equal(typeof mine.pending, "number");
 		await assert.rejects(board.request("work.recent", { captainId: "docs" }), isCode(ErrorCode.Forbidden));

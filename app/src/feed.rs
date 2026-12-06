@@ -421,9 +421,20 @@ fn attach_thread(out: &mut [Item<'_>], captain_id: &str, thread_id: &str) {
     }
 }
 
-/// A crew thread's id, not a captain's own thread (`<captain>-captain`).
+/// A crew thread's id (`<captain>-<n>`), not a captain's own thread (`<captain>-agent`, or
+/// `<captain>-captain` in data from before the agents rename).
 pub fn is_crew_thread(id: &str) -> bool {
-    !id.is_empty() && !id.ends_with("-captain")
+    !id.is_empty() && !id.ends_with("-agent") && !id.ends_with("-captain")
+}
+
+/// The id of a captain's own thread.
+pub fn own_thread_id(captain_id: &str) -> String {
+    format!("{captain_id}-agent")
+}
+
+/// Whether `id` is the captain's own thread, in either spelling (old events keep `-captain`).
+pub fn is_own_thread(id: &str, captain_id: &str) -> bool {
+    id.strip_prefix(captain_id).is_some_and(|rest| rest == "-agent" || rest == "-captain")
 }
 
 /// The crew thread ids a captain's reply names: `<captainId>-<n>`, as helmd allocates them
@@ -1982,7 +1993,10 @@ mod tests {
         assert_eq!(threads, [("r2", vec!["docs-2".to_string()]), ("r1", vec!["board-4".to_string(), "board-5".to_string()])]);
         assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", "helm"), ["helm-19", "helm-20"]);
         assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", "helm").is_empty());
-        assert!(!is_crew_thread("board-captain") && is_crew_thread("board-3"));
+        assert!(!is_crew_thread("board-captain") && !is_crew_thread("board-agent") && is_crew_thread("board-3"));
+        assert!(is_own_thread("board-agent", "board") && is_own_thread("board-captain", "board"));
+        assert!(!is_own_thread("board-3", "board") && !is_own_thread("boardx-agent", "board"));
+        assert_eq!(own_thread_id("foo-agent"), "foo-agent-agent");
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ENV } from "../protocol/env.ts";
+import { AGENT_JSON, AGENTS_DIR, THREADS_MD } from "./migrate-agents.ts";
 
 export interface HelmPaths {
 	home: string;
@@ -34,6 +35,7 @@ export interface HelmPaths {
 	dispatchDir: string;
 	/** Session directory of Dispatch (`pi --session-dir`). */
 	dispatchSessions: string;
+	/** `agents/` (`captains/` before the agents rename, `migrate-agents.ts`). */
 	captainsDir: string;
 	worktreesDir: string;
 	/** Images of user messages, stored once by content (`<sha256>.<ext>`, DESIGN.md "Images"). */
@@ -120,7 +122,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		restartSchedule: join(runDir, "restart.json"),
 		dispatchDir,
 		dispatchSessions: join(dispatchDir, "sessions"),
-		captainsDir: join(home, "captains"),
+		captainsDir: join(home, AGENTS_DIR),
 		worktreesDir: join(home, "worktrees"),
 		attachments: join(home, "attachments"),
 	};
@@ -131,12 +133,12 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 	const drive = join(dir, "drive");
 	return {
 		dir,
-		captainJson: join(dir, "captain.json"),
+		captainJson: join(dir, AGENT_JSON),
 		schedules: join(dir, "schedules.json"),
 		needsYouHistory: join(dir, "needs-you-history.json"),
 		drive,
 		agentsMd: join(drive, "AGENTS.md"),
-		crewMd: join(drive, "CREW.md"),
+		crewMd: join(drive, THREADS_MD),
 		notesMd: join(drive, "NOTES.md"),
 		digestMd: join(drive, "DIGEST.md"),
 		digestJson: join(drive, "digest.json"),
@@ -165,7 +167,7 @@ export function taskJsonPath(paths: HelmPaths, captainId: string, taskId: string
 	return join(captainPaths(paths, captainId).tasksDir, `${taskId}.json`);
 }
 
-/** Session file of a thread: `captains/<slug>/sessions/<thread-id>.jsonl`. */
+/** Session file of a thread: `agents/<slug>/sessions/<thread-id>.jsonl`. */
 export function threadSessionPath(paths: HelmPaths, captainId: string, threadId: string): string {
 	return join(captainPaths(paths, captainId).sessionsDir, `${threadId}.jsonl`);
 }

@@ -58,12 +58,15 @@ if (config !== undefined) check("config", HelmConfigFile, config, "config.json")
 jsonl("event", HelmEvent, join(home, "events.jsonl"));
 jsonl("routing", RoutingRecord, join(home, "routing.jsonl"));
 
-for (const id of existsSync(join(home, "captains")) ? readdirSync(join(home, "captains")) : []) {
-	const dir = join(home, "captains", id);
+// agents/ and agent.json; captains/ and captain.json in a home from before the agents rename.
+const agentsDir = existsSync(join(home, "agents")) ? "agents" : "captains";
+for (const id of existsSync(join(home, agentsDir)) ? readdirSync(join(home, agentsDir)) : []) {
+	const dir = join(home, agentsDir, id);
 	const at = (p: string) => join(dir, p);
-	const captain = json(at("captain.json"));
+	const captainFile = existsSync(at("agent.json")) ? at("agent.json") : at("captain.json");
+	const captain = json(captainFile);
 	if (captain === undefined) continue;
-	check("captain", Captain, captain, at("captain.json"));
+	check("captain", Captain, captain, captainFile);
 	const digest = json(at("drive/digest.json")) ?? json(at("digest.json"));
 	if (digest !== undefined) check("digest", Digest, digest, `${id} digest.json`);
 	const schedules = json(at("schedules.json"));

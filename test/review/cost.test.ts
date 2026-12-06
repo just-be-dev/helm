@@ -62,7 +62,7 @@ describe("review: cost and runaway activity", () => {
 		}
 		h = await boot(home, { world, plugin: { ...FAST, ...plugin } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
 
@@ -75,7 +75,7 @@ describe("review: cost and runaway activity", () => {
 	it("a user message to the captain resets its crew threads' talk-only counts", async () => {
 		const world = new FakePiWorld();
 		const h = await captainWithCrew(world, { maxTalkOnlyReports: 2 });
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "crew") return "You're welcome!";
 			if (text.includes("[helm] Crew report")) {
@@ -114,7 +114,7 @@ describe("review: cost and runaway activity", () => {
 		).catch(() => undefined);
 		assert.ok(
 			woken,
-			`the crew's answer to the user's question was held quiet: ${JSON.stringify(h.supervisor.pendingFor("board-captain").reports.map((r) => ({ quiet: r.quiet, text: r.text })))}`,
+			`the crew's answer to the user's question was held quiet: ${JSON.stringify(h.supervisor.pendingFor("board-agent").reports.map((r) => ({ quiet: r.quiet, text: r.text })))}`,
 		);
 	});
 
@@ -130,7 +130,7 @@ describe("review: cost and runaway activity", () => {
 		let n = 0;
 		const factory = workingCrewFactory(world, () => `Let me look at the build log (attempt ${++n}).`);
 		const h = await captainWithCrew(world, { maxTalkOnlyReports: 2, maxReportWakesPerHour: 1000 }, factory);
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "crew") return { text: "", error: "overloaded_error: Overloaded" };
 			if (text.includes("[helm] Crew report")) {
@@ -152,7 +152,7 @@ describe("review: cost and runaway activity", () => {
 		let n = 0;
 		const factory = workingCrewFactory(world, () => `Did step ${++n}.`);
 		const h = await captainWithCrew(world, { maxReportWakesPerHour: 4 }, factory);
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "crew") return "did a step";
 			if (text.includes("[helm] Crew report")) {
@@ -182,7 +182,7 @@ describe("review: cost and runaway activity", () => {
 		(world as unknown as { factory: PiChildFactory }).factory = factory;
 		h = await boot(home, { world, plugin: FAST, config: { limits: { idleStopSeconds: 0.3 } } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "t" }).catch(() => undefined);
 		await waitFor(() => h?.supervisor.thread("board-1").state === "error", 3000);
 		const hh = h;
@@ -201,11 +201,11 @@ describe("review: cost and runaway activity", () => {
 				.length;
 		h = await boot(home, { world, plugin: FAST });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "running");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "running");
 		for (let i = 1; i <= 2; i++) {
 			await h.close();
 			h = await boot(home, { world, plugin: FAST });
-			await waitFor(() => h?.supervisor.thread("board-captain").state === "running", 3000);
+			await waitFor(() => h?.supervisor.thread("board-agent").state === "running", 3000);
 			assert.equal(prompts(), i);
 		}
 		// The third restart in a row without a settled run: not woken, and the user can see why.
@@ -213,17 +213,17 @@ describe("review: cost and runaway activity", () => {
 			await h.close();
 			h = await boot(home, { world, plugin: FAST });
 			const hh = h;
-			await waitFor(() => hh.supervisor.thread("board-captain").state === "error", 3000);
+			await waitFor(() => hh.supervisor.thread("board-agent").state === "error", 3000);
 			await sleep(100);
 			assert.equal(prompts(), 2);
-			assert.equal(h.supervisor.hasProcess("board-captain"), false);
-			assert.match(h.supervisor.thread("board-captain").error ?? "", /did not wake it again/);
+			assert.equal(h.supervisor.hasProcess("board-agent"), false);
+			assert.match(h.supervisor.thread("board-agent").error ?? "", /did not wake it again/);
 		}
 		// A message from the user still runs it; a settled run clears the limit.
 		await h.client.request("captain.send", { captainId: "board", text: "USER-GO" });
 		const hh = h;
-		await waitFor(() => hh.supervisor.thread("board-captain").state === "idle", 3000);
-		assert.equal(h.supervisor.pendingFor("board-captain").restartWakes, undefined);
+		await waitFor(() => hh.supervisor.thread("board-agent").state === "idle", 3000);
+		assert.equal(h.supervisor.pendingFor("board-agent").restartWakes, undefined);
 	});
 
 	// Finding #5 (fixed): a captain could schedule itself every minute, any number of times.
@@ -231,7 +231,7 @@ describe("review: cost and runaway activity", () => {
 		const world = new FakePiWorld({ respond: () => "ok" });
 		h = await boot(home, { world, plugin: FAST });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		await assert.rejects(
 			captain.request("schedule.set", { task: "poll", spec: { kind: "interval", everyMinutes: 1 } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams && /at least 10/.test(e.message),
@@ -264,7 +264,7 @@ describe("review: cost and runaway activity", () => {
 		});
 		h = await boot(home, { world, plugin: { ...FAST, now: () => new Date(clock), schedulerTickMs: 3_600_000 } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.client.request("schedule.set", {
 			captainId: "board",
 			task: "check the deploy",
@@ -279,7 +279,7 @@ describe("review: cost and runaway activity", () => {
 		await waitFor(() => hh.eventsOf("schedule.fired").length >= 2);
 		await sleep(100);
 		assert.equal(h.eventsOf("schedule.fired").length, 2);
-		const queued = h.supervisor.pendingFor("board-captain").inflight.filter((d) => d.source === "schedule");
+		const queued = h.supervisor.pendingFor("board-agent").inflight.filter((d) => d.source === "schedule");
 		assert.equal(queued.length, 1);
 	});
 });

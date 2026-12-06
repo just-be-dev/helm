@@ -36,7 +36,7 @@ describe("supervisor: artifact comments", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Doc", task: "write" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
 		const crew = await h.child("crew", thread.id);
@@ -61,7 +61,7 @@ describe("supervisor: artifact comments", () => {
 		});
 		assert.deepEqual(edited.comment.anchor, first.comment.anchor, "an edit keeps the passage");
 		assert.equal(edited.comment.createdAt, first.comment.createdAt);
-		const file = JSON.parse(readFileSync(join(home, "captains/board/drive/artifacts/plan/comments.json"), "utf8"));
+		const file = JSON.parse(readFileSync(join(home, "agents/board/drive/artifacts/plan/comments.json"), "utf8"));
 		assert.deepEqual(
 			file.comments.map((c: { id: string; text: string }) => [c.id, c.text]),
 			[
@@ -153,7 +153,7 @@ describe("supervisor: artifact comments", () => {
 		await h.client.request("thread.archive", { threadId: crewId });
 		await h.client.request("artifact.saveComment", { ...base, comment: { id: "c1", version: 1, text: "Tighten it." } });
 		const r = await h.client.request("artifact.sendComments", base);
-		assert.deepEqual(r.to, { threadId: "board-captain", captainId: "board", fallbackFrom: crewId });
+		assert.deepEqual(r.to, { threadId: "board-agent", captainId: "board", fallbackFrom: crewId });
 		const ev = await h.event("captain.message", (e) => e.text.includes("Tighten it."));
 		assert.equal(ev.source, "user");
 		assert.match(ev.text, /archived or gone, so the comments came to you/);
@@ -240,7 +240,7 @@ describe("supervisor: artifact comments", () => {
 			comments.find((c) => c.id === "c1" && !c.sentAt),
 			"the revision comment is still a draft",
 		);
-		const file = JSON.parse(readFileSync(join(home, "captains/board/drive/artifacts/plan/comments.json"), "utf8"));
+		const file = JSON.parse(readFileSync(join(home, "agents/board/drive/artifacts/plan/comments.json"), "utf8"));
 		assert.equal(file.comments.find((c: { id: string }) => c.id === "q1").replies.length, 2);
 		await assert.rejects(
 			h.client.request("artifact.followUp", { ...base, commentId: "c1", text: "?" }),

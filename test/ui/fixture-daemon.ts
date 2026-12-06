@@ -120,7 +120,7 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			if (!c) throw notFound(`captain ${params.captainId}`);
 			return {
 				captainId: c.captainId,
-				threadId: `${c.captainId}-captain`,
+				threadId: `${c.captainId}-agent`,
 				messageId: params.messageId ?? "m-1",
 				delivery: "started",
 			};
@@ -142,7 +142,7 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			});
 			const send = {
 				captainId: c.captainId,
-				threadId: `${c.captainId}-captain`,
+				threadId: `${c.captainId}-agent`,
 				messageId: "a-1",
 				delivery: "started" as const,
 			};

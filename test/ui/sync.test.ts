@@ -14,13 +14,13 @@ function world(): FixtureWorld {
 	return {
 		captains: designCaptains(),
 		threads: [
-			thread("board-captain", "board", "captain", "idle"),
+			thread("board-agent", "board", "captain", "idle"),
 			thread("board-1", "board", "e2e flake", "running"),
 			thread("board-2", "board", "restyle", "running"),
-			thread("warp-captain", "warp", "captain", "running"),
+			thread("warp-agent", "warp", "captain", "running"),
 			thread("warp-1", "warp", "codemode", "running"),
 			thread("warp-2", "warp", "flags", "running"),
-			thread("gatekeeper-captain", "gatekeeper", "captain", "idle"),
+			thread("gatekeeper-agent", "gatekeeper", "captain", "idle"),
 		],
 		transcripts: {},
 		calls: [],

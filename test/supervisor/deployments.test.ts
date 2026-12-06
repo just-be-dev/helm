@@ -147,8 +147,8 @@ describe("deployments: helmd", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		const captain = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const captain = await h.child("captain", "board-agent");
 
 		const first = await captain.request("digest.deployment", {
 			set: { url: "https://old.workers.dev", label: "prod" },

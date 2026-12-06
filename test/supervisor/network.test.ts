@@ -16,7 +16,7 @@ import { boot, type Harness, roleOf } from "./harness.ts";
 const OFFLINE_ERROR = "getaddrinfo ENOTFOUND api.anthropic.com";
 
 function sessionOf(home: string, captainId: string, threadId: string): string {
-	return join(home, "captains", captainId, "sessions", `${threadId}.jsonl`);
+	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
 }
 
 describe("supervisor: network errors", () => {
@@ -55,7 +55,7 @@ describe("supervisor: network errors", () => {
 			},
 		});
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
 
@@ -218,11 +218,11 @@ describe("supervisor: network errors", () => {
 		const replies = h.eventsOf("captain.reply").length;
 		up = false;
 		await h.client.request("captain.send", { captainId: "board", text: "status?" });
-		await h.event("thread.state", (e) => e.threadId === "board-captain" && e.networkWait === "waiting");
+		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.networkWait === "waiting");
 		assert.equal(h.eventsOf("captain.reply").length, replies);
 		up = true;
 		await waitFor(() => h.eventsOf("captain.reply").length > replies, 2000);
-		const texts = world.history(sessionOf(home, "board", "board-captain")).map((m) => m.text);
+		const texts = world.history(sessionOf(home, "board", "board-agent")).map((m) => m.text);
 		assert.ok(texts.some((t) => t.includes(RESUME_AFTER_NETWORK_NOTE)));
 	});
 });

@@ -122,8 +122,8 @@ describe("proposed commands: helmd", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, plugin: { commandPollMs: 20, commandPidGoneMs: 100 } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		const captain = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const captain = await h.child("captain", "board-agent");
 		app = await HelmClient.connect({
 			socketPath: h.daemon.paths.socket,
 			hello: { role: "cli", client: { name: "helm-app" } },
@@ -153,7 +153,7 @@ describe("proposed commands: helmd", () => {
 		assert.equal(item.command?.cwd, project);
 		assert.equal(item.command?.shell, "zsh");
 		assert.equal(item.command?.shareOutput, true);
-		assert.equal(item.command?.proposedBy, "board-captain");
+		assert.equal(item.command?.proposedBy, "board-agent");
 		assert.equal(item.command?.run, undefined, "nothing runs on its own");
 		assert.equal((await h.event("command.changed", (e) => e.phase === "proposed")).itemId, item.id);
 
@@ -257,7 +257,7 @@ describe("proposed commands: helmd", () => {
 	it("declines (the proposer is told, the item dropped) and cancels a run that could not start", async () => {
 		const { h, world, captain, app } = await setup();
 		const { item } = await captain.request("command.propose", { command: "make deploy", why: "ship" });
-		assert.equal(item.command?.cwd, h.ctx.store.getThread("board-captain")?.cwd, "default: the thread's directory");
+		assert.equal(item.command?.cwd, h.ctx.store.getThread("board-agent")?.cwd, "default: the thread's directory");
 
 		const { command } = await app.request("command.run", { itemId: item.id, command: "make deploy" });
 		const cancelled = await app.request("command.cancel", { itemId: item.id, error: "no Terminal" });

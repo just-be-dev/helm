@@ -211,7 +211,7 @@ describe("usage: the ledger", () => {
 	afterEach(() => cleanup());
 
 	const session = (captain: string, thread: string): string =>
-		join(home, "captains", captain, "sessions", `${thread}.jsonl`);
+		join(home, "agents", captain, "sessions", `${thread}.jsonl`);
 	function write(path: string, entries: unknown[]): void {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, jsonl(entries));
@@ -223,7 +223,7 @@ describe("usage: the ledger", () => {
 
 	it("backfills existing sessions, Dispatch and the routing log on its first read", () => {
 		const paths = helmPaths(home, {});
-		write(session("board", "board-captain"), [assistant(at(0, 9), OPUS, 1), held(at(0, 9, 30), 0.1)]);
+		write(session("board", "board-agent"), [assistant(at(0, 9), OPUS, 1), held(at(0, 9, 30), 0.1)]);
 		write(session("board", "board-3"), [assistant(at(0, 10), SONNET, 0.5)]);
 		write(join(paths.dispatchSessions, "2026-11-25_x.jsonl"), [assistant(at(0, 11), SONNET, 0.2)]);
 		write(join(home, "routing.1.jsonl"), [
@@ -251,7 +251,7 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 4);
 		const rows = [...ledger.rows()];
 		assert.equal(cost(ledger), 1.8);
-		assert.equal(rows.find((r) => r.threadId === "board-captain" && r.kind === "turn")?.role, "captain");
+		assert.equal(rows.find((r) => r.threadId === "board-agent" && r.kind === "turn")?.role, "captain");
 		assert.equal(rows.find((r) => r.threadId === "board-3")?.role, "crew");
 		assert.equal(rows.find((r) => r.role === "dispatch" && r.kind === "turn")?.costUsd, 0.2);
 		assert.equal(
@@ -264,7 +264,7 @@ describe("usage: the ledger", () => {
 
 	it("counts helmd's recent-work summary calls under the role summary, for their captain", () => {
 		const paths = helmPaths(home, {});
-		write(join(home, "captains", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [
+		write(join(home, "agents", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [
 			assistant(at(0, 12), HAIKU, 0.004),
 		]);
 		const ledger = new UsageLedger(paths);
@@ -349,7 +349,7 @@ describe("usage: summaries", () => {
 	const thread = (id: string, captainId: string, extra: Partial<Thread> = {}): Thread => ({
 		id,
 		captainId,
-		role: id.endsWith("-captain") ? "captain" : "crew",
+		role: id.endsWith("-agent") ? "captain" : "crew",
 		name: `name of ${id}`,
 		cwd: "/",
 		model: m(OPUS),
@@ -366,7 +366,7 @@ describe("usage: summaries", () => {
 		["old", captain("old", "Old", true)],
 	]);
 	const threads = new Map([
-		["board-captain", thread("board-captain", "board")],
+		["board-agent", thread("board-agent", "board")],
 		["board-3", thread("board-3", "board", { kind: "coding", state: "running" })],
 		[
 			"board-4",
@@ -378,10 +378,10 @@ describe("usage: summaries", () => {
 	function ledgerWith(home: string): UsageLedger {
 		const paths = helmPaths(home, {});
 		const files: Record<string, unknown[]> = {
-			"captains/board/sessions/board-captain.jsonl": [assistant(at(0, 9), OPUS, 2), held(at(0, 9, 5), 0.1)],
-			"captains/board/sessions/board-3.jsonl": [assistant(at(-3, 9), OPUS, 5), assistant(at(0, 14), OPUS, 3)],
-			"captains/board/sessions/board-4.jsonl": [assistant(at(-1, 9), SONNET, 1)],
-			"captains/old/sessions/old-captain.jsonl": [assistant(at(-20, 9), OPUS, 7)],
+			"agents/board/sessions/board-agent.jsonl": [assistant(at(0, 9), OPUS, 2), held(at(0, 9, 5), 0.1)],
+			"agents/board/sessions/board-3.jsonl": [assistant(at(-3, 9), OPUS, 5), assistant(at(0, 14), OPUS, 3)],
+			"agents/board/sessions/board-4.jsonl": [assistant(at(-1, 9), SONNET, 1)],
+			"agents/old/sessions/old-agent.jsonl": [assistant(at(-20, 9), OPUS, 7)],
 			"dispatch/sessions/b.jsonl": [assistant(at(0, 8), SONNET, 0.4)],
 		};
 		for (const [rel, entries] of Object.entries(files)) {
@@ -483,7 +483,7 @@ describe("usage: summaries", () => {
 			s.byThread.map((t) => [t.threadId, t.costUsd]),
 			[
 				["board-3", 8],
-				["board-captain", 2.1],
+				["board-agent", 2.1],
 				["board-4", 1],
 			],
 		);
@@ -548,7 +548,7 @@ describe("usage: usage.summary in helmd", () => {
 
 	it("answers the user's clients, refuses captains and crew, and checks its params", async () => {
 		assert.deepEqual([...METHOD_ROLES["usage.summary"]].sort(), ["cli", "dispatch"]);
-		const file = join(home, "captains", "board", "sessions", "board-1.jsonl");
+		const file = join(home, "agents", "board", "sessions", "board-1.jsonl");
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, jsonl([assistant(new Date().toISOString(), OPUS, 1.25)]));
 		const setup: DaemonPlugin = (ctx) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
@@ -29,7 +29,7 @@ describe("crew module", () => {
 			api.pi,
 			fakeHelm("crew", helm.home, async () => client, { captainId: "board", threadId: "board-1" }),
 		);
-		drive = join(helm.home, "captains", "board", "drive");
+		drive = join(helm.home, "agents", "board", "drive");
 	});
 	afterEach(async () => {
 		await helm.stop();
@@ -58,7 +58,7 @@ describe("crew module", () => {
 		assert.match(sections[CREW_RULES_SECTION] ?? "", /Crew rules for Board/);
 	});
 
-	it("says who the thread works for, repeats the task, and injects CREW.md re-read on every run", async () => {
+	it("says who the thread works for, repeats the task, and injects THREADS.md re-read on every run", async () => {
 		const event = beforeAgentStart();
 		await api.fire("before_agent_start", event);
 		const sections = event.systemPromptOptions.sections;
@@ -67,10 +67,20 @@ describe("crew module", () => {
 		assert.match(sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
 		assert.match(sections[CREW_RULES_SECTION] ?? "", /Crew rules for Board/);
 
-		writeFileSync(join(drive, "CREW.md"), "# Crew rules\n\n- Run `npm test` before reporting.\n");
+		writeFileSync(join(drive, "THREADS.md"), "# Crew rules\n\n- Run `npm test` before reporting.\n");
 		const next = beforeAgentStart();
 		await api.fire("before_agent_start", next);
 		assert.match(next.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
+	});
+
+	it("reads CREW.md when a Drive from before the agents rename has no THREADS.md", async () => {
+		rmSync(join(drive, "THREADS.md"));
+		writeFileSync(join(drive, "CREW.md"), "# Old rules\n\n- Keep commits small.\n");
+		const event = beforeAgentStart();
+		await api.fire("before_agent_start", event);
+		const rules = event.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "";
+		assert.match(rules, /Keep commits small/);
+		assert.match(rules, /drive\/CREW\.md/);
 	});
 
 	it("leaves <crew_task> out while the task is still a message, so it is not sent twice", async () => {

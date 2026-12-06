@@ -144,7 +144,7 @@ pub fn current(
 /// Who proposed it, for the card and the terminal's title: the thread's name when it is a crew
 /// thread the app knows, else the captain's name.
 fn proposer(s: &App, captain_id: &str, captain_name: &str, c: &CommandProposal) -> String {
-    if c.proposed_by.is_empty() || c.proposed_by == format!("{captain_id}-captain") {
+    if c.proposed_by.is_empty() || crate::feed::is_own_thread(&c.proposed_by, captain_id) {
         return captain_name.to_string();
     }
     let name = s.thread_name(captain_id, &c.proposed_by);

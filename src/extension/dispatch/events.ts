@@ -10,6 +10,7 @@
  */
 
 import type { HelmEvent } from "../../protocol/events.ts";
+import { isCaptainThreadId } from "../../store/store.ts";
 import type {
 	HelmAnswerDetails,
 	HelmNeedsYouDetails,
@@ -139,7 +140,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 		case "thread.reply":
 			return crewLifecycle(event, state, catchUp);
 		case "thread.state": {
-			const isCaptainThread = event.threadId === `${event.captainId}-captain`;
+			const isCaptainThread = isCaptainThreadId(event.threadId, event.captainId);
 			if (!isCaptainThread) return crewLifecycle(event, state, catchUp);
 			if (event.state !== "error") return [];
 			return [

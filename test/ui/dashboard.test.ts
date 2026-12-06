@@ -20,10 +20,10 @@ const ENTER = "\r";
 
 function setup(snapshot?: UiSnapshot) {
 	const threads = [
-		thread("board-captain", "board", "captain", "idle"),
+		thread("board-agent", "board", "captain", "idle"),
 		thread("board-1", "board", "e2e flake", "running", { lastReply: "Found the race." }),
 		thread("board-9", "board", "docs", "idle"),
-		thread("warp-captain", "warp", "captain", "running"),
+		thread("warp-agent", "warp", "captain", "running"),
 	];
 	let snap = snapshot ?? fromStatus(initialSnapshot(), status(designCaptains()), threads, NOW);
 	const listeners = new Set<() => void>();
@@ -101,7 +101,7 @@ describe("dashboard component", () => {
 		assert.match(out[0]!, /Helm {2}1 needs you · 5 running · 3 captains.* live/);
 		assert.ok(out.some((l) => /▶ ⚑ Board @board +needs you: merge #41\?/.test(l)));
 		assert.ok(out.some((l) => /● board-1 +e2e flake +running +Found the race\./.test(l)));
-		assert.ok(out.some((l) => /tail of board-captain/.test(l)));
+		assert.ok(out.some((l) => /tail of board-agent/.test(l)));
 		for (const width of [100, 60, 40, 24]) {
 			for (const l of dash.render(width)) assert.ok(visibleWidth(l) <= width, `${visibleWidth(l)} > ${width}`);
 		}
@@ -152,8 +152,8 @@ describe("dashboard component", () => {
 		first.dash.handleInput("a");
 		assert.ok(first.screen().some((l) => /archive a captain with \/captain archive/.test(l)));
 		first.dash.handleInput("t");
-		assert.ok(first.calls.includes("print:board-captain"));
-		assert.equal(first.closed(), "board-captain");
+		assert.ok(first.calls.includes("print:board-agent"));
+		assert.equal(first.closed(), "board-agent");
 
 		const second = setup();
 		second.dash.handleInput(ESC);

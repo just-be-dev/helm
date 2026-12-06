@@ -37,7 +37,7 @@ describe("supervisor: interrupted and failed runs", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Dig", task: "wait" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
 		crew = await h.child("crew", thread.id);
@@ -72,8 +72,8 @@ describe("supervisor: interrupted and failed runs", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		captain = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		captain = await h.child("captain", "board-agent");
 
 		await h.client.request("captain.send", { captainId: "board", text: "plan", messageId: "p1" });
 		await h.event("digest.changed", (e) => e.needsYouChanged);
@@ -92,9 +92,9 @@ describe("supervisor: interrupted and failed runs", () => {
 		const world = new FakePiWorld({ failStart: () => "spawn pi ENOENT" });
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "error");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "error");
 		const errorsOf = () =>
-			h?.eventsOf("thread.state").filter((e) => e.threadId === "board-captain" && e.state === "error") ?? [];
+			h?.eventsOf("thread.state").filter((e) => e.threadId === "board-agent" && e.state === "error") ?? [];
 		assert.equal(errorsOf().length, 1);
 		await assert.rejects(
 			h.client.request("captain.send", { captainId: "board", text: "hello?" }),
@@ -114,7 +114,7 @@ describe("supervisor: interrupted and failed runs", () => {
 		assert.equal(h.supervisor.options.turnTimeoutMs, 1200);
 		assert.equal(h.supervisor.options.stallCheckMs, 30_000);
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Slow", task: "t" });
 		const err = await h.event("thread.state", (e) => e.threadId === thread.id && e.state === "error", 5000);
 		assert.match(err.error ?? "", /longer than/);
@@ -124,7 +124,7 @@ describe("supervisor: interrupted and failed runs", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const child = world.live()[0];
 		assert.ok(child);
 		child.stop = () => new Promise(() => {}); // never exits
@@ -150,14 +150,14 @@ describe("supervisor: interrupted and failed runs", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.client.request("captain.send", { captainId: "board", text: "one", messageId: "e1" });
 		await h.client.request("captain.send", { captainId: "board", text: "two", messageId: "e2" });
 		hold.resolve();
 		const reply = await h.event("captain.reply", (e) => e.inReplyTo === "e2");
 		assert.equal(reply.text, "partial answer");
 		assert.equal(reply.error, "overloaded");
-		assert.equal(h.supervisor.thread("board-captain").state, "error");
+		assert.equal(h.supervisor.thread("board-agent").state, "error");
 		const ok = await h.client.request("captain.send", { captainId: "board", text: "three", messageId: "e3" });
 		assert.equal(ok.delivery, "started");
 		assert.equal((await h.event("captain.reply", (e) => e.inReplyTo === "e3")).error, undefined);

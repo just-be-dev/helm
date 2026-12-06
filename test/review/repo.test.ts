@@ -286,7 +286,7 @@ describe("review: user's git repositories", () => {
 		assert.notEqual(p.thread.worktree?.branch, q.thread.worktree?.branch);
 		for (const t of [thread, p.thread, q.thread]) await idle(t.id);
 		// Captain "other" may not archive (and remove the worktree of) board's crew.
-		const other = await h.child("captain", "other-captain");
+		const other = await h.child("captain", "other-agent");
 		await assert.rejects(
 			other.request("thread.archive", { threadId: p.thread.id, removeWorktree: true }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,

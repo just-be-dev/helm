@@ -26,7 +26,7 @@ function reply(
 		seq: ++seq,
 		time,
 		captainId,
-		threadId: `${captainId}-captain`,
+		threadId: `${captainId}-agent`,
 		text,
 		inReplyToUser: opts.inReplyTo !== undefined,
 		needsYouChanged: opts.needsYouChanged === true,
@@ -149,7 +149,7 @@ describe("dispatch events", () => {
 				seq: ++seq,
 				time,
 				captainId: "board",
-				threadId: "board-captain",
+				threadId: "board-agent",
 				state: "error",
 				prev: "running",
 				error: "overloaded",
@@ -186,7 +186,7 @@ describe("dispatch events", () => {
 		const pending = {
 			reason: "new code",
 			since: time,
-			waitingFor: ["board-captain", "board-3"],
+			waitingFor: ["board-agent", "board-3"],
 			mode: "drain" as const,
 			phase: "draining" as const,
 			deadline: new Date(t0 + 3 * 60_000).toISOString(),
@@ -231,7 +231,7 @@ describe("dispatch events", () => {
 				seq: ++seq,
 				time,
 				captainId: "board",
-				threadId: "board-captain",
+				threadId: "board-agent",
 				messageId: "cli-1",
 				text: "from the CLI",
 				source: "user",
@@ -329,7 +329,7 @@ describe("dispatch events: crew lifecycle notices", () => {
 			seq: ++seq,
 			time,
 			captainId: "board",
-			threadId: "board-captain",
+			threadId: "board-agent",
 			state: "idle",
 			prev: "running",
 		};
@@ -373,7 +373,7 @@ describe("dispatch restore", () => {
 				customType: "helm-reply",
 				content: "",
 				display: true,
-				details: { captainId: "board", captainName: "Board", threadId: "board-captain", text: "ok", seq: 9 },
+				details: { captainId: "board", captainName: "Board", threadId: "board-agent", text: "ok", seq: 9 },
 			}),
 			e({
 				type: "custom_message",
@@ -410,7 +410,7 @@ describe("dispatch restore", () => {
 	it("reads items shown as entries while the model streamed, and their hidden copies once", () => {
 		const e = (x: Partial<SessionEntry> & Record<string, unknown>): SessionEntry =>
 			({ id: "x", parentId: null, timestamp: time, ...x }) as SessionEntry;
-		const reply = { captainId: "board", captainName: "Board", threadId: "board-captain", text: "ok", seq: 12 };
+		const reply = { captainId: "board", captainName: "Board", threadId: "board-agent", text: "ok", seq: 12 };
 		const routed = {
 			messageId: "m3",
 			text: "fix it",

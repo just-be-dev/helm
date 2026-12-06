@@ -36,7 +36,7 @@ const text = (t: string) => [{ type: "text", text: t }];
 const line = (entry: unknown) => `${JSON.stringify(entry)}\n`;
 
 function sessionPath(home: string, captainId: string, threadId: string): string {
-	return join(home, "captains", captainId, "sessions", `${threadId}.jsonl`);
+	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
 }
 
 function writeSession(home: string, captainId: string, threadId: string, entries: unknown[]): string {
@@ -120,7 +120,7 @@ describe("history index", () => {
 		({ home, cleanup } = tempHome());
 		index = new HistoryIndex(sqlite, {
 			path: join(home, "history.db"),
-			captainsDir: join(home, "captains"),
+			captainsDir: join(home, "agents"),
 			sliceBytes: 256,
 		});
 	});
@@ -138,7 +138,7 @@ describe("history index", () => {
 		});
 
 	it("indexes incrementally, in slices, and re-reads rewritten files", () => {
-		const path = writeSession(home, "a", "a-captain", [
+		const path = writeSession(home, "a", "a-agent", [
 			msg("user", "please set up the cloudflare oauth client"),
 			msg("assistant", text("I will register the oauth client.")),
 		]);
@@ -160,7 +160,7 @@ describe("history index", () => {
 		assert.equal(index.plan(), 1);
 		index.drain();
 		assert.equal(index.stats().rows, 23);
-		assert.equal(search("classifier").hits[0]?.threadId, "a-captain");
+		assert.equal(search("classifier").hits[0]?.threadId, "a-agent");
 
 		// a torn last line waits for the rest
 		appendFileSync(path, '{"type":"message","id":"half"');
@@ -341,7 +341,7 @@ describe("history methods", () => {
 		assert.equal((await captain.request("history.search", { query: "quokka", captainId: "all" })).hits.length, 4);
 
 		const crewHits = await crew.request("history.search", { query: "quokka" });
-		assert.deepEqual(new Set(crewHits.hits.map((h) => h.threadId)), new Set(["alpha-captain", "alpha-1"]));
+		assert.deepEqual(new Set(crewHits.hits.map((h) => h.threadId)), new Set(["alpha-agent", "alpha-1"]));
 		await assert.rejects(
 			crew.request("history.search", { query: "quokka", captainId: "beta" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,

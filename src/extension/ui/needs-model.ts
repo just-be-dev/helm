@@ -6,6 +6,7 @@
  */
 
 import type { CaptainDigest, DigestItem } from "../../protocol/model.ts";
+import { captainThreadId } from "../../store/store.ts";
 import { agoIso, oneLine } from "./text.ts";
 
 /** Shortcut that opens `/needs` in the TUI. Shown in hints; registered by the ui module. */
@@ -92,7 +93,7 @@ export function needChoices(entry: NeedEntry): NeedChoice[] {
 		});
 	}
 	if (item.threadId) out.push({ kind: "thread", label: `Show thread ${item.threadId}`, value: item.threadId });
-	out.push({ kind: "captain", label: `Show ${entry.captainName}'s thread`, value: `${entry.captainId}-captain` });
+	out.push({ kind: "captain", label: `Show ${entry.captainName}'s thread`, value: captainThreadId(entry.captainId) });
 	return out;
 }
 

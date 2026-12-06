@@ -35,10 +35,10 @@ describe("supervisor: captains, threads, reports", () => {
 			alias: "bd",
 		});
 		assert.equal(captain.id, "board");
-		assert.equal(thread.id, "board-captain");
+		assert.equal(thread.id, "board-agent");
 		assert.equal(thread.role, "captain");
-		const drive = join(home, "captains", "board", "drive");
-		for (const file of ["AGENTS.md", "CREW.md", "NOTES.md", "digest.json", "DIGEST.md"]) {
+		const drive = join(home, "agents", "board", "drive");
+		for (const file of ["AGENTS.md", "THREADS.md", "NOTES.md", "digest.json", "DIGEST.md"]) {
 			assert.ok(existsSync(join(drive, file)), file);
 		}
 		assert.equal(thread.cwd, drive);
@@ -51,13 +51,13 @@ describe("supervisor: captains, threads, reports", () => {
 		const child = h.world.children[0];
 		assert.ok(child);
 		assert.equal(child.options.env?.HELM_ROLE, "captain");
-		assert.equal(child.options.env?.HELM_THREAD_ID, "board-captain");
+		assert.equal(child.options.env?.HELM_THREAD_ID, "board-agent");
 		assert.equal(child.options.env?.HELM_CAPTAIN_ID, "board");
 		assert.equal(child.options.env?.HELM_HOME, home);
 		assert.ok(child.options.env?.HELM_TOKEN);
-		assert.equal(child.options.sessionFile, join(home, "captains", "board", "sessions", "board-captain.jsonl"));
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		const got = await h.client.request("thread.get", { threadId: "board-captain" });
+		assert.equal(child.options.sessionFile, join(home, "agents", "board", "sessions", "board-agent.jsonl"));
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const got = await h.client.request("thread.get", { threadId: "board-agent" });
 		assert.equal(got.thread.usage.turns, 1);
 		assert.ok(got.thread.lastReply?.startsWith("ok:"));
 
@@ -116,7 +116,7 @@ describe("supervisor: captains, threads, reports", () => {
 		h.world.respond = world.respond;
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await h.event("captain.reply");
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		const self = captain.hello.self;
 		assert.equal(self?.captain.id, "board");
 
@@ -138,7 +138,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.match(report.text, /crew did: fix the flaky test/);
 		await waitFor(() =>
 			h?.world
-				.history(join(home, "captains", "board", "sessions", "board-captain.jsonl"))
+				.history(join(home, "agents", "board", "sessions", "board-agent.jsonl"))
 				.some((m) => m.text.includes("crew did: fix the flaky test")),
 		);
 		const replies = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1");
@@ -152,7 +152,7 @@ describe("supervisor: captains, threads, reports", () => {
 		await rejects(captain.request("thread.read", { threadId: warpThread.thread.id }), ErrorCode.Forbidden);
 		await rejects(captain.request("thread.start", { captainId: "warp", name: "n", task: "t" }), ErrorCode.Forbidden);
 		await rejects(captain.request("digest.set", { captainId: "warp", digest: { headline: "x" } }), ErrorCode.Forbidden);
-		await rejects(captain.request("thread.stop", { threadId: "board-captain" }), ErrorCode.Forbidden);
+		await rejects(captain.request("thread.stop", { threadId: "board-agent" }), ErrorCode.Forbidden);
 		const warp = await captain.request("captain.get", { captainId: "warp" });
 		assert.equal(warp.captain.id, "warp");
 		assert.equal(
@@ -163,7 +163,7 @@ describe("supervisor: captains, threads, reports", () => {
 		// A crew connection only sees its own thread.
 		const crew = await h.child("crew", "board-1");
 		assert.equal((await crew.request("thread.get", {})).thread.id, "board-1");
-		await rejects(crew.request("thread.get", { threadId: "board-captain" }), ErrorCode.Forbidden);
+		await rejects(crew.request("thread.get", { threadId: "board-agent" }), ErrorCode.Forbidden);
 		await rejects(crew.request("crew.ask", { threadId: warpThread.thread.id, question: "?" }), ErrorCode.Forbidden);
 		await rejects(crew.request("digest.get", { captainId: "warp" }), ErrorCode.Forbidden);
 	});
@@ -184,14 +184,14 @@ describe("supervisor: captains, threads, reports", () => {
 		await waitFor(() => releaseCaptain);
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "task a" });
 		await h.client.request("thread.start", { captainId: "board", name: "B", task: "task b" });
-		await waitFor(() => h?.supervisor.pendingFor("board-captain").reports.length === 2);
+		await waitFor(() => h?.supervisor.pendingFor("board-agent").reports.length === 2);
 		assert.equal(h.eventsOf("captain.message").filter((e) => e.source === "report").length, 0);
 		releaseCaptain?.();
 		const report = await h.event("captain.message", (e) => e.source === "report");
 		assert.match(report.text, /Crew reports \(2, batched/);
 		assert.match(report.text, /done task a/);
 		assert.match(report.text, /done task b/);
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		assert.equal(h.eventsOf("captain.message").filter((e) => e.source === "report").length, 1);
 	});
 
@@ -208,8 +208,7 @@ describe("supervisor: captains, threads, reports", () => {
 		);
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
 		await waitFor(
-			() =>
-				h?.supervisor.thread("board-captain").state === "idle" && h.supervisor.thread("board-captain").usage.turns >= 2,
+			() => h?.supervisor.thread("board-agent").state === "idle" && h.supervisor.thread("board-agent").usage.turns >= 2,
 		);
 		const status = await h.client.request("status", {});
 		assert.ok(status.usage.costUsd >= 1.5, `cost ${status.usage.costUsd}`);
@@ -228,9 +227,9 @@ describe("supervisor: captains, threads, reports", () => {
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		assert.equal(h.supervisor.thread("board-1").usage.subscriptionUsd, 0.5);
-		assert.equal(h.supervisor.thread("board-captain").usage.subscriptionUsd, undefined, "an API key: real spend");
+		assert.equal(h.supervisor.thread("board-agent").usage.subscriptionUsd, undefined, "an API key: real spend");
 		const status = await h.client.request("status", {});
 		assert.equal(status.usage.subscriptionUsd, 0.5);
 		assert.ok(status.usage.costUsd >= 1);
@@ -253,7 +252,7 @@ describe("supervisor: captains, threads, reports", () => {
 		crew = await h.child("crew", "board-1");
 		const report = await crew.request("crew.report", { title: "Findings", body: "All good." });
 		assert.ok(existsSync(report.path));
-		assert.ok(readdirSync(join(home, "captains", "board", "drive", "reports")).length === 1);
+		assert.ok(readdirSync(join(home, "agents", "board", "drive", "reports")).length === 1);
 		await h.client.request("thread.send", { threadId: "board-1", text: "ask" });
 		const state = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "needs_input");
 		assert.equal(state.needs, "Which DB?");
@@ -278,10 +277,10 @@ describe("supervisor: captains, threads, reports", () => {
 		await h.client.request("captain.unarchive", { captainId: "board" });
 		const sent = await h.client.request("captain.send", { captainId: "board", text: "back" });
 		assert.equal(sent.delivery, "started");
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
 		await h.client.request("captain.delete", { captainId: "board" });
-		assert.equal(existsSync(join(home, "captains", "board")), false);
+		assert.equal(existsSync(join(home, "agents", "board")), false);
 		const deleted = readdirSync(join(home, "deleted"));
 		assert.equal(deleted.length, 1);
 		const threadJson = JSON.parse(

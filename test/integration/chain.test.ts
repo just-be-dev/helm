@@ -275,11 +275,11 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.match(captainProc?.sections.helm_captain ?? "", /The board web app/u, "captain prompt from helmd's self");
 		const crewReceived = receivedBy(crewId);
 		assert.equal(crewReceived.length, 1, "the crew got its task once");
-		const reports = receivedBy("board-captain").filter((t) => t.startsWith(REPORT));
+		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
 		assert.equal(reports.length, 1);
 		assert.match(reports[0] ?? "", new RegExp(`Fix inspector overflow \\(\`${crewId}\`\\) finished its turn`, "u"));
 		assert.match(reports[0] ?? "", /fixed min-width/u);
-		assert.equal(receivedBy("board-captain").filter((t) => t === "the inspector panel overflows on mobile").length, 1);
+		assert.equal(receivedBy("board-agent").filter((t) => t === "the inspector panel overflows on mobile").length, 1);
 
 		// Dispatch: one routed item, the answer to the user's message, the report turn's question
 		// (shown only because its needs-you list changed), and one needs-you item.
@@ -355,7 +355,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(reply.needsYouChanged, true);
 		await dispatchAt(reply.seq);
 		assert.deepEqual(turnErrors, []);
-		assert.equal(receivedBy("board-captain").filter((t) => t === "yes, go ahead").length, 1);
+		assert.equal(receivedBy("board-agent").filter((t) => t === "yes, go ahead").length, 1);
 
 		// One more reply; the removal is an entry (out of the model's context); nothing twice.
 		const shown = replies();
@@ -430,7 +430,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 			"thread.state",
 			(e) => e.threadId === crewId && e.state === "running" && e.prev === "needs_input",
 		);
-		const reports = receivedBy("board-captain").filter((t) => t.startsWith(REPORT));
+		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
 		assert.ok(reports.length >= 1);
 		assert.match(reports[0] ?? "", /needs input/u);
 		assert.ok(reports[0]?.includes(`Question: ${question}`), reports[0]);
@@ -503,8 +503,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		await dispatchAt(Math.max(racedReply.seq, headSeq()));
 		assert.deepEqual(turnErrors, []);
 
-		assert.equal(receivedBy("board-captain").filter((t) => t === "ping").length, 1);
-		assert.equal(receivedBy("board-captain").filter((t) => t === "pong").length, 1);
+		assert.equal(receivedBy("board-agent").filter((t) => t === "ping").length, 1);
+		assert.equal(receivedBy("board-agent").filter((t) => t === "pong").length, 1);
 		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === messageId).length, 1);
 		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === racedId).length, 1);
 		assert.deepEqual(

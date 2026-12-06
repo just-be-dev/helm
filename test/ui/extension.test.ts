@@ -94,9 +94,9 @@ describe("ui module in a Dispatch", () => {
 	const w = (): FixtureWorld => ({
 		captains: designCaptains(),
 		threads: [
-			thread("board-captain", "board", "captain", "idle"),
+			thread("board-agent", "board", "captain", "idle"),
 			thread("board-1", "board", "e2e flake", "running", { lastReply: "Found the race." }),
-			thread("warp-captain", "warp", "captain", "running"),
+			thread("warp-agent", "warp", "captain", "running"),
 		],
 		transcripts: {
 			"board-1": [
@@ -183,7 +183,7 @@ describe("ui module in a Dispatch", () => {
 		const { c } = await setup("tui");
 		assert.equal(typeof c.widgets.get(UI_KEYS.digestWidget), "function");
 		await waitFor(() => c.statuses.get(UI_KEYS.digestStatus)?.includes("running"));
-		// The fixture helmd counts from its threads: board-1 and warp-captain are running.
+		// The fixture helmd counts from its threads: board-1 and warp-agent are running.
 		assert.equal(c.statuses.get(UI_KEYS.digestStatus), "helm ⚑ 1 needs you · ● 2 running");
 	});
 
@@ -344,7 +344,7 @@ describe("dashboard messages", () => {
 		const client = {
 			request: async (method: string, params: Record<string, unknown>) => {
 				sent.push({ method, params });
-				return { captainId: "board", threadId: "board-captain", messageId: params.messageId, delivery: "started" };
+				return { captainId: "board", threadId: "board-agent", messageId: params.messageId, delivery: "started" };
 			},
 		};
 		// SAFETY: sendFromDashboard only calls request on the client.
@@ -454,7 +454,7 @@ describe("renderers", () => {
 			text(HELM_MESSAGE.reply, {
 				captainId: "board",
 				captainName: "Board",
-				threadId: "board-captain",
+				threadId: "board-agent",
 				text: "I started on the",
 				seq: 3,
 				error: "overloaded",
@@ -476,7 +476,7 @@ describe("renderers", () => {
 			text(HELM_MESSAGE.reply, {
 				captainId: "board",
 				captainName: "Board",
-				threadId: "board-captain",
+				threadId: "board-agent",
 				text: "Merged **#41**.",
 				seq: 3,
 				catchUp: true,

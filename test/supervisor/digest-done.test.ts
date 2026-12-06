@@ -26,8 +26,8 @@ describe("digest.done", () => {
 	const start = async () => {
 		h = await boot(home, { world: new FakePiWorld() });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		return h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		return h.child("captain", "board-agent");
 	};
 
 	it("prepends, keeps the newest 10, keeps needs-you and the headline, dedupes by text", async () => {

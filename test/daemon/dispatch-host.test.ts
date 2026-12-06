@@ -77,7 +77,7 @@ const SAMPLE = [
 		id: "e7",
 		timestamp: "t7",
 		customType: "helm-reply",
-		data: { captainId: "board", captainName: "Board", threadId: "board-captain", text: "On it.", seq: 5 },
+		data: { captainId: "board", captainName: "Board", threadId: "board-agent", text: "On it.", seq: 5 },
 	},
 	{
 		type: "message",

@@ -40,6 +40,7 @@ import {
 	sortCaptainDigests,
 } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
+import { LEGACY_OWN_THREAD_SUFFIX, OWN_THREAD_SUFFIX } from "./migrate-agents.ts";
 import {
 	type CaptainPaths,
 	captainPaths,
@@ -75,9 +76,14 @@ export function truncateText(text: string, max = LAST_REPLY_MAX_CHARS): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-/** Id of a captain's own thread. */
+/** Id of a captain's own thread (`<id>-agent`; `<id>-captain` before the agents rename). */
 export function captainThreadId(captainId: string): string {
-	return `${captainId}-captain`;
+	return `${captainId}${OWN_THREAD_SUFFIX}`;
+}
+
+/** Whether `threadId` is the captain's own thread, in either spelling (append-only logs keep the old one). */
+export function isCaptainThreadId(threadId: string, captainId: string): boolean {
+	return threadId === `${captainId}${OWN_THREAD_SUFFIX}` || threadId === `${captainId}${LEGACY_OWN_THREAD_SUFFIX}`;
 }
 
 /** The number after the last hyphen of an id (`helm-34` → 34), or 0. */

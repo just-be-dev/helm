@@ -238,7 +238,9 @@ and is rewritten after each step, so a crash resumes at the next step. Every ste
    (`normalizeThreadId`) used by the history, routing and work readers.
 6. **Derived state.** Delete `history.db` (+ `-wal`, `-shm`) or bump its schema version so it rebuilds from `agents/*/sessions`.
    `work/summary.json` and `RECENT.md` are regenerated on the next summary.
-7. **Mark done.** Write the marker `{ step: "done" }`, log one line per step plus counts, emit a `daemon.started` field
+7. **Link.** Leave `captains` as a symlink to `agents`: replies, reports and notes hold absolute `~/.helm/captains/...`
+   paths in prose (39 thread records on the real home), and those keep resolving until stage 7 removes the link.
+8. **Mark done.** Write the marker `{ step: "done" }`, log one line per step plus counts, emit a `daemon.started` field
    `migrated: ["agents-rename"]` for `helm doctor`.
 
 Rollback: stop helmd, move `agents/` back to `captains/`, restore the backed-up JSON, undo the `from → to` renames from the

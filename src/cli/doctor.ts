@@ -24,6 +24,8 @@ import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { profileAgentDir, readProfiles } from "../store/profiles.ts";
 import { loadConfig } from "../store/config.ts";
+import { readJson } from "../store/fs.ts";
+import { LEGACY_AGENTS_DIR, type MigrationMarker, markerPath } from "../store/migrate-agents.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
@@ -83,6 +85,10 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 	const paths = cliPaths(io);
 	const loaded = loadConfig(paths.config);
 	const config = loaded.config;
+
+	// The captains → agents disk migration (helmd runs it on start): where its backup is, until stage 7.
+	const migration = agentsMigrationStatus(paths.home);
+	if (migration) add("agents rename", migration.level, migration.detail);
 
 	// Node
 	const cliNode = process.version;
@@ -336,4 +342,29 @@ export async function doctorCommand(io: CliIO, opts: { json: boolean }): Promise
 		io.stdout(`${checks.map((c) => `${mark[c.level]} ${c.name.padEnd(width)}  ${c.detail}`).join("\n")}\n`);
 	}
 	return failed ? 1 : 0;
+}
+
+/** The agents-rename migration as a doctor line; none on a home that never had `captains/`. */
+export function agentsMigrationStatus(home: string): { level: CheckLevel; detail: string } | undefined {
+	let marker: MigrationMarker | undefined;
+	try {
+		marker = readJson<MigrationMarker>(markerPath(home));
+	} catch (error) {
+		return { level: "warn", detail: `${markerPath(home)} is unreadable: ${(error as Error).message}` };
+	}
+	if (!marker) {
+		return existsSync(join(home, LEGACY_AGENTS_DIR))
+			? {
+					level: "warn",
+					detail: `${join(home, LEGACY_AGENTS_DIR)} is not migrated yet (helmd moves it on its next start)`,
+				}
+			: undefined;
+	}
+	if (!marker.finishedAt) {
+		return {
+			level: "warn",
+			detail: `stopped after ${marker.done.at(-1) ?? "its start"}; helmd resumes it on its next start (backup ${marker.backup ?? "not made yet"})`,
+		};
+	}
+	return { level: "ok", detail: `migrated ${marker.finishedAt}; backup in ${marker.backup ?? "?"}` };
 }

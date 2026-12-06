@@ -362,7 +362,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 						shell: p.shell ?? "zsh",
 						cwd: p.cwd ?? "/",
 						shareOutput: p.shareOutput !== false,
-						proposedBy: "board-captain",
+						proposedBy: "board-agent",
 						proposedAt: now,
 					},
 				};

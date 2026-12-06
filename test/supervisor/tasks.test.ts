@@ -99,7 +99,7 @@ describe("supervisor: tasks", () => {
 		assert.deepEqual(plan.ready, ["board-1"]);
 		assert.deepEqual(plan.tasks[2]?.blockedBy, ["board-1", "board-2"]);
 		assert.equal(plan.tasks[2]?.parent, "board-1");
-		assert.ok(readFileSync(join(home, "captains", "board", "tasks", "board-2.json"), "utf8").includes('"UI"'));
+		assert.ok(readFileSync(join(home, "agents", "board", "tasks", "board-2.json"), "utf8").includes('"UI"'));
 
 		await assert.rejects(
 			client.request("task.plan", {
@@ -153,7 +153,7 @@ describe("supervisor: tasks", () => {
 				{ key: "b", title: "Second", brief: "Do the second thing.", blockedBy: ["a"] },
 			],
 		});
-		const captain = await harness.child("captain", "board-captain");
+		const captain = await harness.child("captain", "board-agent");
 
 		// A blocked task is refused unless forced.
 		await assert.rejects(captain.request("thread.start", { taskId: "board-2" }), code(ErrorCode.InvalidState));
@@ -227,7 +227,7 @@ describe("supervisor: tasks", () => {
 		assert.equal((await client.request("task.list", { captainId: "board" })).tasks.length, 2);
 		assert.equal((await client.request("task.list", { captainId: "board", includeDone: true })).tasks.length, 2);
 
-		const captain = await harness.child("captain", "board-captain");
+		const captain = await harness.child("captain", "board-agent");
 		await captain.request("thread.start", { taskId: "board-1" });
 		const crew = await harness.child("crew", "board-1");
 		await assert.rejects(crew.request("task.list", {}), code(ErrorCode.Forbidden));
@@ -235,14 +235,14 @@ describe("supervisor: tasks", () => {
 
 	it("backfills a task for every crew thread from before tasks, under the same id", async () => {
 		let harness = await bootWithCaptain();
-		const captain = await harness.child("captain", "board-captain");
+		const captain = await harness.child("captain", "board-agent");
 		await captain.request("thread.start", { name: "Old live", task: "Old brief." });
 		await captain.request("thread.start", { name: "Old done", task: "Done brief." });
 		await captain.request("thread.archive", { threadId: "board-2" });
 		await harness.close();
 		h = undefined;
 		// As if these threads were made before tasks existed.
-		rmSync(join(home, "captains", "board", "tasks"), { recursive: true, force: true });
+		rmSync(join(home, "agents", "board", "tasks"), { recursive: true, force: true });
 
 		harness = await boot(home, { world: world() });
 		h = harness;

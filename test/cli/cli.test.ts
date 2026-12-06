@@ -253,10 +253,10 @@ describe("CLI against helmd", () => {
 				usage: { input: 5, output: 50, cacheRead: 900, cacheWrite: 45, cost: { total: cost } },
 			},
 		});
-		const sessions = join(helm.home, "captains", "board", "sessions");
+		const sessions = join(helm.home, "agents", "board", "sessions");
 		mkdirSync(sessions, { recursive: true });
 		writeFileSync(join(sessions, "board-1.jsonl"), `${JSON.stringify(turn(1.5))}\n${JSON.stringify(turn(0.5))}\n`);
-		writeFileSync(join(sessions, "board-captain.jsonl"), `${JSON.stringify(turn(0.25))}\n`);
+		writeFileSync(join(sessions, "board-agent.jsonl"), `${JSON.stringify(turn(0.25))}\n`);
 
 		let io = captureIO(env);
 		assert.equal(await runCli(["costs"], io), 0);
@@ -630,7 +630,7 @@ describe("helm send to a captain that does not exist", () => {
 		assert.ok(created, "a real captain with its Drive and thread");
 		assert.equal(created.name, "Release Notes");
 		assert.match(created.purpose, /^Created on demand/u);
-		assert.ok(h.ctx.store.getThread("release-notes-captain"));
+		assert.ok(h.ctx.store.getThread("release-notes-agent"));
 		const message = await h.event("captain.message", (e) => e.captainId === "release-notes");
 		assert.equal(message.source, "user");
 		assert.equal(message.text, "write the notes for 0.4");

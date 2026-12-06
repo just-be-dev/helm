@@ -15,11 +15,11 @@ const NOW = Date.parse("2025-01-01T12:05:00Z");
 
 function threads() {
 	return [
-		thread("board-captain", "board", "captain", "idle", { lastReply: "Started board-2 for the restyle." }),
+		thread("board-agent", "board", "captain", "idle", { lastReply: "Started board-2 for the restyle." }),
 		thread("board-1", "board", "e2e flake", "running", { updatedAt: "2025-01-01T12:04:00.000Z" }),
 		thread("board-2", "board", "restyle", "needs_input", { needs: "Which breakpoint?" }),
 		thread("board-3", "board", "old", "archived"),
-		thread("warp-captain", "warp", "captain", "running"),
+		thread("warp-agent", "warp", "captain", "running"),
 		thread("warp-7", "warp", "codemode", "idle", {
 			lastReply: "Tests green.\nDetails follow.",
 			queuedSince: "2025-01-01T12:04:30.000Z",
@@ -34,12 +34,12 @@ describe("dashboard rows", () => {
 		assert.deepEqual(
 			rows.map((r) => `${r.kind}:${r.threadId}`),
 			[
-				"captain:board-captain",
+				"captain:board-agent",
 				"crew:board-2",
 				"crew:board-1",
-				"captain:warp-captain",
+				"captain:warp-agent",
 				"crew:warp-7",
-				"captain:gatekeeper-captain",
+				"captain:gatekeeper-agent",
 				"crew:ghost-1",
 			],
 		);
@@ -67,9 +67,9 @@ describe("dashboard rows", () => {
 			],
 		};
 		const rows = buildDashboardRows(captains, threads(), NOW);
-		const row = rows.find((r) => r.threadId === "board-captain");
+		const row = rows.find((r) => r.threadId === "board-agent");
 		assert.equal(row?.links, "live: prod https://board.workers.dev · https://docs.board.dev");
-		assert.equal(rows.find((r) => r.threadId === "warp-captain")?.links, "");
+		assert.equal(rows.find((r) => r.threadId === "warp-agent")?.links, "");
 		assert.ok(dashboardText(rows).includes("  live: prod https://board.workers.dev · https://docs.board.dev"));
 		assert.equal(liveLine(undefined), "");
 	});
@@ -149,7 +149,7 @@ describe("matching", () => {
 		);
 		assert.deepEqual(
 			matchThreads(ts, caps, "warp").map((t) => t.id),
-			["warp-captain"],
+			["warp-agent"],
 		);
 		assert.deepEqual(
 			matchThreads(ts, caps, "ghost").map((t) => t.id),

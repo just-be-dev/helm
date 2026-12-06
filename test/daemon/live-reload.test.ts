@@ -272,7 +272,7 @@ describe("live reload: applying changes in helmd", () => {
 	it("installs dependencies, rebuilds the app, then restarts helmd once idle", async () => {
 		const d = await boot();
 		assert.equal(d.ctx.info.liveReload?.branch, "main");
-		let busy = ["board-captain"];
+		let busy = ["board-agent"];
 		d.ctx.lifecycle.addBusyCheck("test", () => busy);
 		const to = commit(root, {
 			"package.json": '{ "x": 1 }\n',
@@ -287,8 +287,8 @@ describe("live reload: applying changes in helmd", () => {
 		);
 		assert.equal(pending.to, to);
 		assert.deepEqual(pending.parts, { daemon: true, extension: true, app: true, deps: true });
-		assert.deepEqual(pending.waitingFor, ["board-captain"]);
-		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-captain");
+		assert.deepEqual(pending.waitingFor, ["board-agent"]);
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-agent");
 		// dev.restartMode "drain" (default): new turns wait, running ones get the grace period.
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.mode, "drain");
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "draining");
@@ -307,7 +307,7 @@ describe("live reload: applying changes in helmd", () => {
 		// would take the user's app over (Captains 0, a Dispatch that cannot start).
 		const d = await boot({}, join(root, "the-users-helm"));
 		// Hold the restart (a busy thread) so it cannot happen before the assertions below.
-		let busy = ["board-captain"];
+		let busy = ["board-agent"];
 		d.ctx.lifecycle.addBusyCheck("test", () => busy);
 		const to = commit(root, {
 			"app/src/main.rs": "fn main() {   }\n",
@@ -329,7 +329,7 @@ describe("live reload: applying changes in helmd", () => {
 
 	it("waits for idle instead with dev.restartMode idle", async () => {
 		const d = await boot({ restartMode: "idle" });
-		d.ctx.lifecycle.addBusyCheck("test", () => ["board-captain"]);
+		d.ctx.lifecycle.addBusyCheck("test", () => ["board-agent"]);
 		commit(root, { "src/daemon/server.ts": "export const x = 9;\n" });
 		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
 		assert.match(pending.text, /once nothing runs/);

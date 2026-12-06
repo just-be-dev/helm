@@ -139,7 +139,7 @@ describe("children against the real pi, helmd as its own process", () => {
 			assert.ok(client && crew, "the first test ran");
 			// The captain's own thread: idle once its report turn is over (the crew thread may have been
 			// archived or messaged by the captain meanwhile).
-			const target = (await client.request("thread.get", { threadId: `${crew.captainId}-captain` })).thread;
+			const target = (await client.request("thread.get", { threadId: `${crew.captainId}-agent` })).thread;
 			await waitFor(
 				async () => (await client!.request("thread.get", { threadId: target.id })).thread.state === "idle",
 				60_000,

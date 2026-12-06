@@ -19,6 +19,8 @@ import {
 } from "../../protocol/work.ts";
 import { ensureDir, isNotFound, writeFileAtomic } from "../../store/fs.ts";
 import { captainPaths, type HelmPaths } from "../../store/paths.ts";
+import { LegacyIds } from "../../store/migrate-agents.ts";
+import { isCaptainThreadId } from "../../store/store.ts";
 
 /** Cut text to `max` characters on a word boundary when one is near, marking the cut. */
 export function excerpt(text: string, max: number): string {
@@ -93,7 +95,7 @@ export class WorkLogExtractor {
 	private isCrew(threadId: string, captainId: string): boolean {
 		const thread = this.lookup(threadId);
 		if (thread) return thread.role === "crew";
-		return !threadId.endsWith("-captain") && threadId !== captainId;
+		return !isCaptainThreadId(threadId, captainId) && threadId !== captainId;
 	}
 
 	/** The log entries an event makes, with its captain. Empty for events that are not work. */
@@ -216,8 +218,10 @@ export class WorkLog {
 	private readonly path: string;
 	private readonly dir: string;
 	private readonly max: number;
+	private readonly home: string;
 
 	constructor(paths: HelmPaths, captainId: string, options: { max?: number } = {}) {
+		this.home = paths.home;
 		const p = captainPaths(paths, captainId);
 		this.path = p.workLog;
 		this.dir = p.workDir;
@@ -287,10 +291,13 @@ export class WorkLog {
 			if (!isNotFound(error)) throw error;
 		}
 		const entries: WorkLogEntry[] = [];
+		const legacy = new LegacyIds(this.home); // lazy: reads nothing until used
 		for (const line of text.split("\n")) {
 			if (!line) continue;
 			try {
-				const e = JSON.parse(line) as WorkLogEntry;
+				let e = JSON.parse(line) as WorkLogEntry;
+				// Entries from before the agents rename name an agent's own thread `<id>-captain`.
+				if (LegacyIds.mayHold(line)) e = legacy.upgrade(e);
 				if (typeof e.seq === "number" && typeof e.id === "string") entries.push(e);
 			} catch {
 				// A torn last line after a crash: skip it.

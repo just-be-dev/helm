@@ -57,8 +57,8 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		const captain = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const captain = await h.child("captain", "board-agent");
 		const set = await captain.request("digest.set", {
 			digest: { headline: "Restyle in progress", inProgress: [{ text: "Inspector" }] },
 		});
@@ -103,7 +103,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, plugin: { now: () => now, schedulerTickMs: 20 } });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		const { schedule } = await captain.request("schedule.set", {
 			task: "Check CI",
 			spec: { kind: "interval", everyMinutes: 30 },
@@ -116,10 +116,10 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(fired.schedule.id, schedule.id);
 		const msg = await h.event("captain.message", (e) => e.source === "schedule");
 		assert.match(msg.text, /Scheduled task .*: Check CI/);
-		const stored = JSON.parse(readFileSync(join(home, "captains", "board", "schedules.json"), "utf8"));
+		const stored = JSON.parse(readFileSync(join(home, "agents", "board", "schedules.json"), "utf8"));
 		assert.equal(stored[0].lastRunAt, "2026-03-02T08:31:00.000Z");
 		assert.equal(stored[0].nextRunAt, "2026-03-02T09:00:00.000Z");
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.close();
 
 		// helmd was down for a day: one run, not 48.
@@ -331,14 +331,14 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		assert.equal(h.supervisor.hasProcess("board-captain"), true);
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		assert.equal(h.supervisor.hasProcess("board-agent"), true);
 		const updated = await h.client.request("captain.update", {
 			captainId: "board",
 			patch: { model: { provider: "anthropic", id: "claude-haiku-4-5" }, alias: "bd", purpose: "new purpose" },
 		});
 		assert.equal(updated.captain.alias, "bd");
-		await waitFor(() => !h?.supervisor.hasProcess("board-captain"));
+		await waitFor(() => !h?.supervisor.hasProcess("board-agent"));
 		await h.client.request("captain.send", { captainId: "board", text: "hello" });
 		assert.equal(world.children.at(-1)?.options.model?.id, "claude-haiku-4-5");
 		const cleared = await h.client.request("captain.update", { captainId: "board", patch: { alias: null } });
@@ -353,7 +353,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const updated = await h.client.request("captain.update", {
 			captainId: "board",
 			patch: {
@@ -364,7 +364,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		});
 		assert.equal(updated.captain.crewModels.coding.id, "claude-sonnet-5-5");
 		assert.equal(updated.captain.crewModels.trivial.id, "claude-haiku-5-5", "other kinds keep their model");
-		await waitFor(() => !h?.supervisor.hasProcess("board-captain"));
+		await waitFor(() => !h?.supervisor.hasProcess("board-agent"));
 		await h.client.request("captain.send", { captainId: "board", text: "hello" });
 		assert.equal(world.children.at(-1)?.options.thinking, "low");
 		const crew = await h.client.request("thread.start", {

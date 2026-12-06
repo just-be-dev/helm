@@ -30,11 +30,11 @@ const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
 
 function child(helm: TestHelm, role: "captain" | "crew"): RpcPiChild {
 	const thread = role === "captain" ? helm.captain.threadId : helm.crewThread.id;
-	const sessionFile = join(helm.home, "captains", "board", "sessions", `${thread}.jsonl`);
+	const sessionFile = join(helm.home, "agents", "board", "sessions", `${thread}.jsonl`);
 	return new RpcPiChild({
 		command: PI,
 		sessionFile,
-		cwd: join(helm.home, "captains", "board", "drive"),
+		cwd: join(helm.home, "agents", "board", "drive"),
 		model: MODEL,
 		thinking: "off",
 		// What helmd passes a child: the Helm extension with -e, and the child environment.
@@ -90,7 +90,7 @@ describe("WP5 roles against the real pi", () => {
 	it("crew: CREW.md is injected and ask_captain reaches helmd", async () => {
 		const helm = await startTestHelm();
 		writeFileSync(
-			join(helm.home, "captains", "board", "drive", "CREW.md"),
+			join(helm.home, "agents", "board", "drive", "THREADS.md"),
 			"# Crew rules\n\n- The secret word for this captain is HERON. Put it in every report.\n",
 		);
 		const c = child(helm, "crew");

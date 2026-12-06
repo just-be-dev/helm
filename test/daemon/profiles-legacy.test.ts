@@ -143,7 +143,7 @@ describe("profiles: compat with charters", () => {
 		let client = await boot();
 		await client.request("profile.create", { name: "Work" });
 		const { captain } = await client.request("captain.create", { name: "Board", purpose: "p", profile: "work" });
-		const captainJson = join(home, "captains", captain.id, "captain.json");
+		const captainJson = join(home, "agents", captain.id, "agent.json");
 		assert.ok(existsSync(captainJson));
 		const eventsPath = daemon!.paths.events;
 		await stop();

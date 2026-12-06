@@ -370,7 +370,7 @@ describe("Dispatch module", () => {
 	});
 
 	it("a PiError from captain.send counts as sent: helmd kept the message for the captain's next run", async () => {
-		world.sendError = new HelmError(ErrorCode.PiError, "board-captain: Pi refused the message: busy");
+		world.sendError = new HelmError(ErrorCode.PiError, "board-agent: Pi refused the message: busy");
 		assert.equal((await pi.input("@board fix it")).action, "handled", "not escalated: it is not lost");
 		assert.equal(pi.messagesOf(ROUTE_HINT).length, 0);
 		const routed = pi.messagesOf(HELM_MESSAGE.routed);
@@ -477,7 +477,7 @@ describe("Dispatch module", () => {
 			entry(HELM_MESSAGE.reply, {
 				captainId: "board",
 				captainName: "Board",
-				threadId: "board-captain",
+				threadId: "board-agent",
 				text: "Shipped. Tag a release?",
 				seq: daemon!.ctx.events.headSeq,
 			}),

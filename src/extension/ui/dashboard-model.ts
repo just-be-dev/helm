@@ -6,6 +6,7 @@
 
 import type { CaptainDigest, Deployment, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
+import { captainThreadId } from "../../store/store.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
 import { captainStatus, NETWORK_MARKER, STATUS_MARKER } from "./widget-model.ts";
 
@@ -126,7 +127,7 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 		rows.push({
 			kind: "captain",
 			captainId: c.captainId,
-			threadId: own?.id ?? `${c.captainId}-captain`,
+			threadId: own?.id ?? captainThreadId(c.captainId),
 			marker: marker.marker,
 			markerTone: marker.tone,
 			label: `${oneLine(c.name) || c.captainId}${c.alias ? ` @${c.alias}` : ""}`,

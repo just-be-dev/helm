@@ -40,8 +40,8 @@ describe("open questions", () => {
 		});
 		h = await boot(home, { world });
 		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
-		captain = await h.child("captain", "board-captain");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		captain = await h.child("captain", "board-agent");
 		return h;
 	};
 
@@ -164,7 +164,7 @@ describe("open questions", () => {
 		const closed = await h.event("question.closed");
 		assert.equal(closed.messageId, sent.messageId);
 		assert.equal(closed.reason, "expired");
-		assert.equal(closed.threadId, "board-captain");
+		assert.equal(closed.threadId, "board-agent");
 	});
 
 	it("captain.answer answers an open question explicitly; only the captain may", async () => {
@@ -177,7 +177,7 @@ describe("open questions", () => {
 		});
 		const sent = await h.client.request("captain.send", { captainId: "board", text: "USER: explicit" });
 		await h.event("captain.reply", (e) => e.question?.status === "open");
-		const captain = await h.child("captain", "board-captain");
+		const captain = await h.child("captain", "board-agent");
 		await assert.rejects(
 			h.client.request("captain.answer", { captainId: "board", text: "x" }),
 			/may not call captain.answer/,

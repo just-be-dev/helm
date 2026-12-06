@@ -27,9 +27,9 @@ describe("captain module", () => {
 		api = fakePi();
 		register(
 			api.pi,
-			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-captain" }),
+			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-agent" }),
 		);
-		drive = join(helm.home, "captains", "board", "drive");
+		drive = join(helm.home, "agents", "board", "drive");
 	});
 	afterEach(async () => {
 		await helm.stop();
@@ -363,7 +363,7 @@ describe("captain module", () => {
 		api = fakePi();
 		register(
 			api.pi,
-			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-captain" }),
+			fakeHelm("captain", helm.home, async () => client, { captainId: "board", threadId: "board-agent" }),
 		);
 		const { text } = await runTool(api.tools, "task_update", {
 			taskId: "board-1",
@@ -572,7 +572,7 @@ describe("captain module without the supervisor", () => {
 				async () => {
 					throw new Error("connect ECONNREFUSED");
 				},
-				{ captainId: "board", threadId: "board-captain" },
+				{ captainId: "board", threadId: "board-agent" },
 			);
 			const self = loadSelfFromFiles(ext.paths, ext.env);
 			assert.equal(self?.captain.name, "Board");
