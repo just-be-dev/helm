@@ -62,12 +62,31 @@ export const DispatchDialogAnswer = Schema.Union([
 ]).annotate({ identifier: "DispatchDialogAnswer" });
 export type DispatchDialogAnswer = typeof DispatchDialogAnswer.Type;
 
+/**
+ * A one-click fix helmd recognised in a notice: a shell command the app runs in its inline
+ * terminal when the user clicks the button. `kind` names the recogniser
+ * (`src/daemon/dispatch-host/notice-actions.ts`); `mcp-login` is "<server>: needs sign-in" from
+ * Pi's MCP status notice, fixed by `pi mcp login <server>`.
+ */
+export const DispatchNoticeAction = MutableStruct({
+	kind: Schema.Literals(["mcp-login"]),
+	/** The button's text, e.g. "Sign in to platform". */
+	label: Schema.String,
+	/** Exactly what runs (shown on the button's tooltip and in the terminal). */
+	command: Schema.String,
+	/** What it fixes, e.g. the MCP server's name. */
+	target: Schema.String,
+}).annotate({ identifier: "DispatchNoticeAction" });
+export interface DispatchNoticeAction extends Schema.Schema.Type<typeof DispatchNoticeAction> {}
+
 /** A `ui.notify` from the hosted Dispatch: command output (`/agent list`), warnings, errors. */
 export const DispatchNotice = MutableStruct({
 	id: Schema.String,
 	level: Schema.Literals(["info", "warning", "error"]),
 	text: Schema.String,
 	time: Schema.String,
+	/** One-click fixes helmd recognised in the text (absent when none). */
+	actions: Schema.optionalKey(Schema.mutable(Schema.Array(DispatchNoticeAction))),
 }).annotate({ identifier: "DispatchNotice" });
 export interface DispatchNotice extends Schema.Schema.Type<typeof DispatchNotice> {}
 

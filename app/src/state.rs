@@ -191,6 +191,8 @@ pub struct App {
     pub commands: crate::command::Commands,
     /// Proposed commands running (or ended) in the app's own terminal (`terminal_view.rs`).
     pub terminals: crate::terminal_view::Terminals,
+    /// Notice actions (`notice_actions.rs`) that could not start, by run key.
+    pub notice_action_errors: std::collections::HashMap<crate::terminal_view::RunKey, String>,
     /// Agents' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
     /// The "Cancel plan" confirmation, while open (`decide.rs`).
@@ -266,6 +268,7 @@ impl Default for App {
             find: Default::default(),
             commands: Default::default(),
             terminals: Default::default(),
+            notice_action_errors: Default::default(),
             tasks: Default::default(),
             cancel_plan: None,
             markup: Default::default(),
@@ -581,7 +584,7 @@ impl App {
         }
         let id = format!("dev-reload-{}", event.seq);
         if !self.dispatch.notices.iter().any(|n| n.id == id) {
-            self.dispatch.notices.push(DispatchNotice { id, level: level.into(), text, time: event.time.clone() });
+            self.dispatch.notices.push(DispatchNotice { id, level: level.into(), text, time: event.time.clone(), actions: Vec::new() });
         }
     }
 
@@ -1582,8 +1585,13 @@ mod tests {
     #[test]
     fn notices_interleave_by_time() {
         let mut s = App { items: vec![item("a", "2026-01-01T00:00:01Z"), item("b", "2026-01-01T00:00:03Z")], ..Default::default() };
-        s.dispatch.notices =
-            vec![DispatchNotice { id: "n".into(), level: "info".into(), text: "2 agents".into(), time: "2026-01-01T00:00:02Z".into() }];
+        s.dispatch.notices = vec![DispatchNotice {
+            id: "n".into(),
+            level: "info".into(),
+            text: "2 agents".into(),
+            time: "2026-01-01T00:00:02Z".into(),
+            actions: Vec::new(),
+        }];
         let order: Vec<&str> = s
             .timeline()
             .iter()

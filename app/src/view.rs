@@ -801,7 +801,7 @@ pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
 
 fn entry_view(s: &App, k: &Kit, entry: &Entry<'_>) -> Option<El> {
     match entry {
-        Entry::Notice(n) => Some(notice_view(k, n)),
+        Entry::Notice(n) => Some(notice_view(s, k, n)),
         Entry::Item(item) => item_view(s, k, item),
     }
 }
@@ -1303,8 +1303,9 @@ pub(crate) fn level_color(k: &Kit, level: &str) -> Color {
     }
 }
 
-fn notice_view(k: &Kit, n: &DispatchNotice) -> El {
-    let ink = level_color(k, &n.level);
+fn notice_view(s: &App, k: &Kit, n: &DispatchNotice) -> El {
+    let fixed = crate::notice_actions::all_done(s, n);
+    let ink = if fixed { k.c.success.icon } else { level_color(k, &n.level) };
     let multi = n.text.contains('\n');
     let body = text(n.text.clone()).font(if multi { k.ty.small.mono() } else { k.ty.small }).color(k.c.text_muted).wrap_anywhere().selectable(true);
     row()
@@ -1316,7 +1317,7 @@ fn notice_view(k: &Kit, n: &DispatchNotice) -> El {
         .radius(8.0)
         .fill(k.c.surface_weak)
         .child(dot(ink).mt(5.0))
-        .child(body.grow(1.0).shrink())
+        .child(col().grow(1.0).shrink().gap(6.0).child(body).children(crate::notice_actions::bar(s, k, &format!("notice-{}", n.id), n)))
 }
 
 pub(crate) fn working(k: &Kit, tool: Option<&str>) -> El {
