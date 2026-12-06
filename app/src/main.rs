@@ -217,6 +217,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("inline-ended", sample::inline_ended),
     scene("agent", sample::agent),
     scene("restart", sample::restart),
+    scene("restart-resuming", sample::restart_resuming),
+    scene("paused", sample::paused),
     scene("recent", sample::recent),
     scene("tasks", sample::tasks),
     scene("task-sheet", sample::task_sheet),

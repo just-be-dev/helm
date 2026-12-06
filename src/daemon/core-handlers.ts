@@ -45,10 +45,12 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyAgentId?: s
 	const stats = daemon.runtimeStats();
 	const started = Date.parse(daemon.info.startedAt);
 	const pendingRestart = daemon.lifecycle.pendingRestart();
+	const resuming = daemon.lifecycle.resuming();
 	return {
 		daemon: {
 			...daemon.info,
 			...(pendingRestart ? { pendingRestart } : {}),
+			...(resuming.length > 0 ? { resuming } : {}),
 			network: daemon.network.status(),
 			uptimeSeconds: Math.round((Date.now() - started) / 1000),
 		},
@@ -151,20 +153,18 @@ export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonCo
 			if (!Number.isFinite(at)) throw invalidParams("at must be an ISO 8601 time");
 			if (at - Date.now() > MAX_SCHEDULE_MS) throw invalidParams("at must be within 24 days");
 		}
-		const grace = params?.graceMinutes;
-		if (grace !== undefined && (typeof grace !== "number" || !Number.isFinite(grace) || grace < 0))
-			throw invalidParams("graceMinutes must be a number ≥ 0");
-		if (params?.drain === true || params?.whenIdle === true || at !== undefined) {
-			return daemon.lifecycle.restart(reason, {
-				...(params?.drain === true ? { drain: true } : params?.whenIdle === true ? { whenIdle: true } : {}),
-				...(at !== undefined ? { at } : {}),
-				...(grace !== undefined ? { graceMs: grace * 60 * 1000 } : {}),
+		// `drain`, `whenIdle` and `graceMinutes` are from a helmd before first-class pauses: every
+		// restart now pauses running threads at their next step boundary and resumes them after it.
+		if (at === undefined && !daemon.lifecycle.pendingRestart() && daemon.lifecycle.busy().length === 0) {
+			// Nothing runs: answer first, then go down.
+			ctx.afterResponse(() => {
+				daemon.lifecycle.restart(reason);
 			});
+			return { restarting: true };
 		}
-		// Answer first, then go down.
-		ctx.afterResponse(() => {
-			daemon.lifecycle.restart(reason);
-		});
+		const result = daemon.lifecycle.restart(reason, at !== undefined ? { at } : {});
+		if (result.pending) return result;
+		// It went down at once (everything was paused meanwhile); the response may still get out.
 		return { restarting: true };
 	});
 

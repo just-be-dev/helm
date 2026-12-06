@@ -197,6 +197,7 @@ fn state_color(k: &Kit, state: &str) -> Color {
     match state {
         "running" => k.c.text_accent,
         "needs_input" | "interrupted" => k.c.warning.icon,
+        "paused" => k.c.text_muted,
         "error" => k.c.danger.icon,
         "idle" => k.c.success.icon,
         _ => k.c.text_faint,
@@ -369,7 +370,7 @@ fn footer(s: &App, k: &Kit) -> El {
     if let Some(offline) = crate::network::footer(s, k) {
         c = c.child(offline);
     }
-    // A pending helmd restart: "helmd restarting in 3m (draining 2 threads)".
+    // A helmd restart under way: "Restarting helmd: pausing 2 threads", then "…: resuming 2 threads".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
         c = c.child(ui::para(
             text(p.line(crate::activity::now_ms()))
@@ -377,6 +378,14 @@ fn footer(s: &App, k: &Kit) -> El {
                 .font(k.ty.small)
                 .color(k.c.text_faint)
                 .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
+        ));
+    } else if let Some(n) = s.status.as_ref().map(|st| st.daemon.resuming.len()).filter(|n| *n > 0) {
+        c = c.child(ui::para(
+            text(format!("Restarting helmd: resuming {n} thread{}", if n == 1 { "" } else { "s" }))
+                .key("restart-resuming")
+                .font(k.ty.small)
+                .color(k.c.text_faint)
+                .help("The restart paused these threads at a step boundary; they continue where they stopped"),
         ));
     }
     // ⌘R (`refresh.rs`): "Reloading…", or why it did not.
@@ -497,9 +506,11 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
             .fill(if selected { k.c.surface_raised_hover } else { Color::TRANSPARENT })
             .hover_fill(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| s.open_thread(&id))
-            .child(dot(if a.queued() { k.c.text_faint } else { k.c.text_accent }))
-            .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink())
-            .child(text(a.doing.clone()).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
+            .child(dot(if a.queued() || a.paused() { k.c.text_faint } else { k.c.text_accent }))
+            .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink());
+        let r = if a.paused() { r.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k)) } else { r };
+        let r = r
+            .child(text(if a.paused() { String::new() } else { a.doing.clone() }).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
             .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(120.0).shrink());
         list = list.child(r);
     }
@@ -1792,6 +1803,9 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     if t.role == "agent" {
         title = title.child(Badge::new("agent").variant(BadgeVariant::Subtle).build(k));
     }
+    if t.state == "paused" {
+        title = title.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k).key(format!("paused-{}", t.id)));
+    }
     title = title
         .child(el().grow(1.0))
         .child(ui::line(text(format!("{} · {}", t.state_label(), usage_money(&t.usage))).font(k.ty.small).color(k.c.text_faint)));
@@ -1836,6 +1850,35 @@ fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     let thread = open.read.as_ref().map(|r| &r.thread);
     let title = thread.map_or(open.id.clone(), |t| t.name.clone());
     let mut head = row().w_full().gap(8.0).center_y().child(text(title).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink());
+    if let Some(t) = thread
+        && t.state == "paused"
+    {
+        let id = t.id.clone();
+        let why = if t.pause.as_ref().is_some_and(|p| p.reason == "restart") { "Paused for a helmd restart" } else { "You paused it" };
+        head = head.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k).key("thread-paused").help(why)).child(
+            Button::new("Resume")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.resume_thread(&id))
+                .build(k)
+                .key("thread-resume"),
+        );
+    } else if let Some(t) = thread
+        && matches!(t.state.as_str(), "running" | "idle")
+        && t.held_by.is_none()
+    {
+        let id = t.id.clone();
+        let pausing = t.pause.is_some();
+        head = head.child(
+            Button::new(if pausing { "Pausing…" } else { "Pause" })
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .disabled(pausing)
+                .on_press(move |s: &mut App| s.pause_thread(&id))
+                .build(k)
+                .key("thread-pause"),
+        );
+    }
     if let Some(t) = thread
         && t.state == "running"
     {

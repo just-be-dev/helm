@@ -1,17 +1,15 @@
 /**
  * helmd's lifecycle hooks: what is busy right now, recycling Pi processes after Helm's extension
- * code changed, and restarting helmd itself: now, once it is idle (`helm daemon restart
- * --when-idle`), or draining (`--drain`, live reload), optionally at a set time (`--at`).
+ * code changed, and restarting helmd itself (`helm daemon restart`, live reload), optionally at a
+ * set time (`--at`).
  *
- * A draining restart (docs/DESIGN.md "Restart") tells the drainers (the supervisor) to start no new
- * turns; messages wait on disk. Running turns get the grace period; past it, the drainers pause
- * what still runs at a tool boundary, and helmd restarts once nothing is busy. The paused threads
- * resume on the next helmd (or right away when the restart is cancelled).
- *
- * "Idle" means no busy check names anything (the supervisor names threads with a run in progress
- * or a turn waiting for a slot; the Dispatch host names the hosted Dispatch while it runs or shows a
- * dialog) for `quietMs` in a row. The quiet period covers the gap between a thread's last
- * turn and the agent turn its report wakes.
+ * A restart (docs/DESIGN.md "Restart") tells the pausers (the supervisor) to start no new turns
+ * (messages wait on disk) and to pause every running thread at its next step boundary: the model
+ * step and tool calls in flight finish, the next model call does not start. helmd restarts once no
+ * busy check names anything (the supervisor names threads with a run in progress; the Dispatch
+ * host names the hosted Dispatch while it runs or shows a dialog). Past `PAUSE_TIMEOUT_MS` the
+ * pausers stop what still runs (Pi's abort); past `STOP_TIMEOUT_MS` more helmd restarts anyway.
+ * The paused threads resume on the next helmd (or right away when the restart is cancelled).
  */
 
 import { rmSync } from "node:fs";
@@ -106,9 +104,10 @@ export class WhenIdle {
 }
 
 export interface LifecycleOptions {
-	quietMs: () => number;
-	/** Grace period of a draining restart. Default 5 minutes. */
-	graceMs?: () => number;
+	/** How long a restart waits for running threads to reach their step boundary before stopping them. Default `PAUSE_TIMEOUT_MS`. */
+	pauseTimeoutMs?: number;
+	/** After stopping them, how long before helmd restarts anyway. Default `STOP_TIMEOUT_MS`. */
+	stopTimeoutMs?: number;
 	pollMs?: number;
 	now?: () => number;
 	log: { info(message: string): void; warn(message: string, error?: unknown): void };
@@ -125,54 +124,48 @@ export interface LifecycleOptions {
 export type RestartEventInput = Omit<Extract<HelmEvent, { type: "daemon.restart" }>, "seq" | "time">;
 
 /**
- * Takes part in draining restarts (the supervisor). `begin`: start no new turns (keep messages on
- * disk). `pause`: the grace period is over; stop what still runs at a safe point, to be resumed.
- * `end`: the restart was cancelled; start what waited and resume what was paused.
+ * Takes part in restarts (the supervisor). `pause`: start no new turns (messages wait on disk) and
+ * pause every running thread at its next step boundary. `stop`: the safety timeout passed; stop
+ * what still runs now (Pi's abort), to be resumed all the same. `resume`: the restart was
+ * cancelled; resume what the restart paused and start what waited.
  */
-export interface Drainer {
-	begin(): void;
+export interface Pauser {
 	pause(): void;
-	end(): void;
+	stop(): void;
+	resume(): void;
+	/** Threads resumed after the last restart that have not started again (`status.daemon.resuming`). */
+	resuming?(): string[];
 }
 
 export interface RestartOptions {
-	/** Wait until nothing has run for `quietMs`. */
-	whenIdle?: boolean;
-	/** Drain (wins over `whenIdle`). */
-	drain?: boolean;
-	/** Epoch ms: begin then rather than now. Without `drain`/`whenIdle` the restart drains. */
+	/** Epoch ms: begin then rather than now. */
 	at?: number;
-	/** Grace period of this drain; default `graceMs()`. */
-	graceMs?: number;
 }
 
-/** After the grace period, how long pausing may take before helmd restarts anyway. */
-export const PAUSE_TIMEOUT_MS = 2 * 60 * 1000;
+/** How long a restart waits for running threads to reach a step boundary before it stops them. */
+export const PAUSE_TIMEOUT_MS = 90 * 1000;
+/** After stopping what still ran, how long before helmd restarts anyway. */
+export const STOP_TIMEOUT_MS = 30 * 1000;
 /** The longest `setTimeout` takes; a later `at` is refused. */
 export const MAX_SCHEDULE_MS = 2 ** 31 - 1;
-
-type Phase = NonNullable<PendingRestart["phase"]>;
 
 interface PendingEntry {
 	reason: string;
 	since: string;
-	mode: "drain" | "idle";
-	phase: Phase;
+	phase: "scheduled" | "pausing";
 	at?: number;
+	/** Phase `pausing`: when what still runs is stopped. */
 	deadline?: number;
-	graceMs?: number;
 	gate?: WhenIdle;
 	timers: NodeJS.Timeout[];
-	/** Drainers were told to begin (so they must hear `end` on cancel). */
-	drained: boolean;
+	/** Pausers were told to pause (so they must hear `resume` on cancel). */
+	paused: boolean;
 }
 
 interface SavedSchedule {
 	reason: string;
 	since: string;
-	mode: "drain" | "idle";
 	at: string;
-	graceMs?: number;
 }
 
 /** The hooks plugins register with, and the restart scheduling (`ctx.lifecycle`). */
@@ -180,7 +173,7 @@ export class Lifecycle {
 	private readonly options: LifecycleOptions;
 	private readonly checks = new Map<number, { name: string; check: BusyCheck }>();
 	private readonly recyclers = new Map<number, (reason: string) => void>();
-	private readonly drainers = new Map<number, Drainer>();
+	private readonly pausers = new Map<number, Pauser>();
 	private nextId = 1;
 	private pending: PendingEntry | undefined;
 
@@ -234,64 +227,42 @@ export class Lifecycle {
 		}
 	}
 
-	/** Register a drainer (draining restarts); returns its remover. A drain under way is joined at once. */
-	addDrainer(drainer: Drainer): () => void {
+	/** Register a pauser (restarts); returns its remover. A restart under way is joined at once. */
+	addPauser(pauser: Pauser): () => void {
 		const id = this.nextId++;
-		this.drainers.set(id, drainer);
-		const p = this.pending;
-		if (p?.drained) {
-			this.call(drainer, "begin");
-			if (p.phase === "pausing") this.call(drainer, "pause");
-		}
-		return () => this.drainers.delete(id);
+		this.pausers.set(id, pauser);
+		if (this.pending?.paused) this.call(pauser, "pause");
+		return () => this.pausers.delete(id);
 	}
 
-	private call(drainer: Drainer, what: keyof Drainer): void {
+	/** Threads the pausers resume after the restart that paused them, until each has started again. */
+	resuming(): string[] {
+		return [...this.pausers.values()].flatMap((p) => p.resuming?.() ?? []);
+	}
+
+	private call(pauser: Pauser, what: "pause" | "stop" | "resume"): void {
 		try {
-			drainer[what]();
+			pauser[what]();
 		} catch (error) {
-			this.options.log.warn(`drainer ${what} failed`, error);
+			this.options.log.warn(`pauser ${what} failed`, error);
 		}
 	}
 
-	private tellDrainers(what: keyof Drainer): void {
-		for (const drainer of this.drainers.values()) this.call(drainer, what);
+	private tellPausers(what: "pause" | "stop" | "resume"): void {
+		for (const pauser of this.pausers.values()) this.call(pauser, what);
 	}
 
 	/**
-	 * Restart helmd: now, once idle, or draining; at `at` when given. A second request joins a
-	 * pending one: reasons add up, a drain wins over idle, the earlier time wins, and the first
-	 * request's clock (deadline) is kept.
+	 * Restart helmd (docs/DESIGN.md "Restart"): pause every running thread at its next step
+	 * boundary, then restart once nothing is busy; at `at` when given. Returns `restarting` when
+	 * nothing ran (helmd restarts right away). A second request joins a pending one: reasons add up
+	 * and the earlier time wins.
 	 */
 	restart(reason: string, options: RestartOptions = {}): { restarting: boolean; pending?: PendingRestart } {
 		const later = options.at !== undefined && options.at > this.now();
-		if (!options.whenIdle && !options.drain && options.at === undefined) {
-			// A pending one is superseded (drainers are not told to end: the shutdown stops their work,
-			// and threads a drain paused resume on the next start).
-			const p = this.pending;
-			if (p) {
-				this.pending = undefined;
-				this.clear(p);
-				this.unsave();
-			}
-			this.options.log.info(`restarting now: ${reason}`);
-			this.emit("restarting", reason);
-			this.options.restartNow(reason);
-			return { restarting: true };
-		}
-		const mode = options.drain || !options.whenIdle ? "drain" : "idle";
 		const p = this.pending;
 		if (p) {
 			if (!p.reason.includes(reason)) p.reason = `${p.reason}; ${reason}`;
-			if (options.graceMs !== undefined && p.deadline === undefined) p.graceMs = options.graceMs;
-			if (mode === "drain" && p.mode === "idle") {
-				p.mode = "drain";
-				if (p.phase === "waiting") {
-					p.gate?.cancel();
-					p.gate = undefined;
-					this.begin(p);
-				}
-			}
 			if (p.phase === "scheduled") {
 				if (!later) this.begin(p);
 				else if (options.at !== undefined && p.at !== undefined && options.at < p.at) this.schedule(p, options.at);
@@ -303,12 +274,10 @@ export class Lifecycle {
 		const entry: PendingEntry = {
 			reason,
 			since: new Date(this.now()).toISOString(),
-			mode,
-			phase: "waiting",
+			phase: "pausing",
 			timers: [],
-			drained: false,
+			paused: false,
 		};
-		if (options.graceMs !== undefined) entry.graceMs = options.graceMs;
 		this.pending = entry;
 		if (later && options.at !== undefined) this.schedule(entry, options.at);
 		else this.begin(entry);
@@ -330,17 +299,30 @@ export class Lifecycle {
 		timer.unref();
 		entry.timers.push(timer);
 		this.save(entry);
-		this.options.log.info(`restart (${entry.mode}) scheduled for ${new Date(at).toISOString()}: ${entry.reason}`);
+		this.options.log.info(`restart scheduled for ${new Date(at).toISOString()}: ${entry.reason}`);
 		this.emit("scheduled", entry.reason);
 	}
 
-	/** Start waiting (idle) or draining. */
+	/** Pause every running thread; restart once nothing is busy (or after the safety timeouts). */
 	private begin(entry: PendingEntry): void {
 		for (const timer of entry.timers) clearTimeout(timer);
 		entry.timers = [];
 		this.unsave();
-		const gateOptions = {
+		entry.phase = "pausing";
+		const pauseMs = this.options.pauseTimeoutMs ?? PAUSE_TIMEOUT_MS;
+		entry.deadline = this.now() + pauseMs;
+		entry.paused = true;
+		this.tellPausers("pause");
+		const busy = this.busy();
+		if (busy.length === 0) {
+			this.fire(entry, "nothing runs");
+			return;
+		}
+		this.options.log.info(`restart pausing ${busy.join(", ")}: ${entry.reason}`);
+		// No quiet period: nothing new starts while pausing, so idle now means idle.
+		entry.gate = new WhenIdle({
 			busy: () => this.busy(),
+			quietMs: () => 0,
 			...(this.options.pollMs !== undefined ? { pollMs: this.options.pollMs } : {}),
 			...(this.options.now ? { now: this.options.now } : {}),
 			onWaiting: (waitingFor: string[]) => {
@@ -351,48 +333,32 @@ export class Lifecycle {
 				this.emit(entry.phase, entry.reason);
 			},
 			action: () => {
-				if (this.pending !== entry) return;
-				this.fire(entry, entry.mode === "idle" ? "idle" : "drained");
+				if (this.pending === entry) this.fire(entry, "all paused");
 			},
-		};
-		if (entry.mode === "idle") {
-			entry.phase = "waiting";
-			this.options.log.info(`restart when idle: ${entry.reason}`);
-			entry.gate = new WhenIdle({ ...gateOptions, quietMs: this.options.quietMs });
-		} else {
-			entry.phase = "draining";
-			const graceMs = entry.graceMs ?? this.options.graceMs?.() ?? 5 * 60 * 1000;
-			entry.deadline = this.now() + graceMs;
-			entry.drained = true;
-			this.options.log.info(`restart draining (grace ${Math.round(graceMs / 1000)}s): ${entry.reason}`);
-			this.tellDrainers("begin");
-			// No quiet period: nothing new starts while draining, so idle now means idle.
-			entry.gate = new WhenIdle({ ...gateOptions, quietMs: () => 0 });
-			const pauseTimer = setTimeout(() => this.pause(entry), graceMs);
-			pauseTimer.unref();
-			entry.timers.push(pauseTimer);
-		}
-		// The gate's first look announces the phase (onWaiting runs on its first look only when
-		// something is busy), so announce it here too.
+		});
+		const stopTimer = setTimeout(() => this.stop(entry), pauseMs);
+		stopTimer.unref();
+		entry.timers.push(stopTimer);
+		// The gate's first look announces the phase only when what runs changed; announce it here.
 		this.emit(entry.phase, entry.reason);
 		entry.gate.start();
 	}
 
-	/** The grace period is over: pause what still runs; restart regardless after PAUSE_TIMEOUT_MS. */
-	private pause(entry: PendingEntry): void {
-		if (this.pending !== entry || entry.phase !== "draining") return;
-		entry.phase = "pausing";
-		const busy = this.busy();
-		this.options.log.info(`restart grace period over; pausing ${busy.length > 0 ? busy.join(", ") : "nothing"}`);
-		this.emit("pausing", entry.reason);
-		this.tellDrainers("pause");
+	/** The safety timeout passed: stop what still runs; restart regardless after the stop timeout. */
+	private stop(entry: PendingEntry): void {
+		if (this.pending !== entry || entry.phase !== "pausing") return;
+		this.options.log.warn(
+			`restart: still busy ${Math.round((this.options.pauseTimeoutMs ?? PAUSE_TIMEOUT_MS) / 1000)}s after pausing (${this.busy().join(", ")}); stopping it`,
+		);
+		this.tellPausers("stop");
+		const stopMs = this.options.stopTimeoutMs ?? STOP_TIMEOUT_MS;
 		const hard = setTimeout(() => {
 			if (this.pending !== entry) return;
 			this.options.log.warn(
-				`still busy ${PAUSE_TIMEOUT_MS / 1000}s after pausing (${this.busy().join(", ")}); restarting anyway`,
+				`still busy ${stopMs / 1000}s after stopping (${this.busy().join(", ")}); restarting anyway`,
 			);
-			this.fire(entry, "pause timeout");
-		}, PAUSE_TIMEOUT_MS);
+			this.fire(entry, "stop timeout");
+		}, stopMs);
 		hard.unref();
 		entry.timers.push(hard);
 		entry.gate?.check();
@@ -421,7 +387,6 @@ export class Lifecycle {
 			reason: p.reason,
 			since: p.since,
 			waitingFor: p.phase === "scheduled" ? [] : this.busy(),
-			mode: p.mode,
 			phase: p.phase,
 		};
 		if (p.at !== undefined) out.at = new Date(p.at).toISOString();
@@ -435,7 +400,7 @@ export class Lifecycle {
 		this.pending = undefined;
 		this.clear(p);
 		this.unsave();
-		if (p.drained) this.tellDrainers("end");
+		if (p.paused) this.tellPausers("resume");
 		this.options.log.info(`restart cancelled: ${p.reason}`);
 		this.emit("cancelled", p.reason);
 		return true;
@@ -454,11 +419,7 @@ export class Lifecycle {
 			this.unsave();
 			return;
 		}
-		this.restart(saved.reason, {
-			...(saved.mode === "idle" ? { whenIdle: true } : { drain: true }),
-			at,
-			...(typeof saved.graceMs === "number" ? { graceMs: saved.graceMs } : {}),
-		});
+		this.restart(saved.reason, { at });
 	}
 
 	private save(entry: PendingEntry): void {
@@ -467,10 +428,8 @@ export class Lifecycle {
 		const saved: SavedSchedule = {
 			reason: entry.reason,
 			since: entry.since,
-			mode: entry.mode,
 			at: new Date(entry.at).toISOString(),
 		};
-		if (entry.graceMs !== undefined) saved.graceMs = entry.graceMs;
 		try {
 			writeJsonAtomic(path, saved);
 		} catch (error) {
@@ -495,7 +454,7 @@ export class Lifecycle {
 	}
 
 	/**
-	 * helmd shuts down: stop the timers. Drainers are not told to end (shutdown stops their work
+	 * helmd shuts down: stop the timers. Pausers are not told to resume (shutdown stops their work
 	 * anyway; paused threads resume on the next start), and a saved schedule stays for the next start.
 	 */
 	dispose(): void {

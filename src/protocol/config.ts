@@ -53,7 +53,7 @@ export const CompactionConfigFile = MutableStruct({
 }).annotate({ identifier: "CompactionConfigFile" });
 export interface CompactionConfigFile extends Schema.Schema.Type<typeof CompactionConfigFile> {}
 
-/** How helmd restarts once asked to (`daemon.restart`, live reload): see `PendingRestart.mode`. */
+/** Deprecated: how a helmd before first-class pauses restarted (`PendingRestart.mode`). */
 export const RESTART_MODES = ["drain", "idle"] as const;
 export const RestartMode = Schema.Literals(RESTART_MODES).annotate({ identifier: "RestartMode" });
 export type RestartMode = typeof RestartMode.Type;
@@ -224,16 +224,6 @@ export const HelmConfigFile = MutableStruct({
 			),
 		}),
 	),
-	/** helmd itself. */
-	daemon: Schema.optionalKey(
-		MutableStruct({
-			/**
-			 * A draining restart (`helm daemon restart --drain`, live reload) lets running turns finish
-			 * for this long, then pauses the rest at a tool boundary; they resume after the restart. Default 5.
-			 */
-			restartGraceMinutes: Schema.optionalKey(Schema.Finite),
-		}),
-	),
 	/** Live reload of a Helm that runs from a git checkout (docs/guide.md "Live reload"). */
 	dev: Schema.optionalKey(
 		MutableStruct({
@@ -243,14 +233,6 @@ export const HelmConfigFile = MutableStruct({
 			branch: Schema.optionalKey(Schema.String),
 			/** A new commit must stay put this long (no further commits, no merge in progress) before it applies. Default 5. */
 			settleSeconds: Schema.optionalKey(Schema.Finite),
-			/** helmd restarts after nothing has run for this long. Default 10. */
-			quietSeconds: Schema.optionalKey(Schema.Finite),
-			/**
-			 * How live reload restarts helmd on new code: "drain" (default: no new turns start, running ones
-			 * get `daemon.restartGraceMinutes`, then pause and resume after the restart) or "idle" (wait until
-			 * nothing runs, however long that takes).
-			 */
-			restartMode: Schema.optionalKey(RestartMode),
 			/** Rebuild and install the Helm app when app/ changed (only when it is installed). Default true. */
 			appInstall: Schema.optionalKey(Schema.Boolean),
 			/** Shell command that builds and installs the app, run in the checkout. Default "mise run app:install". */
@@ -387,15 +369,10 @@ export const HelmConfig = MutableStruct({
 			redirectUri: Schema.String,
 		}),
 	}),
-	daemon: MutableStruct({
-		restartGraceMinutes: Schema.Finite,
-	}),
 	dev: MutableStruct({
 		liveReload: Schema.Boolean,
 		branch: Schema.String,
 		settleSeconds: Schema.Finite,
-		quietSeconds: Schema.Finite,
-		restartMode: RestartMode,
 		appInstall: Schema.Boolean,
 		appInstallCommand: Schema.String,
 		installCommand: Schema.String,
@@ -505,13 +482,10 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
-	daemon: { restartGraceMinutes: 5 },
 	dev: {
 		liveReload: true,
 		branch: "main",
 		settleSeconds: 5,
-		quietSeconds: 10,
-		restartMode: "drain",
 		appInstall: true,
 		appInstallCommand: "mise run app:install",
 		// --no-save: install what package.json and the lock file say without rewriting either (the
@@ -603,13 +577,15 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		for (const key of Object.keys(value))
 			if (!known.includes(key)) warnings.push(`config.json: unknown key ${where ? `${where}.` : ""}${key} (ignored)`);
 	};
-	unknownKeys("", file, Object.keys(DEFAULT_CONFIG));
+	// Keys a Helm before first-class pauses read (the draining restart): ignored without a warning.
+	unknownKeys("", file, [...Object.keys(DEFAULT_CONFIG), "daemon"]);
 	const section = (name: string): Record<string, unknown> | undefined => {
 		const value = file[name];
 		if (value === undefined) return undefined;
 		if (isRecord(value)) {
 			const known = Object.keys(DEFAULT_CONFIG[name as keyof HelmConfig]);
-			unknownKeys(name, value, name === "models" ? [...known, "dispatchThinking"] : known);
+			const retired = name === "models" ? ["dispatchThinking"] : name === "dev" ? ["quietSeconds", "restartMode"] : [];
+			unknownKeys(name, value, [...known, ...retired]);
 			return value;
 		}
 		warnings.push(`config.json: ignoring ${name} (expected an object)`);
@@ -907,13 +883,6 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		} else if (oauth !== undefined) warnings.push("config.json: ignoring cloudflare.oauth (expected an object)");
 	}
 
-	const daemon = section("daemon");
-	if (daemon) {
-		take("daemon.restartGraceMinutes", daemon.restartGraceMinutes, isNumber, (v) => {
-			config.daemon.restartGraceMinutes = v;
-		});
-	}
-
 	const dev = section("dev");
 	if (dev) {
 		const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
@@ -926,17 +895,6 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("dev.settleSeconds", dev.settleSeconds, isNumber, (v) => {
 			config.dev.settleSeconds = v;
 		});
-		take("dev.quietSeconds", dev.quietSeconds, isNumber, (v) => {
-			config.dev.quietSeconds = v;
-		});
-		take(
-			"dev.restartMode",
-			dev.restartMode,
-			(v): v is RestartMode => (RESTART_MODES as readonly unknown[]).includes(v),
-			(v) => {
-				config.dev.restartMode = v;
-			},
-		);
 		take("dev.appInstall", dev.appInstall, isBoolean, (v) => {
 			config.dev.appInstall = v;
 		});
@@ -1024,27 +982,25 @@ export function threadModelPolicy(config: HelmConfig): ThreadModelPolicy {
 
 /**
  * A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). Timeline
- * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `waiting` (mode `idle`) or `draining`
- * (mode `drain`, until `deadline`) → `pausing` (draining past the deadline: running turns stop at a
- * tool boundary) → helmd restarts.
+ * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `pausing` (every running thread pauses at
+ * its next step boundary; no new turns start) → helmd restarts, then resumes the threads it paused.
+ * `waiting`, `draining` and `mode` come only from a helmd before first-class pauses.
  */
 export const PendingRestart = MutableStruct({
 	reason: Schema.String,
 	/** ISO 8601: when the restart was asked for. */
 	since: Schema.String,
-	/** What runs right now (thread ids, "dispatch"); empty when the quiet period is counting down. */
+	/** What still runs (thread ids, "dispatch", "agent:<id>"): the restart waits for each to reach its boundary. */
 	waitingFor: Schema.mutable(Schema.Array(Schema.String)),
-	/**
-	 * `idle`: wait until nothing has run for `dev.quietSeconds`, however long that takes. `drain`: start
-	 * no new turns (messages wait on disk), let running ones finish until `deadline`, then pause the
-	 * rest; paused threads resume after the restart. Absent from a helmd before drain: `idle`.
-	 */
+	/** Phase `pausing`: how many threads the restart has paused (or is pausing) so far. */
+	pausing: Schema.optionalKey(Schema.Finite),
+	/** Deprecated: from a helmd before first-class pauses. */
 	mode: Schema.optionalKey(RestartMode),
 	/** Absent from a helmd before drain: `waiting`. */
 	phase: Schema.optionalKey(Schema.Literals(["scheduled", "waiting", "draining", "pausing"])),
 	/** ISO 8601: a scheduled restart (`at`) begins then. */
 	at: Schema.optionalKey(Schema.String),
-	/** ISO 8601, mode `drain`: when threads still running are paused. Set once draining begins. */
+	/** ISO 8601, phase `pausing`: the safety timeout, after which threads still running are stopped. */
 	deadline: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "PendingRestart" });
 export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart> {}

@@ -204,32 +204,68 @@ pub fn agent(s: &mut App) {
     s.inspector.set_open(true);
 }
 
-/// A draining helmd restart: the sidebar footer counts down, one thread is paused for it and
-/// another runs as the resume after an earlier one.
+/// A helmd restart pausing threads: the sidebar footer says so (no countdown), one thread has
+/// reached its step boundary and shows "paused", the agent still finishes its step.
 pub fn restart(s: &mut App) {
     agent(s);
-    let deadline = crate::activity::format_iso_ms(crate::activity::now_ms() + 3 * 60_000 + 20_000);
     let status = s.status.as_mut().expect("agent() sets status");
     status.daemon.pending_restart = Some(
         serde_json::from_value(json!({
             "reason": "new code 3f2a1bc..9d04e77", "since": "2026-11-24T17:30:00Z", "waitingFor": ["board-agent", "board-4"],
-            "mode": "drain", "phase": "draining", "deadline": deadline
+            "phase": "pausing", "pausing": 2
         }))
         .unwrap(),
     );
+    let pause = json!({ "reason": "restart", "since": "2026-11-24T17:30:05Z", "midRun": true });
     let detail = s.agents.get_mut("board").expect("agent() adds board");
     if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-4") {
-        t.state = "interrupted".into();
-        t.paused_for_restart = Some("2026-11-24T17:35:00Z".into());
+        t.state = "paused".into();
+        t.pause = Some(serde_json::from_value(pause).unwrap());
     }
-    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-3") {
-        t.state = "running".into();
-        t.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
+}
+
+/// After the restart: the footer says the paused threads are resuming.
+pub fn restart_resuming(s: &mut App) {
+    agent(s);
+    s.status.as_mut().expect("agent() sets status").daemon.resuming = vec!["board-4".into(), "docs-2".into()];
+    let detail = s.agents.get_mut("board").expect("agent() adds board");
+    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-4") {
+        t.resumed_after_restart = Some("2026-11-24T17:31:00Z".into());
     }
-    if let Some(read) = s.thread.as_mut().and_then(|o| o.read.as_mut()) {
-        read.thread.state = "running".into();
-        read.thread.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
+}
+
+/// A thread the user paused: a "paused" badge in the running strip, the agent's thread list and
+/// the inspector, which offers Resume.
+pub fn paused(s: &mut App) {
+    use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
+    agent(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let pause = json!({ "reason": "user", "since": ago(140), "midRun": true });
+    let detail = s.agents.get_mut("board").expect("agent() adds board");
+    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-4") {
+        t.state = "paused".into();
+        t.pause = Some(serde_json::from_value(pause.clone()).unwrap());
     }
+    s.activity = serde_json::from_value::<Vec<ThreadActivity>>(json!([
+        { "threadId": "board-agent", "agentId": "board", "role": "agent", "name": "Board", "state": "running",
+          "runStartedAt": ago(95), "doing": "checking on board-3", "doingSince": ago(3), "toolCalls": 4, "costUsd": 0.21, "recent": [] },
+        { "threadId": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "state": "paused",
+          "runStartedAt": ago(734), "doing": "paused", "doingSince": ago(140), "toolCalls": 23, "costUsd": 1.84, "recent": [] }
+    ]))
+    .unwrap();
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "cwd": "", "state": "paused",
+                    "pause": pause, "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" },
+                    "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 1.84 } },
+        "transcript": { "items": [
+            { "entryId": "p1", "timestamp": "", "role": "user", "text": "Upgrade react-day-picker to v9 and fix the breaking changes" },
+            { "entryId": "p2", "timestamp": "", "role": "tool", "toolName": "bash", "text": "$ npm test -- date-picker\n  12 passed" },
+            { "entryId": "p3", "timestamp": "", "role": "assistant", "text": "The picker tests pass on v9. Next: the range selection in the booking form." }
+        ] }
+    }))
+    .unwrap();
+    s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), ..Default::default() });
 }
 
 /// No network: helmd's check fails, the Dispatch model's last run failed on it (one muted note,

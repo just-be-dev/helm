@@ -58,9 +58,14 @@ impl ThreadActivity {
         self.run_started_at.is_none() && self.doing == "waiting for a free slot"
     }
 
+    /// Paused at a step boundary (`thread.pause`, or a restart); the resume continues the run.
+    pub fn paused(&self) -> bool {
+        self.state == "paused"
+    }
+
     /// The model working rather than a tool: drawn quieter.
     pub fn quiet(&self) -> bool {
-        self.queued() || matches!(self.doing.as_str(), "thinking" | "writing" | "starting")
+        self.queued() || self.paused() || matches!(self.doing.as_str(), "thinking" | "writing" | "starting")
     }
 
     /// How long the current tool step has run ("21m"), and whether that is long (20 minutes or
@@ -81,6 +86,9 @@ impl ThreadActivity {
     pub fn info(&self, now_ms: i64) -> String {
         if self.queued() {
             return format!("queued {}", elapsed(Some(&self.doing_since), now_ms));
+        }
+        if self.paused() {
+            return format!("paused {}", elapsed(Some(&self.doing_since), now_ms));
         }
         let since = self.run_started_at.as_deref().unwrap_or(&self.doing_since);
         [elapsed(Some(since), now_ms), cost(self.cost_usd)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
@@ -190,16 +198,20 @@ pub fn step_line(step: &ActivityStep, now_ms: i64) -> String {
     parts.join(" · ")
 }
 
-/// The strip's title: "2 running", "1 running · 1 queued".
+/// The strip's title: "2 running", "1 running · 1 queued · 1 paused".
 pub fn strip_title(threads: &[ThreadActivity]) -> String {
     let queued = threads.iter().filter(|t| t.queued()).count();
-    let running = threads.len() - queued;
+    let paused = threads.iter().filter(|t| t.paused()).count();
+    let running = threads.len() - queued - paused;
     let mut parts = Vec::new();
     if running > 0 {
         parts.push(format!("{running} running"));
     }
     if queued > 0 {
         parts.push(format!("{queued} queued"));
+    }
+    if paused > 0 {
+        parts.push(format!("{paused} paused"));
     }
     parts.join(" · ")
 }
@@ -287,7 +299,11 @@ mod tests {
         let queued = ThreadActivity { run_started_at: None, doing: "waiting for a free slot".into(), doing_since: at(70), ..act("board-4") };
         assert!(queued.queued());
         assert_eq!(queued.info(now), "queued 1m");
-        assert_eq!(strip_title(&[work_thread, agent, queued]), "2 running · 1 queued");
+        assert_eq!(strip_title(&[work_thread.clone(), agent, queued]), "2 running · 1 queued");
+        let paused = ThreadActivity { state: "paused".into(), doing: "paused".into(), doing_since: at(120), ..work_thread.clone() };
+        assert!(paused.paused() && paused.quiet());
+        assert_eq!(paused.info(now), "paused 2m");
+        assert_eq!(strip_title(&[work_thread, paused]), "1 running · 1 paused");
     }
 
     #[test]

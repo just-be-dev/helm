@@ -21,6 +21,7 @@ import { readText } from "../../store/fs.ts";
 import { agentPaths } from "../../store/paths.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerPauseGate } from "../pause-gate/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
 	buildAgentPrompt,
@@ -77,6 +78,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	let compacted: { byHelm: boolean } | undefined;
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
+	// A paused thread stops at its next step boundary.
+	registerPauseGate(pi, helm);
 	registerCompaction(pi, helm, {
 		role: "agent",
 		stateBlock,

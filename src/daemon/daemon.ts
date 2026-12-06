@@ -36,6 +36,8 @@ export interface StartDaemonOptions {
 	env?: NodeJS.ProcessEnv;
 	plugins?: DaemonPlugin[];
 	piChildFactory?: PiChildFactory;
+	/** A restart's safety timeouts (tests): pausing, then stopping. Default `PAUSE_TIMEOUT_MS`, `STOP_TIMEOUT_MS`. */
+	restartTimeouts?: { pauseMs?: number; stopMs?: number };
 	logger?: Logger;
 	/** Echo the log to stderr. */
 	foreground?: boolean;
@@ -167,9 +169,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		const disposers: Disposer[] = [];
 		let restartRequested = false;
 		const lifecycle = new Lifecycle({
-			quietMs: () => loaded.config.dev.quietSeconds * 1000,
-			graceMs: () => loaded.config.daemon.restartGraceMinutes * 60 * 1000,
 			log,
+			...(options.restartTimeouts?.pauseMs !== undefined ? { pauseTimeoutMs: options.restartTimeouts.pauseMs } : {}),
+			...(options.restartTimeouts?.stopMs !== undefined ? { stopTimeoutMs: options.restartTimeouts.stopMs } : {}),
 			restartNow: (reason) => {
 				void ctx.shutdown(`restart: ${reason}`, { restart: true });
 			},
@@ -283,10 +285,30 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		}
 		handlers.stubRemaining();
 
-		// Threads a draining restart paused: the supervisor resumes them on `daemon.started`.
+		// A thread helmd stopped while it was pausing (a crash, or the restart's hard timeout) is paused
+		// rather than interrupted: its pause stands, and the resume continues the run.
+		for (const thread of store.listThreads()) {
+			if (thread.state !== "running" || !thread.pause) continue;
+			store.updateThread(thread.id, { state: "paused", pause: { ...thread.pause, midRun: true } });
+			ctx.publish({
+				type: "thread.state",
+				agentId: thread.agentId,
+				threadId: thread.id,
+				state: "paused",
+				prev: "running",
+				pause: { ...thread.pause, midRun: true },
+				...(thread.pause.reason === "restart" ? { restart: "paused" as const } : {}),
+			});
+		}
+		// Threads the restart paused (and, from a helmd before first-class pauses, a draining restart):
+		// the supervisor resumes them on `daemon.started`. A user's pause stays.
 		const resumed = store
 			.listThreads()
-			.filter((t) => t.pausedForRestart && t.state !== "archived")
+			.filter(
+				(t) =>
+					t.state !== "archived" &&
+					((t.state === "paused" && t.pause?.reason === "restart") || t.pausedForRestart !== undefined),
+			)
 			.map((t) => t.id);
 		const interrupted = store.markInterrupted();
 		for (const thread of interrupted) {
@@ -310,7 +332,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			...(resumed.length > 0 ? { resumed } : {}),
 		});
 		log.info(
-			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listAgents().length} agents, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
+			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listAgents().length} agents, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after the restart` : ""})`,
 		);
 		lifecycle.restoreSchedule();
 

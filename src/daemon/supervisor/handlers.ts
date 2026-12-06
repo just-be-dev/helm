@@ -39,6 +39,7 @@ import type {
 	ThreadWorktree,
 	NeedsYouAnswerResult,
 	RoutingCorrectResult,
+	ThreadPauseParams,
 	ThreadReadResult,
 } from "../../protocol/methods.ts";
 import {
@@ -1041,6 +1042,44 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
 		return { thread: await sup.stopThread(thread.id, actorOf(h)) };
+	});
+
+	// Pauses (docs/DESIGN.md "Pause"): one thread, or `all` the caller may touch (the user, from the CLI, the app or
+	// Dispatch: every thread and agent; an agent: its threads). `thread.pause` with `all` takes the running ones,
+	// `thread.resume` with `all` the paused ones.
+	const pauseTargets = (
+		h: Parameters<typeof scopedThread>[0],
+		params: ThreadPauseParams,
+		action: "pause" | "resume",
+	) => {
+		if (params.all !== true) {
+			if (!params.threadId && (h.conn.role === "cli" || h.conn.role === "dispatch"))
+				throw invalidParams("give threadId or all");
+			const thread = scopedThread(h, params.threadId, "write");
+			if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
+			return [thread];
+		}
+		if (h.conn.role === "thread") throw invalidParams("a thread cannot pause or resume others");
+		return ctx.store
+			.listThreads(h.conn.role === "agent" && h.conn.agentId ? { agentId: h.conn.agentId } : {})
+			.filter((t) => (h.conn.role === "agent" ? t.role === "thread" : true))
+			.filter((t) =>
+				action === "pause" ? t.state === "running" && !t.pause : t.pause !== undefined || t.pausedForRestart,
+			);
+	};
+	reg.register("thread.pause", async (params, h) => {
+		const threads: Thread[] = [];
+		for (const target of pauseTargets(h, params, "pause")) {
+			threads.push((await sup.pauseThread(target.id, "user")).thread);
+		}
+		return { threads };
+	});
+	reg.register("thread.resume", async (params, h) => {
+		const threads: Thread[] = [];
+		for (const target of pauseTargets(h, params, "resume")) {
+			threads.push((await sup.resumeThread(target.id)).thread);
+		}
+		return { threads };
 	});
 
 	// The user's retry button: check the network now and, when it answers, resume what waits for it

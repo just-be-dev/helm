@@ -145,6 +145,8 @@ export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undef
 	switch (thread.state) {
 		case "running":
 		case "interrupted":
+		// Paused: not failed and not done; it goes on when resumed.
+		case "paused":
 			return "running";
 		case "needs_input":
 			return "needs_input";

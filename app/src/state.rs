@@ -1246,6 +1246,24 @@ impl App {
         self.call("thread.stop", json!({ "threadId": id }), |s, _, _| s.refresh_status());
     }
 
+    /// Pause a thread (`thread.pause`): a running one finishes its step and stops before the next.
+    pub fn pause_thread(&mut self, id: &str) {
+        let tid = id.to_string();
+        self.call("thread.pause", json!({ "threadId": id }), move |s, _, _| {
+            s.refresh_status();
+            s.load_thread(&tid);
+        });
+    }
+
+    /// Resume a user-paused thread (`thread.resume`): it continues where it stopped.
+    pub fn resume_thread(&mut self, id: &str) {
+        let tid = id.to_string();
+        self.call("thread.resume", json!({ "threadId": id }), move |s, _, _| {
+            s.refresh_status();
+            s.load_thread(&tid);
+        });
+    }
+
     // ------------------------------------------------------------------ derived
 
     /// Transcript items and host notices in time order (ISO timestamps sort as text).

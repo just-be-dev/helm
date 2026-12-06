@@ -62,18 +62,21 @@ export interface ActivityRow {
 
 export function activityRow(a: ThreadActivity, nowMs: number): ActivityRow {
 	const queued = !a.runStartedAt && a.doing === "waiting for a free slot";
+	const paused = a.state === "paused";
 	const info = queued
 		? `queued ${elapsed(a.doingSince, nowMs)}`
-		: [elapsed(a.runStartedAt ?? a.doingSince, nowMs), cost(a.costUsd)].filter(Boolean).join(" · ");
+		: paused
+			? `paused ${elapsed(a.doingSince, nowMs)}`
+			: [elapsed(a.runStartedAt ?? a.doingSince, nowMs), cost(a.costUsd)].filter(Boolean).join(" · ");
 	const doing = oneLine(a.doing) || a.state;
 	return {
 		threadId: a.threadId,
 		queued,
-		marker: queued ? "◌" : "●",
-		markerTone: queued ? "dim" : "accent",
+		marker: queued ? "◌" : paused ? "‖" : "●",
+		markerTone: queued || paused ? "dim" : "accent",
 		label: activityLabel(a),
 		doing,
-		doingTone: queued || QUIET_DOING.has(doing) ? "muted" : "text",
+		doingTone: queued || paused || QUIET_DOING.has(doing) ? "muted" : "text",
 		info,
 	};
 }

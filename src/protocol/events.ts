@@ -23,6 +23,7 @@ import {
 	NeedsYouRecord,
 	Schedule,
 	Thread,
+	ThreadPause,
 	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
@@ -56,8 +57,9 @@ export interface DaemonStartedEvent extends Schema.Schema.Type<typeof DaemonStar
 
 /**
  * A restart was asked for, moved on, or was dropped (`daemon.restart`, live reload; `PendingRestart`
- * has the timeline). Published when it is scheduled, when it starts waiting or draining, when what
- * it waits for changes, when it starts pausing threads, and when it is cancelled or happens.
+ * has the timeline). Published when it is scheduled, when it starts pausing threads, when what it
+ * waits for changes, and when it is cancelled or happens. `waiting` and `draining` come only from
+ * a helmd before first-class pauses.
  */
 export const DaemonRestartEvent = MutableStruct({
 	...EventBase.fields,
@@ -203,10 +205,12 @@ export const ThreadStateEvent = MutableStruct({
 	needs: Schema.optionalKey(Schema.String),
 	error: Schema.optionalKey(Schema.String),
 	/**
-	 * A draining restart paused the thread (`interrupted`, `Thread.pausedForRestart`), or it resumed
-	 * after one (`running`).
+	 * helmd's restart paused the thread (`paused`, `pause.reason` `restart`; `interrupted` from a
+	 * helmd before first-class pauses), or it resumed after one (`running`).
 	 */
 	restart: Schema.optionalKey(Schema.Literals(["paused", "resumed"])),
+	/** State `paused`: why and since when (`Thread.pause`). */
+	pause: Schema.optionalKey(ThreadPause),
 	/**
 	 * The run failed on a network error and the thread now waits for the network (`interrupted`,
 	 * `Thread.waitingForNetwork`), or its resume after that started (`running`).

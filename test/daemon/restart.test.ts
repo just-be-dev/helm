@@ -143,7 +143,7 @@ describe("supervisor: busy threads and recycling", () => {
 				return `ok: ${text}`;
 			},
 		});
-		h = await boot(home, { world, config: { dev: { quietSeconds: 0 } } });
+		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
 		await h.event("agent.reply");
 		await h.client.request("agent.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
@@ -190,7 +190,7 @@ describe("helm daemon restart (a real helmd)", () => {
 			const client = await HelmClient.connect({ socketPath: started.socket, hello: { role: "cli" } });
 			const before = (await client.request("status", {})).daemon.pid;
 
-			assert.equal(await daemonRestart(io, { json: false, whenIdle: false, cancel: false, timeoutSeconds: 20 }), 0);
+			assert.equal(await daemonRestart(io, { json: false, cancel: false, timeoutSeconds: 20 }), 0);
 			assert.match(out.join(""), new RegExp(`helmd restarted \\(pid ${before} → \\d+\\)`));
 			// The client that was connected reconnects to the successor by itself.
 			const deadline = Date.now() + 10_000;
@@ -206,14 +206,17 @@ describe("helm daemon restart (a real helmd)", () => {
 			assert.equal(existsSync(paths.stopped), false);
 
 			out.length = 0;
-			assert.equal(await daemonRestart(io, { json: false, whenIdle: true, cancel: false, timeoutSeconds: 20 }), 0);
-			assert.match(out.join(""), /restarts once/);
+			assert.equal(
+				await daemonRestart(io, { json: false, cancel: false, timeoutSeconds: 20, at: Date.now() + 3_600_000 }),
+				0,
+			);
+			assert.match(out.join(""), /restart scheduled for/);
 			out.length = 0;
 			await daemonStatus(io, { json: false });
-			assert.match(out.join(""), /restart pending/);
+			assert.match(out.join(""), /restart scheduled/);
 			assert.match(out.join(""), /reload: following main/);
 			out.length = 0;
-			assert.equal(await daemonRestart(io, { json: false, whenIdle: false, cancel: true, timeoutSeconds: 20 }), 0);
+			assert.equal(await daemonRestart(io, { json: false, cancel: true, timeoutSeconds: 20 }), 0);
 			assert.match(out.join(""), /cancelled/);
 
 			await client.request("shutdown", {});

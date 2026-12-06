@@ -199,13 +199,17 @@ export const INTERRUPTED_AGENT_NOTE =
 export const INTERRUPTED_THREAD_NOTE =
 	"helmd restarted while this thread was running; its turn was cut short. Send it a message (thread_send) to resume it.";
 
-/** Sent to a thread a draining restart paused, when the next helmd starts (or the restart is cancelled). */
+/** Sent to a thread helmd's restart paused, when the next helmd starts. */
 export const RESUME_AFTER_RESTART_NOTE =
-	"[helm] helmd restarted while you were working; your turn was paused between tool calls for it. Continue where you left off.";
+	"[helm] helmd restarted while you were working; your turn was paused after a step for it. Continue where you left off.";
 
 /** The same, when the restart was cancelled after the thread was paused. */
 export const RESUME_AFTER_CANCELLED_RESTART_NOTE =
-	"[helm] helm paused your turn between tool calls for a helmd restart that was then cancelled. Continue where you left off.";
+	"[helm] helm paused your turn after a step for a helmd restart that was then cancelled. Continue where you left off.";
+
+/** Sent to a thread the user paused mid-run, when they resume it (`thread.resume`). */
+export const RESUME_AFTER_PAUSE_NOTE =
+	"[helm] The user paused your turn after a step and has now resumed it. Continue where you left off.";
 
 /** Sent to a thread whose run stopped on a network error, once the network is back (docs/DESIGN.md "Offline"). */
 export const RESUME_AFTER_NETWORK_NOTE =

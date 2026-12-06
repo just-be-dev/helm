@@ -599,6 +599,31 @@ export async function threadsCommand(
 	return 0;
 }
 
+/** `helm thread pause|resume <thread> | --all`: pause running threads at their next step, or resume paused ones. */
+export async function threadPauseCommand(
+	io: CliIO,
+	action: "pause" | "resume",
+	threadId: string | undefined,
+	opts: { json: boolean; all: boolean },
+): Promise<number> {
+	if (!threadId && !opts.all) throw new CliError(`usage: helm thread ${action} <thread> | --all`);
+	const result = await withClient(
+		io,
+		(client) => client.request(`thread.${action}`, opts.all ? { all: true } : { ...(threadId ? { threadId } : {}) }),
+		{ ensure: false },
+	);
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	if (result.threads.length === 0) {
+		io.stdout(action === "pause" ? "Nothing to pause.\n" : "Nothing to resume.\n");
+		return 0;
+	}
+	io.stdout(`${result.threads.map(formatThreadRow).join("\n")}\n`);
+	return 0;
+}
+
 // ------------------------------------------------------------------ tasks
 
 /** `helm tasks [agent]`: tasks grouped by phase (`--all`: with done and cancelled). */
