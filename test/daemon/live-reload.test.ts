@@ -18,7 +18,7 @@ import {
 import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
 import type { DevReloadEvent, HelmEvent } from "../../src/protocol/events.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { makeRepo, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 const gitEnv = {
 	...withoutGitRepoEnv(process.env),
@@ -39,17 +39,16 @@ function write(root: string, file: string, text: string): void {
 
 /** A tiny Helm-shaped checkout: helmd and the extension share a protocol module. */
 function makeCheckout(root: string): void {
-	git(root, "init", "-q", "-b", "main");
-	write(root, "src/daemon/main.ts", 'import { x } from "./server.ts";\nimport type { P } from "../protocol/p.ts";\n');
-	write(root, "src/daemon/server.ts", "export const x = 1;\n");
-	write(root, "src/protocol/p.ts", "export type P = 1;\n");
-	write(root, "src/extension/index.ts", 'import { u } from "./ui/u.ts";\nexport * from "../protocol/p.ts";\n');
-	write(root, "src/extension/ui/u.ts", "export const u = 1;\n");
-	write(root, "src/cli/main.ts", 'import "../protocol/p.ts";\n');
-	write(root, "app/src/main.rs", "fn main() {}\n");
-	write(root, "package.json", "{}\n");
-	git(root, "add", "-A");
-	git(root, "commit", "-q", "-m", "init");
+	makeRepo(root, {
+		"src/daemon/main.ts": 'import { x } from "./server.ts";\nimport type { P } from "../protocol/p.ts";\n',
+		"src/daemon/server.ts": "export const x = 1;\n",
+		"src/protocol/p.ts": "export type P = 1;\n",
+		"src/extension/index.ts": 'import { u } from "./ui/u.ts";\nexport * from "../protocol/p.ts";\n',
+		"src/extension/ui/u.ts": "export const u = 1;\n",
+		"src/cli/main.ts": 'import "../protocol/p.ts";\n',
+		"app/src/main.rs": "fn main() {}\n",
+		"package.json": "{}\n",
+	});
 }
 
 function commit(root: string, files: Record<string, string>, message = "change"): string {

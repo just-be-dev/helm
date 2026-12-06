@@ -2,10 +2,11 @@
  * Test helpers. Every test uses a temp HELM_HOME; never ~/.helm.
  */
 
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export function tempHome(prefix = "helm-"): { home: string; cleanup: () => void } {
 	// realpath: macOS tmpdir is a symlink; keep paths short for the socket.
@@ -92,4 +93,62 @@ export function freePort(): Promise<number> {
 			server.close(() => resolve(port));
 		});
 	});
+}
+
+/** The environment for git in tests: no prompts, no signing, a fixed author. */
+export const GIT_TEST_ENV: NodeJS.ProcessEnv = {
+	...process.env,
+	GIT_TERMINAL_PROMPT: "0",
+	GIT_CONFIG_COUNT: "1",
+	GIT_CONFIG_KEY_0: "commit.gpgsign",
+	GIT_CONFIG_VALUE_0: "false",
+	GIT_AUTHOR_NAME: "t",
+	GIT_AUTHOR_EMAIL: "t@example.com",
+	GIT_COMMITTER_NAME: "t",
+	GIT_COMMITTER_EMAIL: "t@example.com",
+};
+
+/** Run git in `cwd` and return its trimmed output. */
+export function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, {
+		cwd,
+		encoding: "utf8",
+		env: GIT_TEST_ENV,
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
+}
+
+const repoTemplates = new Map<string, string>();
+let templateRoot: string | undefined;
+
+/**
+ * A git repository at `dir` on branch `main` with `files` in one commit "init" (user t), made by
+ * copying a template built once per file set in this process: `git init` plus a commit costs
+ * five git processes, a copy none. Returns the real path of `dir`.
+ */
+export function makeRepo(dir: string, files: Record<string, string> = { "README.md": "hi\n" }): string {
+	const key = JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+	let template = repoTemplates.get(key);
+	if (!template) {
+		if (!templateRoot) {
+			const root = realpathSync(mkdtempSync(join(tmpdir(), "helm-git-templates-")));
+			process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+			templateRoot = root;
+		}
+		template = join(templateRoot, String(repoTemplates.size));
+		mkdirSync(template, { recursive: true });
+		git(template, "init", "-q", "-b", "main");
+		git(template, "config", "user.email", "t@example.com");
+		git(template, "config", "user.name", "t");
+		for (const [name, body] of Object.entries(files)) {
+			mkdirSync(dirname(join(template, name)), { recursive: true });
+			writeFileSync(join(template, name), body);
+		}
+		git(template, "add", "-A");
+		git(template, "commit", "-q", "-m", "init");
+		repoTemplates.set(key, template);
+	}
+	mkdirSync(dirname(dir), { recursive: true });
+	cpSync(template, dir, { recursive: true });
+	return realpathSync(dir);
 }

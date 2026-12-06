@@ -8,36 +8,13 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
-
-const git = (cwd: string, ...args: string[]): string =>
-	execFileSync("git", args, {
-		cwd,
-		encoding: "utf8",
-		env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-		stdio: ["ignore", "pipe", "pipe"],
-	}).trim();
-
-function makeRepo(dir: string, files: Record<string, string> = { "README.md": "hi\n" }): string {
-	mkdirSync(dir, { recursive: true });
-	git(dir, "init", "-q", "-b", "main");
-	git(dir, "config", "user.email", "t@example.com");
-	git(dir, "config", "user.name", "t");
-	for (const [name, body] of Object.entries(files)) {
-		mkdirSync(join(dir, name, ".."), { recursive: true });
-		writeFileSync(join(dir, name), body);
-	}
-	git(dir, "add", ".");
-	git(dir, "commit", "-q", "-m", "init");
-	return realpathSync(dir);
-}
 
 const inside = (child: string, parent: string): boolean => {
 	const rel = relative(parent, child);
