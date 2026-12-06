@@ -152,3 +152,22 @@ export function makeRepo(dir: string, files: Record<string, string> = { "README.
 	cpSync(template, dir, { recursive: true });
 	return realpathSync(dir);
 }
+
+/**
+ * Advance a `ManualClock` in `stepMs` steps until `check` holds, letting real I/O (sockets, child
+ * processes) run between steps. Fails after `maxSteps` steps of manual time.
+ */
+export async function advanceUntil(
+	clock: { advance(ms: number): Promise<void>; now(): number },
+	check: () => unknown,
+	stepMs = 100,
+	maxSteps = 1000,
+): Promise<void> {
+	for (let i = 0; i < maxSteps; i++) {
+		if (await check()) return;
+		await clock.advance(stepMs);
+		await sleep(1);
+	}
+	if (await check()) return;
+	throw new Error(`advanceUntil: no luck after ${maxSteps * stepMs} ms of manual time`);
+}
