@@ -21,7 +21,7 @@ import {
 	imageId,
 } from "../../src/protocol/index.ts";
 import { b64, png } from "../fixtures/images.ts";
-import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
+import { deferred, sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 function line(entry: unknown): string {
 	return `${JSON.stringify(entry)}\n`;
@@ -264,7 +264,14 @@ describe("Dispatch host: helmd", () => {
 	});
 
 	it("sends what the user types, as a prompt, or a steer while a turn runs", async () => {
-		const world = new FakePiWorld({ respond: ({ text }) => ({ text: `ok ${text}`, delayMs: 100 }) });
+		// The first turn runs until the test lets it end, so "also this" always lands mid-turn.
+		const turn = deferred();
+		const world = new FakePiWorld({
+			respond: async ({ text }) => {
+				if (text === "@board fix it") await turn.promise;
+				return `ok ${text}`;
+			},
+		});
 		await boot(world);
 		const client = await connect();
 		const { events } = await subscribe(client);
@@ -278,6 +285,7 @@ describe("Dispatch host: helmd", () => {
 			{ text: "@board fix it", via: "prompt" },
 			{ text: "also this", via: "steer" },
 		]);
+		turn.resolve();
 		await waitFor(() => events.some((e) => e.type === "state" && !e.state.busy && e.state.status === "ready"));
 		await waitFor(() => events.some((e) => e.type === "changed"));
 		await assert.rejects(client.request("dispatch.send", { text: "  " }), (e: HelmError) => {
