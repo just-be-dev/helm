@@ -14,9 +14,9 @@ export const WorkLogKind = Schema.Literals([
 	"answer",
 	"schedule",
 	"reply",
-	"crew_start",
-	"crew_report",
-	"crew_end",
+	"thread_start",
+	"thread_report",
+	"thread_end",
 	"needs_you",
 	"resolved",
 	"done",
@@ -28,9 +28,9 @@ export const WORK_LOG_KINDS: readonly WorkLogKind[] = [
 	"answer",
 	"schedule",
 	"reply",
-	"crew_start",
-	"crew_report",
-	"crew_end",
+	"thread_start",
+	"thread_report",
+	"thread_end",
 	"needs_you",
 	"resolved",
 	"done",
@@ -54,9 +54,9 @@ export const WorkLogEntry = MutableStruct({
 	itemId: Schema.optionalKey(Schema.String),
 	/** Commit hashes named in the text (done items, replies, reports). */
 	commits: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-	/** Cost of a crew turn (crew_report). */
+	/** Cost of a thread turn (thread_report). */
 	costUsd: Schema.optionalKey(Schema.Finite),
-	/** resolved: `resolved` or `dropped`; crew_end: `archived` or `error`. */
+	/** resolved: `resolved` or `dropped`; thread_end: `archived` or `error`. */
 	outcome: Schema.optionalKey(Schema.String),
 	/** resolved: the user's answer (option or words). */
 	answer: Schema.optionalKey(Schema.String),
@@ -81,7 +81,7 @@ export const WorkSources = MutableStruct({
 	logIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** User messages (asks and answers). */
 	messageIds: Schema.mutable(Schema.Array(Schema.String)),
-	/** Crew threads. */
+	/** Threads. */
 	threadIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** Needs-you items. */
 	needsYouIds: Schema.mutable(Schema.Array(Schema.String)),
@@ -93,11 +93,11 @@ export interface WorkSources extends Schema.Schema.Type<typeof WorkSources> {}
 export const WorkContext = MutableStruct({
 	/** The user's requests and answers, oldest first. */
 	asks: Schema.mutable(Schema.Array(WorkLogEntry)),
-	/** Crew briefs (crew_start), oldest first. */
+	/** Thread briefs (thread_start), oldest first. */
 	briefs: Schema.mutable(Schema.Array(WorkLogEntry)),
 	/** Needs-you items and how they ended. */
 	decisions: Schema.mutable(Schema.Array(WorkLogEntry)),
-	/** The newest crew report or agent reply: the outcome as the agents put it. */
+	/** The newest thread report or agent reply: the outcome as the agents put it. */
 	latest: Schema.optionalKey(WorkLogEntry),
 }).annotate({ identifier: "WorkContext" });
 export interface WorkContext extends Schema.Schema.Type<typeof WorkContext> {}
@@ -117,7 +117,7 @@ export const WorkEntry = MutableStruct({
 	startedAt: Schema.optionalKey(Schema.String),
 	updatedAt: Schema.String,
 	sources: WorkSources,
-	/** Spend of its crew threads (`Thread.usage.costUsd`), when it has any. */
+	/** Spend of its threads (`Thread.usage.costUsd`), when it has any. */
 	costUsd: Schema.optionalKey(Schema.Finite),
 	/** The driving context, in `work.recent` with `context: true` only. */
 	context: Schema.optionalKey(WorkContext),
@@ -221,7 +221,7 @@ const oneLine = (text: string, max: number): string => {
 /**
  * A summary as Markdown: the Drive's RECENT.md (`title`), `helm agent recent` and Dispatch's
  * /recent. The recap paragraph first, then the pieces of work behind it under "Details". With
- * `context`, each entry quotes the user's first request and the first crew brief.
+ * `context`, each entry quotes the user's first request and the first thread brief.
  */
 export function formatWorkSummary(
 	result: WorkRecentResult,

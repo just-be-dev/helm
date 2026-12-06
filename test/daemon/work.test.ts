@@ -6,7 +6,8 @@
  */
 
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
@@ -165,15 +166,15 @@ describe("work log: extraction", () => {
 			all.map((e) => `${e.id} ${e.kind}`),
 			[
 				"e1 ask",
-				"e2 crew_start",
-				"e3 crew_report",
+				"e2 thread_start",
+				"e3 thread_report",
 				"e5 needs_you",
 				"e5.1 done",
 				"e6 answer",
 				"e7 resolved",
 				"e8 reply",
-				"e9 crew_end",
-				"e10 crew_end",
+				"e9 thread_end",
+				"e10 thread_end",
 			],
 		);
 		const byId = new Map(all.map((e) => [e.id, e]));
@@ -275,14 +276,28 @@ describe("work log: storage and bounds", () => {
 			[7, 8],
 		);
 	});
+
+	it("reads the kinds from before the agents rename (crew_*) as thread_*", () => {
+		const paths = helmPaths(home);
+		const time = new Date().toISOString();
+		const lines = ["crew_start", "crew_report", "crew_end", "ask"].map((kind, i) =>
+			JSON.stringify({ id: `e${i + 1}`, seq: i + 1, time, kind, text: kind }),
+		);
+		mkdirSync(dirname(agentPaths(paths, "board").workLog), { recursive: true });
+		writeFileSync(agentPaths(paths, "board").workLog, `${lines.join("\n")}\n`);
+		assert.deepEqual(
+			new WorkLog(paths, "board").all().map((e) => e.kind),
+			["thread_start", "thread_report", "thread_end", "ask"],
+		);
+	});
 });
 
 describe("work summary: commits and statuses from facts", () => {
 	const log = new Map(
 		[
 			entry(1, "ask", "wrap long lines", { messageId: "m1" }),
-			entry(2, "crew_start", "Goal: wrap", { threadId: "helm-23" }),
-			entry(3, "crew_report", "Done on top of main 7771685; commits 69c97f9 and fc24a7d.", {
+			entry(2, "thread_start", "Goal: wrap", { threadId: "helm-23" }),
+			entry(3, "thread_report", "Done on top of main 7771685; commits 69c97f9 and fc24a7d.", {
 				threadId: "helm-23",
 				commits: ["7771685", "69c97f9", "fc24a7d"],
 			}),
@@ -290,7 +305,7 @@ describe("work summary: commits and statuses from facts", () => {
 				commits: ["9a134ec", "7771685", "08862f8"],
 			}),
 			entry(5, "reply", "Merged it: 1a2b3c4d.", { threadId: "helm-23", commits: ["1a2b3c4d"] }),
-			entry(7, "crew_report", "Rebased onto main (9b9b9b9), committed in 2 commits, not merged.", {
+			entry(7, "thread_report", "Rebased onto main (9b9b9b9), committed in 2 commits, not merged.", {
 				threadId: "helm-23",
 				commits: ["9b9b9b9"],
 			}),
@@ -371,8 +386,8 @@ describe("work summary: the model's reply", () => {
 	const log = new Map(
 		[
 			entry(1, "ask", "the e2e test fails", { messageId: "m1" }),
-			entry(2, "crew_start", "Goal: fix it", { threadId: "board-3" }),
-			entry(3, "crew_report", "Fixed in 5be21f0", { threadId: "board-3", commits: ["5be21f0"] }),
+			entry(2, "thread_start", "Goal: fix it", { threadId: "board-3" }),
+			entry(3, "thread_report", "Fixed in 5be21f0", { threadId: "board-3", commits: ["5be21f0"] }),
 			entry(4, "needs_you", "Merge?", { itemId: "n1", threadId: "board-3" }),
 			entry(5, "ask", "how does rounding work?", { messageId: "m2" }),
 		].map((e) => [e.id, e]),
@@ -689,8 +704,11 @@ describe("work.recent / work.summarize in helmd", () => {
 		});
 		h = first;
 		const log = new WorkLog(helmPaths(home), "board").all();
-		assert.deepEqual([...new Set(log.map((e) => e.kind))].sort(), ["ask", "crew_report", "crew_start", "reply"].sort());
-		assert.equal(log.find((e) => e.kind === "crew_start")?.text, "Goal: dig into it");
+		assert.deepEqual(
+			[...new Set(log.map((e) => e.kind))].sort(),
+			["ask", "thread_report", "thread_start", "reply"].sort(),
+		);
+		assert.equal(log.find((e) => e.kind === "thread_start")?.text, "Goal: dig into it");
 		// Reading a backlog that was never summarised starts the first summary (unless a turn of the
 		// restarted agent already did).
 		const before = calls.length;
@@ -700,7 +718,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		await work!.idle("board");
 		const after = await first.client.request("work.recent", { agentId: "board" });
 		assert.ok(after.summary);
-		assert.match(calls.at(-1)?.prompt ?? "", /crew_start \(board-\d+ "Dig"\): Goal: dig into it/);
+		assert.match(calls.at(-1)?.prompt ?? "", /thread_start \(board-\d+ "Dig"\): Goal: dig into it/);
 	});
 
 	it("writes the recap of a summary from before recaps, with nothing new in the log", async () => {

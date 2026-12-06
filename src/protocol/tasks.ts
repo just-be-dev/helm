@@ -1,5 +1,5 @@
 /**
- * Tasks (docs/design/tasks.md): a unit of crew work that helmd stores, under the id its crew
+ * Tasks (docs/design/tasks.md): a unit of thread work that helmd stores, under the id its threads
  * thread gets (`helm-34`). A task has at most one thread, with the same id. Tasks belong to one
  * agent; `blockedBy` names other tasks of that agent, and only a `done` task unblocks.
  *
@@ -56,7 +56,7 @@ export const TaskRun = MutableStruct({
 export interface TaskRun extends Schema.Schema.Type<typeof TaskRun> {}
 
 export const Task = MutableStruct({
-	/** "helm-34": the same id space as crew threads; the task's thread gets this id. */
+	/** "helm-34": the same id space as threads; the task's thread gets this id. */
 	id: Schema.String,
 	agentId: Schema.String,
 	/** Short, human: the thread's name once it starts. */
@@ -69,8 +69,8 @@ export const Task = MutableStruct({
 	/** A task this one belongs under (grouping, display only). */
 	parent: Schema.optionalKey(Schema.String),
 	/**
-	 * How to run it: `crew_start { taskId }` uses `model` and `thinking` unless it passes its own,
-	 * else picks the model by `kind`. Checked against the agent's crew model allowlist.
+	 * How to run it: `thread_start { taskId }` uses `model` and `thinking` unless it passes its own,
+	 * else picks the model by `kind`. Checked against the agent's thread model allowlist.
 	 */
 	kind: Schema.optionalKey(ThreadKind),
 	model: Schema.optionalKey(ModelRef),

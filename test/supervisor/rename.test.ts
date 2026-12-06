@@ -183,7 +183,7 @@ describe("agent.rename", () => {
 		});
 		assert.ok(self);
 		const prompt = buildAgentPrompt({ agent: self.agent, drivePath: "/d" });
-		assert.match(prompt, /^You are Pinboard, a captain in Helm \(the user may call you "pin"\)/u);
+		assert.match(prompt, /^You are Pinboard, an agent in Helm \(the user may call you "pin"\)/u);
 	});
 
 	it("the CLI renames by any handle and prints what stays", async () => {

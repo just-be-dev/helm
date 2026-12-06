@@ -105,7 +105,7 @@ export interface HelmReplyDetails {
 	split?: { index: number; count: number; replied: number };
 	/**
 	 * An open question (DESIGN.md "Open questions"), from `agent.reply.question`: `open` when this
-	 * reply deferred the answer to crew work (the app shows the question as pending), `answered` when
+	 * reply deferred the answer to thread work (the app shows the question as pending), `answered` when
 	 * this reply, from a later turn, is the answer to the user's message `messageId`.
 	 */
 	question?: ReplyQuestion;
@@ -151,11 +151,11 @@ export interface HelmNoticeDetails {
 	seq?: number;
 	/** The escalated message this notice says was never handled (so a restart does not say it again). */
 	unhandledMessageId?: string;
-	/** Set on a crew thread's lifecycle notice (started, finished, failed, asking its agent). */
+	/** Set on a thread's lifecycle notice (started, finished, failed, asking its agent). */
 	lifecycle?: ThreadLifecycle;
 }
 
-/** What happened to a crew thread, for its lifecycle notice in Dispatch. */
+/** What happened to a thread, for its lifecycle notice in Dispatch. */
 export type ThreadLifecycle = "started" | "finished" | "failed" | "asking";
 
 export interface HelmMessageDetails {

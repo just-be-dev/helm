@@ -140,7 +140,7 @@ describe("dispatch: routing messages with images", () => {
 		cleanup();
 	});
 
-	it("an addressed message with image content goes to the captain with its images; the item says so", async () => {
+	it("an addressed message with image content goes to the agent with its images; the item says so", async () => {
 		const shot = png(1280, 720, "s");
 		const result = await pi.input("@board this is broken", {
 			images: [{ type: "image", mimeType: "image/png", data: b64(shot) }],
@@ -185,7 +185,7 @@ describe("dispatch: routing messages with images", () => {
 		assert.match(String(pi.messagesOf(ROUTE_HINT).at(-1)?.content), /images without text/u);
 	});
 
-	it("an unknown @name creates the captain with the images as its first message", async () => {
+	it("an unknown @name creates the agent with the images as its first message", async () => {
 		const img = png(6, 6, "c");
 		await pi.input("@designs", { images: [{ type: "image", mimeType: "image/png", data: b64(img) }], source: "rpc" });
 		const create = world.creates.at(-1);
@@ -195,7 +195,7 @@ describe("dispatch: routing messages with images", () => {
 		assert.equal(routedDetails()?.images?.[0]?.id, imageId(img));
 	});
 
-	it("an escalated message keeps its images for helm_route and helm_captain_create", async () => {
+	it("an escalated message keeps its images for helm_route and helm_agent_create", async () => {
 		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
 		const img = png(5, 5, "e");
 		assert.equal(
@@ -209,12 +209,12 @@ describe("dispatch: routing messages with images", () => {
 		assert.equal(routedDetails()?.images?.length, 1);
 
 		const other = png(7, 7, "f");
-		await pi.input("set up a captain for the logo work", {
+		await pi.input("set up an agent for the logo work", {
 			images: [{ type: "image", mimeType: "image/png", data: b64(other) }],
 		});
 		await pi.tools
-			.get("helm_captain_create")!
-			.execute("t2", { name: "Logo", purpose: "The logo", firstMessage: "set up a captain for the logo work" });
+			.get("helm_agent_create")!
+			.execute("t2", { name: "Logo", purpose: "The logo", firstMessage: "set up an agent for the logo work" });
 		assert.deepEqual(world.creates.at(-1)?.images, [{ mimeType: "image/png", data: b64(other) }]);
 	});
 

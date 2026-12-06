@@ -1,8 +1,8 @@
 /**
- * The text helmd itself sends into threads: an agent's first message, crew reports, the notice
+ * The text helmd itself sends into threads: an agent's first message, thread reports, the notice
  * after a cancelled dialog, restart notes, and the note about a message the user moved away.
  * Kept in one place so the wording is easy to tune. Every message helmd sends a thread starts
- * with `[helm]` (the agent and crew prompts tell the models so); the scheduler's message does
+ * with `[helm]` (the agent and threads prompts tell the models so); the scheduler's message does
  * too (scheduler.ts).
  */
 
@@ -17,7 +17,7 @@ import {
 import type { Agent, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
-/** How much of a crew thread's last reply goes into a report; the rest is a `crew_read` away. */
+/** How much of a thread's last reply goes into a report; the rest is a `thread_read` away. */
 export const REPORT_REPLY_MAX_CHARS = 2000;
 
 /**
@@ -27,16 +27,16 @@ export const REPORT_REPLY_MAX_CHARS = 2000;
  */
 export function firstAgentMessage(agent: Agent, drivePath: string, userText?: string): string {
 	const lines = [
-		`[helm] You are the new captain "${agent.name}" (id \`${agent.id}\`${agent.alias ? `, alias @${agent.alias}` : ""}). This is your first turn.`,
+		`[helm] You are the new agent "${agent.name}" (id \`${agent.id}\`${agent.alias ? `, alias @${agent.alias}` : ""}). This is your first turn.`,
 		"",
 		`Your purpose: ${agent.purpose}`,
 		"",
-		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, THREADS.md the rules every crew thread reads, and NOTES.md your plan.`,
+		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, THREADS.md the rules every thread reads, and NOTES.md your plan.`,
 	];
-	if (agent.projectDir) lines.push(`Crew threads start from the project at ${agent.projectDir}.`);
+	if (agent.projectDir) lines.push(`Threads start from the project at ${agent.projectDir}.`);
 	lines.push(
 		"",
-		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
+		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the thread rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start threads until there is work to do.",
 		"",
 	);
 	if (userText?.trim()) {
@@ -87,20 +87,20 @@ const MOVED_QUOTE_CHARS = 200;
 export function movedMessageNote(text: string, to: Pick<Agent, "name">): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
-	return `[helm] The user moved their message "${quote}" to captain ${to.name}. It was not for you: stop any work you started for it (stop or archive crew threads you started for it) and do not reply about it.`;
+	return `[helm] The user moved their message "${quote}" to agent ${to.name}. It was not for you: stop any work you started for it (stop or archive threads you started for it) and do not reply about it.`;
 }
 
 /** Told (as a steer) to the agent one part of a split message was rerouted away from. */
 export function movedPartNote(part: string, to: Pick<Agent, "name">): string {
 	const flat = part.replace(/\s+/g, " ").trim();
 	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
-	return `[helm] The user moved one part of their split message, "${quote}", to captain ${to.name}. That part is not for you: stop any work you started for it and do not reply about it. Any other part of that message that is yours still stands.`;
+	return `[helm] The user moved one part of their split message, "${quote}", to agent ${to.name}. That part is not for you: stop any work you started for it and do not reply about it. Any other part of that message that is yours still stands.`;
 }
 
 export interface ReportItem {
 	/**
-	 * `tasks`: not a crew report but helmd telling the agent that tasks became ready (`text` is
-	 * the list); `threadId` is then the agent's own thread. Absent: a crew report.
+	 * `tasks`: not a thread report but helmd telling the agent that tasks became ready (`text` is
+	 * the list); `threadId` is then the agent's own thread. Absent: a thread report.
 	 */
 	kind?: "tasks";
 	threadId: string;
@@ -153,8 +153,8 @@ export function reportMessage(items: ReportItem[]): string {
 		workThread === 0
 			? "[helm] Tasks"
 			: workThread === 1 && items.length === 1
-				? "[helm] Crew report"
-				: `[helm] Crew reports (${items.length}, batched while you were busy)`;
+				? "[helm] Thread report"
+				: `[helm] Thread reports (${items.length}, batched while you were busy)`;
 	const blocks = items.map((item) =>
 		item.kind === "tasks" ? `## Tasks now ready\n\n${item.text}` : threadBlock(item),
 	);
@@ -171,7 +171,7 @@ function threadBlock(item: ReportItem): string {
 		const text = truncateText(item.text, REPORT_REPLY_MAX_CHARS);
 		lines.push("", text);
 		if (text.length < item.text.length) {
-			lines.push("", `(Truncated: ${item.text.length} characters. Use crew_read on ${item.threadId} for the rest.)`);
+			lines.push("", `(Truncated: ${item.text.length} characters. Use thread_read on ${item.threadId} for the rest.)`);
 		}
 	} else if (item.state === "idle") {
 		lines.push("", "(No reply text.)");
@@ -187,17 +187,17 @@ function threadBlock(item: ReportItem): string {
 export function dialogNotice(thread: Thread, title: string): string {
 	const how =
 		thread.role === "thread"
-			? "If you need a decision, call the ask_captain tool with your question, and finish your turn."
+			? "If you need a decision, call the ask_agent tool with your question, and finish your turn."
 			: "If you need the user's decision, add it to your needs-you list (needs_you tool) and say so in your reply.";
 	return `[helm] An extension asked for a dialog ("${title}"), but no one is at this thread's keyboard, so helm cancelled it. ${how}`;
 }
 
 export const INTERRUPTED_AGENT_NOTE =
-	"[helm] helmd restarted while your last turn was running, so that turn was cut short. Check your notes and crew (crew_list), then continue where you left off.";
+	"[helm] helmd restarted while your last turn was running, so that turn was cut short. Check your notes and threads (thread_list), then continue where you left off.";
 
 /** Part of a report (inside the `[helm]` report message), not a message of its own. */
 export const INTERRUPTED_THREAD_NOTE =
-	"helmd restarted while this thread was running; its turn was cut short. Send it a message (crew_send) to resume it.";
+	"helmd restarted while this thread was running; its turn was cut short. Send it a message (thread_send) to resume it.";
 
 /** Sent to a thread a draining restart paused, when the next helmd starts (or the restart is cancelled). */
 export const RESUME_AFTER_RESTART_NOTE =
@@ -295,13 +295,13 @@ export function artifactCommentsMessage(input: {
 	if (input.fallbackFrom) {
 		const todo =
 			questions.length === 0
-				? "so the comments came to you: revise it yourself or hand them to a crew thread"
+				? "so the comments came to you: revise it yourself or hand them to a thread"
 				: comments.length === 0
 					? "so the questions came to you: answer them yourself"
-					: "so they came to you: answer the questions yourself, and revise it yourself or hand the comments to a crew thread";
+					: "so they came to you: answer the questions yourself, and revise it yourself or hand the comments to a thread";
 		lines.push(
 			"",
-			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, ${todo}.`,
+			`It was published by thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, ${todo}.`,
 		);
 	}
 	const mixed = questions.length > 0 && comments.length > 0;
@@ -371,7 +371,7 @@ export function artifactDecisionsMessage(input: {
 	if (input.fallbackFrom)
 		lines.push(
 			"",
-			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the decisions came to you: act on them yourself or hand them to a crew thread.`,
+			`It was published by thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the decisions came to you: act on them yourself or hand them to a thread.`,
 		);
 	const fresh = input.answers.filter((a) => !a.previous);
 	const changed = input.answers.filter((a) => a.previous);
@@ -431,7 +431,7 @@ export function artifactPlanCancelledMessage(input: {
 	if (input.fallbackFrom)
 		lines.push(
 			"",
-			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
+			`It was published by thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
 		);
 	const asked = input.open.map((id) => {
 		const block = input.blocks.find((b) => b.id === id);
@@ -442,7 +442,7 @@ export function artifactPlanCancelledMessage(input: {
 		"Cancelled decisions (no answer will come):",
 		...asked,
 		"",
-		"Do not act on these decisions and do not ask them again. Update or clean up your task as you see fit (stop work that depended on the plan, tell your captain if it matters). If you publish a new version of this artifact with open decisions, they open again for the user, so only do that when you have a new plan to ask about.",
+		"Do not act on these decisions and do not ask them again. Update or clean up your task as you see fit (stop work that depended on the plan, tell your agent if it matters). If you publish a new version of this artifact with open decisions, they open again for the user, so only do that when you have a new plan to ask about.",
 	);
 	return lines.join("\n");
 }
@@ -463,7 +463,7 @@ export function artifactPlanReopenedMessage(input: {
 	if (input.fallbackFrom)
 		lines.push(
 			"",
-			`It was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
+			`It was published by thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so this came to you.`,
 		);
 	return lines.join("\n");
 }
@@ -489,7 +489,7 @@ export function artifactFollowUpMessage(input: {
 	if (input.fallbackFrom) {
 		lines.push(
 			"",
-			`The artifact was published by crew thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the follow-up came to you: answer it yourself.`,
+			`The artifact was published by thread "${input.fallbackFrom.name}" (${input.fallbackFrom.id}), which is archived or gone, so the follow-up came to you: answer it yourself.`,
 		);
 	}
 	lines.push("", ...commentPlace(comment, artifact, "", false));

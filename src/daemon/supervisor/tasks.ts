@@ -1,5 +1,5 @@
 /**
- * Tasks (docs/design/tasks.md): an agent's units of crew work, with dependencies. A task's thread
+ * Tasks (docs/design/tasks.md): an agent's units of thread work, with dependencies. A task's thread
  * has the task's id; helmd stores four statuses and derives the phase (`taskPhase`).
  *
  * This module holds the rules (validation, cycle check, readiness, the agent's notes) and the
@@ -38,7 +38,7 @@ import { branchMerged } from "./worktrees.ts";
 export type TaskActor = "agent" | "user";
 
 export interface TasksOptions {
-	/** Archive a crew thread, keeping its worktree (the `thread.archive` path). */
+	/** Archive a thread, keeping its worktree (the `thread.archive` path). */
 	archive: (thread: Thread) => Promise<Thread>;
 }
 
@@ -210,7 +210,7 @@ export class Tasks {
 	private ownTask(agent: Agent, id: string, where: string): Task {
 		const task = this.store.getTask(id);
 		if (!task) throw notFound(`task ${id} (${where})`);
-		if (task.agentId !== agent.id) throw invalidParams(`${where}: task ${id} belongs to another captain`);
+		if (task.agentId !== agent.id) throw invalidParams(`${where}: task ${id} belongs to another agent`);
 		return task;
 	}
 
@@ -247,7 +247,7 @@ export class Tasks {
 	private readyLines(ready: string[]): string[] {
 		if (ready.length === 0) return [];
 		const list = ready.map((id) => `${id} "${this.store.getTask(id)?.title ?? id}"`).join(", ");
-		return [`Now ready: ${list}. Start them with crew_start taskId when you choose.`];
+		return [`Now ready: ${list}. Start them with thread_start taskId when you choose.`];
 	}
 
 	/** After a change by `by`: publish it, and tell the agent what became ready unless it made the change. */
@@ -259,7 +259,7 @@ export class Tasks {
 
 	/** `task.plan`: validate the whole plan (ids, keys, cycles), then write every task. */
 	async plan(agent: Agent, items: TaskPlanItem[], by: TaskActor): Promise<TaskPlanResult> {
-		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
+		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 		if (!Array.isArray(items) || items.length === 0) throw invalidParams("tasks must be a non-empty list");
 		if (items.length > TASK_PLAN_MAX) throw invalidParams(`at most ${TASK_PLAN_MAX} tasks per plan`);
 		// Ids first, so keys resolve. allocateTaskId looks at stored tasks, so count on from it.
@@ -408,9 +408,9 @@ export class Tasks {
 	checkStart(agent: Agent, taskId: string, force: boolean): Task {
 		const task = this.store.getTask(taskId);
 		if (!task) throw notFound(`task ${taskId}`);
-		if (task.agentId !== agent.id) throw forbidden(`task ${taskId} belongs to another captain`);
+		if (task.agentId !== agent.id) throw forbidden(`task ${taskId} belongs to another agent`);
 		if (this.store.getThread(taskId) || task.status === "active")
-			throw invalidState(`task ${taskId} already has a thread; talk to it with crew_send`);
+			throw invalidState(`task ${taskId} already has a thread; talk to it with thread_send`);
 		if (task.status !== "pending")
 			throw invalidState(`task ${taskId} is ${task.status}; reopen it first (task_update status pending)`);
 		const waiting = waitingOn(task, this.lookup);
@@ -472,7 +472,7 @@ export class Tasks {
 		return task;
 	}
 
-	/** A crew thread was archived: its active task is done (crew_archive is how an agent accepts work). */
+	/** A thread was archived: its active task is done (thread_archive is how an agent accepts work). */
 	async archived(thread: Thread, by: TaskActor): Promise<void> {
 		const task = this.store.getTask(thread.id);
 		if (task?.status !== "active") return;
@@ -489,7 +489,7 @@ export class Tasks {
 		);
 	}
 
-	/** The line a crew report gets about its task: who waits on it and how to close it. */
+	/** The line a thread report gets about its task: who waits on it and how to close it. */
 	reportNote(threadId: string, state: ThreadState): string | undefined {
 		if (state !== "idle") return undefined;
 		const task = this.store.getTask(threadId);
@@ -511,14 +511,13 @@ export function registerTaskHandlers(ctx: DaemonContext, tasks: Tasks): void {
 
 	const agentFor = (h: HandlerContext, agentId: string | undefined): Agent => {
 		if (h.conn.role === "agent") {
-			if (agentId !== undefined && agentId !== h.conn.agentId)
-				throw forbidden("a captain may only touch its own tasks");
+			if (agentId !== undefined && agentId !== h.conn.agentId) throw forbidden("an agent may only touch its own tasks");
 			agentId = h.conn.agentId;
 		}
-		if (h.conn.role === "thread") throw forbidden("crew threads may not touch tasks");
+		if (h.conn.role === "thread") throw forbidden("threads may not touch tasks");
 		if (!agentId) throw invalidParams("agentId is required");
 		const agent = store.getAgent(agentId);
-		if (!agent) throw notFound(`captain ${agentId}`);
+		if (!agent) throw notFound(`agent ${agentId}`);
 		return agent;
 	};
 
@@ -527,7 +526,7 @@ export function registerTaskHandlers(ctx: DaemonContext, tasks: Tasks): void {
 		const task = store.getTask(taskId);
 		if (!task) throw notFound(`task ${taskId}`);
 		if (h.conn.role === "agent" && task.agentId !== h.conn.agentId)
-			throw forbidden("a captain may only touch its own tasks");
+			throw forbidden("an agent may only touch its own tasks");
 		return task;
 	};
 

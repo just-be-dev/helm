@@ -1,10 +1,10 @@
 /**
- * Crew model allowlist: the models (and thinking levels) an agent may pick for its crew threads.
+ * Thread model allowlist: the models (and thinking levels) an agent may pick for its threads.
  *
  * The user sets it: `models.threadAllowed` in config.json is the global list; an agent's own
  * `threadAllowed` (set with `helm agent set --allow` or `/agent set --allow`) replaces it for
- * that agent. The models behind the crew kinds (`threadModels`: coding, simple, trivial) are on
- * every agent's list implicitly. `thread.start` (crew_start), `thread.send` (crew_send with a
+ * that agent. The models behind the thread kinds (`threadModels`: coding, simple, trivial) are on
+ * every agent's list implicitly. `thread.start` (thread_start), `thread.send` (thread_send with a
  * model) and `task.plan`/`task.update` check an agent's choices against it.
  *
  * Pure helpers, no I/O: helmd, the agent extension and the CLI share them.
@@ -54,7 +54,7 @@ export function findThreadModel<T extends ThreadModelChoice>(list: readonly T[],
 
 /**
  * An agent's effective list: its own `threadAllowed`, else the global list; entries without a note
- * or price take them from the global entry of the same model; each crew kind's model is added
+ * or price take them from the global entry of the same model; each thread kind's model is added
  * (or marked) as that kind's default.
  */
 export function effectiveThreadModels(
@@ -118,7 +118,7 @@ export function checkThreadChoice(
 	const entry = findThreadModel(list, model);
 	if (!entry)
 		throw new Error(
-			`${where} ${formatModelRef(model)} is not on this captain's crew model list (the user sets it). Allowed: ${allowedChoicesText(list)}`,
+			`${where} ${formatModelRef(model)} is not on this agent's thread model list (the user sets it). Allowed: ${allowedChoicesText(list)}`,
 		);
 	if (
 		thinking !== undefined &&
@@ -154,7 +154,7 @@ export function formatThreadModelLine(entry: AllowedThreadModel): string {
 }
 
 /**
- * What a crew thread ran on and spent so far, one line: crew reports, crew_list, task records.
+ * What a thread ran on and spent so far, one line: thread reports, thread_list, task records.
  * "anthropic/claude-sonnet-5-5 (simple), thinking low, 3 turns, $0.42".
  */
 export function formatRunLine(thread: Pick<Thread, "model" | "thinking" | "kind" | "usage">): string {

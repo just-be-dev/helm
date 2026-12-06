@@ -1,7 +1,7 @@
 /**
  * The protocol handlers the supervisor implements: agent.*, thread.*, crew.*, digest.*,
  * schedule.*, and routing.correct. Ownership is checked here: an agent connection may read
- * every agent (agent.list/get, digest.get) but change only its own agent and crew; a crew
+ * every agent (agent.list/get, digest.get) but change only its own agent and threads; a crew
  * connection only its own thread.
  */
 
@@ -251,11 +251,11 @@ function mergeThreadAllowed(
 
 /** What other handler modules use of these (the proposed commands' notes, `commands.ts`). */
 export interface SupervisorHandlers {
-	/** Deliver a `[helm]` note to a thread: an agent's through `agent.message`, a crew thread's directly. */
+	/** Deliver a `[helm]` note to a thread: an agent's through `agent.message`, a thread's directly. */
 	notifyThread: (thread: Thread, text: string) => Promise<void>;
 	/**
 	 * Deliver the user's message to a thread (queued if busy): an agent's through
-	 * `agent.send` (deduplicated by `messageId`), a crew thread's directly.
+	 * `agent.send` (deduplicated by `messageId`), a thread's directly.
 	 */
 	sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
 }
@@ -264,7 +264,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	const { supervisor: sup, digests, scheduler } = parts;
 	const store = ctx.store;
 	const reg = ctx.handlers;
-	/** Serializes thread creation per agent (id allocation, crew limit, worktree). */
+	/** Serializes thread creation per agent (id allocation, thread limit, worktree). */
 	const creating = new Map<string, Mutex>();
 	// archiveThread is defined with thread.archive below; Tasks only calls it from a handler.
 	const tasks = new Tasks(ctx, sup, { archive: (thread) => archiveThread(thread, false) });
@@ -277,20 +277,20 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	const agentOrThrow = (agentId: string): Agent => {
 		const agent = store.getAgent(agentId);
-		if (!agent) throw notFound(`captain ${agentId}`);
+		if (!agent) throw notFound(`agent ${agentId}`);
 		return agent;
 	};
 
-	/** The agent a call may change. Agents: only their own. Crew: never. */
+	/** The agent a call may change. Agents: only their own. Threads: never. */
 	const writableAgent = (h: HandlerContext, agentId: string | undefined): Agent => {
 		const { role } = h.conn;
 		if (role === "agent") {
 			if (agentId !== undefined && agentId !== h.conn.agentId) {
-				throw forbidden("a captain may only change its own captain and crew");
+				throw forbidden("an agent may only change its own agent and threads");
 			}
 			return agentOrThrow(h.conn.agentId as string);
 		}
-		if (role === "thread") throw forbidden("crew threads may not change captains");
+		if (role === "thread") throw forbidden("threads may not change agents");
 		if (!agentId) throw invalidParams("agentId is required");
 		return agentOrThrow(agentId);
 	};
@@ -299,7 +299,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	const readableAgent = (h: HandlerContext, agentId: string | undefined): Agent => {
 		const { role } = h.conn;
 		if (role === "thread") {
-			if (agentId !== undefined && agentId !== h.conn.agentId) throw forbidden("crew may only read its own captain");
+			if (agentId !== undefined && agentId !== h.conn.agentId) throw forbidden("a thread may only read its own agent");
 			return agentOrThrow(h.conn.agentId as string);
 		}
 		if (role === "agent") return agentOrThrow(agentId ?? (h.conn.agentId as string));
@@ -309,7 +309,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	/**
 	 * A thread the caller may see (`read`) or act on (`write`). Agents: threads of their own
-	 * agent, and for writes only crew threads. Crew: only their own thread.
+	 * agent, and for writes only threads. Threads: only their own thread.
 	 */
 	const scopedThread = (h: HandlerContext, threadId: string | undefined, mode: "read" | "write"): Thread => {
 		const { role } = h.conn;
@@ -317,10 +317,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (!id) throw invalidParams("threadId is required");
 		const thread = store.getThread(id);
 		if (!thread) throw notFound(`thread ${id}`);
-		if (role === "thread" && thread.id !== h.conn.threadId) throw forbidden("crew may only act on its own thread");
+		if (role === "thread" && thread.id !== h.conn.threadId) throw forbidden("a thread may only act on its own thread");
 		if (role === "agent") {
-			if (thread.agentId !== h.conn.agentId) throw forbidden("a captain may only act on its own crew");
-			if (mode === "write" && thread.role !== "thread") throw forbidden("a captain may only act on its crew threads");
+			if (thread.agentId !== h.conn.agentId) throw forbidden("an agent may only act on its own threads");
+			if (mode === "write" && thread.role !== "thread") throw forbidden("an agent may only act on its threads");
 		}
 		return thread;
 	};
@@ -376,7 +376,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const clash = store
 			.listAgents({ includeArchived: true })
 			.find((c) => c.id !== self?.id && currentHandles(c).includes(lower));
-		if (clash) throw new HelmError(ErrorCode.Conflict, `"${value}" is already captain ${clash.id}'s name, alias or id`);
+		if (clash) throw new HelmError(ErrorCode.Conflict, `"${value}" is already agent ${clash.id}'s name, alias or id`);
 	};
 
 	const publishAgent = (
@@ -415,7 +415,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				store
 					.listAgents({ includeArchived: true })
 					.find((c) => c.id !== agent.id && c.name.toLowerCase() === value.toLowerCase());
-			if (nameClash) throw new HelmError(ErrorCode.Conflict, `alias ${value} is captain ${nameClash.id}'s name`);
+			if (nameClash) throw new HelmError(ErrorCode.Conflict, `alias ${value} is agent ${nameClash.id}'s name`);
 			next.alias = value;
 		}
 		const changed = next.name !== agent.name || (next.alias ?? "") !== (agent.alias ?? "");
@@ -488,21 +488,21 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				throw new HelmError(
 					ErrorCode.Conflict,
 					store.getAgent(id)
-						? `captain ${id} exists`
-						: `captain id ${id} is taken (files of an earlier captain remain in ${ctx.paths.home})`,
+						? `agent ${id} exists`
+						: `agent id ${id} is taken (files of an earlier agent remain in ${ctx.paths.home})`,
 				);
 		} else id = store.allocateAgentId(name);
-		if (aliasTaken(id)) throw new HelmError(ErrorCode.Conflict, `"${id}" is already another captain's alias`);
+		if (aliasTaken(id)) throw new HelmError(ErrorCode.Conflict, `"${id}" is already another agent's alias`);
 		let alias: string | undefined;
 		if (params.alias !== undefined && params.alias !== null && params.alias !== "") {
 			alias = requireString(params.alias, "alias");
 			if (!ALIAS_PATTERN.test(alias)) throw invalidParams(ALIAS_RULE);
 			if (aliasTaken(alias, id)) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is taken`);
 			const owner = nameOwner(alias);
-			if (owner) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is captain ${owner.id}'s name`);
+			if (owner) throw new HelmError(ErrorCode.Conflict, `alias ${alias} is agent ${owner.id}'s name`);
 		}
 		const idOwner = nameOwner(id);
-		if (idOwner) throw new HelmError(ErrorCode.Conflict, `"${id}" is already captain ${idOwner.id}'s name`);
+		if (idOwner) throw new HelmError(ErrorCode.Conflict, `"${id}" is already agent ${idOwner.id}'s name`);
 		const now = new Date().toISOString();
 		const profile = newAgentProfile(params, now);
 		const agent: Agent = {
@@ -565,7 +565,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				result.delivery = sent.delivery;
 			}
 		} catch (error) {
-			ctx.log.warn(`captain ${id}: first message not delivered: ${errorMessage(error)}`);
+			ctx.log.warn(`agent ${id}: first message not delivered: ${errorMessage(error)}`);
 		}
 		result.thread = sup.thread(thread.id);
 		return result;
@@ -618,7 +618,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		store.saveAgent(next);
 		if (profileChanged) {
 			// Every thread of the agent picks up the new credentials from its next run.
-			ctx.log.info(`captain ${agent.id}: profile ${agent.profile ?? MAIN_PROFILE_ID} -> ${next.profile}`);
+			ctx.log.info(`agent ${agent.id}: profile ${agent.profile ?? MAIN_PROFILE_ID} -> ${next.profile}`);
 			for (const t of store.listThreads({ agentId: agent.id })) sup.restartBeforeNextRun(t.id);
 		}
 
@@ -649,7 +649,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (own && own.name !== next.name) sup.updateThread(own.id, { name: next.name });
 		store.rewriteAgentDigestMd(next.id);
 		ctx.log.info(
-			`captain ${agent.id}: renamed "${agent.name}"${agent.alias ? ` @${agent.alias}` : ""} -> "${next.name}"${next.alias ? ` @${next.alias}` : ""}`,
+			`agent ${agent.id}: renamed "${agent.name}"${agent.alias ? ` @${agent.alias}` : ""} -> "${next.name}"${next.alias ? ` @${next.alias}` : ""}`,
 		);
 		publishAgent(next, "updated", agent);
 		return { agent: next, changed: true };
@@ -714,11 +714,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		try {
 			renameSync(store.agentPaths(agent.id).dir, target);
 		} catch (error) {
-			throw new HelmError(ErrorCode.InternalError, `could not move the captain's directory: ${errorMessage(error)}`);
+			throw new HelmError(ErrorCode.InternalError, `could not move the agent's directory: ${errorMessage(error)}`);
 		}
 		store.deleteAgent(agent.id);
 		publishAgent(agent, "deleted");
-		ctx.log.info(`captain ${agent.id} deleted; its files are in ${target}`);
+		ctx.log.info(`agent ${agent.id} deleted; its files are in ${target}`);
 		const result: AgentDeleteResult = { deleted: true };
 		if (keptWorktrees.length > 0) result.keptWorktrees = keptWorktrees;
 		return result;
@@ -748,7 +748,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const send = async (): Promise<AgentSendResult> => {
 			// Checked here, not before the duplicate check: a retry of a message the agent
 			// already has is answered as a duplicate even if the agent was archived since.
-			if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
+			if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 			let delivery: AgentSendResult["delivery"];
 			try {
 				delivery = await sup.deliver(agent.threadId, {
@@ -804,7 +804,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("thread.start", async (params, h) => {
 		const agent = writableAgent(h, params.agentId);
-		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
+		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 		const taskId = params.taskId !== undefined ? requireString(params.taskId, "taskId") : undefined;
 		const planned = taskId !== undefined ? tasks.checkStart(agent, taskId, params.force === true) : undefined;
 		const name = planned && params.name === undefined ? planned.title : requireString(params.name, "name");
@@ -839,7 +839,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (workThread.length >= max) {
 				throw new HelmError(
 					ErrorCode.LimitReached,
-					`captain ${agent.id} has ${workThread.length} crew threads (limit ${max}); archive finished ones first`,
+					`agent ${agent.id} has ${workThread.length} threads (limit ${max}); archive finished ones first`,
 				);
 			}
 			// Checked again under the lock: two starts of the same task race here.
@@ -853,10 +853,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			const MAX_SLUG_TRIES = 100;
 			const agentWorktrees = join(ctx.paths.worktreesDir, agent.id);
 			// A project directory that was deleted since: say so (Helm does not recreate it, which would
-			// silently give crew an empty folder instead of the repository).
+			// silently give a thread an empty folder instead of the repository).
 			if (agent.projectDir && !existsSync(agent.projectDir))
 				throw invalidState(
-					`the project directory ${agent.projectDir} of captain ${agent.name} no longer exists; restore it or set a new one with agent.update`,
+					`the project directory ${agent.projectDir} of agent ${agent.name} no longer exists; restore it or set a new one with agent.update`,
 				);
 			const repo = agent.projectDir ? await repoInfo(agent.projectDir) : undefined;
 			// The repository the thread works in: the one `cwd` lies in when given, else the
@@ -873,7 +873,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					throw invalidParams(
 						askedCwd !== undefined
 							? `cwd ${askedCwd} is not inside a git repository; pass worktree: false`
-							: "worktree needs a captain projectDir inside a git repository",
+							: "worktree needs an agent projectDir inside a git repository",
 					);
 				let base: string;
 				if (params.baseBranch !== undefined) {
@@ -962,7 +962,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		let agentId = params.agentId;
 		if (h.conn.role === "agent") {
 			if (agentId !== undefined && agentId !== h.conn.agentId)
-				throw forbidden("a captain may only list its own threads");
+				throw forbidden("an agent may only list its own threads");
 			agentId = h.conn.agentId;
 		}
 		const filter: Parameters<typeof store.listThreads>[0] = { includeArchived: params.includeArchived === true };
@@ -1057,7 +1057,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("thread.archive", async (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
-		if (thread.role === "agent") throw invalidParams("archive the captain with agent.archive");
+		if (thread.role === "agent") throw invalidParams("archive the agent with agent.archive");
 		if (thread.state === "archived") return { thread };
 		const archived = await archiveThread(thread, params.removeWorktree === true);
 		// Archiving is how an agent accepts work: the thread's active task is done.
@@ -1065,7 +1065,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { thread: archived };
 	});
 
-	/** Stop and archive a crew thread (optionally removing its worktree), publish `thread.archived`. */
+	/** Stop and archive a thread (optionally removing its worktree), publish `thread.archived`. */
 	async function archiveThread(thread: Thread, dropWorktree: boolean): Promise<Thread> {
 		const { dropped } = await sup.retire(thread.id, "helm");
 		if (dropped.length > 0) ctx.log.info(`${thread.id}: archived with ${dropped.length} undelivered message(s)`);
@@ -1092,7 +1092,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return archived;
 	}
 
-	// ------------------------------------------------------------ crew worktrees
+	// ------------------------------------------------------------ thread worktrees
 
 	/** States in which a thread whose branch is merged and whose worktree is clean counts as finished. */
 	const RESTING: readonly ThreadState[] = ["idle", "stopped"];
@@ -1299,11 +1299,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				.listAgents()
 				.filter((c) => store.getDigest(c.id).needsYou.some((item) => item.id === itemId));
 			if (owners.length === 0) throw notFound(`needs-you item ${itemId}`);
-			if (owners.length > 1) throw invalidParams(`needs-you item ${itemId} is open for several captains; pass agentId`);
+			if (owners.length > 1) throw invalidParams(`needs-you item ${itemId} is open for several agents; pass agentId`);
 			agent = owners[0]!;
 		}
 		const item = store.getDigest(agent.id).needsYou.find((i) => i.id === itemId);
-		if (!item) throw notFound(`needs-you item ${itemId} of captain ${agent.id}`);
+		if (!item) throw notFound(`needs-you item ${itemId} of agent ${agent.id}`);
 		if (item.command)
 			throw invalidParams(
 				`item ${itemId} is a proposed command, not a question: run, copy or decline it on its card in the Helm app`,
@@ -1355,7 +1355,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const scheduleId = requireString(params.scheduleId, "scheduleId");
 		const owner = scheduler.agentOf(scheduleId);
 		if (owner && h.conn.role === "agent" && owner !== h.conn.agentId) {
-			throw forbidden("a captain may only cancel its own schedules");
+			throw forbidden("an agent may only cancel its own schedules");
 		}
 		return { cancelled: scheduler.cancel(scheduleId, () => true) };
 	});

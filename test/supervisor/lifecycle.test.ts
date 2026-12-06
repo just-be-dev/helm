@@ -14,7 +14,7 @@ async function rejects(promise: Promise<unknown>, code: number): Promise<void> {
 	});
 }
 
-describe("supervisor: captains, threads, reports", () => {
+describe("supervisor: agents, threads, reports", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -27,7 +27,7 @@ describe("supervisor: captains, threads, reports", () => {
 		cleanup();
 	});
 
-	it("creates a captain with a Drive and its own thread, and sends the first message", async () => {
+	it("creates an agent with a Drive and its own thread, and sends the first message", async () => {
 		h = await boot(home);
 		const { agent, thread } = await h.client.request("agent.create", {
 			name: "Board",
@@ -47,12 +47,13 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(msg.delivery, "started");
 		const reply = await h.event("agent.reply");
 		assert.equal(reply.inReplyToUser, false);
-		assert.match(reply.text, /^ok: \[helm\] You are the new captain "Board"/);
+		assert.match(reply.text, /^ok: \[helm\] You are the new agent "Board"/);
 		const child = h.world.children[0];
 		assert.ok(child);
 		assert.equal(child.options.env?.HELM_ROLE, "agent");
 		assert.equal(child.options.env?.HELM_THREAD_ID, "board-agent");
 		assert.equal(child.options.env?.HELM_AGENT_ID, "board");
+		assert.equal(child.options.env?.HELM_CAPTAIN_ID, "board", "the old name, for one release");
 		assert.equal(child.options.env?.HELM_HOME, home);
 		assert.ok(child.options.env?.HELM_TOKEN);
 		assert.equal(child.options.sessionFile, join(home, "agents", "board", "sessions", "board-agent.jsonl"));
@@ -107,10 +108,10 @@ describe("supervisor: captains, threads, reports", () => {
 		);
 	});
 
-	it("starts crew threads, and a crew turn's end reaches its captain as a report", async () => {
+	it("starts threads, and a thread turn's end reaches its agent as a report", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "thread" ? `crew did: ${text}` : `captain read: ${text.slice(0, 40)}`,
+				roleOf(child) === "thread" ? `crew did: ${text}` : `agent read: ${text.slice(0, 40)}`,
 		});
 		h = await boot(home);
 		h.world.respond = world.respond;
@@ -145,7 +146,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(replies.length, 1);
 		assert.equal(h.supervisor.thread("board-1").state, "idle");
 
-		// Agents may read other agents but not touch their crew.
+		// Agents may read other agents but not touch their threads.
 		await h.client.request("agent.create", { name: "Warp", purpose: "q", firstMessage: "hi" });
 		const warpThread = await h.client.request("thread.start", { agentId: "warp", name: "w", task: "t" });
 		await rejects(agent.request("thread.send", { threadId: warpThread.thread.id, text: "x" }), ErrorCode.Forbidden);
@@ -160,7 +161,7 @@ describe("supervisor: captains, threads, reports", () => {
 			true,
 		);
 
-		// A crew connection only sees its own thread.
+		// A thread connection only sees its own thread.
 		const workThread = await h.child("thread", "board-1");
 		assert.equal((await workThread.request("thread.get", {})).thread.id, "board-1");
 		await rejects(workThread.request("thread.get", { threadId: "board-agent" }), ErrorCode.Forbidden);
@@ -171,13 +172,13 @@ describe("supervisor: captains, threads, reports", () => {
 		await rejects(workThread.request("digest.get", { agentId: "warp" }), ErrorCode.Forbidden);
 	});
 
-	it("batches reports that arrive while the captain is busy into one message", async () => {
+	it("batches reports that arrive while the agent is busy into one message", async () => {
 		let releaseAgent: (() => void) | undefined;
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
 				if (roleOf(child) === "thread") return { text: `done ${text}`, delayMs: 5 };
 				if (text.startsWith("hold")) await new Promise<void>((r) => (releaseAgent = r));
-				return `captain: ${text.slice(0, 30)}`;
+				return `agent: ${text.slice(0, 30)}`;
 			},
 		});
 		h = await boot(home, { world });
@@ -191,7 +192,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(h.eventsOf("agent.message").filter((e) => e.source === "report").length, 0);
 		releaseAgent?.();
 		const report = await h.event("agent.message", (e) => e.source === "report");
-		assert.match(report.text, /Crew reports \(2, batched/);
+		assert.match(report.text, /Thread reports \(2, batched/);
 		assert.match(report.text, /done task a/);
 		assert.match(report.text, /done task b/);
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
@@ -235,7 +236,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.ok(status.usage.costUsd >= 1);
 	});
 
-	it("thread.ask sets needs_input and the captain gets the question", async () => {
+	it("thread.ask sets needs_input and the agent gets the question", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
@@ -243,7 +244,7 @@ describe("supervisor: captains, threads, reports", () => {
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread" && text === "ask") {
 				await workThread?.request("thread.ask", { question: "Which DB?" });
-				return "I asked my captain.";
+				return "I asked my agent.";
 			}
 			return `ok: ${text.slice(0, 20)}`;
 		};
@@ -264,7 +265,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(h.supervisor.thread("board-1").needs, undefined);
 	});
 
-	it("archives, unarchives, and deletes captains without deleting thread files", async () => {
+	it("archives, unarchives, and deletes agents without deleting thread files", async () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });

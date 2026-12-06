@@ -1,9 +1,9 @@
 {"id":"e1629","seq":1629,"time":"2026-11-30T22:27:05.714Z","kind":"resolved","text":"redacted text","itemId":"f159b402","outcome":"resolved","answer":"redacted text","messageId":"a-9a15040d-fe97-4bfc-80a2-825309556dd3","commits":["300eed4"]}
-{"id":"e1374","seq":1374,"time":"2026-11-30T13:34:16.799Z","kind":"crew_report","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text","costUsd":0.09229699999999999,"commits":["876e834"]}
+{"id":"e1374","seq":1374,"time":"2026-11-30T13:34:16.799Z","kind":"thread_report","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text","costUsd":0.09229699999999999,"commits":["876e834"]}
 {"id":"e1531","seq":1531,"time":"2026-11-30T22:19:30.872Z","kind":"done","text":"redacted text","itemId":"42905042","threadId":"cantrip-2","threadName":"redacted text","commits":["30d9743"]}
-{"id":"e1380","seq":1380,"time":"2026-11-30T13:34:22.071Z","kind":"crew_end","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text","outcome":"archived"}
+{"id":"e1380","seq":1380,"time":"2026-11-30T13:34:22.071Z","kind":"thread_end","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text","outcome":"archived"}
 {"id":"e1530","seq":1530,"time":"2026-11-30T22:19:30.851Z","kind":"needs_you","text":"redacted text","itemId":"20bde6bc","threadId":"cantrip-2","threadName":"redacted text"}
-{"id":"e1359","seq":1359,"time":"2026-11-30T13:33:18.129Z","kind":"crew_start","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text"}
+{"id":"e1359","seq":1359,"time":"2026-11-30T13:33:18.129Z","kind":"thread_start","text":"redacted text","threadId":"cantrip-1","threadName":"redacted text"}
 {"id":"e1456","seq":1456,"time":"2026-11-30T21:26:47.813Z","kind":"reply","text":"redacted text","messageId":"a-84b2c7e9-f1f0-4900-8b68-03cdee0dddc1","commits":["876e834"]}
 {"id":"e1356","seq":1356,"time":"2026-11-30T13:32:47.533Z","kind":"ask","text":"redacted text","messageId":"m-77a46ecd-1671-49e8-af15-72bb034fb185"}
 {"id":"e1418","seq":1418,"time":"2026-11-30T21:13:37.470Z","kind":"answer","text":"redacted text","messageId":"a-88cba1be-04f8-49d8-8023-6c9fd9baaeab"}

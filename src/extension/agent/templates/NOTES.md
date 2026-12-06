@@ -13,7 +13,7 @@ continue afterwards. Keep it current after every change of plan.
 
 ## Threads
 
-<!-- One line per crew thread: id, what it does, state, what you are waiting for. -->
+<!-- One line per thread: id, what it does, state, what you are waiting for. -->
 
 ## Decisions
 

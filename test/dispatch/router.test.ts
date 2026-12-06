@@ -69,6 +69,10 @@ describe("router: address", () => {
 		assert.equal(d.kind === "match" && d.agent.id, "gatekeeper");
 		assert.equal(d.mode, "queue");
 		assert.equal(d.body, "rotate keys");
+
+		const e = parseAddress('agent="Warp agent" ship it', agents);
+		assert.equal(e.kind === "match" && e.agent.id, "warp-agent", "agent= is the new name; captain= stays an alias");
+		assert.equal(e.body, "ship it");
 	});
 
 	it("an @name or captain= that names no captain is an unknown address; @types/node and @board's are text", () => {

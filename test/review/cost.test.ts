@@ -68,17 +68,17 @@ describe("review: cost and runaway activity", () => {
 
 	// Finding #1 (fixed): DESIGN says "Any message from the user or a schedule ... resets the count", but
 	// deliverLocked resets `talkStreak` only on the *recipient's* runner. Users and schedules
-	// talk to the agent, whose own streak is unused, so a crew thread's streak is never reset
+	// talk to the agent, whose own streak is unused, so a thread's streak is never reset
 	// by them. After the guard has tripped once, the user asks the agent for the crew's status,
 	// the agent asks the crew, the crew answers in one message: that answer is held "quiet" and
 	// never reaches the agent (nor the user).
-	it("a user message to the captain resets its crew threads' talk-only counts", async () => {
+	it("a user message to the agent resets its threads' talk-only counts", async () => {
 		const world = new FakePiWorld();
 		const h = await agentWithThreads(world, { maxTalkOnlyReports: 2 });
 		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread") return "You're welcome!";
-			if (text.includes("[helm] Crew report")) {
+			if (text.includes("[helm] Thread report")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "Thanks!" });
 				return "Thanked the crew.";
 			}
@@ -133,7 +133,7 @@ describe("review: cost and runaway activity", () => {
 		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread") return { text: "", error: "overloaded_error: Overloaded" };
-			if (text.includes("[helm] Crew report")) {
+			if (text.includes("[helm] Thread report")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "Please retry." });
 				return "Asked it to retry.";
 			}
@@ -147,7 +147,7 @@ describe("review: cost and runaway activity", () => {
 	});
 
 	// SOUND: the hourly cap on report wake-ups holds when the crew does real work every time.
-	it("SOUND: report wake-ups of a captain are capped per hour even when the crew does work", async () => {
+	it("SOUND: report wake-ups of an agent are capped per hour even when the crew does work", async () => {
 		const world = new FakePiWorld();
 		let n = 0;
 		const factory = workingThreadFactory(world, () => `Did step ${++n}.`);
@@ -155,7 +155,7 @@ describe("review: cost and runaway activity", () => {
 		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread") return "did a step";
-			if (text.includes("[helm] Crew report")) {
+			if (text.includes("[helm] Thread report")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "Continue." });
 				return "Told it to continue.";
 			}
@@ -165,7 +165,7 @@ describe("review: cost and runaway activity", () => {
 		await waitFor(() => h.logs.some((l) => l.includes("report wake-ups in the last hour")), 5000);
 		await sleep(200);
 		const reportRuns = h.eventsOf("agent.message").filter((e) => e.source === "report").length;
-		assert.ok(reportRuns <= 4, `captain woken by reports ${reportRuns} times`);
+		assert.ok(reportRuns <= 4, `agent woken by reports ${reportRuns} times`);
 	});
 
 	// Finding #3 (fixed): after a start that failed because Pi did not accept the prompt in time,
@@ -192,7 +192,7 @@ describe("review: cost and runaway activity", () => {
 
 	// Finding #4 (fixed): every helmd restart woke an interrupted agent again, without limit, so
 	// a helmd that keeps dying during the restart-note run cost an agent run per restart.
-	it("an interrupted captain is woken by at most two restarts in a row; then it waits, in error", async () => {
+	it("an interrupted agent is woken by at most two restarts in a row; then it waits, in error", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text }) => (text.includes("USER-GO") ? "done" : { text: "working", delayMs: 60_000 }),
 		});
@@ -227,7 +227,7 @@ describe("review: cost and runaway activity", () => {
 	});
 
 	// Finding #5 (fixed): an agent could schedule itself every minute, any number of times.
-	it("schedules: everyMinutes of at least 10 and at most 20 enabled schedules per captain", async () => {
+	it("schedules: everyMinutes of at least 10 and at most 20 enabled schedules per agent", async () => {
 		const world = new FakePiWorld({ respond: () => "ok" });
 		h = await boot(home, { world, plugin: FAST });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });

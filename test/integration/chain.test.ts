@@ -4,7 +4,7 @@
  * - helmd with the real supervisor plugin, its Pi children played by a `FakePiWorld`;
  * - the real Dispatch module (`registerDispatch`) on a recording `FakePi`, connected to that helmd,
  *   with a scripted classifier;
- * - inside each fake child, the real agent or crew module (`register`), its tools called the way
+ * - inside each fake child, the real agent or thread module (`register`), its tools called the way
  *   a model would call them, over a connection made from the environment helmd gave the child
  *   (`HELM_ROLE`, `HELM_THREAD_ID`, `HELM_TOKEN`, `HELM_HOME`, `HELM_SOCKET`).
  *
@@ -73,12 +73,12 @@ interface RoleProcess {
 
 type Turn = (text: string, p: RoleProcess) => FakeReply | Promise<FakeReply>;
 
-const SETUP_NOTE = "[helm] You are the new captain";
-const REPORT = "[helm] Crew report";
+const SETUP_NOTE = "[helm] You are the new agent";
+const REPORT = "[helm] Thread report";
 /** Generous: a wait ends as soon as its event arrives; this only bounds a failure under load. */
 const WAIT_MS = 10_000;
 
-describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () => {
+describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness;
@@ -209,7 +209,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 
 	/**
 	 * Scenario 1, shared by the follow-up: an unaddressed message → classifier → agent starts a
-	 * crew thread → the crew's report → the agent asks the user (a needs-you item and a question).
+	 * thread → the crew's report → the agent asks the user (a needs-you item and a question).
 	 */
 	async function classifierRouteToNeedsYou(): Promise<{
 		messageId: string;
@@ -231,14 +231,14 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 				return "The overflow fix is ready on its branch. Shall I merge it?";
 			}
 			if (text === "the inspector panel overflows on mobile") {
-				const started = await p.tool("crew_start", {
+				const started = await p.tool("thread_start", {
 					name: "Fix inspector overflow",
 					task: "The inspector panel overflows on mobile widths. Find the cause and fix it.",
 					kind: "simple",
 				});
 				workThreadId = (started.details as { thread: Thread }).thread.id;
-				assert.match(started.text, /Started crew thread board-\d+/u);
-				return "I started a crew thread on the overflow.";
+				assert.match(started.text, /Started thread board-\d+/u);
+				return "I started a thread on the overflow.";
 			}
 			return "Noted.";
 		};
@@ -257,8 +257,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const messageId = first.messageId;
 
 		const answer = await eventAfter(before, "agent.reply", (e) => e.inReplyTo === messageId);
-		assert.equal(answer.text, "I started a crew thread on the overflow.");
-		// The crew may settle before or after the agent's turn that started it; the report turn follows both.
+		assert.equal(answer.text, "I started a thread on the overflow.");
+		// The a thread may settle before or after the agent's turn that started it; the report turn follows both.
 		const reportReply = await eventAfter(before, "agent.reply", (e) => e.seq !== answer.seq);
 		assert.equal(reportReply.inReplyToUser, false, "the report turn answers no user message");
 		assert.equal(reportReply.needsYouChanged, true);
@@ -267,12 +267,12 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		return { messageId, itemId, threadId: workThreadId, reportReplySeq: reportReply.seq };
 	}
 
-	it("classifier route: captain starts crew, crew reports, captain asks the user", async () => {
+	it("classifier route: agent starts crew, thread reports, agent asks the user", async () => {
 		const { messageId, itemId, threadId: workThreadId } = await classifierRouteToNeedsYou();
 
 		// The real modules ran against the real helmd.
 		const agentProc = [...processes.values()].find((p) => p.role === "agent");
-		assert.match(agentProc?.sections.helm_captain ?? "", /The board web app/u, "captain prompt from helmd's self");
+		assert.match(agentProc?.sections.helm_agent ?? "", /The board web app/u, "agent prompt from helmd's self");
 		const threadReceived = receivedBy(workThreadId);
 		assert.equal(threadReceived.length, 1, "the crew got its task once");
 		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
@@ -290,7 +290,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const shown = replies();
 		assert.equal(shown.length, 2, JSON.stringify(shown.map((r) => r.text)));
 		assert.equal(shown[0]?.inReplyTo, messageId);
-		assert.equal(shown[0]?.text, "I started a crew thread on the overflow.");
+		assert.equal(shown[0]?.text, "I started a thread on the overflow.");
 		assert.equal(shown[1]?.inReplyTo, undefined);
 		assert.equal(shown[1]?.text, "The overflow fix is ready on its branch. Shall I merge it?");
 		const needs = needsYouShown();
@@ -301,7 +301,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 			[["Merge the inspector overflow fix?", workThreadId]],
 		);
 		assert.equal(needsYouEntries().length, 0);
-		// The crew thread's lifecycle shows as quiet entries (never model context); nothing else.
+		// The thread's lifecycle shows as quiet entries (never model context); nothing else.
 		assert.deepEqual(
 			notices().map((n) => n.lifecycle),
 			["started", "finished"],
@@ -330,7 +330,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(decision?.kind === "decision" ? decision.step : undefined, "classifier");
 	});
 
-	it("follow-up: a short answer reaches the captain that asked, which resolves the item", async () => {
+	it("follow-up: a short answer reaches the agent that asked, which resolves the item", async () => {
 		const first = await classifierRouteToNeedsYou();
 		classifier.answer = (input) =>
 			input.lastSpeaker?.agentId === "board" && input.lastSpeaker.asked
@@ -352,7 +352,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(second.agentId, "board");
 		assert.equal(second.step, "classifier");
 		assert.notEqual(second.messageId, first.messageId);
-		assert.equal(classifier.inputs.at(-1)?.lastSpeaker?.asked, true, "the classifier knew the captain asked");
+		assert.equal(classifier.inputs.at(-1)?.lastSpeaker?.asked, true, "the classifier knew the agent asked");
 
 		const reply = await eventAfter(before, "agent.reply", (e) => e.inReplyTo === second.messageId);
 		assert.equal(reply.needsYouChanged, true);
@@ -385,21 +385,21 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		);
 	});
 
-	it("crew asks: ask_captain leaves the thread needs_input, the captain answers with crew_send", async () => {
+	it("crew asks: ask_agent leaves the thread needs_input, the agent answers with thread_send", async () => {
 		let workThreadId = "";
 		const question = "Delete the flaky login test, or fix the fixture's race?";
 		agentTurn = async (text, p) => {
 			if (text === "the login e2e test flakes; find out why") {
-				const started = await p.tool("crew_start", {
+				const started = await p.tool("thread_start", {
 					name: "Login flake",
 					task: "Find why the login e2e test flakes.",
 					kind: "coding",
 				});
 				workThreadId = (started.details as { thread: Thread }).thread.id;
-				return "A crew thread is on it.";
+				return "A thread is on it.";
 			}
 			if (text.startsWith(REPORT) && text.includes("Question:")) {
-				await p.tool("crew_send", { threadId: workThreadId, message: "Fix the fixture's race; keep the test." });
+				await p.tool("thread_send", { threadId: workThreadId, message: "Fix the fixture's race; keep the test." });
 				return "Told the crew to fix the fixture.";
 			}
 			if (text.startsWith(REPORT) && text.includes("Fixed the fixture's race")) return "The login flake is fixed.";
@@ -407,7 +407,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		};
 		threadTurn = async (text, p) => {
 			if (text === "Find why the login e2e test flakes.") {
-				await p.tool("ask_captain", { question });
+				await p.tool("ask_agent", { question });
 				return `I need a decision: ${question}`;
 			}
 			if (text.startsWith("Fix the fixture")) return "Fixed the fixture's race; the test passes 50/50 runs.";
@@ -431,7 +431,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const answered = receivedBy(workThreadId).length >= 2;
 		assert.ok(["needs_input", "running"].includes(atAsk.state) || answered, atAsk.state);
 
-		// The agent's report names the question; its crew_send starts the thread again.
+		// The agent's report names the question; its thread_send starts the thread again.
 		const rerun = await eventAfter(
 			waiting.seq,
 			"thread.state",
@@ -457,13 +457,13 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(thread.lastReply, "Fixed the fixture's race; the test passes 50/50 runs.");
 
 		// Dispatch shows the routed message, the acknowledgement that opened a question (the turn
-		// started crew), and the report turn that answers it (DESIGN.md "Open questions"). The
-		// report turn that only messaged crew stays out.
+		// started threads), and the report turn that answers it (DESIGN.md "Open questions"). The
+		// report turn that only messaged threads stays out.
 		assert.equal(routed().length, 1);
 		assert.deepEqual(
 			replies().map((r) => [r.inReplyTo, r.text, r.question?.status, r.question?.messageId]),
 			[
-				[messageId, "A crew thread is on it.", "open", messageId],
+				[messageId, "A thread is on it.", "open", messageId],
 				[undefined, "The login flake is fixed.", "answered", messageId],
 			],
 		);

@@ -1,5 +1,5 @@
 /**
- * Proposed commands (DESIGN.md "Proposed commands"): an agent or crew thread proposes a shell
+ * Proposed commands (DESIGN.md "Proposed commands"): an agent or thread proposes a shell
  * command (`command.propose`); it shows as a needs-you item with `command` (a command card with
  * Run, Copy, Decline). Nothing runs until the user clicks Run in the Helm app, which calls
  * `command.run` and runs the command in its own terminal inside the card (`inline`), or opens it in
@@ -254,7 +254,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 
 	const agentOrThrow = (id: string): Agent => {
 		const agent = store.getAgent(id);
-		if (!agent) throw notFound(`captain ${id}`);
+		if (!agent) throw notFound(`agent ${id}`);
 		return agent;
 	};
 
@@ -317,7 +317,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 	reg.register("command.propose", (params, h) => {
 		const thread = proposer(h, params.threadId);
 		const agent = agentOrThrow(thread.agentId);
-		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
+		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 		if (typeof params.command !== "string" || !params.command.trim()) throw invalidParams("command is required");
 		if (params.command.length > COMMAND_MAX_CHARS)
 			throw invalidParams(`command is longer than ${COMMAND_MAX_CHARS} characters`);

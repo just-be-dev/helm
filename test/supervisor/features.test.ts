@@ -83,7 +83,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		await waitFor(() => readFileSync(join(home, "DIGEST.md"), "utf8").includes("Merge #41?"));
 		const global = await h.client.request("digest.get", {});
 		assert.equal(global.agents.length, 1);
-		assert.match(global.markdown, /1 captain · 0 running · 1 needs you/);
+		assert.match(global.markdown, /1 agent · 0 running · 1 needs you/);
 
 		const resolved = await h.client.request("digest.needsYou", { agentId: "board", resolve: "merge-41" });
 		assert.equal(resolved.digest.needsYou.length, 0);
@@ -256,7 +256,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(git(repo, "branch", "--list", work.worktree!.branch), "");
 	});
 
-	it("crew_start with a cwd in the project still gets a worktree, working in that place of it", async () => {
+	it("thread_start with a cwd in the project still gets a worktree, working in that place of it", async () => {
 		const repo = join(home, "proj");
 		makeRepo(repo, APP_REPO);
 		mkdirSync(join(repo, "app", "src"));
@@ -327,7 +327,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		);
 	});
 
-	it("agent.update restarts the captain's process for a new model", async () => {
+	it("agent.update restarts the agent's process for a new model", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
@@ -349,7 +349,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		);
 	});
 
-	it("agent.update: thinking restarts the captain, crew models apply to new crew, limits are checked and can be reset", async () => {
+	it("agent.update: thinking restarts the agent, crew models apply to new crew, limits are checked and can be reset", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });

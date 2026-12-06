@@ -143,7 +143,7 @@ describe("Dispatch module", () => {
 		cleanup();
 	});
 
-	it("routes an @address to the captain without a model turn and shows it in the thread", async () => {
+	it("routes an @address to the agent without a model turn and shows it in the thread", async () => {
 		const result = await pi.input("@board fix the flaky e2e test");
 		assert.equal(result.action, "handled");
 		assert.equal(classifier.inputs.length, 0, "an address skips the classifier");
@@ -165,7 +165,7 @@ describe("Dispatch module", () => {
 		assert.equal(pi.rec.status.get(UI_KEYS.routerStatus), "→ Board · started");
 	});
 
-	it("adds an @ mention provider: captains from helmd first, a create row for an unknown name", async () => {
+	it("adds an @ mention provider: agents from helmd first, a create row for an unknown name", async () => {
 		assert.equal(pi.rec.autocomplete.length, 1);
 		const current = {
 			getSuggestions: async () => null,
@@ -221,7 +221,7 @@ describe("Dispatch module", () => {
 			matched: [{ agentId: "docs", name: "Docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
 		});
 		assert.equal(world.sends[0]?.agentId, "docs");
-		assert.equal(world.sends[0]?.text, `make the header violet\n\n${block}`, "the captain gets the page");
+		assert.equal(world.sends[0]?.text, `make the header violet\n\n${block}`, "the agent gets the page");
 
 		// An address in the typed text wins over the hint; the block still goes along.
 		assert.equal((await pi.input(`@board the button too\n\n${block}`)).action, "handled");
@@ -255,7 +255,7 @@ describe("Dispatch module", () => {
 			pi.emit("agent_end", { type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text }] }] });
 		const toHelm = () => scores({ board: 0.1, docs: 0.1, unclear: 0.1, "agent-helm": 0.7 });
 
-		it("sends the reply to Dispatch, not a captain, once; the next message routes normally", async () => {
+		it("sends the reply to Dispatch, not an agent, once; the next message routes normally", async () => {
 			classifier.answer = () => scores({ board: 0.1, docs: 0.1, unclear: 0.8 });
 			await pi.input("You can set it up in ~/Code/shell. Call it Warp Shell.");
 			await ends("~/Code/shell doesn't exist. Should I make the directory first?");
@@ -303,7 +303,7 @@ describe("Dispatch module", () => {
 			}
 		});
 
-		it("is not set by a captain's question or a turn without a question", async () => {
+		it("is not set by an agent's question or a turn without a question", async () => {
 			classifier.answer = toHelm;
 			await pi.emit("agent_end", { type: "agent_end", messages: [{ role: "toolResult", content: [] }] });
 			await ends("All sent.");
@@ -331,13 +331,13 @@ describe("Dispatch module", () => {
 		await waitFor(() => resets === 1);
 	});
 
-	it("with no captains, a plain message escalates and the hint asks the model to offer one", async () => {
+	it("with no agents, a plain message escalates and the hint asks the model to offer one", async () => {
 		world.agents.clear();
 		assert.equal((await pi.input("I want to build a CLI for my notes")).action, "continue");
 		assert.equal(classifier.inputs.length, 0);
 		assert.match(
 			String(pi.messagesOf(ROUTE_HINT)[0]?.content),
-			/no captains yet\. If the user asked for one, create it; otherwise offer to create one/su,
+			/no agents yet\. If the user asked for one, create it; otherwise offer to create one/su,
 		);
 	});
 
@@ -349,10 +349,10 @@ describe("Dispatch module", () => {
 	});
 
 	it("never loses a message: a failed send escalates with the reason and a visible notice", async () => {
-		world.sendError = new HelmError(ErrorCode.InvalidState, "captain is archived");
+		world.sendError = new HelmError(ErrorCode.InvalidState, "agent is archived");
 		assert.equal((await pi.input("@board fix it")).action, "continue");
 		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 0, "nothing claims it was routed");
-		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /sending it to the captain failed/u);
+		assert.match(String(pi.messagesOf(ROUTE_HINT)[0]?.content), /sending it to the agent failed/u);
 		const notice = pi.rec.entries.find((e) => e.customType === HELM_MESSAGE.notice);
 		assert.match(String((notice?.data as { text: string } | undefined)?.text), /Could not send to Board/u);
 		// In the TUI the entry is the one display: Pi's notify would add a second "Warning: …" line.
@@ -360,7 +360,7 @@ describe("Dispatch module", () => {
 	});
 
 	it("outside the TUI (RPC host, no entry renderers) a warning notice also goes to notify", async () => {
-		world.sendError = new HelmError(ErrorCode.InvalidState, "captain is archived");
+		world.sendError = new HelmError(ErrorCode.InvalidState, "agent is archived");
 		const rpc = pi.ctx({ mode: "rpc" });
 		const event = { type: "input" as const, text: "@board fix it", source: "rpc" as const };
 		const results = await pi.emit("input", event, rpc);
@@ -369,7 +369,7 @@ describe("Dispatch module", () => {
 		assert.ok(pi.rec.notifications.some((n) => n.type === "warning" && /Could not send to Board/u.test(n.message)));
 	});
 
-	it("a PiError from agent.send counts as sent: helmd kept the message for the captain's next run", async () => {
+	it("a PiError from agent.send counts as sent: helmd kept the message for the agent's next run", async () => {
 		world.sendError = new HelmError(ErrorCode.PiError, "board-agent: Pi refused the message: busy");
 		assert.equal((await pi.input("@board fix it")).action, "handled", "not escalated: it is not lost");
 		assert.equal(pi.messagesOf(ROUTE_HINT).length, 0);
@@ -417,10 +417,10 @@ describe("Dispatch module", () => {
 		);
 	});
 
-	it("shows captain replies to the user and needs-you changes, not internal turns; persists the cursor", async () => {
+	it("shows agent replies to the user and needs-you changes, not internal turns; persists the cursor", async () => {
 		await pi.input("@board fix it");
 		const messageId = world.sends[0]!.messageId!;
-		world.reply("board", "Read the crew report; updated notes."); // internal turn
+		world.reply("board", "Read the thread report; updated notes."); // internal turn
 		world.reply("board", "Fixed. PR #41 is green. Merge it?", { inReplyTo: messageId, needsYouChanged: true });
 		world.setNeedsYou("board", ["Merge PR #41?"]);
 		await waitFor(() => pi.messagesOf(HELM_MESSAGE.needsYou).length === 1);
@@ -435,7 +435,7 @@ describe("Dispatch module", () => {
 		assert.ok(pi.rec.entries.some((e) => e.customType === CURSOR_ENTRY));
 	});
 
-	it("a short answer reaches the captain that just asked: the classifier gets the last speaker and its needs-you", async () => {
+	it("a short answer reaches the agent that just asked: the classifier gets the last speaker and its needs-you", async () => {
 		world.reply("board", "Tests are green. Shall I merge PR #41?", { inReplyTo: "m-0", needsYouChanged: true });
 		world.setNeedsYou("board", ["Merge PR #41?"]);
 		await waitFor(() => pi.messagesOf(HELM_MESSAGE.needsYou).length === 1);
@@ -497,7 +497,7 @@ describe("Dispatch module", () => {
 		assert.equal(dispatch.state.lastUserMessage?.text, "sure", "the new message is the one /reroute would move");
 	});
 
-	it("after Dispatch died mid-escalation, says on start that the message reached no captain, once", async () => {
+	it("after Dispatch died mid-escalation, says on start that the message reached no agent, once", async () => {
 		// WP8: a Dispatch killed while its model decided where an escalated message goes left the
 		// user's message in the thread, routed nowhere, and said nothing after the restart.
 		assert.equal((await pi.input("what does math.js export?")).action, "continue");
@@ -511,7 +511,7 @@ describe("Dispatch module", () => {
 			(e) => (e.data as { unhandledMessageId?: string }).unhandledMessageId === messageId,
 		);
 		assert.equal(unhandled.length, 1);
-		assert.match(String((unhandled[0]!.data as { text: string }).text), /Not sent to any captain.*math\.js export/su);
+		assert.match(String((unhandled[0]!.data as { text: string }).text), /Not sent to any agent.*math\.js export/su);
 		// A second restart does not say it again; an answered escalation is never reported.
 		const again = [...pi.entries];
 		await helm.dispose();
@@ -592,7 +592,7 @@ describe("Dispatch module", () => {
 		assert.ok(pi.rec.notifications.some((n) => /could not record the correction/u.test(n.message)));
 	});
 
-	it("an @address to a captain that does not exist creates it, with the message as its first", async () => {
+	it("an @address to an agent that does not exist creates it, with the message as its first", async () => {
 		const result = await pi.input("@release-notes write the notes for 0.4");
 		assert.equal(result.action, "handled", "no Dispatch model turn");
 		assert.equal(classifier.inputs.length, 0);
@@ -628,7 +628,7 @@ describe("Dispatch module", () => {
 		assert.equal(world.sends.at(-1)?.agentId, "board");
 	});
 
-	it("does not create a captain over an archived one, or for @types/node: the message escalates or classifies", async () => {
+	it("does not create an agent over an archived one, or for @types/node: the message escalates or classifies", async () => {
 		world.agents.get("docs")!.agent.state = "archived";
 		const result = await pi.input("@docs fix the changelog");
 		assert.equal(result.action, "continue", "escalated to the Dispatch model");
@@ -640,7 +640,7 @@ describe("Dispatch module", () => {
 		assert.equal(world.creates.length, 0);
 	});
 
-	it("/to and /reroute create a captain that does not exist; ambiguous references still ask", async () => {
+	it("/to and /reroute create an agent that does not exist; ambiguous references still ask", async () => {
 		await pi.commands.get("to")!.handler("notes !steer add a tag command", pi.ctx());
 		assert.equal(world.creates[0]?.name, "notes");
 		assert.equal(world.creates[0]?.firstMessage, "add a tag command");
@@ -660,13 +660,13 @@ describe("Dispatch module", () => {
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /matches board, bonsai/u);
 	});
 
-	it("reading, changing or removing a captain that does not exist still fails and creates nothing", async () => {
+	it("reading, changing or removing an agent that does not exist still fails and creates nothing", async () => {
 		for (const args of ["show nobody", "set nobody --thinking low", "archive nobody", "delete nobody --yes"]) {
 			await pi.commands.get("agent")!.handler(args, pi.ctx());
-			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /no captain "nobody"/u, args);
+			assert.match(pi.rec.notifications.at(-1)?.message ?? "", /no agent "nobody"/u, args);
 		}
 		for (const [tool, params] of [
-			["helm_captain_archive", { agent: "nobody" }],
+			["helm_agent_archive", { agent: "nobody" }],
 			["helm_digest", { agent: "nobody" }],
 			["helm_route", { agent: "nobody", message: "hi" }],
 		] as const) {
@@ -725,14 +725,14 @@ describe("Dispatch module", () => {
 			pi.rec.notifications.at(-1)?.message ?? "",
 			/Updated Board:\n {2}model: +anthropic\/claude-sonnet-5-5 · thinking low/u,
 		);
-		const tool = (await pi.tools.get("helm_captain_update")!.execute("t", { agent: "board", maxThreads: "4" })) as {
+		const tool = (await pi.tools.get("helm_agent_update")!.execute("t", { agent: "board", maxThreads: "4" })) as {
 			content: Array<{ text: string }>;
 		};
 		assert.deepEqual(world.updates.at(-1)?.patch, { limits: { maxThreads: 4 } });
 		assert.match(tool.content[0]?.text ?? "", /max crew: 4/u);
 	});
 
-	it("escalation tools: helm_route sends the escalated message once; helm_captain_create creates", async () => {
+	it("escalation tools: helm_route sends the escalated message once; helm_agent_create creates", async () => {
 		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
 		await pi.input("polish the release notes");
 		const hint = pi.messagesOf(ROUTE_HINT)[0]?.details as { messageId: string };
@@ -771,7 +771,7 @@ describe("Dispatch module", () => {
 		assert.equal(again2.isError, true);
 		assert.equal(world.sends.length, 2);
 
-		const create = pi.tools.get("helm_captain_create")!;
+		const create = pi.tools.get("helm_agent_create")!;
 		await create.execute("t3", { name: "Gatekeeper", purpose: "Auth service", alias: "gk" });
 		assert.ok(world.agents.has("gatekeeper"));
 	});
@@ -899,16 +899,16 @@ describe("Dispatch module", () => {
 		assert.equal(reply.content, "Board (run failed: overloaded; may be incomplete): I started on the");
 	});
 
-	it("helm_captain_create sends the user's request with its message id, and only when given", async () => {
+	it("helm_agent_create sends the user's request with its message id, and only when given", async () => {
 		world.agents.clear();
-		await pi.input("I'm working on a tiny CLI in /tmp/x. Set up a captain for it");
-		const create = pi.tools.get("helm_captain_create")!;
+		await pi.input("I'm working on a tiny CLI in /tmp/x. Set up an agent for it");
+		const create = pi.tools.get("helm_agent_create")!;
 		await create.execute("t1", { name: "Wordcount", purpose: "The wordcount CLI", projectDir: "/tmp/x" });
 		assert.equal(world.creates[0]?.firstMessage, undefined, "set up only: no task");
 		assert.equal(world.creates[0]?.messageId, undefined);
 		assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 0);
 
-		await pi.input("make a captain for the docs site and have it fix the broken links");
+		await pi.input("make an agent for the docs site and have it fix the broken links");
 		const hint = pi.messagesOf(ROUTE_HINT).at(-1)?.details as { messageId: string; text: string };
 		const result = (await create.execute("t2", {
 			name: "Site",
@@ -918,7 +918,7 @@ describe("Dispatch module", () => {
 		})) as { isError?: boolean };
 		assert.equal(result.isError, undefined);
 		assert.equal(world.creates[1]?.firstMessage, hint.text);
-		assert.equal(world.creates[1]?.messageId, hint.messageId, "the captain's answer comes back as a reply to it");
+		assert.equal(world.creates[1]?.messageId, hint.messageId, "the agent's answer comes back as a reply to it");
 		const routed = pi.messagesOf(HELM_MESSAGE.routed);
 		assert.equal(routed.length, 1);
 		assert.equal(routed[0]?.content, "→ Site (Dispatch model)");
@@ -939,9 +939,9 @@ describe("Dispatch module", () => {
 		const options = { sections: {} as Record<string, string>, selectedTools: [] as string[] };
 		await pi.emit("before_agent_start", { type: "before_agent_start", systemPromptOptions: options });
 		const prompt = options.sections.helm_dispatch ?? "";
-		assert.match(prompt, /asks you to create a captain[^.]*create it with helm_captain_create right away/u);
+		assert.match(prompt, /asks you to create an agent[^.]*create it with helm_agent_create right away/u);
 		assert.match(prompt, /Never invent or expand a task/u);
-		assert.match(prompt, /only asked to set up a captain, leave firstMessage out/u);
+		assert.match(prompt, /only asked to set up an agent, leave firstMessage out/u);
 	});
 
 	it("the /helm dashboard sends through the router: one routed item, logged, and /reroute moves it", async () => {
@@ -1038,7 +1038,7 @@ describe("Dispatch module", () => {
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/costs \[today \| 7d \| 30d \| all\]/u);
 	});
 
-	it("/recent shows a captain's recent work with the request behind it, and --update asks for a new summary", async () => {
+	it("/recent shows an agent's recent work with the request behind it, and --update asks for a new summary", async () => {
 		recentCalls.length = 0;
 		await pi.commands.get("recent")!.handler("@b", pi.ctx());
 		const report = pi.rec.notifications.at(-1)?.message ?? "";
@@ -1060,7 +1060,7 @@ describe("Dispatch module", () => {
 		const routedItems = () => pi.messagesOf(HELM_MESSAGE.routed);
 		type Details = { split?: { index: number; count: number; message?: string }; text: string; agentId: string };
 
-		it("splits by mentions: each captain gets its framed part, one routing line and one record per part", async () => {
+		it("splits by mentions: each agent gets its framed part, one routing line and one record per part", async () => {
 			const text = "Release day. @board fix the modal wrap. @docs update the changelog.";
 			const result = await pi.input(text);
 			assert.equal(result.action, "handled");
@@ -1074,7 +1074,7 @@ describe("Dispatch module", () => {
 			assert.equal(toBoard!.messageId, toDocs!.messageId, "one message id for every part");
 			assert.equal(
 				toBoard!.text,
-				`You were addressed in a message that also went to Docs. Do only your part; that captain handles the rest.\n\nYour part:\nRelease day.\n\nfix the modal wrap.\n\nFull message, for context:\n${text}`,
+				`You were addressed in a message that also went to Docs. Do only your part; that agent handles the rest.\n\nYour part:\nRelease day.\n\nfix the modal wrap.\n\nFull message, for context:\n${text}`,
 			);
 			assert.match(toDocs!.text, /also went to Board\./u);
 			assert.match(toDocs!.text, /Your part:\nRelease day\.\n\nupdate the changelog\./u);
@@ -1123,7 +1123,7 @@ describe("Dispatch module", () => {
 			assert.equal((second!.details as { inReplyTo?: string }).inReplyTo, messageId);
 		});
 
-		it("creates a captain for an unknown mention, with its part as the first message", async () => {
+		it("creates an agent for an unknown mention, with its part as the first message", async () => {
 			await pi.input("@board fix the wrap. @newbie write the onboarding guide.");
 			assert.deepEqual(
 				world.sends.map((s) => s.agentId),
@@ -1149,7 +1149,7 @@ describe("Dispatch module", () => {
 		});
 
 		it("a part that cannot be sent is reported; the others still go; none sent escalates", async () => {
-			world.sendErrorFor.set("docs", new HelmError(ErrorCode.InvalidState, "captain is busy"));
+			world.sendErrorFor.set("docs", new HelmError(ErrorCode.InvalidState, "agent is busy"));
 			assert.equal((await pi.input("@board fix the wrap. @docs update the changelog.")).action, "handled");
 			assert.deepEqual(
 				world.sends.map((s) => s.agentId),
@@ -1158,11 +1158,11 @@ describe("Dispatch module", () => {
 			const notice = pi.rec.entries.findLast((e) => e.customType === HELM_MESSAGE.notice);
 			assert.match(
 				String((notice?.data as { text?: string } | undefined)?.text),
-				/^Part 2 of 2 did not reach Docs \(.*captain is busy\)\. The other parts went\. To send it: \/to Docs update the changelog\./u,
+				/^Part 2 of 2 did not reach Docs \(.*agent is busy\)\. The other parts went\. To send it: \/to Docs update the changelog\./u,
 			);
 			assert.equal(routedItems().length, 1);
 
-			world.sendErrorFor.set("board", new HelmError(ErrorCode.InvalidState, "captain is busy"));
+			world.sendErrorFor.set("board", new HelmError(ErrorCode.InvalidState, "agent is busy"));
 			assert.equal(
 				(await pi.input("@board again. @docs again.")).action,
 				"continue",
@@ -1226,7 +1226,7 @@ describe("Dispatch module", () => {
 			);
 		});
 
-		it("auto-split: two captains above splitMinScore escalate with reason split; helm_route_split sends the parts", async () => {
+		it("auto-split: two agents above splitMinScore escalate with reason split; helm_route_split sends the parts", async () => {
 			classifier.answer = () => scores({ board: 0.45, docs: 0.4, unclear: 0.15 });
 			const text = "fix the flaky e2e test and add a changelog entry for it";
 			assert.equal((await pi.input(text)).action, "continue");
@@ -1244,7 +1244,7 @@ describe("Dispatch module", () => {
 				],
 			})) as { isError?: boolean; content: Array<{ text: string }> };
 			assert.equal(same.isError, true);
-			assert.match(same.content[0]!.text, /same captain/u);
+			assert.match(same.content[0]!.text, /same agent/u);
 			const unknown = (await tool.execute("t1", {
 				parts: [
 					{ agent: "board", text: "fix it" },
@@ -1252,7 +1252,7 @@ describe("Dispatch module", () => {
 				],
 			})) as { isError?: boolean };
 			assert.equal(unknown.isError, true);
-			assert.equal(world.sends.length, 0, "nothing sent when a captain is unknown");
+			assert.equal(world.sends.length, 0, "nothing sent when an agent is unknown");
 
 			const ok = (await tool.execute("t2", {
 				parts: [
@@ -1303,7 +1303,7 @@ describe("Dispatch module", () => {
 			assert.equal(again.isError, true, "an escalation is routed once");
 		});
 
-		it("auto-split: the model may still route the message to one captain", async () => {
+		it("auto-split: the model may still route the message to one agent", async () => {
 			classifier.answer = () => scores({ board: 0.45, docs: 0.4, unclear: 0.15 });
 			await pi.input("fix the e2e test that checks the changelog page");
 			await pi.tools.get("helm_route")!.execute("t1", { agent: "board" });
@@ -1551,7 +1551,7 @@ describe("Dispatch router.mode", () => {
 		assert.equal((routed.details as { guessed?: boolean }).guessed, true);
 	});
 
-	it("direct: unclear with nobody to fall back on asks the user which captain", async () => {
+	it("direct: unclear with nobody to fall back on asks the user which agent", async () => {
 		await start("direct");
 		answer = { target: "unclear", modelTarget: "unclear" };
 		pi.selectAnswer = "Docs (docs)";
@@ -1561,7 +1561,7 @@ describe("Dispatch router.mode", () => {
 		assert.match(String(logged.note), /the user picked/);
 	});
 
-	it("direct: helm (create a captain) goes to the Dispatch model", async () => {
+	it("direct: helm (create an agent) goes to the Dispatch model", async () => {
 		await start("direct");
 		answer = { target: "helm", modelTarget: "helm" };
 		assert.equal((await pi.input("start a garden planner project")).action, "continue");

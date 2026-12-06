@@ -56,7 +56,7 @@ interface SplitProgress {
 /** Keep this many conversation turns for the classifier. */
 const MAX_RECENT = 12;
 
-/** What Dispatch knows about a crew thread, for its lifecycle notices. */
+/** What Dispatch knows about a thread, for its lifecycle notices. */
 export interface KnownThread {
 	name?: string;
 	/** When its current run started (ms), from the `thread.state` event that set it running. */
@@ -68,7 +68,7 @@ export interface KnownThread {
 
 export class DispatchState {
 	readonly agents = new Map<string, KnownAgent>();
-	/** Crew threads seen in events since Dispatch started (names, run start, last run). */
+	/** Threads seen in events since Dispatch started (names, run start, last run). */
 	readonly workThreads = new Map<string, KnownThread>();
 	/**
 	 * Needs-you items per agent (id → text) as of the last event Dispatch handled. Only events

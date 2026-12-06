@@ -43,7 +43,7 @@ function eventTime(event: HelmEvent): number {
 /**
  * Whether an agent's reply asks the user something: a sentence of it ends with a question mark.
  * Such a reply is shown even when it answers no user message and the needs-you list did not
- * change (WP8, live: after a crew crash an agent asked "Want me to start a fresh thread to
+ * change (WP8, live: after a thread crash an agent asked "Want me to start a fresh thread to
  * retry?" in prose only, and the user never saw it). Showing one reply too many is cheap; a
  * question nobody sees stalls the work.
  */
@@ -175,7 +175,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 					type: "notice",
 					details: {
 						level: "warning",
-						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their captains have been told.`,
+						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their agents have been told.`,
 						seq: event.seq,
 					},
 				});
@@ -248,7 +248,7 @@ function money(usd: number): string {
 type ThreadEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
 
 /**
- * A crew thread's lifecycle as short notices (entries, never model context): started, finished,
+ * A thread's lifecycle as short notices (entries, never model context): started, finished,
  * failed, asking its agent. Catch-up replays only update what Dispatch knows: after a restart
  * the activity of the time it was closed is not worth a line each.
  */

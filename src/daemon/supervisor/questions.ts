@@ -1,13 +1,13 @@
 /**
  * Open questions (docs/DESIGN.md "Open questions"): a user message whose reply deferred the answer
  * stays open until the agent answers it, so the answer reaches Dispatch even though it comes in
- * a later turn that no user message started (typically the turn that reads a crew report).
+ * a later turn that no user message started (typically the turn that reads a thread report).
  *
- * - **Open.** A turn that answered a user message and started or messaged crew (`crew_start`,
- *   `crew_send`) deferred: its reply opens a question on the (latest) user message, waiting on
+ * - **Open.** A turn that answered a user message and started or messaged threads (`thread_start`,
+ *   `thread_send`) deferred: its reply opens a question on the (latest) user message, waiting on
  *   those threads.
  * - **Answered.** A later turn that took a report from one of a question's threads, did not defer
- *   again (no crew started or messaged) and ended with text answers it. A turn that did defer adds
+ *   again (no threads started or messaged) and ended with text answers it. A turn that did defer adds
  *   its threads to the question and stays out of Dispatch, as report turns do. The agent can also
  *   answer explicitly with `answer_user` (`agent.answer`).
  * - **Closed.** A reply to a newer user message that took a question's report answers it
@@ -45,9 +45,9 @@ export interface TurnFacts {
 	user: Array<{ messageId: string; text: string; time: string }>;
 	/** Final text. */
 	text: string;
-	/** Crew threads the agent started or messaged during the turn. */
+	/** Threads the agent started or messaged during the turn. */
 	threadTouched: string[];
-	/** Crew threads whose reports the turn took. */
+	/** Threads whose reports the turn took. */
 	reportThreadIds: string[];
 	/** The run failed (its text, if any, is not an answer). */
 	failed: boolean;
@@ -110,7 +110,7 @@ export class QuestionBook {
 	}
 
 	/**
-	 * An agent's turn settled. `busy(threadId)` says whether a crew thread still works (running,
+	 * An agent's turn settled. `busy(threadId)` says whether a thread still works (running,
 	 * queued or waiting on an answer), for superseding.
 	 */
 	settle(agentId: string, facts: TurnFacts, now: Date, busy: (threadId: string) => boolean): TurnOutcome {

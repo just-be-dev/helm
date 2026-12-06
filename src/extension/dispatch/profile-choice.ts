@@ -44,7 +44,7 @@ export function buildProfileContext(
 			[PROFILE_QUESTION_ID]: {
 				type: "choice",
 				instructions:
-					"A new captain (a long-lived agent that owns one area of work) is being created. Which profile (whose account and credentials it runs on) fits it? Judge from its name, purpose and first message against each profile's description.",
+					"A new agent (a long-lived agent that owns one area of work) is being created. Which profile (whose account and credentials it runs on) fits it? Judge from its name, purpose and first message against each profile's description.",
 				criteria,
 			},
 		},

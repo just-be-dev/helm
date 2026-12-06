@@ -13,7 +13,7 @@
 
 import { existsSync } from "node:fs";
 import { extensionEntryPath } from "../client/index.ts";
-import { ENV } from "../protocol/env.ts";
+import { ENV, LEGACY_ENV } from "../protocol/env.ts";
 import { loadConfig } from "../store/config.ts";
 import { runInteractive } from "./dispatch.ts";
 import { CliError, type CliIO, cliPaths, connectCli } from "./io.ts";
@@ -50,6 +50,7 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 				[ENV.home]: paths.home,
 				[ENV.threadId]: thread.id,
 				[ENV.agentId]: thread.agentId,
+				[LEGACY_ENV.agentId]: thread.agentId,
 				[ENV.token]: released.token,
 			});
 		}

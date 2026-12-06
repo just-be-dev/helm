@@ -15,9 +15,9 @@ import type { UserMessageRecord } from "./state.ts";
 export const DISPATCH_TOOLS = [
 	"helm_route",
 	"helm_route_split",
-	"helm_captain_create",
-	"helm_captain_update",
-	"helm_captain_archive",
+	"helm_agent_create",
+	"helm_agent_update",
+	"helm_agent_archive",
 	"helm_status",
 	"helm_digest",
 	"helm_thread_read",
@@ -75,15 +75,15 @@ export function pickEscalation(
 export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): void {
 	pi.registerTool({
 		name: "helm_route",
-		label: "Route to captain",
+		label: "Route to agent",
 		description:
-			"Send the user's message to a captain. By default sends the escalated user message word for word; pass `message` only to send different text (for example a version the user approved). Pass `messageId` (from the router hint) when more than one escalated message is waiting. Each escalated message can be routed once; a second call is refused.",
-		promptSnippet: "Send the user's escalated message to a captain",
+			"Send the user's message to an agent. By default sends the escalated user message word for word; pass `message` only to send different text (for example a version the user approved). Pass `messageId` (from the router hint) when more than one escalated message is waiting. Each escalated message can be routed once; a second call is refused.",
+		promptSnippet: "Send the user's escalated message to an agent",
 		promptGuidelines: [
-			"Use helm_route only when one captain clearly fits; otherwise ask the user which captain they mean.",
+			"Use helm_route only when one agent clearly fits; otherwise ask the user which agent they mean.",
 		],
 		parameters: Type.Object({
-			agent: Type.String({ description: "Captain id, alias, or name" }),
+			agent: Type.String({ description: "Agent id, alias, or name" }),
 			message: Type.Optional(Type.String({ description: "Text to send. Default: the escalated user message." })),
 			messageId: Type.Optional(
 				Type.String({
@@ -92,7 +92,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			),
 			mode: Type.Optional(
 				Type.Union([Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")], {
-					description: "queue (default): after the captain's current turn; steer: into it; interrupt: abort it",
+					description: "queue (default): after the agent's current turn; steer: into it; interrupt: abort it",
 				}),
 			),
 		}),
@@ -154,25 +154,25 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 
 	pi.registerTool({
 		name: "helm_route_split",
-		label: "Split to captains",
+		label: "Split to agents",
 		description:
-			"Send the user's escalated message to several captains at once, each with its own part: for a message that holds separate requests for different captains. Each captain receives its part, the names of the other captains, and the whole message for context. Pass at least two different captains. Write each part in the user's own words (it may repeat shared context). Sent right away; each escalated message can be routed once.",
-		promptSnippet: "Send each captain its part of a message that holds requests for several captains",
+			"Send the user's escalated message to several agents at once, each with its own part: for a message that holds separate requests for different agents. Each agent receives its part, the names of the other agents, and the whole message for context. Pass at least two different agents. Write each part in the user's own words (it may repeat shared context). Sent right away; each escalated message can be routed once.",
+		promptSnippet: "Send each agent its part of a message that holds requests for several agents",
 		promptGuidelines: [
-			"Use helm_route_split only when the message clearly holds separate requests for different captains; for one request use helm_route.",
+			"Use helm_route_split only when the message clearly holds separate requests for different agents; for one request use helm_route.",
 		],
 		parameters: Type.Object({
 			parts: Type.Array(
 				Type.Object({
-					agent: Type.String({ description: "Captain id, alias, or name" }),
-					text: Type.String({ description: "This captain's part, in the user's words" }),
+					agent: Type.String({ description: "Agent id, alias, or name" }),
+					text: Type.String({ description: "This agent's part, in the user's words" }),
 					mode: Type.Optional(
 						Type.Union([Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")], {
 							description: "queue (default), steer, or interrupt",
 						}),
 					),
 				}),
-				{ minItems: 2, description: "One entry per captain, in the order of the message" },
+				{ minItems: 2, description: "One entry per agent, in the order of the message" },
 			),
 			messageId: Type.Optional(
 				Type.String({
@@ -213,7 +213,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					}
 				}
 				if (byAgent.size < 2)
-					return fail("all parts name the same captain: use helm_route to send the message to it; nothing was sent");
+					return fail("all parts name the same agent: use helm_route to send the message to it; nothing was sent");
 				const parts = [...byAgent.values()];
 				const result = await dispatch.sendSplit(parts, {
 					messageId: escalation.messageId,
@@ -237,25 +237,25 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 	});
 
 	pi.registerTool({
-		name: "helm_captain_create",
-		label: "Create captain",
+		name: "helm_agent_create",
+		label: "Create agent",
 		description:
-			"Create a captain: a long-lived agent that owns one area of work. When the user asked for a captain and said what it is for (and, for code, the directory), create it right away; do not ask them to confirm. Only when the captain is your own suggestion, propose it first and create it after the user agrees.",
-		promptSnippet: "Create a captain for an area of work",
+			"Create an agent: a long-lived agent that owns one area of work. When the user asked for an agent and said what it is for (and, for code, the directory), create it right away; do not ask them to confirm. Only when the agent is your own suggestion, propose it first and create it after the user agrees.",
+		promptSnippet: "Create an agent for an area of work",
 		parameters: Type.Object({
 			name: Type.String({ description: "Display name, e.g. 'Board'" }),
-			purpose: Type.String({ description: "One or two sentences: what this captain owns. The router's main signal." }),
+			purpose: Type.String({ description: "One or two sentences: what this agent owns. The router's main signal." }),
 			alias: Type.Optional(Type.String({ description: "Short name for @addressing, e.g. 'board'" })),
 			projectDir: Type.Optional(
 				Type.String({
 					description:
-						"Path of the project its crew works in: absolute, ~/…, or a bare name resolved under the projects root. Helm creates it when missing.",
+						"Path of the project its threads works in: absolute, ~/…, or a bare name resolved under the projects root. Helm creates it when missing.",
 				}),
 			),
 			firstMessage: Type.Optional(
 				Type.String({
 					description:
-						"The user's own request, word for word, when they asked for work to be done: it becomes the captain's first task and its answer shows in this thread. Omit it when the user only asked to set up a captain. Never write a task the user did not ask for.",
+						"The user's own request, word for word, when they asked for work to be done: it becomes the agent's first task and its answer shows in this thread. Omit it when the user only asked to set up an agent. Never write a task the user did not ask for.",
 				}),
 			),
 			messageId: Type.Optional(
@@ -267,7 +267,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			profile: Type.Optional(
 				Type.String({
 					description:
-						"Profile (whose account and credentials the captain runs on), by id or name. Only when the user named one; otherwise Helm picks it from the profiles' descriptions.",
+						"Profile (whose account and credentials the agent runs on), by id or name. Only when the user named one; otherwise Helm picks it from the profiles' descriptions.",
 				}),
 			),
 		}),
@@ -316,7 +316,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 							mode: "queue",
 							messageId: escalation.messageId,
 							step: "escalation",
-							note: "first message of a captain the Dispatch model created",
+							note: "first message of an agent the Dispatch model created",
 							reworded: firstMessage !== escalation.text.trim(),
 							...(escalation.images?.length ? { images: escalation.images } : {}),
 						},
@@ -332,35 +332,35 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					: "";
 				const madeDir = created.projectDirCreated ? ` Created the project directory ${agent.projectDir}.` : "";
 				return ok(
-					`Created captain ${agent.name} (id ${agent.id}${agent.alias ? `, @${agent.alias}` : ""}).${madeDir}${profile}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
+					`Created agent ${agent.name} (id ${agent.id}${agent.alias ? `, @${agent.alias}` : ""}).${madeDir}${profile}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
 					{ agentId: agent.id },
 				);
 			} catch (error) {
-				return fail(`could not create the captain: ${errorText(error)}`);
+				return fail(`could not create the agent: ${errorText(error)}`);
 			}
 		},
 	});
 
 	pi.registerTool({
-		name: "helm_captain_update",
-		label: "Update captain",
+		name: "helm_agent_update",
+		label: "Update agent",
 		description:
-			"Change a captain's name, alias, purpose, project directory, or its settings: its own model and thinking level, the model behind each crew kind (coding, simple, trivial), and its crew limit. Change settings only when the user asked for it. A changed model or thinking applies from the captain's next run; crew models apply to crew threads started afterwards.",
+			"Change an agent's name, alias, purpose, project directory, or its settings: its own model and thinking level, the model behind each thread kind (coding, simple, trivial), and its thread limit. Change settings only when the user asked for it. A changed model or thinking applies from the agent's next run; thread models apply to threads started afterwards.",
 		parameters: Type.Object({
-			agent: Type.String({ description: "Captain id, alias, or name" }),
+			agent: Type.String({ description: "Agent id, alias, or name" }),
 			name: Type.Optional(Type.String()),
 			alias: Type.Optional(Type.String({ description: "New alias; empty string clears it" })),
 			purpose: Type.Optional(Type.String()),
 			projectDir: Type.Optional(Type.String({ description: "New project directory; empty string clears it" })),
-			model: Type.Optional(Type.String({ description: "The captain's own model, provider/id" })),
+			model: Type.Optional(Type.String({ description: "The agent's own model, provider/id" })),
 			thinking: Type.Optional(
-				Type.String({ description: "The captain's thinking level: off, minimal, low, medium, high, xhigh, max" }),
+				Type.String({ description: "The agent's thinking level: off, minimal, low, medium, high, xhigh, max" }),
 			),
-			threadCoding: Type.Optional(Type.String({ description: "Model for coding crew threads, provider/id" })),
-			threadSimple: Type.Optional(Type.String({ description: "Model for simple crew threads, provider/id" })),
-			threadTrivial: Type.Optional(Type.String({ description: "Model for trivial crew threads, provider/id" })),
+			threadCoding: Type.Optional(Type.String({ description: "Model for coding threads, provider/id" })),
+			threadSimple: Type.Optional(Type.String({ description: "Model for simple threads, provider/id" })),
+			threadTrivial: Type.Optional(Type.String({ description: "Model for trivial threads, provider/id" })),
 			maxThreads: Type.Optional(
-				Type.String({ description: 'Most crew threads it may have (not archived): a number, or "default"' }),
+				Type.String({ description: 'Most threads it may have (not archived): a number, or "default"' }),
 			),
 		}),
 		async execute(_id, params) {
@@ -393,16 +393,16 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					{ agentId: agent.id },
 				);
 			} catch (error) {
-				return fail(`could not update the captain: ${errorText(error)}`);
+				return fail(`could not update the agent: ${errorText(error)}`);
 			}
 		},
 	});
 
 	pi.registerTool({
-		name: "helm_captain_archive",
-		label: "Archive captain",
-		description: "Archive a captain whose work is finished. It can be unarchived later with /captain unarchive.",
-		parameters: Type.Object({ agent: Type.String({ description: "Captain id, alias, or name" }) }),
+		name: "helm_agent_archive",
+		label: "Archive agent",
+		description: "Archive an agent whose work is finished. It can be unarchived later with /captain unarchive.",
+		parameters: Type.Object({ agent: Type.String({ description: "Agent id, alias, or name" }) }),
 		async execute(_id, params) {
 			try {
 				const target = await dispatch.resolveAgent(params.agent);
@@ -411,7 +411,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				const { agent } = await client.request("agent.archive", { agentId: target.agent.agent.id });
 				return ok(`Archived ${agent.name}.`, { agentId: agent.id });
 			} catch (error) {
-				return fail(`could not archive the captain: ${errorText(error)}`);
+				return fail(`could not archive the agent: ${errorText(error)}`);
 			}
 		},
 	});
@@ -419,25 +419,25 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 	pi.registerTool({
 		name: "helm_status",
 		label: "Helm status",
-		description: "Captains with their purpose, headline, running threads, and what needs the user.",
-		promptSnippet: "Read Helm's status: captains, headlines, what needs the user",
+		description: "Agents with their purpose, headline, running threads, and what needs the user.",
+		promptSnippet: "Read Helm's status: agents, headlines, what needs the user",
 		parameters: Type.Object({}),
 		async execute() {
 			try {
 				const client = await dispatch.client();
 				const [status, list] = await Promise.all([client.request("status", {}), client.request("agent.list", {})]);
 				const lines = [
-					`${status.counts.agents} captains, ${status.counts.running} running, ${status.counts.needsInput} waiting for input, ${status.counts.waiting} queued.`,
+					`${status.counts.agents} agents, ${status.counts.running} running, ${status.counts.needsInput} waiting for input, ${status.counts.waiting} queued.`,
 				];
 				for (const info of list.agents) {
 					const c = info.agent;
 					lines.push(
 						`- ${c.name} (id ${c.id}${c.alias ? `, @${c.alias}` : ""}): ${c.purpose}`,
-						`  headline: ${info.digest.headline || "(none)"}; captain ${info.thread.state}; crew ${info.threadCounts.running}/${info.threadCounts.total} running`,
+						`  headline: ${info.digest.headline || "(none)"}; agent ${info.thread.state}; threads ${info.threadCounts.running}/${info.threadCounts.total} running`,
 					);
 					for (const item of info.digest.needsYou) lines.push(`  needs you: ${item.text}`);
 				}
-				if (list.agents.length === 0) lines.push("No captains yet.");
+				if (list.agents.length === 0) lines.push("No agents yet.");
 				return ok(lines.join("\n"), { counts: status.counts });
 			} catch (error) {
 				return fail(`could not read status: ${errorText(error)}`);
@@ -448,9 +448,9 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 	pi.registerTool({
 		name: "helm_digest",
 		label: "Helm digest",
-		description: "The digest (headline, needs you, in progress, done) of one captain, or of all captains.",
+		description: "The digest (headline, needs you, in progress, done) of one agent, or of all agents.",
 		parameters: Type.Object({
-			agent: Type.Optional(Type.String({ description: "Captain id, alias, or name. Omit for all." })),
+			agent: Type.Optional(Type.String({ description: "Agent id, alias, or name. Omit for all." })),
 		}),
 		async execute(_id, params) {
 			try {
@@ -473,9 +473,9 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		name: "helm_thread_read",
 		label: "Read thread",
 		description:
-			"A thread's state and last reply, optionally with the end of its transcript. Thread ids look like 'board-12' (crew) or 'board-captain'.",
+			"A thread's state and last reply, optionally with the end of its transcript. Thread ids look like 'board-12' (work thread) or 'board-agent' (the agent's own).",
 		parameters: Type.Object({
-			thread: Type.String({ description: "Thread id, or a captain id/alias for its own thread" }),
+			thread: Type.String({ description: "Thread id, or an agent id/alias for its own thread" }),
 			transcript: Type.Optional(Type.Boolean({ description: "Include the last transcript items. Default false." })),
 			limit: Type.Optional(Type.Number({ description: "Transcript items to include. Default 10." })),
 		}),
@@ -483,7 +483,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			try {
 				const client = await dispatch.client();
 				let threadId = params.thread.trim();
-				if (!/-(?:captain|\d+)$/u.test(threadId)) {
+				if (!/-(?:agent|\d+)$/u.test(threadId)) {
 					const target = await dispatch.resolveAgent(threadId);
 					if (target.ok) threadId = target.agent.thread.id;
 				}

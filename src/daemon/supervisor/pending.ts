@@ -1,7 +1,7 @@
 /**
  * Messages that are not yet inside a Pi process survive a helmd restart: each thread's waiting
  * deliveries (no slot yet, held by `helm open`, carried over after a stop or crash) and a
- * agent's batched crew reports are written to `agents/<slug>/pending/<thread-id>.json`.
+ * agent's batched thread reports are written to `agents/<slug>/pending/<thread-id>.json`.
  *
  * The directory is the supervisor's own; the store does not read it.
  */
@@ -14,7 +14,7 @@ import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { HelmStore } from "../../store/store.ts";
 import type { ReportItem } from "./messages.ts";
 
-/** Who a message comes from. `agent` is an agent writing to its crew. */
+/** Who a message comes from. `agent` is an agent writing to its threads. */
 export type DeliverySource = "user" | "agent" | "report" | "schedule" | "system";
 
 export interface Delivery {
@@ -25,7 +25,7 @@ export interface Delivery {
 	messageId?: string;
 	/** A user message: what the user wrote, when `text` wraps it (a new agent's setup note). */
 	shownText?: string;
-	/** A report delivery: the crew threads it reports on (open questions). */
+	/** A report delivery: the threads it reports on (open questions). */
 	reportThreadIds?: string[];
 	/** Images that go with the text (references into the attachment store; DESIGN.md "Images"). */
 	images?: ImageRef[];
@@ -43,7 +43,7 @@ export interface PendingState {
 	inbox: Delivery[];
 	/** Carried over (after a stop or crash); delivered with the next run, never start one alone. */
 	deferred: Delivery[];
-	/** Agent threads only: crew reports not yet delivered. */
+	/** Agent threads only: thread reports not yet delivered. */
 	reports: ReportItem[];
 	/**
 	 * Queued into the running Pi process (follow-up or steer) and not yet seen consumed. Only

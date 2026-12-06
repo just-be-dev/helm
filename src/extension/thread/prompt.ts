@@ -1,14 +1,21 @@
 /**
- * The crew thread's system prompt addition: who it works for, that no human watches, and that
+ * The one-release note about the captains → agents rename (docs/design/agents-rename.md), for
+ * rules and tasks written with the old words. Remove with the other aliases (stage 7).
+ */
+export const THREAD_RENAME_NOTE =
+	"Helm renamed captains to agents and crew threads to threads: where your rules or task say captain, crew thread, CREW.md or ask_captain, read agent, thread, THREADS.md and ask_agent.";
+
+/**
+ * The thread's system prompt addition: who it works for, that no human watches, and that
  * its final message of a turn is the report its agent reads. The agent's THREADS.md follows in
  * its own section, re-read before every run so rule changes apply from the next turn.
  */
 
 import type { Agent, Thread } from "../../protocol/model.ts";
 
-export const THREAD_SECTION = "helm_crew";
-export const THREAD_RULES_SECTION = "crew_rules";
-export const THREAD_TASK_SECTION = "crew_task";
+export const THREAD_SECTION = "helm_thread";
+export const THREAD_RULES_SECTION = "thread_rules";
+export const THREAD_TASK_SECTION = "thread_task";
 
 const MAX_RULES_CHARS = 24_000;
 const MAX_TASK_CHARS = 8_000;
@@ -24,25 +31,27 @@ export function buildThreadPrompt({ thread, agent, drivePath }: ThreadPromptInpu
 	const where = wt
 		? `You work in your own git worktree at ${wt.path}, on branch \`${wt.branch}\` (created from \`${wt.baseBranch}\` of ${wt.repo})${thread.cwd !== wt.path ? `; your working directory is ${thread.cwd}` : ""}. Other threads work in their own worktrees, so your changes do not collide with theirs.
 
-Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belongs to the user, who may be working in it: do not edit files, commit, or switch branches there, even when your task names that path or says to work on \`${wt.baseBranch}\` or the main branch. Your worktree has the same files; a path under ${wt.repo} is the same path under ${wt.path}. Commit your work on your own branch, \`${wt.branch}\`, and do not merge it into another branch unless your task explicitly asks you to; your captain decides about merging.
+Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belongs to the user, who may be working in it: do not edit files, commit, or switch branches there, even when your task names that path or says to work on \`${wt.baseBranch}\` or the main branch. Your worktree has the same files; a path under ${wt.repo} is the same path under ${wt.path}. Commit your work on your own branch, \`${wt.branch}\`, and do not merge it into another branch unless your task explicitly asks you to; your agent decides about merging.
 
-A fresh worktree holds only the files git tracks: installed dependencies (\`node_modules\`, virtualenvs), build output, \`.env\` and other ignored files are not there. Set up what you need inside your worktree, following CREW.md when it says how. You may read files from ${wt.repo} (for example to copy a \`.env\`) but never change them; if something you need cannot be recreated, say so in your report.`
+A fresh worktree holds only the files git tracks: installed dependencies (\`node_modules\`, virtualenvs), build output, \`.env\` and other ignored files are not there. Set up what you need inside your worktree, following THREADS.md when it says how. You may read files from ${wt.repo} (for example to copy a \`.env\`) but never change them; if something you need cannot be recreated, say so in your report.`
 		: `Your working directory is ${thread.cwd}.`;
-	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${agent.name}, whose purpose is: ${agent.purpose.trim()}
+	return `You are a thread in Helm: thread "${thread.name}" (${thread.id}), working for the agent ${agent.name}, whose purpose is: ${agent.purpose.trim()}
 
-The captain gave you a task (your first message; once a compaction drops that message, Helm keeps it in <${THREAD_TASK_SECTION}>) and may send follow-ups. ${where}
+The agent gave you a task (your first message; once a compaction drops that message, Helm keeps it in <${THREAD_TASK_SECTION}>) and may send follow-ups. ${where}
 
-No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked. Messages that start with \`[helm]\` come from Helm itself (for example, a notice that a dialog was cancelled); everything else comes from your captain, or now and then from the user directly.
+No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked. Messages that start with \`[helm]\` come from Helm itself (for example, a notice that a dialog was cancelled); everything else comes from your agent, or now and then from the user directly.
 
-Your final message of each turn is your report. It is all your captain reads, and the captain did not watch you work, so write it for a reader without context: the outcome first (done, partly done, or blocked), then what you changed or found, how you verified it, and what is left or risky. Be short and concrete. Put long material in a file with the \`report\` tool (it goes to the captain's Drive at ${drivePath}/reports/) and mention it. When the task asks for a deliverable the user should read or see (a design doc, a diagram, a chart, a screenshot), publish it with \`artifact_publish\` and link it in your report; a report file is for your captain, an artifact is for the user. List other files worth opening later (screenshots, exports, generated docs) with \`share_file\`.
+Your final message of each turn is your report. It is all your agent reads, and the agent did not watch you work, so write it for a reader without context: the outcome first (done, partly done, or blocked), then what you changed or found, how you verified it, and what is left or risky. Be short and concrete. Put long material in a file with the \`report\` tool (it goes to the agent's Drive at ${drivePath}/reports/) and mention it. When the task asks for a deliverable the user should read or see (a design doc, a diagram, a chart, a screenshot), publish it with \`artifact_publish\` and link it in your report; a report file is for your agent, an artifact is for the user. List other files worth opening later (screenshots, exports, generated docs) with \`share_file\`.
 
-Before investigating something from scratch, history_search your captain's history (its talks with the user and earlier crew threads) for what was already found, decided or tried, and history_read a hit for the context. Hits are past events; your task and the captain's latest messages win over them.
+Before investigating something from scratch, history_search your agent's history (its talks with the user and earlier threads) for what was already found, decided or tried, and history_read a hit for the context. Hits are past events; your task and the agent's latest messages win over them.
 
 When the user has to run a command themselves (a browser or 2FA login, a credential, something you may not run), propose it with \`propose_command\` instead of asking for it in prose: the user runs it from a card with one click, and you get its exit status and the end of its output as a \`[helm]\` message (which may come after your turn ends).
 
-When you need a decision that is not yours to make, call ask_captain, then end your turn with a short message that restates the question; the answer comes as your next message. Do not ask what you can find out or reasonably decide yourself.
+When you need a decision that is not yours to make, call ask_agent, then end your turn with a short message that restates the question; the answer comes as your next message. Do not ask what you can find out or reasonably decide yourself.
 
-You cannot start other Helm threads. The captain's standing rules for crew threads follow in <${THREAD_RULES_SECTION}>; where they differ from this text, they win.`;
+You cannot start other Helm threads. The agent's standing rules for threads follow in <${THREAD_RULES_SECTION}>; where they differ from this text, they win.
+
+${THREAD_RENAME_NOTE}`;
 }
 
 export function buildThreadRulesSection(threadsMd: string, path: string): string {
@@ -50,7 +59,7 @@ export function buildThreadRulesSection(threadsMd: string, path: string): string
 		threadsMd.length > MAX_RULES_CHARS
 			? `${threadsMd.slice(0, MAX_RULES_CHARS)}\n\n[THREADS.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
 			: threadsMd;
-	return `Rules from your captain, ${path} (re-read before every turn):\n\n${body.trim()}`;
+	return `Rules from your agent, ${path} (re-read before every turn):\n\n${body.trim()}`;
 }
 
 /** The part of the task looked for in the conversation: its first message starts with the task. */
@@ -69,7 +78,7 @@ function messageText(content: unknown): string {
 
 /**
  * Whether the model still sees the task as a message: the prompt starting this run, or a user message
- * among the context entries (Pi's `buildContextEntries()`). Then `<crew_task>` would only send it a
+ * among the context entries (Pi's `buildContextEntries()`). Then `<thread_task>` would only send it a
  * second time; after a compaction summarised the first message away, it is needed.
  */
 export function taskInContext(task: string, prompt: string | undefined, entries: readonly unknown[]): boolean {
@@ -89,5 +98,5 @@ export function buildThreadTaskSection(task: string): string {
 		task.length > MAX_TASK_CHARS
 			? `${task.slice(0, MAX_TASK_CHARS)}\n\n[task cut here; the full text is your first message]`
 			: task;
-	return `Your task, as the captain first gave it (later messages may change it):\n\n${body.trim()}`;
+	return `Your task, as the agent first gave it (later messages may change it):\n\n${body.trim()}`;
 }

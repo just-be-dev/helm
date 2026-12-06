@@ -1,7 +1,7 @@
 /**
- * Long tool-call watchdog: a crew thread's tool call that runs longer than
+ * Long tool-call watchdog: a thread's tool call that runs longer than
  * `limits.toolCallAlertMinutes` is reported to its agent, once per call. Nothing is killed;
- * the agent decides (crew_send steer/interrupt, crew_stop).
+ * the agent decides (thread_send steer/interrupt, thread_stop).
  *
  * The watchdog follows the supervisor's child events (`tool_execution_start`/`_end`, a run's
  * end, the child's exit) and is checked on a timer; `check(now)` is pure bookkeeping, so tests
@@ -107,5 +107,5 @@ export function longCallNote(call: OpenCall, nowMs: number, cpu?: { percent: num
 			: cpu
 				? " No process of it is visible now."
 				: "";
-	return `${what} has been running for ${formatMinutes(nowMs - call.startedMs)}${timeout}: \`${callSummary(call.toolName, call.args)}\`.${load} helm does not stop it. If it hangs, steer the thread (crew_send with mode steer or interrupt) or stop it (crew_stop).`;
+	return `${what} has been running for ${formatMinutes(nowMs - call.startedMs)}${timeout}: \`${callSummary(call.toolName, call.args)}\`.${load} helm does not stop it. If it hangs, steer the thread (thread_send with mode steer or interrupt) or stop it (thread_stop).`;
 }

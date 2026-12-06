@@ -37,17 +37,17 @@ const PROMPT_TEXT_MAX: Record<WorkLogEntry["kind"], number> = {
 	answer: 400,
 	schedule: 200,
 	reply: 400,
-	crew_start: 600,
-	crew_report: 600,
-	crew_end: 120,
+	thread_start: 600,
+	thread_report: 600,
+	thread_end: 120,
 	needs_you: 300,
 	resolved: 300,
 	done: 300,
 };
 
-export const SUMMARY_SYSTEM_PROMPT = `You keep the "Recent work" summary of a Helm captain: one short paragraph for the user about what shipped lately (the recap), and behind it the pieces of work the captain did, newest first, which the captain reads as its memory. A captain is an agent that owns one purpose for the user; it answers the user's messages, starts crew threads (other agents) with a brief, reads their reports, asks the user to decide things (needs-you items) and lists finished things in its digest.
+export const SUMMARY_SYSTEM_PROMPT = `You keep the "Recent work" summary of a Helm agent: one short paragraph for the user about what shipped lately (the recap), and behind it the pieces of work the agent did, newest first, which the agent reads as its memory. An agent is an agent that owns one purpose for the user; it answers the user's messages, starts threads (other agents) with a brief, reads their reports, asks the user to decide things (needs-you items) and lists finished things in its digest.
 
-You get the current summary (JSON) and the new entries of the captain's work log. Update the summary so it covers the new entries too, and reply with JSON only (no prose, no code fence):
+You get the current summary (JSON) and the new entries of the agent's work log. Update the summary so it covers the new entries too, and reply with JSON only (no prose, no code fence):
 
 {"entries":[ENTRY, ...],"earlier":"...","recap":"..."}
 
@@ -55,13 +55,13 @@ ENTRY is either {"id":"w-3"} to keep an existing entry unchanged, or a full entr
 {"id":"w-3" or "new","title":"...","summary":"...","status":"done|in_progress|waiting|abandoned","outcome":"...","logIds":["e123","e140"],"commits":["9a134ec"]}
 
 Rules:
-- One entry per piece of work, not per thread or message: group the user's requests, follow-ups, crew threads, decisions and results that belong to the same goal (e.g. "Text wrapping in the app": the user reported overflow in the transcript, then in modals, then asked for a holistic fix; root cause found, shared helpers, overflow guard; merged 9a134ec).
+- One entry per piece of work, not per thread or message: group the user's requests, follow-ups, threads, decisions and results that belong to the same goal (e.g. "Text wrapping in the app": the user reported overflow in the transcript, then in modals, then asked for a holistic fix; root cause found, shared helpers, overflow guard; merged 9a134ec).
 - title: a few words naming the work (at most ${WORK_TITLE_MAX} characters).
 - summary: 1 to 3 plain sentences (at most ${WORK_SUMMARY_MAX} characters): what the user asked and why, what was done (threads, decisions the user made), and how it ended. Name commits and thread ids when the log has them. No Markdown.
 - status: done (finished or merged), in_progress, waiting (on the user or something else), abandoned (dropped, superseded, failed and given up).
 - outcome: at most a few words, e.g. "merged 9a134ec", "waiting for merge approval", "answered: no change needed".
 - commits: every commit that this piece of work produced (its merge, its branch's commits), as named in the log; not commits of other work that a log entry happens to mention, and not the main branch a thread started from. [] when none. For an existing entry give the full list again.
-- logIds: the ids (in brackets in the log) of the entries this piece of work covers, at least the user's requests and the crew briefs. For an existing entry give only the new ids; the old ones are kept.
+- logIds: the ids (in brackets in the log) of the entries this piece of work covers, at least the user's requests and the thread briefs. For an existing entry give only the new ids; the old ones are kept.
 - Questions the user asked that needed no work can be one short entry, or folded into "earlier" when minor. Leave out Helm's own housekeeping (restarts, empty turns).
 - Order newest activity first. Keep at most MAX_ENTRIES entries; fold the oldest into "earlier": one short paragraph (at most ${WORK_EARLIER_MAX} characters) that compresses older work, updated rather than replaced.
 - recap: what the user reads. One short paragraph of plain prose, 2 to 4 sentences and under 80 words (at most ${WORK_RECAP_MAX} characters), about what shipped: draw it from ALL your entries with status "done" (not only the ones these log entries touched), newest first, and name the three to five most notable (merged, deployed, released, a decision taken), each in a few plain words. Mention nothing in progress or waiting: the user sees that elsewhere. Only when no entry is done, say so in one sentence, optionally naming what is underway. No list, no headings, no Markdown, no statuses, no thread ids, costs, commit hashes or build instructions, no questions that needed no work, no Helm housekeeping. Write it anew each time.
@@ -375,7 +375,7 @@ export type ModelRunner = (call: ModelCall, signal: AbortSignal) => Promise<Mode
  * `call.sessionFile` (helmd's usage ledger counts it there), else in a temporary file removed
  * afterwards.
  *
- * Extensions stay on, like in agent and crew children: a provider can come from an extension
+ * Extensions stay on, like in agent and threads children: a provider can come from an extension
  * (`pi-sub-anthropic`), and with `--no-extensions` Pi does not know its models ("Model … not
  * found"). `--no-tools` keeps extension tools off; `HELM_ROLE` is cleared so a global Helm install
  * registers nothing in the call.

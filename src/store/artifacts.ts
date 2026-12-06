@@ -221,7 +221,7 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 
 	const id = input.id ?? allocateArtifactId(cp, title);
 	const existing = readArtifact(cp, id);
-	if (existing && existing.agentId !== input.agentId) throw invalidParams(`artifact ${id} belongs to another captain`);
+	if (existing && existing.agentId !== input.agentId) throw invalidParams(`artifact ${id} belongs to another agent`);
 	const number = (existing?.version ?? 0) + 1;
 	if (number > ARTIFACT_LIMITS.maxVersions)
 		limitThrow(`artifact ${id} has ${ARTIFACT_LIMITS.maxVersions} versions; publish a new one`);

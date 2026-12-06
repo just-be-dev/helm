@@ -13,8 +13,8 @@ export type DriveTemplateFile = (typeof DRIVE_TEMPLATE_FILES)[number];
 const TEMPLATE_DIR = new URL("../extension/agent/templates/", import.meta.url);
 
 const FALLBACK: Record<DriveTemplateFile, string> = {
-	"AGENTS.md": "# {{name}}: captain rules\n\nPurpose: {{purpose}}\n",
-	"THREADS.md": "# Crew rules for {{name}}\n",
+	"AGENTS.md": "# {{name}}: agent rules\n\nPurpose: {{purpose}}\n",
+	"THREADS.md": "# Thread rules for {{name}}\n",
 	"NOTES.md": "# {{name}}: notes\n",
 };
 

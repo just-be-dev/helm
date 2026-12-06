@@ -23,7 +23,7 @@ export function validateSpec(spec: unknown): ScheduleSpec {
 			const every = s.everyMinutes;
 			if (typeof every !== "number" || !Number.isFinite(every) || every < MIN_INTERVAL_MINUTES) {
 				throw invalidParams(
-					`everyMinutes must be at least ${MIN_INTERVAL_MINUTES} (each run costs a captain turn); for something sooner, use a one-off \`at\` schedule`,
+					`everyMinutes must be at least ${MIN_INTERVAL_MINUTES} (each run costs an agent turn); for something sooner, use a one-off \`at\` schedule`,
 				);
 			}
 			const out: ScheduleSpec = { kind: "interval", everyMinutes: every };

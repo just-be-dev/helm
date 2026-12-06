@@ -120,7 +120,8 @@ export function parseAddress(text: string, agents: readonly RouteAgent[]): Addre
 			rest = rest.slice(at[0].length).replace(/^[\s,:]+/u, "");
 			continue;
 		}
-		const eq = /^captain=(?:"([^"]+)"|'([^']+)'|(\S+))/iu.exec(rest);
+		// `captain=` is the old spelling, still accepted.
+		const eq = /^(?:agent|captain)=(?:"([^"]+)"|'([^']+)'|(\S+))/iu.exec(rest);
 		if (eq) {
 			ref = (eq[1] ?? eq[2] ?? eq[3] ?? "").replace(TRAILING_PUNCTUATION, "");
 			rest = rest.slice(eq[0].length).replace(/^[\s,:]+/u, "");
@@ -374,7 +375,7 @@ export function decideRoute(input: DecideInput): RouteDecision {
 
 	if (empty) return { action: "reject", text, note: "empty message" };
 	if (!text) return { action: "escalate", reason: "images", text, ...base, note: "images without text" };
-	if (agents.length === 0) return { action: "escalate", reason: "no-agents", text, ...base, note: "no captains" };
+	if (agents.length === 0) return { action: "escalate", reason: "no-agents", text, ...base, note: "no agents" };
 
 	const scores = input.scores;
 	if (input.pendingQuestion) {

@@ -16,7 +16,7 @@ const userTexts = (h: Harness, agentId: string): string[] =>
 		.filter((item) => item.role === "user")
 		.map((item) => item.text);
 
-describe("supervisor: user messages to captains", () => {
+describe("supervisor: user messages to agents", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -29,7 +29,7 @@ describe("supervisor: user messages to captains", () => {
 		cleanup();
 	});
 
-	it("agent.send is idempotent on messageId per captain: retries, concurrent duplicates, and after a restart", async () => {
+	it("agent.send is idempotent on messageId per agent: retries, concurrent duplicates, and after a restart", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
@@ -134,7 +134,7 @@ describe("supervisor: user messages to captains", () => {
 		assert.equal(reply.inReplyToUser, true);
 		assert.equal(reply.inReplyTo, "first-1");
 		const [delivered] = userTexts(h, "board");
-		assert.ok(delivered?.startsWith('[helm] You are the new captain "Board"'));
+		assert.ok(delivered?.startsWith('[helm] You are the new agent "Board"'));
 		assert.match(delivered ?? "", /Get set up: write your rules/);
 		assert.ok(delivered?.endsWith("The user's first message:\n\nStart with the flaky e2e test."));
 		// The id is taken: a retry of the same message is not delivered again.
@@ -152,7 +152,7 @@ describe("supervisor: user messages to captains", () => {
 		assert.ok(generated.messageId);
 	});
 
-	it("routing.correct resends with the original mode, tells the old captain, and follows earlier corrections", async () => {
+	it("routing.correct resends with the original mode, tells the old agent, and follows earlier corrections", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		for (const name of ["Board", "Warp", "Docs"]) await h.client.request("agent.create", { name, purpose: "p" });
@@ -178,7 +178,7 @@ describe("supervisor: user messages to captains", () => {
 		assert.equal(note.mode, "steer");
 		assert.equal(
 			note.text,
-			'[helm] The user moved their message "fix the flaky test" to captain Warp. It was not for you: stop any work you started for it (stop or archive crew threads you started for it) and do not reply about it.',
+			'[helm] The user moved their message "fix the flaky test" to agent Warp. It was not for you: stop any work you started for it (stop or archive threads you started for it) and do not reply about it.',
 		);
 		const noteReply = await h.event("agent.reply", (e) => e.agentId === "board" && e.text.includes("moved"));
 		assert.equal(noteReply.inReplyToUser, false);
@@ -213,7 +213,7 @@ describe("supervisor: user messages to captains", () => {
 		);
 	});
 
-	it("routing.correct with part moves one part of a split message, framed again for its new captain", async () => {
+	it("routing.correct with part moves one part of a split message, framed again for its new agent", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		for (const name of ["Board", "Warp", "Docs"]) await h.client.request("agent.create", { name, purpose: "p" });
@@ -251,13 +251,13 @@ describe("supervisor: user messages to captains", () => {
 		const toDocs = await h.event("agent.message", (e) => e.agentId === "docs" && e.messageId === "s1");
 		assert.equal(
 			toDocs.text,
-			`You were addressed in a message that also went to Board. Do only your part; that captain handles the rest.\n\nYour part:\nbump the deps.\n\nFull message, for context:\n${message}`,
+			`You were addressed in a message that also went to Board. Do only your part; that agent handles the rest.\n\nYour part:\nbump the deps.\n\nFull message, for context:\n${message}`,
 		);
 		const note = await h.event(
 			"agent.message",
 			(e) => e.agentId === "warp" && e.source === "system" && e.text.startsWith("[helm] The user moved"),
 		);
-		assert.match(note.text, /moved one part of their split message, "bump the deps\.", to captain Docs/u);
+		assert.match(note.text, /moved one part of their split message, "bump the deps\.", to agent Docs/u);
 		assert.equal(
 			h.eventsOf("agent.message").some((e) => e.agentId === "board" && e.text.startsWith("[helm] The user moved")),
 			false,
@@ -271,6 +271,6 @@ describe("supervisor: user messages to captains", () => {
 			"agent.message",
 			(e) => e.agentId === "docs" && e.messageId === "s1" && e.text.includes("Your part:\nfix the modal wrap"),
 		);
-		assert.match(second.text, /^You were addressed in a message that had parts for several captains/u);
+		assert.match(second.text, /^You were addressed in a message that had parts for several agents/u);
 	});
 });

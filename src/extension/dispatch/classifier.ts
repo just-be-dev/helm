@@ -79,7 +79,7 @@ export interface RouteInput {
 	corrections: CorrectionExample[];
 	/**
 	 * Sent from the browser extension (`src/browser/context-block.ts`): the page, and the agents
-	 * Helm matched to it (by deployment URL, crew worktree or dev-server directory), best first.
+	 * Helm matched to it (by deployment URL, thread worktree or dev-server directory), best first.
 	 */
 	browserPage?: { url?: string; matched: Array<{ agentId: string; name: string; why: string }> };
 }
@@ -201,12 +201,12 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 	const criteria: Record<string, string> = {};
 	for (const c of input.agents) {
 		const headline = c.headline ? ` Now: ${excerpt(c.headline, 120)}` : "";
-		criteria[label(c.id)] = `Captain ${c.name}: ${excerpt(c.purpose, 300)}${headline}`;
+		criteria[label(c.id)] = `Agent ${c.name}: ${excerpt(c.purpose, 300)}${headline}`;
 	}
 	criteria[ROUTE_HELM] =
-		"About Helm itself: status or progress across all captains, creating, renaming, archiving or listing captains, or how Helm works.";
+		"About Helm itself: status or progress across all agents, creating, renaming, archiving or listing agents, or how Helm works.";
 	criteria[ROUTE_UNCLEAR] =
-		"Fits no captain, could fit several captains equally, or is too vague to send anywhere without asking.";
+		"Fits no agent, could fit several agents equally, or is too vague to send anywhere without asking.";
 
 	return {
 		state,
@@ -214,13 +214,13 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 			[ROUTE_QUESTION_ID]: {
 				type: "choice",
 				instructions: [
-					"Which captain should receive `message`? Each captain owns one area of work, described by its purpose, headline and open needs_you items in `captains`.",
+					"Which agent should receive `message`? Each agent owns one area of work, described by its purpose, headline and open needs_you items in `agents`.",
 					"A short reply or answer such as 'yes', 'no', 'merge it', 'go ahead', 'option 2' or 'do that' almost always answers `last_agent_to_speak`, above all when it asked the user something or has open needs_you items, and it spoke recently.",
-					"`recent_conversation` shows where the user's last messages went; a follow-up usually goes to the same captain.",
-					"`past_corrections` are messages the user moved to another captain: route similar messages the corrected way.",
+					"`recent_conversation` shows where the user's last messages went; a follow-up usually goes to the same agent.",
+					"`past_corrections` are messages the user moved to another agent: route similar messages the corrected way.",
 					...(input.browserPage
 						? [
-								"The user sent this from a web page (`browser_page`). `matched_agents` are the captains whose deployment URL or dev-server directory is that page: strong evidence that the message is for the first of them, unless it clearly concerns another captain's area.",
+								"The user sent this from a web page (`browser_page`). `matched_agents` are the agents whose deployment URL or dev-server directory is that page: strong evidence that the message is for the first of them, unless it clearly concerns another agent's area.",
 							]
 						: []),
 				].join(" "),

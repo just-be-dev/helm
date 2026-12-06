@@ -106,20 +106,27 @@ export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?
 			return clip(pattern ? `searching for ${pattern}` : "searching files");
 		}
 		// Agent tools (src/extension/agent/tools.ts).
+		// The old names (`crew_*`, `captain_*`, `ask_captain`) are a resumed pre-rename session's.
+		case "thread_start":
 		case "crew_start": {
 			const n = str(args.name);
-			return clip(n ? `starting crew "${n}"` : "starting a crew thread");
+			return clip(n ? `starting thread "${n}"` : "starting a thread");
 		}
+		case "thread_send":
 		case "crew_send":
-			return clip(target(args) ? `messaging ${target(args)}` : "messaging a crew thread");
+			return clip(target(args) ? `messaging ${target(args)}` : "messaging a thread");
+		case "thread_read":
 		case "crew_read":
-			return clip(target(args) ? `checking on ${target(args)}` : "checking on crew");
+			return clip(target(args) ? `checking on ${target(args)}` : "checking on a thread");
+		case "thread_list":
 		case "crew_list":
-			return "checking its crew";
+			return "checking its threads";
+		case "thread_stop":
 		case "crew_stop":
-			return clip(target(args) ? `stopping ${target(args)}` : "stopping a crew thread");
+			return clip(target(args) ? `stopping ${target(args)}` : "stopping a thread");
+		case "thread_archive":
 		case "crew_archive":
-			return clip(target(args) ? `archiving ${target(args)}` : "archiving a crew thread");
+			return clip(target(args) ? `archiving ${target(args)}` : "archiving a thread");
 		case "digest_set":
 			return "updating its digest";
 		case "needs_you":
@@ -128,16 +135,19 @@ export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?
 			return "recording a deployment link";
 		case "schedule":
 			return "setting a schedule";
+		case "agent_list":
+		case "agent_digest":
 		case "captain_list":
 		case "captain_digest":
-			return "looking at other captains";
-		// Crew tools (src/extension/crew/tools.ts).
+			return "looking at other agents";
+		// Thread tools (src/extension/thread/tools.ts).
 		case "report": {
 			const title = str(args.title);
 			return clip(title ? `writing a report: ${title}` : "writing a report");
 		}
+		case "ask_agent":
 		case "ask_captain":
-			return "asking its captain";
+			return "asking its agent";
 		// Common extras.
 		case "todo":
 			return "updating its task list";

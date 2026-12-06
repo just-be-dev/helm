@@ -28,7 +28,7 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * What spend is attributed to:
  * - `dispatch`: the Dispatch model (terminal Dispatch and the app's hosted Dispatch share its sessions);
  * - `agent`: agents' own turns;
- * - `crew`: crew threads' turns;
+ * - `crew`: threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
  * - `summary`: helmd's recent-work summaries (`work.recent`);
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
@@ -328,7 +328,7 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	}
 	const agents = s.byAgent.slice(0, options.agents ?? 5);
 	if (agents.length > 0) {
-		lines.push("", "Top captains");
+		lines.push("", "Top agents");
 		for (const c of agents) {
 			const name = `${c.name ?? c.agentId}${c.archived ? " (archived)" : ""}`;
 			lines.push(

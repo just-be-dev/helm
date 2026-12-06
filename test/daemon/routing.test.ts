@@ -20,7 +20,7 @@ const agents = [
 ];
 
 describe("router prompt", () => {
-	it("parses a captain by id, name or alias, unclear, new, and rejects the rest", () => {
+	it("parses an agent by id, name or alias, unclear, new, and rejects the rest", () => {
 		assert.deepEqual(parseRouteAnswer('{"route":"board","why":"e2e"}', agents), {
 			ok: true,
 			answer: { route: "board", why: "e2e" },
@@ -34,7 +34,7 @@ describe("router prompt", () => {
 		assert.equal(parseRouteAnswer('{"why":"x"}', agents).ok, false);
 	});
 
-	it("shows every captain's purpose, headline, needs-you and done items, the turns and corrections", () => {
+	it("shows every agent's purpose, headline, needs-you and done items, the turns and corrections", () => {
 		const now = Date.parse("2026-11-25T10:00:00Z");
 		const prompt = buildRoutePrompt({
 			now,
@@ -135,7 +135,7 @@ describe("routing.suggest", () => {
 		assert.deepEqual(logged[0], record);
 	});
 
-	it("unclear goes to the captain last written to within router.stickyMinutes, marked guessed", async () => {
+	it("unclear goes to the agent last written to within router.stickyMinutes, marked guessed", async () => {
 		const h = await start({ stickyMinutes: 30 });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await h.client.request("agent.create", { name: "Docs", purpose: "q" });
@@ -171,7 +171,7 @@ describe("routing.suggest", () => {
 
 		answer = async () => ({ text: '{"route":"garden"}', costUsd: 0 });
 		const bad = await suggest("two!");
-		assert.match(String(bad.error), /unknown captain/);
+		assert.match(String(bad.error), /unknown agent/);
 		assert.equal(bad.target, "board");
 
 		let aborted = false;
@@ -188,11 +188,11 @@ describe("routing.suggest", () => {
 		assert.ok(aborted, "the call is cancelled on timeout");
 	});
 
-	it("`new` and no captains at all are Helm's (the Dispatch model creates a captain)", async () => {
+	it("`new` and no agents at all are Helm's (the Dispatch model creates an agent)", async () => {
 		const h = await start();
 		const none = await suggest("start a garden planner");
 		assert.equal(none.target, "helm");
-		assert.equal(calls.length, 0, "no model call without captains");
+		assert.equal(calls.length, 0, "no model call without agents");
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		answer = async () => ({ text: '{"route":"new"}', costUsd: 0 });
 		const fresh = await suggest("start a garden planner");

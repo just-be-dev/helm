@@ -29,7 +29,7 @@ import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-ch
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
 import { cacheRetentionEnv, compactionSettings, threadExcludeToolArgs } from "../../protocol/config.ts";
 import { formatRunLine } from "../../protocol/thread-models.ts";
-import { ENV } from "../../protocol/env.ts";
+import { ENV, LEGACY_ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
@@ -86,7 +86,7 @@ export interface SupervisorOptions {
 	/** Longest sleep of the scheduler between checks. Default 30 s. */
 	schedulerTickMs?: number;
 	/**
-	 * Report loop guard: after this many consecutive talk-only reports from one crew thread
+	 * Report loop guard: after this many consecutive talk-only reports from one thread
 	 * (its run was triggered only by its agent and made no tool calls, or repeated its last
 	 * report), further such reports do not wake the agent. Default 3.
 	 */
@@ -118,7 +118,7 @@ export interface SupervisorOptions {
 	 * delay is jittered to between it and twice it. Default 2 s.
 	 */
 	lockRetryDelayMs?: number;
-	/** More environment for an agent's or crew thread's Pi process (the shell reaper's, `shells.ts`). */
+	/** More environment for an agent's or thread's Pi process (the shell reaper's, `shells.ts`). */
 	childEnv?: (thread: Thread) => Record<string, string>;
 }
 
@@ -187,7 +187,7 @@ interface ActiveRun {
 	digestBefore?: Digest;
 	dialogNoticeSent: boolean;
 	reportFiles: string[];
-	/** Agent runs: crew threads the agent started or messaged during the run (open questions). */
+	/** Agent runs: threads the agent started or messaged during the run (open questions). */
 	threadTouched: string[];
 	settled?: SettledRun;
 	finished: boolean;
@@ -227,7 +227,7 @@ class ThreadRunner {
 	childGeneration = 0;
 	/** Being archived or deleted: refuse deliveries and start nothing. */
 	retired = false;
-	// report loop guard (crew threads)
+	// report loop guard (threads)
 	lastReportText: string | undefined;
 	talkStreak = 0;
 	// report wake rate limit (agent threads)
@@ -545,8 +545,8 @@ export class Supervisor {
 	private assertDeliverable(thread: Thread): void {
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
 		const agent = this.ctx.store.getAgent(thread.agentId);
-		if (!agent) throw notFound(`captain ${thread.agentId}`);
-		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
+		if (!agent) throw notFound(`agent ${thread.agentId}`);
+		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 	}
 
 	private async deliverLocked(r: ThreadRunner, d: Delivery): Promise<DeliveryOutcome> {
@@ -557,7 +557,7 @@ export class Supervisor {
 		if (d.source === "agent" || d.source === "user") r.ask = undefined; // an answer arrived
 		if (d.source === "user" || d.source === "schedule") {
 			r.talkStreak = 0;
-			// The user or a schedule woke the agent: its crew threads' loop-guard counts start over.
+			// The user or a schedule woke the agent: its threads' loop-guard counts start over.
 			if (thread.role === "agent") this.resetThreadStreaks(thread.agentId);
 		}
 
@@ -762,7 +762,7 @@ export class Supervisor {
 		const thread = this.thread(r.id);
 		const all = [...r.pending.deferred, ...deliveries];
 		r.pending.deferred = [];
-		// An agent's run takes every batched crew report along.
+		// An agent's run takes every batched thread report along.
 		if (thread.role === "agent" && r.pending.reports.length > 0) {
 			const items = r.pending.reports.splice(0);
 			const report: Delivery = {
@@ -1096,7 +1096,7 @@ export class Supervisor {
 			this.holdChecks.delete(threadId);
 			this.updateThread(threadId, { heldBy: undefined });
 			const delivered = r.pending.inbox.length;
-			await this.drainLocked(r); // also held crew reports of an agent
+			await this.drainLocked(r); // also held thread reports of an agent
 			return { thread: this.thread(threadId), delivered };
 		});
 	}
@@ -1227,6 +1227,7 @@ export class Supervisor {
 			[ENV.socket]: paths.socket,
 			[ENV.threadId]: thread.id,
 			[ENV.agentId]: thread.agentId,
+			[LEGACY_ENV.agentId]: thread.agentId,
 			[ENV.token]: this.ctx.tokens.issue(thread.id),
 		};
 		const piBin = process.env[ENV.piBin];
@@ -1237,7 +1238,7 @@ export class Supervisor {
 			thinking: thread.thinking,
 			env,
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-			// Crew leave out `pi.threadExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
+			// Threads leave out `pi.threadExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
 			// `threadArgs` replaces it.
 			extraArgs: [
 				...config.pi.extraArgs,
@@ -1280,7 +1281,7 @@ export class Supervisor {
 		return child;
 	}
 
-	/** `options.childEnv` for agent and crew threads; nothing when it fails (logged). */
+	/** `options.childEnv` for agent and threads; nothing when it fails (logged). */
 	private extraChildEnv(thread: Thread): Record<string, string> {
 		if (!this.options.childEnv || (thread.role !== "agent" && thread.role !== "thread")) return {};
 		try {
@@ -1311,7 +1312,7 @@ export class Supervisor {
 		if (profile === undefined || profile === MAIN_PROFILE_ID) return {};
 		if (!readProfiles(this.ctx.paths).profiles.some((c) => c.id === profile))
 			throw new Error(
-				`profile ${profile} of captain ${thread.agentId} does not exist; pick another: helm captain set ${thread.agentId} --profile <id>`,
+				`profile ${profile} of agent ${thread.agentId} does not exist; pick another: helm agent set ${thread.agentId} --profile <id>`,
 			);
 		return profileChildEnv(this.ctx.paths, profile);
 	}
@@ -1741,7 +1742,7 @@ export class Supervisor {
 		for (const c of closed) this.publishQuestionClosed(thread.agentId, thread.id, c.question, c.reason);
 	}
 
-	/** Whether a crew thread still works: running, queued, or waiting on an answer. */
+	/** Whether a thread still works: running, queued, or waiting on an answer. */
 	private threadBusy(threadId: string): boolean {
 		const t = this.ctx.store.getThread(threadId);
 		if (!t || t.state === "archived") return false;
@@ -1777,7 +1778,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * An agent started or messaged one of its crew threads (`thread.start`, `thread.send`): during
+	 * An agent started or messaged one of its threads (`thread.start`, `thread.send`): during
 	 * a run, the run defers its answer to that thread (open questions).
 	 */
 	noteThreadTouched(agentId: string, threadId: string): void {
@@ -1796,7 +1797,7 @@ export class Supervisor {
 		text: string,
 	): { messageId: string; question: string } {
 		const agent = this.ctx.store.getAgent(agentId);
-		if (!agent) throw notFound(`captain ${agentId}`);
+		if (!agent) throw notFound(`agent ${agentId}`);
 		let q: ReturnType<QuestionBook["answer"]>;
 		try {
 			q = this.questions.answer(agentId, messageId);
@@ -1853,7 +1854,7 @@ export class Supervisor {
 		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
 	}
 
-	/** The user or a schedule woke an agent: its crew threads' loop-guard counts start over. */
+	/** The user or a schedule woke an agent: its threads' loop-guard counts start over. */
 	private resetThreadStreaks(agentId: string): void {
 		for (const runner of this.runners.values()) {
 			if (runner.talkStreak === 0) continue;
@@ -1880,7 +1881,7 @@ export class Supervisor {
 			const extra = `This thread and you have exchanged ${r.talkStreak} messages in a row without it getting any work done, so helm did not wake you for this report. It waits here until something else wakes you.`;
 			item.note = item.note ? `${item.note} ${extra}` : extra;
 			this.log.warn(
-				`${thread.id}: report loop guard: ${r.talkStreak} talk-only reports in a row; not waking the captain`,
+				`${thread.id}: report loop guard: ${r.talkStreak} talk-only reports in a row; not waking the agent`,
 			);
 		}
 		this.addReport(thread.agentId, item);
@@ -1899,7 +1900,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * A line for a crew report about the thread's task (set by the tasks module): e.g. that two
+	 * A line for a thread report about the thread's task (set by the tasks module): e.g. that two
 	 * tasks wait on it and the agent should mark it done once it accepts the work.
 	 */
 	taskReportNote: ((threadId: string, state: ThreadState) => string | undefined) | undefined;
@@ -2130,7 +2131,7 @@ export class Supervisor {
 	// ------------------------------------------------------------ restart recovery
 
 	/**
-	 * After helmd started (`daemon.started`): tell agents about crew threads that were
+	 * After helmd started (`daemon.started`): tell agents about threads that were
 	 * interrupted, wake interrupted agents, and deliver every message that waited on disk.
 	 */
 	recover(interrupted: string[]): void {
@@ -2178,8 +2179,8 @@ export class Supervisor {
 				const wakes = r.pending.restartWakes ?? 0;
 				if (wakes >= MAX_RESTART_WAKES) {
 					// helmd keeps dying while this agent runs: do not pay for another run on our own.
-					const error = `helmd restarted ${wakes + 1} times in a row while this captain's turn was running, so helm did not wake it again. Send it a message to continue.`;
-					this.log.warn(`${threadId}: restart-wake limit reached; not waking the captain`);
+					const error = `helmd restarted ${wakes + 1} times in a row while this agent's turn was running, so helm did not wake it again. Send it a message to continue.`;
+					this.log.warn(`${threadId}: restart-wake limit reached; not waking the agent`);
 					this.updateThread(threadId, { state: "error", error });
 					r.pending.restartWakes = wakes + 1; // over the limit: drainLocked holds reports and notes
 					this.persist(r);

@@ -55,14 +55,14 @@ const RULES = `Rules:
 - Do not mention that this is a summary or a compaction.`;
 
 const ROLE_NOTES: Record<CompactionRole, string> = {
-	agent: `This agent is a Helm captain: a long-lived coordinator that starts crew threads (ids like "board-12"), reads their reports, asks the user through needs-you items and keeps its long-term memory in NOTES.md (re-read after this checkpoint).
-- In Work State, name each crew thread by id with what it was asked and its last known result.
+	agent: `This agent is a Helm agent: a long-lived coordinator that starts threads (ids like "board-12"), reads their reports, asks the user through needs-you items and keeps its long-term memory in NOTES.md (re-read after this checkpoint).
+- In Work State, name each thread by id with what it was asked and its last known result.
 - Record every question to the user that is still open, and the answers the user gave.
 - Keep it short (aim for 2-4k tokens): NOTES.md holds the long-term memory.`,
-	thread: `This agent is a Helm crew thread: it works on one task in a git worktree and its final message is a report to its captain. Its task statement is supplied again separately.
+	thread: `This agent is a Helm thread: it works on one task in a git worktree and its final message is a report to its agent. Its task statement is supplied again separately.
 - In Work State, record files changed, tests and checks run with their results, commits on the branch and what is left.`,
-	dispatch: `This agent is Helm's Dispatch: it routes the user's messages to captains and answers questions about them.
-- Record which captain the user last talked to, open questions and pending routing decisions.`,
+	dispatch: `This agent is Helm's Dispatch: it routes the user's messages to agents and answers questions about them.
+- Record which agent the user last talked to, open questions and pending routing decisions.`,
 };
 
 /** Wrapped around the conversation so the model treats it as data. */

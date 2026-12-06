@@ -15,7 +15,7 @@ import { resolveConfig } from "../../src/protocol/config.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/errors.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "../agent/harness.ts";
 
-describe("crew module", () => {
+describe("thread module", () => {
 	let helm: TestHelm;
 	let client: HelmClient;
 	let api: ReturnType<typeof fakePi>;
@@ -35,7 +35,7 @@ describe("crew module", () => {
 		await helm.stop();
 	});
 
-	it("registers report and ask_captain", () => {
+	it("registers report and ask_agent", () => {
 		assert.deepEqual([...api.tools.keys()], [...THREAD_TOOL_NAMES]);
 		assert.deepEqual(api.events().sort(), [
 			"agent_before_settle",
@@ -55,19 +55,19 @@ describe("crew module", () => {
 		await api.fire("before_agent_start", event);
 		const sections = event.systemPromptOptions.sections;
 		assert.match(sections[THREAD_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
-		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Crew rules for Board/);
+		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Thread rules for Board/);
 	});
 
 	it("says who the thread works for, repeats the task, and injects THREADS.md re-read on every run", async () => {
 		const event = beforeAgentStart();
 		await api.fire("before_agent_start", event);
 		const sections = event.systemPromptOptions.sections;
-		assert.match(sections[THREAD_SECTION] ?? "", /thread "Fix flaky e2e" \(board-1\), working for the captain Board/);
+		assert.match(sections[THREAD_SECTION] ?? "", /thread "Fix flaky e2e" \(board-1\), working for the agent Board/);
 		assert.match(sections[THREAD_SECTION] ?? "", /final message of each turn is your report/);
 		assert.match(sections[THREAD_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
-		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Crew rules for Board/);
+		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Thread rules for Board/);
 
-		writeFileSync(join(drive, "THREADS.md"), "# Crew rules\n\n- Run `npm test` before reporting.\n");
+		writeFileSync(join(drive, "THREADS.md"), "# Thread rules\n\n- Run `npm test` before reporting.\n");
 		const next = beforeAgentStart();
 		await api.fire("before_agent_start", next);
 		assert.match(next.systemPromptOptions.sections[THREAD_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
@@ -83,7 +83,7 @@ describe("crew module", () => {
 		assert.match(rules, /drive\/CREW\.md/);
 	});
 
-	it("leaves <crew_task> out while the task is still a message, so it is not sent twice", async () => {
+	it("leaves <thread_task> out while the task is still a message, so it is not sent twice", async () => {
 		const task = "Find why the e2e login test flakes and fix it.";
 		// The first run: the task is the prompt.
 		const first = { ...beforeAgentStart(), prompt: task };
@@ -108,7 +108,7 @@ describe("crew module", () => {
 
 	it("drops the skills pi.threadExcludeSkills names from the prompt", async () => {
 		const { config } = resolveConfig({ pi: { threadExcludeSkills: ["effect*", "web-perf"] } });
-		// SAFETY: the crew module only calls `request`; config.get answers from the config above.
+		// SAFETY: the thread module only calls `request`; config.get answers from the config above.
 		const stub = {
 			request: async (method: string, params: unknown) =>
 				method === "config.get" ? { config } : client.request(method as never, params as never),
@@ -157,7 +157,7 @@ describe("crew module", () => {
 	it("report writes a file in the Drive's reports/ through helmd", async () => {
 		// helmd does not wake the agent for a report file; it lists the path in the next report.
 		const description = api.tools.get("report")?.description ?? "";
-		assert.match(description, /lists the file's path under the report your captain gets when your turn ends/);
+		assert.match(description, /lists the file's path under the report your agent gets when your turn ends/);
 		assert.doesNotMatch(description, /is notified/);
 		const { text } = await runTool(api.tools, "report", { title: "Flake root cause", body: "The fixture races." });
 		const call = helm.calls.at(-1);
@@ -169,8 +169,8 @@ describe("crew module", () => {
 		assert.match(readFileSync(path, "utf8"), /The fixture races/);
 	});
 
-	it("ask_captain sets the thread to needs_input", async () => {
-		const { text } = await runTool(api.tools, "ask_captain", { question: "Delete the old fixture?" });
+	it("ask_agent sets the thread to needs_input", async () => {
+		const { text } = await runTool(api.tools, "ask_agent", { question: "Delete the old fixture?" });
 		assert.deepEqual(helm.calls.at(-1)?.params, { question: "Delete the old fixture?", threadId: "board-1" });
 		assert.match(text, /End your turn now/);
 		const { thread } = await client.request("thread.get", {});
@@ -178,7 +178,7 @@ describe("crew module", () => {
 		assert.equal(thread.needs, "Delete the old fixture?");
 	});
 
-	it("a crew connection cannot start threads (helmd enforces the role table)", async () => {
+	it("a thread connection cannot start threads (helmd enforces the role table)", async () => {
 		await assert.rejects(
 			client.request("thread.start", { name: "x", task: "y" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,

@@ -1,6 +1,6 @@
 /**
- * Crew model allowlist (src/protocol/crew-models.ts): agents pick a crew thread's model and
- * thinking within the user's list; tasks carry the choice into crew_start; reports and finished
+ * Thread model allowlist (src/protocol/crew-models.ts): agents pick a thread's model and
+ * thinking within the user's list; tasks carry the choice into thread_start; reports and finished
  * tasks show what a thread ran on and spent.
  */
 
@@ -52,7 +52,7 @@ describe("crew models: pure helpers", () => {
 		assert.equal(custom.warnings.length, 2);
 	});
 
-	it("the effective list adds the kind models, and a captain's own list replaces the global one", () => {
+	it("the effective list adds the kind models, and an agent's own list replaces the global one", () => {
 		const global = [{ model: ref("x/cheap"), maxThinking: "low" as const, goodFor: "lookups" }];
 		const list = effectiveThreadModels({ threadModels: policy }, global);
 		assert.deepEqual(
@@ -76,7 +76,7 @@ describe("crew models: pure helpers", () => {
 		assert.equal(checkThreadChoice(list, ref("x/cheap"), "low").model.id, "cheap");
 		assert.throws(
 			() => checkThreadChoice(list, ref("x/other"), undefined),
-			/not on this captain's crew model list.*x\/cheap \(max thinking low\)/,
+			/not on this agent's thread model list.*x\/cheap \(max thinking low\)/,
 		);
 		assert.throws(
 			() => checkThreadChoice(list, ref("x/cheap"), "high"),
@@ -86,7 +86,7 @@ describe("crew models: pure helpers", () => {
 		assert.deepEqual(parseAllowSpec("openrouter/x:y"), { model: ref("openrouter/x:y") });
 	});
 
-	it("captain set turns --allow/--disallow/--allowed into the patch", () => {
+	it("agent set turns --allow/--disallow/--allowed into the patch", () => {
 		const { patch, models } = agentSettingsPatch({ allow: "x/a:low, x/b", disallow: "anthropic/claude-opus-5-5" });
 		assert.deepEqual(patch.threadAllowedAdd, [{ model: ref("x/a"), maxThinking: "low" }, { model: ref("x/b") }]);
 		assert.deepEqual(patch.threadAllowedRemove, [OPUS]);
@@ -106,7 +106,7 @@ describe("crew models: pure helpers", () => {
 	});
 });
 
-describe("supervisor: crew model allowlist", () => {
+describe("supervisor: thread model allowlist", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -146,11 +146,11 @@ describe("supervisor: crew model allowlist", () => {
 
 	const invalid = (pattern: RegExp) => (e: HelmError) => e.code === ErrorCode.InvalidParams && pattern.test(e.message);
 
-	it("crew_start: refuses a model off the list or thinking above its cap; caps the kind's default", async () => {
+	it("thread_start: refuses a model off the list or thinking above its cap; caps the kind's default", async () => {
 		await assert.rejects(
 			agent.request("thread.start", { name: "n", task: "t", model: ref("x/other") }),
 			invalid(
-				/not on this captain's crew model list.*Allowed: x\/cheap \(max thinking low\), anthropic\/claude-opus-5-5/,
+				/not on this agent's thread model list.*Allowed: x\/cheap \(max thinking low\), anthropic\/claude-opus-5-5/,
 			),
 		);
 		await assert.rejects(
@@ -174,7 +174,7 @@ describe("supervisor: crew model allowlist", () => {
 		assert.deepEqual(user.thread.model, ref("x/other"));
 	});
 
-	it("task_plan stores model and thinking, checks them, and crew_start taskId uses them", async () => {
+	it("task_plan stores model and thinking, checks them, and thread_start taskId uses them", async () => {
 		await assert.rejects(
 			agent.request("task.plan", { tasks: [{ title: "a", brief: "b", model: "x/other" }] }),
 			invalid(/tasks\[0\]: model x\/other is not on/),
@@ -206,8 +206,8 @@ describe("supervisor: crew model allowlist", () => {
 	it("reports say what the thread ran on; a done task records model, thinking, cost and status", async () => {
 		const started = await agent.request("thread.start", { name: "n", task: "t", model: ref("x/cheap") });
 		const id = started.thread.id;
-		await waitFor(() => agentTexts.find((t) => t.includes("[helm] Crew report")), 5000);
-		const report = agentTexts.find((t) => t.includes("[helm] Crew report")) ?? "";
+		await waitFor(() => agentTexts.find((t) => t.includes("[helm] Thread report")), 5000);
+		const report = agentTexts.find((t) => t.includes("[helm] Thread report")) ?? "";
 		assert.match(report, /Ran on: x\/cheap, thinking low, \d+ turns?, \$/);
 
 		const done = await agent.request("task.update", { taskId: id, status: "done", outcome: "ok" });
@@ -218,7 +218,7 @@ describe("supervisor: crew model allowlist", () => {
 		assert.equal(h!.ctx.store.getTask(id)?.run?.status, "done");
 	});
 
-	it("crew_send model moves a thread to a stronger model within the list", async () => {
+	it("thread_send model moves a thread to a stronger model within the list", async () => {
 		const started = await agent.request("thread.start", { name: "n", task: "t", model: ref("x/cheap") });
 		await waitFor(() => h!.ctx.store.getThread(started.thread.id)?.state === "idle", 5000);
 		await assert.rejects(

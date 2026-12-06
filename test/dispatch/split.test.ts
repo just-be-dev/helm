@@ -77,14 +77,14 @@ describe("split by mentions: what splits", () => {
 		assert.equal(partText("", "tag v2."), "tag v2.");
 	});
 
-	it("a segment runs to the next mention of a different captain; repeats of the same captain stay in it", () => {
+	it("a segment runs to the next mention of a different agent; repeats of the same agent stay in it", () => {
 		assert.deepEqual(parts(split("@helm fix it. @helm then test it. @ops deploy.")), [
 			["helm", "fix it. @helm then test it."],
 			["ops", "deploy."],
 		]);
 	});
 
-	it("two separate segments for one captain become one part", () => {
+	it("two separate segments for one agent become one part", () => {
 		assert.deepEqual(parts(split("@helm a. @cantrip b. @helm c.")), [
 			["helm", "a.\n\nc."],
 			["cantrip", "b."],
@@ -98,7 +98,7 @@ describe("split by mentions: what splits", () => {
 		]);
 	});
 
-	it("matches captains like an address: alias, slug, a word of the name, trailing punctuation", () => {
+	it("matches agents like an address: alias, slug, a word of the name, trailing punctuation", () => {
 		assert.deepEqual(parts(split("@o: restart. @warp-agent, rebuild.")), [
 			["ops", "restart."],
 			["warp-agent", "rebuild."],
@@ -109,7 +109,7 @@ describe("split by mentions: what splits", () => {
 		]);
 	});
 
-	it("unknown names are new captains (created as for a leading @name)", () => {
+	it("unknown names are new agents (created as for a leading @name)", () => {
 		assert.deepEqual(parts(split("@helm fix it. @newbie start the docs.")), [
 			["helm", "fix it."],
 			["new:newbie", "start the docs."],
@@ -139,7 +139,7 @@ describe("split by mentions: what splits", () => {
 });
 
 describe("split by mentions: what does not split", () => {
-	it("one captain, or none", () => {
+	it("one agent, or none", () => {
 		assert.equal(split("@helm fix the wrap. Then test it."), undefined);
 		assert.equal(split("@helm fix it.\n@helm test it."), undefined);
 		assert.equal(split("fix the modal wrap"), undefined);
@@ -168,7 +168,7 @@ describe("split by mentions: what does not split", () => {
 		assert.equal(split("@helm fix it. @ops"), undefined);
 	});
 
-	it("a name that fits several captains cancels the split (the address asks instead)", () => {
+	it("a name that fits several agents cancels the split (the address asks instead)", () => {
 		assert.equal(split("@warp fix it. @helm review."), undefined);
 	});
 
@@ -210,7 +210,7 @@ describe("router: split decisions", () => {
 		assert.equal(d.action === "route" && d.text, "fix it and ask @cantrip later");
 	});
 
-	it("auto-split: two captains at or above splitMinScore escalate with reason split", () => {
+	it("auto-split: two agents at or above splitMinScore escalate with reason split", () => {
 		const d = decideRoute({
 			text: "x",
 			agents,
@@ -229,7 +229,7 @@ describe("router: split decisions", () => {
 		assert.deepEqual(three.action === "escalate" && three.candidates, ["helm", "cantrip", "ops"]);
 	});
 
-	it("auto-split: one captain above, or the second below the floor, is not a split", () => {
+	it("auto-split: one agent above, or the second below the floor, is not a split", () => {
 		const one = decideRoute({
 			text: "x",
 			agents,
@@ -243,7 +243,7 @@ describe("router: split decisions", () => {
 			scores: scores({ "agent-helm": 0.4, unclear: 0.35, ops: 0.25 }),
 			config,
 		});
-		assert.equal(notAgents.action === "escalate" && notAgents.reason, "low-confidence", "unclear is no captain");
+		assert.equal(notAgents.action === "escalate" && notAgents.reason, "low-confidence", "unclear is no agent");
 	});
 
 	it("auto-split: a confident route stays a route (no extra model call)", () => {
@@ -256,7 +256,7 @@ describe("router: split decisions", () => {
 		assert.equal(d.action, "route");
 	});
 
-	it("auto-split: a top label of unclear or helm with two captains above the floor is still a split", () => {
+	it("auto-split: a top label of unclear or helm with two agents above the floor is still a split", () => {
 		const d = decideRoute({
 			text: "x",
 			agents,
@@ -276,18 +276,18 @@ describe("router: split decisions", () => {
 });
 
 describe("split framing", () => {
-	it("names the other captains, the part, and the whole message", () => {
+	it("names the other agents, the part, and the whole message", () => {
 		assert.equal(
 			frameSplitPart({
 				part: "fix the modal wrap.",
 				message: "@helm fix the modal wrap. @cantrip bump.",
 				others: ["cantrip"],
 			}),
-			"You were addressed in a message that also went to cantrip. Do only your part; that captain handles the rest.\n\nYour part:\nfix the modal wrap.\n\nFull message, for context:\n@helm fix the modal wrap. @cantrip bump.",
+			"You were addressed in a message that also went to cantrip. Do only your part; that agent handles the rest.\n\nYour part:\nfix the modal wrap.\n\nFull message, for context:\n@helm fix the modal wrap. @cantrip bump.",
 		);
 		assert.match(
 			frameSplitPart({ part: "a", message: "m", others: ["Ops", "cantrip", "Ops", "Docs"] }),
-			/^You were addressed in a message that also went to Ops, cantrip and Docs\. Do only your part; those captains handle the rest\./u,
+			/^You were addressed in a message that also went to Ops, cantrip and Docs\. Do only your part; those agents handle the rest\./u,
 		);
 		assert.match(
 			frameSplitPart({ part: "a", message: "m", others: [] }),

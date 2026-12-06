@@ -111,7 +111,7 @@ export interface AgentMessageEvent extends Schema.Schema.Type<typeof AgentMessag
 
 /**
  * An open question (DESIGN.md "Open questions"): a user message whose reply deferred the answer
- * (the agent started or messaged crew in that turn), until the agent answers it.
+ * (the agent started or messaged threads in that turn), until the agent answers it.
  */
 export const ReplyQuestion = MutableStruct({
 	/** The user message it is about (`agent.message.messageId`, Dispatch's `helm-routed` id). */
@@ -122,7 +122,7 @@ export const ReplyQuestion = MutableStruct({
 	text: Schema.String,
 	/** When the user asked (ISO 8601). */
 	askedAt: Schema.String,
-	/** The crew threads the answer waits on (started or messaged while it was open). */
+	/** The threads the answer waits on (started or messaged while it was open). */
 	threadIds: Schema.mutable(Schema.Array(Schema.String)),
 	/** `answered`: the reply that deferred it, truncated. */
 	ack: Schema.optionalKey(Schema.String),
@@ -157,14 +157,14 @@ export const AgentReplyEvent = MutableStruct({
 	error: Schema.optionalKey(Schema.String),
 	/**
 	 * The reply opened a question (it answered a user message and deferred: the agent started or
-	 * messaged crew in the turn) or answers one (a later turn, typically on a crew report).
+	 * messaged threads in the turn) or answers one (a later turn, typically on a thread report).
 	 */
 	question: Schema.optionalKey(ReplyQuestion),
 }).annotate({ identifier: "AgentReplyEvent" });
 
 /**
  * An open question closed without a reply that answers it: answered by a reply to a newer user
- * message (`answered`), superseded by a newer question answered directly while none of its crew
+ * message (`answered`), superseded by a newer question answered directly while none of its threads
  * threads still works (`superseded`), or left open too long (`expired`).
  */
 export const QuestionClosedEvent = MutableStruct({
@@ -215,7 +215,7 @@ export const ThreadStateEvent = MutableStruct({
 }).annotate({ identifier: "ThreadStateEvent" });
 export interface ThreadStateEvent extends Schema.Schema.Type<typeof ThreadStateEvent> {}
 
-/** Any thread's turn settled (agent or crew). For agents, `agent.reply` follows. */
+/** Any thread's turn settled (agent or thread). For agents, `agent.reply` follows. */
 export const ThreadReplyEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.reply"),

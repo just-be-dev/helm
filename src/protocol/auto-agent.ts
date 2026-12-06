@@ -33,7 +33,7 @@ export function autoAgentName(ref: string): string | undefined {
 /**
  * The placeholder purpose of an agent created on demand. It says so, so the agent asks the user
  * what it owns, and quotes the first message: the router's best signal until the user sets a real
- * purpose (`helm_captain_update` from Dispatch).
+ * purpose (`helm_agent_update` from Dispatch).
  */
 export function autoAgentPurpose(name: string, firstMessage?: string): string {
 	const text = firstMessage?.replace(/\s+/gu, " ").trim() ?? "";
@@ -57,7 +57,7 @@ export function autoAgentParams(
 	message?: { text: string; messageId?: string; images?: ImageAttachment[] },
 ): AgentCreateParams & { name: string } {
 	const name = autoAgentName(ref);
-	if (!name) throw new Error(`"${ref}" is not a captain name`);
+	if (!name) throw new Error(`"${ref}" is not an agent name`);
 	const text = message?.text.trim() ?? "";
 	const images = message?.images ?? [];
 	const params: AgentCreateParams = { name, purpose: autoAgentPurpose(name, text) };

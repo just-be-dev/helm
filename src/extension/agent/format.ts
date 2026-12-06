@@ -58,11 +58,11 @@ export function formatThreadLine(thread: Thread): string {
 }
 
 export function formatThreadList(threads: Thread[]): string {
-	if (threads.length === 0) return "No crew threads.";
-	return `${threads.length} crew thread${threads.length === 1 ? "" : "s"}:\n${threads.map(formatThreadLine).join("\n")}`;
+	if (threads.length === 0) return "No threads.";
+	return `${threads.length} thread${threads.length === 1 ? "" : "s"}:\n${threads.map(formatThreadLine).join("\n")}`;
 }
 
-/** Full detail of one thread (crew_read, crew_start). */
+/** Full detail of one thread (thread_read, thread_start). */
 export function formatThreadDetail(thread: Thread): string {
 	const lines = [
 		`${thread.id} "${thread.name}" (${thread.role})`,
@@ -138,7 +138,7 @@ export function formatDigest(digest: Digest): string {
 /**
  * One line on a digest's lists after a change: the item counts, and the needs-you items the user
  * answered (they wait for you). The digest tools return this instead of the whole digest, which
- * captain_digest shows.
+ * agent_digest shows.
  */
 export function formatDigestCounts(digest: Digest): string {
 	const answered = digest.needsYou.filter((item) => item.answer).map((item) => item.id);
@@ -176,7 +176,7 @@ export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): st
 		...(info.digest.deployments?.length
 			? [`    live at: ${info.digest.deployments.map((d) => (d.label ? `${d.label} ${d.url}` : d.url)).join(" · ")}`]
 			: []),
-		`    crew: ${info.threadCounts.total} threads, ${info.threadCounts.running} running, ${info.threadCounts.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
+		`    threads: ${info.threadCounts.total} threads, ${info.threadCounts.running} running, ${info.threadCounts.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
 	].join("\n");
 }
 

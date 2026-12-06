@@ -1,5 +1,5 @@
 /**
- * Git worktrees for crew threads: branch `helm/<agent>/<thread-slug>` from the base branch, in
+ * Git worktrees for threads: branch `helm/<agent>/<thread-slug>` from the base branch, in
  * `~/.helm/worktrees/<agent>/<thread-slug>`. Worktrees are kept when a thread is archived
  * unless removal is asked for, and removal never deletes the branch (the work stays reachable).
  */

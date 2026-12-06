@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
-import { ENV } from "../protocol/env.ts";
+import { ENV, LEGACY_ENV } from "../protocol/env.ts";
 
 export interface FoundPi {
 	path: string;
@@ -135,6 +135,6 @@ export async function piVersion(pi: string, env: NodeJS.ProcessEnv): Promise<str
  */
 export function piEnv(env: NodeJS.ProcessEnv, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = { ...env };
-	for (const name of [ENV.role, ENV.threadId, ENV.agentId, ENV.token]) delete out[name];
+	for (const name of [ENV.role, ENV.threadId, ENV.agentId, LEGACY_ENV.agentId, ENV.token]) delete out[name];
 	return { ...out, ...extra };
 }

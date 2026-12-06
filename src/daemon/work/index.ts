@@ -353,7 +353,7 @@ export class RecentWork {
 		return result;
 	}
 
-	/** Spend of the entry's crew threads (their whole usage, from the thread records). */
+	/** Spend of the entry's threads (their whole usage, from the thread records). */
 	private costOf(entry: WorkEntry): number | undefined {
 		let total = 0;
 		let any = false;
@@ -403,10 +403,12 @@ export function contextOf(entry: WorkEntry, log: ReadonlyMap<string, WorkLogEntr
 		.sort((a, b) => a.seq - b.seq);
 	const context: WorkContext = {
 		asks: items.filter((e) => e.kind === "ask" || e.kind === "answer" || e.kind === "schedule"),
-		briefs: items.filter((e) => e.kind === "crew_start"),
+		briefs: items.filter((e) => e.kind === "thread_start"),
 		decisions: items.filter((e) => e.kind === "needs_you" || e.kind === "resolved"),
 	};
-	const latest = [...items].reverse().find((e) => e.kind === "crew_report" || e.kind === "reply" || e.kind === "done");
+	const latest = [...items]
+		.reverse()
+		.find((e) => e.kind === "thread_report" || e.kind === "reply" || e.kind === "done");
 	if (latest) context.latest = latest;
 	return context;
 }
@@ -414,15 +416,15 @@ export function contextOf(entry: WorkEntry, log: ReadonlyMap<string, WorkLogEntr
 /** The agent a call may read: its own for an agent connection, any for the user's clients. */
 function readableAgent(ctx: DaemonContext, h: HandlerContext, agentId: string | undefined): Agent {
 	if (agentId !== undefined && typeof agentId !== "string") throw invalidParams("agentId must be a string");
-	if (h.conn.role === "thread") throw forbidden("crew threads may not read a captain's recent work");
+	if (h.conn.role === "thread") throw forbidden("threads may not read an agent's recent work");
 	if (h.conn.role === "agent") {
 		if (agentId !== undefined && agentId !== h.conn.agentId)
-			throw forbidden("a captain may only read its own recent work");
+			throw forbidden("an agent may only read its own recent work");
 		agentId = h.conn.agentId;
 	}
 	if (!agentId) throw invalidParams("agentId is required");
 	const agent = ctx.store.getAgent(agentId);
-	if (!agent) throw notFound(`captain ${agentId}`);
+	if (!agent) throw notFound(`agent ${agentId}`);
 	return agent;
 }
 

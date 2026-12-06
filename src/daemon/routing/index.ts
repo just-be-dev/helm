@@ -165,7 +165,7 @@ export class Router {
 			// Nothing to choose from: the caller creates an agent (today: the Dispatch model).
 			record.target = ROUTE_HELM;
 			record.modelTarget = ROUTE_HELM;
-			record.why = "no captains";
+			record.why = "no agents";
 		} else {
 			try {
 				const answer = await this.call(prompt, model, config.router.suggestTimeoutMs);

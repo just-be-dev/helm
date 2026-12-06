@@ -4,12 +4,12 @@
  * Conventions:
  * - For a `agent` or `crew` connection, an omitted `agentId` / `threadId` means "my own"
  *   (taken from `hello`). `dispatch` and `cli` connections must pass them.
- * - A `agent` connection may only change its own agent and act on its own crew threads; a
+ * - A `agent` connection may only change its own agent and act on its own threads; a
  *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
  *   the role table in `METHOD_ROLES`. Exception: agents may READ every agent through
- *   `agent.list`, `agent.get`, and `digest.get` (the `captain_list`/`captain_digest` tools);
- *   crew may read its own agent with `agent.get` and `digest.get`.
- * - `events.subscribe` from an agent or crew connection is limited to its own agent's events
+ *   `agent.list`, `agent.get`, and `digest.get` (the `agent_list`/`agent_digest` tools);
+ *   a thread may read its own agent with `agent.get` and `digest.get`.
+ * - `events.subscribe` from an agent or thread connection is limited to its own agent's events
  *   (plus events without a agentId).
  * - Routing log ownership: Dispatch (WP3) writes every routing decision with `routing.log`;
  *   `agent.send` never writes routing.jsonl (its `route` is only echoed for display). An
@@ -175,7 +175,7 @@ export { PendingRestart };
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
 /**
- * 2 since the captains → agents rename; helmd still serves v1 clients through the adapter in
+ * 2 since the agents → agents rename; helmd still serves v1 clients through the adapter in
  * src/protocol/legacy.ts (until stage 7 of docs/design/agents-rename.md).
  */
 export const PROTOCOL_VERSION = 2;
@@ -417,7 +417,7 @@ export const AgentInfo = MutableStruct({
 	/** The agent's own thread. */
 	thread: Thread,
 	digest: Digest,
-	/** Counts of the agent's crew threads. */
+	/** Counts of the agent's threads. */
 	threadCounts: MutableStruct({
 		total: Schema.Finite,
 		running: Schema.Finite,
@@ -436,10 +436,10 @@ export const AgentGetParams = MutableStruct({
 export interface AgentGetParams extends Schema.Schema.Type<typeof AgentGetParams> {}
 export const AgentGetResult = MutableStruct({
 	...AgentInfo.fields,
-	/** Crew threads, archived excluded. */
+	/** Threads, archived excluded. */
 	workThreads: Schema.mutable(Schema.Array(Thread)),
 	drivePath: Schema.String,
-	/** The models its crew may run on: its allowlist with the kind models (absent from older helmd). */
+	/** The models its threads may run on: its allowlist with the kind models (absent from older helmd). */
 	threadChoices: Schema.optionalKey(Schema.mutable(Schema.Array(AllowedThreadModel))),
 }).annotate({ identifier: "AgentGetResult" });
 export interface AgentGetResult extends Schema.Schema.Type<typeof AgentGetResult> {}
@@ -455,7 +455,7 @@ export const AgentUpdateParams = MutableStruct({
 		model: Schema.optionalKey(ModelRef),
 		thinking: Schema.optionalKey(ThinkingLevel),
 		threadModels: Schema.optionalKey(MutableStruct(Struct.map(ThreadModelPolicy.fields, Schema.optionalKey))),
-		/** Replace the agent's crew model allowlist; `null` returns to config's `models.threadAllowed`. */
+		/** Replace the agent's thread model allowlist; `null` returns to config's `models.threadAllowed`. */
 		threadAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ThreadModelChoice)))),
 		/** Add (or replace, by model) entries of the allowlist (the agent's own, else a copy of the global one). */
 		threadAllowedAdd: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadModelChoice))),
@@ -515,7 +515,7 @@ export interface AgentUnarchiveResult extends Schema.Schema.Type<typeof AgentUna
 
 export const AgentDeleteParams = MutableStruct({
 	agentId: Schema.String,
-	/** Also remove the crew worktrees. Default false. */
+	/** Also remove the thread worktrees. Default false. */
 	removeWorktrees: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "AgentDeleteParams" });
 export interface AgentDeleteParams extends Schema.Schema.Type<typeof AgentDeleteParams> {}
@@ -589,7 +589,7 @@ export const ThreadStartParams = MutableStruct({
 	name: Schema.optionalKey(Schema.String),
 	/** The brief. Required unless `taskId` is given (then the task's brief). */
 	task: Schema.optionalKey(Schema.String),
-	/** Picks the model from the agent's crew policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
+	/** Picks the model from the agent's thread model policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
 	kind: Schema.optionalKey(ThreadKind),
 	model: Schema.optionalKey(ModelRef),
 	thinking: Schema.optionalKey(ThinkingLevel),
@@ -679,8 +679,8 @@ export const ThreadSendParams = MutableStruct({
 	threadId: Schema.String,
 	text: Schema.String,
 	/**
-	 * Crew only: run on this model (and/or `thinking`) from the next run on, e.g. to retry a task a
-	 * cheaper model got stuck on. Checked against the agent's crew model allowlist.
+	 * Threads only: run on this model (and/or `thinking`) from the next run on, e.g. to retry a task a
+	 * cheaper model got stuck on. Checked against the agent's thread model allowlist.
 	 */
 	model: Schema.optionalKey(Schema.Union([ModelRef, Schema.String])),
 	thinking: Schema.optionalKey(ThinkingLevel),
@@ -715,7 +715,7 @@ export const ThreadArchiveResult = MutableStruct({
 export interface ThreadArchiveResult extends Schema.Schema.Type<typeof ThreadArchiveResult> {}
 
 /**
- * Crew worktrees (WP9). `worktree.list` describes the git worktree of every crew thread that has
+ * Thread worktrees (WP9). `worktree.list` describes the git worktree of every thread that has
  * one, also of archived threads; `worktree.remove` removes a finished one. Finished: the thread
  * is archived, or it is not running and its branch is merged and its worktree has no changes (it
  * is then archived as part of the removal). The worktree is removed without `--force`, so git
@@ -774,7 +774,7 @@ export interface WorktreeRemoveResult extends Schema.Schema.Type<typeof Worktree
  * Hand a thread's session file to another program, e.g. `helm open <thread>`: helmd stops the
  * thread's Pi process (aborting a run unless `waitForTurn`), sets state `stopped` and
  * `Thread.heldBy`, and starts no child for it until `thread.reclaim`. Messages delivered
- * meanwhile (crew reports, `crew_send`) wait with outcome `waiting`.
+ * meanwhile (thread reports, `thread_send`) wait with outcome `waiting`.
  */
 export const ThreadReleaseParams = MutableStruct({
 	threadId: Schema.String,
@@ -784,7 +784,7 @@ export const ThreadReleaseParams = MutableStruct({
 	waitForTurn: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Return the thread's token (WP7), so the process that opens the session can load the Helm
-	 * extension in the thread's role (agent or crew tools). Only the CLI may ask.
+	 * extension in the thread's role (agent or thread tools). Only the CLI may ask.
 	 */
 	withToken: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ThreadReleaseParams" });
@@ -818,7 +818,7 @@ export interface ThreadReclaimResult extends Schema.Schema.Type<typeof ThreadRec
 // ---------------------------------------------------------------- crew-only
 
 export const ThreadReportParams = MutableStruct({
-	/** Implied for a crew connection. */
+	/** Implied for a thread connection. */
 	threadId: Schema.optionalKey(Schema.String),
 	title: Schema.String,
 	/** Markdown body. */
@@ -1015,7 +1015,7 @@ export const CommandProposeParams = MutableStruct({
 	shareOutput: Schema.optionalKey(Schema.Boolean),
 	/** The interpreter. Default `zsh`. */
 	shell: Schema.optionalKey(CommandShell),
-	/** cli only: the thread that proposes (agents and crew always propose as themselves). */
+	/** cli only: the thread that proposes (agents and threads always propose as themselves). */
 	threadId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "CommandProposeParams" });
 export interface CommandProposeParams extends Schema.Schema.Type<typeof CommandProposeParams> {}
@@ -1675,7 +1675,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	"agent.create": USER,
 	"agent.list": USER_AGENT,
-	// Crew may read only its own agent (the handler scopes it); the crew module reads it each run.
+	// A thread may read only its own agent (the handler scopes it); the thread module reads it each run.
 	"agent.get": ALL,
 	"agent.update": USER,
 	"agent.rename": USER,
@@ -1763,7 +1763,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
 	// Live activity of running threads (Dispatch's activity widget, the app's strip). The user's
-	// views only: agents read their crew with crew_read.
+	// views only: agents read their threads with thread_read.
 	"activity.get": USER,
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
@@ -1773,7 +1773,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"usage.limits": USER,
 	// The models an agent's profile can use (Pi's registry), for the app's model dropdowns.
 	"models.list": USER,
-	// Searchable history (docs/design/history.md). Handlers scope it: crew to their own agent,
+	// Searchable history (docs/design/history.md). Handlers scope it: threads to their own agent,
 	// agents to their own by default and others read-only, the user's views to every agent.
 	"history.search": ALL,
 	"history.read": ALL,
@@ -1781,11 +1781,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"history.rebuild": USER,
 	// An agent's rolling summary of recent work (the app's agent pane, `helm agent recent`,
 	// Dispatch's /recent). The user's views, and the agent itself (its own only: memory after a
-	// compaction). Never crew.
+	// compaction). Never threads.
 	"work.recent": USER_AGENT,
 	"work.summarize": USER_AGENT,
 	// Tasks (docs/design/tasks.md): an agent plans and updates its own; the user reads all and may
-	// cancel or edit. Never crew.
+	// cancel or edit. Never threads.
 	"task.plan": USER_AGENT,
 	"task.update": USER_AGENT,
 	"task.list": USER_AGENT,

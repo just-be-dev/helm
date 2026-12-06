@@ -101,7 +101,7 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 		if (ALLOWED.has(event.toolName)) return undefined;
 		return {
 			block: true,
-			reason: `Helm's dispatch may only read files and use the helm_* tools; ${event.toolName} is not available here. Route project work to a captain.`,
+			reason: `Helm's dispatch may only read files and use the helm_* tools; ${event.toolName} is not available here. Route project work to an agent.`,
 		};
 	});
 
@@ -113,7 +113,7 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 		if (event.reason !== "new" || !ctx.hasUI) return undefined;
 		const ok = await ctx.ui.confirm(
 			"Start a new Dispatch thread?",
-			"Dispatch is one thread. A new one becomes the thread `helm` opens from now on; captains keep working and their open questions are listed again, but this conversation leaves the view. (/compact shortens this thread instead.)",
+			"Dispatch is one thread. A new one becomes the thread `helm` opens from now on; agents keep working and their open questions are listed again, but this conversation leaves the view. (/compact shortens this thread instead.)",
 		);
 		return ok ? undefined : { cancel: true };
 	});

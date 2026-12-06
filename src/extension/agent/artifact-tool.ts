@@ -16,7 +16,7 @@ export function artifactPublish(ctx: { client: ClientSource }) {
 		label: "Publish artifact",
 		description: `Publish something for the user to look at: a document (markdown), a diagram (mermaid or svg), an image (png, jpeg, gif, webp) or an HTML page. The Helm app shows it in a panel and keeps every version; publishing again with the same id adds a version.
 
-Use it for a deliverable the user should read or see (a design doc, a plan, an architecture diagram, a chart, a screenshot); use report (crew) or your final message for notes about your own work. HTML pages cannot load anything from the network: put styles, scripts and images inline.
+Use it for a deliverable the user should read or see (a design doc, a plan, an architecture diagram, a chart, a screenshot); use report (in a thread) or your final message for notes about your own work. HTML pages cannot load anything from the network: put styles, scripts and images inline.
 
 A markdown document can ask the user to decide something in place: a decision block, which the app draws as a card the user answers (their answers come back to you in one message, with their comments).
 

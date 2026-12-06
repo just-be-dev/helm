@@ -95,7 +95,7 @@ export class Scheduler {
 		const others = schedules.filter((s) => s.enabled && s.id !== schedule.id).length;
 		if (schedule.enabled && others >= MAX_ENABLED_SCHEDULES) {
 			throw invalidParams(
-				`a captain may have at most ${MAX_ENABLED_SCHEDULES} enabled schedules (it has ${others}); cancel or disable one first, or fold several tasks into one schedule`,
+				`an agent may have at most ${MAX_ENABLED_SCHEDULES} enabled schedules (it has ${others}); cancel or disable one first, or fold several tasks into one schedule`,
 			);
 		}
 		const next = initialNextRun(spec, now, new Date(schedule.createdAt));

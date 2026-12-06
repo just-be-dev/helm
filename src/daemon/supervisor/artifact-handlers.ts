@@ -1,6 +1,6 @@
 /**
  * `artifact.*` and `output.*` (docs/DESIGN.md "Artifacts"): published artifacts and the files a
- * agent's threads produced. Part of the supervisor plugin because a crew thread's artifacts are
+ * agent's threads produced. Part of the supervisor plugin because a thread's artifacts are
  * listed in its next report to the agent.
  */
 
@@ -110,16 +110,15 @@ export function registerArtifactHandlers(
 
 	const agentOrThrow = (id: string): Agent => {
 		const agent = store.getAgent(id);
-		if (!agent) throw notFound(`captain ${id}`);
+		if (!agent) throw notFound(`agent ${id}`);
 		return agent;
 	};
 
-	/** The caller's own agent (agent, crew), or the named one (cli, dispatch). */
+	/** The caller's own agent (agent, thread), or the named one (cli, dispatch). */
 	const readable = (h: HandlerContext, agentId: string | undefined): Agent => {
 		const { role } = h.conn;
 		if (role === "agent" || role === "thread") {
-			if (agentId !== undefined && agentId !== h.conn.agentId)
-				throw forbidden(`a ${role} may only read its own captain`);
+			if (agentId !== undefined && agentId !== h.conn.agentId) throw forbidden(`a ${role} may only read its own agent`);
 			return agentOrThrow(h.conn.agentId as string);
 		}
 		if (typeof agentId !== "string" || !agentId) throw invalidParams("agentId is required");
@@ -131,7 +130,7 @@ export function registerArtifactHandlers(
 		const { role } = h.conn;
 		if (role === "agent" || role === "thread") {
 			if (agentId !== undefined && agentId !== h.conn.agentId)
-				throw forbidden(`a ${role} may only publish for its own captain`);
+				throw forbidden(`a ${role} may only publish for its own agent`);
 			if (threadId !== undefined && threadId !== h.conn.threadId)
 				throw forbidden(`a ${role} may only act as its own thread`);
 			const thread = store.getThread(h.conn.threadId as string);
@@ -141,7 +140,7 @@ export function registerArtifactHandlers(
 		if (threadId) {
 			const thread = store.getThread(threadId);
 			if (!thread) throw notFound(`thread ${threadId}`);
-			if (agentId && thread.agentId !== agentId) throw invalidParams(`thread ${threadId} is not captain ${agentId}'s`);
+			if (agentId && thread.agentId !== agentId) throw invalidParams(`thread ${threadId} is not agent ${agentId}'s`);
 			return thread;
 		}
 		const agent = readable(h, agentId);

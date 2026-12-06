@@ -76,7 +76,7 @@ describe("HelmStore", () => {
 	});
 	afterEach(() => cleanup());
 
-	it("creates a captain with its Drive and template files, and reloads from disk", () => {
+	it("creates an agent with its Drive and template files, and reloads from disk", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
 		assert.equal(statSync(home).mode & 0o777, 0o700);
 		const agent = store.createAgent(makeAgent("board", { alias: "b" }));
@@ -167,7 +167,7 @@ describe("HelmStore", () => {
 		assert.match(readFileSync(store.agentPaths("zed").digestMd, "utf8"), /## Needs you\n\n- merge #41\?/);
 		const md = store.writeGlobalDigest();
 		assert.ok(md.indexOf("## Zed") < md.indexOf("## Alpha"), md);
-		assert.match(md, /2 captains · 0 running · 1 needs you/);
+		assert.match(md, /2 agents · 0 running · 1 needs you/);
 		assert.equal(readFileSync(store.paths.globalDigest, "utf8"), md);
 	});
 
@@ -194,7 +194,7 @@ describe("HelmStore", () => {
 			],
 			"a re-recorded id moves to the end with its new outcome",
 		);
-		assert.deepEqual(store.needsYouHistory("docs"), [], "per captain");
+		assert.deepEqual(store.needsYouHistory("docs"), [], "per agent");
 		assert.ok(existsSync(store.agentPaths("board").needsYouHistory));
 
 		// Bounded: the newest NEEDS_YOU_HISTORY_MAX stay.
@@ -335,7 +335,7 @@ describe("digest helpers", () => {
 			d.needsYou.map((i) => i.id),
 			["keep"],
 		);
-		assert.match(renderGlobalDigest([]), /0 captains/);
+		assert.match(renderGlobalDigest([]), /0 agents/);
 		assert.equal(slugify("Warp Agent — Codemode!"), "warp-agent-codemode");
 		assert.equal(slugify("!!!"), "x");
 	});

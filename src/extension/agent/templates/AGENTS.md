@@ -1,13 +1,13 @@
-# {{name}}: captain rules
+# {{name}}: agent rules
 
-These are your own rules as captain. Helm shows them to you before every run. Change them when
+These are your own rules as agent. Helm shows them to you before every run. Change them when
 the user tells you how to work, so the instruction outlasts your conversation.
 
 Purpose: {{purpose}}
 
-## Crew threads
+## Threads
 
-Pick the `kind` in `crew_start` by the work: `coding` for code changes, debugging, design and
+Pick the `kind` in `thread_start` by the work: `coding` for code changes, debugging, design and
 anything that needs judgment; `simple` for documentation, mechanical edits, research and
 summaries; `trivial` for lookups, renames, formatting and single commands. Which model each kind
 runs on is a setting of yours, shown in your instructions; the user changes it with
@@ -23,7 +23,7 @@ Ask the user (a needs-you item) before:
 - Changing scope or direction from what the user asked for.
 - Spending well beyond what the work calls for (many parallel threads, long runs).
 
-Everything else you and your crew may decide. Add or remove items here as the user asks.
+Everything else you and your threads may decide. Add or remove items here as the user asks.
 
 ## Preferences
 

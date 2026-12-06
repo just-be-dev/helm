@@ -277,14 +277,14 @@ describe("artifact comments: the message", () => {
 		);
 	});
 
-	it("says when the comments went to the captain instead", () => {
+	it("says when the comments went to the agent instead", () => {
 		const text = artifactCommentsMessage({
 			artifact,
 			comments: [{ version: 2, text: "x" }],
 			fallbackFrom: { id: "board-3", name: "Writer" },
 		});
 		assert.match(text, /^\[helm\] The user left a comment on/);
-		assert.match(text, /crew thread "Writer" \(board-3\), which is archived or gone, so the comments came to you/);
+		assert.match(text, /thread "Writer" \(board-3\), which is archived or gone, so the comments came to you/);
 	});
 
 	const quoted = {

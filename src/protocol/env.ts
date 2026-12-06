@@ -4,19 +4,20 @@
  */
 
 import * as Schema from "effect/Schema";
+import { upgradeRole } from "./legacy.ts";
 import { ExtensionRole, resolveRole } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const ENV = {
-	/** `dispatch`, `agent`, or `crew`. Unset: the extension registers nothing. */
+	/** `dispatch`, `agent`, or `thread`. Unset: the extension registers nothing. */
 	role: "HELM_ROLE",
 	/** State directory. Default `~/.helm`. */
 	home: "HELM_HOME",
 	/** Socket path override. Default `$HELM_HOME/run/helm.sock`. */
 	socket: "HELM_SOCKET",
-	/** Thread id of an agent or crew child. */
+	/** Thread id of an agent or thread child. */
 	threadId: "HELM_THREAD_ID",
-	/** Agent id of an agent or crew child. */
+	/** Agent id of an agent or thread child. */
 	agentId: "HELM_AGENT_ID",
 	/** Per-thread secret helmd gives each child; sent in `hello`. */
 	token: "HELM_TOKEN",
@@ -36,6 +37,11 @@ export const ENV = {
  */
 export const LEGACY_ENV = {
 	dispatchHosted: "HELM_BRIDGE_HOSTED",
+	/**
+	 * `HELM_AGENT_ID` before captains became agents. helmd sets both for one release, so a child
+	 * running older extension code still finds its agent; readers prefer the new name.
+	 */
+	agentId: "HELM_CAPTAIN_ID",
 } as const;
 
 /** Whether this process is the Dispatch helmd hosts for the Helm app (`HELM_DISPATCH_HOSTED`, or its legacy name). */
@@ -86,9 +92,12 @@ export const HelmEnv = MutableStruct({
 }).annotate({ identifier: "HelmEnv" });
 export interface HelmEnv extends Schema.Schema.Type<typeof HelmEnv> {}
 
-/** `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`. */
+/**
+ * `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`, and `captain` and
+ * `crew` (a child an older helmd started, still running across a reload) as `agent` and `thread`.
+ */
 export function parseExtensionRole(value: string | undefined): ExtensionRole | undefined {
-	const role = resolveRole(value);
+	const role = resolveRole(value === undefined ? undefined : upgradeRole(value));
 	return role === "dispatch" || role === "agent" || role === "thread" ? role : undefined;
 }
 
@@ -107,7 +116,7 @@ export function readHelmEnv(env: NodeJS.ProcessEnv = process.env): HelmEnv {
 	if (socket) result.socket = socket;
 	const threadId = get(ENV.threadId);
 	if (threadId) result.threadId = threadId;
-	const agentId = get(ENV.agentId);
+	const agentId = get(ENV.agentId) ?? get(LEGACY_ENV.agentId);
 	if (agentId) result.agentId = agentId;
 	const token = get(ENV.token);
 	if (token) result.token = token;

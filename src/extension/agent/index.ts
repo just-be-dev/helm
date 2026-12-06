@@ -1,8 +1,8 @@
 /**
  * Helm extension, agent module (WP5).
  *
- * - Agent tools (thread_*, task_*, digest_set, digest_done, answer_user, needs_you, schedule, captain_list,
- *   captain_digest), each a thin call to helmd (`tools.ts`), and `notes` (`notes.ts`), which
+ * - Agent tools (thread_*, task_*, digest_set, digest_done, answer_user, needs_you, schedule, agent_list,
+ *   agent_digest), each a thin call to helmd (`tools.ts`), and `notes` (`notes.ts`), which
  *   appends to and reads the Drive's NOTES.md directly.
  * - The system prompt addition (`prompt.ts`): added in `before_agent_start` as Pi prompt
  *   sections, rebuilt on every run from helmd's view of the agent and the Drive's AGENTS.md.
@@ -65,7 +65,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	const agentId = async (): Promise<string> => {
 		if (helm.env.agentId) return helm.env.agentId;
 		const self = (await helm.client()).hello.self;
-		if (!self) throw new Error("this process is not a Helm captain (no HELM_AGENT_ID and no hello self)");
+		if (!self) throw new Error("this process is not a Helm agent (no HELM_AGENT_ID and no hello self)");
 		return self.agent.id;
 	};
 
@@ -90,7 +90,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		const sections = event.systemPromptOptions.sections;
 		if (!self) {
 			sections[AGENT_SECTION] =
-				"You are a captain in Helm, but Helm's daemon could not be reached to say which one. Avoid project work, tell the user Helm is unavailable, and try again later.";
+				"You are an agent in Helm, but Helm's daemon could not be reached to say which one. Avoid project work, tell the user Helm is unavailable, and try again later.";
 			return undefined;
 		}
 		const registry = ctx.modelRegistry;

@@ -42,11 +42,11 @@ describe("activity: plain-language tool summaries", () => {
 	});
 
 	it("says what Helm's own tools do", () => {
-		assert.equal(describeTool("crew_start", { name: "Fix login" }), 'starting crew "Fix login"');
-		assert.equal(describeTool("crew_send", { threadId: "board-3" }), "messaging board-3");
-		assert.equal(describeTool("crew_read", { threadId: "board-3" }), "checking on board-3");
+		assert.equal(describeTool("thread_start", { name: "Fix login" }), 'starting thread "Fix login"');
+		assert.equal(describeTool("thread_send", { threadId: "board-3" }), "messaging board-3");
+		assert.equal(describeTool("thread_read", { threadId: "board-3" }), "checking on board-3");
 		assert.equal(describeTool("digest_set", {}), "updating its digest");
-		assert.equal(describeTool("ask_captain", { question: "?" }), "asking its captain");
+		assert.equal(describeTool("ask_agent", { question: "?" }), "asking its agent");
 		assert.equal(describeTool("report", { title: "Findings" }), "writing a report: Findings");
 	});
 
@@ -143,7 +143,7 @@ describe("activity: the tracker", () => {
 		assert.ok(last?.runEndedAt);
 	});
 
-	it("lists running and queued threads, captains first; parallel tools show the newest", () => {
+	it("lists running and queued threads, agents first; parallel tools show the newest", () => {
 		const store = fakeStore([
 			thread("board-3"),
 			thread("board-agent"),
@@ -163,7 +163,7 @@ describe("activity: the tracker", () => {
 				["board-3", "listing files"],
 			],
 		);
-		assert.equal(snap[0]?.name, "Board", "a captain's thread carries the captain's name");
+		assert.equal(snap[0]?.name, "Board", "an agent's thread carries the agent's name");
 		tracker.onChildEvent("board-3", pi({ type: "tool_execution_end", toolCallId: "b" }));
 		assert.equal(tracker.get("board-3")?.doing, "reading a file");
 	});

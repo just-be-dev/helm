@@ -12,14 +12,14 @@ import { ROUTE_UNCLEAR } from "../../protocol/model.ts";
 
 export const ROUTE_NEW = "new";
 
-export const ROUTE_SYSTEM_PROMPT = `You route the user's messages in Helm, a tool where several "captains" (long-running AI agents, each owning one area of work) work for one user. Decide which captain should receive the message.
+export const ROUTE_SYSTEM_PROMPT = `You route the user's messages in Helm, a tool where several "agents" (long-running AI agents, each owning one area of work) work for one user. Decide which agent should receive the message.
 
-Answer with JSON only, on one line, nothing else: {"route": "<captain id>", "why": "<few words>"} or {"route": "unclear", "why": "..."} or {"route": "new", "why": "..."}.
-- A captain id when the message is about that captain's area, or continues the conversation with it. Short replies ("yes", "go for it", "try again", "resume") almost always go to the captain the user was just talking to.
-- "new" only when the message clearly asks for work in an area no captain owns, or asks to create a captain.
-- "unclear" when it could fit several captains equally, or you would have to guess.
-- A captain's purpose may still name its first job; "now" and "recently done" say what it works on today.
-- A message sent from the Helm browser extension ends with "[browser]" lines: the page the user is on, and "Helm matched this page to captain <id>" when a captain's deployment URL or dev-server directory is that page. That match is strong evidence: route to it unless the message clearly concerns another captain's area.`;
+Answer with JSON only, on one line, nothing else: {"route": "<agent id>", "why": "<few words>"} or {"route": "unclear", "why": "..."} or {"route": "new", "why": "..."}.
+- An agent id when the message is about that agent's area, or continues the conversation with it. Short replies ("yes", "go for it", "try again", "resume") almost always go to the agent the user was just talking to.
+- "new" only when the message clearly asks for work in an area no agent owns, or asks to create an agent.
+- "unclear" when it could fit several agents equally, or you would have to guess.
+- An agent's purpose may still name its first job; "now" and "recently done" say what it works on today.
+- A message sent from the Helm browser extension ends with "[browser]" lines: the page the user is on, and "Helm matched this page to agent <id>" when an agent's deployment URL or dev-server directory is that page. That match is strong evidence: route to it unless the message clearly concerns another agent's area.`;
 
 export interface PromptAgent {
 	id: string;
@@ -98,7 +98,7 @@ export function buildRoutePrompt(input: RoutePromptInput): string {
 	}
 	if (input.agents.length === 0) lines.push("(none yet)");
 	if (input.corrections.length > 0) {
-		lines.push("\nMessages the user moved to another captain (learn from them):");
+		lines.push("\nMessages the user moved to another agent (learn from them):");
 		for (const c of input.corrections)
 			lines.push(`- "${excerpt(c.text, 160)}": ${c.fromAgentId ? `not ${c.fromAgentId}, ` : ""}${c.toAgentId}`);
 	}
@@ -147,6 +147,6 @@ export function parseRouteAnswer(
 	const agent =
 		agents.find((c) => c.id === route) ??
 		agents.find((c) => c.id.toLowerCase() === key || c.name.toLowerCase() === key || c.alias?.toLowerCase() === key);
-	if (!agent) return { ok: false, error: `unknown captain "${excerpt(route, 40)}"` };
+	if (!agent) return { ok: false, error: `unknown agent "${excerpt(route, 40)}"` };
 	return { ok: true, answer: withWhy({ route: agent.id }) };
 }

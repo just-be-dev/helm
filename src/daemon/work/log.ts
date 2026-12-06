@@ -57,6 +57,13 @@ function answerText(answer: { option?: string; text?: string } | undefined): str
 	return parts.length > 0 ? excerpt(parts.join(": "), WORK_TEXT_MAX.other) : undefined;
 }
 
+/** Work-log kinds from before crew threads became threads; read as the new kinds. */
+const LEGACY_WORK_KINDS: Readonly<Record<string, WorkLogEntry["kind"]>> = {
+	crew_start: "thread_start",
+	crew_report: "thread_report",
+	crew_end: "thread_end",
+};
+
 export class WorkLogExtractor {
 	private readonly digests = new Map<string, Digest>();
 	private readonly names = new Map<string, string>();
@@ -113,7 +120,7 @@ export class WorkLogExtractor {
 				text: excerpt(text, max),
 				...extra,
 			};
-			if (kind === "done" || kind === "reply" || kind === "crew_report" || kind === "resolved") {
+			if (kind === "done" || kind === "reply" || kind === "thread_report" || kind === "resolved") {
 				const commits = commitsIn(text);
 				if (commits.length > 0) entry.commits = commits;
 			}
@@ -143,19 +150,19 @@ export class WorkLogExtractor {
 			case "thread.created": {
 				this.names.set(event.thread.id, event.thread.name);
 				if (event.thread.role !== "thread") break;
-				add("crew_start", event.thread.task ?? event.thread.name, WORK_TEXT_MAX.brief, threadExtra(event.thread.id));
+				add("thread_start", event.thread.task ?? event.thread.name, WORK_TEXT_MAX.brief, threadExtra(event.thread.id));
 				break;
 			}
 			case "thread.reply": {
 				if (event.role !== "thread" || event.aborted || event.text.trim().length === 0) break;
 				const extra = threadExtra(event.threadId);
 				if (event.usage.costUsd > 0) extra.costUsd = event.usage.costUsd;
-				add("crew_report", event.text, WORK_TEXT_MAX.report, extra);
+				add("thread_report", event.text, WORK_TEXT_MAX.report, extra);
 				break;
 			}
 			case "thread.state": {
 				if (event.state !== "error" || event.prev === "error" || !this.isThread(event.threadId, agentId)) break;
-				add("crew_end", event.error ?? "failed", WORK_TEXT_MAX.other, {
+				add("thread_end", event.error ?? "failed", WORK_TEXT_MAX.other, {
 					...threadExtra(event.threadId),
 					outcome: "error",
 				});
@@ -164,7 +171,7 @@ export class WorkLogExtractor {
 			case "thread.archived": {
 				if (event.thread.role !== "thread") break;
 				this.names.set(event.thread.id, event.thread.name);
-				add("crew_end", event.thread.name, WORK_TEXT_MAX.other, {
+				add("thread_end", event.thread.name, WORK_TEXT_MAX.other, {
 					...threadExtra(event.thread.id),
 					outcome: "archived",
 				});
@@ -301,6 +308,9 @@ export class WorkLog {
 				let e = JSON.parse(line) as WorkLogEntry;
 				// Entries from before the agents rename name an agent's own thread `<id>-agent`.
 				if (LegacyIds.mayHold(line)) e = legacy.upgrade(e);
+				// and use the kinds `crew_start`, `crew_report`, `crew_end` (the log is append-only).
+				const kind = LEGACY_WORK_KINDS[e.kind as string];
+				if (kind) e = { ...e, kind };
 				if (typeof e.seq === "number" && typeof e.id === "string") entries.push(e);
 			} catch {
 				// A torn last line after a crash: skip it.

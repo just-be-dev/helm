@@ -40,7 +40,7 @@ export function frameSplitPart(input: FrameSplitInput): string {
 	const others = [...new Set(input.others)];
 	const head =
 		others.length > 0
-			? `You were addressed in a message that also went to ${list(others)}. Do only your part; ${others.length === 1 ? "that captain handles the rest" : "those captains handle the rest"}.`
-			: "You were addressed in a message that had parts for several captains. Do only your part.";
+			? `You were addressed in a message that also went to ${list(others)}. Do only your part; ${others.length === 1 ? "that agent handles the rest" : "those agents handle the rest"}.`
+			: "You were addressed in a message that had parts for several agents. Do only your part.";
 	return `${head}\n\nYour part:\n${input.part.trim()}\n\nFull message, for context:\n${input.message.trim()}`;
 }

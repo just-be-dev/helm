@@ -6514,9 +6514,9 @@
 				"answer",
 				"schedule",
 				"reply",
-				"crew_start",
-				"crew_report",
-				"crew_end",
+				"thread_start",
+				"thread_report",
+				"thread_end",
 				"needs_you",
 				"resolved",
 				"done"

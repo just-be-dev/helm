@@ -1,14 +1,14 @@
 /**
- * Helm extension, crew module (WP5).
+ * Helm extension, thread module (WP5).
  *
  * - On every run (`before_agent_start`), the system prompt gets: who this thread works for and
- *   that its final message is the agent's report (`helm_crew`), its original task
- *   (`crew_task`, only once a compaction dropped the first message that carries it, so it is not
- *   sent twice), and the agent's THREADS.md (`crew_rules`), re-read each time. Pi only sends a
+ *   that its final message is the agent's report (`helm_thread`), its original task
+ *   (`thread_task`, only once a compaction dropped the first message that carries it, so it is not
+ *   sent twice), and the agent's THREADS.md (`thread_rules`), re-read each time. Pi only sends a
  *   section again when it changed.
  * - Skills matching `pi.threadExcludeSkills` leave the prompt (tools: helmd passes
  *   `pi.threadExcludeTools` to Pi as `--exclude-tools`).
- * - Tools: `report` and `ask_captain` (`tools.ts`).
+ * - Tools: `report` and `ask_agent` (`tools.ts`).
  * - Background compaction (`../compaction/`). The sections above are part of the system prompt, which
  *   Pi keeps through a compaction, so the task and the rules survive it.
  *
@@ -57,7 +57,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		const self = await loadSelf(helm);
 		if (!self) {
 			sections[THREAD_SECTION] =
-				"You are a crew thread in Helm, but Helm's daemon could not be reached to say for whom. Do the task in your messages; your final message of each turn is the report your captain reads.";
+				"You are a thread in Helm, but Helm's daemon could not be reached to say for whom. Do the task in your messages; your final message of each turn is the report your agent reads.";
 			return;
 		}
 		sections[THREAD_SECTION] = buildThreadPrompt(self);

@@ -442,7 +442,7 @@ export class Digests {
 		const store = this.ctx.store;
 		if (agentId) {
 			const agent = store.getAgent(agentId);
-			if (!agent) throw notFound(`captain ${agentId}`);
+			if (!agent) throw notFound(`agent ${agentId}`);
 			return { agents: [store.agentDigest(agent)], markdown: store.readAgentDigestMarkdown(agentId) };
 		}
 		const agents = store.agentDigests();

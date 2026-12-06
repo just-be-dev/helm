@@ -1,11 +1,11 @@
 /**
  * Searchable history (docs/design/history.md): helmd keeps a full-text index of every agent's
- * and crew thread's Pi session (`$HELM_HOME/history.db`, see `src/daemon/history/`), so agents can
+ * and thread's Pi session (`$HELM_HOME/history.db`, see `src/daemon/history/`), so agents can
  * find what was said or done before a compaction or in another thread, then read the entries
  * around a hit.
  *
- * Scope: an agent searches its own agent (its session and all its crew threads) by default and
- * may search another agent, or all of them, read-only. A crew thread searches its own agent
+ * Scope: an agent searches its own agent (its session and all its threads) by default and
+ * may search another agent, or all of them, read-only. A thread searches its own agent
  * only. The user's connections (dispatch, cli) search every agent. Only Helm's own sessions are
  * indexed, never the user's other Pi sessions.
  */
@@ -29,9 +29,9 @@ export const HistorySearchParams = MutableStruct({
 	 * is retried with each word quoted. Empty: the newest entries that match the filters.
 	 */
 	query: Schema.String,
-	/** An agent id, or "all". Default: the caller's own agent (agent, crew); every agent (dispatch, cli). */
+	/** An agent id, or "all". Default: the caller's own agent (agent, thread); every agent (dispatch, cli). */
 	agentId: Schema.optionalKey(Schema.String),
-	/** Only this thread (a crew thread's id is its task's id). */
+	/** Only this thread (a thread's id is its task's id). */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Default: every kind but `summary`. */
 	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(HistoryKind))),

@@ -342,7 +342,7 @@ export function renderGlobalDigest(entries: AgentDigest[], now = new Date().toIS
 	const lines = [
 		"# Helm digest",
 		"",
-		`${sorted.length} captain${sorted.length === 1 ? "" : "s"} · ${running} running · ${needs} need${needs === 1 ? "s" : ""} you`,
+		`${sorted.length} agent${sorted.length === 1 ? "" : "s"} · ${running} running · ${needs} need${needs === 1 ? "s" : ""} you`,
 		"",
 	];
 	for (const entry of sorted) {

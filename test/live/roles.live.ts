@@ -5,7 +5,7 @@
  * 1. An agent child (HELM_ROLE=agent, the environment helmd gives children) against a helmd
  *    with test handlers: the agent prompt is in the session's system prompt and a tool call
  *    reaches helmd.
- * 2. A crew child: CREW.md is injected and ask_captain reaches helmd.
+ * 2. A thread child: THREADS.md is injected and ask_agent reaches helmd.
  * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one Dispatch session.
  */
 
@@ -63,49 +63,84 @@ async function ask(c: RpcPiChild, text: string): Promise<SettledRun> {
 }
 
 describe("WP5 roles against the real pi", () => {
-	it("captain: the prompt is injected and a tool call reaches helmd", async () => {
+	it("agent: the prompt is injected and a tool call reaches helmd", async () => {
 		const helm = await startTestHelm({ projectDir: "/work/board" });
 		const c = child(helm, "agent");
 		try {
 			await c.start();
 			const run = await ask(
 				c,
-				"Call the crew_list tool once. Then answer in one sentence: what is your purpose, and what is the path of your Drive?",
+				"Call the thread_list tool once. Then answer in one sentence: what is your purpose, and what is the path of your Drive?",
 			);
-			console.log("captain reply:", run.text);
+			console.log("agent reply:", run.text);
 			assert.equal(run.errorMessage, undefined);
 			const call = helm.calls.find((x) => x.method === "thread.list");
-			assert.ok(call, "crew_list reached helmd as thread.list");
+			assert.ok(call, "thread_list reached helmd as thread.list");
 			assert.equal(call.role, "agent");
 			assert.match(run.text, /inspector/i);
 			const session = readFileSync(c.options.sessionFile, "utf8");
-			assert.match(session, /<helm_captain>/);
-			assert.match(session, /<captain_rules>/);
+			assert.match(session, /<helm_agent>/);
+			assert.match(session, /<agent_rules>/);
 		} finally {
 			await c.stop();
 			await helm.stop();
 		}
 	});
 
-	it("crew: CREW.md is injected and ask_captain reaches helmd", async () => {
+	it("agent: a resumed pre-rename session (old role, env and tool names) still works with the new tools", async () => {
+		const helm = await startTestHelm({ projectDir: "/work/board" });
+		const first = child(helm, "agent");
+		try {
+			await first.start();
+			await ask(first, "Call the thread_list tool once. Then answer in one short sentence.");
+		} finally {
+			await first.stop();
+		}
+		// Make the session look like one from before the rename: the old tool name in its history.
+		const file = first.options.sessionFile;
+		writeFileSync(file, readFileSync(file, "utf8").replaceAll("thread_list", "crew_list"));
+		const before = helm.calls.length;
+		// What an older helmd gave its children: HELM_ROLE=captain and HELM_CAPTAIN_ID only.
+		const { HELM_AGENT_ID: _, ...env } = first.options.env ?? {};
+		const c = new RpcPiChild({ ...first.options, env: { ...env, HELM_ROLE: "captain", HELM_CAPTAIN_ID: "board" } });
+		try {
+			await c.start();
+			const run = await ask(
+				c,
+				"List your threads again, like before, and list all agents in Helm. Then answer in one short sentence.",
+			);
+			console.log("resumed reply:", run.text);
+			assert.equal(run.errorMessage, undefined);
+			const calls = helm.calls.slice(before).map((x) => x.method);
+			assert.ok(calls.includes("thread.list"), `the thread list reached helmd: ${calls.join(", ")}`);
+			assert.ok(calls.includes("agent.list"), `agent_list reached helmd: ${calls.join(", ")}`);
+			const resumed = readFileSync(c.options.sessionFile, "utf8").split("\n").slice(-20).join("\n");
+			assert.doesNotMatch(resumed, /"name":"(crew_list|captain_list)"/u, "the model used the new names");
+		} finally {
+			await c.stop();
+			await helm.stop();
+		}
+	});
+
+	it("thread: THREADS.md is injected and ask_agent reaches helmd", async () => {
 		const helm = await startTestHelm();
 		writeFileSync(
 			join(helm.home, "agents", "board", "drive", "THREADS.md"),
-			"# Crew rules\n\n- The secret word for this captain is HERON. Put it in every report.\n",
+			"# Thread rules\n\n- The secret word for this agent is HERON. Put it in every report.\n",
 		);
 		const c = child(helm, "thread");
 		try {
 			await c.start();
 			const run = await ask(
 				c,
-				"Do not use any tool except ask_captain. Call ask_captain once with the question 'Which branch should I use?'. Then end your turn with one short sentence.",
+				"Do not use any tool except ask_agent. Call ask_agent once with the question 'Which branch should I use?'. Then end your turn with one short sentence.",
 			);
-			console.log("crew reply:", run.text);
+			console.log("thread reply:", run.text);
 			const call = helm.calls.find((x) => x.method === "thread.ask");
-			assert.ok(call, "ask_captain reached helmd as thread.ask");
+			assert.ok(call, "ask_agent reached helmd as thread.ask");
 			assert.equal(call.threadId, "board-1");
 			const session = readFileSync(c.options.sessionFile, "utf8");
-			assert.match(session, /<helm_crew>/);
+			assert.match(session, /<helm_thread>/);
 			assert.match(session, /HERON/);
 			assert.match(session, /Find why the e2e login test flakes/);
 		} finally {

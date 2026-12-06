@@ -1,10 +1,10 @@
 /**
  * Artifacts and output files (docs/DESIGN.md "Artifacts").
  *
- * - An **artifact** is something an agent or crew thread publishes for the user to look at (a
+ * - An **artifact** is something an agent or thread publishes for the user to look at (a
  *   document, page, diagram, image), with every version kept. Stored in the agent's Drive under
  *   `artifacts/<id>/`; linked from chat as `helm://artifact/<agentId>/<id>`.
- * - An **output file** is a file a thread produced: a crew report, an artifact, or a file the
+ * - An **output file** is a file a thread produced: a thread report, an artifact, or a file the
  *   thread declared (`output.add`). helmd keeps the index; nothing scans worktrees.
  */
 
@@ -209,9 +209,9 @@ export const ARTIFACT_HTML_CSP =
 // ---------------------------------------------------------------- methods
 
 export const ArtifactPublishParams = MutableStruct({
-	/** CLI only; agents and crew publish into their own agent. */
+	/** CLI only; agents and threads publish into their own agent. */
 	agentId: Schema.optionalKey(Schema.String),
-	/** The publishing thread. Agents and crew: their own (omit). CLI: optional, default the agent's thread. */
+	/** The publishing thread. Agents and threads: their own (omit). CLI: optional, default the agent's thread. */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Omit for a new artifact; an existing id adds a version. */
 	id: Schema.optionalKey(Schema.String),
@@ -280,7 +280,7 @@ export const ArtifactGetResult = MutableStruct({
 export interface ArtifactGetResult extends Schema.Schema.Type<typeof ArtifactGetResult> {}
 
 export const OutputAddParams = MutableStruct({
-	/** Agents and crew: their own thread (omit). */
+	/** Agents and threads: their own thread (omit). */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Absolute path of an existing regular file. */
 	path: Schema.String,
@@ -613,7 +613,7 @@ export interface ArtifactFollowUpResult extends Schema.Schema.Type<typeof Artifa
  * answer is added to the comment's replies and shown under it; the artifact does not change.
  */
 export const ArtifactReplyParams = MutableStruct({
-	/** Agents and crew: their own agent (omit). */
+	/** Agents and threads: their own agent (omit). */
 	agentId: Schema.optionalKey(Schema.String),
 	/** The artifact. */
 	id: Schema.String,
@@ -670,7 +670,7 @@ export interface ArtifactResolveProposalResult extends Schema.Schema.Type<typeof
 // ---------------------------------------------------------------- decisions (the user's answers)
 
 export const ArtifactDecisionsParams = MutableStruct({
-	/** Agents and crew: their own agent (omit). */
+	/** Agents and threads: their own agent (omit). */
 	agentId: Schema.optionalKey(Schema.String),
 	/** The artifact. */
 	id: Schema.String,

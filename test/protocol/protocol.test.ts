@@ -105,6 +105,13 @@ describe("env", () => {
 			token: "t",
 		});
 		assert.deepEqual(readHelmEnv({ HELM_ROLE: "admin" }), {});
+		// A child an older helmd started (before the agents rename): old role and agent variable.
+		assert.deepEqual(readHelmEnv({ HELM_ROLE: "captain", HELM_CAPTAIN_ID: "board" }), {
+			role: "agent",
+			agentId: "board",
+		});
+		assert.deepEqual(readHelmEnv({ HELM_ROLE: "crew" }), { role: "thread" });
+		assert.deepEqual(readHelmEnv({ HELM_AGENT_ID: "new", HELM_CAPTAIN_ID: "old" }), { agentId: "new" });
 	});
 });
 

@@ -1,5 +1,5 @@
 /**
- * The Helm state block an agent's compaction summary ends with: its open crew threads, open
+ * The Helm state block an agent's compaction summary ends with: its open threads, open
  * needs-you items and in-progress digest lines, read from helmd when the summary is applied. It is
  * deterministic (not written by the summary model), so a compaction cannot lose a thread or a
  * question to the user.
@@ -26,7 +26,7 @@ export interface StateBlockInput {
 export function formatStateBlock(input: StateBlockInput): string {
 	const lines = [`## Helm state (read from helmd at ${input.at}; current, unlike the summary above)`, ""];
 	const workThread = input.threads.filter((t) => t.role === "thread" && t.state !== "archived");
-	lines.push("### Crew threads (not archived)");
+	lines.push("### Threads (not archived)");
 	if (workThread.length === 0) lines.push("- none");
 	for (const t of workThread) {
 		let line = `- ${t.id} "${clip(t.name)}": ${t.state}`;
