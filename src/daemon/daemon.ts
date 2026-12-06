@@ -5,7 +5,6 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { type Clock, systemClock } from "./clock.ts";
 import { chmodSync, rmSync } from "node:fs";
 import { createPiChild } from "../pi-child/rpc-child.ts";
 import type { PiChildFactory } from "../pi-child/types.ts";
@@ -16,12 +15,13 @@ import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
+import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
+import { type Clock, systemClock } from "./clock.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";

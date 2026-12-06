@@ -11,10 +11,10 @@
  * no model call and no TLS handshake. Node built-ins only.
  */
 
-import { type Clock, type ClockTimer, systemClock } from "./clock.ts";
 import { connect } from "node:net";
 import type { NetworkState, NetworkStatus } from "../protocol/network.ts";
 import { networkErrorLine } from "../protocol/network.ts";
+import { type Clock, type ClockTimer, systemClock } from "./clock.ts";
 
 /**
  * Resolves when the network answered; rejects with the reason it did not. `hosts`: hosts the

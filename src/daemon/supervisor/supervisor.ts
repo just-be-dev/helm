@@ -39,6 +39,7 @@ import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { truncateText } from "../../store/store.ts";
+import type { Clock, ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
 import type { Logger } from "../log.ts";
 import { BillingResolver } from "../usage/billing.ts";
@@ -67,7 +68,6 @@ import {
 import { QUESTION_TTL_MS, QuestionBook, type TurnFacts } from "./questions.ts";
 import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
-import type { Clock, ClockTimer } from "../clock.ts";
 import { errorMessage, settleWithin, withTimeout, withTimeoutUnlessPaused } from "./util.ts";
 
 export interface SupervisorOptions {

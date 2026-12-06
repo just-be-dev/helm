@@ -5,7 +5,6 @@
  */
 
 import type { PiChildFactory } from "../pi-child/types.ts";
-import type { Clock } from "./clock.ts";
 import type { HelmConfig } from "../protocol/config.ts";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
@@ -14,6 +13,7 @@ import type { EventLog } from "../store/event-log.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import type { RoutingLog } from "../store/routing-log.ts";
 import type { HelmStore } from "../store/store.ts";
+import type { Clock } from "./clock.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { Logger } from "./log.ts";
 import type { NetworkMonitor } from "./network.ts";
