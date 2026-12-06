@@ -194,7 +194,18 @@ input{width:100%;padding:8px 10px;border:1px solid #ccd;border-radius:6px;font:i
 <label for="email">Email</label><input id="email" value="ada@example.com">
 <div class="actions"><button id="save" class="btn primary">Save changes</button><button class="btn ghost" data-testid="cancel">Cancel</button></div>
 </main>
+<dialog id="cal"><h2>Calendar settings</h2><button id="cal-save">Save calendar</button></dialog>
+<div id="pop" popover="manual"><button id="pop-ok">Popover OK</button></div>
+<shadow-modal id="sm"></shadow-modal>
 <script>console.error("Failed to load /api/plan: 500")</script>
+<script>
+customElements.define("shadow-modal", class extends HTMLElement {
+	open() {
+		const root = this.attachShadow({ mode: "open" });
+		root.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999"><div style="background:#fff;margin:120px auto;width:300px;padding:20px"><button class="confirm">Shadow confirm</button></div></div>';
+	}
+});
+</script>
 </body></html>`;
 
 function startPageServer(dir: string): Promise<{ port: number; child: ChildProcess }> {
@@ -359,6 +370,7 @@ async function main(): Promise<void> {
 		);
 		await panel.screenshot(join(out, "panel-after-reply.png"));
 
+		await modalStep(page, panel, out);
 		await mentionStep(panel, dispatch, h, out);
 		await reloadStep(cdp, panel, extDir, out);
 		console.log(`ok: browser extension E2E passed (screenshots in ${out})`);
@@ -382,6 +394,77 @@ async function main(): Promise<void> {
 		if (flag("--keep")) console.log(`kept ${home}`);
 		else cleanup();
 	}
+}
+
+/**
+ * Pick inside top-layer and shadow-DOM modals: a `<dialog>` opened with showModal(), a popover and a
+ * modal in a shadow root. Each pick must land on the element inside (not the page under it), the
+ * dialog must stay open, and the picker's UI must be in the top layer above it.
+ */
+async function modalStep(page: Tab, panel: Tab, out: string) {
+	const cases = [
+		{
+			open: "document.getElementById('cal').showModal()",
+			find: "document.getElementById('cal-save')",
+			selector: "#cal-save",
+			text: "Save calendar",
+		},
+		{
+			open: "document.getElementById('pop').showPopover()",
+			find: "document.getElementById('pop-ok')",
+			selector: "#pop-ok",
+			text: "Popover OK",
+		},
+		{
+			open: "document.getElementById('sm').open()",
+			find: "document.getElementById('sm').shadowRoot.querySelector('.confirm')",
+			selector: "#sm >>> ",
+			text: "Shadow confirm",
+		},
+	];
+	for (const [i, c] of cases.entries()) {
+		await page.eval(c.open);
+		await panel.eval("document.getElementById('pick').click()");
+		await page.until("!!document.querySelector('helm-picker')", "the picker");
+		if (i === 0) {
+			assert.ok(
+				await page.eval<boolean>("document.querySelector('helm-picker').matches(':popover-open')"),
+				"picker UI in the top layer",
+			);
+			assert.ok(
+				await page.eval<boolean>("!!document.querySelector('#cal > helm-picker')"),
+				"picker UI inside the modal",
+			);
+		}
+		const p = await page.eval<{ x: number; y: number }>(
+			`(() => { const r = ${c.find}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+		);
+		await page.mouse("mouseMoved", p.x, p.y);
+		await page.mouse("mousePressed", p.x, p.y);
+		await page.mouse("mouseReleased", p.x, p.y);
+		if (i === 0) await page.screenshot(join(out, "picker-dialog.png"));
+		await page.send("Input.dispatchKeyEvent", {
+			type: "keyDown",
+			key: "Enter",
+			code: "Enter",
+			windowsVirtualKeyCode: 13,
+		});
+		await page.until("!document.querySelector('helm-picker')", "the picker to close");
+		await panel.until(`document.querySelectorAll('#picked .pill').length === ${i + 1}`, `the pick in case ${i + 1}`);
+		const title = await panel.eval<string>("[...document.querySelectorAll('#picked .pill')].at(-1).title");
+		assert.ok(title.startsWith(c.selector) && title.endsWith(`\n${c.text}`), `case ${i + 1}: ${title}`);
+		console.log(`modal pick ${i + 1}: ${title.replace("\n", " | ")}`);
+		if (i === 0) {
+			assert.ok(await page.eval<boolean>("document.getElementById('cal').open"), "the dialog stayed open");
+			await page.eval("document.getElementById('cal').close()");
+		}
+		if (i === 1) await page.eval("document.getElementById('pop').hidePopover()");
+	}
+	await page.eval("document.getElementById('sm').remove()");
+	await panel.eval(
+		"document.querySelectorAll('#picked .pill button').forEach(() => document.querySelector('#picked .pill button')?.click())",
+	);
+	await panel.until("document.querySelectorAll('#picked .pill').length === 0", "the picks to clear");
 }
 
 type Harness = Awaited<ReturnType<typeof boot>>;
