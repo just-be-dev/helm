@@ -3,7 +3,7 @@
  *
  * - `dispatch`: the user's thread → dispatch (WP3) and ui (WP4) modules
  * - `agent`: an agent child of helmd → agent module (WP5)
- * - `crew`: a crew child of helmd → crew module (WP5)
+ * - `thread`: a thread child of helmd → thread module (WP5)
  * - unset or unknown: registers nothing, so a global install does not change ordinary sessions.
  *
  * Later packages add files under their own module directories; this file should not need edits.

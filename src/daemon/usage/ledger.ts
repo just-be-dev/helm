@@ -7,7 +7,7 @@
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
  *     {"src":"agents/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
- *      "c":"board","t":"board-3","r":"crew","rows":[["2026-11-25T17","anthropic/claude-opus-5-5","turn",3,in,out,cacheRead,cacheWrite,usd,"subscription"]]}
+ *      "c":"board","t":"board-3","r":"thread","rows":[["2026-11-25T17","anthropic/claude-opus-5-5","turn",3,in,out,cacheRead,cacheWrite,usd,"subscription"]]}
  *
  * `to` is the byte offset read up to (whole lines only); the newest line per source is its
  * cursor. A line is written in one append, so a crash loses at most the read it described (read
@@ -157,7 +157,7 @@ function listJsonl(dir: string): string[] {
 }
 
 export interface LedgerOptions {
-	/** Role of a thread id (agent or crew), from the store. Default: `-agent` (or `-agent`) suffix → agent. */
+	/** Role of a thread id (agent or threads), from the store. Default: `-agent` (or `-agent`) suffix → agent. */
 	threadRole?: (agentId: string, threadId: string) => "agent" | "thread" | undefined;
 	/**
 	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router):

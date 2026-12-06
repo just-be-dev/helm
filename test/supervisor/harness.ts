@@ -1,6 +1,6 @@
 /**
  * Test harness for the supervisor: helmd with the supervisor plugin on a FakePiWorld, a Dispatch
- * client subscribed to every event, and helpers to connect as an agent or crew child.
+ * client subscribed to every event, and helpers to connect as an agent or thread child.
  */
 
 import { writeFileSync } from "node:fs";
@@ -35,7 +35,7 @@ export interface Harness {
 	/** helmd's clock (`ctx.clock`): the system clock, or the `ManualClock` passed to boot(). */
 	clock: Clock;
 	clients: HelmClient[];
-	/** Connect as an agent or crew child of `threadId`. */
+	/** Connect as an agent or thread child of `threadId`. */
 	child(role: "agent" | "thread", threadId: string): Promise<HelmClient>;
 	/** Wait for an event matching `pred` (seen or future). */
 	event<T extends HelmEvent["type"]>(
@@ -133,7 +133,7 @@ export async function boot(
 	return h;
 }
 
-/** A responder that tells agent and crew children apart by HELM_ROLE. */
+/** A responder that tells agent and thread children apart by HELM_ROLE. */
 export function roleOf(child: { options: { env?: Record<string, string> } }): "agent" | "thread" | undefined {
 	const role = child.options.env?.HELM_ROLE;
 	return role === "agent" || role === "thread" ? role : undefined;

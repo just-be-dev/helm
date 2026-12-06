@@ -14,7 +14,7 @@ const agents: MentionAgent[] = [
 ];
 
 describe("compose (host)", () => {
-	it("lists every active captain right after @ and none without a mention", () => {
+	it("lists every active agent right after @ and none without a mention", () => {
 		const r = compose("@", 1, agents);
 		assert.equal(r.query, "");
 		assert.deepEqual(
@@ -27,7 +27,7 @@ describe("compose (host)", () => {
 		assert.equal(compose("me@si", 5, agents).query, undefined);
 	});
 
-	it("filters by what is typed and offers to create an unknown captain", () => {
+	it("filters by what is typed and offers to create an unknown agent", () => {
 		const r = compose("fix the header @si", 18, agents);
 		assert.equal(r.query, "si");
 		assert.equal(r.rows[0]?.handle, "site");

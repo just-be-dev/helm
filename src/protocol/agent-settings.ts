@@ -1,6 +1,6 @@
 /**
  * An agent's settings as the user changes them (`/agent set` in Dispatch, `helm agent set`
- * in a shell): its own model and thinking level, the model behind each crew kind, its crew
+ * in a shell): its own model and thinking level, the model behind each thread kind, its threads
  * limit, and its profile. Both turn the same options into a `agent.update` patch and print the same summary.
  */
 
@@ -19,7 +19,7 @@ export const AgentSettingsInput = MutableStruct({
 	/** The agent's own model, "provider/id". */
 	model: Schema.optionalKey(Schema.String),
 	thinking: Schema.optionalKey(Schema.String),
-	/** Crew models by kind, "provider/id". */
+	/** Thread models by kind, "provider/id". */
 	coding: Schema.optionalKey(Schema.String),
 	simple: Schema.optionalKey(Schema.String),
 	trivial: Schema.optionalKey(Schema.String),
@@ -27,9 +27,9 @@ export const AgentSettingsInput = MutableStruct({
 	maxThreads: Schema.optionalKey(Schema.String),
 	/** Profile id (`helm profile list`); callers resolve a name to the id first. */
 	profile: Schema.optionalKey(Schema.String),
-	/** Add to the crew model allowlist: "provider/id[:maxThinking]", comma-separated. */
+	/** Add to the thread model allowlist: "provider/id[:maxThinking]", comma-separated. */
 	allow: Schema.optionalKey(Schema.String),
-	/** Remove from the crew model allowlist: "provider/id", comma-separated. */
+	/** Remove from the thread model allowlist: "provider/id", comma-separated. */
 	disallow: Schema.optionalKey(Schema.String),
 	/** Replace the allowlist ("provider/id[:maxThinking]", comma-separated), or "default" for config's list. */
 	allowed: Schema.optionalKey(Schema.String),
@@ -124,7 +124,7 @@ export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number):
 	return [
 		`model:    ${formatModelRef(agent.model)} · thinking ${agent.thinking ?? DEFAULT_AGENT_THINKING}`,
 		`threads:  coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
-		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the thread models)" : "config's models.threadAllowed (default)"}, plus the crew models`,
+		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the thread models)" : "config's models.threadAllowed (default)"}, plus the thread models`,
 		`max threads: ${maxText}`,
 		...(agent.profile !== undefined
 			? [`profile:  ${agent.profile}${agent.profileChoice ? ` (${agent.profileChoice.reason})` : ""}`]

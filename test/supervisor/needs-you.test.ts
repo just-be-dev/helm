@@ -56,7 +56,7 @@ describe("needs-you answers: pure parts", () => {
 		assert.equal(answerSummary({ option: "Blue/green", text: "do it\ntonight" }), "Blue/green — do it tonight");
 	});
 
-	it("keeps askedAt, options and the answer across a captain's digest replacement; rewording drops the answer", () => {
+	it("keeps askedAt, options and the answer across an agent's digest replacement; rewording drops the answer", () => {
 		const prev = normalizeDigest({
 			headline: "h",
 			needsYou: [
@@ -153,7 +153,7 @@ describe("needs-you answers: helmd", () => {
 		return { h, agent: await h.child("agent", "board-agent") };
 	}
 
-	it("adds an item with options, delivers the answer to the captain, marks it answered, then resolves", async () => {
+	it("adds an item with options, delivers the answer to the agent, marks it answered, then resolves", async () => {
 		const world = new FakePiWorld();
 		const { h, agent } = await bootBoard(world);
 
@@ -186,7 +186,7 @@ describe("needs-you answers: helmd", () => {
 		assert.equal(message.source, "user");
 		assert.match(message.text, /Answer to ⚑ db "Which migration strategy\?": Blue\/green — go ahead tonight/);
 		const child = world.live().find((c) => c.received.some((r) => r.text.includes("needs-you item `db`")));
-		assert.ok(child, "the captain's Pi received the [helm] answer");
+		assert.ok(child, "the agent's Pi received the [helm] answer");
 		const delivered = child.received.find((r) => r.text.includes("needs-you item `db`"))?.text ?? "";
 		assert.match(delivered, /^\[helm\] The user answered/);
 		assert.match(delivered, /They picked: \*\*Blue\/green\*\*/);
@@ -231,7 +231,7 @@ describe("needs-you answers: helmd", () => {
 		const added = await agent.request("digest.needsYou", {
 			add: {
 				id: "done",
-				text: "Captain view's Done section: keep or collapse?",
+				text: "Agent view's Done section: keep or collapse?",
 				context: `${context}\n\n`,
 				options: [
 					{ label: "Outcomes only", description: "Keep it, retitle it", recommended: true },
@@ -400,7 +400,7 @@ describe("needs-you answers: helmd", () => {
 		const summary = (records: NeedsYouRecord[]) => records.map((r) => [r.itemId, r.outcome, r.answer?.option]);
 		assert.deepEqual(summary((await h.client.request("needsYou.history", {})).records), expected);
 		assert.deepEqual(summary((await h.client.request("needsYou.history", { agentId: "board" })).records), expected);
-		assert.deepEqual(summary((await agent.request("needsYou.history", {})).records), expected, "a captain: its own");
+		assert.deepEqual(summary((await agent.request("needsYou.history", {})).records), expected, "an agent: its own");
 		await assert.rejects(h.client.request("needsYou.history", { agentId: "nope" }), isCode(ErrorCode.NotFound));
 
 		// The item state a card looks up, for each outcome.

@@ -116,7 +116,7 @@ describe("deployments: pure parts", () => {
 		assert.doesNotMatch(renderAgentDigest("x", normalizeDigest({ headline: "h" })), /Live at/);
 	});
 
-	it("a captain's digest replacement keeps the deployments; captain input cannot set them", () => {
+	it("an agent's digest replacement keeps the deployments; agent input cannot set them", () => {
 		const prev = normalizeDigest({
 			headline: "h",
 			deployments: [{ url: PROD, label: "prod", updatedAt: "t" }],
@@ -143,7 +143,7 @@ describe("deployments: helmd", () => {
 		cleanup();
 	});
 
-	it("the captain sets, replaces and removes links; digest.set keeps them; the user can too", async () => {
+	it("the agent sets, replaces and removes links; digest.set keeps them; the user can too", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });

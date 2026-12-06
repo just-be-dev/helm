@@ -4,8 +4,8 @@
  *
  * 1. `agent.create` starts the agent's Pi child (with the Helm extension loaded) and sends
  *    its first message; the turn ends with `agent.reply`.
- * 2. `thread.start` (through the API) starts one crew thread.
- * 3. The crew's settled turn reaches the agent as a report and wakes it.
+ * 2. `thread.start` (through the API) starts one thread.
+ * 3. The thread's settled turn reaches the agent as a report and wakes it.
  */
 
 import assert from "node:assert/strict";
@@ -52,7 +52,7 @@ describe("supervisor against the real pi", () => {
 		cleanup();
 	});
 
-	it("creates a captain, starts a crew thread through the API, and the report reaches the captain", async () => {
+	it("creates an agent, starts a thread through the API, and the report reaches the agent", async () => {
 		const config: HelmConfigFile = {
 			models: { agent: HAIKU, thread: { coding: HAIKU, simple: HAIKU, trivial: HAIKU } },
 			// Hermetic and cheap: no user extensions, skills, context files, templates, or MCP.
@@ -88,16 +88,16 @@ describe("supervisor against the real pi", () => {
 
 		const created = await client.request("agent.create", {
 			name: "Live",
-			// The rest of this test reuses the crew thread and counts processes, so the agent must
+			// The rest of this test reuses the thread and counts processes, so the agent must
 			// leave it alone: a Haiku agent sometimes archived it on the report ("Test thread
 			// archived."), which is fine behavior for an agent but ended the test at the count.
 			purpose:
-				"A test captain. Never archive, stop, or message crew threads. When a crew report arrives, reply with one short sentence and use no tools.",
+				"A test agent. Never archive, stop, or message threads. When a thread report arrives, reply with one short sentence and use no tools.",
 			thinking: "off",
 			firstMessage: "Reply with exactly: READY. Do not use any tools.",
 		});
 		const first = await find("agent.reply", (e) => e.agentId === created.agent.id);
-		console.log("captain first reply:", first.text);
+		console.log("agent first reply:", first.text);
 		assert.match(first.text, /READY/);
 		// WP7: a firstMessage is delivered as the user's message, so its answer shows in Dispatch.
 		assert.equal(first.inReplyToUser, true);
@@ -105,26 +105,26 @@ describe("supervisor against the real pi", () => {
 		const workThread = await client.request("thread.start", {
 			agentId: created.agent.id,
 			name: "Echo",
-			task: "Reply with exactly: CREW-DONE-7. Do not use any tools.",
+			task: "Reply with exactly: THREAD-DONE-7. Do not use any tools.",
 			kind: "trivial",
 			thinking: "off",
 		});
 		assert.equal(workThread.delivery, "started");
 		const threadReply = await find("thread.reply", (e) => e.threadId === workThread.thread.id);
-		console.log("crew reply:", threadReply.text, JSON.stringify(threadReply.usage));
-		assert.match(threadReply.text, /CREW-DONE-7/);
+		console.log("thread reply:", threadReply.text, JSON.stringify(threadReply.usage));
+		assert.match(threadReply.text, /THREAD-DONE-7/);
 		assert.ok(threadReply.usage.costUsd > 0);
 
 		const report = await find("agent.message", (e) => e.source === "report");
-		assert.match(report.text, /CREW-DONE-7/);
+		assert.match(report.text, /THREAD-DONE-7/);
 		const second = await find("agent.reply", (e) => e.seq > report.seq);
-		console.log("captain reply to the report:", second.text.slice(0, 300));
+		console.log("agent reply to the report:", second.text.slice(0, 300));
 		await waitFor(() => supervisor?.thread(created.thread.id).state === "idle", 30_000, 100);
 
 		const read = await client.request("thread.read", { threadId: created.thread.id, transcript: true });
 		const users = read.transcript?.items.filter((i) => i.role === "user") ?? [];
 		assert.equal(users.length, 2, "first message and one report");
-		assert.match(users[1]?.text ?? "", /Crew report[\s\S]*CREW-DONE-7/);
+		assert.match(users[1]?.text ?? "", /Thread report[\s\S]*THREAD-DONE-7/);
 		const status = await client.request("status", {});
 		console.log("usage:", JSON.stringify(status.usage), "processes:", status.counts.processes);
 		assert.equal(status.usage.turns, 3);
@@ -161,7 +161,7 @@ describe("supervisor against the real pi", () => {
 		assert.match(after?.text ?? "", /FOLLOW-9|INTERRUPT-3/);
 		const transcript = await client.request("thread.read", { threadId: workThread.thread.id, transcript: true });
 		const threadUsers = transcript.transcript?.items.filter((i) => i.role === "user").map((i) => i.text) ?? [];
-		console.log("crew user messages:", JSON.stringify(threadUsers));
+		console.log("thread user messages:", JSON.stringify(threadUsers));
 		assert.ok(threadUsers.some((t) => t.includes("INTERRUPT-3")));
 		assert.equal(threadUsers.filter((t) => t.includes("FOLLOW-9")).length, 1, "the follow-up ran exactly once");
 		await waitFor(() => supervisor?.thread(created.thread.id).state === "idle", 60_000, 100);

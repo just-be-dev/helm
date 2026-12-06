@@ -20,7 +20,7 @@ const APP = join(import.meta.dirname, "../../app/target/release/helm-app");
 const PASSWORD = "hunter2-s3cret";
 
 describe("inline command runner", { skip: existsSync(APP) ? false : "app not built (mise run app:build)" }, () => {
-	it("runs a proposed command in the app and tells the captain, without the password", async () => {
+	it("runs a proposed command in the app and tells the agent, without the password", async () => {
 		const { home, cleanup } = tempHome("helm-inline-");
 		const world = new FakePiWorld();
 		const h = await boot(home, { world, clientRole: "cli", plugin: { commandPollMs: 50 } });

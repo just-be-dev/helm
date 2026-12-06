@@ -112,7 +112,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		console.log("ui records:", JSON.stringify(ui));
 	});
 
-	it("shows a captain reply to the user without a model run", async () => {
+	it("shows an agent reply to the user without a model run", async () => {
 		world.reply("board", "Fixed the flake; PR #41 is green.", { inReplyTo: world.sends[0]!.messageId! });
 		let replies: AgentMessageLike[] = [];
 		const deadline = Date.now() + 10_000;
@@ -133,7 +133,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 			}),
 		);
 		assert.equal(
-			await child.prompt("Please pass this to the Docs captain: add release notes for version 0.4."),
+			await child.prompt("Please pass this to the Docs agent: add release notes for version 0.4."),
 			"started",
 		);
 		// While the model runs, type an addressed message: handled by the router, not steered into the run.

@@ -92,7 +92,7 @@ describe("profiles: helmd", () => {
 		return client;
 	}
 
-	it("with no profiles, the list is only main (Pi's own agent dir) and captains get no profile field", async () => {
+	it("with no profiles, the list is only main (Pi's own agent dir) and agents get no profile field", async () => {
 		const cli = await connect();
 		const list = await cli.request("profile.list", {});
 		assert.equal(list.defaultId, "main");
@@ -170,7 +170,7 @@ describe("profiles: helmd", () => {
 		assert.deepEqual(list.profiles.find((c) => c.id === "personal")?.credentials[0]?.kind, "oauth");
 	});
 
-	it("a captain's threads run with its profile's agent dir; changing the profile restarts them on the new one", async () => {
+	it("an agent's threads run with its profile's agent dir; changing the profile restarts them on the new one", async () => {
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal", description: "side projects" });
 		await cli.request("profile.create", { name: "Work", description: "the day job" });
@@ -191,7 +191,7 @@ describe("profiles: helmd", () => {
 
 		const { thread } = await cli.request("thread.start", { agentId: "cantrip", name: "Fix", task: "t" });
 		await waitFor(() => world.children.length === 2 && daemon?.ctx.store.getThread(thread.id)?.state === "idle");
-		assert.equal(world.children[1]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"), "crew too");
+		assert.equal(world.children[1]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"), "thread too");
 
 		const updated = await cli.request("agent.update", { agentId: "cantrip", patch: { profile: "work" } });
 		assert.equal(updated.agent.profile, "work");
@@ -213,7 +213,7 @@ describe("profiles: helmd", () => {
 		);
 	});
 
-	it("new captains without a choice get the default profile, recorded as such", async () => {
+	it("new agents without a choice get the default profile, recorded as such", async () => {
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal", makeDefault: true });
 		const { agent } = await cli.request("agent.create", { name: "Board", purpose: "p" });
@@ -231,7 +231,7 @@ describe("profiles: helmd", () => {
 		await cli.request("profile.setCredentials", { profileId: "work", set: { anthropic: KEY } });
 		await cli.request("agent.create", { name: "Board", purpose: "p", profile: "personal" });
 		await assert.rejects(cli.request("profile.delete", { profileId: "main" }), /cannot be removed/u);
-		await assert.rejects(cli.request("profile.delete", { profileId: "personal" }), /captains use personal: board/u);
+		await assert.rejects(cli.request("profile.delete", { profileId: "personal" }), /agents use personal: board/u);
 		await cli.request("profile.setDefault", { profileId: "work" });
 		await assert.rejects(cli.request("profile.delete", { profileId: "work" }), /is the default/u);
 		await cli.request("profile.setDefault", { profileId: "main" });
@@ -258,7 +258,7 @@ describe("profiles: helmd", () => {
 		assert.deepEqual([main.env, main.args], [{}, ["auth", "login", "openai-codex"]]);
 	});
 
-	it("captains and crew cannot reach profiles; Dispatch may only list them", async () => {
+	it("agents and thread cannot reach profiles; Dispatch may only list them", async () => {
 		for (const method of Object.keys(METHOD_ROLES).filter((m) => m.startsWith("profile."))) {
 			const roles = METHOD_ROLES[method as keyof typeof METHOD_ROLES];
 			assert.ok(!roles.includes("agent") && !roles.includes("thread"), `${method} is not for agents`);
@@ -291,7 +291,7 @@ describe("profiles: helmd", () => {
 		await waitFor(() => daemon?.ctx.store.getThread(thread.id)?.state === "idle");
 	});
 
-	it("helm profile: new, edit (key on stdin), default, list, captain set --profile, rm", async () => {
+	it("helm profile: new, edit (key on stdin), default, list, agent set --profile, rm", async () => {
 		const env = { ...testEnv(home), PI_CODING_AGENT_DIR: agentDir };
 		let io = captureIO(env);
 		assert.equal(await runCli(["profile", "new", "Personal", "--description", "my own projects"], io), 0);

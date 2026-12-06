@@ -6,7 +6,7 @@
  *   appends to and reads the Drive's NOTES.md directly.
  * - The system prompt addition (`prompt.ts`): added in `before_agent_start` as Pi prompt
  *   sections, rebuilt on every run from helmd's view of the agent and the Drive's AGENTS.md.
- * - Background compaction (`../compaction/`): the summary ends with a Helm state block (open crew
+ * - Background compaction (`../compaction/`): the summary ends with a Helm state block (open thread
  *   threads, needs-you items, in-progress lines) read from helmd (`state-block.ts`).
  * - After any compaction the next run starts with the agent's NOTES.md (and the state block when
  *   Pi wrote the summary itself).

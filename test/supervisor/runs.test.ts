@@ -23,7 +23,7 @@ describe("supervisor: interrupted and failed runs", () => {
 		cleanup();
 	});
 
-	it("an interrupted crew run's report files are listed in the next report", async () => {
+	it("an interrupted thread run's report files are listed in the next report", async () => {
 		let workThread: HelmClient | undefined;
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
@@ -57,7 +57,7 @@ describe("supervisor: interrupted and failed runs", () => {
 		assert.match(report?.text ?? "", new RegExp(`Report files: ${filed.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 	});
 
-	it("needsYouChanged compares with the digest from before an interrupted captain run", async () => {
+	it("needsYouChanged compares with the digest from before an interrupted agent run", async () => {
 		let agent: HelmClient | undefined;
 		const world = new FakePiWorld({
 			respond: async ({ text }) => {

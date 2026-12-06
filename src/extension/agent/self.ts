@@ -1,5 +1,5 @@
 /**
- * Who this child is: its thread, its agent, and the Drive. Used by the agent and crew modules
+ * Who this child is: its thread, its agent, and the Drive. Used by the agent and thread modules
  * to build their system prompt additions.
  *
  * The source is helmd (`hello`'s `self`, refreshed with `agent.get` / `thread.get` so edits to
@@ -20,7 +20,7 @@ export interface SelfInfo {
 	thread: Thread;
 	agent: Agent;
 	drivePath: string;
-	/** The models the agent's crew may run on (allowlist plus kind models). */
+	/** The models the agent's threads may run on (allowlist plus kind models). */
 	threadChoices: AllowedThreadModel[];
 	/** Where the information came from. */
 	source: "helmd" | "files";
@@ -69,7 +69,7 @@ export function loadSelfFromFiles(paths: HelmPaths, env: HelmEnv): SelfInfo | un
 	}
 }
 
-/** The agent's crew choices computed from config.json (when helmd is older or unreachable). */
+/** The agent's thread choices computed from config.json (when helmd is older or unreachable). */
 function choicesFromConfig(paths: HelmPaths, agent: Agent): AllowedThreadModel[] {
 	try {
 		return threadChoicesFor(agent, loadConfig(paths.config).config);

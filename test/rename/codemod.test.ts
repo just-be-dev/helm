@@ -108,7 +108,7 @@ describe("rename codemod: tokens", () => {
 	});
 });
 
-/** Files that may say "captain" or "crew" after the rename: the compatibility code and the rename's own notes. */
+/** Files that may say "captain" or "crew" anywhere: the compatibility code and the rename's own notes. */
 const GUARD_ALLOW = [
 	/^docs\/design\/agents-rename\.md$/,
 	/^scripts\/rename-agents\.ts$/,
@@ -117,18 +117,43 @@ const GUARD_ALLOW = [
 	/^src\/protocol\/legacy\.ts$/,
 	/^test\/store\/migrate-agents\.test\.ts$/,
 	/^test\/protocol\/legacy\.test\.ts$/,
+	/^test\/daemon\/protocol-v1\.test\.ts$/,
 	/^test\/fixtures\/(legacy-home|protocol-v1)\//,
 ];
 
+/**
+ * Lines elsewhere that may: they read or accept an old name (aliases for the old CLI words, tool names, config keys,
+ * env variables, ids and message spellings) or say that something was renamed.
+ */
+const GUARD_LINE_ALLOW =
+	/(before|from|since) the agents rename|pre-rename|old (name|spelling|key|kind|tool)|renamed|legacy|alias|v1\b|\b(crew|captain)_[a-z]+|ask_captain|CREW(\\)?\.md|HELM_CAPTAIN|-captain\b|captains?\/|captain\.json|\/captain\b|max-crew|captain=|captainId|maxCrew|Crew reports?|new captain|"captains"|\|captain\)|captains? → agents|became|older|^\s*captains?: |\[\[.*\], "(crew|captain)|charter|Matched captain|crewModels|"crew"|"captain"|'crew'|'captain'/i;
+
+const GUARD_PATHS = [
+	"src",
+	"test",
+	"app/src",
+	"scripts",
+	"docs",
+	"browser/src",
+	"browser/static",
+	"bin",
+	"mise.toml",
+	"README.md",
+	"AGENTS.md",
+];
+
 describe("rename guard", () => {
-	it("no captain outside the allow-list", { skip: "turned on in stage 6 of docs/design/agents-rename.md" }, () => {
-		const out = execFileSync("git", ["grep", "-il", "captain", "--", "src", "test", "app/src", "scripts", "docs"], {
+	it("no captain or crew outside the allow-lists", () => {
+		const out = execFileSync("git", ["grep", "-n", "-i", "-E", "captain|crew", "--", ...GUARD_PATHS], {
 			encoding: "utf8",
 		});
 		const offenders = out
 			.split("\n")
 			.filter(Boolean)
-			.filter((f) => !GUARD_ALLOW.some((re) => re.test(f)));
+			.filter((line) => {
+				const [file = "", , ...rest] = line.split(":");
+				return !GUARD_ALLOW.some((re) => re.test(file)) && !GUARD_LINE_ALLOW.test(rest.join(":"));
+			});
 		assert.deepEqual(offenders, []);
 	});
 });

@@ -209,8 +209,8 @@ describe("Dispatch module", () => {
 		const block = [
 			"[browser] Sent from the Helm browser extension, about this page:",
 			"- URL: http://localhost:5173/",
-			"- Matched captain (hint): Docs [docs], by dev server cwd /Users/me/docs (port 5173)",
-			"- Matched captain (hint): Gone [gone], by deployment URL https://gone.dev",
+			"- Matched agent (hint): Docs [docs], by dev server cwd /Users/me/docs (port 5173)",
+			"- Matched agent (hint): Gone [gone], by deployment URL https://gone.dev",
 		].join("\n");
 		classifier.answer = () => scores({ docs: 0.9, board: 0.05, unclear: 0.05 });
 		assert.equal((await pi.input(`make the header violet\n\n${block}`)).action, "handled");

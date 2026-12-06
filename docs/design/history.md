@@ -1,4 +1,4 @@
-# History: searchable traces for captains and crew (design)
+# History: searchable traces for agents and threads (design)
 
 Status: phase 1 implemented (`src/daemon/history/`, `src/extension/shared/history-tools.ts`,
 `helm history`, `test/daemon/history.test.ts`). Measured on the real `~/.helm` (77 session files,
@@ -10,11 +10,11 @@ https://hatchery.build/blog/the-bitter-lesson-for-agent-memory"
 
 **Recommendation.** helmd keeps a **history index**: one SQLite FTS5 database
 (`~/.helm/history.db`, through Node's built-in `node:sqlite`) built from the Pi session files
-helmd already owns, kept current a few seconds after every turn, with no model calls. Captains
-and crew get two tools, `history_search` (ranked snippets, each with a `ref` such as
+helmd already owns, kept current a few seconds after every turn, with no model calls. Agents
+and thread get two tools, `history_search` (ranked snippets, each with a `ref` such as
 `helm-34:3f9a1c0e`) and `history_read` (the verbatim entries around a ref). The CLI gets
 `helm history search|read`, and later the app gets a search box. No embeddings in phase 1.
-Agents searching raw logs themselves is the result the article reports, and our captains run on
+Agents searching raw logs themselves is the result the article reports, and our agents run on
 strong models that can retry a query with other words. Then, as phase 2, Helm's hand-curated memory
 (NOTES.md, compaction summaries) gets smaller: it keeps what is needed on every turn and points
 into the history for the rest. It no longer tries to keep everything.
@@ -56,16 +56,16 @@ Paths below are relative to the repo.
 
 - Helm already has L0 and a partial L1. It is missing L2 search, the part the article finds
   matters most. L0 is NOTES.md, the digest, the `<helm-state>` block and the compaction summary,
-  all in context. L1 is RECENT.md and the work log, task briefs and outcomes, and `crew_read`.
+  all in context. L1 is RECENT.md and the work log, task briefs and outcomes, and `thread_read`.
   L2 exists (every session is kept as JSONL, threads are never deleted), but agents cannot
-  search it. They can only page one thread backwards with `crew_read`, or grep JSONL with bash,
+  search it. They can only page one thread backwards with `thread_read`, or grep JSONL with bash,
   which none of them does.
-- Captains and crew run on frontier models (Opus-class), so claims 3 and 4 point to
+- Agents and thread run on frontier models (Opus-class), so claims 3 and 4 point to
   search instead of more curation.
 - Helm's compaction is exactly the "encode at context boundary" open-loop step the article
   criticises: a Haiku summary written before anyone knows what will be asked (§2.4).
-- What does not carry over directly: raw SQL (claim 2) is hard to scope per captain (§3.1, §3.3),
-  and the benchmarks are single-agent. Helm has several agents (a captain and its crew) whose
+- What does not carry over directly: raw SQL (claim 2) is hard to scope per agent (§3.1, §3.3),
+  and the benchmarks are single-agent. Helm has several agents (an agent and its threads) whose
   histories are related, which makes a shared index more useful, not less.
 
 ## 2. What Helm has today
@@ -74,12 +74,12 @@ Paths below are relative to the repo.
 
 | Source | Where | Count | Size |
 | --- | --- | --- | --- |
-| Session transcripts (captain + crew) | `~/.helm/captains/<id>/sessions/<thread>.jsonl` | 77 files, 6 captains | 174 MB |
-| of which `helm` | `captains/helm/sessions/` | 43 | 87 MB |
+| Session transcripts (agent + thread) | `~/.helm/agents/<id>/sessions/<thread>.jsonl` | 77 files, 6 agents | 174 MB |
+| of which `helm` | `agents/helm/sessions/` | 43 | 87 MB |
 | Dispatch session | `~/.helm/dispatch/sessions/` | 1 | 1 MB |
-| Tasks | `captains/<id>/tasks/<id>.json` (`title`, `brief` ≤ 4 KB, `status`) | 71 | small |
-| Threads | `captains/<id>/threads/<id>.json` (`task`, `lastReply` cut to ~4 KB) | 77 | small |
-| Work log / RECENT.md | `captains/<id>/work/log.jsonl`, `drive/RECENT.md` | `helm`: 480 entries, 301 KB | RECENT 2–10 KB |
+| Tasks | `agents/<id>/tasks/<id>.json` (`title`, `brief` ≤ 4 KB, `status`) | 71 | small |
+| Threads | `agents/<id>/threads/<id>.json` (`task`, `lastReply` cut to ~4 KB) | 77 | small |
+| Work log / RECENT.md | `agents/<id>/work/log.jsonl`, `drive/RECENT.md` | `helm`: 480 entries, 301 KB | RECENT 2–10 KB |
 | NOTES.md | `drive/NOTES.md` | 6 | 2.8–23 KB (`helm`: 153 lines) |
 | Reports, artifacts | `drive/reports/`, `drive/artifacts/` | 4 reports; `helm` 37 artifacts | small |
 | Events, routing | `~/.helm/events.jsonl`, `routing.jsonl` | | 4.4 MB, 60 KB |
@@ -104,13 +104,13 @@ indexer just skips it.
 
 ### 2.2 Who can read what today
 
-- `thread.read` / `crew_read` (`src/daemon/supervisor/handlers.ts:876`,
+- `thread.read` / `thread_read` (`src/daemon/supervisor/handlers.ts:876`,
   `src/pi-child/transcript.ts` `readTranscript`): state, last reply, and transcript pages with
-  `sinceEntryId` / `beforeEntryId`. Roles: user and captain. A captain can read its own crew,
-  but not its own pre-compaction past (it is not a crew thread), and crew cannot read anything.
+  `sinceEntryId` / `beforeEntryId`. Roles: user and agent. An agent can read its own thread,
+  but not its own pre-compaction past (it is not a thread), and threads cannot read anything.
   This is the right primitive for `history_read`; there is no search over it.
-- `captain_list` / `captain_digest`: captains may read every captain's digest (the precedent for
-  cross-captain read-only access, `src/protocol/methods.ts:9`).
+- `agent_list` / `agent_digest`: agents may read every agent's digest (the precedent for
+  cross-agent read-only access, `src/protocol/methods.ts:9`).
 - Agents have bash, so they *can* `rg` the JSONL files. In practice none do: the files are not
   mentioned anywhere in their prompts, lines are huge, and there is no thread→file mapping.
 
@@ -120,48 +120,48 @@ context-mode is a user Pi package (`npm:context-mode` in `~/.pi/agent/settings.j
 of Helm. It keeps one SQLite DB per project (`~/.context-mode/projects/<hash>/context.db`,
 51 DBs, 213 MB), with FTS5 tables (`chunks`, porter + trigram) over large tool output that went
 through its own tools (`ctx_execute`, `ctx_index`, oversized results), plus a session event table
-for `ctx_resume`. Captains do use it (a captain ran `ctx_search` right after a compaction), but:
+for `ctx_resume`. Agents do use it (an agent ran `ctx_search` right after a compaction), but:
 
 - it indexes only output that passed through its tools, not the conversation (no user
   requests, decisions or replies);
-- its scope is a Pi project: a captain's cwd is its Drive and each crew thread's is its own
-  worktree, so the captain cannot see crew history through it, nor crew each other's;
-- it is optional (users who start lean threads with `pi.captainArgs: ["--no-extensions"]` lose
+- its scope is a Pi project: an agent's cwd is its Drive and each thread's is its own
+  worktree, so the agent cannot see thread history through it, nor thread each other's;
+- it is optional (users who start lean threads with `pi.agentArgs: ["--no-extensions"]` lose
   it), and Helm cannot depend on a user extension.
 
 It is a useful model (FTS5, porter, snippets, "search instead of reading"). It is not where Helm's
 history should live. The two coexist: `ctx_search` for this session's bulky tool output,
-`history_search` for what any thread of this captain said and did.
+`history_search` for what any thread of this agent said and did.
 
 ### 2.4 What compaction loses
 
-Helm compacts captains at 120k→160k tokens and crew at 70k→100k (crew 115k→130k with a catch-up since)
+Helm compacts agents at 120k→160k tokens and threads at 70k→100k (thread 115k→130k with a catch-up since)
 (`src/extension/compaction/`, DESIGN.md "Compaction"), with a Haiku summary in a fixed template
 (Objective, Requirements, Decisions, Work State, Next Move, Relevant Files, Important Context),
-followed by the `<helm-state>` block and a nudge to read NOTES.md. `helm-captain` has been
+followed by the `<helm-state>` block and a nudge to read NOTES.md. `helm-agent` has been
 compacted 7 times, `effect-ui-rune-2` 188 times, and there are 641 compactions overall.
 
-Reading the seven `helm-captain` summaries in order:
+Reading the seven `helm-agent` summaries in order:
 
 - **Finished projects collapse into id lists.** By the 7th summary the first 30 threads of work
   (OAuth, billing, the Dispatch feed, artifacts, @mentions, ...) are one line, "helm-1–helm-9,
   helm-11–helm-15, ...: OAuth, classifier, billing, digests, ...". *Why* each was decided and
-  *how* it was built is gone from the captain's context. The 6th summary (11.3k chars) still had
+  *how* it was built is gone from the agent's context. The 6th summary (11.3k chars) still had
   some of it; the 7th (6.3k chars) dropped it when the objective switched to the task system.
 - **Requirements and decisions of the previous objective are dropped.** The template's
   Requirements and Decisions sections describe the current objective only.
 - **Facts the user stated once survive only if someone copied them.** The template keeps the
   current objective's details. A passing remark about an earlier topic (a profile name, a
-  preference, a "Not now" on the ACP spike) stays only if the captain copied it into NOTES.md.
-  NOTES.md is how captains work around compaction, and that is why it keeps growing.
+  preference, a "Not now" on the ACP spike) stays only if the agent copied it into NOTES.md.
+  NOTES.md is how agents work around compaction, and that is why it keeps growing.
 - **NOTES.md is over-curated.** `helm`'s NOTES.md has a "Threads" log with one line appended per
-  thread, which duplicates the task store and RECENT.md. Captains made 262 tool calls that
-  write NOTES.md (`notes` append, edit/write, `>>` in bash) across 6 captain sessions in 4 days
-  (117 in `helm-captain`). Each one spends a step writing down, in advance, what might be asked
+  thread, which duplicates the task store and RECENT.md. Agents made 262 tool calls that
+  write NOTES.md (`notes` append, edit/write, `>>` in bash) across 6 agent sessions in 4 days
+  (117 in `helm-agent`). Each one spends a step writing down, in advance, what might be asked
   later: the article's "encoding" cost.
-- **Cross-session facts are unreachable.** The cantrip captain spent a turn grepping branches and
+- **Cross-session facts are unreachable.** The cantrip agent spent a turn grepping branches and
   `~/code` for "Oracle" and then asked the user "Which repo, branch, PR or session is it in?" In
-  the prototype index below, `oracle` hits in 34 entries (including that captain's own earlier
+  the prototype index below, `oracle` hits in 34 entries (including that agent's own earlier
   search). History search finds it only if the original lives in a Helm session: the user's
   non-Helm Pi sessions stay out of the index (decided, §5).
 
@@ -174,22 +174,22 @@ behind it.
 
 ### 3.1 Scope and privacy
 
-A captain's crew run in the captain's project with the user's tools, including bash, and can read
+An agent's thread run in the agent's project with the user's tools, including bash, and can read
 `~/.helm` already. So scoping here is about **focus and least surprise, not security**. The
 design should not claim otherwise.
 
 | Caller | Default scope | May widen to |
 | --- | --- | --- |
-| Captain | its own captain: its own session, all its crew threads (archived included), its tasks and Drive | another captain (`captain: "<id>"`) or `"all"`, read-only. The same rule as `captain_digest` today. |
-| Crew | its own captain's history (the same set as the captain) | nothing |
-| Dispatch | all captains (it answers the user's questions about them) | |
-| CLI / app (user) | all captains | |
+| Agent | its own agent: its own session, all its threads (archived included), its tasks and Drive | another agent (`agent: "<id>"`) or `"all"`, read-only. The same rule as `agent_digest` today. |
+| Thread | its own agent's history (the same set as the agent) | nothing |
+| Dispatch | all agents (it answers the user's questions about them) | |
+| CLI / app (user) | all agents | |
 
-- Results always name their captain and thread, so cross-captain hits are never mistaken for
+- Results always name their agent and threads, so cross-agent hits are never mistaken for
   one's own.
-- Crew see the captain's conversation with the user. That is where requirements and
-  decisions live ("the user said not to touch X"), and crew already get the captain's
-  `crew_task` text. If the user wants crew limited to crew threads + reports, that is a one-line
+- Thread see the agent's conversation with the user. That is where requirements and
+  decisions live ("the user said not to touch X"), and thread already get the agent's
+  `thread_task` text. If the user wants thread limited to threads + reports, that is a one-line
   filter (open question 1).
 - **Secrets.** Transcripts can contain tokens that a tool printed. The indexer redacts common
   token shapes before indexing (`sk-…`, `Bearer …`, `ghp_…`, `-----BEGIN … KEY-----`, long hex/base64
@@ -203,9 +203,9 @@ design should not claim otherwise.
 **Where.** One database, `~/.helm/history.db`, owned by a helmd plugin
 (`src/daemon/history/`). It goes through `node:sqlite` (built into Node ≥ 22.5. Node 24 has FTS5
 and the trigram tokenizer compiled in, checked with `node:sqlite` on v24.18.1). So there is no new
-dependency, and the "Node built-ins only" rule for helmd holds. A single DB with a `captain`
-column, not one per captain: cross-captain search is one query, there is only one writer
-(helmd), and deleting a captain's history is `DELETE … WHERE captain = ?`. The DB is a **derived
+dependency, and the "Node built-ins only" rule for helmd holds. A single DB with a `agent`
+column, not one per agent: cross-agent search is one query, there is only one writer
+(helmd), and deleting an agent's history is `DELETE … WHERE agent = ?`. The DB is a **derived
 cache**: deleting it rebuilds it from the session files at the next start.
 
 **Rows.** One row per searchable unit:
@@ -231,18 +231,18 @@ decided, not deferred: Helm agents never search histories unrelated to Helm (§5
 ```sql
 CREATE TABLE entries (
   rowid INTEGER PRIMARY KEY,
-  captain TEXT NOT NULL, thread TEXT NOT NULL,   -- thread id = task id
+  agent TEXT NOT NULL, thread TEXT NOT NULL,   -- thread id = task id
   source TEXT NOT NULL,                          -- session | task | report | artifact | work
   entry_id TEXT NOT NULL,                        -- Pi entry id (8 hex) or a path/anchor
   ts TEXT NOT NULL, kind TEXT NOT NULL, tool TEXT, is_error INTEGER,
   body TEXT NOT NULL
 );
-CREATE INDEX entries_scope ON entries(captain, thread, ts);
+CREATE INDEX entries_scope ON entries(agent, thread, ts);
 CREATE VIRTUAL TABLE entries_fts USING fts5(
   body, content='entries', content_rowid='rowid',
   tokenize='porter unicode61 remove_diacritics 2'
 );
-CREATE TABLE sources (path TEXT PRIMARY KEY, captain TEXT, thread TEXT,
+CREATE TABLE sources (path TEXT PRIMARY KEY, agent TEXT, thread TEXT,
   offset INTEGER, size INTEGER, first_entry TEXT, indexed_at TEXT);
 ```
 
@@ -273,13 +273,13 @@ turns, which are in its context anyway.
 **Ranking.** Plain BM25 surfaces tool output first, because tool results are 90% of the text.
 In the prototype, the top 5 hits for `oauth client` were all a fetched web page. Weighting by kind
 (`bm25 × {user, assistant, summary, task, report: 1.0; tool_call: 0.6; tool_result: 0.3}`) gave
-the captain's own discussion, the user's message and the earlier thread's notes first. A small
-recency boost breaks ties. Results are capped at 3 per thread by default, so that one long crew
+the agent's own discussion, the user's message and the earlier thread's notes first. A small
+recency boost breaks ties. Results are capped at 3 per thread by default, so that one long thread
 run cannot fill the page.
 
 **Size.** Prototype, all of today's data with these caps: 30,845 rows, 47 MB including
 duplicated summaries (about 35 MB without them), built in 1.6 s. At the current rate (about 10 MB
-of index a day across 6 captains) that is a few GB a year. Two config knobs in
+of index a day across 6 agents) that is a few GB a year. Two config knobs in
 `config.json` `history`: `toolResultChars` (default 2000) and `maxDays` (default unset: keep
 everything, as the session files themselves are kept). `helm history stats` shows the size. A
 `VACUUM` runs after large deletes.
@@ -287,7 +287,7 @@ everything, as the session files themselves are kept). `helm history stats` show
 **Embeddings: no, for now.** Reasons:
 
 - The article's result is FTS5 + an agent. Its point is that the model doing the search is what
-  improves, and our captains are the strong models it found need no consolidation.
+  improves, and our agents are the strong models it found need no consolidation.
 - Embeddings mean a model call for every new row (about 30k rows in 4 days), a provider,
   credentials, a network dependency in helmd, and a vector store that is not built into Node.
   The FTS index costs nothing per row.
@@ -305,7 +305,7 @@ everything, as the session files themselves are kept). `helm history stats` show
 "history.search": {
   params: {
     query: string;                 // FTS5 syntax: words, "phrases", prefix*, OR, NOT
-    captainId?: string | "all";    // default: caller's own (captain/crew); required for cli/dispatch unless "all"
+    agentId?: string | "all";    // default: caller's own (agent/thread); required for cli/dispatch unless "all"
     threadId?: string;             // one thread (= task)
     kinds?: HistoryKind[];         // default: all but "summary"
     since?: string; until?: string;// ISO time or "7d", "2026-11-29"
@@ -316,7 +316,7 @@ everything, as the session files themselves are kept). `helm history stats` show
 };
 interface HistoryHit {
   ref: string;            // "<threadId>:<entryId>", e.g. "helm-34:3f9a1c0e"
-  captainId: string; threadId: string; threadName?: string; taskStatus?: string;
+  agentId: string; threadId: string; threadName?: string; taskStatus?: string;
   kind: HistoryKind; tool?: string; isError?: boolean;
   time: string; snippet: string;  // FTS5 snippet(), ~12 tokens each side, hits marked
 }
@@ -330,13 +330,13 @@ interface HistoryHit {
 `history.read` for session refs is `readTranscript` with an "around" window: it adds one option
 to `src/pi-child/transcript.ts` and reads the raw file (lossless), not the index. For `task:` /
 `report:` refs it returns the document or chunk. Paging is calling `history.read` again on
-`firstRef` / `lastRef`. Scoping uses the same check as search, so a crew thread cannot read
-another captain's ref.
+`firstRef` / `lastRef`. Scoping uses the same check as search, so a thread cannot read
+another agent's ref.
 
-**Agent tools** (captain and crew, in a shared module both register, e.g.
+**Agent tools** (agent and threads, in a shared module both register, e.g.
 `src/extension/shared/history-tools.ts`):
 
-- `history_search { query, captain?, thread?, kind?, since?, limit? }` returns one line per
+- `history_search { query, agent?, thread?, kind?, since?, limit? }` returns one line per
   hit: `helm-34:3f9a1c0e  2026-11-30 14:02  helm-34 "Task system" (done)  assistant  …snippet…`
   followed by `N more; narrow with thread/kind/since, or read a ref with history_read`. This is
   about 60 tokens a hit, so under 1k for a page.
@@ -344,47 +344,47 @@ another captain's ref.
   results cut and `[…N chars cut, history_read with maxChars]`.
 
 Phase 1 has no SQL tool. The article's `sessions_query` (arbitrary read-only SQL) is powerful,
-but per-caller scoping on raw SQL needs either a per-captain DB file or an authorizer callback.
+but per-caller scoping on raw SQL needs either a per-agent DB file or an authorizer callback.
 The structured filters above cover the common SQL uses (one thread, a time range, errors only).
 `history_search` with an empty `query` lists the newest entries matching the filters, which
 works as the article's `sessions_list`. A scoped `history_query` is phase 3, if agents are seen
 working around the filters.
 
-**CLI** (`src/cli/`): `helm history search <query> [--captain id|all] [--thread id] [--kind …]
+**CLI** (`src/cli/`): `helm history search <query> [--agent id|all] [--thread id] [--kind …]
 [--since 7d] [--json]` and `helm history read <ref> [--before n --after n]`, plus
 `helm history stats` (rows, size, lag) and `helm history rebuild`.
 
-**App** (phase 2): a search field in the captain view (and a global one over all captains):
+**App** (phase 2): a search field in the agent view (and a global one over all agents):
 results grouped by thread, and a click opens the thread scrolled to the entry. The app already
 renders transcripts via `thread.read`, so it only needs `history.search` and an anchor.
 
 ### 3.4 Prompt guidance: search instead of over-curating
 
-The captain prompt (`src/extension/captain/prompt.ts`) gains a short "History" paragraph, and
-the crew prompt a shorter one:
+The agent prompt (`src/extension/agent/prompt.ts`) gains a short "History" paragraph, and
+the thread prompt a shorter one:
 
-> Everything you, your crew and the user said is kept and searchable with `history_search`
-> (your own conversation from before a compaction, every crew thread including archived ones).
+> Everything you, your threads and the user said is kept and searchable with `history_search`
+> (your own conversation from before a compaction, every thread including archived ones).
 > Before you ask the user something they may already have told you, or redo work that an
 > earlier thread may have done, search first; then `history_read` the best hit to see the
 > context. Search again with other words when the first try finds nothing. Hits are old: the
 > digest, your tasks and NOTES.md say what is true *now*.
 
-Crew get: "Before investigating something from scratch, `history_search` for earlier threads of
-this captain that touched it (a failing approach, a decision, a command that worked)."
+Thread get: "Before investigating something from scratch, `history_search` for earlier threads of
+this agent that touched it (a failing approach, a decision, a command that worked)."
 
 **NOTES.md shrinks to an L0 cache** (the article's "memory as a cache with references"). The
 template and the prompt change to:
 
 - *Keep:* goal, the current plan, standing decisions and user preferences that apply on most
-  turns, open questions. Each decision cites its source (`decided 2026-11-30, helm-captain:3f9a1c0e`),
+  turns, open questions. Each decision cites its source (`decided 2026-11-30, helm-agent:3f9a1c0e`),
   so it can be checked and replaced when a newer event contradicts it.
 - *Drop:* the "Threads" section (the task store, `task_list` and RECENT.md already hold it),
-  narrative logs of what happened, copies of crew reports, and anything kept "in case".
+  narrative logs of what happened, copies of thread reports, and anything kept "in case".
 - The prompt drops "Update it after every change of plan" in favour of "Update it when something
   you will need on most turns changes. Everything else is in the history."
 
-This is phase 2 (decided with the user, §5), after phase 1 has shown that captains actually search. If NOTES.md is slimmed
+This is phase 2 (decided with the user, §5), after phase 1 has shown that agents actually search. If NOTES.md is slimmed
 before agents can search, information is lost.
 
 ### 3.5 Compaction
@@ -397,7 +397,7 @@ which is small next to a 120k context. The gains are accuracy and a way back to 
   with `history_search` (`thread: <own id>`, `until: <cut time>`)." This is phase 1 and free.
 - **Summaries carry pointers** (phase 2): `serializeConversation` input gets entry ids as
   prefixes (`[3f9a1c0e] user: …`), and the template asks for refs next to decisions and
-  completed work (`- OAuth client via Alchemy, adopt-on-redeploy (helm-captain:3f9a1c0e, helm-2)`).
+  completed work (`- OAuth client via Alchemy, adopt-on-redeploy (helm-agent:3f9a1c0e, helm-2)`).
   Haiku is good at copying ids. The summary turns into an L1 index with real information scent.
 - **Completed work becomes one line per objective with refs**, instead of the id lists that grow
   without end. The template's Requirements/Decisions cover the current objective only, and say so.
@@ -411,7 +411,7 @@ which is small next to a 120k context. The gains are accuracy and a way back to 
   session bytes.
 - **Query:** 1–5 ms for a ranked page in the prototype (30k rows). FTS5 stays in
   milliseconds into the millions of rows.
-- **Tokens:** a search page is under 1k tokens, a read about 1–3k. A captain that searches
+- **Tokens:** a search page is under 1k tokens, a read about 1–3k. An agent that searches
   twice after a compaction spends about 5k tokens. That is cheaper than one wrong question
   to the user or one re-done investigation, and cheaper than the NOTES.md appends it replaces
   (262 write calls so far).
@@ -436,23 +436,23 @@ which is small next to a 120k context. The gains are accuracy and a way back to 
 
 ## 4. Phases
 
-**Phase 1: search the sessions (smallest useful).** About 1 week of crew work.
+**Phase 1: search the sessions (smallest useful).** About 1 week of thread work.
 
-- `src/daemon/history/`: plugin, `node:sqlite` DB, incremental indexer over all captains'
+- `src/daemon/history/`: plugin, `node:sqlite` DB, incremental indexer over all agents'
   session files (user, assistant, tool_call, tool_result, summary), redaction, ranking.
-- `src/protocol/history.ts`: `history.search`, `history.read` (roles: captain, crew, dispatch,
+- `src/protocol/history.ts`: `history.search`, `history.read` (roles: agent, thread, dispatch,
   cli); `readTranscript` gets an "around" option.
-- Tools `history_search` / `history_read` for captain and crew; one prompt paragraph each; one
+- Tools `history_search` / `history_read` for agent and threads; one prompt paragraph each; one
   line in the post-compaction reminder.
 - CLI `helm history search|read|stats|rebuild`.
-- Tests with `FakePiWorld` session files: incremental append, rewrite, scoping (captain, crew,
-  cross-captain), ranking order, redaction, rebuild.
+- Tests with `FakePiWorld` session files: incremental append, rewrite, scoping (agent, thread,
+  cross-agent), ranking order, redaction, rebuild.
 - Usage telemetry for the tools.
 
 **Phase 2: more sources, leaner memory.** Index tasks (brief + outcome), Drive reports,
 markdown artifacts and the work log. Add the app search box. Slim the NOTES.md template and
 prompt (§3.4). Compaction summaries with refs (§3.5). Decided with phase 1's numbers: are
-captains searching, and do hits get read?
+agents searching, and do hits get read?
 
 **Phase 3: if the data asks for it.** Scoped read-only SQL (`history_query`), thinking in the
 index, a trigram table for code identifiers, hybrid embeddings, and per-task episode summaries as an explicit L1 (which RECENT.md mostly is already).
@@ -464,10 +464,10 @@ Decided (user, on v1):
 - **No unrelated histories.** The user's non-Helm Pi sessions (`~/.pi/agent/sessions`) are never
   indexed or searchable by Helm agents, in any phase. The index holds only Helm's own sessions
   and Drives.
-- **NOTES.md slimming waits for phase 2**, after phase 1's usage data shows that captains search.
+- **NOTES.md slimming waits for phase 2**, after phase 1's usage data shows that agents search.
 
 Open:
 
-1. **Crew scope.** Should crew threads search their captain's whole history (including the
-   captain's conversation with you), or only other crew threads, task briefs and reports?
-   Recommended: the whole captain. Cross-captain search stays captain-only and read-only.
+1. **Thread scope.** Should threads search their agent's whole history (including the
+   agent's conversation with you), or only other threads, task briefs and reports?
+   Recommended: the whole agent. Cross-agent search stays agent-only and read-only.

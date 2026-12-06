@@ -7,7 +7,7 @@ import { defaultSettingsPlugin } from "../../src/daemon/settings/index.ts";
 import { tempHome } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
-describe("captain projectDir is created", () => {
+describe("agent projectDir is created", () => {
 	let tmp: { home: string; cleanup: () => void };
 	let home: string;
 	let realHome: string | undefined;
@@ -94,7 +94,7 @@ describe("captain projectDir is created", () => {
 		assert.equal(r.agent.projectDir, join(home, "Code", "shell"));
 	});
 
-	it("starting crew in a captain whose directory vanished gives a clear error", async () => {
+	it("starting thread in an agent whose directory vanished gives a clear error", async () => {
 		h = await boot(home);
 		const dir = join(home, "gone");
 		mkdirSync(dir);

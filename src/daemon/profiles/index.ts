@@ -153,7 +153,7 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 			if (users.length > 0)
 				throw new HelmError(
 					ErrorCode.InvalidState,
-					`captains use ${record.id}: ${users.join(", ")}; move them first (helm captain set <captain> --profile <id>)`,
+					`agents use ${record.id}: ${users.join(", ")}; move them first (helm agent set <agent> --profile <id>)`,
 				);
 			registry.profiles = registry.profiles.filter((c) => c.id !== record.id);
 			writeProfiles(paths, registry);

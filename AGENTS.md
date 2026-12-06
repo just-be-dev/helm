@@ -81,8 +81,8 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/extension/shared/` | orchestrator | Message types, command names and UI keys shared by the Dispatch and UI modules. WP3 emits, WP4 renders. |
 | `src/extension/dispatch/` | WP3 | entry: `register(pi, helm)` in `index.ts` |
 | `src/extension/ui/` | WP4 | entry: `register(pi, helm)` in `index.ts` |
-| `src/extension/captain/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |
-| `src/extension/crew/` | WP5 | entry: `register(pi, helm)` |
+| `src/extension/agent/` | WP5 | entry: `register(pi, helm)`; also owns `templates/*.md` (Drive templates the store fills in) |
+| `src/extension/thread/` | WP5 | entry: `register(pi, helm)` |
 | `src/cli/`, `bin/helm` | WP5 | |
 | `src/daemon/dispatch-host/`, `src/protocol/dispatch.ts` | WP10 | helmd runs Dispatch for the app; `dispatch.*` methods and `dispatch.event` notifications. |
 | `src/daemon/settings/`, `src/protocol/settings.ts` | Settings | `settings.*`: the classifier credentials in Pi's auth.json, for the app's Settings view (`app/src/settings.rs`). |
@@ -99,7 +99,7 @@ integration session can reconcile parallel branches.
 
 - **helmd handlers.** `startDaemon({ plugins })` calls each `DaemonPlugin(ctx)`, then stubs
   every protocol method that has no handler with a `NotImplemented` error. A plugin registers
-  handlers with `ctx.handlers.register("captain.create", handler)` (typed by the method table),
+  handlers with `ctx.handlers.register("agent.create", handler)` (typed by the method table),
   publishes events with `ctx.publish({...})`, reads state through `ctx.store`, creates Pi
   children with `ctx.piChildFactory` (the fake in tests), issues child tokens with
   `ctx.tokens.issue(threadId)`, reports live counters with `ctx.setRuntimeStats()`, and returns
@@ -107,22 +107,22 @@ integration session can reconcile parallel branches.
   recovery, so a plugin that listens with `ctx.onEvent` sees the `thread.state` and
   `daemon.started { interrupted }` events of the current start.
 - **Scoping.** The server enforces the role table `METHOD_ROLES`. Handlers enforce ownership:
-  a captain connection (`ctx.conn.role === "captain"`, `ctx.conn.captainId`) may only touch its
-  own captain and crew; a crew connection only its own thread. For captain/crew connections an
-  omitted `captainId`/`threadId` means "mine".
+  an agent connection (`ctx.conn.role === "agent"`, `ctx.conn.agentId`) may only touch its
+  own agent and threads; a thread connection only its own thread. For agent/thread connections an
+  omitted `agentId`/`threadId` means "mine".
 - **Children's environment.** helmd starts each child with `HELM_ROLE`, `HELM_HOME`,
-  `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (see `src/protocol/env.ts`) and loads the
+  `HELM_THREAD_ID`, `HELM_AGENT_ID`, `HELM_TOKEN` (see `src/protocol/env.ts`) and loads the
   extension with `-e extensionEntryPath()` (from `src/client`). The entry ignores a second copy
   in the same process, so a global Helm install does not register twice. The extension
   connects with `connectHelm({ role })`, which reads the variables.
-- **Who writes the captain and crew prompts.** helmd (WP2) passes no `--append-system-prompt`
-  and no prompt text. The captain module (WP5) adds the captain's system prompt (what a captain
+- **Who writes the agent and thread prompts.** helmd (WP2) passes no `--append-system-prompt`
+  and no prompt text. The agent module (WP5) adds the agent's system prompt (what an agent
   is, purpose, Drive path, model policy, its Drive's `AGENTS.md`) in `before_agent_start`,
-  using `hello`'s `self`; the crew module (WP5) injects `CREW.md` the same way on every turn.
+  using `hello`'s `self`; the thread module (WP5) injects `THREADS.md` the same way on every turn.
   WP2 only sends the first message: a `[helm]` setup note built from `purpose`, followed by
   the user's `firstMessage` when there is one (then delivered as the user's message).
 - **Routing log.** Dispatch (WP3) writes every decision with `routing.log` (implemented in
-  the skeleton, like `routing.recent`). `captain.send` never writes `routing.jsonl`. WP2 owns
+  the skeleton, like `routing.recent`). `agent.send` never writes `routing.jsonl`. WP2 owns
   `routing.correct`.
 - **States.** The meaning of each `ThreadState`, `Thread.queuedSince` (waiting for a slot), and
   `Thread.heldBy` (released to `helm open`, see `thread.release`/`thread.reclaim`) is written

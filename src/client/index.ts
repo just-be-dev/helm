@@ -28,7 +28,7 @@ export interface ConnectHelmOptions {
 
 /**
  * Connect with the settings in the environment: socket from HELM_HOME / HELM_SOCKET, and for
- * agent and crew the thread id and token from HELM_THREAD_ID / HELM_TOKEN.
+ * agent and thread the thread id and token from HELM_THREAD_ID / HELM_TOKEN.
  */
 export async function connectHelm(options: ConnectHelmOptions): Promise<HelmClient> {
 	const env = options.env ?? process.env;

@@ -401,7 +401,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 	pi.registerTool({
 		name: "helm_agent_archive",
 		label: "Archive agent",
-		description: "Archive an agent whose work is finished. It can be unarchived later with /captain unarchive.",
+		description: "Archive an agent whose work is finished. It can be unarchived later with /agent unarchive.",
 		parameters: Type.Object({ agent: Type.String({ description: "Agent id, alias, or name" }) }),
 		async execute(_id, params) {
 			try {

@@ -176,7 +176,7 @@ describe("/needs overlay", () => {
 		assert.equal(closed(), "board-3");
 	});
 
-	it("opens straight onto an item (Esc closes), and leaves an item its captain resolved", () => {
+	it("opens straight onto an item (Esc closes), and leaves an item its agent resolved", () => {
 		const { view, screen, closed, change } = setup("n0");
 		assert.ok(screen().some((l) => /Which migration strategy\?/.test(l) && !/▶ ⚑/.test(l)));
 		const next = agents();

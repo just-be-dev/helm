@@ -176,7 +176,7 @@ describe("CLI against helmd", () => {
 		await assert.rejects(runCli(["network", "check"], captureIO(env)), /usage: helm network retry/);
 	});
 
-	it("status, captains, threads, and digest print text and JSON", async () => {
+	it("status, agents, threads, and digest print text and JSON", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["status"], io), 0);
 		const status = io.out.join("");
@@ -206,7 +206,7 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /Board/);
 	});
 
-	it("captain links lists, adds (replacing by label) and removes deployment links", async () => {
+	it("agent links lists, adds (replacing by label) and removes deployment links", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["agent", "links", "bd"], io), 0);
 		assert.match(io.out.join(""), /Board has no deployment links/);
@@ -240,7 +240,7 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /Removed prod\.\n\nBoard has no deployment links/);
 	});
 
-	it("costs prints the breakdown, narrows to a captain, and takes --range and --json", async () => {
+	it("costs prints the breakdown, narrows to an agent, and takes --range and --json", async () => {
 		const now = new Date().toISOString();
 		const [provider, model] = ["anthropic", "claude-opus-5-5"];
 		const turn = (cost: number) => ({
@@ -301,11 +301,11 @@ describe("CLI against helmd", () => {
 		assert.equal(
 			helm.calls.some((c) => c.method === "agent.create"),
 			false,
-			"an existing captain is sent to",
+			"an existing agent is sent to",
 		);
 	});
 
-	it("send to an ambiguous reference refuses; reading or changing a missing captain fails and creates nothing", async () => {
+	it("send to an ambiguous reference refuses; reading or changing a missing agent fails and creates nothing", async () => {
 		await assert.rejects(runCli(["digest", "nobody"], captureIO(env)), /no agent matches "nobody"/);
 		await assert.rejects(runCli(["threads", "nobody"], captureIO(env)), /no agent matches "nobody"/);
 		await assert.rejects(runCli(["worktrees", "nobody"], captureIO(env)), /no agent matches "nobody"/);
@@ -346,7 +346,7 @@ describe("CLI against helmd", () => {
 		await assert.rejects(runCli(["send", "board", "fix", "the", "-n", "5"], captureIO(env)), /looks like an option/u);
 	});
 
-	it("captain set changes a captain's settings; captains shows them; bad input is refused before helmd", async () => {
+	it("agent set changes an agent's settings; agents shows them; bad input is refused before helmd", async () => {
 		const pi = writeFakePi(join(fakeDir, "listbin"));
 		writeFileSync(
 			pi,
@@ -396,7 +396,7 @@ describe("CLI against helmd", () => {
 		assert.equal(helm.calls.length, calls, "nothing reached helmd");
 	});
 
-	it("worktrees lists crew worktrees and --remove removes only the removable ones", async () => {
+	it("worktrees lists thread worktrees and --remove removes only the removable ones", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["worktrees"], io), 0);
 		const text = io.out.join("");
@@ -600,7 +600,7 @@ describe("helm daemon", () => {
 	});
 });
 
-describe("helm send to a captain that does not exist", () => {
+describe("helm send to an agent that does not exist", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -628,7 +628,7 @@ describe("helm send to a captain that does not exist", () => {
 		assert.equal(io.out.join(""), "Notes drafted.\n");
 		assert.match(io.err.join(""), /no agent matched "Release Notes", so helm created Release Notes \(release-notes\)/u);
 		const created = h.ctx.store.getAgent("release-notes");
-		assert.ok(created, "a real captain with its Drive and thread");
+		assert.ok(created, "a real agent with its Drive and thread");
 		assert.equal(created.name, "Release Notes");
 		assert.match(created.purpose, /^Created on demand/u);
 		assert.ok(h.ctx.store.getThread("release-notes-agent"));
@@ -661,7 +661,7 @@ describe("helm needs and helm answer", () => {
 		cleanup();
 	});
 
-	it("lists open items with options and answers one, which the captain receives", async () => {
+	it("lists open items with options and answers one, which the agent receives", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });

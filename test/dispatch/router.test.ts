@@ -75,7 +75,7 @@ describe("router: address", () => {
 		assert.equal(e.body, "ship it");
 	});
 
-	it("an @name or captain= that names no captain is an unknown address; @types/node and @board's are text", () => {
+	it("an @name or agent= that names no agent is an unknown address; @types/node and @board's are text", () => {
 		const a = parseAddress("@types/node is broken again", agents);
 		assert.equal(a.kind, "none");
 		assert.equal(a.body, "@types/node is broken again");
@@ -88,7 +88,7 @@ describe("router: address", () => {
 		assert.equal(c.mode, "steer");
 	});
 
-	it("needsClassifier: only unaddressed text with captains", () => {
+	it("needsClassifier: only unaddressed text with agents", () => {
 		assert.equal(needsClassifier("fix the test", agents), true);
 		assert.equal(needsClassifier("@board fix the test", agents), false);
 		assert.equal(needsClassifier("fix the test", []), false);
@@ -129,7 +129,7 @@ describe("router: decision", () => {
 		assert.equal(exact.action, "route", "exactly at both thresholds routes");
 	});
 
-	it("escalates on helm, unclear, no captains, images without text, and an unavailable classifier", () => {
+	it("escalates on helm, unclear, no agents, images without text, and an unavailable classifier", () => {
 		assert.equal(
 			(decideRoute({ text: "status?", agents, scores: scores({ helm: 0.95 }), config }) as { reason: string }).reason,
 			"helm",
@@ -172,7 +172,7 @@ describe("router: decision", () => {
 		assert.equal(none.action === "escalate" && none.reason, "classifier-unavailable");
 	});
 
-	it("a captain whose id is a reserved label is still routable", () => {
+	it("an agent whose id is a reserved label is still routable", () => {
 		const helmAgent: RouteAgent = { id: "helm", name: "Helm dev", purpose: "Working on Helm", needsYou: [] };
 		const d = decideRoute({
 			text: "x",
@@ -183,7 +183,7 @@ describe("router: decision", () => {
 		assert.equal(d.action === "route" && d.agentId, "helm");
 	});
 
-	it("an ambiguous address escalates with candidates; an unknown one creates the captain", () => {
+	it("an ambiguous address escalates with candidates; an unknown one creates the agent", () => {
 		const bo: RouteAgent = { id: "bonsai", name: "Bonsai", purpose: "Trees", needsYou: [] };
 		const d = decideRoute({ text: "@bo hi", agents: [board, bo], scores: undefined, config });
 		assert.equal(d.action === "escalate" && d.reason, "ambiguous-address");
@@ -199,7 +199,7 @@ describe("router: decision", () => {
 });
 
 describe("router: images", () => {
-	it("an addressed message with images routes to the captain, also with no text", () => {
+	it("an addressed message with images routes to the agent, also with no text", () => {
 		const d = decideRoute({ text: "@board see this", agents, scores: undefined, config, hasImages: true });
 		assert.deepEqual(d, { action: "route", step: "address", agentId: "board", text: "see this", mode: "queue" });
 		const only = decideRoute({ text: "@board", agents, scores: undefined, config, hasImages: true });

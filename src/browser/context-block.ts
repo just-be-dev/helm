@@ -29,8 +29,8 @@
 
 export const BROWSER_PREFIX = "[browser] ";
 export const BROWSER_HEADER = "[browser] Sent from the Helm browser extension, about this page:";
-const HINT_LABEL = "- Matched captain (hint): ";
-export const NO_HINT_LINE = `${HINT_LABEL}none (no captain lists this site as a deployment or runs its dev server)`;
+const HINT_LABEL = "- Matched agent (hint): ";
+export const NO_HINT_LINE = `${HINT_LABEL}none (no agent lists this site as a deployment or runs its dev server)`;
 
 /** At most this many candidates go into the block, best first. */
 export const MAX_HINTS = 3;
@@ -83,7 +83,7 @@ export interface BrowserContextParts {
 }
 
 /** The name runs to the first unescaped ` [<id>], by `: an escaped `\[` is consumed with its backslash. */
-const HINT_RE = /^- Matched captain \(hint\): ((?:\\.|[^\\])+?) \[([^\]\s]+)\], by (.+)$/;
+const HINT_RE = /^- Matched (?:agent|captain) \(hint\): ((?:\\.|[^\\])+?) \[([^\]\s]+)\], by (.+)$/;
 
 /** A paragraph as the writers start a block: a `[browser] ` header line, then the `- URL: ` line. */
 function isBlockStart(text: string, at: number): boolean {

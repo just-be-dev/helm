@@ -28,7 +28,7 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * What spend is attributed to:
  * - `dispatch`: the Dispatch model (terminal Dispatch and the app's hosted Dispatch share its sessions);
  * - `agent`: agents' own turns;
- * - `crew`: threads' turns;
+ * - `thread`: threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
  * - `summary`: helmd's recent-work summaries (`work.recent`);
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).

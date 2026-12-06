@@ -54,9 +54,9 @@ function stateWithBoard(): DispatchState {
 }
 
 describe("dispatch events", () => {
-	it("shows replies to the user and needs-you changes; other captain turns stay out", () => {
+	it("shows replies to the user and needs-you changes; other agent turns stay out", () => {
 		const s = stateWithBoard();
-		assert.deepEqual(interpretEvent(reply("board", "read crew reports"), s), []);
+		assert.deepEqual(interpretEvent(reply("board", "read thread reports"), s), []);
 		const shown = interpretEvent(reply("board", "Done. Merge PR #41?", { inReplyTo: "m-1" }), s);
 		assert.equal(shown.length, 1);
 		assert.equal(shown[0]?.type, "reply");
@@ -107,10 +107,10 @@ describe("dispatch events", () => {
 		assert.equal(s.recent.at(-1)?.asked, false);
 	});
 
-	it("a captain turn that asks the user a question is shown although it answers nothing and the needs-you list did not change", () => {
+	it("an agent turn that asks the user a question is shown although it answers nothing and the needs-you list did not change", () => {
 		const s = stateWithBoard();
 		const asked = interpretEvent(
-			reply("board", "The crew thread was killed (SIGKILL). Want me to start a fresh thread to retry?"),
+			reply("board", "The thread was killed (SIGKILL). Want me to start a fresh thread to retry?"),
 			s,
 		);
 		assert.equal(asked.length, 1);
@@ -137,7 +137,7 @@ describe("dispatch events", () => {
 		assert.equal(s.lastSpeaker?.asked, false);
 	});
 
-	it("reports a failed captain thread and interrupted threads after a helmd restart", () => {
+	it("reports a failed agent thread and interrupted threads after a helmd restart", () => {
 		const s = stateWithBoard();
 		const err = interpretEvent(
 			{
@@ -165,7 +165,7 @@ describe("dispatch events", () => {
 			},
 			s,
 		);
-		// Crew errors go to the agent; the user sees only a quiet lifecycle line, never a warning.
+		// Thread errors go to the agent; the user sees only a quiet lifecycle line, never a warning.
 		assert.equal(threadErr.length, 1);
 		assert.equal(threadErr[0]?.type === "notice" && threadErr[0].details.lifecycle, "failed");
 		assert.equal(threadErr[0]?.type === "notice" && threadErr[0].details.level, "info");
@@ -216,7 +216,7 @@ describe("dispatch events", () => {
 		assert.match(resumed[0]?.type === "notice" ? resumed[0].details.text : "", /paused for it resume now \(board-3\)/);
 	});
 
-	it("tracks captain renames and user messages sent from elsewhere", () => {
+	it("tracks agent renames and user messages sent from elsewhere", () => {
 		const s = stateWithBoard();
 		const agent = makeAgent("board", "Board v2", "p");
 		interpretEvent({ type: "agent.changed", seq: ++seq, time, agentId: "board", change: "updated", agent }, s);
@@ -258,7 +258,7 @@ describe("dispatch events", () => {
 	});
 });
 
-describe("dispatch events: crew lifecycle notices", () => {
+describe("dispatch events: thread lifecycle notices", () => {
 	const at = (sec: number) => new Date(Date.parse(time) + sec * 1000).toISOString();
 	const workThread = { id: "board-3", agentId: "board", role: "thread", name: "Fix login" } as never;
 	const created = (): HelmEvent => ({
@@ -294,7 +294,7 @@ describe("dispatch events: crew lifecycle notices", () => {
 	const texts = (ds: Display[]) =>
 		ds.map((d) => (d.type === "notice" ? `${d.details.lifecycle}|${d.details.text}` : d.type));
 
-	it("says when a crew thread starts, finishes (with time, cost and its reply), fails, or asks", () => {
+	it("says when a thread starts, finishes (with time, cost and its reply), fails, or asks", () => {
 		const s = stateWithBoard();
 		assert.deepEqual(texts(interpretEvent(created(), s)), ['started|Board started board-3 "Fix login"']);
 		assert.deepEqual(interpretEvent(st("running", "idle", 0), s), []);
@@ -312,10 +312,10 @@ describe("dispatch events: crew lifecycle notices", () => {
 		interpretEvent(st("running", "needs_input", 320), s);
 		const failed = interpretEvent(st("error", "running", 330, { error: "provider overloaded" }), s);
 		assert.deepEqual(texts(failed), ['failed|board-3 "Fix login" failed: provider overloaded']);
-		assert.equal(failed[0]?.type === "notice" && failed[0].details.level, "info", "its captain handles it");
+		assert.equal(failed[0]?.type === "notice" && failed[0].details.level, "info", "its agent handles it");
 	});
 
-	it("stays quiet for captain threads, archiving, and during catch-up", () => {
+	it("stays quiet for agent threads, archiving, and during catch-up", () => {
 		const s = stateWithBoard();
 		assert.deepEqual(interpretEvent(created(), s, true), [], "catch-up remembers but does not show");
 		assert.equal(s.workThreads.get("board-3")?.name, "Fix login");

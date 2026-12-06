@@ -105,7 +105,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		await waitFor(() => totals(s.snapshot).running === 4);
 	});
 
-	it("resyncs when an event names a captain it has not seen", async () => {
+	it("resyncs when an event names an agent it has not seen", async () => {
 		const fx = await startHelmd(world());
 		const s = newSync();
 		s.start();

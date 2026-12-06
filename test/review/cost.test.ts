@@ -17,7 +17,7 @@ import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
 const FAST = { commandTimeoutMs: 200, stopTimeoutMs: 100, killWaitMs: 200 };
 
 /**
- * Wrap the fake world's children so that crew runs look like real Pi runs that made tool calls:
+ * Wrap the fake world's children so that thread runs look like real Pi runs that made tool calls:
  * `assistantMessages` = 3 (one with a tool call, one after the tool result, ...) and the run's
  * text is the last non-empty text (a real Pi run that errors after a tool call keeps the text
  * written before the tool call, e.g. "Let me look at the build log.").
@@ -69,8 +69,8 @@ describe("review: cost and runaway activity", () => {
 	// Finding #1 (fixed): DESIGN says "Any message from the user or a schedule ... resets the count", but
 	// deliverLocked resets `talkStreak` only on the *recipient's* runner. Users and schedules
 	// talk to the agent, whose own streak is unused, so a thread's streak is never reset
-	// by them. After the guard has tripped once, the user asks the agent for the crew's status,
-	// the agent asks the crew, the crew answers in one message: that answer is held "quiet" and
+	// by them. After the guard has tripped once, the user asks the agent for the thread's status,
+	// the agent asks the thread, the thread answers in one message: that answer is held "quiet" and
 	// never reaches the agent (nor the user).
 	it("a user message to the agent resets its threads' talk-only counts", async () => {
 		const world = new FakePiWorld();
@@ -80,7 +80,7 @@ describe("review: cost and runaway activity", () => {
 			if (roleOf(child) === "thread") return "You're welcome!";
 			if (text.includes("[helm] Thread report")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "Thanks!" });
-				return "Thanked the crew.";
+				return "Thanked the thread.";
 			}
 			return "ok";
 		};
@@ -88,7 +88,7 @@ describe("review: cost and runaway activity", () => {
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")), 5000);
 		await sleep(150);
 
-		// The user now asks the agent for the crew's status; the agent relays it.
+		// The user now asks the agent for the thread's status; the agent relays it.
 		let threadAnswered = false;
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread") {
@@ -97,14 +97,14 @@ describe("review: cost and runaway activity", () => {
 			}
 			if (text.includes("USER-ASKS-STATUS")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "What is your status?" });
-				return "Asked the crew.";
+				return "Asked the thread.";
 			}
 			return "Noted.";
 		};
 		const seqBefore = h.events.at(-1)?.seq ?? 0;
 		await h.client.request("agent.send", { agentId: "board", text: "USER-ASKS-STATUS" });
 		await waitFor(() => threadAnswered, 3000);
-		// Correct: the crew's answer wakes the agent (a report containing it is delivered).
+		// Correct: the thread's answer wakes the agent (a report containing it is delivered).
 		const woken = await waitFor(
 			() =>
 				h
@@ -114,18 +114,18 @@ describe("review: cost and runaway activity", () => {
 		).catch(() => undefined);
 		assert.ok(
 			woken,
-			`the crew's answer to the user's question was held quiet: ${JSON.stringify(h.supervisor.pendingFor("board-agent").reports.map((r) => ({ quiet: r.quiet, text: r.text })))}`,
+			`the thread's answer to the user's question was held quiet: ${JSON.stringify(h.supervisor.pendingFor("board-agent").reports.map((r) => ({ quiet: r.quiet, text: r.text })))}`,
 		);
 	});
 
 	// Finding #2 (fixed): DESIGN counts "a failure (error, crash, start failure)" toward the loop guard. In
 	// reportThreadRun a run that settled with an error counts only if it had <= 1 assistant message
-	// or repeated its last report text. A crew run that makes a tool call and then fails (provider
+	// or repeated its last report text. A thread run that makes a tool call and then fails (provider
 	// overloaded after Pi's retries, context too long after reading a big file, ...) resets the
-	// streak instead, so "agent: retry" / "crew: fails after one tool call" loops until the
-	// hourly wake cap (60 agent runs + 60 crew runs an hour, every hour), each re-sending the
+	// streak instead, so "agent: retry" / "thread: fails after one tool call" loops until the
+	// hourly wake cap (60 agent runs + 60 thread runs an hour, every hour), each re-sending the
 	// full (possibly near-limit) context.
-	it("crew runs that fail after a tool call still count toward the loop guard", async () => {
+	it("thread runs that fail after a tool call still count toward the loop guard", async () => {
 		const world = new FakePiWorld();
 		let n = 0;
 		const factory = workingThreadFactory(world, () => `Let me look at the build log (attempt ${++n}).`);
@@ -143,11 +143,11 @@ describe("review: cost and runaway activity", () => {
 		const threadRuns = () => h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")) || threadRuns() >= 15, 5000);
 		await sleep(100);
-		assert.ok(threadRuns() <= 5, `crew failed and was retried ${threadRuns()} times without the guard stepping in`);
+		assert.ok(threadRuns() <= 5, `thread failed and was retried ${threadRuns()} times without the guard stepping in`);
 	});
 
-	// SOUND: the hourly cap on report wake-ups holds when the crew does real work every time.
-	it("SOUND: report wake-ups of an agent are capped per hour even when the crew does work", async () => {
+	// SOUND: the hourly cap on report wake-ups holds when the thread does real work every time.
+	it("SOUND: report wake-ups of an agent are capped per hour even when the thread does work", async () => {
 		const world = new FakePiWorld();
 		let n = 0;
 		const factory = workingThreadFactory(world, () => `Did step ${++n}.`);
@@ -187,7 +187,7 @@ describe("review: cost and runaway activity", () => {
 		await waitFor(() => h?.supervisor.thread("board-1").state === "error", 3000);
 		const hh = h;
 		const stopped = await waitFor(() => !hh.supervisor.hasProcess("board-1"), 2000).catch(() => false);
-		assert.ok(stopped, "the crew's Pi process is still alive long after idleStopSeconds");
+		assert.ok(stopped, "the thread's Pi process is still alive long after idleStopSeconds");
 	});
 
 	// Finding #4 (fixed): every helmd restart woke an interrupted agent again, without limit, so

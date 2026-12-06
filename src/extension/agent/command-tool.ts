@@ -1,5 +1,5 @@
 /**
- * `propose_command`, shared by agents and crew (docs/DESIGN.md "Proposed commands"): propose a
+ * `propose_command`, shared by agents and threads (docs/DESIGN.md "Proposed commands"): propose a
  * shell command for the user to run. It shows as a command card (Run, Copy, Decline) in the Helm
  * app; nothing runs until the user clicks Run, and the exit status comes back as a `[helm]` note.
  */

@@ -262,7 +262,7 @@ const constructed = [
 		}),
 	},
 	{
-		name: "an empty part leaves one captain",
+		name: "an empty part leaves one agent",
 		enters: ["no-split"],
 		build: (): History => ({
 			lead: "",
@@ -306,7 +306,7 @@ const segmentCalibrations: Array<Calibration<History, Plan>> = [
 			}),
 	},
 	{
-		name: "parts in captain order instead of mention order",
+		name: "parts in agent order instead of mention order",
 		law: "segments",
 		history: { constructed: "a leading mode and a list" },
 		corrupt: (trace) =>
@@ -319,7 +319,7 @@ const segmentCalibrations: Array<Calibration<History, Plan>> = [
 	{
 		name: "a split where none is owed",
 		law: "segments",
-		history: { constructed: "an empty part leaves one captain" },
+		history: { constructed: "an empty part leaves one agent" },
 		corrupt: (trace) =>
 			trace.map((o) =>
 				o.checkpoint === "split"
@@ -333,7 +333,7 @@ oracleProperty({
 	id: "mention-split-segments",
 	law: {
 		statement:
-			"For every message of preamble lines and captain-mention lines, splitByMentions returns the preamble and, in first-mention order, one part per captain whose segment is its runs' text as typed (each run's first mention and directive removed, runs joined by a blank line), or undefined when fewer than two captains keep a non-empty segment.",
+			"For every message of preamble lines and agent-mention lines, splitByMentions returns the preamble and, in first-mention order, one part per agent whose segment is its runs' text as typed (each run's first mention and directive removed, runs joined by a blank line), or undefined when fewer than two agents keep a non-empty segment.",
 		authority:
 			'DESIGN.md "Split messages" (Mention split) and the rule in the header of src/extension/dispatch/split.ts',
 		limits:
@@ -354,7 +354,7 @@ oracleProperty({
 	id: "mention-split-modes",
 	law: {
 		statement:
-			"For every split message, each part's mode is the first !queue/!steer written after a mention of that captain whose run has a body, else the message's leading one, else none.",
+			"For every split message, each part's mode is the first !queue/!steer written after a mention of that agent whose run has a body, else the message's leading one, else none.",
 		authority:
 			'DESIGN.md "Split messages": "`!steer`/`!queue` after a mention sets that part\'s mode; one before the first mention is the default for the rest."',
 		limits: "As for the segments law; a message that is not split has no modes to judge.",

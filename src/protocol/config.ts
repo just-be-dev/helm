@@ -72,10 +72,10 @@ export const HelmConfigFile = MutableStruct({
 				}),
 			),
 			/**
-			 * The models agents may pick for crew threads (`src/protocol/crew-models.ts`), each
+			 * The models agents may pick for threads (`src/protocol/thread-models.ts`), each
 			 * `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { input,
 			 * output, cacheRead?, cacheWrite? } }` (USD per MTok; used when Pi's model registry has no price),
-			 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. An agent's own
+			 * or just "provider/id[:maxThinking]". The `thread` kind models are always allowed. An agent's own
 			 * list (`helm agent set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
 			 */
 			threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
@@ -124,7 +124,7 @@ export const HelmConfigFile = MutableStruct({
 			turnTimeoutMinutes: Schema.optionalKey(Schema.Finite),
 			/** Silence from a running child after which helmd checks that it still answers. Default 10. */
 			stallMinutes: Schema.optionalKey(Schema.Finite),
-			/** A crew tool call running this long is reported to its agent (once). 0: never. Default 20. */
+			/** A thread tool call running this long is reported to its agent (once). 0: never. Default 20. */
 			toolCallAlertMinutes: Schema.optionalKey(Schema.Finite),
 			/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
 			reapLeftovers: Schema.optionalKey(Schema.Boolean),
@@ -154,22 +154,22 @@ export const HelmConfigFile = MutableStruct({
 			extraArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/** Arguments for agent children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
 			agentArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-			/** Arguments for crew children only, after `extraArgs`. */
+			/** Arguments for thread children only, after `extraArgs`. */
 			threadArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
-			 * Tools crew children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
+			 * Tools thread children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
 			 * keep their fixed prompt small. Default {@link DEFAULT_THREAD_EXCLUDE_TOOLS}; `[]` keeps every tool.
 			 */
 			threadExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
-			 * Skills crew children leave out of their prompt (names or `*` patterns). Default
+			 * Skills thread children leave out of their prompt (names or `*` patterns). Default
 			 * {@link DEFAULT_THREAD_EXCLUDE_SKILLS}; `[]` keeps every skill.
 			 */
 			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
 			 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
-			 * "default" leaves the variable alone. Defaults: agent and dispatch "long", crew "default".
+			 * "default" leaves the variable alone. Defaults: agent and dispatch "long", thread "default".
 			 */
 			cacheRetention: Schema.optionalKey(
 				MutableStruct({
@@ -180,7 +180,7 @@ export const HelmConfigFile = MutableStruct({
 			),
 		}),
 	),
-	/** Helm's background compaction of agent, crew and Dispatch sessions (docs/guide.md "Compaction"). */
+	/** Helm's background compaction of agent, thread and Dispatch sessions (docs/guide.md "Compaction"). */
 	compaction: Schema.optionalKey(CompactionConfigFile),
 	/** Each agent's rolling "Recent work" summary (docs/guide.md "Recent work"). */
 	recentWork: Schema.optionalKey(
@@ -324,7 +324,7 @@ export const HelmConfig = MutableStruct({
 			simple: Schema.String,
 			trivial: Schema.String,
 		}),
-		/** The global crew model allowlist (see `HelmConfigFile.models.threadAllowed`). */
+		/** The global thread model allowlist (see `HelmConfigFile.models.threadAllowed`). */
 		threadAllowed: Schema.mutable(Schema.Array(ThreadModelChoice)),
 		dispatchThinking: Schema.optionalKey(ThinkingLevel),
 	}),
@@ -356,7 +356,7 @@ export const HelmConfig = MutableStruct({
 	attachments: AttachmentLimits,
 	/**
 	 * `extraArgs` go to every Pi helm starts (dispatch and children); `agentArgs` and `threadArgs`
-	 * (WP7) only to agent or crew children, after `extraArgs`.
+	 * (WP7) only to agent or thread children, after `extraArgs`.
 	 */
 	pi: MutableStruct({
 		command: Schema.String,
@@ -404,7 +404,7 @@ export const HelmConfig = MutableStruct({
 export interface HelmConfig extends Schema.Schema.Type<typeof HelmConfig> {}
 
 /**
- * Tools crew leave out by default. Across 81 crew sessions (May 2026), `todo` and `lens_diagnostics`
+ * Tools thread leave out by default. Across 81 thread sessions (May 2026), `todo` and `lens_diagnostics`
  * (3.4k and 2.7k characters of schema) were used in about one session in seven, and context-mode's
  * maintenance tools never (they are for the user asking about context-mode itself). Names that no
  * loaded extension registers match nothing.
@@ -419,8 +419,8 @@ export const DEFAULT_THREAD_EXCLUDE_TOOLS: readonly string[] = [
 ];
 
 /**
- * Skills crew leave out by default: pi-lens's skills lean on its tools, which crew leave out or
- * have inactive (`lens_diagnostics`, `lsp_navigation`, `ast_grep_*`), and no crew read them.
+ * Skills thread leave out by default: pi-lens's skills lean on its tools, which thread leave out or
+ * have inactive (`lens_diagnostics`, `lsp_navigation`, `ast_grep_*`), and no thread read them.
  */
 export const DEFAULT_THREAD_EXCLUDE_SKILLS: readonly string[] = ["pi-lens-*"];
 
@@ -643,7 +643,7 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 			take("models.thread.trivial", workThread.trivial, isModel, (v) => {
 				config.models.thread.trivial = v;
 			});
-		} else if (models.thread !== undefined) warnings.push("config.json: ignoring models.crew (expected an object)");
+		} else if (models.thread !== undefined) warnings.push("config.json: ignoring models.thread (expected an object)");
 		if (Array.isArray(models.threadAllowed)) {
 			const list: ThreadModelChoice[] = [];
 			models.threadAllowed.forEach((value, i) => {
@@ -697,7 +697,7 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 
 	const limits = section("limits");
 	if (limits) {
-		// Below 1 would stop all work (or all crew) without saying why.
+		// Below 1 would stop all work (or all thread) without saying why.
 		take("limits.maxRunningThreads", limits.maxRunningThreads, isAtLeastOne, (v) => {
 			config.limits.maxRunningThreads = v;
 		});
@@ -998,7 +998,7 @@ export function cacheRetentionEnv(config: HelmConfig, role: "agent" | "thread" |
 	return value === "default" ? {} : { [ENV.cacheRetention]: value };
 }
 
-/** Pi arguments that leave `pi.threadExcludeTools` out of a crew child (none when the list is empty). */
+/** Pi arguments that leave `pi.threadExcludeTools` out of a thread child (none when the list is empty). */
 export function threadExcludeToolArgs(config: HelmConfig): string[] {
 	const names = (config.pi.threadExcludeTools ?? DEFAULT_THREAD_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
 	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
@@ -1013,7 +1013,7 @@ export function matchesNamePattern(name: string, patterns: readonly string[]): b
 	});
 }
 
-/** The crew model policy from config. */
+/** The thread model policy from config. */
 export function threadModelPolicy(config: HelmConfig): ThreadModelPolicy {
 	return {
 		coding: mustParseModelRef(config.models.thread.coding),

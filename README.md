@@ -1,15 +1,15 @@
 # Helm
 
 Many agents behind one chat thread, built on [Pi](https://pi.dev). You talk to **Dispatch**, a
-single Pi thread. It routes each message to a **captain**, a long-lived Pi agent that owns one
-area of work (a repository, a feature). Captains start **crew threads**, Pi sessions in their own
+single Pi thread. It routes each message to a **agent**, a long-lived Pi agent that owns one
+area of work (a repository, a feature). Agents start **threads**, Pi sessions in their own
 git worktrees, to do the work, and bring you only what needs your decision. Everything runs
 locally in Pi and a small daemon, `helmd`.
 
-![The Helm app: captains in the sidebar, the Dispatch chat with a needs-you item and running threads, and a crew thread's transcript](docs/images/helm-app.png)
+![The Helm app: agents in the sidebar, the Dispatch chat with a needs-you item and running threads, and a thread's transcript](docs/images/helm-app.png)
 
 ```text
-you ─► Dispatch (Pi) ─► router ─► captain ─► crew thread ─► crew thread …
+you ─► Dispatch (Pi) ─► router ─► agent ─► thread ─► thread …
         ▲  widget      │          │ (Pi, long-lived)  (Pi, own worktree and branch)
         │  /helm       └─ address · classifier · Dispatch model
         └──────────── helmd: owns every thread, keeps running when Dispatch closes
@@ -32,9 +32,9 @@ unaddressed messages. To package for install outside a checkout: `npm pack`.
 
 ## Before you start
 
-- **It is expensive by default.** Captains and `coding` crew run on Opus 5.5 and keep working
+- **It is expensive by default.** Agents and `coding` thread run on Opus 5.5 and keep working
   (and spending) in the background, even with Dispatch closed. Set cheaper models in
-  `~/.helm/config.json` *before* creating captains; see
+  `~/.helm/config.json` *before* creating agents; see
   [Models and cost](docs/guide.md#models-and-cost). A Claude subscription login is billed as
   extra usage.
 - **Threads are not sandboxed.** They run model-written shell commands as you, with your full Pi
@@ -47,19 +47,19 @@ helm    # starts helmd and opens Dispatch
 ```
 
 ```text
-/captain new API: The REST API; endpoints, schema, releases --alias api --dir ~/code/api
+/agent new API: The REST API; endpoints, schema, releases --alias api --dir ~/code/api
 @api add a --verbose flag to the CLI and a test for it
 ```
 
-The captain starts crew threads on `helm/api/…` branches in their own worktrees, then reports
+The agent starts threads on `helm/api/…` branches in their own worktrees, then reports
 back. When it needs a decision (merging, by default), a `⚑` item appears; reply with
-`@api yes, merge it`. Unaddressed messages are routed for you; `/reroute <captain>` fixes a wrong
+`@api yes, merge it`. Unaddressed messages are routed for you; `/reroute <agent>` fixes a wrong
 guess.
 
 | Command | Does |
 | --- | --- |
-| `/digest`, `helm digest` | what each captain has done and needs |
-| `/helm` | dashboard of captains, threads and transcripts |
+| `/digest`, `helm digest` | what each agent has done and needs |
+| `/helm` | dashboard of agents, threads and transcripts |
 | `helm status` | state from any shell |
 | `helm worktrees --remove` | clean up finished worktrees |
 | `helm daemon stop` | stop everything (closing Dispatch does not) |

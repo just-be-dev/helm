@@ -487,7 +487,7 @@ oracleProperty({
 			"task.plan, task.update, thread.start { taskId } and thread.archive are accepted exactly when the task model accepts them (known ids, no self or cyclic blockedBy, reopen only a task that never ran, start only a pending task without a thread that is ready or forced).",
 		authority:
 			'docs/design/tasks.md "1. Model" (state diagram, "One task, one thread") and "Tools" (task_update cycle-checked); Tasks.checkStart and statusPatch doc comments',
-		limits: "One captain; no titles, hints, parents or outcomes.",
+		limits: "One agent; no titles, hints, parents or outcomes.",
 	},
 	owns: [
 		"src/daemon/supervisor/tasks.ts#Tasks.info",
@@ -520,8 +520,8 @@ oracleProperty({
 		statement:
 			"An accepted task.plan or task.update returns as ready exactly the tasks that were not ready before it and are now (pending, every existing blocker done), in id order.",
 		authority:
-			'docs/design/tasks.md "1. Model" (ready: every blockedBy task is done; "Only done unblocks") and "Telling the captain" (the tool result says "Now ready: …"); Tasks.readyAfter doc',
-		limits: "As for the accepts law; the captain's report of the same list is not checked.",
+			'docs/design/tasks.md "1. Model" (ready: every blockedBy task is done; "Only done unblocks") and "Telling the agent" (the tool result says "Now ready: …"); Tasks.readyAfter doc',
+		limits: "As for the accepts law; the agent's report of the same list is not checked.",
 	},
 	owns: [
 		"src/daemon/supervisor/tasks.ts#Tasks.info",

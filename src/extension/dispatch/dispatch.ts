@@ -1497,7 +1497,7 @@ export function withBrowserContext(
 export function browserSummary(body: string, browser: BrowserContextParts): string {
 	const lines = [body, "", "[browser] Sent from the Helm browser extension."];
 	if (browser.url) lines.push(`Page: ${browser.url}`);
-	for (const h of browser.hints) lines.push(`Helm matched this page to captain ${h.agentId} (${h.name}), by ${h.why}.`);
+	for (const h of browser.hints) lines.push(`Helm matched this page to agent ${h.agentId} (${h.name}), by ${h.why}.`);
 	return lines.join("\n").trim();
 }
 

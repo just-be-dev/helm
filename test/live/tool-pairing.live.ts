@@ -75,7 +75,7 @@ describe("tool calls cut short by an abort (real pi, fake provider)", () => {
 			thinking: "off",
 			extensions: withHelm ? [PROVIDER, extensionEntryPath()] : [PROVIDER],
 			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
-			// A crew child without helmd: the crew module falls back to the files and defaults.
+			// A thread child without helmd: the thread module falls back to the files and defaults.
 			env: { HELM_ROLE: withHelm ? "thread" : "", HELM_HOME: home, HELM_TEST_PROVIDER_LOG: log },
 		});
 	}
@@ -134,7 +134,7 @@ describe("tool calls cut short by an abort (real pi, fake provider)", () => {
 		assert.deepEqual(orphanToolCalls(sent), ["toolu_test_1"]);
 	});
 
-	it("with Helm's crew extension, the resumed request has no tool call without a result", async () => {
+	it("with Helm's thread extension, the resumed request has no tool call without a result", async () => {
 		const sent = await cutShortThenResume("helm", true);
 		assert.deepEqual(orphanToolCalls(sent), []);
 		assert.equal(sent[sent.length - 1]?.role, "user", "the resume message is sent");

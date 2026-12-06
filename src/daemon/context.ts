@@ -23,7 +23,7 @@ import type { HandlerRegistry } from "./registry.ts";
 export interface ConnectionInfo {
 	id: string;
 	role: HelmRole;
-	/** For agent and crew connections. */
+	/** For agent and thread connections. */
 	threadId?: string;
 	agentId?: string;
 	/** Process id the client gave in `hello` (`client.pid`), if any. */

@@ -111,7 +111,7 @@ describe("supervisor: agents, threads, reports", () => {
 	it("starts threads, and a thread turn's end reaches its agent as a report", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "thread" ? `crew did: ${text}` : `agent read: ${text.slice(0, 40)}`,
+				roleOf(child) === "thread" ? `thread did: ${text}` : `agent read: ${text.slice(0, 40)}`,
 		});
 		h = await boot(home);
 		h.world.respond = world.respond;
@@ -136,11 +136,11 @@ describe("supervisor: agents, threads, reports", () => {
 
 		const report = await h.event("agent.message", (e) => e.source === "report");
 		assert.match(report.text, /Fix e2e \(`board-1`\) finished its turn/);
-		assert.match(report.text, /crew did: fix the flaky test/);
+		assert.match(report.text, /thread did: fix the flaky test/);
 		await waitFor(() =>
 			h?.world
 				.history(join(home, "agents", "board", "sessions", "board-agent.jsonl"))
-				.some((m) => m.text.includes("crew did: fix the flaky test")),
+				.some((m) => m.text.includes("thread did: fix the flaky test")),
 		);
 		const replies = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1");
 		assert.equal(replies.length, 1);
@@ -291,7 +291,7 @@ describe("supervisor: agents, threads, reports", () => {
 		assert.ok(h.eventsOf("thread.archived").some((e) => e.threadId === "board-1"));
 		assert.equal(h.supervisor.stats().processes, 0);
 		const created = await h.client.request("agent.create", { name: "Board", purpose: "again", firstMessage: "hi" });
-		// The deleted agent's crew directory (worktrees/board/a-1) remains, so its id is not
+		// The deleted agent's thread directory (worktrees/board/a-1) remains, so its id is not
 		// reused: a new "board" would share worktree paths and helm/board/* branch names with it.
 		assert.equal(created.agent.id, "board-2");
 	});

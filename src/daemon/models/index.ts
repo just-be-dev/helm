@@ -74,7 +74,7 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 			let profileId = MAIN_PROFILE_ID;
 			if (p.agentId !== undefined) {
 				const agent = ctx.store.getAgent(p.agentId);
-				if (!agent) throw notFound(`captain ${p.agentId}`);
+				if (!agent) throw notFound(`agent ${p.agentId}`);
 				profileId = agent.profile ?? MAIN_PROFILE_ID;
 			}
 			const hit = cache.get(profileId);

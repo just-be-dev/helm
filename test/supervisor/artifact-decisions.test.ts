@@ -1,6 +1,6 @@
 /**
  * Live decisions over the socket (DESIGN.md "Artifacts", Decisions), end to end against a temp
- * helmd: a crew thread publishes a doc with two `::decision` blocks, the user picks one and
+ * helmd: a thread publishes a doc with two `::decision` blocks, the user picks one and
  * comments, sends; the publisher gets one message, and the doc's needs-you item says "1 of 2
  * open" until the last block is settled.
  */

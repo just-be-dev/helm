@@ -65,7 +65,7 @@ const described: ProfileListResult = {
 };
 
 describe("profile choice in Dispatch", () => {
-	it("asks the classifier among described profiles with the captain's name, purpose and first message", async () => {
+	it("asks the classifier among described profiles with the agent's name, purpose and first message", async () => {
 		const { classifier, asked } = fakeClassifier({
 			probabilities: { personal: 0.9, work: 0.1 },
 			label: "clef",

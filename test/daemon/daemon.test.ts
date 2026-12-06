@@ -127,7 +127,7 @@ describe("helmd skeleton", () => {
 		await cli.close();
 	});
 
-	it("authenticates captain and crew children by token and returns self", async () => {
+	it("authenticates agent and thread children by token and returns self", async () => {
 		const plugin: DaemonPlugin = (ctx) => {
 			const m = { provider: "anthropic", id: "claude-haiku-4-5" };
 			const now = new Date().toISOString();
@@ -438,7 +438,7 @@ describe("ensureDaemon", () => {
 });
 
 describe("review fixes", () => {
-	it("routing.log and routing.recent work in the skeleton; crew cannot use them", async () => {
+	it("routing.log and routing.recent work in the skeleton; thread cannot use them", async () => {
 		const { home, cleanup } = tempHome("helmr-");
 		const daemon = await start(home);
 		const dispatch = await connect(daemon, "dispatch");
@@ -467,7 +467,7 @@ describe("review fixes", () => {
 		}
 	});
 
-	it("limits a child's event subscription to its own captain", async () => {
+	it("limits a child's event subscription to its own agent", async () => {
 		const { home, cleanup } = tempHome("helms-");
 		const m = { provider: "a", id: "b" };
 		const now = new Date().toISOString();

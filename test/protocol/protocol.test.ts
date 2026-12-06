@@ -110,15 +110,15 @@ describe("env", () => {
 			role: "agent",
 			agentId: "board",
 		});
-		assert.deepEqual(readHelmEnv({ HELM_ROLE: "crew" }), { role: "thread" });
+		assert.deepEqual(readHelmEnv({ HELM_ROLE: "thread" }), { role: "thread" });
 		assert.deepEqual(readHelmEnv({ HELM_AGENT_ID: "new", HELM_CAPTAIN_ID: "old" }), { agentId: "new" });
 	});
 });
 
 describe("errors", () => {
 	it("serializes with code and data", () => {
-		const error = new HelmError(-32004, "captain x not found", { id: "x" });
-		assert.deepEqual(error.toJSON(), { code: -32004, message: "captain x not found", data: { id: "x" } });
+		const error = new HelmError(-32004, "agent x not found", { id: "x" });
+		assert.deepEqual(error.toJSON(), { code: -32004, message: "agent x not found", data: { id: "x" } });
 		assert.equal(HelmError.from(new Error("boom")).code, -32603);
 	});
 });

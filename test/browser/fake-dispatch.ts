@@ -65,7 +65,7 @@ export function fakeDispatch(
 				// Dispatch's model answers: Pi records the user's message, then the reply.
 				routed.push({ text, messageId });
 				entry(file, { type: "message", message: { role: "user", content: [{ type: "text", text }] } });
-				const reply = "No captain matched that page; which project is it?";
+				const reply = "No agent matched that page; which project is it?";
 				entry(file, { type: "message", message: { role: "assistant", content: [{ type: "text", text: reply }] } });
 				return reply;
 			}

@@ -29,7 +29,7 @@ function threads() {
 }
 
 describe("dashboard rows", () => {
-	it("lists captains in widget order, each followed by its crew, attention first, archived hidden", () => {
+	it("lists agents in widget order, each followed by its threads, attention first, archived hidden", () => {
 		const rows = buildDashboardRows(designAgents(), threads(), NOW);
 		assert.deepEqual(
 			rows.map((r) => `${r.kind}:${r.threadId}`),
@@ -55,7 +55,7 @@ describe("dashboard rows", () => {
 		assert.equal(rows[6]!.summary, "provider overloaded");
 	});
 
-	it("carries a captain's deployment links as a live line", () => {
+	it("carries an agent's deployment links as a live line", () => {
 		const agents = designAgents();
 		const board = agents.find((c) => c.agentId === "board");
 		assert.ok(board);
@@ -141,7 +141,7 @@ describe("matching", () => {
 		);
 		assert.deepEqual(matchAgents(caps, "zzz"), []);
 	});
-	it("matches threads by id, by captain, or by prefix", () => {
+	it("matches threads by id, by agent, or by prefix", () => {
 		const ts = threads();
 		assert.deepEqual(
 			matchThreads(ts, caps, "board-2").map((t) => t.id),

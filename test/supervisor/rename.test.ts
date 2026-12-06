@@ -112,7 +112,7 @@ describe("agent.rename", () => {
 		assert.equal((await rename("Board", "wp")).agent.alias, "wp");
 	});
 
-	it("is the user's only: captains and crew are refused", async () => {
+	it("is the user's only: agents and thread are refused", async () => {
 		h = await boot(home);
 		const { agent } = await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
@@ -129,7 +129,7 @@ describe("agent.rename", () => {
 		assert.equal(h.ctx.store.getAgent("board")?.name, "Board");
 	});
 
-	it("the old handles still route, unless another captain has them now; completions show the current one", async () => {
+	it("the old handles still route, unless another agent has them now; completions show the current one", async () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", alias: "brd" });
 		await h.client.request("agent.create", { name: "Clef", purpose: "music" });
@@ -171,7 +171,7 @@ describe("agent.rename", () => {
 		assert.equal(h.ctx.store.findAgent("brd")?.id, "clef");
 	});
 
-	it("the captain's prompt says the new name on its next turn", async () => {
+	it("the agent's prompt says the new name on its next turn", async () => {
 		h = await boot(home);
 		const { agent } = await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		const asAgent = await h.child("agent", agent.threadId);

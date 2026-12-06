@@ -51,7 +51,7 @@ function deriveStatus(
 	if (open) return { status: "waiting", outcome: "needs your answer" };
 	const threads = threadIds.map((id) => facts.thread(id));
 	if (threads.some((t) => t !== undefined && (ACTIVE.includes(t.state) || t.queued)))
-		return { status: "in_progress", outcome: "crew running" };
+		return { status: "in_progress", outcome: "thread running" };
 	const merged = entry.sources.commits.at(-1);
 	if (threadIds.length > 0 && threads.every((t) => t === undefined || t.state === "archived")) {
 		if (entry.status === "done" || entry.status === "abandoned") return undefined;
@@ -60,7 +60,7 @@ function deriveStatus(
 	if (entry.status !== "in_progress" && entry.status !== "waiting") return undefined;
 	if (threadIds.length > 0) {
 		const failed = threads.some((t) => t?.state === "error" || t?.state === "interrupted");
-		return { status: "waiting", outcome: failed ? "crew stopped with an error" : "crew idle" };
+		return { status: "waiting", outcome: failed ? "thread stopped with an error" : "thread idle" };
 	}
 	if (needsYouIds.length > 0) return { status: "done", outcome: "decided" };
 	return undefined;

@@ -39,7 +39,7 @@ function totalUsage(daemon: DaemonContext): ThreadUsage {
 	return usage;
 }
 
-/** `onlyAgentId`: a crew connection sees only its own agent's digest entry. */
+/** `onlyAgentId`: a thread connection sees only its own agent's digest entry. */
 function status(daemon: DaemonContext, includeArchived: boolean, onlyAgentId?: string): StatusResult {
 	const threads = daemon.store.listThreads();
 	const stats = daemon.runtimeStats();

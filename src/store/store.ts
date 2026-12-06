@@ -161,7 +161,7 @@ export class HelmStore {
 	}
 
 	/**
-	 * Every crew thread has a task under its id (docs/design/tasks.md "Migration"): a thread from
+	 * Every thread has a task under its id (docs/design/tasks.md "Migration"): a thread from
 	 * before tasks gets one, `active` while the thread lives, `done` once it is archived (an
 	 * archive did not say whether the work was finished, so it counts as done). Idempotent.
 	 */
@@ -329,7 +329,7 @@ export class HelmStore {
 	}
 
 	/**
-	 * Next task (and crew thread) id for an agent: `<agentId>-<n>`, n one more than the highest
+	 * Next task (and threads) id for an agent: `<agentId>-<n>`, n one more than the highest
 	 * used by its threads and tasks. A task's thread gets the task's id, so they share one space.
 	 */
 	allocateThreadId(agentId: string): string {
@@ -549,7 +549,7 @@ export class HelmStore {
 
 	// ------------------------------------------------------------ reports
 
-	/** Write a crew report into the Drive's reports/ as `<timestamp>-<thread>-<slug>.md`. */
+	/** Write a thread report into the Drive's reports/ as `<timestamp>-<thread>-<slug>.md`. */
 	writeReport(agentId: string, threadId: string, title: string, body: string, now = new Date()): string {
 		const stamp = now.toISOString().replace(/[:.]/g, "-");
 		const path = join(this.agentPaths(agentId).reports, `${stamp}-${threadId}-${slugify(title, 40)}.md`);

@@ -38,7 +38,7 @@ describe("review: messages and state", () => {
 
 	// Review finding 1: /reroute back to the agent the message came from (A → B → A) delivered
 	// nothing (helmd answered `duplicate` for (A, id)), but A had been told to drop the message.
-	it("routing.correct back to a captain that was told to drop the message delivers it again", async () => {
+	it("routing.correct back to an agent that was told to drop the message delivers it again", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		for (const name of ["Board", "Warp"]) await h.client.request("agent.create", { name, purpose: "p" });
@@ -68,7 +68,7 @@ describe("review: messages and state", () => {
 	// Review finding 2: an agent turn cut short by a helmd restart was resumed with a [helm] note
 	// whose reply carried no inReplyTo, so Dispatch (events.ts shows a reply only when
 	// inReplyToUser or needsYouChanged) never showed the answer to the user's message.
-	it("the reply after a restart-interrupted captain turn still answers the user's message", async () => {
+	it("the reply after a restart-interrupted agent turn still answers the user's message", async () => {
 		const world1 = new FakePiWorld();
 		const h1 = await boot(home, { world: world1, plugin: { stopTimeoutMs: 100, killWaitMs: 200 } });
 		h = h1;
@@ -82,7 +82,7 @@ describe("review: messages and state", () => {
 			messageId: "q1",
 		});
 		assert.equal(sent.delivery, "started");
-		await h1.daemon.shutdown("helm daemon stop while the captain answers");
+		await h1.daemon.shutdown("helm daemon stop while the agent answers");
 		for (const c of h1.clients) await c.close().catch(() => undefined);
 		h = undefined;
 
@@ -120,7 +120,7 @@ describe("review: messages and state", () => {
 		await h2.client.request("agent.send", { agentId: "board", text: "next one", messageId: "k2" });
 		await h2.event("agent.reply", (e) => e.inReplyTo === "k2", 5000);
 		const copies = userTexts(h2, "board").join("\n\n").split("hi there").length - 1;
-		assert.equal(copies, 1, `the captain got the message ${copies} times (duplicate=${retry.duplicate})`);
+		assert.equal(copies, 1, `the agent got the message ${copies} times (duplicate=${retry.duplicate})`);
 	});
 
 	// Review finding 6: routing.jsonl had no torn-line repair, so after a crash mid-append the next
@@ -246,7 +246,7 @@ describe("review: messages and state", () => {
 
 	// Review finding 7: an `@token` that ran into `/` (a package path) was taken as an address when
 	// it was a prefix of an agent's name; the message was routed by address and sent mangled.
-	it("@types/node is not an address even when a captain's name starts with 'types'", () => {
+	it("@types/node is not an address even when an agent's name starts with 'types'", () => {
 		const agents: RouteAgent[] = [
 			{ id: "typescript", name: "TypeScript migration", purpose: "Move to TS", needsYou: [] },
 			{ id: "board", name: "Board", purpose: "Board app", needsYou: [] },
@@ -277,10 +277,10 @@ describe("review: messages and state", () => {
 
 	// Review (low): an agent with the reserved id `helm` got the label `agent-helm`, which is the
 	// id (and label) of an agent named "Agent Helm": one of them vanished from the classifier.
-	it("classifier labels stay unique when a captain's id is `captain-helm`", () => {
+	it("classifier labels stay unique when an agent's id is `agent-helm`", () => {
 		const agents: RouteAgent[] = [
 			{ id: "helm", name: "Helm", purpose: "p", needsYou: [] },
-			{ id: "agent-helm", name: "Captain Helm", purpose: "q", needsYou: [] },
+			{ id: "agent-helm", name: "Agent Helm", purpose: "q", needsYou: [] },
 		];
 		const labels = classifierLabels(agents);
 		assert.equal(labels.size, 2);

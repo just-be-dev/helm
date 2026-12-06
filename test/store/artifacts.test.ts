@@ -181,7 +181,7 @@ describe("artifacts: storage", () => {
 		assert.equal(existsSync(cp.artifacts), false, "nothing was written");
 	});
 
-	it("an artifact of another captain cannot get a version", () => {
+	it("an artifact of another agent cannot get a version", () => {
 		publishArtifact(cp, { agentId: "other", threadId: "t", id: "shared", title: "X", kind: "markdown", text: "a" });
 		assert.throws(
 			() =>

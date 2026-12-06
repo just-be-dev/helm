@@ -2,10 +2,10 @@
  * Every helmd method with its params, result, and the roles allowed to call it.
  *
  * Conventions:
- * - For a `agent` or `crew` connection, an omitted `agentId` / `threadId` means "my own"
+ * - For an `agent` or `thread` connection, an omitted `agentId` / `threadId` means "my own"
  *   (taken from `hello`). `dispatch` and `cli` connections must pass them.
  * - A `agent` connection may only change its own agent and act on its own threads; a
- *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
+ *   `thread` connection only on its own thread. Handlers enforce this scoping; the server enforces
  *   the role table in `METHOD_ROLES`. Exception: agents may READ every agent through
  *   `agent.list`, `agent.get`, and `digest.get` (the `agent_list`/`agent_digest` tools);
  *   a thread may read its own agent with `agent.get` and `digest.get`.
@@ -186,9 +186,9 @@ export const HelloParams = MutableStruct({
 	/** Also accepted: a legacy name from `LEGACY_ROLE_ALIASES` (`bridge`), as the role it stands for. */
 	role: Schema.Union([HelmRole, LegacyHelmRole]),
 	protocolVersion: Schema.Finite,
-	/** Required for `agent` and `crew`: the thread the child runs. */
+	/** Required for `agent` and `thread`: the thread the child runs. */
 	threadId: Schema.optionalKey(Schema.String),
-	/** Required for `agent` and `crew`: `HELM_TOKEN` from the child's environment. */
+	/** Required for `agent` and `thread`: `HELM_TOKEN` from the child's environment. */
 	token: Schema.optionalKey(Schema.String),
 	/** Free-form client description for logs, e.g. { name: "helm-extension", version, pid }. */
 	client: Schema.optionalKey(
@@ -227,7 +227,7 @@ export const HelloResult = MutableStruct({
 	daemon: DaemonInfo,
 	connectionId: Schema.String,
 	role: HelmRole,
-	/** For `agent` and `crew` connections: who this child is. */
+	/** For `agent` and `thread` connections: who this child is. */
 	self: Schema.optionalKey(
 		MutableStruct({
 			thread: Thread,
@@ -815,7 +815,7 @@ export const ThreadReclaimResult = MutableStruct({
 }).annotate({ identifier: "ThreadReclaimResult" });
 export interface ThreadReclaimResult extends Schema.Schema.Type<typeof ThreadReclaimResult> {}
 
-// ---------------------------------------------------------------- crew-only
+// ---------------------------------------------------------------- thread-only
 
 export const ThreadReportParams = MutableStruct({
 	/** Implied for a thread connection. */
@@ -1742,13 +1742,13 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"dispatch.subscribe": ["cli"],
 	"dispatch.unsubscribe": ["cli"],
 
-	// Classifier credentials (the Helm app's Settings). Never agents or crew: agents must not
+	// Classifier credentials (the Helm app's Settings). Never agents or threads: agents must not
 	// read or change the user's provider credentials. Dispatch may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
 	"settings.setProjectsRoot": ["cli"],
 
-	// Profiles (whose credentials an agent uses). Never agents or crew: agents must not read or
+	// Profiles (whose credentials an agent uses). Never agents or threads: agents must not read or
 	// change the user's credentials, or move themselves to another account. Dispatch reads the
 	// list (names and descriptions, no secrets) to choose a new agent's profile. Changes come
 	// from the user's own tools only: the CLI and the Helm app.

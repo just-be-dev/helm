@@ -137,7 +137,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal((await h.client.request("schedule.list", {})).schedules.length, 0);
 	});
 
-	it("runs crew of a git project in its own worktree and branch, and keeps it on archive", async () => {
+	it("runs thread of a git project in its own worktree and branch, and keeps it on archive", async () => {
 		const repo = join(home, "proj");
 		makeRepo(repo, APP_REPO);
 		h = await boot(home);
@@ -183,7 +183,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(existsSync(second.thread.worktree?.path ?? ""), false);
 		assert.match(git(repo, "branch", "--list", "helm/board/fix-e2e-2"), /fix-e2e-2/, "branch kept");
 
-		// Not a git project: crew runs in the project directory.
+		// Not a git project: thread runs in the project directory.
 		const plainDir = join(home, "plain");
 		mkdirSync(plainDir);
 		await h.client.request("agent.create", { name: "Docs", purpose: "p", projectDir: plainDir, firstMessage: "hi" });
@@ -349,7 +349,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		);
 	});
 
-	it("agent.update: thinking restarts the agent, crew models apply to new crew, limits are checked and can be reset", async () => {
+	it("agent.update: thinking restarts the agent, thread models apply to new thread, limits are checked and can be reset", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });

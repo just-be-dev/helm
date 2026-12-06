@@ -403,7 +403,7 @@ describe("Dispatch host: helmd", () => {
 		});
 		child.inject({
 			type: "ui",
-			request: { type: "extension_ui_request", id: "n1", method: "notify", message: "2 captains", notifyType: "info" },
+			request: { type: "extension_ui_request", id: "n1", method: "notify", message: "2 agents", notifyType: "info" },
 		});
 		child.inject({
 			type: "ui",
@@ -417,10 +417,10 @@ describe("Dispatch host: helmd", () => {
 		});
 		await waitFor(() => events.some((e) => e.type === "status" && e.text === "→ Board"));
 		assert.ok(events.some((e) => e.type === "tool" && e.name === "helm_route" && e.phase === "start"));
-		assert.ok(events.some((e) => e.type === "notice" && e.notice.text === "2 captains"));
+		assert.ok(events.some((e) => e.type === "notice" && e.notice.text === "2 agents"));
 		const { state } = await client.request("dispatch.state", {});
 		assert.equal(state.statusLines["helm-router"], "→ Board");
-		assert.equal(state.notices.at(-1)?.text, "2 captains");
+		assert.equal(state.notices.at(-1)?.text, "2 agents");
 	});
 
 	it("forwards Dispatch's dialogs to subscribers and returns their answer; cancels without one", async () => {
@@ -431,7 +431,7 @@ describe("Dispatch host: helmd", () => {
 					type: "extension_ui_request",
 					id: "d1",
 					method: "select",
-					title: "Which captain?",
+					title: "Which agent?",
 					options: ["Board", "Docs"],
 				},
 			}),
@@ -441,7 +441,7 @@ describe("Dispatch host: helmd", () => {
 		const { events } = await subscribe(client);
 		await client.request("dispatch.send", { text: "/captain archive" });
 		const asked = await waitFor(() => events.find((e) => e.type === "dialog"));
-		assert.equal(asked.type === "dialog" && asked.dialog.title, "Which captain?");
+		assert.equal(asked.type === "dialog" && asked.dialog.title, "Which agent?");
 		assert.deepEqual(asked.type === "dialog" && asked.dialog.options, ["Board", "Docs"]);
 		assert.equal((await client.request("dispatch.state", {})).state.dialogs.length, 1);
 		assert.equal((await client.request("dispatch.respond", { dialogId: "d1", answer: { value: "Docs" } })).ok, true);

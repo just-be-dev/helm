@@ -1,7 +1,7 @@
 /**
  * Searchable history (docs/design/history.md): session rows, redaction, the FTS5 index
  * (incremental, rewritten files, slices), ranking, `history.read` windows, and scoping of the
- * helmd methods (agent: own by default; crew: own agent only; no cross-agent for crew).
+ * helmd methods (agent: own by default; thread: own agent only; no cross-agent for thread).
  */
 
 import assert from "node:assert/strict";
@@ -303,7 +303,7 @@ describe("history methods", () => {
 		for (const id of ["alpha", "beta"]) {
 			writeSession(home, id, agentThreadId(id), [msg("user", `${id} user asked about the shared quokka plan`)]);
 			writeSession(home, id, `${id}-1`, [
-				msg("assistant", text(`${id} crew found the quokka bug, token=abcdef0123456789abcdef`)),
+				msg("assistant", text(`${id} thread found the quokka bug, token=abcdef0123456789abcdef`)),
 			]);
 		}
 		let ready: HistoryIndex | undefined;
@@ -335,7 +335,7 @@ describe("history methods", () => {
 
 		const own = await agent.request("history.search", { query: "quokka" });
 		assert.deepEqual(new Set(own.hits.map((h) => h.agentId)), new Set(["alpha"]));
-		assert.equal(own.hits.length, 2, "the captain sees its own thread and its crew");
+		assert.equal(own.hits.length, 2, "the agent sees its own thread and its threads");
 		const other = await agent.request("history.search", { query: "quokka", agentId: "beta" });
 		assert.deepEqual(new Set(other.hits.map((h) => h.agentId)), new Set(["beta"]));
 		assert.equal((await agent.request("history.search", { query: "quokka", agentId: "all" })).hits.length, 4);

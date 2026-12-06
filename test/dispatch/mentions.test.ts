@@ -54,7 +54,7 @@ describe("mentionQuery", () => {
 });
 
 describe("mentionRows", () => {
-	it("lists every active captain for a bare @, by name", () => {
+	it("lists every active agent for a bare @, by name", () => {
 		const rows = mentionRows("", AGENTS);
 		assert.deepEqual(
 			rows.map((r) => r.label),
@@ -62,7 +62,7 @@ describe("mentionRows", () => {
 		);
 		assert.ok(rows.every((r) => r.kind === "agent"));
 	});
-	it("describes a captain with name, headline or purpose, and needs-you count", () => {
+	it("describes an agent with name, headline or purpose, and needs-you count", () => {
 		const [board, clef] = mentionRows("", AGENTS);
 		assert.equal(board!.description, "Board · Shipping the v2 board");
 		assert.equal(clef!.description, "Clef music app · Clef music app purpose (1 needs you)");
@@ -76,7 +76,7 @@ describe("mentionRows", () => {
 		assert.equal(mentionRows("music", AGENTS)[0]!.handle, "clef");
 		assert.equal(mentionRows("brd", AGENTS).at(-1)!.kind, "agent");
 	});
-	it("offers to create a captain when the router would create one", () => {
+	it("offers to create an agent when the router would create one", () => {
 		const rows = mentionRows("b", AGENTS); // one letter: listed, but "@b" itself names no agent
 		assert.equal(rows[0]!.handle, "brd");
 		const last = rows.at(-1)!;
@@ -90,13 +90,13 @@ describe("mentionRows", () => {
 			["create"],
 		);
 	});
-	it("warns instead when the name belongs to an archived captain", () => {
+	it("warns instead when the name belongs to an archived agent", () => {
 		const rows = mentionRows("oldie", AGENTS);
 		assert.equal(rows.length, 1);
 		assert.equal(rows[0]!.kind, "archived");
 		assert.match(rows[0]!.description, /unarchive old/u);
 	});
-	it("every captain the router would reach is listed", () => {
+	it("every agent the router would reach is listed", () => {
 		for (const q of ["board", "brd", "bo", "clef", "music", "helm"]) {
 			const address = parseAddress(`@${q} x`, AGENTS);
 			assert.equal(address.kind, "match", q);
@@ -126,7 +126,7 @@ describe("createMentionProvider", () => {
 	const provider = createMentionProvider(current, async () => AGENTS);
 	const signal = new AbortController().signal;
 
-	it("lists captains first, then Pi's file matches", async () => {
+	it("lists agents first, then Pi's file matches", async () => {
 		const s = await provider.getSuggestions(["@bo"], 0, 3, { signal });
 		assert.equal(s!.prefix, "@bo");
 		assert.deepEqual(
@@ -136,7 +136,7 @@ describe("createMentionProvider", () => {
 		// The best row carries the prefix as its value, so the editor preselects it.
 		assert.equal(s!.items[0]!.value, "@bo");
 	});
-	it("preselects the best captain over the create row", async () => {
+	it("preselects the best agent over the create row", async () => {
 		const s = await provider.getSuggestions(["@b"], 0, 2, { signal });
 		assert.deepEqual(
 			s!.items.map((i) => i.label),
@@ -158,7 +158,7 @@ describe("createMentionProvider", () => {
 		const delegated = provider.applyCompletion(["@bo"], 0, 3, s!.items[1]!, s!.prefix);
 		assert.equal(delegated.lines.at(-1), "delegated");
 	});
-	it("lists captains for @ in the middle of a message too, and inserts there", async () => {
+	it("lists agents for @ in the middle of a message too, and inserts there", async () => {
 		const s = await provider.getSuggestions(["see @bo now"], 0, 7, { signal });
 		assert.deepEqual(
 			s!.items.map((i) => i.label),

@@ -652,7 +652,7 @@ describe("agent helpers", () => {
 		// Models are settings (agent.json, shown in the agent's prompt and changed with
 		// /agent set); a copy in AGENTS.md would look editable and go stale.
 		assert.doesNotMatch(readDriveTemplate("AGENTS.md"), /\{\{\w+Model\}\}|claude-/u);
-		assert.match(readDriveTemplate("AGENTS.md"), /\/captain set/u);
+		assert.match(readDriveTemplate("AGENTS.md"), /\/agent set/u);
 	});
 });
 

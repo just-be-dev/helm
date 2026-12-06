@@ -37,7 +37,7 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: captain 120k/160k (25k kept), crew 110k/140k (15k kept), 40k growth, haiku", () => {
+	it("has absolute per-role defaults: agent 120k/160k (25k kept), thread 110k/140k (15k kept), 40k growth, haiku", () => {
 		const agent = compactionSettings(DEFAULT_CONFIG, "agent");
 		assert.deepEqual(agent, {
 			enabled: true,
@@ -59,7 +59,7 @@ describe("compaction config", () => {
 		// Post-compaction ~23k fixed prompt + ~4k summary + 15k kept leaves ~95k of headroom, well
 		// under Pi's own threshold on a 200k window.
 		assert.ok(workThread.swapTokens - (23_000 + 4_000 + workThread.keepRecentTokens) >= 2 * workThread.minGrowthTokens);
-		assert.equal(workThread.idleCompactMinutes, 0, "only captains compact when idle");
+		assert.equal(workThread.idleCompactMinutes, 0, "only agents compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
 	});
 
@@ -355,7 +355,7 @@ describe("compaction controller: the swap", () => {
 		const { s, sum, c, compacted } = rig({ keepRecentTokens: 36_000 }, async () => block);
 		grow(s, 125_000);
 		await c.onTurnEnd(s);
-		sum.last().resolve(templateSummary("captain work"));
+		sum.last().resolve(templateSummary("agent work"));
 		await c.idle();
 		const cut = c.state().held!.cutEntryId;
 		s.turn(2_000);
@@ -373,7 +373,7 @@ describe("compaction controller: the swap", () => {
 		assert.equal(draft.type, "compaction");
 		if (draft.type !== "compaction") return;
 		assert.equal(draft.firstKeptEntryId, cut);
-		assert.match(draft.summary, /## Objective\n- captain work/);
+		assert.match(draft.summary, /## Objective\n- agent work/);
 		assert.ok(draft.summary.includes(`${STATE_BLOCK_START}\n## Helm state\n- board-1 idle\n${STATE_BLOCK_END}`));
 		assert.deepEqual(draft.usage, { input: 1, output: 2 });
 		assert.deepEqual((draft.details as { helm: { path: string } }).helm.path, "boundary");

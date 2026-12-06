@@ -65,7 +65,7 @@ function result(answers: ClassifierResult["answers"], extra: Partial<ClassifierR
 }
 
 describe("classifier: the question", () => {
-	it("asks a choice over captain ids plus helm and unclear, with names, purposes and headlines", () => {
+	it("asks a choice over agent ids plus helm and unclear, with names, purposes and headlines", () => {
 		const ctx = buildClassifierContext(input("yes, merge it"));
 		const q = ctx.questions.route;
 		assert.equal(q?.type, "choice");
@@ -73,7 +73,7 @@ describe("classifier: the question", () => {
 		assert.match(q?.type === "choice" ? (q.criteria.board ?? "") : "", /Board: The board web app.*PR #41/u);
 	});
 
-	it("gives a short reply what it needs to reach the captain that just asked", () => {
+	it("gives a short reply what it needs to reach the agent that just asked", () => {
 		const state = buildClassifierContext(input("yes, merge it")).state as Record<string, unknown>;
 		assert.equal(state.message, "yes, merge it");
 		const last = state.last_agent_to_speak as Record<string, unknown>;
@@ -90,7 +90,7 @@ describe("classifier: the question", () => {
 		assert.match(instructions, /last_agent_to_speak/u);
 	});
 
-	it("gives a browser message's page and matched captains as strong evidence", () => {
+	it("gives a browser message's page and matched agents as strong evidence", () => {
 		const plain = buildClassifierContext(input("make it violet"));
 		assert.equal((plain.state as Record<string, unknown>).browser_page, undefined);
 		assert.doesNotMatch(plain.questions.route?.instructions ?? "", /browser_page/u);

@@ -1,5 +1,5 @@
 /**
- * What agent and crew connections may do with the real supervisor's handlers.
+ * What agent and thread connections may do with the real supervisor's handlers.
  */
 
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ describe("supervisor: role scoping", () => {
 		cleanup();
 	});
 
-	it("a crew connection gets its own captain with agent.get, not another; loadSelf reads it fresh", async () => {
+	it("a thread connection gets its own agent with agent.get, not another; loadSelf reads it fresh", async () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await h.client.request("agent.create", { name: "Warp", purpose: "q" });
@@ -38,7 +38,7 @@ describe("supervisor: role scoping", () => {
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 
-		// The crew module's view of itself follows changes to the agent (no Forbidden fallback).
+		// The thread module's view of itself follows changes to the agent (no Forbidden fallback).
 		await h.client.request("agent.update", { agentId: "board", patch: { purpose: "new purpose" } });
 		const self = await loadSelf({
 			client: async () => workThread,

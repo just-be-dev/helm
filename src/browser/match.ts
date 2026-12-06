@@ -4,7 +4,7 @@
  * In order of strength:
  * 1. `deployment`: the page's origin is one of the agent's `digest.deployments` URLs (a longer
  *    matching path prefix wins, so `user.github.io/a/` and `user.github.io/b/` stay apart).
- * 2. `worktree`: a local dev server (localhost) runs from one of the agent's crew worktrees
+ * 2. `worktree`: a local dev server (localhost) runs from one of the agent's threads worktrees
  *    (`<HELM_HOME>/worktrees/<agent>/…`).
  * 3. `projectDir`: a local dev server runs from inside the agent's project directory (the
  *    deepest project dir wins), or a `file://` page lives there.
@@ -46,7 +46,7 @@ export interface MatchCandidate {
 	detail: string;
 	/**
 	 * Why it matched, for the `[browser]` block's agent hint (`context-block.ts`), with absolute
-	 * paths: "deployment URL https://example.com", "dev server cwd /path (port 5173)", "crew
+	 * paths: "deployment URL https://example.com", "dev server cwd /path (port 5173)", "thread
 	 * worktree: dev server cwd …", "monorepo parent: dev server cwd …", "file in /path".
 	 */
 	why: string;
@@ -147,7 +147,7 @@ export interface MatchInput {
 	agents: readonly MatchAgent[];
 	/** The dev server behind a localhost URL, when found. */
 	server?: LocalServer;
-	/** `<HELM_HOME>/worktrees`: a dev server running in a crew worktree belongs to its agent. */
+	/** `<HELM_HOME>/worktrees`: a dev server running in a thread worktree belongs to its agent. */
 	worktreesDir?: string;
 	/** For shorter paths in `detail`. */
 	homeDir?: string;
@@ -190,7 +190,7 @@ export function matchTab(input: MatchInput): MatchResult {
 					agentId: agent.id,
 					reason: MatchReason.worktree,
 					detail: where,
-					why: `crew worktree: ${at}`,
+					why: `thread worktree: ${at}`,
 					score: 900,
 				});
 		}

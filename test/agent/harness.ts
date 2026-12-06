@@ -1,6 +1,6 @@
 /**
- * Test harness for the agent and crew modules: a helmd started with recording test handlers
- * for the supervisor methods (WP2 builds the real ones), a seeded agent with one crew thread,
+ * Test harness for the agent and thread modules: a helmd started with recording test handlers
+ * for the supervisor methods (WP2 builds the real ones), a seeded agent with one thread,
  * a fake ExtensionAPI that keeps registered tools and handlers, and a HelmExtension stand-in.
  */
 
@@ -52,7 +52,7 @@ type Handlers = {
 	[M in HelmMethod]?: (params: ParamsOf<M>, ctx: HandlerContext) => ResultOf<M> | Promise<ResultOf<M>>;
 };
 
-/** helmd with test handlers standing in for the supervisor, an agent "board" and crew thread "board-1". */
+/** helmd with test handlers standing in for the supervisor, an agent "board" and thread "board-1". */
 export async function startTestHelm(options: { projectDir?: string; overrides?: Handlers } = {}): Promise<TestHelm> {
 	const { home, cleanup } = tempHome("helm-wp5-");
 	const calls: Call[] = [];
@@ -499,7 +499,7 @@ export function fakePi(): {
 		},
 	};
 	return {
-		// SAFETY: the agent and crew modules only call registerTool, on and appendEntry.
+		// SAFETY: the agent and thread modules only call registerTool, on and appendEntry.
 		pi: api as unknown as ExtensionAPI,
 		tools,
 		async fire(event, payload = {}, ctx = {}) {

@@ -1,5 +1,5 @@
 /**
- * Tasks (docs/design/tasks.md): plans with dependencies, starting a task as a crew thread under
+ * Tasks (docs/design/tasks.md): plans with dependencies, starting a task as a thread under
  * its id, done on accept, the agent told what became ready, the derived "In progress", and the
  * backfill of threads from before tasks.
  */
@@ -48,7 +48,7 @@ describe("supervisor: tasks", () => {
 	let h: Harness | undefined;
 	/** Every text an agent's Pi child got, in order. */
 	let agentTexts: string[];
-	/** Every first text a crew child got, by its HELM_THREAD_ID. */
+	/** Every first text a thread child got, by its HELM_THREAD_ID. */
 	let workThreadTexts: Map<string, string[]>;
 
 	function world(): FakePiWorld {
@@ -143,7 +143,7 @@ describe("supervisor: tasks", () => {
 		assert.match(text, /board-3 "Docs" \(blocked; after board-1, board-2\)/);
 	});
 
-	it("starts a task as a thread under its id, makes dependents ready on done, and tells the captain", async () => {
+	it("starts a task as a thread under its id, makes dependents ready on done, and tells the agent", async () => {
 		const harness = await bootWithAgent();
 		const { client } = harness;
 		await client.request("task.plan", {
@@ -175,7 +175,7 @@ describe("supervisor: tasks", () => {
 			return got.agents[0]?.digest.inProgress.some((i) => i.threadId === "board-1");
 		});
 
-		// A crew_start without a task creates one, with the next id of the shared space.
+		// A thread_start without a task creates one, with the next id of the shared space.
 		const adhoc = await agent.request("thread.start", { name: "Ad hoc", task: "Look into it." });
 		assert.equal(adhoc.thread.id, "board-3");
 		const adhocTask = await client.request("task.get", { taskId: "board-3" });
@@ -201,12 +201,12 @@ describe("supervisor: tasks", () => {
 		const brief = workThreadTexts.get("board-2")?.find((t) => t.includes("## Depends on")) ?? "";
 		assert.match(brief, /- board-1 "First": done; Shipped\./);
 
-		// Archiving is accepting: crew_archive makes the task done.
+		// Archiving is accepting: thread_archive makes the task done.
 		await agent.request("thread.archive", { threadId: "board-2" });
 		assert.equal((await client.request("task.get", { taskId: "board-2" })).task.task.status, "done");
 	});
 
-	it("cancels a task, reopens a never-started one, and keeps crew threads away from tasks", async () => {
+	it("cancels a task, reopens a never-started one, and keeps threads away from tasks", async () => {
 		const harness = await bootWithAgent();
 		const { client } = harness;
 		await client.request("task.plan", {
@@ -233,7 +233,7 @@ describe("supervisor: tasks", () => {
 		await assert.rejects(workThread.request("task.list", {}), code(ErrorCode.Forbidden));
 	});
 
-	it("backfills a task for every crew thread from before tasks, under the same id", async () => {
+	it("backfills a task for every thread from before tasks, under the same id", async () => {
 		let harness = await bootWithAgent();
 		const agent = await harness.child("agent", "board-agent");
 		await agent.request("thread.start", { name: "Old live", task: "Old brief." });

@@ -26,7 +26,7 @@ describe("digest widget", () => {
 		assert.match(out[3]!, /^○ Gatekeeper {2}Design doc done +idle$/);
 	});
 
-	it("marks answered items until the captain resolves them, and counts only unanswered ones as needing you", () => {
+	it("marks answered items until the agent resolves them, and counts only unanswered ones as needing you", () => {
 		const d = digest("Board work", ["merge #41?", "approve the e2e retry policy"]);
 		d.needsYou[0]!.answer = { option: "Merge", answeredAt: "2025-01-01T11:59:00Z", messageId: "a1" };
 		const out = lines(snap([agent("board", "Board", d, 2)]));
@@ -41,18 +41,18 @@ describe("digest widget", () => {
 		assert.equal(footerStatus(snap([agent("board", "Board", d, 2)])), "helm ● 2 running");
 	});
 
-	it("stays one header and one hint line with zero captains", () => {
+	it("stays one header and one hint line with zero agents", () => {
 		const out = lines(snap([]));
 		assert.deepEqual(out, ["helm  no agents yet", "  Say what you are working on, or /agent new"]);
 	});
 
-	it("shows a single captain on one line", () => {
+	it("shows a single agent on one line", () => {
 		const out = lines(snap([agent("warp", "Warp agent", digest("Codemode behind a flag"), 1)]));
 		assert.equal(out.length, 2);
 		assert.match(out[1]!, /^● Warp agent {2}Codemode behind a flag +1 running$/);
 	});
 
-	it("fits fifteen captains in widgetLines, needs-you first, with a summary of what is left out", () => {
+	it("fits fifteen agents in widgetLines, needs-you first, with a summary of what is left out", () => {
 		const out = lines(snap(manyAgents()), 100, 6);
 		assert.equal(out.length, 6);
 		assert.match(out[0]!, /4 need you · 11 running · 1 waiting · 15 agents/);
@@ -65,14 +65,14 @@ describe("digest widget", () => {
 		assert.match(out[5]!, /^… \+5 busy · \+6 idle {2}\/helm for all$/);
 	});
 
-	it("shows extra needs-you items under their captain when there is room", () => {
+	it("shows extra needs-you items under their agent when there is room", () => {
 		const out = lines(snap(manyAgents()), 100, 20);
 		const board = out.findIndex((l) => l.startsWith("⚑ Board"));
 		assert.match(out[board + 1]!, /^⚑ +approve the e2e retry policy$/);
 		assert.equal(out.length, 17); // header + 15 agents + 1 extra item
 	});
 
-	it("folds idle captains into one line when only they do not fit", () => {
+	it("folds idle agents into one line when only they do not fit", () => {
 		const caps = [
 			agent("a", "Alpha", digest("busy"), 1),
 			agent("b", "Bravo", digest("quiet")),
@@ -139,14 +139,14 @@ describe("digest widget", () => {
 		assert.match(out[1]!, /^● X ray {2}line one line two/);
 	});
 
-	it("shows interrupted captains as trouble and empty headlines as such", () => {
+	it("shows interrupted agents as trouble and empty headlines as such", () => {
 		const caps = [agent("i", "Intake", digest(""), 0, 0, "interrupted"), agent("q", "Quiet", digest(""))];
 		const out = lines(snap(caps));
 		assert.match(out[1]!, /^✗ Intake {2}no headline yet +agent interrupted$/);
 		assert.match(out[2]!, /^○ Quiet {3}no headline yet +idle$/);
 	});
 
-	it("says a captain waits for the network, calmly, instead of interrupted", () => {
+	it("says an agent waits for the network, calmly, instead of interrupted", () => {
 		const c = agent("i", "Intake", digest(""), 0, 0, "interrupted");
 		c.agentWaitingForNetwork = true;
 		const out = lines(snap([c]));

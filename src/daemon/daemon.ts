@@ -310,7 +310,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			...(resumed.length > 0 ? { resumed } : {}),
 		});
 		log.info(
-			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listAgents().length} captains, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
+			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listAgents().length} agents, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
 		);
 		lifecycle.restoreSchedule();
 

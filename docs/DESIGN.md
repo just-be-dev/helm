@@ -1,11 +1,11 @@
 # Helm: design
 
 Helm is a meta-orchestrator built on [Pi](https://pi.dev). You talk in one Pi thread, the
-**Dispatch**. Each message is routed to a **captain**: a long-lived Pi agent that owns one area
-of work, starts **crew threads** to do it, reads their reports, and tells you only what needs
+**Dispatch**. Each message is routed to a **agent**: a long-lived Pi agent that owns one area
+of work, starts **threads** to do it, reads their reports, and tells you only what needs
 you. A **digest** above the editor summarizes all work in progress at a very high level.
 
-It is modeled on [Capy Captains](https://docs.capy.ai/captains) and
+It is modeled on [Capy Agents](https://docs.capy.ai/agents) and
 [Amp Spaces](https://ampcode.com/news/spaces). It is driven from Pi itself and does not depend
 on any other app.
 
@@ -18,12 +18,16 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 | Term | Meaning |
 | --- | --- |
 | Dispatch | The one Pi session you type in. Runs the Helm extension in the `dispatch` role. |
-| Captain | A long-lived Pi session that coordinates one area or feature. Never does the work itself unless its rules say so. |
-| Crew thread | A full Pi session a captain started for one piece of work. |
-| Thread | A captain or a crew thread: one Pi session file plus Helm metadata. |
-| Drive | A captain's folder of rules, plan, digest, and reports. |
-| Digest | Per captain: a headline, what needs you, what is in progress, what is done. Global: the roll-up of all captains. |
+| Agent | A long-lived Pi session that coordinates one area or feature. Never does the work itself unless its rules say so. |
+| Thread | One Pi session file plus Helm metadata: an agent's own thread (`<agent>-agent`), or one an agent started for a piece of work (`<agent>-<n>`). "Thread" without more usually means the second kind. |
+| Drive | An agent's folder of rules, plan, digest, and reports. |
+| Digest | Per agent: a headline, what needs you, what is in progress, what is done. Global: the roll-up of all agents. |
 | `helmd` | The supervisor daemon. Owns all threads and state. |
+
+**Renamed.** Agents were called *captains* and threads they start *crew threads* until protocol v2
+(docs/design/agents-rename.md). helmd migrates `~/.helm/captains/` to `agents/` on start and still
+accepts v1 clients, the old CLI words (`helm captain`, `--captain`, `--max-crew`, `/captain`), old
+config keys and environment variables, and old tool names in resumed sessions, for one release.
 
 ## Architecture
 
@@ -33,7 +37,7 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 ┌─▼──────────────────────────── pi (TUI) ─────────────────────────────┐
 │ Helm extension, role = dispatch                                     │
 │  input hook ─► router: address ─► classifier ─► escalate to model   │
-│  digest widget · /digest · /helm dashboard · captain replies        │
+│  digest widget · /digest · /helm dashboard · agent replies        │
 └─┬───────────────────────────────────────────────────────────────────┘
   │ JSON-RPC over ~/.helm/run/helm.sock (requests + event stream)
 ┌─▼──────────────────────────── helmd ────────────────────────────────┐
@@ -42,9 +46,9 @@ check the claim against the installed Pi (`pi --version`, the docs under the Pi 
 └─┬──────────────────────────┬────────────────────────────────────────┘
   │ Pi RPC (stdio)           │ Pi RPC (stdio)
 ┌─▼────────────────────┐   ┌─▼────────────────────┐
-│ captain (pi child)   │   │ crew thread (pi child)│  each child loads the Helm
-│ role = captain       │   │ role = crew           │  extension and calls helmd
-│ tools: crew_*, digest│   │ CREW.md rules, report │  over the same socket
+│ agent (pi child)   │   │ thread (pi child)│  each child loads the Helm
+│ role = agent       │   │ role = thread           │  extension and calls helmd
+│ tools: thread_*, digest│   │ THREADS.md rules, report │  over the same socket
 └──────────────────────┘   └───────────────────────┘
 ```
 
@@ -53,7 +57,7 @@ Three kinds of process, one package:
 1. **`helmd`**, a plain Node program with no TUI. It is the only writer of Helm state. It
    starts, feeds, and stops Pi children through its own JSONL client for Pi's RPC protocol
    (`src/pi-child/`). Dispatch starts it on demand, detached, and it keeps running when
-   Dispatch closes, so captains and crew keep working.
+   Dispatch closes, so agents and thread keep working.
 
    *Verified in WP1:* Pi 1.5.2 exports `RpcClient`, but it does not fit: it spawns
    `node <cliPath>`, so it cannot run the installed `pi` (a compiled Bun binary); it has no way
@@ -62,18 +66,18 @@ Three kinds of process, one package:
    the same wire format itself and only uses Pi's exported *types* (`JsonAgentSessionEvent`,
    `RpcExtensionUIRequest`), so helmd has no runtime dependency on the Pi package.
 2. **The Helm Pi extension**, one entry point with three roles chosen by `HELM_ROLE`
-   (`dispatch`, `captain`, `crew`). With no role it registers nothing, so installing the package
+   (`dispatch`, `agent`, `thread`). With no role it registers nothing, so installing the package
    globally does not change ordinary Pi sessions.
 3. **The `helm` launcher**, which opens Dispatch: it starts Pi with `HELM_ROLE=dispatch`,
    Dispatch's working directory (`~/.helm/dispatch`), and continues the Dispatch session, so
    there is always one thread. It also has subcommands for scripts (`helm status`,
-   `helm digest`, `helm send`, `helm captains`, `helm captain set`, `helm threads`,
+   `helm digest`, `helm send`, `helm agents`, `helm agent set`, `helm threads`,
    `helm worktrees`, `helm daemon`, `helm doctor`, `helm open <thread>`). *WP9:* the read
-   commands (`status`, `digest`, `captains`, `threads`, `worktrees`) never start helmd (that
+   commands (`status`, `digest`, `agents`, `threads`, `worktrees`) never start helmd (that
    resumes interrupted work, which costs money); they exit 3 with "helmd is not running" or
    "helmd is stopped". `helm send` reads its options before or after the message, never inside
    it, and refuses a dash word in the middle instead of taking it as an option. `helm send` to a
-   name that matches no captain creates one (see "Captains created on demand").
+   name that matches no agent creates one (see "Agents created on demand").
 
    *Verified in WP5* against Pi 1.5.2: the launcher runs
    `pi --session-dir ~/.helm/dispatch/sessions --continue --model <models.dispatch> -e <extension>
@@ -81,7 +85,7 @@ Three kinds of process, one package:
    session directory creates the first session, and later runs continue the newest one (a
    second `helm` run remembered the first). `/new` inside Dispatch therefore starts the
    thread that the next `helm` continues. *Decided in WP7:* that is allowed (it is how a user
-   clears a long Dispatch thread; captains live in helmd and are unaffected, and the new session
+   clears a long Dispatch thread; agents live in helmd and are unaffected, and the new session
    lists open needs-you items), but in the TUI Dispatch asks first (`session_before_switch`),
    saying the new thread replaces this one and pointing to `/compact`. The launcher starts helmd first (`ensureDaemon`) and
    sets `HELM_PI_BIN` to the `pi` it found, so helmd's children use the same Pi. It finds the
@@ -91,7 +95,7 @@ Three kinds of process, one package:
 
 ### Why a daemon
 
-Captains are long-lived. If the supervisor lived in Dispatch's Pi process, closing the
+Agents are long-lived. If the supervisor lived in Dispatch's Pi process, closing the
 terminal or running `/reload` would stop every thread. With `helmd`, Dispatch is a client:
 it can restart, and a second client (the `helm` CLI) can read the same state.
 
@@ -123,31 +127,31 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   dispatch/                   working directory of Dispatch (`bridge/` in a home from before the rename)
   dispatch/sessions/          session dir of Dispatch (`pi --session-dir`)
-  captains/<slug>/
-    captain.json            id, name, alias, purpose, project dir, models, limits, state
-    schedules.json          the captain's schedules (WP1 addition: the scheduler needs them on disk)
+  agents/<slug>/
+    agent.json            id, name, alias, purpose, project dir, models, limits, state
+    schedules.json          the agent's schedules (WP1 addition: the scheduler needs them on disk)
     needs-you-history.json  how needs-you items ended (`NeedsYouRecord`, newest 200; see Answering needs-you items)
     drive/
-      AGENTS.md             the captain's own rules (models to use, what needs approval)
-      CREW.md               rules every crew thread reads on every turn
-      NOTES.md              the captain's plan and working notes
-      DIGEST.md             rendered from the captain's structured digest
+      AGENTS.md             the agent's own rules (models to use, what needs approval)
+      THREADS.md               rules every thread reads on every turn
+      NOTES.md              the agent's plan and working notes
+      DIGEST.md             rendered from the agent's structured digest
       digest.json           the structured digest (source of truth)
       skills/  reports/  handoffs/
       artifacts/<artifact-id>/   published artifacts: artifact.json + v1.md, v2.md… (see Artifacts)
-    outputs.json            files the captain's threads produced (see Artifacts, Output files)
+    outputs.json            files the agent's threads produced (see Artifacts, Output files)
     threads/<thread-id>.json   thread metadata
-    sessions/<thread-id>.jsonl Pi session files of the captain and its crew
+    sessions/<thread-id>.jsonl Pi session files of the agent and its threads
     pending/<thread-id>.json   messages not yet inside a Pi process (WP2, see Supervisor)
-  worktrees/<captain-slug>/<thread-slug>/   git worktrees of crew threads (scratch dirs
-                            for crew of a captain without a project)
+  worktrees/<agent-slug>/<thread-slug>/   git worktrees of threads (scratch dirs
+                            for thread of an agent without a project)
   attachments/<sha256>.<ext>   images of user messages, stored once by content (see Images)
-  deleted/<slug>-<time>/    a deleted captain's directory (threads are never deleted)
+  deleted/<slug>-<time>/    a deleted agent's directory (threads are never deleted)
 ```
 
 Writes are atomic (write to a temp file, then rename). `helmd` rebuilds its in-memory
 registry from these files on start. A thread that was `running` when `helmd` stopped is
-marked `interrupted`, and its captain is told on the next start (see Supervisor).
+marked `interrupted`, and its agent is told on the next start (see Supervisor).
 
 *WP8:* `helm` and helmd create HELM_HOME 0700 and helmd chmods an existing one to 0700 at
 start (it was 0755 when the `helm` launcher created it first, so every local user could read
@@ -167,37 +171,37 @@ corrections and the decisions `routing.correct` looks up stay). `run/helmd.log` 
 `helmd.1.log` and truncated at 10 MB: copy-truncate, because helmd's stdout and stderr are an
 O_APPEND descriptor on that file (`ensureDaemon`), which a rename would point at the archive.
 
-Thread ids: crew threads are `<captain-slug>-<n>` (`board-12`); a captain's own thread is
-`<captain-slug>-captain`. The Drive's `AGENTS.md`, `CREW.md`, and `NOTES.md` are created from
-the templates in `src/extension/captain/templates/` (`{{name}}`, `{{purpose}}`) and never
-overwritten afterwards. *WP9:* `AGENTS.md` no longer copies the crew model table: models are the
-captain's settings (`captain.json`, stated in its system prompt every run, changed with
-`captain.update`); a copy in a file that looks editable went stale and did nothing when edited.
+Thread ids: threads are `<agent-slug>-<n>` (`board-12`); an agent's own thread is
+`<agent-slug>-agent`. The Drive's `AGENTS.md`, `THREADS.md`, and `NOTES.md` are created from
+the templates in `src/extension/agent/templates/` (`{{name}}`, `{{purpose}}`) and never
+overwritten afterwards. *WP9:* `AGENTS.md` no longer copies the thread model table: models are the
+agent's settings (`agent.json`, stated in its system prompt every run, changed with
+`agent.update`); a copy in a file that looks editable went stale and did nothing when edited.
 
 ## Data model
 
 ```ts
 type ThreadState = "idle" | "running" | "needs_input" | "interrupted" | "error" | "stopped" | "archived";
 
-interface Captain {
+interface Agent {
   id: string;            // slug, unique
   name: string;          // display name
   alias?: string;        // short name for addressing, e.g. "mob"
   purpose: string;       // one or two sentences; the router's main signal
-  projectDir?: string;   // crew threads start from this directory
-  model: ModelRef;       // the captain's own model
-  crewModels: CrewModelPolicy;
-  threadId: string;      // the captain's own thread
+  projectDir?: string;   // threads start from this directory
+  model: ModelRef;       // the agent's own model
+  threadModels: ThreadModelPolicy;
+  threadId: string;      // the agent's own thread
   state: "active" | "archived";
   createdAt: string; updatedAt: string;
 }
 
 interface Thread {
   id: string;            // e.g. "board-12"
-  captainId: string;
-  role: "captain" | "crew";
+  agentId: string;
+  role: "agent" | "thread";
   name: string;          // short, human
-  task?: string;         // the first message (crew)
+  task?: string;         // the first message (thread)
   cwd: string;
   worktree?: { path: string; branch: string; baseBranch: string; repo: string };
   model: ModelRef; thinking: ThinkingLevel;
@@ -209,7 +213,7 @@ interface Thread {
   createdAt: string; updatedAt: string;
 }
 
-interface Digest {        // per captain
+interface Digest {        // per agent
   headline: string;       // one line, at most 100 characters
   needsYou: DigestItem[]; // decisions and blockers that are the user's
   inProgress: DigestItem[];
@@ -226,7 +230,7 @@ interface DigestItem {
 }
 
 interface ModelRef { provider: string; id: string }
-interface CrewModelPolicy { coding: ModelRef; simple: ModelRef; trivial: ModelRef }
+interface ThreadModelPolicy { coding: ModelRef; simple: ModelRef; trivial: ModelRef }
 ```
 
 ## The router
@@ -236,55 +240,55 @@ event for every message you type and decides in this order. The first step that 
 wins.
 
 1. **Commands.** Pi runs `/…` extension commands before `input` fires.
-2. **Explicit address.** `@board fix the flaky e2e test` or `captain=Board …` goes to that
-   captain. Matching accepts the alias, the slug, the start of the name (two characters or
+2. **Explicit address.** `@board fix the flaky e2e test` or `agent=Board …` goes to that
+   agent. Matching accepts the alias, the slug, the start of the name (two characters or
    more), or a whole word of it; more than one match asks you to pick. An `@word` that does not
    end at whitespace, `,` `:` `;` `!` `?` or the end of the text is ordinary text (*WP8:*
-   `@types/node` was routed to a captain named "Types…"; `@board's` is text too). An `@name` or
-   `captain=Name` that names no captain **creates** one (see "Captains created on demand" below);
-   when that fails (the name matches an archived captain, helmd refuses) the message escalates
-   with reason `unknown-captain`. `!queue` or
+   `@types/node` was routed to an agent named "Types…"; `@board's` is text too). An `@name` or
+   `agent=Name` that names no agent **creates** one (see "Agents created on demand" below);
+   when that fails (the name matches an archived agent, helmd refuses) the message escalates
+   with reason `unknown-agent`. `!queue` or
    `!steer` sets the delivery mode; the default interrupts nothing and queues behind the
-   captain's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
+   agent's current turn (see Delivery). *Verified in WP3:* in Pi's TUI a line that starts
    with `!` is a shell command and never reaches `input`, so the mode goes after the address
    there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
-   the start of a word anywhere in a message opens a list of captains in Dispatch's editor (an autocomplete
+   the start of a word anywhere in a message opens a list of agents in Dispatch's editor (an autocomplete
    provider stacked on Pi's, `src/extension/dispatch/mentions.ts`) and in the app's composer
    (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
    `@<alias or id> `; when the router would not resolve what was typed, the last row says that
-   sending creates the captain (or that the name is archived). Both lists accept everything
-   `matchCaptains` accepts, so the captain a send would reach is always listed. *Decided:* Pi's
-   own `@` completion attaches files, so in the TUI the captains come first and Pi's file matches
+   sending creates the agent (or that the name is archived). Both lists accept everything
+   `matchAgents` accepts, so the agent a send would reach is always listed. *Decided:* Pi's
+   own `@` completion attaches files, so in the TUI the agents come first and Pi's file matches
    for the same prefix follow; an `@` glued to a word (`me@x`), inside backticks or a fence, or a
    path token (`@src/`) is left to Pi alone.
    **Mentions anywhere** (after the leading address, `readMentions` over `findMentions` in
    `split.ts`): without a leading address, an `@name` at any word start (mid-sentence, at the end,
    after punctuation or a newline, before a closing bracket or quote) addresses the message. It is
    not glued to a word, path or address before it (`me@ops.com`, `x/@ops`), not in code or a
-   URL, and ends like an address. Only names that fit an active captain count; an unknown `@word`
-   mid-text is plain text and creates nothing (a leading one still creates). One captain
+   URL, and ends like an address. Only names that fit an active agent count; an unknown `@word`
+   mid-text is plain text and creates nothing (a leading one still creates). One agent
    (mentioned once or more) routes as an address (step `address`, mode `queue` or a leading
    `!steer`/`!queue`), skipping the classifier, and the text is sent **as typed**: "can you ask
    @ops to rotate the keys" reads naturally to Ops, so nothing is stripped (only a leading address
-   is). One name that fits several captains is `ambiguous-address` (the TUI asks which).
-   *Decided:* mentions of two or more different captains mid-text escalate with reason
-   `mentions` and the mentioned captains as candidates; the Dispatch model routes it to one,
+   is). One name that fits several agents is `ambiguous-address` (the TUI asks which).
+   *Decided:* mentions of two or more different agents mid-text escalate with reason
+   `mentions` and the mentioned agents as candidates; the Dispatch model routes it to one,
    splits it with `helm_route_split`, or asks. Delivering to each would send "tell @ops that
    @board is done" to Board, which is only a reference; mid-sentence mentions are references in
    the split rules too, and a wrong delivery costs more than a model turn. Sentence- and
-   line-start mentions of several captains still split without a model call. The app's hint
+   line-start mentions of several agents still split without a model call. The app's hint
    reads `mentions Ops, Board: Dispatch decides`.
-   **Split by mentions** (checked before the single address): two or more different captains
+   **Split by mentions** (checked before the single address): two or more different agents
    mentioned at the start of the message, a line or a sentence make a split message (see "Split
    messages" below). It skips the classifier.
 3. **Classifier.** One call to a classifier model (Cloudflare **Clef** by default, see
-   Classifier) with the message, the captains (name, purpose, headline, open needs-you items),
-   which captain spoke last and when, and recent corrections. The question is a `choice` whose
-   labels are the captain ids plus `helm` (about Helm itself, status across captains, or
-   managing captains) and `unclear` (fits no captain, or could fit several); a captain whose id
-   is `helm` or `unclear` is labelled `captain-<id>`, with a numeric suffix if that is another
-   captain's id. The message goes
-   to the top captain when its probability is at least `router.minConfidence` (default 0.7)
+   Classifier) with the message, the agents (name, purpose, headline, open needs-you items),
+   which agent spoke last and when, and recent corrections. The question is a `choice` whose
+   labels are the agent ids plus `helm` (about Helm itself, status across agents, or
+   managing agents) and `unclear` (fits no agent, or could fit several); an agent whose id
+   is `helm` or `unclear` is labelled `agent-<id>`, with a numeric suffix if that is another
+   agent's id. The message goes
+   to the top agent when its probability is at least `router.minConfidence` (default 0.7)
    and leads the runner-up by at least `router.minMargin` (default 0.2). Then the handler
    returns `handled`: no Dispatch model turn runs.
    **Follow-up (before the classifier's verdict).** `Dispatch` keeps `pendingQuestion`, set on
@@ -294,12 +298,12 @@ wins.
    question"); the classifier still runs so the hint carries its scores for `helm_route_split`.
 4. **Escalation.** Otherwise the handler returns `continue` and Dispatch's own model takes
    the turn, with the classifier's probabilities attached as a hint. It has tools to route the
-   message, create or change captains, read digests and threads, and ask you. This also
-   covers: no captains yet, classifier unavailable or slower than `router.timeoutMs`
+   message, create or change agents, read digests and threads, and ask you. This also
+   covers: no agents yet, classifier unavailable or slower than `router.timeoutMs`
    (default 3000), anything addressed to Helm itself, images without any text to classify
    (reason `images`; images with text go wherever the text goes, see Images), a failed
-   `captain.send` (except `PiError`: helmd kept the message and
-   delivers it with the captain's next run, so Dispatch counts it as sent and shows a warning),
+   `agent.send` (except `PiError`: helmd kept the message and
+   delivers it with the agent's next run, so Dispatch counts it as sent and shows a warning),
    and helmd being unreachable. The hint is a
    hidden custom message (`helm-route-hint`, `display: false`) sent with `deliverAs:
    "nextTurn"` when idle, or with the input's own `streamingBehavior` while the model streams.
@@ -310,74 +314,74 @@ while the model streams (`streamingBehavior`). `handled` skips the model also mi
 text is not queued as a steer or follow-up. A throwing handler is reported and the message
 continues to the model. Dispatch routes only `interactive` and `rpc` input; text from other
 extensions and unclaimed `/…` input (skills, prompt templates) go to the model unchanged. The
-Dispatch serializes its handler, so messages reach captains in the order they were typed.
+Dispatch serializes its handler, so messages reach agents in the order they were typed.
 
 Every decision is appended to `routing.jsonl` (time, message, probabilities, decision, step
-that decided). `/reroute <captain>` moves your last message to another captain and records a
+that decided). `/reroute <agent>` moves your last message to another agent and records a
 correction; the last corrections are passed to the classifier as examples.
 
 Dispatch shows each routed message with a line such as `→ Board  (clef 0.93)` and each
-captain reply under the captain's name. A message the router consumed (address, classifier,
+agent reply under the agent's name. A message the router consumed (address, classifier,
 `/to`, the `/helm` dashboard) is drawn as a user message with that line under it: the item is its
 only copy. A message the Dispatch model routed is already in the thread as the user's own message,
 so its item is the routing line alone (`→ Board  Dispatch model`), with a quote of what was sent
 only when the model reworded it; `/reroute` adds a line with a short dim quote. The same holds
 for the plain-text `content` RPC hosts see. A user message is never shown twice: the item for a
-(message, captain) pair is shown once, even when helmd answers a resend as a duplicate. A reply
-appears in Dispatch when it answers a message you sent, when the captain's needs-you list
+(message, agent) pair is shown once, even when helmd answers a resend as a duplicate. A reply
+appears in Dispatch when it answers a message you sent, when the agent's needs-you list
 changed, or (*WP9*) when it asks something: a sentence ending in `?` (`asksQuestion`). WP8 saw a
-captain ask "Want me to start a fresh thread to retry?" after a crew crash, in prose only, and
-the user never saw it. The captain prompt also says that every question for the user goes into a
-needs-you item, so the digest stays the one place to look. Other captain turns (reading crew
-reports, updating notes) stay out of the thread and only move the digest. A reply whose run ended in an error (`captain.reply.error`) is marked
+agent ask "Want me to start a fresh thread to retry?" after a thread crash, in prose only, and
+the user never saw it. The agent prompt also says that every question for the user goes into a
+needs-you item, so the digest stays the one place to look. Other agent turns (reading thread
+reports, updating notes) stay out of the thread and only move the digest. A reply whose run ended in an error (`agent.reply.error`) is marked
 incomplete.
 
 ### Open questions
 
 *Built after a user report:* asked "can you see if psychoscript is used in opencode?", a
-captain replied "I'm checking now" and started a crew thread; the real answer came in the turn
+agent replied "I'm checking now" and started a thread; the real answer came in the turn
 that read the thread's report, a turn no user message started, so Dispatch dropped it (the rule
 above). Now helmd tracks such a message as an **open question**
-(`src/daemon/supervisor/questions.ts`, one `QuestionBook` for all captains, persisted in
-`captains/<id>/questions.json`):
+(`src/daemon/supervisor/questions.ts`, one `QuestionBook` for all agents, persisted in
+`agents/<id>/questions.json`):
 
-- **Open.** A captain run that answers a user message (`source: "user"` delivery with a
-  `messageId`) and in the same run starts or messages crew (`thread.start` or `thread.send` from
-  the captain's connection, recorded on the run as `crewTouched`) defers its answer. helmd opens
-  a question on the newest such message, with the crew threads it waits on and the reply as its
-  `ack`, and sets `captain.reply.question` (`status: "open"`) on that reply. *Decided:* automatic
+- **Open.** An agent run that answers a user message (`source: "user"` delivery with a
+  `messageId`) and in the same run starts or messages thread (`thread.start` or `thread.send` from
+  the agent's connection, recorded on the run as `threadTouched`) defers its answer. helmd opens
+  a question on the newest such message, with the threads it waits on and the reply as its
+  `ack`, and sets `agent.reply.question` (`status: "open"`) on that reply. *Decided:* automatic
   detection on the tool calls, not on the reply's wording ("I'm checking"): the calls are a fact,
   wording is a guess. A run that failed opens nothing.
-- **Answer.** A later run of that captain that consumes a report of one of the question's
-  threads (report deliveries carry `reportThreadIds`) and starts or messages no crew itself
-  answers it: its `captain.reply` carries `question.status: "answered"` with the question's
-  `messageId`. A run that defers again (messages crew once more) adds its threads to the
-  question and stays hidden. The captain can also answer explicitly with `answer_user`
-  (`captain.answer`, captain connections only): helmd publishes a `captain.reply` with the text
+- **Answer.** A later run of that agent that consumes a report of one of the question's
+  threads (report deliveries carry `reportThreadIds`) and starts or messages no thread itself
+  answers it: its `agent.reply` carries `question.status: "answered"` with the question's
+  `messageId`. A run that defers again (messages thread once more) adds its threads to the
+  question and stays hidden. The agent can also answer explicitly with `answer_user`
+  (`agent.answer`, agent connections only): helmd publishes a `agent.reply` with the text
   and `question.status: "answered"`. With several open questions `answer_user` needs `messageId`.
 - **Close.** A question is closed, with a `question.closed` event (`reason`), when it is
-  answered, when the captain answers a newer user message directly while none of the question's
+  answered, when the agent answers a newer user message directly while none of the question's
   threads still works (`superseded`; a busy thread keeps it open), or after
   `QUESTION_TTL_MS` (three days, checked every minute: `expired`).
-- **Dispatch.** A `captain.reply` with `question.status: "answered"` shows like a reply to the
+- **Dispatch.** A `agent.reply` with `question.status: "answered"` shows like a reply to the
   user (`HelmReplyDetails.question`; the plain text says what it answers). Other report turns
   stay hidden as before.
 - **The app** (`app/src/feed.rs`) keeps a talk whose reply opened a question as a card marked
-  "waiting on crew", with a pending line (spinner while a thread or the captain runs, the
+  "waiting on thread", with a pending line (spinner while a thread or the agent runs, the
   threads, the time since asking). The answer joins the same card (`question.messageId` stands
   in for `inReplyTo`), the card moves to the bottom of the feed (its latest activity) and reads
   "answered"; once done it folds to a row headed by the answer. The browser side panel and its
   transcript attach the answer to the message it answers the same way; the TUI shows it as a
   reply.
 
-What the Dispatch model sees later (WP3): routed messages, captain replies (text capped at 1500
+What the Dispatch model sees later (WP3): routed messages, agent replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
-Needs-you changes that only remove items, and notices (send failures, a captain thread in
+Needs-you changes that only remove items, and notices (send failures, an agent thread in
 `error`, helmd restarts) are custom *entries*, kept out of the model's context. In the TUI the
 entry is a notice's only display (`ui.notify` would add a second "Warning: …" line there); RPC
 hosts, which run no entry renderers, also get warnings with `ui.notify`. Command output
-(`/captain list`, `/helm-doctor`) goes to `ui.notify` only.
+(`/agent list`, `/helm-doctor`) goes to `ui.notify` only.
 
 *Decided in WP7:* while the Dispatch model streams, Pi 1.5.2 holds a `triggerTurn: false` message
 until the current turn ends (`_pendingCustomMessages`) and loses it if Dispatch quits first.
@@ -395,19 +399,19 @@ Dispatch keeps the last event `seq` it has shown (as a custom session entry,
 appended everything it held) and catches up from `events.jsonl` when it starts, so nothing is
 lost while it was closed and nothing is shown twice. On start the cursor is the highest of the
 cursor entries and the seqs of the items in the session (entries and messages). Up to four
-missed items are shown one by one (marked `catchUp`); more become one summary per captain. A
+missed items are shown one by one (marked `catchUp`); more become one summary per agent. A
 Dispatch session with no cursor yet (a new session) starts at the head of the log instead of
 replaying all history, and lists the open needs-you items.
 
 *WP8:* an escalated message whose route hint is not followed by any assistant message and that
-nothing routed (Dispatch was closed or killed while its model decided) reached no captain,
+nothing routed (Dispatch was closed or killed while its model decided) reached no agent,
 although the user's text is in the thread. On start Dispatch says so with a warning notice
 (`unhandledMessageId`, shown once) asking the user to send it again or use `/to`.
 
 ### Split messages
 
 *Decided (the user asked for "mentions + auto-split, send right away"):* one message may carry
-requests for several captains. Each captain gets its part at once; nothing asks for
+requests for several agents. Each agent gets its part at once; nothing asks for
 confirmation.
 
 - **Mention split** (`src/extension/dispatch/split.ts`, `splitByMentions`, deterministic). Code
@@ -415,30 +419,30 @@ confirmation.
   like an address) at the start of the message (after an optional `!queue`/`!steer`), at the
   start of a line (after an optional list marker `-` `*` `+` `•` `1.` `1)`), or after a sentence
   end (`.` `!` `?`, optional closing quote or bracket, whitespace). Mid-sentence mentions are
-  references, and `a@b.c` never starts a token. Names resolve with `matchCaptains`; no match is a
-  new captain (created like an unknown address, its part as first message); several matches
+  references, and `a@b.c` never starts a token. Names resolve with `matchAgents`; no match is a
+  new agent (created like an unknown address, its part as first message); several matches
   cancel the whole split, so the address step asks. A segment runs to the next split point of a
-  different captain; one captain's segments merge (blank line between); a mention with an empty
-  body is dropped. Fewer than two captains left: no split. Text before the first split point is
+  different agent; one agent's segments merge (blank line between); a mention with an empty
+  body is dropped. Fewer than two agents left: no split. Text before the first split point is
   a preamble prefixed to every part (`partText`). `!steer`/`!queue` after a mention sets that
   part's mode; one before the first mention is the default for the rest.
 - **Auto-split** (`decideRoute`). Only for a message that already escalates (low confidence,
-  or top label `helm`/`unclear`): when two or more captains each score at least
+  or top label `helm`/`unclear`): when two or more agents each score at least
   `router.splitMinScore` (default 0.3), the reason is `split` and the hint asks the model to call
   `helm_route_split` (or `helm_route`, or ask). A confident route is never split, so the feature
   adds no model call. *Evidence (the author's `routing.jsonl`, 32 classified messages,
-  2026-11-23…27):* the runner-up captain never scored above 0.18 and no message held separate
-  requests, so 0.3 fires on none of them; two-captain messages were not in the data. 0.35 each,
-  or "top two above 0.7 together", were considered: a per-captain floor is simpler to explain,
-  and with three labels besides the captains (`helm`, `unclear`) two captains above 0.35 each is
+  2026-11-23…27):* the runner-up agent never scored above 0.18 and no message held separate
+  requests, so 0.3 fires on none of them; two-agent messages were not in the data. 0.35 each,
+  or "top two above 0.7 together", were considered: a per-agent floor is simpler to explain,
+  and with three labels besides the agents (`helm`, `unclear`) two agents above 0.35 each is
   rare even for a real two-part message. Tune it once real split messages are logged.
-- **`helm_route_split`** (`parts: [{captain, text, mode?}]`, at least 2, optional `messageId`)
-  follows `helm_route`: only for the escalated message, once; every captain resolves before
-  anything is sent (an unknown or ambiguous name, an empty part, or all parts for one captain is
-  an error); parts for one captain merge.
+- **`helm_route_split`** (`parts: [{agent, text, mode?}]`, at least 2, optional `messageId`)
+  follows `helm_route`: only for the escalated message, once; every agent resolves before
+  anything is sent (an unknown or ambiguous name, an empty part, or all parts for one agent is
+  an error); parts for one agent merge.
 - **Delivery** (`Dispatch.sendSplit`). All parts share the message's `messageId` (helmd dedups
-  per captain and message, so the parts do not collide). Each captain receives
-  `frameSplitPart` (`src/protocol/split.ts`, shared with helmd): the other captains, its part,
+  per agent and message, so the parts do not collide). Each agent receives
+  `frameSplitPart` (`src/protocol/split.ts`, shared with helmd): the other agents, its part,
   and the full message. Parts are sent in order; a failed part gets a notice with a `/to` line
   and the rest still go; if none went, the message escalates with `send-failed`.
 - **Records.** One `routing.jsonl` decision per part: `text` is the part, plus `part`
@@ -449,14 +453,14 @@ confirmation.
   model split is already in the thread as the user's message) and then a line per part with its
   excerpt. A reply to a split message carries `split: {index, count, replied}` ("1 of 2
   replied"). The app and the terminal renderer draw both.
-- **`/reroute <part> <captain>`** calls `routing.correct` with `part`: helmd takes the newest
-  decision for that part, frames it for its new captain (naming the other parts' current
-  captains), resends it under the same `messageId` (forgetting the dedup entry when the target
-  already holds another part), records the correction with `part`, and tells the old captain
+- **`/reroute <part> <agent>`** calls `routing.correct` with `part`: helmd takes the newest
+  decision for that part, frames it for its new agent (naming the other parts' current
+  agents), resends it under the same `messageId` (forgetting the dedup entry when the target
+  already holds another part), records the correction with `part`, and tells the old agent
   that this part moved. A plain `/reroute` on a split message is refused with the part list.
 
-Dispatch marks a message id as its own before `captain.send` (helmd publishes
-`captain.message` before it answers), so the classifier's history counts each routed message
+Dispatch marks a message id as its own before `agent.send` (helmd publishes
+`agent.message` before it answers), so the classifier's history counts each routed message
 once.
 
 ### Classifier
@@ -515,148 +519,148 @@ verified live:** that Cloudflare accepts the request through a gateway and answe
 shape. Every failure (no model, no credentials, timeout, an error or malformed answer) makes
 the classifier unavailable for that message, which escalates.
 
-What the classifier is asked (one `choice` question, `route`): the message; each captain's
+What the classifier is asked (one `choice` question, `route`): the message; each agent's
 label, name, alias, purpose, headline, open needs-you items, and minutes since it last spoke to
-the user; `last_captain_to_speak` (what it said, whether it asked something: its turn added or
+the user; `last_agent_to_speak` (what it said, whether it asked something: its turn added or
 reworded a needs-you item, or the text ends with a question; its open
-needs-you items); the last few user messages and captain replies with where each went; and
+needs-you items); the last few user messages and agent replies with where each went; and
 recent `/reroute` corrections. The instructions say that a short reply ("yes, merge it")
-almost always answers the captain that spoke last.
+almost always answers the agent that spoke last.
 
 No classifier credentials is a supported state: every message escalates to the Dispatch model.
 
-## Captains
+## Agents
 
-A captain is a Pi session with the `captain` role. It gets a system prompt addition
-(what a captain is, its purpose, its Drive path, the model policy) and its Drive's `AGENTS.md`.
-*Decided in WP1:* the captain module of the extension adds these in `before_agent_start`
+An agent is a Pi session with the `agent` role. It gets a system prompt addition
+(what an agent is, its purpose, its Drive path, the model policy) and its Drive's `AGENTS.md`.
+*Decided in WP1:* the agent module of the extension adds these in `before_agent_start`
 (from `hello`'s `self`); helmd passes no prompt text, only the environment and
 `-e <extension entry>`. Its first message (from helmd, starting with `[helm]`) says what it is
-for and asks it to write its rules, plan, and digest. *WP7:* when `captain.create` has a
+for and asks it to write its rules, plan, and digest. *WP7:* when `agent.create` has a
 `firstMessage`, that message follows the setup note in the same delivery ("The user's first
 message: …"), delivered as the user's message under `params.messageId` (or a generated id,
-returned as `messageId`), so the captain's answer is a `captain.reply` with `inReplyToUser` and
-shows in Dispatch; `captain.message` carries only the user's text. Without `firstMessage`
+returned as `messageId`), so the agent's answer is a `agent.reply` with `inReplyToUser` and
+shows in Dispatch; `agent.message` carries only the user's text. Without `firstMessage`
 the setup note is a system message.
 
-*Built in WP5* (`src/extension/captain/`): on every run the module sets two Pi system prompt
-sections through `event.systemPromptOptions.sections`: `helm_captain` (what Helm and a captain
-are, its purpose, delegation and complete task briefs, the crew model policy by kind, how
+*Built in WP5* (`src/extension/agent/`): on every run the module sets two Pi system prompt
+sections through `event.systemPromptOptions.sections`: `helm_agent` (what Helm and an agent
+are, its purpose, delegation and complete task briefs, the thread model policy by kind, how
 reports arrive and not to poll, the digest rules, answering the user briefly and ending turns
-that change nothing so captains and crew do not wake each other in a loop, the Drive files,
-the project directory) and `captain_rules` (the Drive's `AGENTS.md`, re-read each run, left out
+that change nothing so agents and thread do not wake each other in a loop, the Drive files,
+the project directory) and `agent_rules` (the Drive's `AGENTS.md`, re-read each run, left out
 when Pi's context files already hold that file with the same text). *WP7:* the paths are
 compared by real path (Pi 1.5.2 names context files from `process.cwd()`, the physical path,
 while the Drive path comes from `HELM_HOME` as given, which may be a symlink such as macOS
 `/tmp`), and the text is compared too, because Pi reads context files once at process start:
-after the captain rewrites `AGENTS.md`, Pi's copy is stale until the process restarts, so the
+after the agent rewrites `AGENTS.md`, Pi's copy is stale until the process restarts, so the
 fresh file is injected. *Verified:* Pi diffs sections between runs and sends a patch only when
 one changed, so re-reading costs nothing while files stay the same;
-`before_agent_start` fires once per run (per prompt), not per model turn. The captain's info is
-refreshed with `captain.get`/`thread.get` each run, falling back to `hello`'s `self` and then to
+`before_agent_start` fires once per run (per prompt), not per model turn. The agent's info is
+refreshed with `agent.get`/`thread.get` each run, falling back to `hello`'s `self` and then to
 the files on disk. After any compaction (Helm's own, see Compaction, or Pi's `session_compact`),
 the next run starts with the Drive's `NOTES.md` as a hidden custom message, since the plan lives
 there; after a compaction Pi summarised itself, that message also carries the Helm state block.
 
-*WP7:* `helm_captain` also says that every message from Helm starts with `[helm]`
+*WP7:* `helm_agent` also says that every message from Helm starts with `[helm]`
 (reports, scheduled tasks, the restart note, dialog and moved-message notices) and anything
-else is from the user; that a report holds the start of the crew's final message, cut after
-2000 characters; that crew threads of a git project get their own worktree and branch, so
+else is from the user; that a report holds the start of the thread's final message, cut after
+2000 characters; that threads of a git project get their own worktree and branch, so
 briefs name files and goals and never send a thread to the main checkout or the main branch,
-and that merging is the captain's separate step; that crew of a captain without a project
+and that merging is the agent's separate step; that thread of an agent without a project
 start in scratch directories; and that replies to the user are a few sentences of plain prose
-(no headings or checkmark lists), because the digest carries status. A live Haiku captain wrote
+(no headings or checkmark lists), because the digest carries status. A live Haiku agent wrote
 multi-section reports before that last rule.
 
-*WP9:* a captain's settings (its model and thinking, `crewModels`, `limits.maxCrew`) change after
-creation with `captain.update`, from Dispatch (`/captain set <captain> --model … --thinking …
---coding … --simple … --trivial … --max-crew n|default`, or `helm_captain_update`, which takes the
-same settings) and the CLI (`helm captain set`, same flags). Both parse with
-`src/protocol/captain-settings.ts` and check models first: Dispatch with Pi's model registry
-(`find` and `hasConfiguredAuth`), the CLI with `pi --list-models`. helmd checks `maxCrew` is a
-whole number ≥ 1 (`limits: null` goes back to `limits.maxCrewPerCaptain`). A changed model or
-thinking restarts the captain's process before its next run; crew models apply to crew started
-afterwards. The captain cannot change its own settings (`captain.update` is USER only) and is
-told to point the user to `/captain set`.
+*WP9:* an agent's settings (its model and thinking, `threadModels`, `limits.maxThreads`) change after
+creation with `agent.update`, from Dispatch (`/agent set <agent> --model … --thinking …
+--coding … --simple … --trivial … --max-threads n|default`, or `helm_agent_update`, which takes the
+same settings) and the CLI (`helm agent set`, same flags). Both parse with
+`src/protocol/agent-settings.ts` and check models first: Dispatch with Pi's model registry
+(`find` and `hasConfiguredAuth`), the CLI with `pi --list-models`. helmd checks `maxThreads` is a
+whole number ≥ 1 (`limits: null` goes back to `limits.maxThreadsPerAgent`). A changed model or
+thinking restarts the agent's process before its next run; thread models apply to thread started
+afterwards. The agent cannot change its own settings (`agent.update` is USER only) and is
+told to point the user to `/agent set`.
 
-*Rename:* `captain.rename { captainId, name, alias? }` (USER only) changes a captain's display
+*Rename:* `agent.rename { agentId, name, alias? }` (USER only) changes an agent's display
 name and @alias; its id stays, and with it the Drive, threads, thread ids, worktrees, branches,
 events and logs, so nothing moves on disk while threads run. Name and alias follow the creation
-rules and may not be another captain's id, alias or name. The old name and alias go to
-`Captain.formerAliases` (`src/protocol/captain-names.ts`): hidden handles that still resolve an
-exact `@old` (in the router, the store's `findCaptain`, the CLI and the app's mention list) after
-every current handle, so a captain that takes one later wins. They are never offered as
-completions or shown to the classifier, whose label is the id. helmd publishes `captain.changed`
-(`updated`, with `renamedFrom`), renames the captain's own thread and rewrites DIGEST.md's heading;
-the captain sees the new name on its next turn (`loadSelf` reads it fresh). Ways in: `helm captain
-rename <captain> <new name…> [--alias a]`, `/captain rename …` in Dispatch, and the Name fields on
-the app's captain settings page.
+rules and may not be another agent's id, alias or name. The old name and alias go to
+`Agent.formerAliases` (`src/protocol/agent-names.ts`): hidden handles that still resolve an
+exact `@old` (in the router, the store's `findAgent`, the CLI and the app's mention list) after
+every current handle, so an agent that takes one later wins. They are never offered as
+completions or shown to the classifier, whose label is the id. helmd publishes `agent.changed`
+(`updated`, with `renamedFrom`), renames the agent's own thread and rewrites DIGEST.md's heading;
+the agent sees the new name on its next turn (`loadSelf` reads it fresh). Ways in: `helm agent
+rename <agent> <new name…> [--alias a]`, `/agent rename …` in Dispatch, and the Name fields on
+the app's agent settings page.
 
-Captain tools (all call `helmd`):
+Agent tools (all call `helmd`):
 
 | Tool | Does |
 | --- | --- |
-| `crew_start` | Start a crew thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the working directory, `cwd` or else the project, is inside any git repository), `baseBranch`, `cwd`. |
-| `crew_send` | Message a crew thread (`queue`, `steer`, or `interrupt`). |
-| `crew_read` | A crew thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
-| `crew_list` | The crew with states. |
-| `crew_stop`, `crew_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
-| `digest_set` | Replace the captain's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet captain updated its headline without `needsYou` and so cleared, then re-added, an open question. |
-| `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and CAPTAIN). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. The done list holds outcomes **without a task**: a finished task's outcome is `task_update { status: "done", outcome }`, shown on the task's row in the app and, merged with the done list, as "Recently done" in DIGEST.md and the router's prompt (`recentOutcomes`). Resolved needs-you items and proposed-command cards never go to the done list; they leave the needs-you list, and their record (`needs-you-history.json`) keeps how they ended. `crew_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
+| `thread_start` | Start a thread: `name`, `task`, `kind` (`coding`, `simple`, `trivial`) or an explicit model, `thinking` (default by kind), `worktree` (default true when the working directory, `cwd` or else the project, is inside any git repository), `baseBranch`, `cwd`. |
+| `thread_send` | Message a thread (`queue`, `steer`, or `interrupt`). |
+| `thread_read` | A thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
+| `thread_list` | The thread with states. |
+| `thread_stop`, `thread_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
+| `digest_set` | Replace the agent's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet agent updated its headline without `needsYou` and so cleared, then re-added, an open question. |
+| `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and AGENT). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. The done list holds outcomes **without a task**: a finished task's outcome is `task_update { status: "done", outcome }`, shown on the task's row in the app and, merged with the done list, as "Recently done" in DIGEST.md and the router's prompt (`recentOutcomes`). Resolved needs-you items and proposed-command cards never go to the done list; they leave the needs-you list, and their record (`needs-you-history.json`) keeps how they ended. `thread_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
-| `notes` | Append to or read the Drive's `NOTES.md` without a shell (`src/extension/captain/notes.ts`, in the captain's process, no helmd call): `append { text, section? }` adds the lines as given at the end of the file, or at the end of a `##` section (matched case-insensitively, created at the end of the file when missing); `read { section?, tail? }` returns the file, a section, or its last N lines (cut at 20k characters). The path is fixed to `<drive>/NOTES.md`; a NOTES.md symlinked outside the Drive is refused. Rewrites still use Pi's edit/write. |
-| `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per captain. Shown as link chips on the app's captain view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm captain links`. |
-| `schedule` | Wake the captain later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
-| `captain_list`, `captain_digest` | Read other captains' names, purposes, and digests (read-only). |
+| `notes` | Append to or read the Drive's `NOTES.md` without a shell (`src/extension/agent/notes.ts`, in the agent's process, no helmd call): `append { text, section? }` adds the lines as given at the end of the file, or at the end of a `##` section (matched case-insensitively, created at the end of the file when missing); `read { section?, tail? }` returns the file, a section, or its last N lines (cut at 20k characters). The path is fixed to `<drive>/NOTES.md`; a NOTES.md symlinked outside the Drive is refused. Rewrites still use Pi's edit/write. |
+| `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per agent. Shown as link chips on the app's agent view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm agent links`. |
+| `schedule` | Wake the agent later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
+| `agent_list`, `agent_digest` | Read other agents' names, purposes, and digests (read-only). |
 
-The captain edits `AGENTS.md`, `CREW.md`, and `NOTES.md` with its normal file tools, and appends
-to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all captain sessions, 38% of tool
+The agent edits `AGENTS.md`, `THREADS.md`, and `NOTES.md` with its normal file tools, and appends
+to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all agent sessions, 38% of tool
 calls were bash (mostly `echo "- …" >> NOTES.md`) and 17% `digest_set`, which had to resend the
 whole done list to add one item; `digest_done`, task outcomes and `notes` make each
 of those one small call.
 
-**Done order.** `done` is newest first, the way captains already wrote it: `digest.done` puts
+**Done order.** `done` is newest first, the way agents already wrote it: `digest.done` puts
 new items on top, and a list longer than 10 keeps its first 10 (it used to keep
 the last 10, which cut the newest items of a newest-first list). `digest.set` otherwise behaves as
 before: a given `done` list is stored in the order given, an omitted one is kept by the tool.
 
-**Reports.** When a crew thread's turn ends, errors, or needs input, `helmd` sends its captain
+**Reports.** When a thread's turn ends, errors, or needs input, `helmd` sends its agent
 a report message: thread name and id, state, and the last reply (truncated, with a note to
-use `crew_read` for more). Reports that arrive while the captain is busy are batched into one
-message. The captain then updates its notes and digest, and steers or starts threads as
-needed. *WP2:* batching does not use Pi `follow_up`: helmd holds reports while the captain's
-run is going and sends them all as one message when it settles (any captain run, whatever
+use `thread_read` for more). Reports that arrive while the agent is busy are batched into one
+message. The agent then updates its notes and digest, and steers or starts threads as
+needed. *WP2:* batching does not use Pi `follow_up`: helmd holds reports while the agent's
+run is going and sends them all as one message when it settles (any agent run, whatever
 started it, takes every held report along). See Supervisor for the report loop guard.
 
-**Model policy.** Defaults, overridable per captain and in `config.json`:
+**Model policy.** Defaults, overridable per agent and in `config.json`:
 
 | Use | Model |
 | --- | --- |
 | Dispatch (escalation, status questions) | `anthropic/claude-sonnet-5-5` |
-| Captain | `anthropic/claude-opus-5-5` |
-| Crew, `coding` | `anthropic/claude-opus-5-5` |
-| Crew, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
-| Crew, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
+| Agent | `anthropic/claude-opus-5-5` |
+| Thread, `coding` | `anthropic/claude-opus-5-5` |
+| Thread, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
+| Thread, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
 
 *Verified in WP7* with the real `pi` (Dispatch under tmux and under an RPC host, a throwaway git
-repository): Dispatch created a captain on request, routed messages by address, by the
-Dispatch model on escalation, and by `/reroute`; the captain started crew threads in worktrees,
+repository): Dispatch created an agent on request, routed messages by address, by the
+Dispatch model on escalation, and by `/reroute`; the agent started threads in worktrees,
 read their reports, set its digest and needs-you item, and its replies appeared in Dispatch;
-"yes, go ahead" reached the captain that asked; the widget followed. With the default models
-(Opus 5.5 captain and coding crew, Sonnet 5.5 for Dispatch) and the WP7 prompts, the captain split
-two requests into two parallel crew threads with complete briefs, kept replies to a few
+"yes, go ahead" reached the agent that asked; the widget followed. With the default models
+(Opus 5.5 agent and coding thread, Sonnet 5.5 for Dispatch) and the WP7 prompts, the agent split
+two requests into two parallel threads with complete briefs, kept replies to a few
 sentences and the digest to one-line items, ended report turns that changed nothing with a
-short note, asked before merging, and had a crew thread merge both branches. Haiku 4.5 as a
-captain (before the WP7 prompt changes) wrote long replies and decided a question the user had
+short note, asked before merging, and had a thread merge both branches. Haiku 4.5 as a
+agent (before the WP7 prompt changes) wrote long replies and decided a question the user had
 reserved; see INTEGRATION.md.
 
-### Profiles: per-captain credentials
+### Profiles: per-agent credentials
 
-*Why:* the user runs some captains on a personal Claude subscription and others on a work
-account. A **profile** (`src/protocol/profiles.ts`) is a named set of Pi credentials; a captain
-references one by id (`Captain.profile`, with `profileChoice { by, reason, at }`), and its own
-thread, its crew, their compaction summaries and side calls use it. The built-in `main` profile
-is Pi's own agent directory (today's behaviour); a captain without `profile` uses it, and
+*Why:* the user runs some agents on a personal Claude subscription and others on a work
+account. A **profile** (`src/protocol/profiles.ts`) is a named set of Pi credentials; an agent
+references one by id (`Agent.profile`, with `profileChoice { by, reason, at }`), and its own
+thread, its threads, their compaction summaries and side calls use it. The built-in `main` profile
+is Pi's own agent directory (today's behaviour); an agent without `profile` uses it, and
 so do Dispatch and its router (Settings' classifier credentials live there, and the terminal
 Dispatch reads them, so moving Dispatch with "the default" would silently break routing).
 
@@ -680,69 +684,69 @@ keys with the same lock and atomic 0600 write as Settings (`updatePiAuth`). An u
 
 *Compat:* profiles were called charters. On start helmd moves `~/.helm/charters/` to
 `~/.helm/profiles/` (renaming `charters.json` and its `charters` list) unless `profiles/` exists;
-captain records and old `captain.changed` lines with `charter`/`charterChoice` read as
+agent records and old `agent.changed` lines with `charter`/`charterChoice` read as
 `profile`/`profileChoice` (`renameLegacyProfileFields`), and `helm charter …`/`--charter` remain
 hidden aliases.
 
 *Children:* the supervisor adds `PI_CODING_AGENT_DIR=<profile dir>` to a thread's environment
-when its captain has a profile other than main, and refuses to start it when that profile no
-longer exists (rather than run on other credentials). `captain.update { profile }` restarts every
-thread of the captain before its next run. `thread.release` returns the same `env` to `helm open`.
+when its agent has a profile other than main, and refuses to start it when that profile no
+longer exists (rather than run on other credentials). `agent.update { profile }` restarts every
+thread of the agent before its next run. `thread.release` returns the same `env` to `helm open`.
 
 *Methods:* `profile.list` (Dispatch, CLI; descriptions and credential kinds only),
 `profile.create|update|delete|setDefault|setCredentials|login` (CLI only: the `helm` command and
-the app). Captains and crew can call none of them, and `captain.update` is not theirs either, so
+the app). Agents and thread can call none of them, and `agent.update` is not theirs either, so
 an agent can neither read credentials nor move itself to another account. `profile.login`
 prepares the directory and answers `{ env, args: ["auth","login",provider] }`; the CLI runs Pi
 with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`) on `helm profile login`. Changes publish
 `settings.changed { fields: ["profile:<id>"] }`.
 
-*Choosing for a new captain* (`decideProfile`, `pickProfile`; Dispatch's
+*Choosing for a new agent* (`decideProfile`, `pickProfile`; Dispatch's
 `extension/dispatch/profile-choice.ts`): an explicit profile first; else, with more than one
 described profile, one call to the router's classifier (`RouteClassifier.choose`, a `choice`
-question over profile ids with the captain's name, purpose and first message); the top profile
+question over profile ids with the agent's name, purpose and first message); the top profile
 at ≥ 0.5 wins, else the default; no classifier means the default. Dispatch passes `profile` and
-`profileChoice` to `captain.create`; helmd validates and records them, and applies the default
+`profileChoice` to `agent.create`; helmd validates and records them, and applies the default
 itself when none is given (the CLI's `helm send` auto-create). With only main, nothing is recorded.
 
-*Usage:* `usage.summary.byProfile` groups each captain's rows under its current profile, the
+*Usage:* `usage.summary.byProfile` groups each agent's rows under its current profile, the
 Dispatch and classifier under main.
 
-## Crew threads
+## Threads
 
-A crew thread is a full Pi session with the `crew` role. The extension injects the captain's
-`CREW.md` into the system prompt on every turn (re-read each turn, so rule changes apply) and
-adds two tools: `report` (leave a file in the Drive's `reports/`; the captain is not woken for
-it, helmd lists the file's path in the thread's next report) and `ask_captain` (set the
+A thread is a full Pi session with the `thread` role. The extension injects the agent's
+`THREADS.md` into the system prompt on every turn (re-read each turn, so rule changes apply) and
+adds two tools: `report` (leave a file in the Drive's `reports/`; the agent is not woken for
+it, helmd lists the file's path in the thread's next report) and `ask_agent` (set the
 thread to `needs_input` with a question). The final assistant message of a turn is the
-report the captain receives. Crew threads cannot start Helm threads; they can use whatever
+report the agent receives. Threads cannot start Helm threads; they can use whatever
 subagent tools the user's Pi already has.
 
-*Built in WP5* (`src/extension/crew/`): "every turn" means every run (`before_agent_start`).
-Three prompt sections: `helm_crew` (who the thread works for, where it works, that no human
-watches, that `[helm]` messages come from Helm and the rest from its captain, that its final
-message is a report for a reader who did not watch it work, when to use `ask_captain`), `crew_task` (the thread's original task, so it survives compaction), and
-`crew_rules` (`CREW.md`, re-read each run). `ask_captain` tells the model to end its turn after
+*Built in WP5* (`src/extension/thread/`): "every turn" means every run (`before_agent_start`).
+Three prompt sections: `helm_thread` (who the thread works for, where it works, that no human
+watches, that `[helm]` messages come from Helm and the rest from its agent, that its final
+message is a report for a reader who did not watch it work, when to use `ask_agent`), `thread_task` (the thread's original task, so it survives compaction), and
+`thread_rules` (`THREADS.md`, re-read each run). `ask_agent` tells the model to end its turn after
 asking; helmd (WP2) must keep the thread `needs_input` when that run settles.
 
-For a git project, a crew thread works in its own worktree on branch
-`helm/<captain>/<thread-slug>`, created from `baseBranch` (default: the current branch of the
+For a git project, a thread works in its own worktree on branch
+`helm/<agent>/<thread-slug>`, created from `baseBranch` (default: the current branch of the
 repository it works in). *WP2:* the thread slug is the slugified name, with `-<n>` appended when that branch
 or directory already exists (*WP8:* then `-<n>-2`, `-<n>-3`, … until both are free). When `projectDir` is a subdirectory of the repository, the
 thread's `cwd` is the same subdirectory of the worktree. *WP7, WP8:* a `cwd` passed to
 `thread.start` that lies inside **any** git repository (the project, another checkout of it,
-another repository, also for a captain without a project) gets a worktree of that repository by
+another repository, also for an agent without a project) gets a worktree of that repository by
 default, and the thread works in the same place of it; only a `cwd` outside every repository is
 used as given, and `worktree: true` with such a `cwd` is rejected. Only `worktree: false` puts a
-thread in the user's own checkout. (WP8 found that a captain without a project, which its prompt
-tells to pass a repository as `cwd`, put crew straight into the user's checkout.) `baseBranch`
+thread in the user's own checkout. (WP8 found that an agent without a project, which its prompt
+tells to pass a repository as `cwd`, put thread straight into the user's checkout.) `baseBranch`
 must resolve to a commit and must not start with `-` (it was passed to `git worktree add` where
 `--no-checkout` was read as an option); git gets `--` before paths. A bare repository or a
 directory inside `.git` is refused as `projectDir` or `cwd`. helmd's git calls and its Pi children
 do not inherit `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other variables that
-redirect git to another repository. The crew prompt tells a thread with a worktree to work only there: the
+redirect git to another repository. The thread prompt tells a thread with a worktree to work only there: the
 original checkout (`worktree.repo`) belongs to the user, so it must not edit, commit, or switch
-branches there even when its task names that path (a live crew thread whose brief said
+branches there even when its task names that path (a live thread whose brief said
 "Repository: /tmp/proj on the main branch" committed on `main` in the user's checkout), and it
 commits on its own branch without merging unless asked. `thread.archive` keeps the worktree;
 with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
@@ -750,37 +754,37 @@ it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note
 deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
 removes without asking; only modified and untracked files make it refuse.
 
-*WP9, cleaning up:* `worktree.list { captainId?, includeRemoved? }` describes each crew thread's
-git worktree (`CrewWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
+*WP9, cleaning up:* `worktree.list { agentId?, includeRemoved? }` describes each thread's
+git worktree (`ThreadWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
 and a note naming the first changed paths), and `worktree.remove { threadId, deleteMergedBranch?
 }` removes a finished one: the thread is archived, or it is `idle`/`stopped`, not held or
 queued, its branch merged and its worktree clean (then it is archived as part of the removal).
 The worktree goes with `git worktree remove` (never `--force`); the branch with `git branch -D`
 only after `git merge-base --is-ancestor <branch> <base>` (or the repository's HEAD when the
-base was a commit). `helm worktrees [captain] [--remove] [--all]` is the CLI. Live, the user's
+base was a commit). `helm worktrees [agent] [--remove] [--all]` is the CLI. Live, the user's
 pi-lens extension left an untracked `.pi-lens-probe-home/` in every worktree, which makes them
 dirty; Helm names such paths and leaves deleting them to the user. A fresh worktree has only
-tracked files: the crew prompt says so (set up inside the worktree, read but never change the
-original checkout), the captain prompt tells the captain to record project setup in `CREW.md`,
-and the `CREW.md` template has a "Setting up a fresh worktree" section for it. A project that
-is not a git repository runs crew in the project directory; a captain without a project gets
-a new, empty scratch directory per crew thread under `worktrees/<captain>/` (*WP8:* never an
-existing directory, which could be a deleted captain's worktree). A captain id is not reused
-while `captains/<id>` or `worktrees/<id>` exists, so a new captain with an old name gets
+tracked files: the thread prompt says so (set up inside the worktree, read but never change the
+original checkout), the agent prompt tells the agent to record project setup in `THREADS.md`,
+and the `THREADS.md` template has a "Setting up a fresh worktree" section for it. A project that
+is not a git repository runs thread in the project directory; an agent without a project gets
+a new, empty scratch directory per thread under `worktrees/<agent>/` (*WP8:* never an
+existing directory, which could be a deleted agent's worktree). An agent id is not reused
+while `agents/<id>` or `worktrees/<id>` exists, so a new agent with an old name gets
 `<name>-2`.
 
 Child Pi processes have no human at the keyboard. `helmd` answers extension UI dialogs from
-children itself: it cancels them and tells the thread to use `ask_captain` instead.
+children itself: it cancels them and tells the thread to use `ask_agent` instead.
 *Verified in WP1* against Pi 1.5.2: `select`/`confirm`/`input`/`editor` arrive as
 `extension_ui_request` records and block until an `extension_ui_response` with the same id;
 `{"cancelled": true}` makes `confirm` return `false` and `select` return `undefined`.
 `RpcPiChild` cancels by default (pluggable `dialogHandler`) and emits a `dialog` event with
-the request and answer, which is where WP2 can tell the thread to use `ask_captain`.
+the request and answer, which is where WP2 can tell the thread to use `ask_agent`.
 Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as `ui` events.
 
 ## Delivery
 
-`captain.send` and `thread.send` take a mode:
+`agent.send` and `thread.send` take a mode:
 
 | Mode | Idle thread | Running thread |
 | --- | --- | --- |
@@ -803,27 +807,27 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
   re-send the cleared messages as follow-ups. `thread.stop` keeps the cleared messages for the
   thread's next run instead.
 - A run's final text is only the last assistant message's text: when several messages are
-  answered in one run, `captain.reply.text` answers the last one (`inReplyToAll` lists all).
+  answered in one run, `agent.reply.text` answers the last one (`inReplyToAll` lists all).
 
-*WP7:* `captain.send` is idempotent on `messageId` per captain. A second send with an id
-helmd already accepted for that captain (a retry after a reconnect, an escalation that routes a
+*WP7:* `agent.send` is idempotent on `messageId` per agent. A second send with an id
+helmd already accepted for that agent (a retry after a reconnect, an escalation that routes a
 message the router already sent, or the same request twice at once) delivers nothing and
-returns the original `captainId`, `messageId`, and `delivery` with `duplicate: true`. A send
+returns the original `agentId`, `messageId`, and `delivery` with `duplicate: true`. A send
 that failed with `PiError` kept the message for the next run, so it counts as accepted
 (`delivery: "waiting"`); other failures are forgotten and a retry delivers. helmd remembers the
-last 2000 ids and seeds them on start from the user `captain.message` events at the tail of
+last 2000 ids and seeds them on start from the user `agent.message` events at the tail of
 `events.jsonl`, so retries across a restart are recognized (*WP8:* a `PiError` send also
-publishes `captain.message` with `delivery: "waiting"`, so it is seeded too). The key is
-(captain, message id): `routing.correct` resending the same id to another captain is a new
-delivery, and so is moving it back to a captain it was moved away from (A → B → A; WP8 found
+publishes `agent.message` with `delivery: "waiting"`, so it is seeded too). The key is
+(agent, message id): `routing.correct` resending the same id to another agent is a new
+delivery, and so is moving it back to an agent it was moved away from (A → B → A; WP8 found
 that this delivered nothing although A had been told to drop it).
 
 ## Images
 
-A user message to a captain can carry images (PNG, JPEG, GIF, WebP): a screenshot pasted in the
+A user message to an agent can carry images (PNG, JPEG, GIF, WebP): a screenshot pasted in the
 terminal Dispatch or the Helm app, a file dragged onto either.
 
-- **Protocol.** `captain.send`, `captain.create` (with `firstMessage`), `needsYou.answer` and
+- **Protocol.** `agent.send`, `agent.create` (with `firstMessage`), `needsYou.answer` and
   `dispatch.send` take `images`: inline `{ mimeType, data (base64), name? }`, or `{ id, mimeType }`
   of an image helmd stored before (`src/protocol/attachments.ts`). With images, `text` may be
   empty. helmd checks the bytes (the type is read from the header, not the stated `mimeType`),
@@ -833,9 +837,9 @@ terminal Dispatch or the Helm app, a file dragged onto either.
 - **Storage.** Each image is written once to `<HELM_HOME>/attachments/<sha256>.<ext>` (the id
   is the SHA-256 of the bytes, so Dispatch, the app and helmd name an image alike). Only
   references (`ImageRef`: id, type, bytes, name, pixel size) go to `events.jsonl`
-  (`captain.message.images`), `routing.jsonl` (`RoutingDecisionRecord.images`, so
-  `routing.correct` resends them), the pending files and the results (`CaptainSendResult.images`,
-  `CaptainCreateResult.images`). Nothing deletes stored images yet; a reference whose file is
+  (`agent.message.images`), `routing.jsonl` (`RoutingDecisionRecord.images`, so
+  `routing.correct` resends them), the pending files and the results (`AgentSendResult.images`,
+  `AgentCreateResult.images`). Nothing deletes stored images yet; a reference whose file is
   gone is delivered as a `[helm]` note naming it.
 - **Delivery.** The supervisor reads the files when it hands a delivery to Pi and sends them as
   image content of the user message (`prompt`/`steer`/`follow_up` with `images`, Pi's
@@ -844,45 +848,45 @@ terminal Dispatch or the Helm app, a file dragged onto either.
 - **Router.** Images no longer escalate: an addressed (`@board`), classified, `/to`, or
   auto-created message carries its images (the classifier reads only the text). Images with no
   text and no address escalate (reason `images`), and the Dispatch model sees them; `helm_route`
-  and `helm_captain_create` forward an escalation's images with it.
+  and `helm_agent_create` forward an escalation's images with it.
 - **Terminal Dispatch.** Pi's TUI pastes a clipboard image (ctrl+v) as the path of a temporary file
   (`pi-clipboard-<uuid>.png`), and terminals insert the path of a dragged file. Dispatch reads
   image file paths in a message (absolute, `~/`, quoted, backslash-escaped, `file://`) as
   attachments and routes the text with `[image: name]` in their place; on escalation it attaches
   them to the model's message too (`transform`). The routed item shows `🖼 1 image · name W×H`.
 - **Helm app.** Images are sent with `dispatch.send { images }` and reach the hosted Dispatch as RPC
-  image content. Pi hands a slash command only its argument text, so for `/to …` (a captain's
+  image content. Pi hands a slash command only its argument text, so for `/to …` (an agent's
   pane) helmd stores the images and appends their file paths instead, which `/to` reads like a
   pasted path. `dispatch.read` returns the images of user messages (`DispatchItem.images`, stored
   as it reads); routed items carry theirs in `details.images`. The app reads the stored files
   to draw thumbnails.
-- **Not yet:** captains cannot pass images to crew (`thread.send`, `crew_send`), and the
+- **Not yet:** agents cannot pass images to threads (`thread.send`, `thread_send`), and the
   classifier does not look at images.
 
 ## Artifacts
 
 Two things the user can open from the Helm app besides the chat.
 
-- **Published artifacts** (like Claude.ai's): a captain or crew thread deliberately publishes a
+- **Published artifacts** (like Claude.ai's): an agent or threads deliberately publishes a
   document, page, diagram or image to show the user. It has an id, keeps every version, is linked
   from the chat message (and from digest items) and opens in a panel of the app.
-- **Output files**: files a thread produced (crew reports, artifacts, and files a thread
-  declares: a screenshot, a generated doc). Listed per thread (the inspector) and per captain (the
-  captain pane); each opens from the app.
+- **Output files**: files a thread produced (thread reports, artifacts, and files a thread
+  declares: a screenshot, a generated doc). Listed per thread (the inspector) and per agent (the
+  agent pane); each opens from the app.
 
 ### Artifact model
 
 `src/protocol/artifacts.ts`.
 
 ```text
-Artifact          { id, captainId, threadId (first publisher), title, kind, version (latest),
+Artifact          { id, agentId, threadId (first publisher), title, kind, version (latest),
                     createdAt, updatedAt, versions: ArtifactVersion[] (oldest first) }
 ArtifactVersion   { version (1, 2, …), threadId, title, kind, file (name in the artifact's
                     directory), bytes, mimeType, createdAt, note? }
 kind              "markdown" | "html" | "svg" | "mermaid" | "image"
 ```
 
-- **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per captain: the captain and its crew
+- **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title
   (`design-notes`, then `design-notes-2`); with the `id` of an existing artifact it adds a version.
   So republishing is explicit: an agent reuses the id the first publish returned.
@@ -894,54 +898,54 @@ kind              "markdown" | "html" | "svg" | "mermaid" | "image"
 
 ### Storage
 
-In the captain's Drive: `drive/artifacts/<id>/artifact.json` (the `Artifact`, rewritten
+In the agent's Drive: `drive/artifacts/<id>/artifact.json` (the `Artifact`, rewritten
 atomically on each version) and `v<n>.<ext>` (`md`, `html`, `svg`, `mmd`, `png`/`jpg`/`gif`/`webp`).
-The Drive is the captain's home, so the captain reads its artifacts with its own file tools, and
-a captain's artifacts go where the captain goes (archived with it, moved to `deleted/` with it).
+The Drive is the agent's home, so the agent reads its artifacts with its own file tools, and
+an agent's artifacts go where the agent goes (archived with it, moved to `deleted/` with it).
 Only helmd writes there, like the rest of Helm state.
 
 ### Tools and the chat link
 
-- **`artifact_publish`** (captain and crew): `{ title, kind, body? , path?, id?, note? }`. `body` is
+- **`artifact_publish`** (agent and threads): `{ title, kind, body? , path?, id?, note? }`. `body` is
   the text (markdown, HTML, SVG, mermaid source); `path` names a file to copy instead (an image
   or screenshot, or a large text file; absolute, a regular file). One of the two. It calls
   `artifact.publish` and returns the artifact, the new version, and its **link**.
-- **The link** is `helm://artifact/<captainId>/<artifactId>` (`?v=<n>` for one version). Agents put
+- **The link** is `helm://artifact/<agentId>/<artifactId>` (`?v=<n>` for one version). Agents put
   it in their message as a Markdown link (`[Design notes](helm://artifact/helm/design-notes)`).
   The app opens the artifact panel on a click, and draws a card under every message whose text
   links artifacts (title, kind, "Open"). Terminal Dispatch shows it as a plain link. A digest
   item may carry the same link (`link`), and a click on the item opens the artifact.
-- **Reports to the captain.** An artifact a crew thread published during its run is listed in
-  the run's crew report (`Artifacts published: [title](link) (v2)`, as `Report files:` lists reports), so
-  the captain can pass the link on.
-- **Report or artifact?** (the prompts say this): a *report* is a write-up for the captain
+- **Reports to the agent.** An artifact a thread published during its run is listed in
+  the run's thread report (`Artifacts published: [title](link) (v2)`, as `Report files:` lists reports), so
+  the agent can pass the link on.
+- **Report or artifact?** (the prompts say this): a *report* is a write-up for the agent
   (findings, logs), read by agents; an *artifact* is something the user is meant to look at
   (a design doc to review, a diagram, a mockup, a chart, a screenshot) and may be revised.
 
 ### helmd methods and events
 
-- `artifact.publish { captainId?, threadId?, id?, title, kind, body?, path?, note? }` →
-  `{ artifact, version, link }`. Captain and crew (their own thread: the publisher is the calling
-  thread), and the CLI (with `captainId`). Publishes `artifact.published { captainId, threadId,
+- `artifact.publish { agentId?, threadId?, id?, title, kind, body?, path?, note? }` →
+  `{ artifact, version, link }`. Agent and threads (their own thread: the publisher is the calling
+  thread), and the CLI (with `agentId`). Publishes `artifact.published { agentId, threadId,
   artifact, version }`.
-- `artifact.list { captainId?, threadId? }` → `{ artifacts }` (newest change first; `threadId`:
-  those the thread published a version of). All roles, scoped to the caller's own captain.
-- `artifact.get { captainId?, id, version? }` → `{ artifact, version, path, text? }`: the absolute
+- `artifact.list { agentId?, threadId? }` → `{ artifacts }` (newest change first; `threadId`:
+  those the thread published a version of). All roles, scoped to the caller's own agent.
+- `artifact.get { agentId?, id, version? }` → `{ artifact, version, path, text? }`: the absolute
   path of the version's file, and the text for text kinds. All roles, scoped likewise.
 - `output.add { threadId?, path, title? }` → `{ file }`: a thread declares a file it produced.
-  Captain and crew, their own thread only. Publishes `output.added { captainId, threadId, file }`.
-- `output.list { captainId?, threadId? }` → `{ files }`: newest first, each with `bytes` and
+  Agent and threads, their own thread only. Publishes `output.added { agentId, threadId, file }`.
+- `output.list { agentId?, threadId? }` → `{ files }`: newest first, each with `bytes` and
   `missing` (the file is gone) checked at the call. All roles, scoped likewise.
 
 ### Output files
 
 No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 
-- `crew.report` adds the report (`kind: "report"`), `artifact.publish` adds the artifact (`kind:
+- `thread.report` adds the report (`kind: "report"`), `artifact.publish` adds the artifact (`kind:
   "artifact"`, one entry per artifact, moved to the top on each version), `output.add` adds a
-  declared file (`kind: "file"`). The index is `captains/<id>/outputs.json` (`OutputFile { path,
+  declared file (`kind: "file"`). The index is `agents/<id>/outputs.json` (`OutputFile { path,
   threadId, kind, title?, artifactId?, time }`, newest last, at most 1000), written by helmd.
-- **`share_file`** (captain and crew) wraps `output.add`: "list a file you made (screenshot,
+- **`share_file`** (agent and threads) wraps `output.add`: "list a file you made (screenshot,
   generated doc, export) so the user can open it". The path stays where it is; helmd records it
   (absolute, an existing regular file) and does not copy it.
 - Reports written before the index existed are found in `drive/reports/` (that directory is
@@ -979,11 +983,11 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
     in the browser has no more reach than that agent; what the CSP takes away is the network, so
     a page cannot pull in remote code or leak what it shows. The tool asks for self-contained
     pages.
-- **Cards in messages.** A message (captain replies in Dispatch, thread transcripts) whose text
+- **Cards in messages.** A message (agent replies in Dispatch, thread transcripts) whose text
   links artifacts gets a card per artifact under it; the inline link opens it too. The Markdown
   only gains a link handler, so other changes to message rendering stay separate.
 - **Output files.** The inspector lists the open thread's files (collapsed to a "Files (n)" row);
-  the captain pane lists the captain's (newest 8, then "Show all"); both reload on
+  the agent pane lists the agent's (newest 8, then "Show all"); both reload on
   `output.added` and `artifact.published`. A click opens: an artifact in
   its panel; Markdown and text files and images in the same panel, read from disk (at most 2 MiB);
   anything else is revealed in Finder (`open -R`), never opened, so a declared script or app does
@@ -1009,7 +1013,7 @@ user's pick wins).
   `proposal` (one short paragraph or a list, markdown, at most 4,000 characters) instead of asking
   the user to leave a comment. The panel shows it under the answer as a "Proposed change" box with
   **Accept**, **Edit** (change the text and add a note first) and **Dismiss**.
-  `artifact.resolveProposal { captainId, id, commentId, replyId, action: "accept" | "dismiss",
+  `artifact.resolveProposal { agentId, id, commentId, replyId, action: "accept" | "dismiss",
   text?, note? }` (user only) resolves it. Accept adds a draft comment (a revision comment, the
   user's, `proposedIn: { commentId, replyId }`) on the question's passage and version, with the
   proposal's text, or `text` when edited, and the note after a blank line. It goes with the next
@@ -1023,15 +1027,15 @@ user's pick wins).
   is `"comment"` (the default; older files have none) or `"question"`; a question keeps
   `replies: [{ id, author, text, at, sentTo? }]`, where `author` is `"user"` or the answering
   thread's id. At most 100 replies of 16,000 characters each.
-- **Who gets it.** Like comments: the thread that published the shown version, or its captain
+- **Who gets it.** Like comments: the thread that published the shown version, or its agent
   when that thread is archived or gone. One message carries both kinds in separate sections
   ("Questions: answer each with `artifact_reply`, do not publish" / "Comments: revise and
-  publish"). A follow-up (`artifact.followUp { captainId, id, commentId, text }`, user only)
+  publish"). A follow-up (`artifact.followUp { agentId, id, commentId, text }`, user only)
   stores the user's reply and sends a message quoting the passage, the question and the
   exchange so far, so the agent has the context even after a compaction.
-- **`artifact_reply`** (captain and crew): `{ artifactId, commentId, text, proposal? }` → `artifact.reply`,
+- **`artifact_reply`** (agent and threads): `{ artifactId, commentId, text, proposal? }` → `artifact.reply`,
   which appends the answer to a sent question and changes nothing else (no version, no digest
-  item, no needs-you). Both methods publish `artifact.comment { captainId, artifactId, threadId?,
+  item, no needs-you). Both methods publish `artifact.comment { agentId, artifactId, threadId?,
   comment }`; the panel showing that artifact takes the comment as stored.
 
 ### Decisions
@@ -1069,7 +1073,7 @@ options:
 - **Answers** (`src/store/artifact-decisions.ts`) live in `drive/artifacts/<id>/decisions.json`,
   one per block id: `picks` (option keys), `text` (a `text` answer, or a note), `state` `draft` or
   `sent`, and `previous` when a sent answer was changed. Only the latest version takes answers
-  (`artifact.decide { captainId, id, version, blockId, picks, text?, clear? }`). An answer carries
+  (`artifact.decide { agentId, id, version, blockId, picks, text?, clear? }`). An answer carries
   over to a new version while the block keeps its id, type and the picked keys; otherwise
   `artifact.decisions` marks it `stale` and the card asks the user to confirm again. A block the
   author wrote `settled:` into shows as decided and is never open. **Open** = not optional, not
@@ -1079,12 +1083,12 @@ options:
   `[helm] The user decided in "<title>" (artifact <id>, vN): …`, each with its question and the
   pick, marked when it differs from the recommendation or changes an earlier answer, then the
   blocks still open, and the instruction to record the answers with `settled:` in the next
-  version. Every change publishes `artifact.decision { captainId, artifactId, blockId, answer? }`.
+  version. Every change publishes `artifact.decision { agentId, artifactId, blockId, answer? }`.
 - **Needs you.** One digest item per document with open blocks ("<title>: 1 of 2 decisions open",
   `link` to the artifact, the open questions as context; `decision-digest.ts`), added at publish,
   updated on every answer and send, and closed once nothing is open. A document with nine
   decisions makes one item, not nine.
-- **Cancel the plan** (`artifact.cancelDecisions { captainId, id, version?, reason? }`, user only).
+- **Cancel the plan** (`artifact.cancelDecisions { agentId, id, version?, reason? }`, user only).
   When the plan is dead (the work went elsewhere, the doc is obsolete), the user drops the latest
   version's open decisions instead of answering them: "Cancel plan" in the panel's bar or on the
   doc's needs-you item asks first, with an optional reason. helmd records
@@ -1095,8 +1099,8 @@ options:
   with the reason and the cancelled questions, saying not to act on them. While it holds,
   `artifact.decisions` returns `cancelled` and no open blocks, and `artifact.decide` refuses. The
   record only applies to its version: a later version with open decisions opens them again and
-  adds a fresh item. `artifact.reopenDecisions { captainId, id }` undoes it on the same version
-  (item back, the publisher told). Both publish `artifact.plan { captainId, artifactId,
+  adds a fresh item. `artifact.reopenDecisions { agentId, id }` undoes it on the same version
+  (item back, the publisher told). Both publish `artifact.plan { agentId, artifactId,
   cancelled?, open }`.
 - **In the app** (`app/src/decide.rs`). The panel cuts the document at the blocks' byte ranges:
   the text between them draws as markdown (each part keyed `s<n>`, so a selection maps back to
@@ -1110,17 +1114,17 @@ options:
 
 ## Compaction
 
-*Built after WP10* (`src/extension/compaction/`, registered by the captain, crew and Dispatch
+*Built after WP10* (`src/extension/compaction/`, registered by the agent, thread and Dispatch
 modules with their role). Pi compacts by itself only at `contextWindow - reserveTokens` (about
 98% of a 1M window); no Helm session had ever got there (the largest reached 410k). Helm compacts
 earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
 
 - **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
-  role: captain 120k start / 160k swap, crew 110k / 140k, Dispatch 120k / 160k; 25k kept verbatim
-  (crew 15k). The planner's token counts are its characters / 4 estimate times `tokenScale`
+  role: agent 120k start / 160k swap, thread 110k / 140k, Dispatch 120k / 160k; 25k kept verbatim
+  (thread 15k). The planner's token counts are its characters / 4 estimate times `tokenScale`
   (`plan.ts`): real prompt growth between consecutive assistant calls (their `usage`) over the
   estimate of what came between, pairs straddling the base compaction skipped, clamped to
-  0.75-2.5, 1 with nothing to measure. Measured on crew sessions: about 1.65.
+  0.75-2.5, 1 with nothing to measure. Measured on thread sessions: about 1.65.
 - **Minimum growth** (`minGrowthTokens`, default 40k): after any compaction the controller neither
   starts a summary nor swaps until the prompt is that far past its post-compaction size (the
   first `getContextUsage().tokens` after the compaction, which Pi reports as null until the next
@@ -1154,7 +1158,7 @@ earlier, opencode-style: a summary written in the background and swapped in late
   compaction is in progress" for up to five minutes for the idle cases; while it waits,
   `PiChild.compacting` is true and the supervisor's `commandTimeoutMs` deadline on the prompt is
   paused, so the five-minute limit is the bound, after which the start fails with `error` and the
-  message is kept), and a crew thread's run
+  message is kept), and a thread's run
   is often one long run that never settles before the threshold.
 - **Pi-initiated** (`threshold`, `overflow`, `manual`): `session_before_compact` returns the held
   summary if it fits, waits up to `waitSeconds` for one in flight (not on `overflow`, honouring
@@ -1166,12 +1170,12 @@ earlier, opencode-style: a summary written in the background and swapped in late
   `buildContextEntries` keeps path entries from that id on and keeps none when it is not on the
   path. So any entry id works mechanically; Helm cuts only where Pi's `findCutPoint` would, since
   a kept part starting at a tool result would orphan it from its call.
-- **Captain state block** (`captain/state-block.ts`): `thread.list { role: "crew" }` and
-  `digest.get`, formatted as open crew threads (id, name, state, needs/error, branch), open
+- **Agent state block** (`agent/state-block.ts`): `thread.list { role: "thread" }` and
+  `digest.get`, formatted as open threads (id, name, state, needs/error, branch), open
   needs-you items (with answers) and in-progress lines, in `<helm-state>` markers appended to the
   summary at swap time (from summary time if helmd does not answer within 3 s) and stripped
   before an update summary, so the model never carries it. After Pi's own summary it goes into
-  the NOTES.md reminder. Crew need nothing extra: `crew_task` and `crew_rules` are system prompt
+  the NOTES.md reminder. Thread need nothing extra: `thread_task` and `thread_rules` are system prompt
   sections, which Pi keeps through a compaction (the compaction entry stores the system message).
 - **Activity**: see Supervisor (Live activity).
 
@@ -1180,23 +1184,23 @@ earlier, opencode-style: a summary written in the background and swapped in late
 WP2's part of helmd (`src/daemon/supervisor/`), as built:
 
 - **Children.** A thread gets a `pi --mode rpc --session <file>` child when it has work. The
-  child runs in `Thread.cwd` (a captain's own thread runs in its Drive, so Pi also loads the
+  child runs in `Thread.cwd` (an agent's own thread runs in its Drive, so Pi also loads the
   Drive's `AGENTS.md` as a context file), with `--model`, `--thinking`, `--name "<name>
-  (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs` then `pi.captainArgs` or
-  `pi.crewArgs` (WP7), and the environment `HELM_ROLE`,
-  `HELM_HOME`, `HELM_SOCKET`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN`. Default
-  thinking: captain `medium`; crew by kind `coding` medium, `simple` low, `trivial` off.
+  (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs` then `pi.agentArgs` or
+  `pi.threadArgs` (WP7), and the environment `HELM_ROLE`,
+  `HELM_HOME`, `HELM_SOCKET`, `HELM_THREAD_ID`, `HELM_AGENT_ID`, `HELM_TOKEN`. Default
+  thinking: agent `medium`; thread by kind `coding` medium, `simple` low, `trivial` off.
 - **Slots.** A thread holds one of `limits.maxRunningThreads` slots from the moment helmd
   starts a run (including starting the process) until it settles or the process dies.
   Messages queued into a running run need no slot. Without a free slot a message waits
-  (`waiting`, `Thread.queuedSince`). When a slot frees, captain threads go first, then the
-  waiter whose captain holds the fewest slots, then the longest waiting. A run Pi starts on its
+  (`waiting`, `Thread.queuedSince`). When a slot frees, agent threads go first, then the
+  waiter whose agent holds the fewest slots, then the longest waiting. A run Pi starts on its
   own (an extension, a racing prompt) is counted even above the limit.
 - **Idle stop.** `limits.idleStopSeconds` after a run settles, the process is stopped; the
   thread stays `idle` and the next message starts a new process on the same session file.
-  Changing a captain's model or thinking restarts its process before the next run.
+  Changing an agent's model or thinking restarts its process before the next run.
 - **Crashes and hangs.** A child that exits during a run ends it with `error` (the exit code
-  and stderr tail in `Thread.error`); a crew thread's captain gets a report. helmd does not
+  and stderr tail in `Thread.error`); a thread's agent gets a report. helmd does not
   restart it on its own (no crash loops that cost money): the next message does. A run longer
   than `limits.turnTimeoutMinutes` (default 180) is aborted (`error`); a child silent for
   `limits.stallMinutes` (default 10) gets a `get_state` probe and is killed if it does not
@@ -1204,50 +1208,50 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   tests). A child that cannot be started or refuses the prompt sets `error` and keeps the
   message; a process left alive by that is stopped after `idleStopSeconds` like an idle one.
 - **No message is lost silently.** Each thread's waiting messages, messages carried over
-  after a stop or crash, and a captain's held reports are saved to
-  `captains/<slug>/pending/<thread-id>.json`. Messages queued into a running Pi are saved as
+  after a stop or crash, and an agent's held reports are saved to
+  `agents/<slug>/pending/<thread-id>.json`. Messages queued into a running Pi are saved as
   in flight until Pi's `queue_update` shows them consumed; after helmd dies they are sent
   again (with the fake child, which emits no `queue_update`, possibly twice). After a run
   settles, helmd checks Pi's queue (`get_state`) and re-sends anything left stranded. The file
   also holds the user message ids of a run in progress (`runUserIds`): after helmd stopped
   mid-run, the next run lists them in `inReplyTo`, so its reply still reaches Dispatch, and a
-  captain's restart-wake count (`restartWakes`, see Restart).
-- **Reports and replies.** A crew run that settles (`idle`, `needs_input`, `error`) reports to
-  its captain; aborted runs do not, and a stop reports only when the user (not the captain)
-  stopped it. A captain run that settles without error publishes `captain.reply` with the
+  agent's restart-wake count (`restartWakes`, see Restart).
+- **Reports and replies.** A thread run that settles (`idle`, `needs_input`, `error`) reports to
+  its agent; aborted runs do not, and a stop reports only when the user (not the agent)
+  stopped it. An agent run that settles without error publishes `agent.reply` with the
   user message ids it consumed (`inReplyTo`, `inReplyToAll`) and whether its needs-you list
   changed; an interrupted run's user messages carry over to the run that replaced it, and so
-  do its report files (listed in the replacement's report) and, for captains, the digest from
-  before it (so `needsYouChanged` counts changes made by the interrupted run). A captain run
+  do its report files (listed in the replacement's report) and, for agents, the digest from
+  before it (so `needsYouChanged` counts changes made by the interrupted run). An agent run
   that fails with no reply text publishes only `thread.state` `error`; one that fails after
-  writing some text publishes `captain.reply` with that text and `error`. Aborted captain runs
-  publish no `captain.reply`. When a thread already in `error` fails to start again, helmd
+  writing some text publishes `agent.reply` with that text and `error`. Aborted agent runs
+  publish no `agent.reply`. When a thread already in `error` fails to start again, helmd
   publishes `thread.state` with `state` and `prev` both `error` and the new `error`, so the
   message that waited is not silent. Stopping, archiving, or deleting by helm itself
-  (captain archive or delete) sends no report.
-- **Report loop guard.** A crew report counts toward the guard when its run was triggered
-  only by the captain and got nothing done: no tool calls (one assistant message), a repeat
+  (agent archive or delete) sends no report.
+- **Report loop guard.** A thread report counts toward the guard when its run was triggered
+  only by the agent and got nothing done: no tool calls (one assistant message), a repeat
   of its last report, or a failure (error, crash, start failure; *WP8:* also an error after
   tool calls, which used to reset the count and let "retry → fail" run to the hourly cap). After 3 such reports in a
-  row from one thread, further ones do not wake the captain; they wait (marked) until
-  something else wakes it. Any message from the user or a schedule to the captain resets the
-  counts of all its crew threads; a run that did work resets its own. A captain is woken by
+  row from one thread, further ones do not wake the agent; they wait (marked) until
+  something else wakes it. Any message from the user or a schedule to the agent resets the
+  counts of all its threads; a run that did work resets its own. An agent is woken by
   reports alone at most 60 times an hour.
 - **Dialogs.** Children's dialogs are cancelled; the first in a run is followed by a steer
-  telling the thread to use `ask_captain` (crew) or `needs_you` (captain).
-- **`[helm]`.** Every message helmd itself sends a thread starts with `[helm]` (a captain's
+  telling the thread to use `ask_agent` (thread) or `needs_you` (agent).
+- **`[helm]`.** Every message helmd itself sends a thread starts with `[helm]` (an agent's
   setup note, reports, scheduled tasks, restart notes, dialog notices, moved-message notes),
-  so the prompts can tell the models that anything else is from the user (captains) or the
-  captain (crew).
-- **Restart.** On `daemon.started` helmd sends a report for each interrupted crew thread,
-  wakes each interrupted captain with a note to continue, re-sends in-flight messages, and
-  delivers everything that waited. *WP8:* a captain is woken this way by at most 2 starts in a
+  so the prompts can tell the models that anything else is from the user (agents) or the
+  agent (thread).
+- **Restart.** On `daemon.started` helmd sends a report for each interrupted thread,
+  wakes each interrupted agent with a note to continue, re-sends in-flight messages, and
+  delivers everything that waited. *WP8:* an agent is woken this way by at most 2 starts in a
   row without one of its runs settling (`MAX_RESTART_WAKES`); on the next, its thread goes to
   `error` saying so, and its reports and helm's notes wait for a message from the user or a
-  schedule, so a helmd that keeps dying does not buy a captain run per restart.
+  schedule, so a helmd that keeps dying does not buy an agent run per restart.
   A deliberate stop (`shutdown`, a signal) writes `run/stopped`, which helmd removes when it
   starts: clients then do not start helmd again on their own when they reconnect (an open
-  Dispatch used to undo `helm daemon stop` within 300 ms and wake the interrupted captains), and
+  Dispatch used to undo `helm daemon stop` within 300 ms and wake the interrupted agents), and
   CLI commands other than `helm daemon start` and `helm` refuse instead of starting it (and
   the read commands never start it, WP9). After a
   crash there is no marker and Dispatch brings helmd back as before. On shutdown it refuses new messages (`Unavailable`), saves
@@ -1263,7 +1267,7 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
      or restarted helmd schedules it again (one whose time has passed is dropped: that start did it).
   2. `draining`, until `deadline` = start + `daemon.restartGraceMinutes` (5): the lifecycle tells its
      drainers to `begin`. The supervisor starts no new turn: every delivery that would start one
-     (user, crew send, report wake, schedule, slot grant, reclaim) waits in the thread's inbox on
+     (user, thread send, report wake, schedule, slot grant, reclaim) waits in the thread's inbox on
      disk (`pending/<thread>.json`), turns waiting for a slot give it up, idle compaction does not
      start. Running turns go on and still take `queue`/`steer` messages; an `interrupt` becomes a
      `steer` (it would start a new turn). helmd restarts as soon as the busy checks are empty (no
@@ -1273,7 +1277,7 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
      Pi's `abort`, which ends the agent loop once the current tool call returns (Pi hands its abort
      signal to tools, so a running `bash` is killed; a write is not cut in half). A thread that is
      compacting (`compaction_start` … `compaction_end` from Pi; busy, like a run) is paused once its
-     compaction ends. The run ends without a report and without a captain reply; the thread goes
+     compaction ends. The run ends without a report and without an agent reply; the thread goes
      to `interrupted` with `pausedForRestart` (`thread.state { restart: "paused" }`), and keeps the
      user message ids it answers (`runUserIds`). Still busy `PAUSE_TIMEOUT_MS` (2 min) later, helmd
      restarts anyway (what is cut short then is an ordinary interruption).
@@ -1282,7 +1286,7 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
      a `system` delivery marked `resume`) at the front of each paused thread's inbox, followed by
      its deferred and waiting messages, and starts it on its session; the run sets
      `resumedAfterRestart` (`thread.state { restart: "resumed" }`). Paused threads are not in
-     `interrupted`: no crew report, no captain wake, and the restart-wake limit is untouched.
+     `interrupted`: no thread report, no agent wake, and the restart-wake limit is untouched.
   `daemon.restart { cancel }` while draining or pausing tells drainers to `end`: paused threads
   resume at once (with a note that says the restart was cancelled) and waiting messages go out. A
   plain `daemon.restart` supersedes a pending one without `end` (the shutdown stops the work; paused
@@ -1290,30 +1294,30 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   (reasons add up, drain wins over idle, the earlier `at` wins, the deadline stays). A helmd from
   before draining restarts ignores `drain` and `at`; the CLI sends `whenIdle` with them so it falls
   back to a when-idle restart, and cancels it again for `at`.
-- **Deleting a captain** stops and archives all its threads, removes worktrees only with
+- **Deleting an agent** stops and archives all its threads, removes worktrees only with
   `removeWorktrees` (*WP8:* without `--force`: worktrees with modified or untracked files are
-  kept and listed in the result's `keptWorktrees`), and moves the captain's directory to `~/.helm/deleted/<slug>-<time>/`.
-  Archiving a captain stops its threads (`running` ones become `stopped`); `captain.send` to an
-  archived captain is refused (`InvalidState`, "captain X is archived"; the user sees it at
-  once), while crew reports and Helm's own notes for it wait until it is unarchived. `thread.archive` drops messages still waiting
+  kept and listed in the result's `keptWorktrees`), and moves the agent's directory to `~/.helm/deleted/<slug>-<time>/`.
+  Archiving an agent stops its threads (`running` ones become `stopped`); `agent.send` to an
+  archived agent is refused (`InvalidState`, "agent X is archived"; the user sees it at
+  once), while thread reports and Helm's own notes for it wait until it is unarchived. `thread.archive` drops messages still waiting
   for the thread (logged). `thread.release` keeps the messages queued behind an aborted run
   and sends them, with everything that arrived meanwhile, on `thread.reclaim`; a reclaimed
-  captain also gets the crew reports held while it was released. *WP7:* only a release that
+  agent also gets the thread reports held while it was released. *WP7:* only a release that
   cut a run short makes the thread `stopped`; an idle thread stays idle. With `withToken`
   (CLI connections only) the result carries the thread's `HELM_TOKEN`, and `helm open` runs
   the interactive Pi with `-e <extension>` and the thread's `HELM_ROLE`, `HELM_THREAD_ID`,
-  `HELM_CAPTAIN_ID`, and token, so an opened captain keeps its crew and digest tools and its
-  prompt, and an opened crew thread its `report` and `ask_captain`. *WP8:* a hold lasts while
+  `HELM_AGENT_ID`, and token, so an opened agent keeps its threads and digest tools and its
+  prompt, and an opened thread its `report` and `ask_agent`. *WP8:* a hold lasts while
   the holder's connection is open: when it closes without `thread.reclaim` (a killed `helm
   open`), or helmd starts with a thread still held, helmd takes the thread back once no process
   has the session file on its command line (`ps`; checked at once, after 2 s, 10 s, 30 s, then
   every minute; a failed check counts as in use). `helm open` passes SIGHUP and SIGTERM to its
   Pi and reclaims after Pi exits. Before, a thread held by a dead `helm open` stayed held
   forever and every message to it waited.
-- **Schedules** fire through the captain's normal delivery (`source: "schedule"`). After
+- **Schedules** fire through the agent's normal delivery (`source: "schedule"`). After
   downtime a missed schedule fires once and its next time is computed from now. A `once`
   schedule in the past fires once, then is disabled. *WP8 cost limits:* `everyMinutes` must be
-  at least 10 and a captain may have at most 20 enabled schedules (`MIN_INTERVAL_MINUTES`,
+  at least 10 and an agent may have at most 20 enabled schedules (`MIN_INTERVAL_MINUTES`,
   `MAX_ENABLED_SCHEDULES`; schedules saved before keep firing), and a fire is skipped while the
   same schedule's previous message still waits for a slot or sits unconsumed in Pi's queue.
 
@@ -1350,19 +1354,19 @@ When the host loses its connection, Helm waits for it instead of failing every c
   `{ network: NetworkStatus, resumed: threadIds }`. The app shows "Offline: checking the
   network…" with a spinner while the call runs, and "Checked: still offline" (the error on hover)
   under the offline line for the rest of that offline spell (`app/src/network.rs`).
-- **Threads** (supervisor): when a captain's or crew run ends with a network error, the thread
+- **Threads** (supervisor): when an agent's or thread run ends with a network error, the thread
   does not go to `error`. It goes `interrupted` with `waitingForNetwork` (when) and `networkError`
   (the line). The state event carries `networkWait: "waiting"`. The first item in the inbox becomes
   a `network: true` resume note ("your last run stopped on a network error … continue where you
   left off"), in the same session. Messages that were deferred go behind it. Nothing starts while
   helmd is offline, except a user or schedule message. Once `network.changed` says online, the
   resume starts after 0 s, 10 s, 30 s, 60 s or 120 s, depending on the attempt (`networkWait:
-  "resumed"`). A failed attempt sends no crew report and no captain reply. After
+  "resumed"`). A failed attempt sends no thread report and no agent reply. After
   `MAX_NETWORK_RESUMES` (5) resumes in a row the thread goes to `error`. Its error says so, and
-  the captain gets the one report. A clean settle resets the count, and a stop, release or hold
+  the agent gets the one report. A clean settle resets the count, and a stop, release or hold
   cancels the wait. `pending.json` keeps the count and the note, so a helmd restart resumes the
   wait. The app, `/helm`, the dashboard and the header widget show the state as "waiting for
-  network" (`CaptainDigest.captainWaitingForNetwork` for a captain's own thread), muted, not as
+  network" (`AgentDigest.agentWaitingForNetwork` for an agent's own thread), muted, not as
   trouble.
 - **Held credential-store lock** (`isCredentialLockError`, `src/protocol/network.ts`): Pi
   takes a file lock on its auth store to refresh a subscription OAuth token; when several Pi
@@ -1370,9 +1374,9 @@ When the host loses its connection, Helm waits for it instead of failing every c
   already being held" (proper-lockfile `ELOCKED`). This is not a network error. The supervisor
   puts the thread `interrupted`, queues a `lock: true` resume note (`RESUME_AFTER_LOCK_NOTE`) and
   starts it after a jittered delay (`lockRetryDelayMs`, default 2 s, so 2–4 s), so the colliding
-  processes do not collide again. A failed attempt sends no crew report and no captain reply.
+  processes do not collide again. A failed attempt sends no thread report and no agent reply.
   After `MAX_LOCK_RETRIES` (3) in a row the thread goes to `error` with a note saying so, and the
-  captain gets the one report. The count is in memory only; a clean settle, stop, release or hold
+  agent gets the one report. The count is in memory only; a clean settle, stop, release or hold
   resets it.
 - **Dispatch** (`DispatchOffline`, `src/extension/dispatch/offline.ts`): when the Dispatch model's
   run fails on the network, Dispatch reports it to helmd and replaces the red error with a
@@ -1390,10 +1394,10 @@ When the host loses its connection, Helm waits for it instead of failing every c
 
 ## Digest
 
-Each captain owns a structured digest (`digest_set`). `helmd` renders:
+Each agent owns a structured digest (`digest_set`). `helmd` renders:
 
-- `captains/<slug>/drive/DIGEST.md` per captain.
-- `~/.helm/DIGEST.md` globally: one block per captain with its headline, counts of running
+- `agents/<slug>/drive/DIGEST.md` per agent.
+- `~/.helm/DIGEST.md` globally: one block per agent with its headline, counts of running
   and waiting threads, and its needs-you items; needs-you first.
 
 No model call is needed for the roll-up. In Dispatch:
@@ -1401,27 +1405,27 @@ No model call is needed for the roll-up. In Dispatch:
 - A **widget** above the editor shows the roll-up in a few lines and updates on events:
 
   ```text
-  helm  1 needs you · 5 running · 3 captains · /needs or alt+n to answer
+  helm  1 needs you · 5 running · 3 agents · /needs or alt+n to answer
   ⚑ Board       merge #41?                                       2 running
   ● Warp agent  Codemode behind a flag; tests green              3 running
   ○ Gatekeeper  Design doc done                                       idle
   ```
 
   *Decided in WP4* (what earns a line, in order): the header (counts, and `reconnecting · as
-  of 3m ago` / `offline` when the picture is stale); one line per captain with needs-you items,
-  showing its first item instead of the headline (`+N more` on the right); captains whose own
-  thread is in `error` or `interrupted` (`✗`); captains with running threads; further needs-you
-  items; idle captains, folded into one `○ 3 idle: …` line when space is short. When not
+  of 3m ago` / `offline` when the picture is stale); one line per agent with needs-you items,
+  showing its first item instead of the headline (`+N more` on the right); agents whose own
+  thread is in `error` or `interrupted` (`✗`); agents with running threads; further needs-you
+  items; idle agents, folded into one `○ 3 idle: …` line when space is short. When not
   everything fits, the last line is `… +5 busy · +6 idle  /helm for all`. `digest.widgetLines`
   counts every line including the header. Narrow terminals shorten the counts column
   (`2 run`), then drop it, then drop header segments from the end, before cutting text.
 - The footer status shows the counts (`helm ⚑ 2 need you · ● 5 running`).
-- `/digest` prints the full global digest; `/digest <captain>` one captain's.
-- `/helm` opens a dashboard overlay: captains, their crew, each thread's state and last
-  reply, and a transcript tail; keys to message (`m`/Enter; a message to a captain goes through
+- `/digest` prints the full global digest; `/digest <agent>` one agent's.
+- `/helm` opens a dashboard overlay: agents, their threads, each thread's state and last
+  reply, and a transcript tail; keys to message (`m`/Enter; a message to an agent goes through
   Dispatch's router like `/to`: one routed item, logged with step `command`, and `/reroute`
   moves it), stop (`s`), or archive (`a`,
-  crew only), print the thread into Dispatch (`t`), refresh (`r`), close (Esc). There is no
+  thread only), print the thread into Dispatch (`t`), refresh (`r`), close (Esc). There is no
   per-token stream from helmd: the overlay polls `thread.list` and `thread.read` while open.
 - `/thread <id>` prints a thread's recent transcript into Dispatch.
 
@@ -1453,52 +1457,52 @@ No model call is needed for the roll-up. In Dispatch:
   instead of `reconnecting` (verified live with `helm daemon stop` and Dispatch open).
 
 To answer a needs-you item, reply in Dispatch ("merge #41"); the router sends it to the
-captain, which acts and drops the item. Or answer it in place (below).
+agent, which acts and drops the item. Or answer it in place (below).
 
 ### Answering needs-you items
 
 Needs-you items are the user's queue, so they get their own presence and can be answered where
 they are shown, without taking over the screen: nothing opens unless the user opens it.
 
-- **Captain side.** `needs_you add` takes optional `options` (`{ label, description? }`, at most
+- **Agent side.** `needs_you add` takes optional `options` (`{ label, description? }`, at most
   6, labels at most 60 characters and unique case-insensitively) and `allowText: false` (pick one
   of the options). helmd validates them (`checkOptions`, `digest.needsYou` and `digest.set`),
-  stamps `askedAt`, and keeps `askedAt`, `options` and `answer` across a captain's `digest_set`
-  (a captain cannot set or forge `answer`; rewording an item's text is a new question and drops
+  stamps `askedAt`, and keeps `askedAt`, `options` and `answer` across an agent's `digest_set`
+  (an agent cannot set or forge `answer`; rewording an item's text is a new question and drops
   its answer).
-- **`needsYou.answer { captainId?, itemId, option?, text?, messageId?, mode? }`** (Dispatch and
-  CLI roles only: captains and crew cannot answer for the user). The option must name one of the
+- **`needsYou.answer { agentId?, itemId, option?, text?, messageId?, mode? }`** (Dispatch and
+  CLI roles only: agents and threads cannot answer for the user). The option must name one of the
   item's options (case-insensitive; the item's own label is recorded), text is refused when
-  `allowText` is false, one of the two is required. helmd delivers to the captain as the user's
+  `allowText` is false, one of the two is required. helmd delivers to the agent as the user's
   message (`fromUser`, so its reply shows in Dispatch as an answer) the text
   `[helm] The user answered your needs-you item <id>: "<item text>"` (the id in backticks),
   then `They picked: **<label>**` and/or the user's words as a quote, and the instruction to act and then resolve
-  the item. `captain.message` carries the short form `Answer to ⚑ <id> "<text>": <answer>`. After
-  delivery helmd records `answer` on the item (if the captain has not resolved it meanwhile) and
+  the item. `agent.message` carries the short form `Answer to ⚑ <id> "<text>": <answer>`. After
+  delivery helmd records `answer` on the item (if the agent has not resolved it meanwhile) and
   publishes `digest.changed` (`needsYouChanged` stays false: no new question). Answering again
   replaces the answer and delivers again. States: *open* (no `answer`) → *answered, waiting for
-  the captain* (`answer` set, item still in `needsYou`) → *resolved* (the captain's
+  the agent* (`answer` set, item still in `needsYou`) → *resolved* (the agent's
   `needs_you resolve` takes it off the list; it does not go to `done`) or *dropped* (`resolve`
   with `drop`).
 - **How items ended (the resolution record).** A resolved or dropped item leaves the digest, so
-  helmd records every item that leaves a captain's open list as a `NeedsYouRecord`
-  (`captainId`, `itemId`, `text`, `outcome` `resolved|dropped`, `via` `needsYou|digest`,
-  `answer?`, `askedAt?`, `resolvedAt`) in `captains/<slug>/needs-you-history.json`: the newest
-  `NEEDS_YOU_HISTORY_MAX` (200) per captain, a re-recorded id replacing its old record, written
-  atomically, reloaded on start, removed with the captain. `Digests.set` derives the records from
+  helmd records every item that leaves an agent's open list as a `NeedsYouRecord`
+  (`agentId`, `itemId`, `text`, `outcome` `resolved|dropped`, `via` `needsYou|digest`,
+  `answer?`, `askedAt?`, `resolvedAt`) in `agents/<slug>/needs-you-history.json`: the newest
+  `NEEDS_YOU_HISTORY_MAX` (200) per agent, a re-recorded id replacing its old record, written
+  atomically, reloaded on start, removed with the agent. `Digests.set` derives the records from
   the list before and after any change (`leftNeedsYou`): via `digest.needsYou` an item is
   resolved unless `drop`; via a whole `digest.set` it is resolved when the new digest lists it as
   done (by id or text) or the user had answered it, else dropped. The `digest.changed` of that
   change carries them as `resolved` (optional; absent when none left), so open views update
-  live; `needsYou.history { captainId? }` (Dispatch, CLI, and a captain for its own) returns them,
-  oldest first, all active captains when `captainId` is omitted.
+  live; `needsYou.history { agentId? }` (Dispatch, CLI, and an agent for its own) returns them,
+  oldest first, all active agents when `agentId` is omitted.
 - **Cards follow their items.** A `helm-needs-you` item is a snapshot of the list, but both UIs
   draw each of its items as it stands now (`needsYouItemState` in `src/protocol/needs-you.ts`,
-  mirrored by `needs::item_state` in the app): open or answered from the captain's live digest,
+  mirrored by `needs::item_state` in the app): open or answered from the agent's live digest,
   else resolved/dropped from the record, else resolved from the digest's `done` list (items that
   left before the record existed), else *closed* (unknown). The card's title follows
-  (`needsYouCardState`): `<captain> needs you` while any item is open, then `answered, waiting
-  for the captain`, `resolved`, `no longer needed` (or `closed`); options, `new`/`updated` and
+  (`needsYouCardState`): `<agent> needs you` while any item is open, then `answered, waiting
+  for the agent`, `resolved`, `no longer needed` (or `closed`); options, `new`/`updated` and
   the way to answer show only on open items; answered and ended items show the choice under them
   (`You chose **Merge** — note · waiting for Board`, `✓ Resolved · you chose Merge`,
   `✓ Resolved`, `No longer needed`). Without a live picture (helmd not reached yet, an RPC host,
@@ -1512,28 +1516,28 @@ they are shown, without taking over the screen: nothing opens unless the user op
   `requestRender` on every picture change triggers the frame.
   *The answer line.* The answer now shows inside its card, so a `helm-answer` (still emitted,
   one per new answer, so the session records when it was given) is drawn as a one-line marker,
-  `↩ You answered Board: Merge  ⚑ above`, that keeps the transcript in order: the captain's
+  `↩ You answered Board: Merge  ⚑ above`, that keeps the transcript in order: the agent's
   reply follows it. The app omits it when the card holding the item is the entry right above,
   and a click on it scrolls to that card (`Tx::scroll_center_in`). Removing it altogether would
-  leave a captain's "Merged." reply with nothing before it when the card is far up the
+  leave an agent's "Merged." reply with nothing before it when the card is far up the
   transcript.
 - **Dispatch (TUI).** The widget marks open items `⚑` and answered ones `✓` (`answered` on the
   right); the header counts only open items (`2 need you`, then `1 answered`) and ends with
   `/needs or alt+n to answer`. `/needs` (and the `alt+n` shortcut) opens an overlay
   (`src/extension/ui/needs-view.ts`): a list (open first, oldest first; answered after), Enter
-  opens an item in context (captain, age, id, thread/link, answer so far) with its choices:
+  opens an item in context (agent, age, id, thread/link, answer so far) with its choices:
   options (Enter or 1–9 sends; Tab adds a note), "Write an answer…", show the linked thread or the
-  captain's thread. Esc goes back, then closes. `/needs <id> <words>` answers without the overlay
-  (an option when the words match its label). The `⚑ <captain> needs you` block lists each
+  agent's thread. Esc goes back, then closes. `/needs <id> <words>` answers without the overlay
+  (an option when the words match its label). The `⚑ <agent> needs you` block lists each
   item's options and its state now (see "Cards follow their items" above); every
   `digest.changed` carrying an answer Dispatch has not seen becomes a `helm-answer` entry
-  (drawn as the marker `↩ You answered <captain>: <choice>  ⚑ above`), whichever client
+  (drawn as the marker `↩ You answered <agent>: <choice>  ⚑ above`), whichever client
   answered. Answers already on items when Dispatch starts are not shown again.
 - **App.** A needs-you strip above the composer (above the activity strip), a `⚑ N` badge on the
   sidebar's Dispatch row, and clickable items in the strip, the transcript's needs-you cards and
-  the captain pane; a click opens the answer panel (a sheet): the item, its options as choices
-  with descriptions, a note field (absent for pick-one items), Send answer, and Go to the captain
-  or Open the linked thread (captain pane plus inspector). It calls `needsYou.answer` directly.
+  the agent pane; a click opens the answer panel (a sheet): the item, its options as choices
+  with descriptions, a note field (absent for pick-one items), Send answer, and Go to the agent
+  or Open the linked thread (agent pane plus inspector). It calls `needsYou.answer` directly.
   In the Dispatch feed (the default view, `app/src/feed.rs`, docs/proposals/dispatch-feed.md) the
   strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
   opens it), and open or running proposed commands show their command with Run, Copy, Details…
@@ -1543,23 +1547,23 @@ they are shown, without taking over the screen: nothing opens unless the user op
 
 ### Proposed commands
 
-When a captain or crew thread needs the user to run something (a browser login, 2FA, a
+When an agent or threads needs the user to run something (a browser login, 2FA, a
 credential rotation, anything on the user's machine), it proposes the exact command instead of
 writing instructions into a needs-you item. The user reads it and clicks Run, Copy or Decline.
 Nothing runs without that click.
 
-- **Tool.** `propose_command { command, why, cwd?, shell?, title?, shareOutput? }` (captain and
-  crew, `src/extension/captain/command-tool.ts`) calls `command.propose`. `command` is at most
+- **Tool.** `propose_command { command, why, cwd?, shell?, title?, shareOutput? }` (agent and
+  thread, `src/extension/agent/command-tool.ts`) calls `command.propose`. `command` is at most
   `COMMAND_MAX_CHARS` (8000), `why` at most `COMMAND_WHY_MAX_CHARS`; `shell` is `zsh` (default),
-  `bash` or `sh`; `cwd` defaults to the thread's directory (a crew thread's worktree), `~`
+  `bash` or `sh`; `cwd` defaults to the thread's directory (a thread's worktree), `~`
   expanded, relative paths against the thread's directory. The tool returns at once; the result
   comes later as a `[helm]` note.
 - **Item.** helmd adds a needs-you item with `command: CommandProposal` (the text verbatim, minus
   trailing whitespace; `why`, `shell`, `cwd`, `cwdNote` when the given directory does not exist and
   `~` is used instead, `shareOutput`, `proposedBy`, `proposedAt`) and the text `title` or
-  ``Run `first line` ``. A crew proposal links its thread (`threadId`). A captain's `digest_set`
+  ``Run `first line` ``. A thread proposal links its thread (`threadId`). An agent's `digest_set`
   keeps `command` and cannot add or forge one. `needsYou.answer` refuses command items.
-  `command.changed { phase: proposed | started | ended | declined | cancelled, captainId,
+  `command.changed { phase: proposed | started | ended | declined | cancelled, agentId,
   threadId, itemId, command }` records each step in the event log (who proposed, when, the run's
   start, exit status and end).
 - **Run.** The app calls `command.run { itemId, command, shareOutput? }` (CLI role only: only the
@@ -1598,7 +1602,7 @@ Nothing runs without that click.
   the terminal with **Stop** (inline) or *Running in your terminal* plus Copy and Stop waiting
   while it runs, and the outcome (`✓ Ran · exit 0` with the output tail, `✗ Ran ·
   exit 2`, `Declined; it did not run`) after. The card appears in the Dispatch transcript's
-  needs-you card (titled `<captain> proposes a command`), the captain pane's Needs you list, and
+  needs-you card (titled `<agent> proposes a command`), the agent pane's Needs you list, and
   the answer panel. The needs-you strip shows `running` for a running command. The TUI Dispatch
   lists command items like other needs-you items but cannot run them; answering one says to use
   the app.
@@ -1653,30 +1657,30 @@ terminal* beside it keeps the external path above. Design and decisions:
   ladder, hang-up, hidden typing, unshared output never written, resize), `terminal_view::`.
   `test/supervisor/commands.test.ts`: inline notes, lost runs by pid. `test/live/inline-run.live.ts`
   (no model calls): a real helmd and the built app clicking Run, typing a password and checking
-  the captain's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
+  the agent's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
   `inline-ended`.
 
 ## Recent work
 
-The digest says where a captain stands; **recent work** says what it has done lately. The user
+The digest says where an agent stands; **recent work** says what it has done lately. The user
 sees one short paragraph, the **recap**: what shipped or finished lately (merged, deployed,
 decided), the few most notable things, 2–4 sentences and under ~80 words, or one line saying
 nothing has. Behind it helmd keeps a structured narrative, newest first, one entry per piece of
-work (not per thread), each tied to the user's request and the crew brief that drove it: the
+work (not per thread), each tied to the user's request and the thread brief that drove it: the
 model needs it to fold new work in accurately (which piece a report belongs to, what is still
-open), and the captain reads it as memory. helmd keeps both (`src/daemon/work/`); captains write
+open), and the agent reads it as memory. helmd keeps both (`src/daemon/work/`); agents write
 nothing for it.
 
-- **Work log** (`captains/<id>/work/log.jsonl`, one `WorkLogEntry` per line, oldest first). The
+- **Work log** (`agents/<id>/work/log.jsonl`, one `WorkLogEntry` per line, oldest first). The
   work plugin turns events helmd publishes anyway into entries, with no model call: the user's
-  messages to the captain (`ask`; `answer` for needs-you answers, `schedule` for schedules), the
-  captain's replies (`reply`), crew starts with the brief (`crew_start`, the thread's `task`),
-  crew reports with the turn's cost (`crew_report`), failed and archived crew (`crew_end`), new
+  messages to the agent (`ask`; `answer` for needs-you answers, `schedule` for schedules), the
+  agent's replies (`reply`), thread starts with the brief (`thread_start`, the thread's `task`),
+  thread reports with the turn's cost (`thread_report`), failed and archived thread (`thread_end`), new
   needs-you items (`needs_you`), resolved ones with the answer (`resolved`), and new done items
   (`done`). Commit hashes in replies, reports and done items are kept as `commits`. An entry's id
   is `e<seq>` of its event (`e<seq>.<n>` when one event gives several). Text is cut per kind
   (`WORK_TEXT_MAX`); the log keeps the newest 1000 entries and nothing older than 30 days.
-- **Summary** (`captains/<id>/work/summary.json`, `WorkSummary`): at most `recentWork.maxEntries`
+- **Summary** (`agents/<id>/work/summary.json`, `WorkSummary`): at most `recentWork.maxEntries`
   entries (default 12, at most 50), each with a title, a 1–3 sentence summary, a status (`done`,
   `in_progress`, `waiting`, `abandoned`), an outcome ("merged 9a134ec"), and `sources` (log ids,
   message ids, thread ids, needs-you ids, commits), plus `earlier`, one paragraph for older work,
@@ -1691,8 +1695,8 @@ nothing for it.
   the entry's earlier sources, caps the text, orders entries by their newest source, never reuses
   an id (`nextId`), and keeps the previous summary if the reply is not usable. Backlogs larger
   than ~12k tokens are folded in batches (at most six; older entries beyond them are skipped).
-- **Commits** (`entryCommits`): not every hash in a cited log entry (a captain's reply names
-  several merges, a crew report the main commit it rebased onto). An entry keeps (a) merges the
+- **Commits** (`entryCommits`): not every hash in a cited log entry (an agent's reply names
+  several merges, a thread report the main commit it rebased onto). An entry keeps (a) merges the
   log ties to its threads: a hash in a sentence that says it was merged ("not merged" does not
   count), in the part of it that names one of the entry's threads, or no thread in a log entry of
   one of them, and not right after "onto", "main", "on top of" and the like; and (b) hashes the
@@ -1701,58 +1705,58 @@ nothing for it.
 - **Status from facts** (`src/daemon/work/status.ts`): the model's status is what it thought at
   its last run. Whenever a summary is shown (`work.recent`, RECENT.md, the next prompt) helmd
   checks it: an open needs-you item of the entry → `waiting`; a thread running, asking its
-  captain or queued → `in_progress`; all its threads archived or gone → `done` ("merged <hash>"
+  agent or queued → `in_progress`; all its threads archived or gone → `done` ("merged <hash>"
   or "threads closed"; `abandoned` stays); still "in progress" with threads left idle or failed →
   `waiting`; only needs-you items, all answered → `done` ("decided"). With no facts the model's
   word stands. The stored summary keeps the model's status; RECENT.md is rewritten when a thread
   is archived or the digest changes.
 - **The call.** helmd cannot call a model itself, so it runs one short-lived `pi --mode rpc`
   with no tools, skills, context files or thinking, the summary instructions as
-  `--append-system-prompt`, under the captain's profile, with `pi.extraArgs`. Extensions stay on
+  `--append-system-prompt`, under the agent's profile, with `pi.extraArgs`. Extensions stay on
   (with `HELM_ROLE` cleared) because a provider can come from one (`pi-sub-anthropic`): with
   `--no-extensions` Pi reports such a model as not found. That error names the setting
   (`recentWork.model` or `compaction.model`). Its session goes to
-  `captains/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
+  `agents/<id>/work/sessions/<time>.jsonl` (kept 7 days), which the usage ledger reads as role
   `summary`, so `helm costs`, `/costs` and the Costs view count it; the summary also keeps
   `lastCostUsd` and `totalCostUsd`. A batch costs about $0.004 on Haiku.
-- **When.** After a captain's turn (`captain.reply`), if the log has entries newer than the
-  summary, at most once per `recentWork.minIntervalMinutes` (default 30) per captain: a turn inside
+- **When.** After an agent's turn (`agent.reply`), if the log has entries newer than the
+  summary, at most once per `recentWork.minIntervalMinutes` (default 30) per agent: a turn inside
   the interval schedules one run at its end. `work.summarize` runs one now; `work.recent` on a
-  captain with a backlog and no summary starts the first one. One run per captain at a time.
+  agent with a backlog and no summary starts the first one. One run per agent at a time.
   Never one call per event. A summary written before recaps existed gets one on its next run even
   with nothing new in the log (`work.recent` starts it, within the interval; the prompt then has
   no new entries and the entries stay).
 - **Memory.** Each summary is also written as `drive/RECENT.md`: the recap first, then the
   entries and "Earlier" under "## Details". The user's paragraph is too thin to resume from, so
-  the captain keeps the detail; its prompt names the file and the post-compaction note points to
+  the agent keeps the detail; its prompt names the file and the post-compaction note points to
   it next to NOTES.md.
-- **Backfill.** At start, a captain without a log file gets one from what `events.jsonl` still
+- **Backfill.** At start, an agent without a log file gets one from what `events.jsonl` still
   holds (events are kept since helmd first ran on that home), then the first summary is written
   after its next turn or when someone reads it.
-- **Methods** (`src/protocol/work.ts`): `work.recent { captainId?, context? }` →
+- **Methods** (`src/protocol/work.ts`): `work.recent { agentId?, context? }` →
   `{ summary?, pending, running, lastError? }`; with `context: true` each entry carries the log
   entries behind it (`asks`, `briefs`, `decisions`, `latest`) and every entry the summed cost of
-  its crew threads (`costUsd`). `work.summarize { captainId? }` → `{ started, reason? }`. Both are
-  for the user's clients and captains; a captain may only use its own (an omitted `captainId`
-  means its own), crew threads are refused. `work.changed { captainId, updatedAt, entries }` is
+  its threads (`costUsd`). `work.summarize { agentId? }` → `{ started, reason? }`. Both are
+  for the user's clients and agents; an agent may only use its own (an omitted `agentId`
+  means its own), threads are refused. `work.changed { agentId, updatedAt, entries }` is
   published when a summary lands.
-- **Views.** The app's captain pane (`app/src/recent.rs`) shows "Recent work" under the
+- **Views.** The app's agent pane (`app/src/recent.rs`) shows "Recent work" under the
   headline: the recap paragraph and "as of <day>" (with "updating…" or the last error); it reads
   only `recap` and asks `work.recent` without context. Before the first recap it shows a one-line
-  note while one is written, else nothing. `helm captain recent <captain> [--context] [--update]
-  [--json]` and Dispatch's `/recent <captain> [--update]` print RECENT.md's Markdown: the recap,
+  note while one is written, else nothing. `helm agent recent <agent> [--context] [--update]
+  [--json]` and Dispatch's `/recent <agent> [--update]` print RECENT.md's Markdown: the recap,
   then the detail.
 
 ## Dispatch commands and tools
 
-Commands: `/captain new|list|show|set|archive|unarchive|delete`, `/to <captain> <message>`,
-`/reroute <captain>`, `/digest [captain]`, `/helm`, `/thread <id>`, `/activity [thread]`,
-`/needs [item] [answer]`, `/helm-doctor`, `/recent <captain> [--update]` (`work.recent`, see
+Commands: `/agent new|list|show|set|archive|unarchive|delete`, `/to <agent> <message>`,
+`/reroute <agent>`, `/digest [agent]`, `/helm`, `/thread <id>`, `/activity [thread]`,
+`/needs [item] [answer]`, `/helm-doctor`, `/recent <agent> [--update]` (`work.recent`, see
 Recent work), `/costs [today|7d|30d|all]` (`usage.summary` as text, the same formatter as `helm
 costs`, without the trend).
 
-Tools for the Dispatch model (used only on escalation): `helm_route`, `helm_captain_create`,
-`helm_captain_update`, `helm_captain_archive`, `helm_status`, `helm_digest`,
+Tools for the Dispatch model (used only on escalation): `helm_route`, `helm_agent_create`,
+`helm_agent_update`, `helm_agent_archive`, `helm_status`, `helm_digest`,
 `helm_thread_read`. The Dispatch model is told to route and manage, and not to do project work
 itself (a `helm_dispatch` section in `systemPromptOptions.sections`).
 
@@ -1780,53 +1784,53 @@ decision with the same `messageId`) and ends the model's run (`terminate: true`)
 routed escalation costs one model call. Without `messageId` it routes the only open escalated
 message; with more than one open it refuses and asks for `messageId` (the hint gives it), so a
 later "yes" is never sent in place of the message it answers. Because helmd delivers a repeated
-(captain, `messageId`) only once and answers `duplicate: true`, a resend after a timeout is safe,
+(agent, `messageId`) only once and answers `duplicate: true`, a resend after a timeout is safe,
 and a duplicate counts as sent.
 
-`helm_captain_create` creates directly when the user asked for a captain and said what it is
-for (and the directory, for code); the Dispatch model proposes and waits only when the captain is
+`helm_agent_create` creates directly when the user asked for an agent and said what it is
+for (and the directory, for code); the Dispatch model proposes and waits only when the agent is
 its own suggestion. `firstMessage` is the user's own request, verbatim, and only when they asked
-for work; it is left out when they only asked to set up a captain. With it, the tool passes the
-escalated message's id (`CaptainCreateParams.messageId`), so helmd delivers it as that user
-message and the captain's answer shows in Dispatch; the escalation counts as routed to the new
-captain (routing line and `routing.log` decision).
+for work; it is left out when they only asked to set up an agent. With it, the tool passes the
+escalated message's id (`AgentCreateParams.messageId`), so helmd delivers it as that user
+message and the agent's answer shows in Dispatch; the escalation counts as routed to the new
+agent (routing line and `routing.log` decision).
 
-`/to <captain> [!steer|!interrupt] <message>` sends with routing step `command`.
+`/to <agent> [!steer|!interrupt] <message>` sends with routing step `command`.
 
-**Captains created on demand.** Sending to a captain that does not exist creates it rather than
-failing: an `@name …` or `captain=Name …` address, `/to <name> …`, `/reroute <name>`, and
-`helm send <name> …`. "Does not exist" means the reference matches no captain at all, archived
+**Agents created on demand.** Sending to an agent that does not exist creates it rather than
+failing: an `@name …` or `agent=Name …` address, `/to <name> …`, `/reroute <name>`, and
+`helm send <name> …`. "Does not exist" means the reference matches no agent at all, archived
 ones included: an ambiguous reference still asks (or fails), and one that matches only an
-archived captain fails with "unarchive it" instead of creating a second one. Dispatch
-(`Dispatch.createCaptainFor`) and the CLI build the params with `src/protocol/auto-captain.ts`
-and call the ordinary `captain.create`, so the name rules, Drive, thread and setup note are the
-same as for any captain: the name is the reference as typed (without `@`), the id its slug, and
-the purpose a placeholder that says the captain was created on demand and quotes the first
-message (the router's only signal until someone sets a real purpose with `helm_captain_update`;
+archived agent fails with "unarchive it" instead of creating a second one. Dispatch
+(`Dispatch.createAgentFor`) and the CLI build the params with `src/protocol/auto-agent.ts`
+and call the ordinary `agent.create`, so the name rules, Drive, thread and setup note are the
+same as for any agent: the name is the reference as typed (without `@`), the id its slug, and
+the purpose a placeholder that says the agent was created on demand and quotes the first
+message (the router's only signal until someone sets a real purpose with `helm_agent_update`;
 the Dispatch prompt tells the model to). The message goes as `firstMessage` with the message id,
 so it is delivered as the user's and its answer shows in Dispatch; Dispatch shows the
 routing line, logs the decision (step `address` or `command`), and adds a notice saying it
-created the captain. `/reroute` creates the captain with only the setup note, then moves the
-message with `routing.correct`. Nothing else creates a captain: reading (`/captain show`,
-`helm digest`, `helm threads`, `helm_digest`), changing (`/captain set`, `helm captain set`,
-`helm_captain_update`), removing (`archive`, `unarchive`, `delete`), the Dispatch model's
-`helm_route` (it has `helm_captain_create`, with a real purpose), and helmd's own methods
-(`captain.send` with an unknown id is still `NotFound`) all fail on a missing captain as before.
-`/reroute <captain>` calls `routing.correct` (resend) for your last message and shows the
-delivery mode helmd used; helmd tells the original captain the message moved ("Moved to Docs;
-Board was told to drop it." when `fromNotified`). When helmd lacks it, Dispatch resends with `captain.send` and
-says the correction was not recorded and the original captain was not told.
+created the agent. `/reroute` creates the agent with only the setup note, then moves the
+message with `routing.correct`. Nothing else creates an agent: reading (`/agent show`,
+`helm digest`, `helm threads`, `helm_digest`), changing (`/agent set`, `helm agent set`,
+`helm_agent_update`), removing (`archive`, `unarchive`, `delete`), the Dispatch model's
+`helm_route` (it has `helm_agent_create`, with a real purpose), and helmd's own methods
+(`agent.send` with an unknown id is still `NotFound`) all fail on a missing agent as before.
+`/reroute <agent>` calls `routing.correct` (resend) for your last message and shows the
+delivery mode helmd used; helmd tells the original agent the message moved ("Moved to Docs;
+Board was told to drop it." when `fromNotified`). When helmd lacks it, Dispatch resends with `agent.send` and
+says the correction was not recorded and the original agent was not told.
 
 *WP7, `routing.correct` in helmd:* the message is taken from where it is now: the newest
 earlier correction of the same message (a second `/reroute`), else the decision's target
-(`record.fromCaptainId`). helmd resends it first, with the original decision's mode (returned as
-`mode`), and records the correction only when the resend succeeded. Then it tells the captain
+(`record.fromAgentId`). helmd resends it first, with the original decision's mode (returned as
+`mode`), and records the correction only when the resend succeeded. Then it tells the agent
 it was taken from, with a `steer` system message: `[helm] The user moved their message "<first
-200 characters>" to captain <Name>. It was not for you: stop any work you started for it …`
-(`fromNotified` in the result). Moving a message to the captain that already has it delivers
+200 characters>" to agent <Name>. It was not for you: stop any work you started for it …`
+(`fromNotified` in the result). Moving a message to the agent that already has it delivers
 nothing (`send.duplicate`) and tells no one.
-`/captain new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
-TUI (*WP9:* helmd expands a leading `~/` in `projectDir` and `cwd`); `/captain delete` asks to
+`/agent new [<name>: <purpose>] [--alias a] [--dir path]` asks for missing fields in the
+TUI (*WP9:* helmd expands a leading `~/` in `projectDir` and `cwd`); `/agent delete` asks to
 confirm (or takes `--yes`), saying the directory moves to `~/.helm/deleted/` and which worktrees
 go.
 
@@ -1840,16 +1844,16 @@ level, so `/model` and thinking changes made in Dispatch last.
 
 Newline-delimited JSON-RPC 2.0 over the Unix socket. A connection identifies itself first
 with `hello { role, protocolVersion, threadId?, token? }`; roles are `dispatch`, `cli`,
-`captain`, `crew`. `helmd` gives each child a token in its environment (`HELM_TOKEN`) and
+`agent`, `thread`. `helmd` gives each child a token in its environment (`HELM_TOKEN`) and
 checks it with the thread id; Dispatch and CLI need no token (the socket is mode 0600). For
-children, the `hello` result includes `self { thread, captain, drivePath }`. Every method has
+children, the `hello` result includes `self { thread, agent, drivePath }`. Every method has
 a list of allowed roles (`METHOD_ROLES`), enforced before the handler runs; handlers also
-scope captain connections to their own captain and crew, and crew connections to their own
-thread (and to reading their own captain: `captain.get`, `digest.get`).
+scope agent connections to their own agent and threads, and thread connections to their own
+thread (and to reading their own agent: `agent.get`, `digest.get`).
 
-*WP8:* `status` from a crew connection lists only its own captain. Revoking a thread's token
-(archive, captain delete) also closes the connections that signed in with it, so an old
-session cannot act as a new captain that later gets the same id. helmd drops a connection
+*WP8:* `status` from a thread connection lists only its own agent. Revoking a thread's token
+(archive, agent delete) also closes the connections that signed in with it, so an old
+session cannot act as a new agent that later gets the same id. helmd drops a connection
 whose request line exceeds 8 MB (the line reader no longer rescans the buffer per chunk; the
 limit is 40 MiB since requests carry images, see Images).
 Note what the role table does *not* protect: every child runs model-written shell commands as
@@ -1857,10 +1861,10 @@ the same user with `HELM_HOME` in its environment, so it can connect as `cli` (n
 anything the user can. The table keeps honest models in their lane; it is not a sandbox.
 
 Methods: `hello`, `status`, `config.get`, `shutdown`,
-`captain.create|list|get|update|archive|unarchive|delete|send`,
+`agent.create|list|get|update|archive|unarchive|delete|send`,
 `thread.start|list|get|read|send|stop|archive|release|reclaim`, `worktree.list|remove` (WP9,
-Dispatch and CLI), `crew.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (Dispatch and
-CLI), `needsYou.history` (Dispatch, CLI, a captain for its own),
+Dispatch and CLI), `thread.report|ask`, `digest.set|get|needsYou`, `needsYou.answer` (Dispatch and
+CLI), `needsYou.history` (Dispatch, CLI, an agent for its own),
 `schedule.set|list|cancel`, `events.subscribe { sinceSeq }`, `events.unsubscribe`,
 `routing.log|correct|recent`, `dispatch.*` (WP10, below), `settings.get|setCredentials`,
 `profile.list|create|update|delete|setDefault|setCredentials|login` ("Profiles" above),
@@ -1884,7 +1888,7 @@ a step with its duration, not as "doing"), `settled`/`exit`; a compaction while 
 the last run without starting one. Per thread it keeps a plain-language `doing` line
 (`describeTool`: "running mise run check", "editing src/x.ts", "messaging board-3"), when the
 run and the current step started, tool calls and cost so far, and the last 40 steps. The picture
-lists threads that are `running` or wait for a slot (`queuedSince`), captains first. It is not
+lists threads that are `running` or wait for a slot (`queuedSince`), agents first. It is not
 an event: nothing is written to `events.jsonl` (tool calls would swamp it) and it is lost on a
 restart. `activity.subscribe` returns the picture and then pushes
 `{"method":"activity","params":{"subscriptionId","threads"}}` with the whole picture, at most once
@@ -1892,7 +1896,7 @@ per second per subscriber (leading call, then one trailing call per window) and 
 changed; elapsed times are computed by the client. `activity.get { threadId }` returns one thread
 with all kept steps, its last run when it no longer runs. Dispatch draws it in its activity
 widget and `/activity`, the app in its activity strip and thread panel. Dispatch also turns
-crew `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
+thread `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
 model context, skipped during catch-up).
 
 *Settings:* `settings.get` (Dispatch and CLI) and `settings.setCredentials { set?, clear? }` (CLI
@@ -1913,10 +1917,10 @@ id/token, where Dispatch's environment wins (the classifier's existing order).
 
 *Usage* (`src/protocol/usage.ts`, helmd's `src/daemon/usage/`): where the spend went, for the
 app's Costs view, `helm costs` and Dispatch's `/costs`. `usage.summary { range?: "today" | "7d"
-| "30d" | "all", captainId?, topThreads? }` (dispatch and CLI; children are refused) returns the
+| "30d" | "all", agentId?, topThreads? }` (dispatch and CLI; children are refused) returns the
 total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
-(cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `captain`, `crew`,
-`compaction`, `summary`, `classifier`, always all six), `byModel`, `byCaptain` (with its name and whether it
+(cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `agent`, `thread`,
+`compaction`, `summary`, `classifier`, always all six), `byModel`, `byAgent` (with its name and whether it
 is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
 archived and the compaction share; `threadCount` says how many there were), and `trend`: one
 point per local hour for `today`, per local day otherwise (every day of the range, zero ones
@@ -1926,9 +1930,9 @@ included; `all` from the first recorded day). Ranges end now and start at local 
 The numbers come from the usage ledger, `$HELM_HOME/usage.jsonl`, not from `events.jsonl` (which
 is compacted, so it cannot give all-time totals) nor from the thread records' `usage` (no Dispatch,
 no time, no model split). The ledger reads Pi's session files, which record every model call:
-each thread's (`captains/<id>/sessions/<thread>.jsonl`; role `captain` or `crew` from the thread
-record or the id), helmd's recent-work summary calls (`captains/<id>/work/sessions/*.jsonl`, role
-`summary`, for that captain, no thread) and Dispatch's (`dispatch/sessions/*.jsonl`, role
+each thread's (`agents/<id>/sessions/<thread>.jsonl`; role `agent` or `thread` from the thread
+record or the id), helmd's recent-work summary calls (`agents/<id>/work/sessions/*.jsonl`, role
+`summary`, for that agent, no thread) and Dispatch's (`dispatch/sessions/*.jsonl`, role
 `dispatch`). Per entry:
 
 - an assistant `message` with `usage` is a `turn` row: its model, tokens and `usage.cost.total`
@@ -1949,7 +1953,7 @@ offset where it stopped (whole lines only) and appends one ledger line per sourc
 carrying the new offset, so a crash re-reads at most one read and never counts one twice. The
 first read of a source starts at 0: on the first start with the ledger that is a one-time
 backfill of every session file still on disk (all of Helm's history on a normal install: session
-files are never deleted; a captain deleted before then is not read, its directory having moved
+files are never deleted; an agent deleted before then is not read, its directory having moved
 to `deleted/`). A source that shrank was rewritten
 (Pi migrating a session, `routing.jsonl` compacting, with its older part read from
 `routing.1.jsonl`): it is read again and only entries newer than the last one counted
@@ -1958,7 +1962,7 @@ to `deleted/`). A source that shrank was rewritten
 sources. The ledger is rewritten (atomically) to one line per source when it passes 4 MB.
 
 *Billing mode:* each row is also tagged with how its calls are paid for (`UsageBilling`,
-`src/daemon/usage/billing.ts`): `subscription` when the provider's credential in the captain's
+`src/daemon/usage/billing.ts`): `subscription` when the provider's credential in the agent's
 profile's auth.json is an `oauth` login (a Claude subscription, `pi-sub-anthropic`; OpenRouter's
 login mints a metered key, so it counts as `api`), `api` for an `api_key` credential, `other` with
 no stored credential (an environment variable, models.json). The tag is the ledger tuple's tenth
@@ -1986,7 +1990,7 @@ itself did not record. `status.usage` (the thread records' sums) stays as it was
 totals are higher because they include Dispatch and compaction.
 
 WP1 additions to the original list: `config.get` (Dispatch and UI need router thresholds and
-widget size), `crew.report` and `crew.ask` (the crew tools `report` and `ask_captain` write
+widget size), `thread.report` and `thread.ask` (the thread tools `report` and `ask_agent` write
 Helm state, which only helmd may do), `events.unsubscribe`, and `routing.recent` (the
 classifier's recent corrections), and `thread.release`/`thread.reclaim` (stop a thread's
 Pi process and hold it, so `helm open <thread>` can use its session file without two writers;
@@ -1995,17 +1999,17 @@ usage totals for cost guardrails. `thread.read` takes Pi's session entry id as i
 cursor (`sinceEntryId`), not a Helm seq: entry ids are Pi's durable cursors and helmd reads the
 transcript straight from the session file.
 
-Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `captain.reply`
+Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `agent.reply`
 (with `inReplyToUser`, `inReplyTo`, `needsYouChanged`, `error` when the run failed after
-some text, and `question` for open questions), `question.closed`, `captain.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
+some text, and `question` for open questions), `question.closed`, `agent.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
 items the change took off the open list),
-`captain.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
+`agent.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
 `daemon.started` (with the threads marked `interrupted`, and those a draining restart paused as
 `resumed`), `daemon.stopping`, `daemon.restart` (a pending restart's `phase` and `pending`: scheduled,
 waiting, draining, pausing, cancelled, restarting), `settings.changed`
 (the classifier credentials changed; field names only), `work.changed` (a new recent-work
 summary). Each has `seq`,
-`time`, and, when it concerns one, `captainId` and `threadId`. `events.subscribe` returns
+`time`, and, when it concerns one, `agentId` and `threadId`. `events.subscribe` returns
 `{ subscriptionId, headSeq, replayCount }`, then pushes the replay and live events as
 notifications `{"method":"event","params":{"subscriptionId","event"}}`.
 
@@ -2021,13 +2025,13 @@ A native desktop window for Helm, written in Rust with [Rune](https://github.com
 (`helm`) still works; the two take turns on the same Dispatch session.
 
 ```text
- Helm app (Rust, Rune)            one window: captains · Dispatch chat · digest · threads
-  │ JSON-RPC, role cli            dispatch.* (chat) + status/captain/thread/digest/events (state)
+ Helm app (Rust, Rune)            one window: agents · Dispatch chat · digest · threads
+  │ JSON-RPC, role cli            dispatch.* (chat) + status/agent/thread/digest/events (state)
 ┌─▼──────────────────────────── helmd ────────────────────────────────┐
 │ Dispatch host (src/daemon/dispatch-host/)                           │
 │   hosted Dispatch: pi --mode rpc, HELM_ROLE=dispatch, same session  │
 │   streams its turn, forwards its dialogs and notices to the app     │
-│ supervisor, captains, crew … (unchanged)                            │
+│ supervisor, agents, thread … (unchanged)                            │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -2035,7 +2039,7 @@ A native desktop window for Helm, written in Rust with [Rune](https://github.com
 and never decides where a message goes. helmd's *Dispatch host* runs Dispatch itself as one more
 supervised Pi child (`pi --mode rpc --session <file>` in `$HELM_HOME/dispatch`, `HELM_ROLE=dispatch`,
 the Helm extension, `pi.extraArgs`), so the router, the classifier (which needs Pi's model
-registry and credentials), escalation to the Dispatch model, the Dispatch commands (`/captain`, `/to`,
+registry and credentials), escalation to the Dispatch model, the Dispatch commands (`/agent`, `/to`,
 `/reroute`, `/digest`, …) and catch-up are the same code as in the terminal. The hosted Dispatch's
 session is the terminal Dispatch's session: the newest `*.jsonl` in `dispatch/sessions/` (what
 `--continue` picks), or a new file there. The model follows the launcher's rule
@@ -2049,7 +2053,7 @@ its own child by pid), and `dispatch.open` fails with `Conflict` saying so. The 
 or run `helm dispatch stop`).
 
 **Lifetime.** The host starts its Dispatch on `dispatch.open` (the app calls it on start) and keeps it
-while any client is subscribed (`dispatch.subscribe`), so captain replies appear as they happen.
+while any client is subscribed (`dispatch.subscribe`), so agent replies appear as they happen.
 `limits.idleStopSeconds` after the last subscriber left and Dispatch settled, it stops the
 process; the next `dispatch.open` continues the session, and Dispatch's catch-up shows what was
 missed. A crashed Dispatch is not restarted on its own: the next `dispatch.open` or `dispatch.send`
@@ -2064,7 +2068,7 @@ starts it.
 | `dispatch.send { text, behavior?, images? }` | Start it if needed, then send `text` as a prompt (`behavior` `steer`, default, or `followUp` while a turn runs). Slash commands work as typed. `images` (base64, see Images) go as image content, or as stored file paths appended to a slash command; with images, `text` may be empty. Returns Pi's disposition (`handled` = the router consumed it). |
 | `dispatch.read { sinceEntryId?, limit? }` | The Dispatch transcript from the session file: user (with `images`, stored references), assistant (with tool call names), tool results, and Helm items (`customType` `helm-routed` / `helm-reply` / `helm-needs-you` / `helm-answer` / `helm-notice` with their `details`), from custom messages and custom entries alike. Entry ids are the cursor. |
 | `dispatch.abort` | Abort the Dispatch model's turn. |
-| `dispatch.respond { dialogId, answer }` | Answer a dialog Dispatch asked (`/captain new` fields, `/captain delete` confirmation, starting a new session). |
+| `dispatch.respond { dialogId, answer }` | Answer a dialog Dispatch asked (`/agent new` fields, `/agent delete` confirmation, starting a new session). |
 | `dispatch.new` | Start a new Dispatch session (Pi's `new_session`; Dispatch asks to confirm through a dialog). The app no longer offers it; kept for other clients. |
 | `dispatch.stop` | Stop the hosted Dispatch process (`helm dispatch stop`, to hand the session to the terminal). |
 | `dispatch.subscribe` / `dispatch.unsubscribe` | Stream `dispatch.event` notifications to this connection. |
@@ -2073,7 +2077,7 @@ starts it.
 process, and the transcript is in the session file): `state` (the host state changed), `changed`
 (the session file grew: read from your cursor), `stream` (the text of the assistant message being
 written so far, at most ~20 per second; `stream` with `done` when it ends), `tool` (a Dispatch tool
-started or ended), `notice` (`ui.notify`: the output of `/captain list`, `/helm-doctor`, warnings),
+started or ended), `notice` (`ui.notify`: the output of `/agent list`, `/helm-doctor`, warnings),
 `status` (`ui.setStatus` lines such as the router's last decision), `dialog` and `dialogClosed`.
 A dialog waits for the first `dispatch.respond` from any subscriber, and is cancelled when no client
 is subscribed or nobody answers within 10 minutes.
@@ -2083,12 +2087,12 @@ is subscribed or nobody answers within 10 minutes.
 responses and notifications to the UI with `AppHandle::update`), and a Rune window built from
 rune-kit's shell with the OpenCode theme:
 
-- **Sidebar:** Dispatch (with `⚑ N` while N needs-you items wait), then each captain with its
+- **Sidebar:** Dispatch (with `⚑ N` while N needs-you items wait), then each agent with its
   state, headline, and count of unanswered needs-you items;
   footer with helmd's state, running and waiting threads, and total cost. The cost is a button
   (hover fill, pointer, tooltip) that opens the Costs view.
 - **Dispatch pane:** the transcript (user messages, the Dispatch model's answers as Markdown, routing
-  lines, captain replies as Markdown cards, needs-you cards with each item's state now from
+  lines, agent replies as Markdown cards, needs-you cards with each item's state now from
   `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`app/src/needs.rs`
   `card`), answer markers, notices), the needs-you strip and the answer panel (see "Answering
   needs-you items"), the live stream of the
@@ -2098,9 +2102,9 @@ rune-kit's shell with the OpenCode theme:
   (`dispatch.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
   messages the Dispatch model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
   opens one larger.
-- **Captain pane:** the captain's digest (headline, then "Recent work", see Recent work, then
+- **Agent pane:** the agent's digest (headline, then "Recent work", see Recent work, then
   needs you, in progress, done), its threads with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
-  `/to <captain> …` through Dispatch, so routing log and replies work as in the chat.
+  `/to <agent> …` through Dispatch, so routing log and replies work as in the chat.
 - **Settings** (⌘, or the sidebar footer, `app/src/settings.rs`): the classifier credentials
   through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
   `TextEdit`, cleared after saving), each candidate's credential status, and Test, which sends
@@ -2108,10 +2112,10 @@ rune-kit's shell with the OpenCode theme:
 - **Costs** (`app/src/costs.rs`): `usage.summary` for a range picked with a segmented control
   (today, 7 days, 30 days, all time): the total with token counts and the cache-read share, a bar
   per day or hour (tooltip per bar), by-role and by-model share bars, and rune-kit tables of the
-  top captains and threads, sorted by cost and sortable by any column; a thread row opens the
-  thread panel, a captain row its pane. It reloads on a finished turn while open.
+  top agents and threads, sorted by cost and sortable by any column; a thread row opens the
+  thread panel, an agent row its pane. It reloads on a finished turn while open.
 - **Dialogs** Dispatch asks are shown as modal sheets; **notices** inline in the chat.
-- It refreshes captains and digests from `events.subscribe` (from the head; history is the
+- It refreshes agents and digests from `events.subscribe` (from the head; history is the
   Dispatch transcript's job) and re-reads the transcript on `changed`.
 - If helmd is not running and was not stopped on purpose, the app starts it with `helm daemon
   start` (the `helm` next to the checkout it was built from, else on `PATH`; `HELM_BIN`
@@ -2142,8 +2146,8 @@ commit the three files. Use it from the app if it needs it.
 
 A Chrome (MV3) extension with a side panel for asking for changes to the web page in the current
 tab. Every message goes to Dispatch as the user's message, the same as one typed in the Helm app,
-with a `[browser]` block: the page, the picked elements, and the captain Helm matched to the page,
-as a routing hint. Dispatch's router picks the captain; the user never picks one in the panel. The
+with a `[browser]` block: the page, the picked elements, and the agent Helm matched to the page,
+as a routing hint. Dispatch's router picks the agent; the user never picks one in the panel. The
 panel shows the browser's exchanges: each message, where it went ("→ Acme site"), and the reply. Chromium browsers (Arc, Brave, Edge, Vivaldi,
 Chrome for Testing) work the same; Firefox is out of scope.
 
@@ -2172,7 +2176,7 @@ when the panel connects, and stops it when the panel closes. Frames are Chrome's
 little-endian length, then UTF-8 JSON (host → browser at most 1 MiB; browser → host accepted up
 to 64 MiB, for screenshots). The host connects to helmd as a `cli` client (`helm-browser`),
 starting helmd unless the user stopped it on purpose. The wrapper unsets `HELM_ROLE`,
-`HELM_TOKEN`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID` and `HELM_SOCKET` (a browser launched from a
+`HELM_TOKEN`, `HELM_THREAD_ID`, `HELM_AGENT_ID` and `HELM_SOCKET` (a browser launched from a
 Helm session would otherwise pose as that child) and exports what `helm browser install` saw.
 The manifest's `allowed_origins` lists only the pinned extension id.
 
@@ -2181,16 +2185,16 @@ The manifest's `allowed_origins` lists only the pinned extension id.
 `conversation { limit? }` (from `dispatch.read`, see below), `mentions { text, cursor }` (see
 "Composer"), `send { text, images? }`
 (`dispatch.send`: helmd's hosted Dispatch gets it as the user's message, exactly as the Helm app
-sends it), `subscribe` (then `{ push: "event" }` for `captain.reply`, and `{ push: "status" }`
+sends it), `subscribe` (then `{ push: "event" }` for `agent.reply`, and `{ push: "status" }`
 when helmd drops or returns). Like the app, sending fails while Dispatch is open in a terminal
 (`helm`): the hosted Dispatch does not start beside it, and the panel shows the error.
 
-**The match is a hint.** `matchTab` scores every captain, best first:
+**The match is a hint.** `matchTab` scores every agent, best first:
 
-1. `deployment`: the page's origin (`www.` ignored) equals one of the captain's
+1. `deployment`: the page's origin (`www.` ignored) equals one of the agent's
    `digest.deployments`; a longer matching path prefix wins (two GitHub Pages sites on one host).
-2. `worktree`: a localhost page whose dev server runs in `<HELM_HOME>/worktrees/<captain>/…`.
-3. `projectDir`: the dev server's directory (or a `file://` page) is inside the captain's
+2. `worktree`: a localhost page whose dev server runs in `<HELM_HOME>/worktrees/<agent>/…`.
+3. `projectDir`: the dev server's directory (or a `file://` page) is inside the agent's
    project dir; the deepest project dir wins.
 4. `projectParent`: the dev server runs from a directory containing the project dir (a monorepo
    root); weakest.
@@ -2212,7 +2216,7 @@ The save button looks disabled. Make it the brand violet and bold.
 - URL: http://localhost:5173/settings
 - Origin: http://localhost:5173
 - Title: Settings
-- Matched captain (hint): Acme site [acme-site], by dev server cwd /Users/me/Code/acme (port 5173); project dir /Users/me/Code/acme
+- Matched agent (hint): Acme site [acme-site], by dev server cwd /Users/me/Code/acme (port 5173); project dir /Users/me/Code/acme
 - Viewport: 1280×800
 Elements they picked (1):
 1. `#save`
@@ -2226,9 +2230,9 @@ Recent console errors (1):
 ```
 
 There is one hint line per candidate (at most 3, best first). The reason reads `deployment URL
-<url> (<label>)`, `crew worktree: dev server cwd <dir> (port N)`, `dev server cwd <dir> (port N)`,
+<url> (<label>)`, `thread worktree: dev server cwd <dir> (port N)`, `dev server cwd <dir> (port N)`,
 `monorepo parent: dev server cwd <dir> (port N)` or `file in <dir>`. With no match the one line is
-`- Matched captain (hint): none (no captain lists this site as a deployment or runs its dev server)`.
+`- Matched agent (hint): none (no agent lists this site as a deployment or runs its dev server)`.
 
 Selectors prefer a unique `#id`, then a unique test/name attribute, then a short
 `tag.class:nth-of-type` path up to the nearest anchor; generated ids and classes (CSS modules,
@@ -2240,41 +2244,41 @@ default) is `chrome.tabs.captureVisibleTab`, sent as an image with the message (
 **How Dispatch routes it.** The router (`route` in `src/extension/dispatch/dispatch.ts`) splits the
 block off with `splitBrowserContext`, so `@addresses`, mentions and the classifier read only what
 the user typed; an address still wins over the hint. The classifier gets the page as
-`browser_page { url, matched_captains: [{ label, why }] }` (only captains that still exist) and an
-instruction that the matched captains are strong evidence for the first of them unless the message
-clearly concerns another captain's area. helmd's one-call router (`router.mode` "direct" or
-"shadow") gets the typed text plus "Helm matched this page to captain <id> (<name>), by …" lines,
-and its system prompt says the same. When the router escalates, the matched captains become the
+`browser_page { url, matched_agents: [{ label, why }] }` (only agents that still exist) and an
+instruction that the matched agents are strong evidence for the first of them unless the message
+clearly concerns another agent's area. helmd's one-call router (`router.mode` "direct" or
+"shadow") gets the typed text plus "Helm matched this page to agent <id> (<name>), by …" lines,
+and its system prompt says the same. When the router escalates, the matched agents become the
 candidates of the Dispatch model's route hint (unless the decision has its own), and Dispatch's
-system prompt tells the model about the block. Whatever the route, the captain gets the whole
+system prompt tells the model about the block. Whatever the route, the agent gets the whole
 message, block included, so it sees the page. With no match Dispatch decides from the URL and the
 text as for any message.
 
 **What the panel shows.** `conversation` reads the Dispatch transcript and keeps only the
 browser's exchanges (`browserConversation`): a user message or `helm-routed` item whose text has a
-`[browser]` block, the captain names of the `helm-routed` items for it (the "→ Acme site" label;
+`[browser]` block, the agent names of the `helm-routed` items for it (the "→ Acme site" label;
 a `/reroute` replaces it), the `helm-reply` items whose `inReplyTo` is its message id, and
 Dispatch's own assistant text until the user's next message. The panel folds the block under "Page
-context". A pushed `captain.reply` to one of those message ids shows at once; while a reply is
+context". A pushed `agent.reply` to one of those message ids shows at once; while a reply is
 awaited (up to 10 minutes) the panel re-reads the transcript, so Dispatch's own replies and the
 label appear without a push.
 
 **Composer.** The panel's input follows the Helm app's and the terminal Dispatch's composer. Typing
 `@` at the start of the message (or after a space, as Dispatch's `findMention` reads it) asks the
-host for `mentions { text, cursor }`; the host lists captains (`captain.list`, cached 5 s) and
-answers with the same rows Dispatch's popup shows: `@handle`, the purpose line, archived captains
-marked, and a "Create captain “x”" row when nothing matches exactly. ↑/↓ move, Tab or Enter accepts,
+host for `mentions { text, cursor }`; the host lists agents (`agent.list`, cached 5 s) and
+answers with the same rows Dispatch's popup shows: `@handle`, the purpose line, archived agents
+marked, and a "Create agent “x”" row when nothing matches exactly. ↑/↓ move, Tab or Enter accepts,
 Esc closes. Accepting writes `@handle ` (the alias, else the id, then a space), the exact token
-Dispatch's `parseAddress` reads as an address, so the router sends the message to that captain
+Dispatch's `parseAddress` reads as an address, so the router sends the message to that agent
 without asking the classifier; the hint in the `[browser]` block does not override it. The same
 reply carries the address of the whole text, shown under the field as in the app: `→ Docs`,
-`creates captain “x”`, `@x is archived: /captain unarchive it first`, `matches a, b: Helm will ask
+`creates agent “x”`, `@x is archived: /agent unarchive it first`, `matches a, b: Helm will ask
 which` or `mentions A, B: Dispatch decides`.
 Enter sends, ⇧↵/⌥↵ insert a newline (⌘↵ also sends). ↑ in an empty field (or on the first line
 while walking) recalls earlier messages, ↓ walks forward; the last 100 are kept in
 `chrome.storage.local`, with the draft (text and picked elements, per tab URL). A pasted image is
 added as a thumbnail and sent with the message, like a screenshot. A message starting with `/`
-(`/captain list`, `/to …`) goes to Dispatch as typed, without the `[browser]` block, so Dispatch
+(`/agent list`, `/to …`) goes to Dispatch as typed, without the `[browser]` block, so Dispatch
 runs the command. Skipped: the Helm app's drop of image files (the side panel gets drops from the
 page, not files) and Dispatch's `!queue`/`!steer` prefixes, which only make sense from the
 terminal.
@@ -2319,23 +2323,23 @@ network errors; streaming partial replies; answering needs-you items from the pa
 {
   "models": {
     "dispatch": "anthropic/claude-sonnet-5-5",
-    "captain": "anthropic/claude-opus-5-5",
-    "crew": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" },
+    "agent": "anthropic/claude-opus-5-5",
+    "thread": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" },
     "dispatchThinking": "low"
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
-  "limits": { "maxRunningThreads": 6, "maxCrewPerCaptain": 12, "idleStopSeconds": 300,
+  "limits": { "maxRunningThreads": 6, "maxThreadsPerAgent": 12, "idleStopSeconds": 300,
               "turnTimeoutMinutes": 180, "stallMinutes": 10,
               "toolCallAlertMinutes": 20, "reapLeftovers": true },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
-  "pi": { "command": "pi", "extraArgs": [], "captainArgs": [], "crewArgs": [],
-          "cacheRetention": { "captain": "long", "crew": "default", "dispatch": "long" } },
+  "pi": { "command": "pi", "extraArgs": [], "agentArgs": [], "threadArgs": [],
+          "cacheRetention": { "agent": "long", "thread": "default", "dispatch": "long" } },
   "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
                   "minGrowthTokens": 40000, "maxFailures": 2, "waitSeconds": 60,
-                  "captain": { "startTokens": 120000, "swapTokens": 160000,
+                  "agent": { "startTokens": 120000, "swapTokens": 160000,
                                "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
-                  "crew": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
+                  "thread": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
                   "dispatch": { "startTokens": 120000, "swapTokens": 160000 } },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 }
 }
@@ -2347,11 +2351,11 @@ network errors; streaming partial replies; answering needs-you items from the pa
 
 `pi.cacheRetention.<role>` (`long`, `short`, `default`) sets `PI_CACHE_RETENTION` in the
 environment of that role's Pi process (supervisor `ensureChild`, Dispatch host start): `long` is
-Anthropic's 1-hour prompt cache (writes 2x base input, not 1.25x). Captain and Dispatch default to
-`long`, crew to `default` (Pi's 5 minutes).
+Anthropic's 1-hour prompt cache (writes 2x base input, not 1.25x). Agent and Dispatch default to
+`long`, thread to `default` (Pi's 5 minutes).
 
-*Idle compaction* (`compaction.captain.idleCompactMinutes`, `idleCompactMinTokens`): the supervisor
-arms a per-runner timer when a captain settles (`armIdleCompact`), cleared when a run starts. It
+*Idle compaction* (`compaction.agent.idleCompactMinutes`, `idleCompactMinTokens`): the supervisor
+arms a per-runner timer when an agent settles (`armIdleCompact`), cleared when a run starts. It
 outlives the child, which stops after `limits.idleStopSeconds`. At the deadline, under the
 runner's lock and only if no run is tracked, it starts the child if needed, reads
 `get_session_stats.contextUsage.tokens`, and below the floor does nothing; otherwise sends Pi's
@@ -2362,18 +2366,18 @@ child it started. Once per idle period; in memory only.
 level; unset, Dispatch keeps Pi's default or whatever was chosen in the session. Only the
 launcher reads it (see Dispatch commands and tools). *WP9:* it is part of the shared config type
 and parser, so an invalid value is a warning like any other; `limits.maxRunningThreads` and
-`limits.maxCrewPerCaptain` below 1 are refused with a warning (0 stopped all work silently);
-unknown keys are reported (`unknown key limits.maxCrew (ignored)`); and `helm` prints config
+`limits.maxThreadsPerAgent` below 1 are refused with a warning (0 stopped all work silently);
+unknown keys are reported (`unknown key limits.maxThreads (ignored)`); and `helm` prints config
 warnings before it starts Pi. `maxRunningThreads` bounds cost: further
 turns wait in a queue. `turnTimeoutMinutes` and `stallMinutes` bound a single run (see
-Supervisor; they must be above 0). `toolCallAlertMinutes` reports a crew tool call that runs
-that long to its captain (0: off) and `reapLeftovers` kills what a run's shell commands left
+Supervisor; they must be above 0). `toolCallAlertMinutes` reports a thread tool call that runs
+that long to its agent (0: off) and `reapLeftovers` kills what a run's shell commands left
 running when it ends (`src/daemon/supervisor/shells.ts`, `tool-watchdog.ts`). helmd reads `config.json` once, at start: change it and
 restart helmd (`helm daemon stop`). `router.maxCorrections`
 (default 10) is how many recent corrections the classifier sees. `pi.command` is the Pi
 binary helmd runs for children (`HELM_PI_BIN` overrides it) and `pi.extraArgs` are appended to
-every Pi command line Helm starts (Dispatch and children); `pi.captainArgs` and `pi.crewArgs`
-(WP7) are appended after them for captain or crew children only (see "The user's Pi setup in
+every Pi command line Helm starts (Dispatch and children); `pi.agentArgs` and `pi.threadArgs`
+(WP7) are appended after them for agent or thread children only (see "The user's Pi setup in
 children"). `attachments` limits the images of one message (see Images; keep `maxTotalBytes`
 below 28 MiB, or the base64 request passes helmd's 40 MiB line limit). A field of the wrong type
 is ignored with a warning in the log;
@@ -2381,7 +2385,7 @@ helmd never refuses to start over config. *Verified:* the default models exist i
 catalog (`pi --list-models anthropic`).
 
 Environment: `HELM_HOME` (state dir), `HELM_SOCKET` (socket path override; macOS limits socket
-paths to 103 bytes), `HELM_ROLE`, `HELM_THREAD_ID`, `HELM_CAPTAIN_ID`, `HELM_TOKEN` (set by
+paths to 103 bytes), `HELM_ROLE`, `HELM_THREAD_ID`, `HELM_AGENT_ID`, `HELM_TOKEN` (set by
 helmd for children), `HELM_PI_BIN`, `HELM_NODE` (Node binary for helmd when started from
 inside Pi).
 
@@ -2393,29 +2397,29 @@ tool, a code-intelligence extension, web access) and MCP servers configured, Hai
 | | lean (`--no-extensions --no-skills --no-mcp --no-prompt-templates`) | user's setup |
 | --- | --- | --- |
 | `pi --mode rpc` answers `get_state` | ~0.2 s | ~0.45 s |
-| first-turn prompt (system prompt + tools), captain | ~7.8k tokens | ~26.4k tokens |
-| first-turn prompt, crew | — | ~22k tokens |
+| first-turn prompt (system prompt + tools), agent | ~7.8k tokens | ~26.4k tokens |
+| first-turn prompt, thread | — | ~22k tokens |
 | interaction with nobody at the keyboard | none | none: only fire-and-forget `setStatus`, `setWidget`, and a `notify` ("MCP server needs sign-in"); no dialogs |
 
 So the user's setup costs about 18k extra prompt tokens per thread: written to the cache once
 per process start (and after the cache expires), read on every turn. On Opus-class models that
 is real money across many threads, and the extra tools (a subagent manager in particular) give
-a captain a way to do work itself instead of delegating.
+an agent a way to do work itself instead of delegating.
 
 *Decided:* children keep the user's setup by default, because that is the product promise (a
-crew thread is a full Pi session with the user's tools, skills, and MCP servers) and nothing
-in it blocked a child. Users who want lean threads set `pi.captainArgs` (captains coordinate
+thread is a full Pi session with the user's tools, skills, and MCP servers) and nothing
+in it blocked a child. Users who want lean threads set `pi.agentArgs` (agents coordinate
 and rarely need the user's coding extensions, e.g. `["--no-extensions", "--no-mcp"]`) or
-`pi.crewArgs`; `pi.extraArgs` also applies to Dispatch. Explicit `-e` paths (Helm's own
+`pi.threadArgs`; `pi.extraArgs` also applies to Dispatch. Explicit `-e` paths (Helm's own
 extension) still load with `--no-extensions`.
 
 *WP9, end-to-end with the tester's setup* (Pi 1.6.0; context-mode, pi-lens, web access, a todo
-extension, MCP servers): a captain and one crew thread on Opus 5.5 did a small task for about
+extension, MCP servers): an agent and one thread on Opus 5.5 did a small task for about
 $0.53 (helm status); nothing in the setup blocked a child. pi-lens left an untracked
-`.pi-lens-probe-home/` folder in the crew worktree and in the project checkout (where the captain
+`.pi-lens-probe-home/` folder in the thread worktree and in the project checkout (where the agent
 ran commands), so user extensions do write in the background. Decided to leave the default
 (children keep the user's setup) and say it in README.md ("Before you start") and the guide
-("What threads can do on your machine"), with `pi.captainArgs` and `pi.crewArgs` as the way to
+("What threads can do on your machine"), with `pi.agentArgs` and `pi.threadArgs` as the way to
 lean threads, together with what is not protected (no sandbox, the socket, orphaned commands of
 a child killed from outside).
 
@@ -2431,7 +2435,7 @@ a child killed from outside).
   in `files` and builds it in `prepack`; Pi's packages are optional peer dependencies, since Pi
   provides them to the extension at runtime and npm would otherwise install all of Pi.
   *Verified:* `npm pack` and `npm install -g --prefix <temp>` give a `helm` that runs `doctor`,
-  Dispatch, and a captain from `dist/`. A first run with an empty `HELM_HOME` creates the
+  Dispatch, and an agent from `dist/`. A first run with an empty `HELM_HOME` creates the
   state directory, starts helmd, and opens Dispatch with the default models.
 - *Verified:* Pi itself is a compiled Bun binary (`process.versions.bun` is set inside
   extensions and `process.execPath` is `pi`), so Dispatch starts helmd with `node` from PATH

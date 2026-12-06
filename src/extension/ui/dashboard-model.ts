@@ -1,5 +1,5 @@
 /**
- * The /helm dashboard and the /thread view as pure functions: rows for agents and their crew,
+ * The /helm dashboard and the /thread view as pure functions: rows for agents and their threads,
  * the detail of one thread (state, last reply, transcript tail), and plain-text versions for
  * RPC hosts and for message `content`.
  */
@@ -71,7 +71,7 @@ export interface DashboardRow {
 	summaryTone: Tone;
 	/** Time since the thread last changed ("" when unknown). */
 	age: string;
-	/** Crew counts for agent rows, e.g. "3 threads · 2 running". */
+	/** Thread counts for agent rows, e.g. "3 threads · 2 running". */
 	counts: string;
 	/** Agent rows: where the project is live, "live: prod https://… · docs https://…" ("" when nowhere). */
 	links?: string;
@@ -92,7 +92,7 @@ function agentThreadOf(c: AgentDigest, threads: Thread[]): Thread | undefined {
 	return threads.find((t) => t.agentId === c.agentId && t.role === "agent");
 }
 
-/** Agents in the order the widget uses (needs you, failing, running, idle), each followed by its crew. */
+/** Agents in the order the widget uses (needs you, failing, running, idle), each followed by its threads. */
 export function buildDashboardRows(agents: AgentDigest[], threads: Thread[], nowMs: number): DashboardRow[] {
 	const live = threads.filter((t) => t.state !== "archived");
 	const sorted = [...agents].sort(

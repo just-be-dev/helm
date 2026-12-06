@@ -94,7 +94,7 @@ function setup(snapshot?: UiSnapshot) {
 }
 
 describe("dashboard component", () => {
-	it("lists captains and crew, shows the selected thread's tail, and fits the width", async () => {
+	it("lists agents and thread, shows the selected thread's tail, and fits the width", async () => {
 		const { dash, screen, settle } = setup();
 		await settle();
 		const out = screen();
@@ -146,7 +146,7 @@ describe("dashboard component", () => {
 		dash.dispose();
 	});
 
-	it("refuses to archive a captain from here, prints a thread with t, closes with escape", async () => {
+	it("refuses to archive an agent from here, prints a thread with t, closes with escape", async () => {
 		const first = setup();
 		await first.settle();
 		first.dash.handleInput("a");

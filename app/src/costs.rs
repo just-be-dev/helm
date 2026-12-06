@@ -313,7 +313,7 @@ pub fn thread_title(t: &UsageByThread) -> String {
     t.name.clone().unwrap_or_else(|| t.thread_id.clone())
 }
 
-/// "agent" for an agent's own thread, else the thread kind ("coding", "simple", "trivial", "crew").
+/// "agent" for an agent's own thread, else the thread kind ("coding", "simple", "trivial", "thread").
 pub fn thread_kind(t: &UsageByThread) -> String {
     if t.role == "agent" { "agent".into() } else { t.kind.clone().unwrap_or_else(|| "thread".into()) }
 }

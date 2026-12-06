@@ -99,7 +99,7 @@ export class FakeAgents {
 
 	info(id: string): AgentInfo {
 		const entry = this.agents.get(id);
-		if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${id} not found`);
+		if (!entry) throw new HelmError(ErrorCode.NotFound, `agent ${id} not found`);
 		return {
 			agent: entry.agent,
 			thread: makeThread(entry.agent),
@@ -130,7 +130,7 @@ export class FakeAgents {
 		});
 		h.register("agent.update", (params) => {
 			const entry = this.agents.get(params.agentId);
-			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such captain");
+			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such agent");
 			this.updates.push(params);
 			const p = params.patch;
 			if (p.name) entry.agent.name = p.name;
@@ -144,7 +144,7 @@ export class FakeAgents {
 		});
 		h.register("agent.archive", (params) => {
 			const entry = this.agents.get(params.agentId);
-			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such captain");
+			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such agent");
 			entry.agent.state = "archived";
 			return { agent: entry.agent };
 		});
@@ -154,8 +154,8 @@ export class FakeAgents {
 			const failFor = this.sendErrorFor.get(params.agentId);
 			if (failFor) throw failFor;
 			const entry = this.agents.get(params.agentId);
-			if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${params.agentId} not found`);
-			if (entry.agent.state !== "active") throw new HelmError(ErrorCode.InvalidState, "captain is archived");
+			if (!entry) throw new HelmError(ErrorCode.NotFound, `agent ${params.agentId} not found`);
+			if (entry.agent.state !== "active") throw new HelmError(ErrorCode.InvalidState, "agent is archived");
 			const messageId = params.messageId ?? `gen-${this.sends.length + 1}`;
 			const result = {
 				agentId: params.agentId,

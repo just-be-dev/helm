@@ -6,7 +6,7 @@
  * configured models in `pi --list-models`, and which classifier credentials exist
  * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), how Workers
  * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
- * profiles exist, each profile's readiness for the configured agent and crew models. With
+ * profiles exist, each profile's readiness for the configured agent and thread models. With
  * helmd running, it also shows how much of each Claude subscription login's allowance is left
  * (`usage.limits`).
  */
@@ -292,7 +292,7 @@ async function authStatus(pi: string, env: NodeJS.ProcessEnv, provider: string):
 /**
  * Per-profile readiness: for each profile (when any besides \`main\` exists), whether its agent
  * directory exists and Pi finds credentials there for the providers of the configured agent and
- * crew models. Reads profiles.json; changes nothing.
+ * thread models. Reads profiles.json; changes nothing.
  */
 export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
 	const paths = cliPaths(io);

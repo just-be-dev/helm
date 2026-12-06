@@ -1,6 +1,6 @@
 /**
  * Helm's background compaction, wired into Pi (see `controller.ts` for how it works). Registered by
- * the agent, crew and Dispatch modules with their role. Settings come from helmd's `config.get`
+ * the agent, thread and Dispatch modules with their role. Settings come from helmd's `config.get`
  * (the `compaction` section of config.json), read on first use and again every few minutes.
  */
 

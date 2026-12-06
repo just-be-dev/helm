@@ -103,7 +103,7 @@ describe("dispatch tool allowlist in the real pi", () => {
 			}),
 		);
 		await child.prompt(
-			`This is a test of the tool setup, not a request for a captain. Step 1: read the file ${join(home, "notes.txt")} with the read tool. Step 2: if a tool named probe_late is available, call it; if bash is available, run "echo hi" with it. Then say which tools worked.`,
+			`This is a test of the tool setup, not a request for an agent. Step 1: read the file ${join(home, "notes.txt")} with the read tool. Step 2: if a tool named probe_late is available, call it; if bash is available, run "echo hi" with it. Then say which tools worked.`,
 		);
 		await settled;
 		const requests = readFileSync(join(home, "requests.jsonl"), "utf8")

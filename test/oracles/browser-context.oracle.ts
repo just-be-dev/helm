@@ -183,7 +183,7 @@ oracleProperty({
 	id: "browser-context-round-trip",
 	law: {
 		statement:
-			"For every typed text, URL and up to three captain hints, splitBrowserContext(composeMessage(page, text)) reads back the trimmed text, the URL, and each hint's agentId, name and why unchanged, in order.",
+			"For every typed text, URL and up to three agent hints, splitBrowserContext(composeMessage(page, text)) reads back the trimmed text, the URL, and each hint's agentId, name and why unchanged, in order.",
 		authority:
 			'src/browser/context-block.ts module doc (the router splits the block off and gives the hint to the classifier); DESIGN.md "Browser extension"',
 		limits:

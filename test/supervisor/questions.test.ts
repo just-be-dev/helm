@@ -1,6 +1,6 @@
 /**
- * Open questions (DESIGN.md "Open questions"): an agent reply that defers to crew opens the user's
- * message; the turn that reads the crew's report answers it and reaches Dispatch; unrelated report
+ * Open questions (DESIGN.md "Open questions"): an agent reply that defers to threads opens the user's
+ * message; the turn that reads the thread's report answers it and reaches Dispatch; unrelated report
  * turns stay hidden; questions close when superseded or stale; `agent.answer` answers explicitly.
  */
 
@@ -28,7 +28,7 @@ describe("open questions", () => {
 		cleanup();
 	});
 
-	/** An agent "Board" whose turns `agentTurn` answers; its crew answer "found it". */
+	/** An agent "Board" whose turns `agentTurn` answers; its threads answer "found it". */
 	const start = async (agentTurn: AgentTurn) => {
 		let agent: HelmClient | undefined;
 		const world = new FakePiWorld({
@@ -54,7 +54,7 @@ describe("open questions", () => {
 		const h = await start(async ({ text }, agent) => {
 			if (isUser(text)) {
 				await startThread(agent);
-				return "Checking with a crew thread.";
+				return "Checking with a thread.";
 			}
 			if (isReport(text)) return "The number is 42.";
 			return "noted";
@@ -70,7 +70,7 @@ describe("open questions", () => {
 		assert.equal(answer.inReplyToUser, false);
 		assert.equal(answer.text, "The number is 42.");
 		assert.equal(answer.question?.messageId, sent.messageId);
-		assert.equal(answer.question?.ack, "Checking with a crew thread.");
+		assert.equal(answer.question?.ack, "Checking with a thread.");
 		assert.deepEqual(h.supervisor.questions.list("board"), []);
 
 		// Dispatch shows the answer (before this change it dropped every report turn).
@@ -95,7 +95,7 @@ describe("open questions", () => {
 		await h.client.request("agent.send", { agentId: "board", text: "USER: start the lookup" });
 		await h.event("agent.reply", (e) => e.question?.status === "answered");
 		const before = h.eventsOf("agent.reply").length;
-		// The user writes to the crew thread directly: its report wakes the agent again.
+		// The user writes to the thread directly: its report wakes the agent again.
 		await h.client.request("thread.send", { threadId: "board-1", text: "again please" });
 		await waitFor(() => h.eventsOf("agent.reply").length > before);
 		const last = h.eventsOf("agent.reply").at(-1);
@@ -122,13 +122,13 @@ describe("open questions", () => {
 		const answer = await h.event("agent.reply", (e) => e.question?.status === "answered");
 		assert.equal(answer.question?.messageId, sent.messageId);
 		assert.equal(answer.text, "Here it is: 42.");
-		// The middle turn (it messaged crew again) carried no question and stayed hidden.
+		// The middle turn (it messaged thread again) carried no question and stayed hidden.
 		const middle = h.eventsOf("agent.reply").find((e) => e.text === "Asked for more.");
 		assert.ok(middle);
 		assert.equal(middle.question, undefined);
 	});
 
-	it("a newer message answered directly supersedes an open question whose crew is done", async () => {
+	it("a newer message answered directly supersedes an open question whose thread is done", async () => {
 		const h = await start(async ({ text }, agent) => {
 			if (text.includes("USER: first")) {
 				await startThread(agent);
@@ -167,7 +167,7 @@ describe("open questions", () => {
 		assert.equal(closed.threadId, "board-agent");
 	});
 
-	it("agent.answer answers an open question explicitly; only the captain may", async () => {
+	it("agent.answer answers an open question explicitly; only the agent may", async () => {
 		const h = await start(async ({ text }, agent) => {
 			if (isUser(text)) {
 				await startThread(agent);

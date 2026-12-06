@@ -104,7 +104,7 @@ describe("supervisor: artifact comments", () => {
 		);
 	});
 
-	it("sends the drafts to the publishing crew thread and marks them sent", async () => {
+	it("sends the drafts to the publishing thread and marks them sent", async () => {
 		const { h, world, threadId: workThreadId } = await setup();
 		const base = { agentId: "board", id: "plan" };
 		await h.client.request("artifact.saveComment", {
@@ -147,7 +147,7 @@ describe("supervisor: artifact comments", () => {
 		);
 	});
 
-	it("falls back to the captain when the publishing thread is archived", async () => {
+	it("falls back to the agent when the publishing thread is archived", async () => {
 		const { h, threadId: workThreadId } = await setup();
 		const base = { agentId: "board", id: "plan" };
 		await h.client.request("thread.archive", { threadId: workThreadId });
@@ -198,7 +198,7 @@ describe("supervisor: artifact comments", () => {
 			(e) => code(e) === ErrorCode.Forbidden,
 			"the user's views ask; agents answer",
 		);
-		// The agent's tool, on the crew thread's own connection: tool → helmd → comments.json → event.
+		// The agent's tool, on the thread's own connection: tool → helmd → comments.json → event.
 		const tool = artifactReply({ client: async () => workThread });
 		const answered = await tool.execute(
 			"call-1",

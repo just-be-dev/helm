@@ -46,7 +46,7 @@ pub struct Call {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    /// What a person (or, in a crew thread, its agent) said.
+    /// What a person (or, in a thread, its agent) said.
     User {
         key: String,
         text: String,

@@ -92,7 +92,7 @@ describe("digest.done", () => {
 		assert.equal(cleared.digest.done.length, 0);
 	});
 
-	it("only the captain itself or the user writes it", async () => {
+	it("only the agent itself or the user writes it", async () => {
 		const agent = await start();
 		const byUser = await h!.client.request("digest.done", { agentId: "board", add: { text: "From the user" } });
 		assert.equal(byUser.digest.done[0]?.text, "From the user");

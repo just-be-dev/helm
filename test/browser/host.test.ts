@@ -223,7 +223,7 @@ describe("native host bridge to helmd", () => {
 				"",
 				"[browser] Sent from the Helm browser extension, about this page:",
 				"- URL: http://localhost:5173/",
-				`- Matched captain (hint): Site [site], by dev server cwd ${join(projectDir, "web")} (port 5173)`,
+				`- Matched agent (hint): Site [site], by dev server cwd ${join(projectDir, "web")} (port 5173)`,
 			].join("\n");
 			const sentFrame = await host.call("send", { text });
 			assert.equal(sentFrame.error, undefined, JSON.stringify(sentFrame.error));

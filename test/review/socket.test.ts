@@ -1,5 +1,5 @@
 /**
- * Independent review (WP8): the helmd socket, hello/authorization, scoping of agent and crew
+ * Independent review (WP8): the helmd socket, hello/authorization, scoping of agent and threads
  * connections, the pid lock, and file modes.
  *
  * Tests marked FIXED are regression tests for the review findings (they failed before the fix).
@@ -214,7 +214,7 @@ describe("review: socket skeleton", () => {
 		await raw(s, [hello("cli", {}, 1), { jsonrpc: "2.0", method: "shutdown" }, req(2, "status")], 2);
 	});
 
-	it("SOUND: captain/crew roles need a valid token for that thread", async () => {
+	it("SOUND: agent/thread roles need a valid token for that thread", async () => {
 		daemon = await start();
 		const s = daemon.paths.socket;
 		const rs = await raw(
@@ -234,14 +234,14 @@ describe("review: socket skeleton", () => {
 		for (const r of rs) assert.equal(codeOf(r), want(r), JSON.stringify(r));
 	});
 
-	it("SOUND: METHOD_ROLES has an entry for every method; crew may not call user-only methods", () => {
+	it("SOUND: METHOD_ROLES has an entry for every method; thread may not call user-only methods", () => {
 		for (const m of HELM_METHODS) assert.ok(Array.isArray(METHOD_ROLES[m]) && METHOD_ROLES[m].length > 0, m);
 		for (const m of ["shutdown", "agent.create", "agent.delete", "agent.send", "thread.release", "routing.log"])
 			assert.ok(!METHOD_ROLES[m as keyof typeof METHOD_ROLES].includes("thread"), m);
 	});
 });
 
-describe("review: scoping of captain and crew connections", () => {
+describe("review: scoping of agent and thread connections", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -268,7 +268,7 @@ describe("review: scoping of captain and crew connections", () => {
 	const forbidden = (p: Promise<unknown>) =>
 		assert.rejects(p, (e: HelmError) => e.code === ErrorCode.Forbidden || e.code === ErrorCode.NotFound);
 
-	it("SOUND: a crew connection cannot act on other threads or captains", async () => {
+	it("SOUND: a thread connection cannot act on other threads or agents", async () => {
 		h = await boot(home);
 		const { a, b } = await twoAgents(h);
 		const workThread = await h.child("thread", a.id);
@@ -285,7 +285,7 @@ describe("review: scoping of captain and crew connections", () => {
 		// report titles cannot escape the reports dir
 		const { path } = await workThread.request("thread.report", { title: "../../../../etc/evil", body: "b" });
 		assert.ok(path.startsWith(`${h.ctx.store.agentPaths("board").reports}/`), path);
-		// events are scoped to the crew's agent
+		// events are scoped to the thread's agent
 		const seen: string[] = [];
 		await workThread.subscribe({ sinceSeq: 0 }, (e) => {
 			if (e.agentId) seen.push(e.agentId);
@@ -294,7 +294,7 @@ describe("review: scoping of captain and crew connections", () => {
 		assert.ok(!seen.includes("warp"));
 	});
 
-	it("SOUND: a captain connection cannot act on another captain's threads", async () => {
+	it("SOUND: an agent connection cannot act on another agent's threads", async () => {
 		h = await boot(home);
 		const { b } = await twoAgents(h);
 		const cap = await h.child("agent", "board-agent");
@@ -326,15 +326,18 @@ describe("review: scoping of captain and crew connections", () => {
 	});
 
 	// FIXED (review finding #4, low): `status` returned every agent's digest entry (name,
-	// headline, needs-you items) to crew connections, which may only read their own agent.
-	// Agents still see all (their captain_list/captain_digest tools read other agents).
-	it("FIXED: status from a crew connection does not reveal other captains; a captain's does", async () => {
+	// headline, needs-you items) to thread connections, which may only read their own agent.
+	// Agents still see all (their agent_list/agent_digest tools read other agents).
+	it("FIXED: status from a thread connection does not reveal other agents; an agent's does", async () => {
 		h = await boot(home);
 		const { a } = await twoAgents(h);
 		await h.client.request("digest.set", { agentId: "warp", digest: { headline: "warp secret headline" } } as never);
 		const workThread = await h.child("thread", a.id);
 		const status = await workThread.request("status", {});
-		assert.ok(!JSON.stringify(status).includes("warp"), `crew sees: ${status.agents.map((c) => c.agentId).join(", ")}`);
+		assert.ok(
+			!JSON.stringify(status).includes("warp"),
+			`thread sees: ${status.agents.map((c) => c.agentId).join(", ")}`,
+		);
 		assert.deepEqual(
 			status.agents.map((c) => c.agentId),
 			["board"],
@@ -347,23 +350,23 @@ describe("review: scoping of captain and crew connections", () => {
 	// Supervisor.forget) did not drop connections already authenticated with it. A `helm open`
 	// session of a deleted agent stayed connected as agentId "board"; a new agent with the
 	// same name gets the same id, and the old session then acted as the new agent.
-	it("FIXED: a captain connection does not survive the deletion of its captain", async () => {
+	it("FIXED: an agent connection does not survive the deletion of its agent", async () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "old" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const old = await h.child("agent", "board-agent");
 		await h.client.request("agent.delete", { agentId: "board" });
-		await h.client.request("agent.create", { id: "board", name: "Board", purpose: "a different captain" });
+		await h.client.request("agent.create", { id: "board", name: "Board", purpose: "a different agent" });
 		// the connection itself is gone, whatever it asks
 		await assert.rejects(old.request("status", {}));
 		await assert.rejects(
-			old.request("digest.set", { digest: { headline: "written by the deleted captain's session" } } as never),
-			"the deleted captain's connection must not act on the new captain",
+			old.request("digest.set", { digest: { headline: "written by the deleted agent's session" } } as never),
+			"the deleted agent's connection must not act on the new agent",
 		);
-		assert.equal(h.ctx.store.getDigest("board").headline === "written by the deleted captain's session", false);
+		assert.equal(h.ctx.store.getDigest("board").headline === "written by the deleted agent's session", false);
 	});
 
-	it("FIXED: archiving a crew thread closes its connection; other connections stay", async () => {
+	it("FIXED: archiving a thread closes its connection; other connections stay", async () => {
 		h = await boot(home);
 		const { a } = await twoAgents(h);
 		const workThread = await h.child("thread", a.id);

@@ -19,11 +19,11 @@
 				<button id="pick" type="button" title="Point at elements on the page">⌖ Pick elements</button>
 				<label title="Attach a screenshot of the visible tab"><input id="opt-screenshot" type="checkbox" /> Screenshot</label>
 				<label title="Attach the page's recent console errors"><input id="opt-console" type="checkbox" checked /> Console errors</label>
-				<label title="Add the picked elements and the viewport (the URL, title and matched captain always go, for routing)"><input id="opt-context" type="checkbox" checked /> Page context</label>
+				<label title="Add the picked elements and the viewport (the URL, title and matched agent always go, for routing)"><input id="opt-context" type="checkbox" checked /> Page context</label>
 			</div>
 			<div id="attachments"></div>
 			<div class="input-wrap">
-				<div id="mentions" class="mentions" role="listbox" aria-label="Captains" hidden></div>
+				<div id="mentions" class="mentions" role="listbox" aria-label="Agents" hidden></div>
 				<textarea
 					id="input"
 					rows="3"
@@ -31,7 +31,7 @@
 					aria-autocomplete="list"
 					aria-controls="mentions"
 					aria-expanded="false"
-					placeholder="What should change on this page? @ addresses a captain; otherwise Dispatch routes it. ↵ sends, ⇧↵ new line."
+					placeholder="What should change on this page? @ addresses an agent; otherwise Dispatch routes it. ↵ sends, ⇧↵ new line."
 				></textarea>
 			</div>
 			<div class="row end">

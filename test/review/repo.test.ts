@@ -37,9 +37,9 @@ describe("review: user's git repositories", () => {
 	const idle = async (threadId: string) => waitFor(() => h?.supervisor.thread(threadId).state === "idle", 5000);
 
 	// Finding #1 (high), fixed: an agent without a projectDir that passes `cwd` = a git
-	// repository (as its prompt tells it to) used to put the crew straight into the user's
+	// repository (as its prompt tells it to) used to put the thread straight into the user's
 	// checkout. Now the thread gets its own worktree of that repository.
-	it("a cwd in a git repository gets a worktree even when the captain has no project", async () => {
+	it("a cwd in a git repository gets a worktree even when the agent has no project", async () => {
 		const repo = makeRepo(join(home, "userrepo"), { "README.md": "hi\n", "pkg/x.ts": "x\n" });
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
@@ -77,7 +77,7 @@ describe("review: user's git repositories", () => {
 		const { thread } = await h.client.request("thread.start", { agentId: "alpha", name: "X", task: "t", cwd: repoB });
 		await idle(thread.id);
 		assert.equal(thread.worktree?.repo, repoB);
-		assert.ok(!inside(thread.cwd, repoB), `crew cwd ${thread.cwd} is the user's checkout of ${repoB}`);
+		assert.ok(!inside(thread.cwd, repoB), `thread cwd ${thread.cwd} is the user's checkout of ${repoB}`);
 		assert.equal(git(repoB, "branch", "--show-current"), "main");
 	});
 
@@ -93,7 +93,7 @@ describe("review: user's git repositories", () => {
 		await idle(thread.id);
 		assert.ok(thread.worktree);
 		assert.equal(thread.worktree.baseBranch, "main", "starts from the branch of the checkout cwd names");
-		assert.ok(!inside(thread.cwd, repo), `crew cwd ${thread.cwd} is the user's main checkout ${repo}`);
+		assert.ok(!inside(thread.cwd, repo), `thread cwd ${thread.cwd} is the user's main checkout ${repo}`);
 	});
 
 	// Finding #5 (low/medium), fixed: baseBranch was the last positional argument of `git worktree
@@ -126,7 +126,7 @@ describe("review: user's git repositories", () => {
 	// Finding #4 (medium), fixed: numbering restarts when an agent is deleted and recreated with
 	// the same name, so a scratch dir `<slug>-<n>` could be the old agent's git worktree. Now a
 	// agent id whose worktrees directory remains is not reused, and a scratch dir is always new.
-	it("does not reuse a deleted captain's worktrees: new id, and scratch dirs are always new", async () => {
+	it("does not reuse a deleted agent's worktrees: new id, and scratch dirs are always new", async () => {
 		const repo = makeRepo(join(home, "proj"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
@@ -166,7 +166,7 @@ describe("review: user's git repositories", () => {
 	});
 
 	// Finding #3 (medium), fixed: agent.delete removeWorktrees used --force and destroyed
-	// uncommitted and untracked crew work. Now dirty worktrees are kept and reported.
+	// uncommitted and untracked thread work. Now dirty worktrees are kept and reported.
 	it("agent.delete removeWorktrees removes clean worktrees and keeps (and reports) dirty ones", async () => {
 		const repo = makeRepo(join(home, "proj"));
 		h = await boot(home);
@@ -180,12 +180,12 @@ describe("review: user's git repositories", () => {
 		writeFileSync(join(wt, "new-module.ts"), "export const x = 1;\n");
 		const result = await h.client.request("agent.delete", { agentId: "board", removeWorktrees: true });
 		assert.deepEqual(result.keptWorktrees, [wt]);
-		assert.ok(existsSync(join(wt, "new-module.ts")), "untracked crew work survives");
+		assert.ok(existsSync(join(wt, "new-module.ts")), "untracked thread work survives");
 		assert.equal(existsSync(clean.thread.worktree?.path ?? ""), false, "clean worktree removed");
 		assert.match(git(repo, "branch", "--list", "helm/board/done"), /done/, "branch kept");
 	});
 
-	// Finding #7 (low), fixed: a bare repository as projectDir put crew inside the git directory.
+	// Finding #7 (low), fixed: a bare repository as projectDir put thread inside the git directory.
 	it("rejects a bare repository or a .git directory as projectDir or cwd", async () => {
 		const src = makeRepo(join(home, "src"));
 		const bare = join(home, "bare.git");
@@ -246,7 +246,7 @@ describe("review: user's git repositories", () => {
 
 	// SOUND: hostile thread names never escape worktrees/<agent>/ and never make a branch or
 	// path git could read as an option.
-	it("SOUND: hostile thread names stay inside worktrees/<captain> and under helm/<captain>/", async () => {
+	it("SOUND: hostile thread names stay inside worktrees/<agent> and under helm/<agent>/", async () => {
 		const repo = makeRepo(join(home, "proj"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
@@ -285,7 +285,7 @@ describe("review: user's git repositories", () => {
 		assert.notEqual(p.thread.worktree?.path, q.thread.worktree?.path);
 		assert.notEqual(p.thread.worktree?.branch, q.thread.worktree?.branch);
 		for (const t of [thread, p.thread, q.thread]) await idle(t.id);
-		// Agent "other" may not archive (and remove the worktree of) board's crew.
+		// Agent "other" may not archive (and remove the worktree of) board's thread.
 		const other = await h.child("agent", "other-agent");
 		await assert.rejects(
 			other.request("thread.archive", { threadId: p.thread.id, removeWorktree: true }),

@@ -103,7 +103,7 @@ const time = (entry: EntryLike | undefined): number | undefined => {
 
 /**
  * Real tokens per estimated token, measured on this history. The characters / 4 estimate runs low
- * on code and tool output (about 1.65× on Helm's crew sessions: the planner kept ~25k estimated,
+ * on code and tool output (about 1.65× on Helm's thread sessions: the planner kept ~25k estimated,
  * ~43k real, where 20k was configured), so the planner scales its estimate by what the provider
  * reported: between two assistant calls the prompt grows by what came in between (the first
  * call's answer, tool results, user messages). Pairs that straddle the base compaction (kept

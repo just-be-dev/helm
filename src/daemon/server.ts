@@ -2,7 +2,7 @@
  * The helmd socket server: newline-delimited JSON-RPC 2.0 over a Unix socket.
  *
  * Per connection: the first request must be `hello` (role, protocol version, and for agent
- * and crew children the thread id and token). Every later request is checked against
+ * and thread children the thread id and token). Every later request is checked against
  * METHOD_ROLES and dispatched through the HandlerRegistry. Requests on one connection run
  * concurrently; responses carry the request id.
  */

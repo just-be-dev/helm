@@ -1,6 +1,6 @@
 /**
  * helmd plugin: searchable history (docs/design/history.md). Keeps `$HELM_HOME/history.db`, a
- * full-text index of every agent's and crew thread's session file, and answers
+ * full-text index of every agent's and thread's session file, and answers
  * `history.search`, `history.read`, `history.stats` and `history.rebuild`.
  *
  * Indexing runs a few seconds after a turn settles, every few minutes, and as a backfill at
@@ -75,12 +75,12 @@ function searchScope(ctx: DaemonContext, conn: ConnectionInfo, agentId: unknown)
 	if (agentId !== undefined && typeof agentId !== "string") throw invalidParams("agentId must be a string");
 	if (conn.role === "thread") {
 		if (agentId !== undefined && agentId !== conn.agentId)
-			throw forbidden("a crew thread searches only its own captain's history");
+			throw forbidden("a thread searches only its own agent's history");
 		return [conn.agentId ?? ""];
 	}
 	if (conn.role === "agent" && agentId === undefined) return [conn.agentId ?? ""];
 	if (agentId === undefined || agentId === "all") return undefined;
-	if (!ctx.store.getAgent(agentId)) throw notFound(`captain ${agentId}`);
+	if (!ctx.store.getAgent(agentId)) throw notFound(`agent ${agentId}`);
 	return [agentId];
 }
 
@@ -244,7 +244,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 			const source = thread ? { agentId: thread.agentId, path: thread.sessionFile } : index.sourceOf(threadId);
 			if (!source) throw notFound(`thread ${threadId}`);
 			if (h.conn.role === "thread" && source.agentId !== h.conn.agentId)
-				throw forbidden("a crew thread reads only its own captain's history");
+				throw forbidden("a thread reads only its own agent's history");
 			const read = readTranscript(source.path, { around: { entryId, before, after }, maxItemChars: maxChars });
 			if (read.items.length === 0) throw notFound(`entry ${entryId} in ${threadId}`);
 			const items = read.items.map((item) => {

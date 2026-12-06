@@ -23,7 +23,7 @@ function ev<T extends HelmEvent["type"]>(type: T, seq: number, fields: Record<st
 }
 
 describe("ui state reducer", () => {
-	it("takes the picture from status, drops archived captains, and reads widgetLines", () => {
+	it("takes the picture from status, drops archived agents, and reads widgetLines", () => {
 		const s = base();
 		assert.equal(s.connection, "live");
 		assert.equal(s.baseSeq, 10);
@@ -77,7 +77,7 @@ describe("ui state reducer", () => {
 		assert.equal(s.lastSeq, 12);
 	});
 
-	it("tracks the captain's own thread state", () => {
+	it("tracks the agent's own thread state", () => {
 		const s = applyEvent(
 			base(),
 			ev("thread.state", 11, {
@@ -91,7 +91,7 @@ describe("ui state reducer", () => {
 		assert.equal(s.agents.find((c) => c.agentId === "board")?.agentThreadState, "error");
 	});
 
-	it("tracks a captain waiting for the network, and clears it when the captain runs again", () => {
+	it("tracks an agent waiting for the network, and clears it when the agent runs again", () => {
 		const waiting = applyEvent(
 			base(),
 			ev("thread.state", 11, {
@@ -138,7 +138,7 @@ describe("ui state reducer", () => {
 		assert.equal(totals(r.snapshot).needsYou, 2);
 	});
 
-	it("asks for a resync on an event for a captain it has not seen, without failing", () => {
+	it("asks for a resync on an event for an agent it has not seen, without failing", () => {
 		const r = applyEvent(
 			base(),
 			ev("digest.changed", 11, { agentId: "newcomer", digest: digest("hi"), needsYouChanged: false }),
@@ -152,7 +152,7 @@ describe("ui state reducer", () => {
 		assert.equal(t.resync, true);
 	});
 
-	it("resyncs on captain lifecycle changes and daemon restarts, applies renames directly", () => {
+	it("resyncs on agent lifecycle changes and daemon restarts, applies renames directly", () => {
 		const renamed = { id: "warp", name: "Warp", alias: "w" };
 		const r = applyEvent(base(), ev("agent.changed", 11, { agentId: "warp", change: "updated", agent: renamed }));
 		assert.equal(r.resync, false);

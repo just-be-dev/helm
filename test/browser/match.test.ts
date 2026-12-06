@@ -1,4 +1,4 @@
-/** Tab → agent matching: deployments, crew worktrees, project dirs, monorepo parents. */
+/** Tab → agent matching: deployments, thread worktrees, project dirs, monorepo parents. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -105,7 +105,7 @@ describe("matchTab", () => {
 		assert.equal(r.reason, "projectParent");
 	});
 
-	it("a dev server in a crew worktree belongs to that captain", () => {
+	it("a dev server in a thread worktree belongs to that agent", () => {
 		const r = matchTab({
 			url: "http://localhost:5173/",
 			agents,

@@ -69,7 +69,7 @@ describe("Dispatch host with the real pi", () => {
 		assert.equal(command.disposition, "handled", "a Dispatch command runs without a model turn");
 
 		const sent = await client.request("dispatch.send", { text: "Reply with exactly the word: ready" });
-		assert.equal(sent.disposition, "started", "no captains: the message escalates to the Dispatch model");
+		assert.equal(sent.disposition, "started", "no agents: the message escalates to the Dispatch model");
 		const busyAt = await waitFor(() => {
 			const i = events.findIndex((e) => e.type === "state" && e.state.busy);
 			return i >= 0 ? i + 1 : undefined;

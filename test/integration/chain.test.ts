@@ -78,7 +78,7 @@ const REPORT = "[helm] Thread report";
 /** Generous: a wait ends as soon as its event arrives; this only bounds a failure under load. */
 const WAIT_MS = 10_000;
 
-describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
+describe("chain: Dispatch → helmd → agent → thread (only Pi faked)", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness;
@@ -209,7 +209,7 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 
 	/**
 	 * Scenario 1, shared by the follow-up: an unaddressed message → classifier → agent starts a
-	 * thread → the crew's report → the agent asks the user (a needs-you item and a question).
+	 * thread → the thread's report → the agent asks the user (a needs-you item and a question).
 	 */
 	async function classifierRouteToNeedsYou(): Promise<{
 		messageId: string;
@@ -267,14 +267,14 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 		return { messageId, itemId, threadId: workThreadId, reportReplySeq: reportReply.seq };
 	}
 
-	it("classifier route: agent starts crew, thread reports, agent asks the user", async () => {
+	it("classifier route: agent starts thread, thread reports, agent asks the user", async () => {
 		const { messageId, itemId, threadId: workThreadId } = await classifierRouteToNeedsYou();
 
 		// The real modules ran against the real helmd.
 		const agentProc = [...processes.values()].find((p) => p.role === "agent");
 		assert.match(agentProc?.sections.helm_agent ?? "", /The board web app/u, "agent prompt from helmd's self");
 		const threadReceived = receivedBy(workThreadId);
-		assert.equal(threadReceived.length, 1, "the crew got its task once");
+		assert.equal(threadReceived.length, 1, "the thread got its task once");
 		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
 		assert.equal(reports.length, 1);
 		assert.match(
@@ -310,7 +310,7 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 		assert.equal(dispatch.state.lastSpeaker?.agentId, "board");
 		assert.equal(dispatch.state.lastSpeaker?.asked, true);
 
-		// helmd: the widget's data (digest.get, status) carries the needs-you item; the crew is idle.
+		// helmd: the widget's data (digest.get, status) carries the needs-you item; the thread is idle.
 		const client = await helm.client();
 		const digest = await client.request("digest.get", {});
 		const board = digest.agents.find((c) => c.agentId === "board");
@@ -385,7 +385,7 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 		);
 	});
 
-	it("crew asks: ask_agent leaves the thread needs_input, the agent answers with thread_send", async () => {
+	it("thread asks: ask_agent leaves the thread needs_input, the agent answers with thread_send", async () => {
 		let workThreadId = "";
 		const question = "Delete the flaky login test, or fix the fixture's race?";
 		agentTurn = async (text, p) => {
@@ -400,7 +400,7 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 			}
 			if (text.startsWith(REPORT) && text.includes("Question:")) {
 				await p.tool("thread_send", { threadId: workThreadId, message: "Fix the fixture's race; keep the test." });
-				return "Told the crew to fix the fixture.";
+				return "Told the thread to fix the fixture.";
 			}
 			if (text.startsWith(REPORT) && text.includes("Fixed the fixture's race")) return "The login flake is fixed.";
 			return "Noted.";
@@ -442,7 +442,7 @@ describe("chain: Dispatch → helmd → agent → crew (only Pi faked)", () => {
 		assert.match(reports[0] ?? "", /needs input/u);
 		assert.ok(reports[0]?.includes(`Question: ${question}`), reports[0]);
 		const done = await eventAfter(rerun.seq, "thread.state", (e) => e.threadId === workThreadId && e.state === "idle");
-		// The crew's second report wakes the agent once more: wait for that turn to settle.
+		// The thread's second report wakes the agent once more: wait for that turn to settle.
 		const lastReply = await eventAfter(before, "agent.reply", (e) => e.text === "The login flake is fixed.");
 		assert.ok(lastReply.seq > done.seq);
 		await dispatchAt(lastReply.seq);

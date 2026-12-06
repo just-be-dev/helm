@@ -84,7 +84,7 @@ describe("work log: extraction", () => {
 		]);
 	});
 
-	it("turns user messages, replies, crew starts, reports, errors and digest changes into entries", () => {
+	it("turns user messages, replies, thread starts, reports, errors and digest changes into entries", () => {
 		const threads = new Map([["board-3", workThread("board-3", "Goal: fix the flaky checkout test.")]]);
 		const x = new WorkLogExtractor((id) => threads.get(id));
 		const all: WorkLogEntry[] = [];
@@ -117,7 +117,7 @@ describe("work log: extraction", () => {
 			agentId: "board",
 			threadId: "board-agent",
 			role: "agent",
-			text: "not logged: the captain's reply comes as agent.reply",
+			text: "not logged: the agent's reply comes as agent.reply",
 			aborted: false,
 			usage: emptyUsage(),
 		});
@@ -190,7 +190,7 @@ describe("work log: extraction", () => {
 		assert.equal(byId.get("e10")?.outcome, "archived");
 	});
 
-	it("does not log an unchanged digest again, also when the captain rewrote it without ids", () => {
+	it("does not log an unchanged digest again, also when the agent rewrote it without ids", () => {
 		const x = new WorkLogExtractor(() => undefined);
 		const digest = (ids: string) => ({
 			headline: "h",
@@ -359,8 +359,8 @@ describe("work summary: commits and statuses from facts", () => {
 		assert.deepEqual(check(workEntry("in_progress"), facts("archived")), ["done", "merged 9a134ec"]);
 		assert.deepEqual(check(workEntry("in_progress", { commits: [] }), facts(undefined)), ["done", "threads closed"]);
 		assert.deepEqual(check(workEntry("abandoned"), facts("archived")), ["abandoned", "thread running"]);
-		assert.deepEqual(check(workEntry("done"), facts("running")), ["in_progress", "crew running"]);
-		assert.deepEqual(check(workEntry("done"), facts("idle", [], true)), ["in_progress", "crew running"]);
+		assert.deepEqual(check(workEntry("done"), facts("running")), ["in_progress", "thread running"]);
+		assert.deepEqual(check(workEntry("done"), facts("idle", [], true)), ["in_progress", "thread running"]);
 		// An open needs-you item wins, matched by id or (ids change on a digest rewrite) by text.
 		assert.deepEqual(check(workEntry("in_progress"), facts("running", [{ id: "n1", text: "x" }])), [
 			"waiting",
@@ -370,8 +370,8 @@ describe("work summary: commits and statuses from facts", () => {
 			"waiting",
 			"needs your answer",
 		]);
-		assert.deepEqual(check(workEntry("in_progress"), facts("idle")), ["waiting", "crew idle"]);
-		assert.deepEqual(check(workEntry("in_progress"), facts("error")), ["waiting", "crew stopped with an error"]);
+		assert.deepEqual(check(workEntry("in_progress"), facts("idle")), ["waiting", "thread idle"]);
+		assert.deepEqual(check(workEntry("in_progress"), facts("error")), ["waiting", "thread stopped with an error"]);
 		// Only needs-you items, all answered: decided.
 		assert.deepEqual(check(workEntry("waiting", { threadIds: [] }), facts(undefined)), ["done", "decided"]);
 		// No facts: the model's word stands.
@@ -587,7 +587,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		return h;
 	}
 
-	it("logs, summarises after the captain's turn, holds further runs for the interval, and forces on demand", async () => {
+	it("logs, summarises after the agent's turn, holds further runs for the interval, and forces on demand", async () => {
 		const h = await bootBoard();
 		await waitFor(() => calls.length === 1);
 		await work!.idle("board");
@@ -660,7 +660,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.equal(ok.summary?.entries[0]?.title, "Work 1");
 	});
 
-	it("lets the user's clients and the captain itself read, not other captains or crew", async () => {
+	it("lets the user's clients and the agent itself read, not other agents or thread", async () => {
 		assert.deepEqual([...METHOD_ROLES["work.recent"]].sort(), ["agent", "cli", "dispatch"]);
 		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["agent", "cli", "dispatch"]);
 		const h = await bootBoard();
@@ -682,7 +682,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		await assert.rejects(h.client.request("work.recent", {}), isCode(ErrorCode.InvalidParams));
 	});
 
-	it("backfills a captain without a log from events.jsonl on start", async () => {
+	it("backfills an agent without a log from events.jsonl on start", async () => {
 		let first = await bootBoard();
 		await first.client.request("thread.start", {
 			agentId: "board",
@@ -789,7 +789,7 @@ describe("work.recent / work.summarize in helmd", () => {
 });
 
 describe("work summary: the Pi child", () => {
-	it("keeps extensions on, so extension-provided models resolve like in crew children", async () => {
+	it("keeps extensions on, so extension-provided models resolve like in thread children", async () => {
 		const world = new FakePiWorld({ respond: () => '{"entries":[]}' });
 		const runner = piModelRunner(world.factory, { command: "pi", extraArgs: ["--no-mcp"] });
 		const answer = await runner(

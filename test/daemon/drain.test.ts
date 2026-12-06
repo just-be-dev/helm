@@ -62,7 +62,7 @@ describe("draining restart (supervisor)", () => {
 			"helmd restarting in 5m (draining 1 thread)",
 		);
 
-		// A message to an idle agent waits (on disk), and so does a crew report's agent wake.
+		// A message to an idle agent waits (on disk), and so does a thread report's agent wake.
 		const sent = await h.client.request("agent.send", { agentId: "mob", text: "later" });
 		assert.equal(sent.delivery, "waiting");
 		const onDisk = loadPending(new HelmStore(h.daemon.paths), "mob", "mob-agent");

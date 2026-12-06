@@ -16,7 +16,7 @@ export interface HelmExtension {
 	/**
 	 * The shared helmd client, connected on first use (never during the extension factory: Pi may
 	 * load extensions without starting a session). Dispatch starts helmd if needed; agent and
-	 * crew children connect to the helmd that started them.
+	 * thread children connect to the helmd that started them.
 	 */
 	client(): Promise<HelmClient>;
 	/** Register cleanup for `session_shutdown` (the entry closes the client after these run). */

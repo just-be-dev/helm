@@ -1,6 +1,6 @@
 /**
  * Live check of Helm's background compaction against the real `pi` (not part of `mise run check`;
- * run with `mise run test:live`). A crew child (HELM_ROLE=crew, the Helm extension with -e) against
+ * run with `mise run test:live`). A thread child (HELM_ROLE=thread, the Helm extension with -e) against
  * a helmd with test handlers and anthropic/claude-haiku-4-5 as both the session's and the summary's
  * model. Thresholds of 1 token so every boundary qualifies; runs of about 6k tokens of filler; 18k
  * kept verbatim. Up to nine short runs and a few summary calls (well under a dollar); about three minutes.

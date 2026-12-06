@@ -149,7 +149,7 @@ describe("context block", () => {
 		],
 	};
 
-	it("is compact and has everything Dispatch and the captain need", () => {
+	it("is compact and has everything Dispatch and the agent need", () => {
 		const block = formatContextBlock(ctx);
 		const lines = block.split("\n");
 		assert.deepEqual(lines.slice(0, 6), [
@@ -157,8 +157,8 @@ describe("context block", () => {
 			"- URL: http://localhost:5173/settings",
 			"- Origin: http://localhost:5173",
 			"- Title: Settings",
-			"- Matched captain (hint): Acme site [acme-site], by dev server cwd /Users/me/acme (port 5173); project dir /Users/me/acme",
-			"- Matched captain (hint): Acme [acme], by monorepo parent: dev server cwd /Users/me/acme (port 5173)",
+			"- Matched agent (hint): Acme site [acme-site], by dev server cwd /Users/me/acme (port 5173); project dir /Users/me/acme",
+			"- Matched agent (hint): Acme [acme], by monorepo parent: dev server cwd /Users/me/acme (port 5173)",
 		]);
 		assert.ok(block.includes("- Viewport: 1280×800"));
 		assert.ok(block.includes("Screenshot of the visible tab attached (screenshot.png)"));
@@ -183,7 +183,7 @@ describe("context block", () => {
 				"[browser] Sent from the Helm browser extension, about this page:",
 				"- URL: https://a.dev/",
 				"- Origin: https://a.dev",
-				"- Matched captain (hint): none (no captain lists this site as a deployment or runs its dev server)",
+				"- Matched agent (hint): none (no agent lists this site as a deployment or runs its dev server)",
 			].join("\n"),
 		);
 	});

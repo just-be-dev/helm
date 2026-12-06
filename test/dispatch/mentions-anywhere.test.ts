@@ -48,7 +48,7 @@ describe("findMentions: where a mention is one", () => {
 });
 
 describe("readMentions", () => {
-	it("one captain, mentioned once or twice", () => {
+	it("one agent, mentioned once or twice", () => {
 		assert.equal(readMentions("ask @ops", agents).kind, "one");
 		const twice = readMentions("ask @ops, or @o", agents);
 		assert.equal(twice.kind === "one" && twice.agent.id, "ops");
@@ -112,7 +112,7 @@ describe("decideRoute: mentions anywhere", () => {
 			assert.equal((route(text) as { reason: string }).reason, "classifier-unavailable", text);
 		}
 	});
-	it("sentence-start mentions of two captains still split", () => {
+	it("sentence-start mentions of two agents still split", () => {
 		assert.equal(route("@ops rotate the keys. @brd ship the board.").action, "split");
 	});
 	it("mid-text mentions take priority over Dispatch's open question, like an address", () => {

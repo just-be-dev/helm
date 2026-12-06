@@ -84,7 +84,7 @@ test("the note names the command, the time, the timeout and the CPU", () => {
 	assert.equal(callSummary("read", { path: "x" }), 'read {"path":"x"}');
 });
 
-test("helmd reports a crew thread's long call to its captain, once, without stopping it", async (t) => {
+test("helmd reports a thread's long call to its agent, once, without stopping it", async (t) => {
 	const { home, cleanup } = tempHome("helm-watchdog-");
 	const world = new FakePiWorld({
 		respond: ({ text, child }) =>

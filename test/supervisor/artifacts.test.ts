@@ -1,6 +1,6 @@
 /**
- * artifact.* and output.* over the socket (DESIGN.md "Artifacts"): publishing as crew and
- * agent, scoping, events, the crew report's artifact links, and the output index.
+ * artifact.* and output.* over the socket (DESIGN.md "Artifacts"): publishing as thread and
+ * agent, scoping, events, the thread report's artifact links, and the output index.
  */
 
 import assert from "node:assert/strict";
@@ -38,7 +38,7 @@ describe("supervisor: artifacts and output files", () => {
 		return { h, threadId: thread.id };
 	}
 
-	it("crew publishes, republishes, and the versions, event and output entry follow", async () => {
+	it("thread publishes, republishes, and the versions, event and output entry follow", async () => {
 		const { h, threadId: workThreadId } = await setup();
 		const workThread = await h.child("thread", workThreadId);
 		const first = await workThread.request("artifact.publish", { title: "Design", kind: "markdown", body: "# One" });
@@ -78,7 +78,7 @@ describe("supervisor: artifacts and output files", () => {
 		);
 	});
 
-	it("a crew run's report links the artifacts it published", async () => {
+	it("a thread run's report links the artifacts it published", async () => {
 		let workThread: HelmClient | undefined;
 		const { h, threadId: workThreadId } = await setup({
 			respond: async ({ text, child }) => {
@@ -107,7 +107,7 @@ describe("supervisor: artifacts and output files", () => {
 		await h.event("output.added", (e) => e.file.kind === "report" && e.threadId === workThreadId);
 	});
 
-	it("captains publish as their own thread; images come from a path", async () => {
+	it("agents publish as their own thread; images come from a path", async () => {
 		const { h } = await setup();
 		const agent = await h.child("agent", "board-agent");
 		const file = join(home, "shot.png");
@@ -125,7 +125,7 @@ describe("supervisor: artifacts and output files", () => {
 		);
 	});
 
-	it("scopes agents to their own captain and thread", async () => {
+	it("scopes agents to their own agent and thread", async () => {
 		const { h, threadId: workThreadId } = await setup();
 		await h.client.request("agent.create", { name: "Other", purpose: "p" });
 		const workThread = await h.child("thread", workThreadId);

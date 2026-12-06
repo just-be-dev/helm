@@ -237,7 +237,7 @@ describe("supervisor: failures and races", () => {
 	});
 
 	it("two sends racing for the last slot: one starts, one waits, then it runs", async () => {
-		// Crew runs are held until both starts have answered, so the first cannot free the slot early.
+		// Thread runs are held until both starts have answered, so the first cannot free the slot early.
 		const hold = deferred();
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
@@ -273,7 +273,7 @@ describe("supervisor: failures and races", () => {
 			max = Math.max(max, running);
 		}
 		assert.equal(max, 1);
-		// Reports woke the agent after the crew finished (agent threads go first in the queue).
+		// Reports woke the agent after the thread finished (agent threads go first in the queue).
 		await waitFor(() => h.eventsOf("agent.message").some((e) => e.source === "report"));
 	});
 
@@ -281,12 +281,12 @@ describe("supervisor: failures and races", () => {
 		const world = new FakePiWorld();
 		const h = await agentWithThreads(world, {}, { maxTalkOnlyReports: 2 });
 		const agent = await h.child("agent", "board-agent");
-		// The agent answers every report by thanking the crew; the crew says "you're welcome".
+		// The agent answers every report by thanking the thread; the thread says "you're welcome".
 		world.respond = async ({ text, child }) => {
 			if (roleOf(child) === "thread") return "You're welcome!";
 			if (text.includes("[helm] Thread report")) {
 				await agent.request("thread.send", { threadId: "board-1", text: "Thanks!" });
-				return "Thanked the crew.";
+				return "Thanked the thread.";
 			}
 			return "ok";
 		};
@@ -295,7 +295,7 @@ describe("supervisor: failures and races", () => {
 		await sleep(150);
 		const threadRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
 		const agentRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-agent").length;
-		assert.ok(threadRuns <= 5, `crew ran ${threadRuns} times`);
+		assert.ok(threadRuns <= 5, `thread ran ${threadRuns} times`);
 		assert.ok(agentRuns <= 6, `agent ran ${agentRuns} times`);
 		const quiet = h.supervisor.pendingFor("board-agent").reports.filter((r) => r.quiet);
 		assert.equal(quiet.length, 1);
@@ -525,7 +525,7 @@ describe("supervisor: failures and races", () => {
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")), 5000);
 		await sleep(100);
 		const threadRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
-		assert.ok(threadRuns <= 5, `crew ran ${threadRuns} times`);
+		assert.ok(threadRuns <= 5, `thread ran ${threadRuns} times`);
 		assert.equal(h.supervisor.thread("board-1").state, "error");
 	});
 

@@ -316,7 +316,7 @@ function renderMatch(): void {
 
 function messageNode(role: "user" | "agent" | "dispatch", text: string, meta: string, extra = ""): HTMLElement {
 	const div = document.createElement("div");
-	div.className = `msg ${role === "dispatch" ? "captain dispatch" : role} ${extra}`.trim();
+	div.className = `msg ${role === "dispatch" ? "agent dispatch" : role} ${extra}`.trim();
 	const head = document.createElement("div");
 	head.className = "meta";
 	head.textContent = meta;

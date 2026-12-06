@@ -868,7 +868,7 @@ pub fn proposed(s: &mut App) {
     connected(s);
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
-    let rotate = json!({ "command": "mise run cloudflare:profile", "why": "The podcast-studio Cloudflare OAuth tokens leaked into a crew session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
+    let rotate = json!({ "command": "mise run cloudflare:profile", "why": "The podcast-studio Cloudflare OAuth tokens leaked into a thread session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
         "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-agent", "proposedAt": ago(120) });
     let migrate = json!({ "command": "set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging", "why": "Apply the two pending migrations to staging so the e2e suite can run against them.",
         "shell": "bash", "cwd": "/Users/you/.helm/worktrees/ops/ops-1", "shareOutput": true, "proposedBy": "ops-1", "proposedAt": ago(600),

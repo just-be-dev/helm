@@ -1,6 +1,6 @@
 /**
  * Profiles: which credentials an agent uses. A profile is a named set of Pi credentials
- * (API keys per provider, and subscription logins such as Claude Pro/Max) that an agent, its crew
+ * (API keys per provider, and subscription logins such as Claude Pro/Max) that an agent, its threads
  * threads, their compaction summaries and every side call they make use. "Cantrip uses the
  * Personal profile."
  *
@@ -206,7 +206,7 @@ export function findProfile<T extends { id: string; name: string }>(
 	);
 }
 
-/** The providers an agent's models need (its own model and its crew models), without duplicates. */
+/** The providers an agent's models need (its own model and its thread models), without duplicates. */
 export function agentProviders(agent: { model: ModelRef; threadModels: Record<string, ModelRef> }): string[] {
 	const out: string[] = [];
 	for (const ref of [agent.model, ...Object.values(agent.threadModels)])

@@ -40,7 +40,7 @@ describe("dispatch with the real supervisor", () => {
 		cleanup();
 	});
 
-	it("routes, shows the captain's answer once, and counts the user message once", async () => {
+	it("routes, shows the agent's answer once, and counts the user message once", async () => {
 		assert.equal((await pi.input("@board fix the flaky test")).action, "handled");
 		const routed = pi.messagesOf(HELM_MESSAGE.routed);
 		assert.equal(routed.length, 1);

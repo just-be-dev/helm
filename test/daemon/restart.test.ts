@@ -32,7 +32,7 @@ describe("WhenIdle", () => {
 		gate.check(); // quiet from 10
 		now = 90;
 		gate.check();
-		busy = ["agent"]; // an agent turn woken by the crew report
+		busy = ["agent"]; // an agent turn woken by the thread report
 		now = 100;
 		gate.check();
 		busy = [];
@@ -116,7 +116,7 @@ describe("daemon.restart", () => {
 		daemon = undefined;
 	});
 
-	it("is the user's: captain and crew connections may not call it", async () => {
+	it("is the user's: agent and thread connections may not call it", async () => {
 		const { METHOD_ROLES } = await import("../../src/protocol/methods.ts");
 		assert.deepEqual(METHOD_ROLES["daemon.restart"], ["dispatch", "cli"]);
 	});

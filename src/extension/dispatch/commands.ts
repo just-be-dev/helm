@@ -500,7 +500,7 @@ async function agentLifecycle(
 		: ctx.hasUI
 			? await ctx.ui.confirm(
 					`Delete ${name}?`,
-					`Its threads stop, and its Drive, thread records and sessions move to ~/.helm/deleted/ (restore by hand only). ${rest.includes("--worktrees") ? "Thread worktrees without uncommitted work are removed; " : "Crew worktrees stay; "}branches are never deleted.`,
+					`Its threads stop, and its Drive, thread records and sessions move to ~/.helm/deleted/ (restore by hand only). ${rest.includes("--worktrees") ? "Thread worktrees without uncommitted work are removed; " : "Thread worktrees stay; "}branches are never deleted.`,
 				)
 			: false;
 	if (!confirmed) return say(ctx, ctx.hasUI ? "Not deleted." : `Add --yes to delete ${name}.`);

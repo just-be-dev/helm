@@ -1,7 +1,7 @@
 /**
- * A crew child's fixed prompt: the tools it leaves out (`pi.threadExcludeTools`, passed to Pi as
- * `--exclude-tools`). Skills (`pi.threadExcludeSkills`) and the task section are the crew module's
- * (test/crew/thread.test.ts).
+ * A thread child's fixed prompt: the tools it leaves out (`pi.threadExcludeTools`, passed to Pi as
+ * `--exclude-tools`). Skills (`pi.threadExcludeSkills`) and the task section are the thread module's
+ * (test/thread/thread.test.ts).
  */
 
 import assert from "node:assert/strict";
@@ -49,7 +49,7 @@ describe("pi.threadExcludeTools / pi.threadExcludeSkills config", () => {
 	});
 });
 
-describe("supervisor: crew tool loadout", () => {
+describe("supervisor: thread tool loadout", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -73,12 +73,12 @@ describe("supervisor: crew tool loadout", () => {
 		};
 	}
 
-	it("passes --exclude-tools to crew only, before pi.threadArgs", async () => {
+	it("passes --exclude-tools to thread only, before pi.threadArgs", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, config: { pi: { threadArgs: ["--no-mcp"], threadExcludeTools: ["todo", "x_*"] } } });
 		const { agent, thread: workThread } = await startThread(world);
 		assert.deepEqual(workThread.options.extraArgs, ["--exclude-tools", "todo,x_*", "--no-mcp"]);
-		assert.ok(!agent.options.extraArgs?.includes("--exclude-tools"), "captains keep every tool");
+		assert.ok(!agent.options.extraArgs?.includes("--exclude-tools"), "agents keep every tool");
 	});
 
 	it("passes no --exclude-tools when the list is empty", async () => {

@@ -1,5 +1,5 @@
 /**
- * Proposed commands (DESIGN.md "Proposed commands"): `command.propose` from agents and crew,
+ * Proposed commands (DESIGN.md "Proposed commands"): `command.propose` from agents and threads,
  * `command.run` / `command.cancel` / `command.decline` from the user's app, the result directory
  * helmd watches, and the `[helm]` notes back to the proposer.
  */
@@ -138,7 +138,7 @@ describe("proposed commands: helmd", () => {
 			.flatMap((c) => c.received.map((r) => r.text))
 			.find((t) => pattern.test(t));
 
-	it("proposes, runs, reads the result directory, tells the captain and resolves the item", async () => {
+	it("proposes, runs, reads the result directory, tells the agent and resolves the item", async () => {
 		const { h, world, agent, app } = await setup();
 		const project = join(home, "project");
 		mkdirSync(project);
@@ -285,7 +285,7 @@ describe("proposed commands: helmd", () => {
 		assert.equal((await h.event("command.changed", (e) => e.phase === "declined")).itemId, item.id);
 	});
 
-	it("lets crew propose; the result goes to the crew thread; captains cannot propose as another thread", async () => {
+	it("lets thread propose; the result goes to the thread; agents cannot propose as another thread", async () => {
 		const { h, world, agent, app } = await setup();
 		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
 		await waitFor(() => h.supervisor.thread(thread.id).state === "idle");
@@ -296,16 +296,16 @@ describe("proposed commands: helmd", () => {
 		);
 		const { item, agentId } = await workThread.request("command.propose", { command: "gh auth login", why: "w" });
 		assert.equal(agentId, "board");
-		assert.equal(item.threadId, thread.id, "the card names the crew thread");
+		assert.equal(item.threadId, thread.id, "the card names the thread");
 		assert.equal(item.command?.proposedBy, thread.id);
 		assert.equal(item.source?.threadId, thread.id, "the card links to the proposing conversation");
 		const { command } = await app.request("command.run", { itemId: item.id, command: "gh auth login" });
 		writeFileSync(join(command.run!.resultDir, "exit"), "0");
-		// The result note itself (the crew's echoing reply can reach the agent in a crew report).
+		// The result note itself (the thread's echoing reply can reach the agent in a thread report).
 		const note = /^\[helm\] The user ran your proposed command `gh auth login`/u;
 		await waitFor(() => receivedBy(world, note), 3000);
 		const threadChild = world.live().find((c) => c.received.some((r) => note.test(r.text)));
-		assert.equal(threadChild?.options.env?.HELM_THREAD_ID, thread.id, "told the crew thread, not the captain");
+		assert.equal(threadChild?.options.env?.HELM_THREAD_ID, thread.id, "told the thread, not the agent");
 	});
 
 	it("reports a run whose result directory vanished as lost, and validates proposals", async () => {

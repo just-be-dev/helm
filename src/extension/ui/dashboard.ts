@@ -1,5 +1,5 @@
 /**
- * The /helm dashboard: an overlay with agents and their crew (top), the selected thread's
+ * The /helm dashboard: an overlay with agents and their threads (top), the selected thread's
  * state, last reply and transcript tail (bottom), and keys to message, stop, or archive.
  *
  * helmd has no per-token stream, so while the overlay is open it polls `thread.list` and

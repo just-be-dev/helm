@@ -1,5 +1,5 @@
 /**
- * Small helpers shared by the agent and crew tool modules: a typed tool constructor, a string
+ * Small helpers shared by the agent and thread tool modules: a typed tool constructor, a string
  * enum schema, helmd calls with model-readable errors, and text truncation.
  */
 

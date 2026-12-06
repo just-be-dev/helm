@@ -127,7 +127,7 @@ function checkUnique(obs: ReadonlyArray<Observation>) {
 						"unique handles",
 						{
 							actual: s.agents,
-							expected: "no handle shared by two captains",
+							expected: "no handle shared by two agents",
 						},
 					);
 				owner.set(handle, c.id);
@@ -143,7 +143,7 @@ function checkNormal(obs: ReadonlyArray<Observation>) {
 			if (c.name !== c.name.trim().replace(/\s+/gu, " ") || c.name.length > AGENT_NAME_MAX)
 				return violation(
 					"agents",
-					`step ${step + 1}: captain ${c.id} is named ${JSON.stringify(c.name)}`,
+					`step ${step + 1}: agent ${c.id} is named ${JSON.stringify(c.name)}`,
 					"normal names",
 					{
 						actual: c.name,
@@ -204,7 +204,7 @@ oracleProperty({
 	timeout: 60_000,
 	calibrations: [
 		{
-			name: "a second captain with the first one's id as its name",
+			name: "a second agent with the first one's id as its name",
 			law: "unique handles",
 			history: { constructed: "a rename onto another's name" },
 			corrupt: (trace) => breakFirst(trace, (cs) => (cs.length > 1 ? [cs[0]!, { ...cs[1]!, name: cs[0]!.id }] : cs)),

@@ -54,7 +54,7 @@ export function isHostedDispatch(env: NodeJS.ProcessEnv = process.env): boolean 
  * Git variables that point git at a particular repository, index, or object store (git's own
  * `local_repo_env` list). helmd may be started from an environment that has them (a git hook, a
  * shell with GIT_DIR exported); its git calls and its Pi children must not inherit them, or a
- * worktree command or a crew commit acts on that repository instead of the one in `cwd`.
+ * worktree command or a thread commit acts on that repository instead of the one in `cwd`.
  */
 export const GIT_REPO_ENV = [
 	"GIT_DIR",

@@ -12,12 +12,12 @@ settled, and delete the file when it is empty.
   Cloudflare. Every unaddressed message took the escalation path through the Dispatch model in the
   live runs; the classifier path is covered with a scripted classifier against the real
   supervisor and with Pi's real transport against a fake `fetch`.
-- **Captain models other than Opus 5.5.** Haiku 4.5 needed the WP7 prompt changes and was re-run
-  on one small task. In WP9 one small task ran on a lean Sonnet 5.5 captain (`pi.captainArgs`
-  from the README) with Sonnet crew: it delegated, asked before merging and merged, for $0.14.
+- **Agent models other than Opus 5.5.** Haiku 4.5 needed the WP7 prompt changes and was re-run
+  on one small task. In WP9 one small task ran on a lean Sonnet 5.5 agent (`pi.agentArgs`
+  from the README) with Sonnet thread: it delegated, asked before merging and merged, for $0.14.
   It also called `needs_you` add, then `digest_set` without `needsYou`, then `needs_you` add
   again, which showed the user the question twice; `digest_set` now keeps lists it is not given.
-  A captain passing a crew question on to the user (`ask_captain` → needs-you) was not run on
+  An agent passing a thread question on to the user (`ask_agent` → needs-you) was not run on
   Opus.
 - **Pi versions.** Developed against Pi 1.5.2; the WP9 live tests and end-to-end run used Pi
   1.6.0 (the version on the machine's `PATH`). Nothing else was tried.
@@ -26,9 +26,9 @@ settled, and delete the file when it is empty.
   silicon, Rune's Metal backend) only. Verified there: helmd's Dispatch host with the real `pi` 1.6.0
   (`test/live/dispatch-host.live.ts`: a Dispatch command handled without a model turn, an escalation
   to Haiku 4.5 streamed and read back from the session file), and the app itself against a real
-  helmd through Rune's `--realtime --script` (`HELM_APP_CONNECT=1`): a captain created through the
-  Dispatch model, an `@notes` message typed in the composer routed by address, the captain's reply
-  drawn as a card, the captain pane and a thread transcript, and `/captain delete`'s confirmation
+  helmd through Rune's `--realtime --script` (`HELM_APP_CONNECT=1`): an agent created through the
+  Dispatch model, an `@notes` message typed in the composer routed by address, the agent's reply
+  drawn as a card, the agent pane and a thread transcript, and `/agent delete`'s confirmation
   relayed as a dialog. Not verified: a real window clicked by a person (the machine gave no
   accessibility or screen-recording permission), Linux.
 
@@ -39,9 +39,9 @@ settled, and delete the file when it is empty.
   Dispatch is connected (DESIGN.md "The Helm app"). The host recognises its own child by the pid in
   `hello`; a `pi` started through a wrapper that does not exec would look like a terminal Dispatch.
 
-- **Children can act as the user.** Captain and crew children run model-written shell commands
+- **Children can act as the user.** Agent and thread children run model-written shell commands
   as the same user, with `HELM_HOME` in their environment; they can connect as `cli` (no token)
-  and call `shutdown`, `captain.delete`, `captain.send`, or `thread.release withToken`. The role
+  and call `shutdown`, `agent.delete`, `agent.send`, or `thread.release withToken`. The role
   table is not a sandbox. Documented in README.md and the guide; revisit with OS sandboxing
   (a token for `cli`/`dispatch` in a 0600 file would not help, children can read it).
 - **A pi child killed from outside (SIGKILL, OOM) orphans its tool processes** (a `sleep 120`
@@ -49,25 +49,25 @@ settled, and delete the file when it is empty.
   puts commands in their own process group, so helmd cannot reach them; Pi cleans up on stdin
   EOF and SIGTERM, which is what helmd uses. Documented.
 - **User extensions write in the background.** In the WP9 run pi-lens left an untracked
-  `.pi-lens-probe-home/` in the crew worktree and in the project checkout. Such folders make
+  `.pi-lens-probe-home/` in the thread worktree and in the project checkout. Such folders make
   `helm worktrees --remove` refuse (it never removes untracked files); the listing names them.
   An allowlist of known caches was considered and rejected: Helm cannot tell a cache from work.
 - `helm open` on a thread that is mid-turn aborts that turn (`thread.release`). If the turn was
-  a captain reading a crew report, the report is in the session but the captain never acted on
+  an agent reading a thread report, the report is in the session but the agent never acted on
   it. `thread.release { waitForTurn }` exists, but the CLI does not use it, because a Ctrl+C
   while waiting would leave the thread held.
 - Escalations the Dispatch model answers without routing stay open, so `helm_route` without a
   `messageId` is refused (and lists the open ids) more often than strictly needed.
-- A captain turn that answers nothing, changes no needs-you item and asks no question stays out
+- An agent turn that answers nothing, changes no needs-you item and asks no question stays out
   of Dispatch ("Merged" after an approved merge shows in the digest only). Watch whether users
   miss it.
-- A user message that reaches a captain as its run ends can be listed in `inReplyTo` of that
-  run's reply although the text was written before the captain read it (WP7 late notice, rated
+- A user message that reaches an agent as its run ends can be listed in `inReplyTo` of that
+  run's reply although the text was written before the agent read it (WP7 late notice, rated
   low; not reproduced).
 - The "session file in use" check behind taking back a dead `helm open`'s hold uses `ps`; where
   it is unavailable the thread stays held (safe, but stuck).
-- Captain ids are not reused while a deleted captain's `worktrees/<id>` exists (a new "Board"
+- Agent ids are not reused while a deleted agent's `worktrees/<id>` exists (a new "Board"
   becomes `board-2`). Defense in depth only; drop it if stable ids matter more.
 - Dispatch's footer status keeps the last routing line (`→ Code · started`) after `/reroute`.
-- `src/extension/captain/prompt.ts` imports a constant from `src/daemon/supervisor/messages.ts`
+- `src/extension/agent/prompt.ts` imports a constant from `src/daemon/supervisor/messages.ts`
   (extension importing daemon code; that file uses only the store and Node built-ins).

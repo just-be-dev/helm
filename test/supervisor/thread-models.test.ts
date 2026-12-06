@@ -1,5 +1,5 @@
 /**
- * Thread model allowlist (src/protocol/crew-models.ts): agents pick a thread's model and
+ * Thread model allowlist (src/protocol/thread-models.ts): agents pick a thread's model and
  * thinking within the user's list; tasks carry the choice into thread_start; reports and finished
  * tasks show what a thread ran on and spent.
  */
@@ -30,7 +30,7 @@ const SONNET = ref("anthropic/claude-sonnet-5-5");
 const HAIKU = ref("anthropic/claude-haiku-5-5");
 const policy: ThreadModelPolicy = { coding: OPUS, simple: SONNET, trivial: HAIKU };
 
-describe("crew models: pure helpers", () => {
+describe("thread models: pure helpers", () => {
 	it("an old config without threadAllowed gets the default list; bad entries are dropped with a warning", () => {
 		const old = resolveConfig({ models: { thread: { coding: "a/coder" } } });
 		assert.ok(old.config.models.threadAllowed.length >= 3);

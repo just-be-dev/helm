@@ -261,7 +261,7 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 0, "nothing new");
 	});
 
-	it("counts helmd's recent-work summary calls under the role summary, for their captain", () => {
+	it("counts helmd's recent-work summary calls under the role summary, for their agent", () => {
 		const paths = helmPaths(home, {});
 		write(join(home, "agents", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [
 			assistant(at(0, 12), HAIKU, 0.004),
@@ -427,7 +427,7 @@ describe("usage: summaries", () => {
 		assert.equal(sum("all").firstAt?.slice(0, 13), at(-20, 9).slice(0, 13));
 	});
 
-	it("attributes spend to roles (compaction and classifier included), models, captains and threads", () => {
+	it("attributes spend to roles (compaction and classifier included), models, agents and threads", () => {
 		const s = summarize(ledgerWith(home).rows(), lookup, { range: "7d" }, now);
 		const role = Object.fromEntries(s.byRole.map((r) => [r.role, r]));
 		assert.deepEqual(
@@ -490,7 +490,7 @@ describe("usage: summaries", () => {
 		assert.equal(b3?.kind, "coding");
 		assert.equal(b3?.state, "running");
 		assert.equal(b3?.model, OPUS);
-		assert.equal(cap?.name, "Board", "a captain's own thread is named after the captain");
+		assert.equal(cap?.name, "Board", "an agent's own thread is named after the agent");
 		assert.equal(cap?.role, "agent");
 		assert.equal(cap?.compactionUsd, 0.1);
 		assert.equal(b4?.archived, true, "archived threads still count");
@@ -545,7 +545,7 @@ describe("usage: usage.summary in helmd", () => {
 		cleanup();
 	});
 
-	it("answers the user's clients, refuses captains and crew, and checks its params", async () => {
+	it("answers the user's clients, refuses agents and thread, and checks its params", async () => {
 		assert.deepEqual([...METHOD_ROLES["usage.summary"]].sort(), ["cli", "dispatch"]);
 		const file = join(home, "agents", "board", "sessions", "board-1.jsonl");
 		mkdirSync(dirname(file), { recursive: true });

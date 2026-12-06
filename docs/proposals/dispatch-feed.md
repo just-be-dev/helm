@@ -10,11 +10,11 @@ proposal; where v1 differs from them (mostly the order), "v1 as built" wins.
 ![Feed, light](dispatch-feed/feed-light.png)
 
 **Layout: general to specific, top to bottom.** The composer stays at the bottom. Right above it
-is the **pinned strip**: every open needs-you item of every captain, with its options as buttons
+is the **pinned strip**: every open needs-you item of every agent, with its options as buttons
 (one click sends `needsYou.answer`; *Other…* opens the answer panel for text), and every proposed
 command that is open or running, showing the exact command with *Run*, *Copy*, *Details…* (the
 full card: why, cwd, share-output) and *Decline* / *Stop waiting*. Answered items stay there,
-quiet ("you answered: … · waiting for Board"), until the captain resolves them. The strip is
+quiet ("you answered: … · waiting for Board"), until the agent resolves them. The strip is
 capped at 340 px and scrolls past that. Above the strip is the timeline: the oldest day at the
 top, the newest items right above the strip. The feed opens scrolled to the bottom.
 
@@ -22,9 +22,9 @@ top, the newest items right above the strip. The feed opens scrolled to the bott
 
 | Item | Built from | Shows |
 | --- | --- | --- |
-| Conversation (card) | your message (`user` or `helm-routed`) plus the `helm-reply` entries that answer it (`inReplyTo`, else the latest unanswered message to that captain) plus Dispatch's own answers and tool calls | who · replied/answered/working/sent/needs a look · time; "You: …"; the route; each reply's first sentence in bold and two lines (short replies show whole, links work); artifact cards; *Reply* (puts `@captain` in the composer and focuses it), *Show full reply* (full markdown with Run/Copy on shell blocks), *Open thread* |
+| Conversation (card) | your message (`user` or `helm-routed`) plus the `helm-reply` entries that answer it (`inReplyTo`, else the latest unanswered message to that agent) plus Dispatch's own answers and tool calls | who · replied/answered/working/sent/needs a look · time; "You: …"; the route; each reply's first sentence in bold and two lines (short replies show whole, links work); artifact cards; *Reply* (puts `@agent` in the composer and focuses it), *Show full reply* (full markdown with Run/Copy on shell blocks), *Open thread* |
 | Needs-you (row) | a `helm-needs-you` entry, with its `helm-answer` folded in | ⚑ open ("pinned below"), ✓/– resolved or dropped; a command shows its outcome ("Ran · exit 0", "Declined; it did not run"). Click: the full card |
-| Crew rollup (row) | consecutive crew lifecycle notices | "3 crew updates: …"; click lists them, each opens its thread |
+| Thread rollup (row) | consecutive thread lifecycle notices | "3 thread updates: …"; click lists them, each opens its thread |
 | Helm notes (row) | consecutive helmd / Dispatch notices, "conversation summarized" | one line, or a rollup |
 
 A conversation's time is its latest activity, so a late reply moves it down to the newest end.
@@ -45,15 +45,15 @@ dialog); `reload::Restore` has `transcript`; a few `view.rs` helpers became `pub
 or protocol change. The prototype (`feed_proto.rs`, scenes `feed-a`/`feed-b`) is gone; its
 mockups below are kept as design history.
 
-**Not in v1** (from the proposal): filter pills and the captain filter, unread dots, the feed
-across Dispatch sessions (v2, helmd `feed.*`), captain-written titles.
+**Not in v1** (from the proposal): filter pills and the agent filter, unread dots, the feed
+across Dispatch sessions (v2, helmd `feed.*`), agent-written titles.
 
 ## The problem
 
 Dispatch in the app is one chat transcript, oldest at the top, composer at the bottom. Your
-messages, routing lines, captain replies (median ~500 characters), needs-you cards, answer
-markers, crew lifecycle lines and helmd notices are all bubbles in one column. One real 9-hour
-session had 22 messages from you and around 200 visible entries: 55 captain replies, 21 needs-you
+messages, routing lines, agent replies (median ~500 characters), needs-you cards, answer
+markers, thread lifecycle lines and helmd notices are all bubbles in one column. One real 9-hour
+session had 22 messages from you and around 200 visible entries: 55 agent replies, 21 needs-you
 cards, 16 answers, 16 routing lines and 58 notices. Scrolling back means reading a conversation
 to find out what happened. The question you have when you open Dispatch is different: **what
 needs me, what finished, what broke, and what should I look at next.**
@@ -76,7 +76,7 @@ The post's 30-second video (I extracted frames and looked at them):
 5. The closing line: "Chat for one agent. A terminal for six. A feed for 200,000."
 
 What we can use: headline-first cards, type marks, one-tap decisions, fact chips, one-line rows
-for small events, rollups, and filters. Helm runs a handful of captains rather than 200,000
+for small events, rollups, and filters. Helm runs a handful of agents rather than 200,000
 agents, so we don't need the counters wall or the activity grid.
 
 ## What exists today
@@ -85,10 +85,10 @@ agents, so we don't need the counters wall or the activity grid.
 
 - **Dispatch items** (`dispatch.read`, `app/src/state.rs` `timeline()`): user and assistant
   messages, plus custom entries `helm-routed` (your message plus where it went), `helm-reply`
-  (a captain's reply; on the wire it carries `inReplyTo`, the routed message's id),
-  `helm-needs-you`, `helm-answer`, and `helm-notice` (crew `lifecycle`: started, finished,
+  (an agent's reply; on the wire it carries `inReplyTo`, the routed message's id),
+  `helm-needs-you`, `helm-answer`, and `helm-notice` (thread `lifecycle`: started, finished,
   failed, asking, or helmd/system notices).
-- **Live state**: each captain's digest (headline, needs-you items with options, in progress,
+- **Live state**: each agent's digest (headline, needs-you items with options, in progress,
   done), activity (running threads), and `work.recent` entries (title, summary, status
   done/in_progress/waiting/abandoned, outcome such as "merged 9a134ec", cost). `work.changed`
   fires when they are rewritten.
@@ -103,7 +103,7 @@ A feed item is **one thing that happened that you might care about**. Most items
 raw entries. Every item has the same skeleton:
 
 ```
-[mark] Captain · Type · thread            unread●  time
+[mark] Agent · Type · thread            unread●  time
        You: <your message, one line>          (conversations only)
        Headline, one line, bold
        One or two lines of context
@@ -114,12 +114,12 @@ raw entries. Every item has the same skeleton:
 | Type | Mark | Built from | Headline | Inline actions |
 | --- | --- | --- | --- | --- |
 | **Needs your call** | `?` amber, loud border | an open digest needs-you item (plus its `helm-needs-you` entry) | the item text | one button per option (one tap sends `needsYou.answer`), *Answer…* for text, *Open thread* |
-| **Replied** (a conversation) | `↩` accent | your `helm-routed` message plus the `helm-reply` entries that answer it (`inReplyTo`) | the reply's first sentence | *Reply* (prefills `@captain`), *Show full reply* (expands markdown in place: Run buttons, artifact cards) |
-| **Done** | `✓` green | a crew `finished` notice, upgraded by a `work` entry with status `done` when there is one | work title, or the crew name with the first line of its report | *Open thread*; chips: outcome ("merged 9a134ec"), duration, cost |
-| **Failed / blocked** | `!` red, left rule | a crew `failed` notice, a captain-thread error, `dev.reload` failures | "Nightly deploy failed" | *Open thread*, *Retry* (send to captain), a Run block if the reply has one |
+| **Replied** (a conversation) | `↩` accent | your `helm-routed` message plus the `helm-reply` entries that answer it (`inReplyTo`) | the reply's first sentence | *Reply* (prefills `@agent`), *Show full reply* (expands markdown in place: Run buttons, artifact cards) |
+| **Done** | `✓` green | a thread `finished` notice, upgraded by a `work` entry with status `done` when there is one | work title, or the thread name with the first line of its report | *Open thread*; chips: outcome ("merged 9a134ec"), duration, cost |
+| **Failed / blocked** | `!` red, left rule | a thread `failed` notice, an agent-thread error, `dev.reload` failures | "Nightly deploy failed" | *Open thread*, *Retry* (send to agent), a Run block if the reply has one |
 | **Published** | `◆` accent | an artifact card in a reply (later: `artifact.published`) | the artifact's title | *Open* (artifact panel) |
-| **Crew** (rollup) | `≡` faint, one line | consecutive crew `started` / `asking` notices of one captain | "3 crew updates: board-4 started · …" | *Show* expands it into one line per notice |
-| **Helm** (system) | `·` faint, one line | helmd notices (restart, captain created, router notes) | the notice text | none |
+| **Thread** (rollup) | `≡` faint, one line | consecutive thread `started` / `asking` notices of one agent | "3 thread updates: board-4 started · …" | *Show* expands it into one line per notice |
+| **Helm** (system) | `·` faint, one line | helmd notices (restart, agent created, router notes) | the notice text | none |
 | **Dispatch answered** | `↩` | an assistant message from Dispatch itself (for example `/status` or a question Dispatch answered alone) | first sentence | *Show full reply* |
 
 Rules that make this a feed and not a chat:
@@ -127,10 +127,10 @@ Rules that make this a feed and not a chat:
 - **Your message never stands alone.** It sits as the "You:" line on the item that answers it.
   While nobody has answered yet, the item reads "You → Docs · Docs is working…" with the
   activity spinner, and it becomes a *Replied* card when the reply arrives. A split message
-  (parts sent to two captains) makes one item per captain, each with its own "You:" part.
+  (parts sent to two agents) makes one item per agent, each with its own "You:" part.
   Answering a needs-you item updates that card ("You chose *Behind a flag* · Board resumed ✓", as
   in the video) and adds no new item.
-- **Follow-ups thread under the item.** When you reply on a card and the captain answers again,
+- **Follow-ups thread under the item.** When you reply on a card and the agent answers again,
   the item shows "3 messages" and moves up to the top. Expanding it shows the exchange
   in place, the way it reads today. The conversation is still there, one click deep.
 - **Headline first.** A reply's headline is its first sentence, trimmed to one line (see
@@ -138,27 +138,27 @@ Rules that make this a feed and not a chat:
 
 ## Ordering and grouping
 
-1. **Pinned: Needs you.** Every open needs-you item across captains, at the top, newest first.
+1. **Pinned: Needs you.** Every open needs-you item across agents, at the top, newest first.
    Answering one leaves it pinned, quiet, showing "answered, waiting for Board", until the
-   captain resolves it. Then it drops into the timeline as a one-line "Decided" row. This takes
+   agent resolves it. Then it drops into the timeline as a one-line "Decided" row. This takes
    over from today's needs strip above the composer.
 2. **Timeline, newest first**, under day headers: *Today*, *Yesterday*, then dates. An item's
    time is its **latest activity**, so a conversation with a new reply moves back to the top.
 3. **Card or line.** An unread item from today is a full card. Read items and anything older
-   than today shrink to one line (mark · captain · headline · time). Clicking a line opens it as
+   than today shrink to one line (mark · agent · headline · time). Clicking a line opens it as
    a card again.
-4. **Collapsing noise.** Crew `started` and `asking` notices from one captain within 30 minutes
-   fold into one *Crew* rollup line. A crew `finished` becomes a *Done* item only when it has a
+4. **Collapsing noise.** Thread `started` and `asking` notices from one agent within 30 minutes
+   fold into one *Thread* rollup line. A thread `finished` becomes a *Done* item only when it has a
    report or a work entry, and is otherwise rolled up too. Consecutive helmd notices merge into
    one line. Tool output stays hidden, as it is by default today.
 5. **Read/unread.** Items arriving while the Dispatch view is not visible get an unread dot. An
    item counts as read once it has been on screen for about a second, or when you act on it. The
    sidebar's Dispatch row shows the unread count, plus ⚑ for open needs-you items.
 6. **Filters.** Pills: *All · Needs you (n) · Done · Problems · Conversations*. Clicking a
-   captain's avatar on any card filters the feed to that captain. Filtering by captain is how
+   agent's avatar on any card filters the feed to that agent. Filtering by agent is how
    mockup B's grouping shows up in A.
 
-## Composer and @captain
+## Composer and @agent
 
 - **The composer sits at the top of the feed**, above the pinned section, because the newest
   items are at the top. It stays docked when you scroll. This is the order a social feed or an
@@ -167,7 +167,7 @@ Rules that make this a feed and not a chat:
   ("→ Docs (addressed)", "→ routed by Helm").
 - **Reply on a card** puts `@Docs` in the composer (v1) or opens a small inline reply field in
   the card (v3), so you never need to type the address for a follow-up.
-- While a captain filter is on, the composer defaults to that captain ("→ Board (filter)").
+- While an agent filter is on, the composer defaults to that agent ("→ Board (filter)").
 - Dispatch's own streamed answers show in the pending item at the top, not at the bottom of a
   transcript.
 
@@ -184,24 +184,24 @@ content, buttons inert. A was picked, with the order flipped (see "v1 as built")
 A taller render showing the lower part (Failed, the system line, "Yesterday" as one-line rows):
 ![Mockup A, tall](dispatch-feed/feed-a-dark-tall.png)
 
-### B: Grouped by captain ("lanes")
+### B: Grouped by agent ("lanes")
 
 ![Mockup B, dark](dispatch-feed/feed-b-dark.png)
 ![Mockup B, light](dispatch-feed/feed-b-light.png)
 
-Counters at the top (need you, running, done today, failed). Below them, one panel per captain:
+Counters at the top (need you, running, done today, failed). Below them, one panel per agent:
 status, digest headline, its needs-you items inline, then its last few events as lines, with
 "5 earlier today". Composer at the bottom.
 
 ### Why A
 
-- It answers "what happened" in order. B hides *when* things happened, and two captains' events
+- It answers "what happened" in order. B hides *when* things happened, and two agents' events
   can't be compared without jumping between panels.
-- B repeats what the sidebar and each captain's view already show (headline, state, digest).
-  Dispatch would turn into a second dashboard of captains.
-- A scales with the amount of activity. B scales with the number of captains, and a quiet
-  captain still takes up a panel.
-- A keeps B's good parts: the captain filter gives you a lane on demand, and the "3 running"
+- B repeats what the sidebar and each agent's view already show (headline, state, digest).
+  Dispatch would turn into a second dashboard of agents.
+- A scales with the amount of activity. B scales with the number of agents, and a quiet
+  agent still takes up a panel.
+- A keeps B's good parts: the agent filter gives you a lane on demand, and the "3 running"
   line plus the needs-you count give you the counters.
 
 ## helmd and protocol: what changes
@@ -216,13 +216,13 @@ in the app's own state (last-read time per item key).
 **v2 moves the projection into helmd**, so the Pi TUI Dispatch, `helm` CLI and the app show the
 same feed and read state follows you everywhere:
 
-- `FeedItem { id, kind, captainId, threadId?, headline, body?, chips[], actions[], sourceIds[],
+- `FeedItem { id, kind, agentId, threadId?, headline, body?, chips[], actions[], sourceIds[],
   createdAt, updatedAt, state: open|answered|resolved|read }` in a new `src/protocol/feed.ts`.
 - `feed.list { before?, limit, filter? }`, `feed.seen { ids | upTo }`, and a `feed.changed`
   event. These are new methods, so `PROTOCOL_VERSION` stays as it is.
 - Item ids stay stable across sessions, so **the feed outlives Dispatch sessions**. "New
   session" then only resets Dispatch's model context.
-- Better inputs: an optional `title` on `captain.reply` (one line the captain writes for you),
+- Better inputs: an optional `title` on `agent.reply` (one line the agent writes for you),
   `artifact.published` and `work.changed` as item sources.
 
 **Migration.** Nothing on disk changes. Old session files are rendered through the same
@@ -233,18 +233,18 @@ nothing is lost and the two can be compared. v2's helmd projection rebuilds from
 ## Phased plan
 
 **v1 (app only, about 2–3 days)**
-- `feed.rs` projection with unit tests: conversation collapse via `inReplyTo`, crew rollups,
+- `feed.rs` projection with unit tests: conversation collapse via `inReplyTo`, thread rollups,
   day sections, card vs one-line rows.
 - Feed view in the Dispatch pane with a toolbar toggle back to *Transcript*.
 - Needs-you pinned, with one-tap option buttons (`needsYou.answer`) and *Answer…* (the existing
   panel). Removes the needs strip.
-- Composer at the top, *Reply* prefills `@captain`, the pending "working…" item.
-- Filter pills and the captain filter. Unread dots kept locally.
+- Composer at the top, *Reply* prefills `@agent`, the pending "working…" item.
+- Filter pills and the agent filter. Unread dots kept locally.
 - Snap scenes `feed` and `feed-long` replace the prototypes.
 
 **v2 (helmd feed)**
 - `feed.*` methods and event, items across sessions, read state in helmd.
-- Captain-written reply titles. Done items from `work` entries, Published from
+- Agent-written reply titles. Done items from `work` entries, Published from
   `artifact.published`.
 - Pi TUI Dispatch renders the same items (one line each, `/feed`).
 
@@ -252,7 +252,7 @@ nothing is lost and the two can be compared. v2's helmd projection rebuilds from
 - Inline reply field on cards, and keyboard triage (j/k to move, 1–3 to pick an option, `x` to
   mark read).
 - macOS notifications for new needs-you items.
-- "Rolled up" project cards: a captain's in-progress work as one item with progress, like the
+- "Rolled up" project cards: an agent's in-progress work as one item with progress, like the
   video's roadmap card.
 - Drop the Transcript toggle once nobody uses it.
 
@@ -260,7 +260,7 @@ nothing is lost and the two can be compared. v2's helmd projection rebuilds from
 
 1. **Order.** Newest first with the composer on top (recommended, a feed), or oldest first with
    the composer at the bottom (chat habit, less change)?
-2. **Headlines.** The first sentence of each reply (free, sometimes awkward), or ask captains to
+2. **Headlines.** The first sentence of each reply (free, sometimes awkward), or ask agents to
    start every reply with a one-line title (a prompt change, better headlines, v2's `title`)?
 3. **Keep the transcript?** Keep a *Transcript* toggle through v1 (recommended), or switch to the
    feed outright?

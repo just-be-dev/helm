@@ -124,7 +124,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 /**
  * Leftover processes and long tool calls. When a thread's run ends (settled, aborted, or its Pi
  * exited), processes its shell commands left running are killed, except servers (a process
- * listening on a TCP port), which stay until the thread is archived. A crew tool call running
+ * listening on a TCP port), which stay until the thread is archived. A thread tool call running
  * longer than `limits.toolCallAlertMinutes` is reported to its agent once.
  */
 function watchLeftovers(

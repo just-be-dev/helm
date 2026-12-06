@@ -20,7 +20,7 @@ const agentChild = (world: FakePiWorld, agentId: string) =>
 /** Every prompt the agent's Pi processes received, with their images. */
 const received = (world: FakePiWorld, agentId: string) => agentChild(world, agentId).flatMap((c) => c.received);
 
-describe("supervisor: images to captains", () => {
+describe("supervisor: images to agents", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;

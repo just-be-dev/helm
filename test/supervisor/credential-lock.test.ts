@@ -50,7 +50,7 @@ describe("supervisor: held credential-store lock", () => {
 		assert.equal(isCredentialLockError("401 Unauthorized"), false);
 	});
 
-	it("a crew run that hits the lock resumes by itself and reports once, with no error", async () => {
+	it("a thread run that hits the lock resumes by itself and reports once, with no error", async () => {
 		let failures = 2;
 		const world = new FakePiWorld({
 			respond: ({ text, child }) => {
@@ -96,7 +96,7 @@ describe("supervisor: held credential-store lock", () => {
 		assert.equal(reports.length, 1, "one report, at the end");
 	});
 
-	it("a captain's turn that hits the lock resumes too, with no captain reply for the failure", async () => {
+	it("an agent's turn that hits the lock resumes too, with no agent reply for the failure", async () => {
 		let failures = 1;
 		const world = new FakePiWorld({
 			respond: ({ text }) => {
@@ -104,7 +104,7 @@ describe("supervisor: held credential-store lock", () => {
 					failures--;
 					return { text: "", error: LOCK_ERROR };
 				}
-				return `captain: ${text.slice(0, 40)}`;
+				return `agent: ${text.slice(0, 40)}`;
 			},
 		});
 		const h = await start(world);

@@ -126,7 +126,7 @@ interface InFlight {
  * summary would leave more than `keepRecentTokens + slack` verbatim, and the swap waits for it until
  * the prompt is `defer` past `swapTokens`. The catch-up summarises the whole part since the held cut, so
  * it needs room: with a short defer the swap went in before it was ready and kept ~25k more than
- * `keepRecentTokens` (replay of 12 crew sessions: post-swap median 69k with keep/2, 52k with 2 x keep).
+ * `keepRecentTokens` (replay of 12 thread sessions: post-swap median 69k with keep/2, 52k with 2 x keep).
  * Capped so `swapTokens + defer` stays under a 200k window for the 160k-swap roles.
  */
 const MAX_CATCH_UP_DEFER = 30_000;

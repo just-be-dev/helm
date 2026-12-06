@@ -59,7 +59,7 @@ describe("supervisor: network errors", () => {
 		return h;
 	}
 
-	it("offline → online: the crew run waits for the network, resumes the same turn, and reports once", async () => {
+	it("offline → online: the thread run waits for the network, resumes the same turn, and reports once", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) => {
 				if (roleOf(child) === "thread" && !up) return { text: "", error: OFFLINE_ERROR };
@@ -77,7 +77,7 @@ describe("supervisor: network errors", () => {
 		assert.match(thread.networkError ?? "", /ENOTFOUND/);
 		await h.event("network.changed", (e) => e.network.state === "offline");
 		assert.equal(h.ctx.network.online, false);
-		// No error state and no crew report for the failed attempt.
+		// No error state and no thread report for the failed attempt.
 		await sleep(80);
 		assert.equal(h.supervisor.thread("board-1").state, "interrupted");
 		assert.equal(
@@ -211,9 +211,9 @@ describe("supervisor: network errors", () => {
 		);
 	});
 
-	it("a captain's turn that fails on the network resumes too, with no captain reply for the failure", async () => {
+	it("an agent's turn that fails on the network resumes too, with no agent reply for the failure", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text }) => (!up ? { text: "", error: OFFLINE_ERROR } : `captain: ${text.slice(0, 40)}`),
+			respond: ({ text }) => (!up ? { text: "", error: OFFLINE_ERROR } : `agent: ${text.slice(0, 40)}`),
 		});
 		const h = await start(world);
 		const replies = h.eventsOf("agent.reply").length;

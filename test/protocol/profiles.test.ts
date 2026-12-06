@@ -24,7 +24,7 @@ const main = { id: "main", name: "Main" };
 const personal = { id: "personal", name: "Personal", description: "my own side projects" };
 const work = { id: "work", name: "Work", description: "Acme, the day job" };
 
-describe("profiles: choosing one for a new captain", () => {
+describe("profiles: choosing one for a new agent", () => {
 	it("an explicit choice wins, by id or name; an unknown one is an error", () => {
 		const list = { profiles: [main, personal, work], defaultId: "main" };
 		assert.deepEqual(decideProfile(list, "work"), { kind: "explicit", profileId: "work" });
@@ -62,13 +62,13 @@ describe("profiles: choosing one for a new captain", () => {
 	});
 });
 
-describe("profiles: captain settings", () => {
+describe("profiles: agent settings", () => {
 	it("--profile becomes patch.profile; a bad id is refused", () => {
 		assert.deepEqual(agentSettingsPatch({ profile: " Personal " }).patch, { profile: "personal" });
 		assert.throws(() => agentSettingsPatch({ profile: "no spaces allowed" }), /--profile must be a profile id/u);
 	});
 
-	it("shows the profile and why only when the captain has one", () => {
+	it("shows the profile and why only when the agent has one", () => {
 		const agent = {
 			model: { provider: "anthropic", id: "m" },
 			threadModels: {

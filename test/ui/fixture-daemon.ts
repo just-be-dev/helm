@@ -108,7 +108,7 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			recount(world);
 			if (params.agentId) {
 				const c = world.agents.find((x) => x.agentId === params.agentId);
-				if (!c) throw notFound(`captain ${params.agentId}`);
+				if (!c) throw notFound(`agent ${params.agentId}`);
 				return { agents: [structuredClone(c)], markdown: renderAgentDigest(c.name, c.digest) };
 			}
 			return { agents: structuredClone(world.agents), markdown: renderGlobalDigest(world.agents, "fixture") };
@@ -116,7 +116,7 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 		h.register("agent.send", (params) => {
 			log("agent.send", params);
 			const c = world.agents.find((x) => x.agentId === params.agentId);
-			if (!c) throw notFound(`captain ${params.agentId}`);
+			if (!c) throw notFound(`agent ${params.agentId}`);
 			return {
 				agentId: c.agentId,
 				threadId: `${c.agentId}-agent`,

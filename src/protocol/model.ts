@@ -25,7 +25,7 @@ export const ModelRef = MutableStruct({
 }).annotate({ identifier: "ModelRef" });
 export interface ModelRef extends Schema.Schema.Type<typeof ModelRef> {}
 
-/** Which model an agent uses for each kind of crew work. */
+/** Which model an agent uses for each kind of thread work. */
 export const ThreadModelPolicy = MutableStruct({
 	coding: ModelRef,
 	simple: ModelRef,
@@ -79,7 +79,7 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  *   (`limits.idleStopSeconds` ends the process, the thread stays `idle`). A turn waiting for a
  *   slot under `limits.maxRunningThreads` keeps `idle` and sets `Thread.queuedSince`.
  * - `running`: a run is in progress (from the prompt until Pi's `agent_settled`).
- * - `needs_input`: the crew thread asked its agent (`thread.ask`); `Thread.needs` says what.
+ * - `needs_input`: the thread asked its agent (`thread.ask`); `Thread.needs` says what.
  *   A message to it starts a run and clears `needs`.
  * - `interrupted`: it was `running` when helmd stopped; its agent is told. A message resumes it.
  *   Also a thread a draining restart paused (`Thread.pausedForRestart` set): it resumes by itself
@@ -172,7 +172,7 @@ export const Agent = MutableStruct({
 	formerAliases: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** One or two sentences; the router's main signal. */
 	purpose: Schema.String,
-	/** Crew threads start from this directory. */
+	/** Threads start from this directory. */
 	projectDir: Schema.optionalKey(Schema.String),
 	/** The agent's own model. */
 	model: ModelRef,
@@ -180,13 +180,13 @@ export const Agent = MutableStruct({
 	thinking: Schema.optionalKey(ThinkingLevel),
 	threadModels: ThreadModelPolicy,
 	/**
-	 * The models its crew may run on (`src/protocol/crew-models.ts`). Absent: config's
+	 * The models its threads may run on (`src/protocol/thread-models.ts`). Absent: config's
 	 * `models.threadAllowed`. The `threadModels` are allowed either way.
 	 */
 	threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadModelChoice))),
 	limits: Schema.optionalKey(AgentLimits),
 	/**
-	 * The profile it uses (`src/protocol/profiles.ts`): whose credentials it, its crew, their
+	 * The profile it uses (`src/protocol/profiles.ts`): whose credentials it, its threads, their
 	 * summaries and side calls use. Absent: `main`, Pi's own login (as before profiles existed).
 	 */
 	profile: Schema.optionalKey(Schema.String),
@@ -225,15 +225,15 @@ export const WorktreeInfo = MutableStruct({
 export interface WorktreeInfo extends Schema.Schema.Type<typeof WorktreeInfo> {}
 
 export const Thread = MutableStruct({
-	/** e.g. "board-12" for crew, "board-agent" for the agent's own thread. */
+	/** e.g. "board-12" for thread, "board-agent" for the agent's own thread. */
 	id: Schema.String,
 	agentId: Schema.String,
 	role: Schema.Literals(["agent", "thread"]),
 	/** Short, human. */
 	name: Schema.String,
-	/** The first message (crew). */
+	/** The first message (thread). */
 	task: Schema.optionalKey(Schema.String),
-	/** Crew kind the model was chosen by, when it was chosen by kind. */
+	/** Thread kind the model was chosen by, when it was chosen by kind. */
 	kind: Schema.optionalKey(ThreadKind),
 	cwd: Schema.String,
 	worktree: Schema.optionalKey(WorktreeInfo),
@@ -353,7 +353,7 @@ export const CommandProposal = MutableStruct({
 	 * true). False for commands that print secrets: only the exit status goes back.
 	 */
 	shareOutput: Schema.Boolean,
-	/** The thread that proposed it (the agent's own thread or one of its crew). */
+	/** The thread that proposed it (the agent's own thread or one of its threads). */
 	proposedBy: Schema.String,
 	proposedAt: Schema.String,
 	/** Set once the user clicked Run (`command.run`); `exitCode` once it ended. */
@@ -370,7 +370,7 @@ export const CommandProposal = MutableStruct({
 export interface CommandProposal extends Schema.Schema.Type<typeof CommandProposal> {}
 
 /**
- * Where a needs-you item was asked (`DigestItem.source`), set by helmd when an agent or crew
+ * Where a needs-you item was asked (`DigestItem.source`), set by helmd when an agent or threads
  * thread adds it: the thread whose turn added it and the newest entry of its session then (the
  * assistant message that called the tool), so the app can open the conversation at that point.
  */
@@ -413,7 +413,7 @@ export const DigestItem = MutableStruct({
 	 */
 	answer: Schema.optionalKey(NeedsYouAnswer),
 	/**
-	 * Needs-you items only: a shell command an agent or crew thread proposes for the user to run
+	 * Needs-you items only: a shell command an agent or thread proposes for the user to run
 	 * (`command.propose`, DESIGN.md "Proposed commands"), set by helmd. Such an item is a command
 	 * card (Run, Copy, Decline) instead of a question; it resolves by itself when the run ends.
 	 */
@@ -575,7 +575,7 @@ export const AgentDigest = MutableStruct({
 	alias: Schema.optionalKey(Schema.String),
 	state: AgentState,
 	digest: Digest,
-	/** Crew + agent threads currently `running`. */
+	/** Thread + agent threads currently `running`. */
 	running: Schema.Finite,
 	/** Threads currently `needs_input`. */
 	needsInput: Schema.Finite,

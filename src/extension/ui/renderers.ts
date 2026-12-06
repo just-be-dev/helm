@@ -365,7 +365,7 @@ const NOTICE_LOOK = {
 	error: { icon: "✗", tone: "error" },
 } as const;
 
-/** Crew lifecycle notices: their own mark; the text already names the thread. */
+/** Thread lifecycle notices: their own mark; the text already names the thread. */
 const LIFECYCLE_LOOK = {
 	started: { icon: "▸", tone: "accent" },
 	finished: { icon: "✓", tone: "success" },

@@ -11,7 +11,7 @@ Pick the `kind` in `thread_start` by the work: `coding` for code changes, debugg
 anything that needs judgment; `simple` for documentation, mechanical edits, research and
 summaries; `trivial` for lookups, renames, formatting and single commands. Which model each kind
 runs on is a setting of yours, shown in your instructions; the user changes it with
-`/captain set` (or `helm captain set`), not in this file. Record here how the user wants kinds
+`/agent set` (or `helm agent set`), not in this file. Record here how the user wants kinds
 or models used ("use `simple` for docs", "never more than two threads at once").
 
 ## What needs the user's approval

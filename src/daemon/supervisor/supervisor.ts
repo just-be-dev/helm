@@ -660,7 +660,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * Start a run with whatever waits for this thread (inbox, and for agents the batched crew
+	 * Start a run with whatever waits for this thread (inbox, and for agents the batched thread
 	 * reports). Needs a slot; waits for one when none is free. Returns whether a run started.
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {

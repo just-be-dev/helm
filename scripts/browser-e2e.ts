@@ -231,7 +231,7 @@ async function main(): Promise<void> {
 		const site = (await h.client.request("agent.list", {})).agents
 			.map((c) => c.agent)
 			.find((c) => c.name === "Acme site");
-		assert.ok(site, "captain created");
+		assert.ok(site, "agent created");
 
 		const server = await startPageServer(projectDir);
 		children.push(server.child);
@@ -300,7 +300,7 @@ async function main(): Promise<void> {
 				);
 				throw new Error(`${(error as Error).message}; panel: ${state}`);
 			});
-		assert.equal(await panel.eval<number>("document.querySelectorAll('select').length"), 0, "no captain picker");
+		assert.equal(await panel.eval<number>("document.querySelectorAll('select').length"), 0, "no agent picker");
 		console.log(`match: ${await panel.eval<string>("document.getElementById('match-line').textContent")}`);
 
 		// Pick the Save button, hover the Cancel button for the screenshot, then press Enter.
@@ -340,21 +340,17 @@ async function main(): Promise<void> {
 		assert.ok(text.includes(`- URL: ${pageUrl}`), text);
 		assert.ok(text.includes(`- Origin: ${pageUrl.slice(0, -1)}`), text);
 		assert.ok(
-			/- Matched captain \(hint\): Acme site \[acme-site\], by dev server cwd \S*\/acme-site \(port \d+\)/.test(text),
+			/- Matched agent \(hint\): Acme site \[acme-site\], by dev server cwd \S*\/acme-site \(port \d+\)/.test(text),
 			text,
 		);
 		assert.ok(text.includes("1. `#save`"), text);
 		assert.ok(text.includes('text: "Save changes"'), text);
 		assert.ok(text.includes("Failed to load /api/plan: 500"), text);
 		const message = await h.event("agent.message", (e) => e.agentId === site.id && /save button/.test(e.text ?? ""));
-		assert.equal(message.text, text, "the captain gets the whole message");
+		assert.equal(message.text, text, "the agent gets the whole message");
 		console.log(`Dispatch received:\n${text}\n`);
 
-		await panel.until(
-			"document.querySelectorAll('.msg.captain').length > 0",
-			"the captain's reply in the panel",
-			20_000,
-		);
+		await panel.until("document.querySelectorAll('.msg.agent').length > 0", "the agent's reply in the panel", 20_000);
 		await panel.until("document.querySelectorAll('.msg.pending').length === 0", "the sent message to settle");
 		await panel.until(
 			"document.querySelector('.msg.user .route')?.textContent === '→ Acme site'",
@@ -402,11 +398,11 @@ async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>
 	await panel.send("Page.bringToFront");
 	await panel.eval("document.getElementById('input').focus()");
 	await panel.send("Input.insertText", { text: "@" });
-	await panel.until("document.querySelectorAll('#mentions .mention').length === 2", "the captain list after @");
+	await panel.until("document.querySelectorAll('#mentions .mention').length === 2", "the agent list after @");
 	const all = await panel.eval<string[]>(
 		"[...document.querySelectorAll('#mentions .mention')].map((e) => e.dataset.handle)",
 	);
-	assert.deepEqual([...all].sort(), ["acme-site", "docs"], "every captain after a bare @");
+	assert.deepEqual([...all].sort(), ["acme-site", "docs"], "every agent after a bare @");
 	await panel.send("Input.insertText", { text: "d" });
 	await panel.until(
 		"document.querySelector('#mentions .mention.active')?.dataset.handle === 'docs'",
@@ -427,7 +423,7 @@ async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>
 	await waitFor(() => dispatch.routed.length > before, 10_000);
 	const sent = dispatch.routed[before];
 	assert.ok(sent?.text.startsWith("@docs add the new pricing page to the docs\n\n[browser]"), sent?.text);
-	assert.equal(sent?.agentId, docs.id, "routed by the mention, not the page's captain");
+	assert.equal(sent?.agentId, docs.id, "routed by the mention, not the page's agent");
 	await panel.until(
 		"[...document.querySelectorAll('.msg.user')].at(-1)?.querySelector('.route')?.textContent === '→ Docs'",
 		"→ Docs",

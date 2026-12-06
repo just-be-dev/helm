@@ -1,6 +1,6 @@
 /**
  * The history index (docs/design/history.md "The index"): one SQLite database with an FTS5
- * table over every agent's and crew thread's session file. It is a derived cache: deleting the
+ * table over every agent's and thread's session file. It is a derived cache: deleting the
  * file rebuilds it from the sessions.
  *
  * Indexing is incremental with a byte cursor per session file, like the usage ledger: a pass
@@ -16,7 +16,7 @@ import type { HistoryKind } from "../../protocol/history.ts";
 import { type HistoryRow, rowsOfLine } from "./extract.ts";
 
 /** Bump (here and in the `PRAGMA user_version` of `open()`) when rows or the schema change: the index is rebuilt. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const HEAD_BYTES = 256;
 
 /** Rank multipliers by kind: tool output is most of the text, and rarely what an agent looks for. */
@@ -185,15 +185,15 @@ export class HistoryIndex {
 		}
 		db.exec(`
 			CREATE TABLE IF NOT EXISTS sources (
-				id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, captain TEXT NOT NULL, thread TEXT NOT NULL,
+				id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, agent TEXT NOT NULL, thread TEXT NOT NULL,
 				offset INTEGER NOT NULL, head TEXT NOT NULL, indexed_at TEXT NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS entries (
-				rowid INTEGER PRIMARY KEY, source INTEGER NOT NULL, captain TEXT NOT NULL, thread TEXT NOT NULL,
+				rowid INTEGER PRIMARY KEY, source INTEGER NOT NULL, agent TEXT NOT NULL, thread TEXT NOT NULL,
 				entry_id TEXT NOT NULL, ts TEXT NOT NULL, kind TEXT NOT NULL, tool TEXT, is_error INTEGER,
 				body TEXT NOT NULL
 			);
-			CREATE INDEX IF NOT EXISTS entries_scope ON entries(captain, thread, ts);
+			CREATE INDEX IF NOT EXISTS entries_scope ON entries(agent, thread, ts);
 			CREATE INDEX IF NOT EXISTS entries_source ON entries(source);
 			CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
 				body, content='entries', content_rowid='rowid', tokenize='porter unicode61 remove_diacritics 2'
@@ -204,33 +204,33 @@ export class HistoryIndex {
 			CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
 				INSERT INTO entries_fts(entries_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
 			END;
-			PRAGMA user_version = 1;
+			PRAGMA user_version = 2;
 		`);
 		this.db = db;
 		this.stmts = {
 			source: db.prepare("SELECT id, path, offset, head FROM sources WHERE path = ?"),
 			insertSource: db.prepare(
-				"INSERT INTO sources (path, captain, thread, offset, head, indexed_at) VALUES (?, ?, ?, 0, ?, ?) RETURNING id",
+				"INSERT INTO sources (path, agent, thread, offset, head, indexed_at) VALUES (?, ?, ?, 0, ?, ?) RETURNING id",
 			),
 			updateSource: db.prepare("UPDATE sources SET offset = ?, head = ?, indexed_at = ? WHERE id = ?"),
 			deleteSource: db.prepare("DELETE FROM sources WHERE id = ?"),
 			deleteRows: db.prepare("DELETE FROM entries WHERE source = ?"),
 			insertRow: db.prepare(
-				"INSERT INTO entries (source, captain, thread, entry_id, ts, kind, tool, is_error, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				"INSERT INTO entries (source, agent, thread, entry_id, ts, kind, tool, is_error, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			),
 			allSources: db.prepare("SELECT id, path FROM sources"),
 			countNewest: db.prepare(
-				"SELECT count(*) AS n FROM entries e WHERE ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
+				"SELECT count(*) AS n FROM entries e WHERE ($agents IS NULL OR e.agent IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
 			),
 			newest: db.prepare(
-				"SELECT e.captain AS agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, substr(e.body, 1, 240) AS snip FROM entries e WHERE ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY e.ts DESC, e.rowid DESC LIMIT $limit",
+				"SELECT e.agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, substr(e.body, 1, 240) AS snip FROM entries e WHERE ($agents IS NULL OR e.agent IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY e.ts DESC, e.rowid DESC LIMIT $limit",
 			),
 			countRanked: db.prepare(
-				"SELECT count(*) AS n FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
+				"SELECT count(*) AS n FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.agent IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
 			),
 			// The kind weights are KIND_WEIGHTS (tool_call 0.6, tool_result 0.3, the rest 1).
 			ranked: db.prepare(
-				"SELECT e.captain AS agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, snippet(entries_fts, 0, '«', '»', '…', 24) AS snip, bm25(entries_fts) * (CASE e.kind WHEN 'tool_call' THEN 0.6 WHEN 'tool_result' THEN 0.3 ELSE 1.0 END) AS score FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY score LIMIT $limit",
+				"SELECT e.agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, snippet(entries_fts, 0, '«', '»', '…', 24) AS snip, bm25(entries_fts) * (CASE e.kind WHEN 'tool_call' THEN 0.6 WHEN 'tool_result' THEN 0.3 ELSE 1.0 END) AS score FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.agent IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY score LIMIT $limit",
 			),
 		};
 		return db;
@@ -415,7 +415,7 @@ export class HistoryIndex {
 		const rows = (this.db.prepare("SELECT count(*) AS n FROM entries").get() as { n: number }).n;
 		const sources = (this.db.prepare("SELECT count(*) AS n FROM sources").get() as { n: number }).n;
 		const byAgent = rowsOf<{ agent: string; n: number }>(
-			this.db.prepare("SELECT captain AS agent, count(*) AS n FROM entries GROUP BY captain ORDER BY n DESC").all(),
+			this.db.prepare("SELECT agent, count(*) AS n FROM entries GROUP BY agent ORDER BY n DESC").all(),
 		).map((r) => ({ agentId: r.agent, rows: r.n }));
 		let bytes = 0;
 		for (const suffix of ["", "-wal"]) bytes += sizeOf(`${this.path}${suffix}`) ?? 0;
@@ -424,7 +424,7 @@ export class HistoryIndex {
 
 	/** The agent and thread a session file of `threadId` was indexed under (for refs whose thread record is gone). */
 	sourceOf(threadId: string): { agentId: string; path: string } | undefined {
-		const row = this.db.prepare("SELECT captain AS agent, path FROM sources WHERE thread = ? LIMIT 1").get(threadId) as
+		const row = this.db.prepare("SELECT agent, path FROM sources WHERE thread = ? LIMIT 1").get(threadId) as
 			| { agent: string; path: string }
 			| undefined;
 		return row ? { agentId: row.agent, path: row.path } : undefined;

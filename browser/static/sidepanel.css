@@ -5,7 +5,7 @@
 	--line: #e6e4ef;
 	--accent: #6d5dfc;
 	--user: #f1efff;
-	--captain: #f7f7f9;
+	--agent: #f7f7f9;
 	--ok: #16a34a;
 	--warn: #d97706;
 	--err: #dc2626;
@@ -23,7 +23,7 @@
 		--muted: #9a97ad;
 		--line: #2c2a3a;
 		--user: #2a2650;
-		--captain: #211f2c;
+		--agent: #211f2c;
 	}
 }
 * {
@@ -116,8 +116,8 @@ header {
 	align-self: flex-end;
 	margin-left: 24px;
 }
-.msg.captain {
-	background: var(--captain);
+.msg.agent {
+	background: var(--agent);
 	border: 1px solid var(--line);
 	margin-right: 12px;
 }
@@ -179,7 +179,7 @@ button {
 	padding: 4px 10px;
 	border-radius: 6px;
 	border: 1px solid var(--line);
-	background: var(--captain);
+	background: var(--agent);
 	color: var(--fg);
 	cursor: pointer;
 }

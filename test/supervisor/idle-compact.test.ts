@@ -11,7 +11,7 @@ import { sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
 describe("pi.cacheRetention", () => {
-	it("defaults to long for captain and dispatch, and leaves crew on Pi's default", () => {
+	it("defaults to long for agent and dispatch, and leaves thread on Pi's default", () => {
 		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "agent"), { PI_CACHE_RETENTION: "long" });
 		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "dispatch"), { PI_CACHE_RETENTION: "long" });
 		assert.deepEqual(cacheRetentionEnv(DEFAULT_CONFIG, "thread"), {});
@@ -28,8 +28,8 @@ describe("pi.cacheRetention", () => {
 	});
 });
 
-describe("compaction config: idle and crew defaults", () => {
-	it("crew starts at 110k and swaps at 140k; captain keeps 120k/160k", () => {
+describe("compaction config: idle and thread defaults", () => {
+	it("thread starts at 110k and swaps at 140k; agent keeps 120k/160k", () => {
 		const { config } = resolveConfig({});
 		assert.deepEqual([config.compaction.thread.startTokens, config.compaction.thread.swapTokens], [110_000, 140_000]);
 		assert.deepEqual([config.compaction.agent.startTokens, config.compaction.agent.swapTokens], [120_000, 160_000]);
@@ -51,7 +51,7 @@ describe("compaction config: idle and crew defaults", () => {
 	});
 });
 
-describe("supervisor: captain environment and idle compaction", () => {
+describe("supervisor: agent environment and idle compaction", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
@@ -78,7 +78,7 @@ describe("supervisor: captain environment and idle compaction", () => {
 		return thread.sessionFile;
 	}
 
-	it("starts captains with PI_CACHE_RETENTION=long and crew without it", async () => {
+	it("starts agents with PI_CACHE_RETENTION=long and thread without it", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
 		await agent(world, 10);
@@ -89,7 +89,7 @@ describe("supervisor: captain environment and idle compaction", () => {
 		assert.equal(workThread.options.env?.PI_CACHE_RETENTION, undefined);
 	});
 
-	it("compacts an idle captain whose Pi process already stopped, then stops the process again", async () => {
+	it("compacts an idle agent whose Pi process already stopped, then stops the process again", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, config: CONFIG });
 		await agent(world, 90_000);
@@ -111,7 +111,7 @@ describe("supervisor: captain environment and idle compaction", () => {
 		assert.equal(world.live().length, 0, "the process started for the check is stopped again");
 	});
 
-	it("is off with idleCompactMinutes 0, and for crew", async () => {
+	it("is off with idleCompactMinutes 0, and for thread", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, config: { ...CONFIG, compaction: { agent: { idleCompactMinutes: 0 } } } });
 		await agent(world, 90_000);

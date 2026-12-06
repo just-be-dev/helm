@@ -1,7 +1,7 @@
 /**
- * The protocol handlers the supervisor implements: agent.*, thread.*, crew.*, digest.*,
+ * The protocol handlers the supervisor implements: agent.*, thread.*, thread.*, digest.*,
  * schedule.*, and routing.correct. Ownership is checked here: an agent connection may read
- * every agent (agent.list/get, digest.get) but change only its own agent and threads; a crew
+ * every agent (agent.list/get, digest.get) but change only its own agent and threads; a thread
  * connection only its own thread.
  */
 
@@ -180,7 +180,7 @@ async function checkWorkDir(
 	return { dir, created: ensured.created };
 }
 
-/** `limits` of an agent: `maxThreads` a whole number of at least 1 (0 would silently block all crew). */
+/** `limits` of an agent: `maxThreads` a whole number of at least 1 (0 would silently block all thread). */
 function checkLimits(value: unknown): AgentLimits {
 	if (!value || typeof value !== "object") throw invalidParams("limits must be an object");
 	const maxThreads = (value as AgentLimits).maxThreads;
@@ -295,7 +295,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return agentOrThrow(agentId);
 	};
 
-	/** The agent a call may read. Agents read any; crew only their own. */
+	/** The agent a call may read. Agents read any; thread only their own. */
 	const readableAgent = (h: HandlerContext, agentId: string | undefined): Agent => {
 		const { role } = h.conn;
 		if (role === "thread") {
@@ -1234,7 +1234,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return sup.reclaim(thread.id);
 	});
 
-	// ---------------------------------------------------------- crew
+	// ---------------------------------------------------------- thread
 
 	reg.register("thread.report", (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
