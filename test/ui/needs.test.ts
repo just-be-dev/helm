@@ -182,7 +182,7 @@ describe("/needs overlay", () => {
 		const next = agents();
 		next[0]!.digest.needsYou.splice(0, 1);
 		change(next);
-		assert.ok(screen().some((l) => /That item was resolved by its captain\./.test(l)));
+		assert.ok(screen().some((l) => /That item was resolved by its agent\./.test(l)));
 		view.handleInput(ESC);
 		assert.equal(closed(), undefined);
 	});
@@ -344,7 +344,7 @@ describe("needs-you cards follow their items", () => {
 			assert.equal(
 				draw(),
 				[
-					"✓ Helm: answered, waiting for the captain",
+					"✓ Helm: answered, waiting for the agent",
 					"  ✓ Merge the branch?",
 					"      You chose Merge — squash it · waiting for Helm",
 				].join("\n"),

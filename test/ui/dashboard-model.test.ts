@@ -46,7 +46,7 @@ describe("dashboard rows", () => {
 		const board = rows[0]!;
 		assert.equal(board.label, "Board @board");
 		assert.equal(board.summary, "needs you: merge #41?");
-		assert.equal(board.counts, "2 crew · 2 running");
+		assert.equal(board.counts, "2 threads · 2 running");
 		assert.equal(rows[1]!.summary, "Which breakpoint?");
 		assert.equal(rows[1]!.state, "needs input");
 		assert.equal(rows[2]!.age, "1m");
@@ -83,9 +83,9 @@ describe("dashboard rows", () => {
 
 	it("has a plain-text form for RPC hosts", () => {
 		const text = dashboardText(buildDashboardRows(designAgents(), threads(), NOW));
-		assert.match(text[0]!, /^⚑ Board @board — needs you: merge #41\? \[2 crew · 2 running\] \(captain idle\)$/);
+		assert.match(text[0]!, /^⚑ Board @board — needs you: merge #41\? \[2 threads · 2 running\] \(agent idle\)$/);
 		assert.match(text[1]!, /^ {4}\? board-2 restyle — needs input · .* · Which breakpoint\?$/);
-		assert.deepEqual(dashboardText([]), ["No captains yet."]);
+		assert.deepEqual(dashboardText([]), ["No agents yet."]);
 	});
 });
 
@@ -103,7 +103,7 @@ describe("thread detail", () => {
 			NOW,
 		);
 		assert.equal(d.title, "board-2 · restyle");
-		assert.match(d.meta, /^crew of board · needs input · claude-opus-5-5 · 3 turns · \$0\.42 · updated 5m ago$/);
+		assert.match(d.meta, /^thread of board · needs input · claude-opus-5-5 · 3 turns · \$0\.42 · updated 5m ago$/);
 		assert.deepEqual(d.status, { text: "needs: Which breakpoint?", tone: "warning" });
 		assert.deepEqual(
 			d.items.map((i) => i.label),

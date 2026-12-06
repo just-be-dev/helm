@@ -110,7 +110,7 @@ export class NeedsView implements Component, Focusable {
 		if (this.screen.kind !== "list" && !this.current()) {
 			this.screen = { kind: "list" };
 			this.input = undefined;
-			this.flash = { text: "That item was resolved by its captain.", tone: "muted" };
+			this.flash = { text: "That item was resolved by its agent.", tone: "muted" };
 		}
 	}
 

@@ -308,7 +308,7 @@ function renderMatch(): void {
 	if (top) {
 		line.textContent = `Looks like: ${top.name}${rest.length ? ` (or ${rest.map((h) => h.name).join(", ")})` : ""}`;
 	} else if (state.tab) {
-		line.textContent = "No captain matched this page; Dispatch decides from the page and your message.";
+		line.textContent = "No agent matched this page; Dispatch decides from the page and your message.";
 	} else {
 		line.textContent = "";
 	}
@@ -381,7 +381,7 @@ function renderConversation(): void {
 	if (state.conversation.length === 0 && state.live.length === 0) {
 		const p = document.createElement("p");
 		p.className = "empty";
-		p.textContent = "Ask for a change on this page. Dispatch sends it to the right captain.";
+		p.textContent = "Ask for a change on this page. Dispatch sends it to the right agent.";
 		box.append(p);
 	}
 	if (atBottom || state.live.length > 0) box.scrollTop = box.scrollHeight;

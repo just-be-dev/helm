@@ -484,7 +484,7 @@ export class Dispatch {
 		return {
 			ok: false,
 			ambiguous: false,
-			error: `no captain "${ref}"${names ? ` (captains: ${names})` : " (there are no captains yet)"}`,
+			error: `no agent "${ref}"${names ? ` (agents: ${names})` : " (there are no agents yet)"}`,
 		};
 	}
 
@@ -498,7 +498,7 @@ export class Dispatch {
 	 */
 	async createAgentFor(ref: string, message?: Omit<SendRequest, "agentId">): Promise<Agent> {
 		const name = autoAgentName(ref);
-		if (!name) throw new Error(`"${ref}" is not a captain name`);
+		if (!name) throw new Error(`"${ref}" is not an agent name`);
 		const all = await this.listAgents(true);
 		const existing = matchAgents(
 			name,
@@ -509,7 +509,7 @@ export class Dispatch {
 			const ids = existing.map((m) => m.id).join(", ");
 			throw new Error(
 				archived
-					? `"${name}" is archived (${ids}); unarchive it with /captain unarchive ${existing[0]!.id}`
+					? `"${name}" is archived (${ids}); unarchive it with /agent unarchive ${existing[0]!.id}`
 					: `"${name}" matches ${ids}`,
 			);
 		}
@@ -546,7 +546,7 @@ export class Dispatch {
 		});
 		if (message && params.firstMessage) {
 			const req: SendRequest = { ...message, agentId: agent.id };
-			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${agent.id} for it`;
+			req.note = `${message.note ? `${message.note}; ` : ""}created agent ${agent.id} for it`;
 			const routed: { agentId: string; messageId: string; images?: ImageRef[] } = {
 				agentId: agent.id,
 				messageId: created.messageId ?? message.messageId,
@@ -557,7 +557,7 @@ export class Dispatch {
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no captain "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /captain set ${agent.id} --profile <id> changes it.` : ""}`,
+			text: `There was no agent "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /agent set ${agent.id} --profile <id> changes it.` : ""}`,
 			agentId: agent.id,
 		});
 		return agent;
@@ -946,7 +946,7 @@ export class Dispatch {
 					reason: "unknown-agent",
 					text: decision.text,
 					mode: decision.mode,
-					note: `no captain named "${decision.ref}", and creating one failed: ${errorText(error)}`,
+					note: `no agent named "${decision.ref}", and creating one failed: ${errorText(error)}`,
 				};
 				return this.escalate(failed, messageId, agents, event, input, classifierError);
 			}
@@ -1118,7 +1118,7 @@ export class Dispatch {
 			if (candidates.length) failed.candidates = candidates;
 			this.emitter.notice({
 				level: "warning",
-				text: `Could not send your message to any of its captains; asking the Dispatch model instead.`,
+				text: `Could not send your message to any of its agents; asking the Dispatch model instead.`,
 			});
 			return this.escalate(failed, messageId, agents, event, input);
 		}
@@ -1136,7 +1136,7 @@ export class Dispatch {
 		if (ids.length === 0) return undefined;
 		const labels = ids.map((id) => `${this.state.agentName(id)} (${id})`);
 		try {
-			const choice = await ctx.ui.select("Which captain?", labels);
+			const choice = await ctx.ui.select("Which agent?", labels);
 			if (choice === undefined) return "cancelled";
 			return ids[labels.indexOf(choice)];
 		} catch {
@@ -1303,7 +1303,7 @@ export class Dispatch {
 		for (const { messageId, text } of restored.unhandled) {
 			this.emitter.notice({
 				level: "warning",
-				text: `Not sent to any captain (Dispatch closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <captain>.`,
+				text: `Not sent to any agent (Dispatch closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <agent>.`,
 				unhandledMessageId: messageId,
 			});
 		}
@@ -1349,7 +1349,7 @@ export class Dispatch {
 			this.saveCursor(true);
 			const open = [...this.state.agents.values()].filter((c) => !c.archived && c.needsYou.length > 0);
 			const lead = missed
-				? "Dispatch was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every captain stands."
+				? "Dispatch was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every agent stands."
 				: undefined;
 			const items = open.length
 				? `Open items:\n${open.map((c) => `- ${c.name} needs you: ${c.needsYou.map((i) => i.text).join("; ")}`).join("\n")}`

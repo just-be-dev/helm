@@ -10,7 +10,7 @@
  *   helm answer <item> [--option label] [text…|-] [--json]
  *   helm send <agent> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm agents [--all] [--json]
- *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+ *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
  *   helm agent set <agent> --profile <id>
  *   helm agent rename <agent> <new name…> [--alias a] [--json]
@@ -72,33 +72,33 @@ export const USAGE = `helm: one thread for many agents, built on Pi.
 Usage:
   helm                          open Dispatch (starts helmd if needed)
   helm -- <pi args>             open Dispatch with extra pi arguments
-  helm status [--all]           daemon, counts, usage, and every captain's headline
-  helm digest [captain]         the global digest, or one captain's
-  helm costs [captain]          what the spend went to: by role, model, captain, thread, day
+  helm status [--all]           daemon, counts, usage, and every agent's headline
+  helm digest [agent]           the global digest, or one agent's
+  helm costs [agent]            what the spend went to: by role, model, agent, thread, day
        [--range today|7d|30d|all] (default 7d)
-  helm history search <query…>  search every captain's and crew thread's past conversations
-       [--captain c|all] [--thread id] [--kind user,assistant,…] [--since 7d] [--until t] [--limit n]
+  helm history search <query…>  search every agent's and thread's past conversations
+       [--agent a|all] [--thread id] [--kind user,assistant,…] [--since 7d] [--until t] [--limit n]
   helm history read <ref>       the conversation around a search hit [--before n] [--after n]
   helm history stats|rebuild    the index's size and progress / rebuild it from the sessions
-  helm needs                    what captains need from you (open needs-you items, with ids)
-  helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the captain gets it
+  helm needs                    what agents need from you (open needs-you items, with ids)
+  helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the agent gets it
        [--option <label>]       pick one of the item's options (with or without text)
-  helm send <captain> <text…>   send a message to a captain as the user ("-" reads stdin);
-                                creates the captain when none matches
+  helm send <agent> <text…>     send a message to an agent as the user ("-" reads stdin);
+                                creates the agent when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
-  helm captains [--all]         list captains with their models and limits
-  helm captain set <captain>    change a captain's settings:
-       [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+  helm agents [--all]           list agents with their models and limits
+  helm agent set <agent>      change an agent's settings:
+       [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
-       (the crew model allowlist: models and max thinking its captain may pick for crew)
-       [--profile id]           the profile it uses (whose credentials it and its crew use)
-  helm captain rename <captain> <new name…>
+       (the thread model allowlist: models and max thinking its agent may pick for threads)
+       [--profile id]           the profile it uses (whose credentials it and its threads use)
+  helm agent rename <agent> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
                                 name and alias still reach it [--alias a] (--alias "" removes it)
-  helm captain recent <captain> its rolling summary of recent work, newest first
-       [--context]              quote the request and crew brief behind each piece of work
+  helm agent recent <agent>     its rolling summary of recent work, newest first
+       [--context]              quote the request and thread brief behind each piece of work
        [--update]               fold in new work now instead of waiting for the next summary
-  helm captain links <captain>  where its project is live (shown in the app and the digest)
+  helm agent links <agent>      where its project is live (shown in the app and the digest)
        add <url> [--label prod] [--env "Cloudflare Workers"] [--note "…"]
                                 set a link; the same label replaces the old one
        remove <label|url>       drop a link
@@ -108,10 +108,10 @@ Usage:
   helm profile login <profile> [provider]
                                 log it into a subscription with Pi's own login (default anthropic)
   helm profile default|rm <profile>
-  helm threads [captain]        list threads [--state idle,running,…] [--all]
-  helm tasks [captain]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
+  helm threads [agent]          list threads [--state idle,running,…] [--all]
+  helm tasks [agent]            tasks by phase: needs attention, running, ready, blocked [--all: done too]
   helm task <id>                one task: brief, dependencies both ways, its thread
-  helm worktrees [captain]      crew worktrees: merged? uncommitted changes? [--all]
+  helm worktrees [agent]        thread worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
@@ -140,7 +140,7 @@ the message; put "--" before a message with words that start with "-".
 Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
 `;
 
-const RENAME_USAGE = 'helm captain rename <captain> <new name…> [--alias a | --alias ""] [--json]';
+const RENAME_USAGE = 'helm agent rename <agent> <new name…> [--alias a | --alias ""] [--json]';
 
 const OPTIONS = {
 	json: { type: "boolean" },
@@ -163,7 +163,9 @@ const OPTIONS = {
 	coding: { type: "string" },
 	simple: { type: "string" },
 	trivial: { type: "string" },
-	"max-thread": { type: "string" },
+	"max-threads": { type: "string" },
+	/** Old spelling of --max-threads (from before the agents rename); not in the usage. */
+	"max-crew": { type: "string" },
 	allow: { type: "string" },
 	disallow: { type: "string" },
 	allowed: { type: "string" },
@@ -189,6 +191,8 @@ const OPTIONS = {
 	env: { type: "string" },
 	note: { type: "string" },
 	agent: { type: "string" },
+	/** Old spelling of --agent (from before the agents rename); not in the usage. */
+	captain: { type: "string" },
 	thread: { type: "string" },
 	kind: { type: "string" },
 	since: { type: "string" },
@@ -205,7 +209,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
 	costs: ["range"],
-	history: ["agent", "thread", "kind", "since", "until", "limit", "before", "after"],
+	history: ["agent", "captain", "thread", "kind", "since", "until", "limit", "before", "after"],
 	needs: [],
 	answer: ["option"],
 	agents: ["all"],
@@ -216,7 +220,8 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 		"coding",
 		"simple",
 		"trivial",
-		"max-thread",
+		"max-threads",
+		"max-crew",
 		"profile",
 		"charter",
 		"context",
@@ -242,7 +247,16 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 };
 
 /** Command names from before a rename, still accepted and not listed in the usage: old name → current. */
-const COMMAND_ALIASES: Readonly<Record<string, string>> = { bridge: "dispatch", charter: "profile" };
+const COMMAND_ALIASES: Readonly<Record<string, string>> = {
+	bridge: "dispatch",
+	charter: "profile",
+	captain: "agent",
+	captains: "agents",
+};
+
+/** Aliases from the agents rename: they still work, with a one-line note on stderr. */
+const RENAMED_COMMANDS: ReadonlySet<string> = new Set(["captain", "captains"]);
+const RENAMED_OPTIONS: Readonly<Record<string, string>> = { captain: "agent", "max-crew": "max-threads" };
 
 function checkOptions(command: string, values: Record<string, unknown>): void {
 	const allowed = COMMAND_OPTIONS[command];
@@ -299,7 +313,7 @@ export function parseSendArgs(args: string[]): SendArgs {
 	};
 	const fail = (word: string): never => {
 		throw new CliError(
-			`helm send: "${word}" looks like an option. Put options before the message, and "--" before a message with words that start with "-":\n  helm send <captain> [--mode m] [--wait] -- <message…>\nor pipe it: echo "<message>" | helm send <captain> -`,
+			`helm send: "${word}" looks like an option. Put options before the message, and "--" before a message with words that start with "-":\n  helm send <agent> [--mode m] [--wait] -- <message…>\nor pipe it: echo "<message>" | helm send <agent> -`,
 		);
 	};
 	let i = 0;
@@ -384,7 +398,7 @@ function daemonCommand(
 }
 
 const LINKS_USAGE =
-	'usage: helm captain links <captain> [add <url> [--label l] [--env e] [--note "…"] | remove <label|url>] [--json]';
+	'usage: helm agent links <agent> [add <url> [--label l] [--env e] [--note "…"] | remove <label|url>] [--json]';
 
 /** `helm agent links <agent> [add <url> | remove <label|url>]`. */
 function agentLinks(
@@ -427,6 +441,14 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 	}
 	const [given, ...rest] = positionals;
 	const command = given !== undefined && Object.hasOwn(COMMAND_ALIASES, given) ? COMMAND_ALIASES[given] : given;
+	if (given !== undefined && RENAMED_COMMANDS.has(given))
+		io.stderr(`helm: "helm ${given}" is now "helm ${command}" (the old name goes away in a later release)\n`);
+	for (const [old, now] of Object.entries(RENAMED_OPTIONS)) {
+		const v = values as Record<string, unknown>;
+		if (v[old] === undefined) continue;
+		io.stderr(`helm: --${old} is now --${now} (the old name goes away in a later release)\n`);
+		v[now] ??= v[old];
+	}
 	if (values.help || command === "help") {
 		io.stdout(USAGE);
 		return 0;
@@ -440,10 +462,10 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			expectArgs(rest, 0, "helm status [--all] [--json]");
 			return statusCommand(io, { json, all });
 		case "digest":
-			expectArgs(rest, 1, "helm digest [captain] [--json]");
+			expectArgs(rest, 1, "helm digest [agent] [--json]");
 			return digestCommand(io, rest[0], { json });
 		case "costs":
-			expectArgs(rest, 1, "helm costs [captain] [--range today|7d|30d|all] [--json]");
+			expectArgs(rest, 1, "helm costs [agent] [--range today|7d|30d|all] [--json]");
 			return costsCommand(io, rest[0], { json, range: values.range });
 		case "history":
 			return historyCommand(io, rest, {
@@ -468,13 +490,13 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return answerCommand(io, itemId, text, { json, option: values.option });
 		}
 		case "agents":
-			expectArgs(rest, 0, "helm captains [--all] [--json]");
+			expectArgs(rest, 0, "helm agents [--all] [--json]");
 			return agentsCommand(io, { json, all });
 		case "threads":
-			expectArgs(rest, 1, "helm threads [captain] [--state s,…] [--all] [--json]");
+			expectArgs(rest, 1, "helm threads [agent] [--state s,…] [--all] [--json]");
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
 		case "tasks":
-			expectArgs(rest, 1, "helm tasks [captain] [--all] [--json]");
+			expectArgs(rest, 1, "helm tasks [agent] [--all] [--json]");
 			return tasksCommand(io, rest[0], { json, all });
 		case "task": {
 			expectArgs(rest, 1, "helm task <id> [--json]");
@@ -486,7 +508,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			const [action, ref, ...extra] = rest;
 			if (action === "recent") {
 				if (!ref || extra.length > 0)
-					throw new CliError("usage: helm captain recent <captain> [--context] [--update] [--json]");
+					throw new CliError("usage: helm agent recent <agent> [--context] [--update] [--json]");
 				return agentRecentCommand(io, ref, {
 					json,
 					context: values.context === true,
@@ -498,8 +520,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				if (!ref || extra.length === 0) throw new CliError(`usage: ${RENAME_USAGE}`);
 				return agentRenameCommand(io, ref, extra.join(" "), { json, alias: values.alias });
 			}
-			if (values.alias !== undefined) throw new CliError(`--alias is for helm captain rename\nusage: ${RENAME_USAGE}`);
-			const usage = `helm captain set <captain> ${AGENT_SETTINGS_USAGE}\n       ${RENAME_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]\n       helm captain links <captain> [add <url> | remove <label|url>]`;
+			if (values.alias !== undefined) throw new CliError(`--alias is for helm agent rename\nusage: ${RENAME_USAGE}`);
+			const usage = `helm agent set <agent> ${AGENT_SETTINGS_USAGE}\n       ${RENAME_USAGE}\n       helm agent recent <agent> [--context] [--update] [--json]\n       helm agent links <agent> [add <url> | remove <label|url>]`;
 			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
 			return agentSetCommand(io, ref, {
 				json,
@@ -509,7 +531,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					coding: values.coding,
 					simple: values.simple,
 					trivial: values.trivial,
-					maxThreads: values["max-thread"],
+					maxThreads: values["max-threads"],
 					profile: values.profile ?? values.charter,
 					allow: values.allow,
 					disallow: values.disallow,
@@ -530,7 +552,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			});
 		}
 		case "worktrees":
-			expectArgs(rest, 1, "helm worktrees [captain] [--remove] [--all] [--json]");
+			expectArgs(rest, 1, "helm worktrees [agent] [--remove] [--all] [--json]");
 			return worktreesCommand(io, rest[0], { json, all, remove: values.remove === true });
 		case "open": {
 			const [threadId] = rest;
@@ -580,7 +602,7 @@ async function send(io: CliIO, args: string[]): Promise<number> {
 		io.stdout(USAGE);
 		return 0;
 	}
-	if (!ref || words.length === 0) throw new CliError("usage: helm send <captain> [--mode m] [--wait] <message…|->");
+	if (!ref || words.length === 0) throw new CliError("usage: helm send <agent> [--mode m] [--wait] <message…|->");
 	const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
 	return sendCommand(io, ref, text, {
 		json: options.json === true,

@@ -39,7 +39,7 @@ import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 
 /** What `send --wait` prints when the agent ended its turn without any text. */
-export const NO_REPLY_TEXT = "(the captain ended its turn without a reply; `helm digest` shows its state)";
+export const NO_REPLY_TEXT = "(the agent ended its turn without a reply; `helm digest` shows its state)";
 
 /**
  * Run `fn` with a connection. Read commands pass `ensure: false`: looking at state must not start
@@ -124,11 +124,11 @@ export function resolveAgent(agents: AgentInfo[], ref: string): AgentInfo {
 	if (matches.length === 1 && matches[0]) return matches[0];
 	if (matches.length > 1) {
 		throw new CliError(
-			`"${ref}" matches several captains: ${matches.map((c) => `${c.agent.name} (${c.agent.id})`).join(", ")}`,
+			`"${ref}" matches several agents: ${matches.map((c) => `${c.agent.name} (${c.agent.id})`).join(", ")}`,
 		);
 	}
 	const known = agents.map((c) => c.agent.id).join(", ") || "none";
-	throw new CliError(`no captain matches "${ref}" (captains: ${known})`);
+	throw new CliError(`no agent matches "${ref}" (agents: ${known})`);
 }
 
 async function findAgent(client: HelmClient, ref: string): Promise<AgentInfo> {
@@ -150,7 +150,7 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
 		`${plural(n.agents, "agent")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
-		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
+		`usage (agents and threads; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
 	];
 	if (status.agents.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.agents.map((c) => c.name.length), 4));
@@ -225,7 +225,7 @@ function intOption(value: string | undefined, name: string): number | undefined 
 export async function historyCommand(io: CliIO, args: string[], opts: HistoryCliOptions): Promise<number> {
 	const [sub, ...rest] = args;
 	const usage =
-		"helm history search <query…> [--captain c|all] [--thread id] [--kind k,k] [--since 7d] [--until t] [--limit n]\n" +
+		"helm history search <query…> [--agent c|all] [--thread id] [--kind k,k] [--since 7d] [--until t] [--limit n]\n" +
 		"helm history read <thread:entry> [--before n] [--after n]\nhelm history stats | rebuild";
 	switch (sub) {
 		case "search": {
@@ -403,7 +403,7 @@ export async function needsCommand(io: CliIO, opts: { json: boolean }): Promise<
 	const lines: string[] = [];
 	for (const { agent, item } of open) {
 		const age = since(item.askedAt);
-		const state = item.answer ? "answered, waiting for the captain" : "open";
+		const state = item.answer ? "answered, waiting for the agent" : "open";
 		lines.push(`⚑ ${item.id}  ${agent.name}${age ? ` · ${age} ago` : ""} · ${state}`);
 		lines.push(`  ${item.text}`);
 		for (const o of item.options ?? []) lines.push(`    - ${o.label}${o.description ? `: ${o.description}` : ""}`);
@@ -451,7 +451,7 @@ export async function agentsCommand(io: CliIO, opts: { json: boolean; all: boole
 		return 0;
 	}
 	if (result.agents.length === 0) {
-		io.stdout("No captains. Create one from Dispatch (run `helm`).\n");
+		io.stdout("No agents. Create one from Dispatch (run `helm`).\n");
 		return 0;
 	}
 	const lines = result.agents.map(({ agent, digest, threadCounts: workThread }) => {
@@ -461,7 +461,7 @@ export async function agentsCommand(io: CliIO, opts: { json: boolean; all: boole
 			`${agent.name} (${agent.id}${alias})${archived}`,
 			`  purpose:  ${oneLine(agent.purpose, 100)}`,
 			`  headline: ${digest.headline || "(none)"}`,
-			`  threads:  ${plural(workThread.total, "crew thread")}, ${workThread.running} running, ${workThread.needsInput} need input`,
+			`  threads:  ${plural(workThread.total, "thread")}, ${workThread.running} running, ${workThread.needsInput} need input`,
 			...describeAgentSettings(agent, defaultMaxThreads).map((l) => `  ${l}`),
 		].join("\n");
 	});
@@ -544,7 +544,7 @@ export async function agentSetCommand(
 		`${[
 			`${result.agent.name} (${result.agent.id})`,
 			...describeAgentSettings(result.agent, defaultMaxThreads).map((l) => `  ${l}`),
-			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
+			"Its own model and thinking apply from its next run; thread models apply to threads started from now on.",
 			...(change.patch.profile !== undefined
 				? ["Its threads switch to the profile's credentials from their next run."]
 				: []),
@@ -709,7 +709,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no captain matched "${ref}", so helm created ${name} (${created.agent.id}). Set its purpose from Dispatch.${created.agent.profile ? ` It uses the ${created.agent.profile} profile (${created.agent.profileChoice?.reason ?? "default"}); change it with helm captain set ${created.agent.id} --profile <id>.` : ""}\n`,
+						`helm: no agent matched "${ref}", so helm created ${name} (${created.agent.id}). Set its purpose from Dispatch.${created.agent.profile ? ` It uses the ${created.agent.profile} profile (${created.agent.profileChoice?.reason ?? "default"}); change it with helm agent set ${created.agent.id} --profile <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);
@@ -751,7 +751,7 @@ function shortHome(io: CliIO, path: string): string {
 }
 
 /**
- * `helm worktrees [agent] [--remove] [--all]`: the git worktrees of crew threads, and with
+ * `helm worktrees [agent] [--remove] [--all]`: the git worktrees of threads, and with
  * `--remove` take away the finished ones (helmd's `worktree.remove`: never forced, a branch only
  * when merged).
  */
@@ -770,7 +770,7 @@ export async function worktreesCommand(
 			});
 			if (!opts.remove) {
 				if (opts.json) printJson(io, { worktrees });
-				else if (worktrees.length === 0) io.stdout("No crew worktrees.\n");
+				else if (worktrees.length === 0) io.stdout("No thread worktrees.\n");
 				else {
 					const rows = worktrees.map((w) => {
 						const merged = w.merged === undefined ? "" : w.merged ? "merged" : "not merged";

@@ -98,8 +98,8 @@ describe("CLI helpers", () => {
 		assert.equal(resolveAgent(agents, "Warp UI").agent.id, "warp-ui");
 		assert.equal(resolveAgent(agents, "boa").agent.id, "board");
 		assert.equal(resolveAgent(agents, "agent").agent.id, "warp-agent");
-		assert.throws(() => resolveAgent(agents, "war"), /matches several captains/);
-		assert.throws(() => resolveAgent(agents, "gate"), /no captain matches/);
+		assert.throws(() => resolveAgent(agents, "war"), /matches several agents/);
+		assert.throws(() => resolveAgent(agents, "gate"), /no agent matches/);
 	});
 
 	it("parses pi --list-models and classifier providers", () => {
@@ -306,9 +306,9 @@ describe("CLI against helmd", () => {
 	});
 
 	it("send to an ambiguous reference refuses; reading or changing a missing captain fails and creates nothing", async () => {
-		await assert.rejects(runCli(["digest", "nobody"], captureIO(env)), /no captain matches "nobody"/);
-		await assert.rejects(runCli(["threads", "nobody"], captureIO(env)), /no captain matches "nobody"/);
-		await assert.rejects(runCli(["worktrees", "nobody"], captureIO(env)), /no captain matches "nobody"/);
+		await assert.rejects(runCli(["digest", "nobody"], captureIO(env)), /no agent matches "nobody"/);
+		await assert.rejects(runCli(["threads", "nobody"], captureIO(env)), /no agent matches "nobody"/);
+		await assert.rejects(runCli(["worktrees", "nobody"], captureIO(env)), /no agent matches "nobody"/);
 		assert.equal(
 			helm.calls.some((c) => c.method === "agent.create"),
 			false,
@@ -359,7 +359,7 @@ describe("CLI against helmd", () => {
 				["agent", "set", "bd", "--model", "anthropic/claude-sonnet-5-5", "--thinking", "low"].concat([
 					"--coding",
 					"anthropic/claude-sonnet-5-5",
-					"--max-thread",
+					"--max-threads",
 					"3",
 				]),
 				io,
@@ -376,18 +376,22 @@ describe("CLI against helmd", () => {
 			},
 		});
 		assert.match(io.out.join(""), /model: +anthropic\/claude-sonnet-5-5 · thinking low/u);
-		assert.match(io.out.join(""), /max crew: 3/u);
+		assert.match(io.out.join(""), /max threads: 3/u);
 		io = captureIO(setEnv);
 		await runCli(["agents"], io);
-		assert.match(io.out.join(""), /crew: +coding anthropic\/claude-sonnet-5-5 · simple/u);
+		assert.match(io.out.join(""), /threads: +coding anthropic\/claude-sonnet-5-5 · simple/u);
 		const calls = helm.calls.length;
 		await assert.rejects(
 			runCli(["agent", "set", "bd", "--model", "anthropic/claude-nope"], captureIO(setEnv)),
 			/not in `pi --list-models`/u,
 		);
 		await assert.rejects(runCli(["agent", "set", "bd", "--thinking", "huge"], captureIO(setEnv)), /--thinking must/u);
-		await assert.rejects(runCli(["agent", "set", "bd", "--max-thread", "0"], captureIO(setEnv)), /at least 1/u);
+		await assert.rejects(runCli(["agent", "set", "bd", "--max-threads", "0"], captureIO(setEnv)), /at least 1/u);
 		await assert.rejects(runCli(["agent", "set", "bd"], captureIO(setEnv)), /nothing to change/u);
+		const legacy = captureIO(setEnv);
+		await assert.rejects(runCli(["captain", "set", "bd", "--max-crew", "0"], legacy), /at least 1/u);
+		assert.match(legacy.err.join(""), /"helm captain" is now "helm agent"/u);
+		assert.match(legacy.err.join(""), /--max-crew is now --max-threads/u);
 		await assert.rejects(runCli(["status", "--model", "x/y"], captureIO(setEnv)), /does not take --model/u);
 		assert.equal(helm.calls.length, calls, "nothing reached helmd");
 	});
@@ -622,10 +626,7 @@ describe("helm send to a captain that does not exist", () => {
 			0,
 		);
 		assert.equal(io.out.join(""), "Notes drafted.\n");
-		assert.match(
-			io.err.join(""),
-			/no captain matched "Release Notes", so helm created Release Notes \(release-notes\)/u,
-		);
+		assert.match(io.err.join(""), /no agent matched "Release Notes", so helm created Release Notes \(release-notes\)/u);
 		const created = h.ctx.store.getAgent("release-notes");
 		assert.ok(created, "a real captain with its Drive and thread");
 		assert.equal(created.name, "Release Notes");
@@ -642,10 +643,7 @@ describe("helm send to a captain that does not exist", () => {
 		assert.equal(h.ctx.store.listAgents().length, 2);
 
 		// Changing an agent that does not exist still fails.
-		await assert.rejects(
-			runCli(["agent", "set", "nobody", "--thinking", "low"], captureIO(env)),
-			/no captain matches/u,
-		);
+		await assert.rejects(runCli(["agent", "set", "nobody", "--thinking", "low"], captureIO(env)), /no agent matches/u);
 		assert.equal(h.ctx.store.getAgent("nobody"), undefined);
 	});
 });
@@ -692,6 +690,6 @@ describe("helm needs and helm answer", () => {
 		assert.equal(JSON.parse(io.out.join("")).items[0].answer.option, "Blue/green");
 		io = captureIO(env);
 		await runCli(["needs"], io);
-		assert.match(io.out.join(""), /answered, waiting for the captain[\s\S]*your answer: Blue\/green — go ahead/u);
+		assert.match(io.out.join(""), /answered, waiting for the agent[\s\S]*your answer: Blue\/green — go ahead/u);
 	});
 });

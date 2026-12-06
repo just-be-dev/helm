@@ -114,7 +114,7 @@ export function cardTitle(state: NeedsYouCardState, agent: string): string {
 		case "open":
 			return `${agent} needs you`;
 		case "answered":
-			return `${agent}: answered, waiting for the captain`;
+			return `${agent}: answered, waiting for the agent`;
 		case "resolved":
 			return `${agent}: resolved`;
 		case "dropped":

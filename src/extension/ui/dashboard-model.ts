@@ -61,9 +61,9 @@ export interface DashboardRow {
 	threadId: string;
 	marker: string;
 	markerTone: Tone;
-	/** Agent name (and alias) or the crew thread id. */
+	/** Agent name (and alias) or the thread id. */
 	label: string;
-	/** Crew thread name. */
+	/** Thread name. */
 	name: string;
 	state: string;
 	stateTone: Tone;
@@ -71,7 +71,7 @@ export interface DashboardRow {
 	summaryTone: Tone;
 	/** Time since the thread last changed ("" when unknown). */
 	age: string;
-	/** Crew counts for agent rows, e.g. "3 crew · 2 running". */
+	/** Crew counts for agent rows, e.g. "3 threads · 2 running". */
 	counts: string;
 	/** Agent rows: where the project is live, "live: prod https://… · docs https://…" ("" when nowhere). */
 	links?: string;
@@ -120,7 +120,7 @@ export function buildDashboardRows(agents: AgentDigest[], threads: Thread[], now
 		const needs = c.digest?.needsYou ?? [];
 		const headline = oneLine(c.digest?.headline);
 		const counts = [
-			workThread.length ? `${workThread.length} crew` : "",
+			workThread.length ? `${workThread.length} threads` : "",
 			c.running ? `${c.running} running` : "",
 			c.needsInput ? `${c.needsInput} waiting` : "",
 		].filter(Boolean);
@@ -230,7 +230,7 @@ export function buildThreadDetail(thread: Thread, items: TranscriptItem[] | unde
 	const look = threadLook(thread);
 	const usage = thread.usage;
 	const meta = [
-		thread.role === "agent" ? "agent" : `crew of ${thread.agentId}`,
+		thread.role === "agent" ? "agent" : `thread of ${thread.agentId}`,
 		look.label,
 		formatModel(thread),
 		usage?.turns ? `${usage.turns} turn${usage.turns === 1 ? "" : "s"}` : "",
@@ -257,12 +257,12 @@ export function buildThreadDetail(thread: Thread, items: TranscriptItem[] | unde
 
 /** The dashboard as plain lines (RPC hosts, `content` fallbacks). */
 export function dashboardText(rows: DashboardRow[]): string[] {
-	if (rows.length === 0) return ["No captains yet."];
+	if (rows.length === 0) return ["No agents yet."];
 	const lines: string[] = [];
 	for (const row of rows) {
 		if (row.kind === "agent") {
 			lines.push(
-				`${row.marker} ${row.label} — ${row.summary}${row.counts ? ` [${row.counts}]` : ""} (captain ${row.state})`,
+				`${row.marker} ${row.label} — ${row.summary}${row.counts ? ` [${row.counts}]` : ""} (agent ${row.state})`,
 			);
 			if (row.links) lines.push(`  ${row.links}`);
 		} else {

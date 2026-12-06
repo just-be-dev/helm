@@ -198,10 +198,10 @@ describe("agent.rename", () => {
 		const json = JSON.parse(io.out.join(""));
 		assert.equal(json.agent.name, "Pins");
 		assert.equal(json.agent.alias, undefined);
-		await assert.rejects(runCli(["agent", "rename", "board"], captureIO(env)), /usage: helm captain rename/u);
+		await assert.rejects(runCli(["agent", "rename", "board"], captureIO(env)), /usage: helm agent rename/u);
 		await assert.rejects(
 			runCli(["agent", "set", "board", "--alias", "x"], captureIO(env)),
-			/--alias is for helm captain rename/u,
+			/--alias is for helm agent rename/u,
 		);
 	});
 });

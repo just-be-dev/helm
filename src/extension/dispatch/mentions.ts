@@ -129,15 +129,15 @@ export function mentionRows(query: string, agents: readonly MentionAgent[]): Men
 			kind: "archived",
 			handle: query,
 			label: `@${query} (archived)`,
-			description: `archived captain ${ids.join(", ")}: /captain unarchive ${ids[0]} first`,
+			description: `archived agent ${ids.join(", ")}: /agent unarchive ${ids[0]} first`,
 			agentIds: ids,
 		});
 	} else {
 		rows.push({
 			kind: "create",
 			handle: query,
-			label: `Create captain “${name}”`,
-			description: `no captain matches @${query}: sending creates one`,
+			label: `Create agent “${name}”`,
+			description: `no agent matches @${query}: sending creates one`,
 			name,
 		});
 	}

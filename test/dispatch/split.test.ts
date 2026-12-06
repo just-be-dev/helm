@@ -168,7 +168,7 @@ describe("split by mentions: what does not split", () => {
 		assert.equal(split("@helm fix it. @ops"), undefined);
 	});
 
-	it("a name that fits several captains cancels the split (the address asks instead)", () => {
+	it("a name that fits several agents cancels the split (the address asks instead)", () => {
 		assert.equal(split("@warp fix it. @helm review."), undefined);
 	});
 

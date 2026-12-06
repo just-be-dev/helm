@@ -175,7 +175,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 					type: "notice",
 					details: {
 						level: "warning",
-						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their captains have been told.`,
+						text: `helmd restarted; ${event.interrupted.length} thread(s) were interrupted (${event.interrupted.join(", ")}). Their agents have been told.`,
 						seq: event.seq,
 					},
 				});
@@ -248,7 +248,7 @@ function money(usd: number): string {
 type ThreadEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
 
 /**
- * A crew thread's lifecycle as short notices (entries, never model context): started, finished,
+ * A thread's lifecycle as short notices (entries, never model context): started, finished,
  * failed, asking its agent. Catch-up replays only update what Dispatch knows: after a restart
  * the activity of the time it was closed is not worth a line each.
  */

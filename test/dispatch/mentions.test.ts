@@ -81,7 +81,7 @@ describe("mentionRows", () => {
 		assert.equal(rows[0]!.handle, "brd");
 		const last = rows.at(-1)!;
 		assert.equal(last.kind, "create");
-		assert.equal(last.label, "Create captain “b”");
+		assert.equal(last.label, "Create agent “b”");
 		assert.equal(parseAddress("@b hi", AGENTS).kind, "unknown");
 
 		const fresh = mentionRows("garden", AGENTS);
@@ -140,7 +140,7 @@ describe("createMentionProvider", () => {
 		const s = await provider.getSuggestions(["@b"], 0, 2, { signal });
 		assert.deepEqual(
 			s!.items.map((i) => i.label),
-			["@brd", "Create captain “b”", "board.md"],
+			["@brd", "Create agent “b”", "board.md"],
 		);
 		assert.equal(
 			s!.items.findIndex((i) => i.value === s!.prefix),
