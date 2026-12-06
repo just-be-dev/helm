@@ -4,7 +4,7 @@
 //! captains, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
-//! `helm-app --scene dispatch --snap dispatch.png` (scenes: dispatch, mention, stream, activity, needs, cards, captain, recent, dialog, offline, settings, costs, images, viewer).
+//! `helm-app --scene dispatch --snap dispatch.png`; `helm-app --list-scenes` lists the scenes.
 //! Against a real helmd: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`.
 
 #![forbid(unsafe_code)]
@@ -167,93 +167,145 @@ fn on_quit(s: &mut App, _: &mut Tx) {
 
 type Scene = (&'static str, fn(&mut App));
 
-const SCENES: &[Scene] = &[
-    ("dispatch", sample::dispatch),
-    ("mention", sample::mention),
-    ("stream", sample::stream),
-    ("activity", sample::activity),
-    ("needs", sample::needs),
-    ("needs-plan", sample::needs_plan),
-    ("needs-context", sample::needs_context),
-    ("needs-context-captain", sample::needs_context_captain),
-    ("needs-conversation", sample::needs_conversation),
-    ("sent", sample::sent),
-    ("cards", sample::cards),
-    ("commands", sample::commands),
-    ("proposed", sample::proposed),
-    ("proposed-panel", sample::proposed_panel),
-    ("proposed-captain", sample::proposed_captain),
-    ("inline-running", sample::inline_running),
-    ("inline-password", sample::inline_password),
-    ("inline-fullscreen", sample::inline_fullscreen),
-    ("inline-ended", sample::inline_ended),
-    ("captain", sample::captain),
-    ("restart", sample::restart),
-    ("recent", sample::recent),
-    ("tasks", sample::tasks),
-    ("task-sheet", sample::task_sheet),
-    ("long-tasks", sample::long_tasks),
-    ("dialog", sample::dialog),
-    ("offline", sample::offline),
-    ("no-network", sample::no_network),
-    ("no-network-captain", sample::no_network_captain),
-    ("no-network-checking", sample::no_network_checking),
-    ("no-network-retried", sample::no_network_retried),
-    ("settings", sample::settings),
-    ("profiles", sample::profiles),
-    ("captain-settings", sample::captain_settings),
-    ("captain-model-picker", sample::captain_model_picker),
-    ("captain-rename", sample::captain_rename),
-    ("captain-archive", sample::captain_archive),
-    ("settings-archived", sample::settings_archived),
-    ("profiles-sub", sample::profiles_sub),
-    ("profiles-key", sample::profiles_key),
-    ("profiles-empty", sample::profiles_empty),
-    ("profiles-waiting", sample::profiles_waiting),
-    ("costs", sample::costs),
-    ("images", sample::images),
-    ("split", sample::split),
-    ("viewer", sample::viewer),
-    ("thread", sample::thread),
-    ("thread-captain", sample::thread_captain),
-    ("long", sample::long),
-    ("long-modals", sample::long_modals),
-    ("long-captain", sample::long_captain),
-    ("long-recent", sample::long_recent),
-    ("long-profiles", sample::long_profiles),
-    ("long-costs", sample::long_costs),
-    ("long-inspector", sample::long_inspector),
-    ("artifact", sample::artifact),
-    ("artifact-comments", sample::artifact_comments),
-    ("artifact-margin", sample::artifact_margin),
-    ("artifact-edit", sample::artifact_edit),
-    ("artifact-decisions", sample::artifact_decisions),
-    ("artifact-plan-cancel", sample::artifact_plan_cancel),
-    ("artifact-plan-cancelled", sample::artifact_plan_cancelled),
-    ("artifact-question", sample::artifact_question),
-    ("artifact-find", sample::artifact_find),
-    ("artifact-find-margin", sample::artifact_find_margin),
-    ("artifact-cards", sample::artifact_cards),
-    ("artifact-image", sample::artifact_image),
-    ("artifact-zoom", sample::artifact_zoom),
-    ("artifact-html", sample::artifact_html),
-    ("artifact-page-cards", sample::artifact_page_cards),
-    ("artifact-full", sample::artifact_full),
-    ("artifact-full-find", sample::artifact_full_find),
-    ("thread-files", sample::thread_files),
-    ("icon", sample::icon),
-    ("feed", sample::feed),
-    ("feed-long", sample::feed_long),
-    ("feed-cards", sample::feed_cards),
-    ("feed-question", sample::feed_question),
-    ("feed-question-answered", sample::feed_question_answered),
-    ("feed-transcript", sample::feed_transcript),
-    ("feed-peek", sample::feed_peek),
-    ("markup", sample::markup),
-    ("markup-idle", sample::markup_idle),
+/// A sample scene and how `mise run app:snap` renders it.
+#[derive(Clone, Copy)]
+struct SceneDef {
+    name: &'static str,
+    build: fn(&mut App),
+    /// The snapshot window size, for scenes taller or wider than the default window.
+    size: Option<(u32, u32)>,
+    /// Whether `app:snap` renders it (the icon has its own task; some scenes are interactive only).
+    snap: bool,
+}
+
+const fn scene(name: &'static str, build: fn(&mut App)) -> SceneDef {
+    SceneDef { name, build, size: None, snap: true }
+}
+
+impl SceneDef {
+    const fn size(self, w: u32, h: u32) -> Self {
+        SceneDef { size: Some((w, h)), ..self }
+    }
+    const fn no_snap(self) -> Self {
+        SceneDef { snap: false, ..self }
+    }
+}
+
+/// The sample scenes: the one list `--scene`, `--list-scenes`, `mise run app:snap`/`app:overflow` and the
+/// render test read. Add a scene here (and its builder in `sample.rs`); nothing else lists them.
+const SCENE_DEFS: &[SceneDef] = &[
+    scene("dispatch", sample::dispatch),
+    scene("mention", sample::mention),
+    scene("stream", sample::stream),
+    scene("activity", sample::activity),
+    scene("needs", sample::needs),
+    scene("needs-plan", sample::needs_plan),
+    scene("needs-context", sample::needs_context),
+    scene("needs-context-captain", sample::needs_context_captain),
+    scene("needs-conversation", sample::needs_conversation),
+    scene("sent", sample::sent),
+    scene("cards", sample::cards).size(1180, 1000),
+    scene("commands", sample::commands),
+    scene("proposed", sample::proposed).size(1180, 1000),
+    scene("proposed-panel", sample::proposed_panel),
+    scene("proposed-captain", sample::proposed_captain),
+    scene("inline-running", sample::inline_running),
+    scene("inline-password", sample::inline_password),
+    scene("inline-fullscreen", sample::inline_fullscreen),
+    scene("inline-ended", sample::inline_ended),
+    scene("captain", sample::captain),
+    scene("restart", sample::restart),
+    scene("recent", sample::recent),
+    scene("tasks", sample::tasks),
+    scene("task-sheet", sample::task_sheet),
+    scene("long-tasks", sample::long_tasks),
+    scene("dialog", sample::dialog),
+    scene("offline", sample::offline),
+    scene("no-network", sample::no_network),
+    scene("no-network-captain", sample::no_network_captain),
+    scene("no-network-checking", sample::no_network_checking),
+    scene("no-network-retried", sample::no_network_retried),
+    scene("settings", sample::settings),
+    scene("profiles", sample::profiles),
+    scene("captain-settings", sample::captain_settings),
+    scene("captain-model-picker", sample::captain_model_picker),
+    scene("captain-rename", sample::captain_rename),
+    scene("captain-archive", sample::captain_archive),
+    scene("settings-archived", sample::settings_archived),
+    scene("profiles-sub", sample::profiles_sub),
+    scene("profiles-key", sample::profiles_key),
+    scene("profiles-empty", sample::profiles_empty),
+    scene("profiles-waiting", sample::profiles_waiting),
+    scene("costs", sample::costs).size(1180, 1500),
+    scene("images", sample::images),
+    scene("split", sample::split),
+    scene("viewer", sample::viewer),
+    scene("thread", sample::thread),
+    scene("thread-captain", sample::thread_captain),
+    scene("long", sample::long),
+    scene("long-modals", sample::long_modals),
+    scene("long-captain", sample::long_captain),
+    scene("long-recent", sample::long_recent),
+    scene("long-profiles", sample::long_profiles),
+    scene("long-costs", sample::long_costs).size(1180, 1500),
+    scene("long-inspector", sample::long_inspector),
+    scene("artifact", sample::artifact),
+    scene("artifact-comments", sample::artifact_comments),
+    scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
+    scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
+    scene("artifact-decisions", sample::artifact_decisions),
+    scene("artifact-plan-cancel", sample::artifact_plan_cancel),
+    scene("artifact-plan-cancelled", sample::artifact_plan_cancelled),
+    scene("artifact-question", sample::artifact_question).size(1600, 1100),
+    scene("artifact-find", sample::artifact_find),
+    scene("artifact-find-margin", sample::artifact_find_margin).size(1600, 1100),
+    scene("artifact-cards", sample::artifact_cards),
+    scene("artifact-image", sample::artifact_image),
+    scene("artifact-zoom", sample::artifact_zoom),
+    scene("artifact-html", sample::artifact_html),
+    scene("artifact-page-cards", sample::artifact_page_cards).size(1180, 1000),
+    scene("artifact-full", sample::artifact_full),
+    scene("artifact-full-find", sample::artifact_full_find),
+    scene("thread-files", sample::thread_files),
+    scene("icon", sample::icon).no_snap(),
+    scene("feed", sample::feed).size(1180, 1000),
+    scene("feed-long", sample::feed_long),
+    scene("feed-cards", sample::feed_cards).size(1180, 1000),
+    scene("feed-question", sample::feed_question),
+    scene("feed-question-answered", sample::feed_question_answered),
+    scene("feed-transcript", sample::feed_transcript).size(1180, 1000),
+    scene("feed-peek", sample::feed_peek).no_snap(),
+    scene("markup", sample::markup).no_snap(),
+    scene("markup-idle", sample::markup_idle).no_snap(),
 ];
 
+/// Rune's `(name, builder)` view of `SCENE_DEFS`.
+const SCENES: [Scene; SCENE_DEFS.len()] = {
+    let mut out: [Scene; SCENE_DEFS.len()] = [("", sample::dispatch); SCENE_DEFS.len()];
+    let mut i = 0;
+    while i < SCENE_DEFS.len() {
+        out[i] = (SCENE_DEFS[i].name, SCENE_DEFS[i].build);
+        i += 1;
+    }
+    out
+};
+
+/// `--list-scenes`: one line per scene, `name size snap` (size `WxH` or `-`; snap `snap` or `-`).
+fn list_scenes() -> String {
+    SCENE_DEFS
+        .iter()
+        .map(|d| {
+            let size = d.size.map_or("-".to_string(), |(w, h)| format!("{w}x{h}"));
+            format!("{} {} {}\n", d.name, size, if d.snap { "snap" } else { "-" })
+        })
+        .collect()
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--list-scenes") {
+        print!("{}", list_scenes());
+        return;
+    }
     // `helm-app --pty-host`: an inline run's host process (`host.rs`), not the app.
     if let Some(code) = host::main_from_args() {
         std::process::exit(code);
@@ -261,7 +313,7 @@ fn main() {
     let spec = AppSpec {
         on_key: Some(on_key),
         poll: Some(poll),
-        scenes: SCENES,
+        scenes: &SCENES,
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
         min_size: Some((720.0, 480.0)),
@@ -332,4 +384,29 @@ fn main() {
         s
     })
     .run();
+}
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn every_listed_scene_renders() {
+        let list = list_scenes();
+        let listed: Vec<&str> = list.lines().map(|l| l.split(' ').next().unwrap()).collect();
+        assert_eq!(listed.len(), SCENE_DEFS.len());
+        for def in SCENE_DEFS {
+            assert_eq!(listed.iter().filter(|n| **n == def.name).count(), 1, "scene {} listed once", def.name);
+            let mut s = App::default();
+            (def.build)(&mut s);
+            let (w, h) = def.size.unwrap_or((1180, 760));
+            let mut rt = Runtime::new(s, view::view, (w as f32, h as f32), Env::new(true, 1.0));
+            rt.on_key = Some(on_key);
+            rt.poll = Some(poll);
+            for i in 0..4 {
+                rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+            }
+        }
+    }
 }

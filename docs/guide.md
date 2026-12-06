@@ -2207,7 +2207,8 @@ offer (never without asking) a pull request upstream when a change is done. The 
 says *Created a Helm captain and sent 2 annotations*.
 
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`dispatch`, `mention`, `stream`, `activity`, `needs`, `cards` (needs-you cards in each state), `commands` (Run buttons on shell blocks), `proposed`/`proposed-panel`/`proposed-captain` (proposed commands), `inline-running`/`inline-password`/`inline-fullscreen`/`inline-ended` (a command running in the card), `captain`, `dialog`, `offline`, `no-network`/`no-network-checking`/`no-network-retried` (the offline footer and its retry button), `settings`, `costs`, `images`, `viewer`, dark and light) to
+renders the sample scenes (`helm-app --list-scenes` lists them; they are defined in `SCENE_DEFS` in
+`app/src/main.rs`), dark and light, to
 `app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses a captain named
 Notes).
