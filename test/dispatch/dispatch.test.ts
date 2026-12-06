@@ -22,6 +22,7 @@ import { routerLink } from "../../src/extension/shared/router-link.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
+import { joinReplyMarker } from "../../src/protocol/reply-to.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
@@ -163,6 +164,41 @@ describe("Dispatch module", () => {
 		assert.equal(logged.step, "address");
 		assert.equal(logged.target, "board");
 		assert.equal(pi.rec.status.get(UI_KEYS.routerStatus), "→ Board · started");
+	});
+
+	it("routes a reply to a feed card straight to its agent, with the reference before the text", async () => {
+		const marker = {
+			agentId: "docs",
+			messageId: "m-1",
+			replyId: "e9",
+			quote: "Here are a few name ideas",
+			context: '[Replying to your answer at 16:53 to "Ideas?": "Here are a few name ideas"]',
+		};
+		classifier.answer = () => scores({ board: 0.99, docs: 0.01 });
+		const result = await pi.input(joinReplyMarker(marker, "read this and fix any patterns you find"));
+		assert.equal(result.action, "handled");
+		assert.equal(classifier.inputs.length, 0, "a reply skips the classifier");
+		const send = world.sends[0]!;
+		assert.equal(send.agentId, "docs");
+		assert.equal(send.text, `${marker.context}\n\nread this and fix any patterns you find`);
+		const [routed] = pi.messagesOf(HELM_MESSAGE.routed);
+		const d = routed?.details as { text: string; replyTo?: unknown };
+		assert.equal(d.text, "read this and fix any patterns you find");
+		assert.deepEqual(d.replyTo, {
+			agentId: "docs",
+			messageId: "m-1",
+			replyId: "e9",
+			quote: "Here are a few name ideas",
+		});
+	});
+
+	it("keeps the @address of a reply and routes as usual when another agent is addressed", async () => {
+		const marker = { agentId: "docs", quote: "q", context: "[Replying]" };
+		await pi.input(joinReplyMarker(marker, "@docs thanks"));
+		assert.equal(world.sends[0]?.text, "[Replying]\n\nthanks");
+		await pi.input(joinReplyMarker(marker, "@board other thing"));
+		assert.equal(world.sends[1]?.agentId, "board");
+		assert.equal(world.sends[1]?.text, "other thing");
 	});
 
 	it("adds an @ mention provider: agents from helmd first, a create row for an unknown name", async () => {

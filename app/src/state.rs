@@ -178,6 +178,8 @@ pub struct App {
     pub needs_history: Option<crate::needs::History>,
     /// Images in the composer, sent with the next message (`attach.rs`).
     pub attachments: crate::attach::Attachments,
+    /// The feed card the next message replies to (Reply on a card; a chip above the field).
+    pub reply_target: Option<crate::feed::ReplyTarget>,
     /// Images of transcript messages, read from helmd's attachment store.
     pub media: crate::attach::Media,
     /// The hover preview of a message's images (`peek.rs`).
@@ -266,6 +268,7 @@ impl Default for App {
             notice: None,
             needs_history: None,
             attachments: Default::default(),
+            reply_target: None,
             media: Default::default(),
             peek: Default::default(),
             drop_over: false,
@@ -894,8 +897,16 @@ impl App {
             self.dispatch_error = Some("not connected to helmd".into());
             return;
         }
-        // Images alone in an agent's pane still go to that agent.
-        let text = if typed.is_empty() { self.outgoing("").trim_end().to_string() } else { self.outgoing(&typed) };
+        // Images alone in an agent's pane still go to that agent. A reply goes to its card's agent
+        // anyway, so it needs no `/to` (helmd puts its marker before the text).
+        let target = self.reply_target.take();
+        let text = if target.is_some() {
+            typed.clone()
+        } else if typed.is_empty() {
+            self.outgoing("").trim_end().to_string()
+        } else {
+            self.outgoing(&typed)
+        };
         self.draft.clear();
         self.sending = true;
         self.dispatch_error = None;
@@ -904,6 +915,9 @@ impl App {
         let mut params = json!({ "text": text });
         if !images.is_empty() {
             params["images"] = Value::from(crate::attach::params(&images));
+        }
+        if let Some(t) = &target {
+            params["replyTo"] = t.params();
         }
         self.call("dispatch.send", params, move |s, _, reply| {
             s.sending = false;
@@ -914,6 +928,9 @@ impl App {
                         s.draft = TextEdit::new(draft);
                     }
                     s.attachments.restore(images);
+                    if s.reply_target.is_none() {
+                        s.reply_target = target;
+                    }
                     s.dispatch_error = Some(dispatch_error_text(&e));
                 }
             }

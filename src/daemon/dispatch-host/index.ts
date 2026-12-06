@@ -20,7 +20,7 @@ export function dispatchHostPlugin(options: DispatchHostOptions = {}): DaemonPlu
 		h.register("dispatch.state", () => ({ state: host.state() }));
 		h.register("dispatch.open", async () => ({ state: await host.open() }));
 		h.register("dispatch.send", async (params) => ({
-			disposition: await host.send(params.text, params.behavior, params.images),
+			disposition: await host.send(params.text, params.behavior, params.images, params.replyTo),
 		}));
 		h.register("dispatch.read", (params) => host.read(params ?? {}));
 		h.register("dispatch.abort", async () => ({ aborted: await host.abort() }));

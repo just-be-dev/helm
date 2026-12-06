@@ -44,6 +44,11 @@ export interface HelmRoutedDetails {
 	/** Set when `/reroute` moved the message here from another agent. */
 	reroutedFrom?: string;
 	/**
+	 * The message replies to an earlier feed card (the app's Reply, src/protocol/reply-to.ts): the
+	 * card's user message and/or the agent's reply entry, and a short quote for "↩ reply to …".
+	 */
+	replyTo?: { agentId: string; messageId?: string; replyId?: string; quote: string };
+	/**
 	 * Set by `/reroute`: the message is already in the thread, so the item shows only the routing
 	 * line with a short quote, not the text again as a user message.
 	 */

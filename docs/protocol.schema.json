@@ -4551,6 +4551,24 @@
 			],
 			"additionalProperties": true
 		},
+		"DispatchReplyTo": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"replyId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId"
+			],
+			"additionalProperties": true
+		},
 		"DispatchSendParams": {
 			"type": "object",
 			"properties": {
@@ -4569,6 +4587,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageInput"
 					}
+				},
+				"replyTo": {
+					"$ref": "#/$defs/DispatchReplyTo"
 				}
 			},
 			"required": [

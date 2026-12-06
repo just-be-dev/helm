@@ -107,6 +107,7 @@ const RUST_ONLY: Record<string, string> = {
 	HelmEvent: "all event variants in one struct (checked against the union below)",
 	RoutedDetails: "DispatchItem.details by kind (src/extension/shared/messages.ts, not protocol)",
 	RoutedSplit: "DispatchItem.details by kind",
+	RoutedReplyTo: "DispatchItem.details by kind",
 	ReplySplit: "DispatchItem.details by kind",
 	ReplyDetails: "DispatchItem.details by kind",
 	NeedsYouDetails: "DispatchItem.details by kind",
