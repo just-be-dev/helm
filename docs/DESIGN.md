@@ -2438,7 +2438,8 @@ a child killed from outside).
   (or `HELM_NODE`), never with `process.execPath`. Pi loads the extension's `.ts` files,
   including `.ts` import specifiers and `import.meta.url`, without a build.
 - mise pins the tools and defines the tasks; `mise run check` runs typecheck, lint, tests, and
-  the format check.
+  the format check; `mise run check:all` runs it and the app's `app:check` in parallel, the
+  latter only when `app/`, `src/protocol` or the generated schema changed against main.
 - Tool parameter schemas use TypeBox, as Pi does.
 - Few dependencies. `@earendil-works/pi-coding-agent` (peer + dev dependency) for the
   extension API and Pi's RPC types; helmd, the store, the client, and the CLI use only Node
