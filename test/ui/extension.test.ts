@@ -17,7 +17,7 @@ import { RENDERED_TYPES, UI_ENTRY } from "../../src/extension/ui/renderers.ts";
 import type { ThreadActivity } from "../../src/protocol/activity.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
 import { designAgents, thread } from "./fixtures.ts";
 
@@ -156,6 +156,7 @@ describe("ui module in a Dispatch", () => {
 
 	beforeEach(() => {
 		({ home, cleanup } = tempHome("helm-uix-"));
+		useClassifierRouter(home);
 	});
 	afterEach(async () => {
 		for (const d of disposers.splice(0)) await d();

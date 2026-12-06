@@ -100,9 +100,12 @@ export const HelmConfigFile = MutableStruct({
 			splitMinScore: Schema.optionalKey(Schema.Finite),
 			/**
 			 * Which router decides an unaddressed message (docs/proposals/dispatch-routing.md, phase 1):
-			 * - `current` (default): the classifier, escalating to the Dispatch model;
-			 * - `shadow`: as `current`, and helmd's one-call router (`routing.suggest`) also runs and logs
-			 *   what it would have done (`helm routing report` compares);
+			 * - `hybrid` (default): helmd's one-call router (`routing.suggest`) decides; when it names
+			 *   no agent (`unclear`, a request for Dispatch itself, an error, a timeout) the message goes
+			 *   to the Dispatch agent. The classifier is not called. No sticky guessing.
+			 * - `current`: the classifier, escalating to the Dispatch model;
+			 * - `shadow`: as `current`, and the one-call router also runs and logs what it would have
+			 *   done (`helm routing report` compares);
 			 * - `direct`: the one-call router decides; `unclear` goes to the agent you last wrote to
 			 *   (within `stickyMinutes`, marked guessed), else you pick.
 			 */
@@ -288,7 +291,7 @@ export const CompactionSettings = MutableStruct({
 export interface CompactionSettings extends Schema.Schema.Type<typeof CompactionSettings> {}
 
 /** `router.mode`: see `HelmConfigFile.router.mode`. */
-export const ROUTER_MODES = ["current", "shadow", "direct"] as const;
+export const ROUTER_MODES = ["current", "shadow", "direct", "hybrid"] as const;
 export const RouterMode = Schema.Literals(ROUTER_MODES).annotate({ identifier: "RouterMode" });
 export type RouterMode = typeof RouterMode.Type;
 
@@ -437,7 +440,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		timeoutMs: 3000,
 		maxCorrections: 10,
 		splitMinScore: 0.3,
-		mode: "current",
+		mode: "hybrid",
 		model: "",
 		suggestTimeoutMs: 8000,
 		stickyMinutes: 30,

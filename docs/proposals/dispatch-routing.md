@@ -1,6 +1,23 @@
 # Proposal: faster Dispatch routing with much less code
 
-Status: proposal, not built. Measured on 2026-11-29/30 from `~/.helm` (read only).
+Status: phase 1 built; superseded by the decision below. Measured on 2026-11-29/30 from
+`~/.helm` (read only).
+
+## Decision (2026-12-06)
+
+- **Dispatch stays an agent.** It interprets plain-language intent ("make an agent for…"),
+  answers questions addressed to it, and decides when a message is not for the last agent.
+- **Hybrid adopted, and the default** (`router.mode: "hybrid"`). Rules first (Reply, `@mentions`,
+  `/to`), then helmd's one-call router on a pre-started Pi child. An agent it names gets the
+  message directly; `unclear`, `new`, `dispatch` (for Helm itself), an error or a timeout goes to
+  the Dispatch agent. No sticky "last agent" guess, and the classifier is not called (its code
+  stays; `router.mode: "current"` brings it back).
+- **Phases 2 and 3 are dropped as written**: no routing in helmd without the Dispatch agent, and
+  nothing below is deleted.
+- Replayed on the week of shadow logs (27 messages, `helm routing report --range 7d`): 23 would
+  have gone direct (22 right, 1 wrong), 4 to the Dispatch agent; at the time 12 of them went to
+  the Dispatch model. A warm router call took 1.07 s at p50 (8 calls, Sonnet 5.5), against
+  2.9 s cold in the shadow log.
 
 ## Summary
 

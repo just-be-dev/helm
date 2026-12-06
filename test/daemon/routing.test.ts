@@ -7,7 +7,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { formatRoutingReport, routingReport } from "../../src/cli/routing.ts";
-import { buildRoutePrompt, parseRouteAnswer, routerPlugin } from "../../src/daemon/routing/index.ts";
+import {
+	buildRoutePrompt,
+	parseRouteAnswer,
+	ROUTE_SYSTEM_PROMPT,
+	routerPlugin,
+} from "../../src/daemon/routing/index.ts";
 import type { ModelCall, ModelRunner } from "../../src/daemon/work/summarize.ts";
 import { ErrorCode, type HelmError, METHOD_ROLES } from "../../src/protocol/index.ts";
 import type { RoutingSuggestionRecord } from "../../src/protocol/model.ts";
@@ -29,6 +34,16 @@ describe("router prompt", () => {
 		assert.deepEqual(parseRouteAnswer('{"route":"Docs"}', agents), { ok: true, answer: { route: "docs" } });
 		assert.deepEqual(parseRouteAnswer('{"route":"unclear"}', agents), { ok: true, answer: { route: "unclear" } });
 		assert.deepEqual(parseRouteAnswer('{"route":"new"}', agents), { ok: true, answer: { route: "new" } });
+		assert.deepEqual(parseRouteAnswer('{"route":"dispatch","why":"make an agent"}', agents), {
+			ok: true,
+			answer: { route: "dispatch", why: "make an agent" },
+		});
+		assert.deepEqual(parseRouteAnswer('{"route":"Helm"}', agents), { ok: true, answer: { route: "dispatch" } });
+		// An agent really named so is still that agent.
+		assert.deepEqual(parseRouteAnswer('{"route":"helm"}', [...agents, { id: "helm", name: "Helm" }]), {
+			ok: true,
+			answer: { route: "helm" },
+		});
 		assert.equal(parseRouteAnswer('{"route":"garden"}', agents).ok, false);
 		assert.equal(parseRouteAnswer("board", agents).ok, false);
 		assert.equal(parseRouteAnswer('{"why":"x"}', agents).ok, false);
@@ -136,7 +151,7 @@ describe("routing.suggest", () => {
 	});
 
 	it("unclear goes to the agent last written to within router.stickyMinutes, marked guessed", async () => {
-		const h = await start({ stickyMinutes: 30 });
+		const h = await start({ stickyMinutes: 30, mode: "direct" });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await h.client.request("agent.create", { name: "Docs", purpose: "q" });
 		await h.client.request("agent.send", { agentId: "docs", text: "update the changelog" });
@@ -156,7 +171,7 @@ describe("routing.suggest", () => {
 	});
 
 	it("a failed call, a bad answer and a timeout fall back like unclear and record the error", async () => {
-		const h = await start({ stickyMinutes: 30 });
+		const h = await start({ stickyMinutes: 30, mode: "direct" });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await h.client.request("agent.send", { agentId: "board", text: "fix it" });
 		await h.event("agent.message", (e) => e.source === "user");
@@ -195,9 +210,69 @@ describe("routing.suggest", () => {
 		assert.equal(calls.length, 0, "no model call without agents");
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		answer = async () => ({ text: '{"route":"new"}', costUsd: 0 });
+		assert.equal(none.forDispatch, true);
 		const fresh = await suggest("start a garden planner");
+		assert.equal(fresh.forDispatch, true);
 		assert.equal(fresh.modelTarget, "helm");
 		assert.equal(fresh.target, "helm");
+	});
+
+	it("hybrid never guesses: unclear, a failure and a timeout stay unclear; dispatch is Helm's", async () => {
+		const h = await start({ stickyMinutes: 30, mode: "hybrid" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.send", { agentId: "board", text: "fix it" });
+		await h.event("agent.message", (e) => e.source === "user");
+
+		const direct = await suggest("the e2e test flakes");
+		assert.equal(direct.mode, "hybrid", "the configured mode is recorded");
+		assert.equal(direct.target, "board");
+
+		answer = async () => ({ text: '{"route":"unclear"}', costUsd: 0 });
+		const unclear = await suggest("and the other thing");
+		assert.equal(unclear.target, "unclear");
+		assert.equal(unclear.guessed, undefined);
+
+		answer = async () => {
+			throw new Error("model down");
+		};
+		const failed = await suggest("one");
+		assert.equal(failed.target, "unclear");
+		assert.equal(failed.error, "model down");
+
+		answer = () => new Promise(() => undefined);
+		const slow = await suggest("three!!");
+		assert.equal(slow.target, "unclear");
+		assert.match(String(slow.error), /no answer within 300 ms/);
+
+		answer = async () => ({ text: '{"route":"dispatch","why":"asks for a new agent"}', costUsd: 0 });
+		const intent = await suggest("make an agent for my garden");
+		assert.equal(intent.modelTarget, "helm");
+		assert.equal(intent.target, "helm");
+		assert.equal(intent.forDispatch, true);
+	});
+
+	it("an agent whose id is helm is an agent, not the Dispatch agent", async () => {
+		const h = await start({ mode: "hybrid" });
+		await h.client.request("agent.create", { name: "Helm", purpose: "the Helm codebase" });
+		answer = async () => ({ text: '{"route":"helm"}', costUsd: 0 });
+		const agent = await suggest("the modal in the app is off");
+		assert.equal(agent.target, "helm");
+		assert.equal(agent.forDispatch, undefined);
+		answer = async () => ({ text: '{"route":"dispatch"}', costUsd: 0 });
+		const dispatch = await suggest("rename the podcast agent");
+		assert.equal(dispatch.target, "helm");
+		assert.equal(dispatch.forDispatch, true);
+	});
+
+	it("the system prompt sends requests for Dispatch itself to `dispatch`, never to an agent", () => {
+		for (const want of [
+			'"dispatch"',
+			"create, rename, archive",
+			"what's everyone doing?",
+			"addressed to Dispatch or Helm",
+			"Never pick an agent for these",
+		])
+			assert.ok(ROUTE_SYSTEM_PROMPT.includes(want), `system prompt has ${want}`);
 	});
 
 	it("rejects a call without messageId or text", async () => {
@@ -328,12 +403,24 @@ describe("helm routing report", () => {
 		assert.equal(r.latencyMs.max, 2000);
 		assert.ok(Math.abs(r.costUsd - 0.006) < 1e-9);
 		assert.deepEqual(r.misses, [{ time: T(2), text: "the modal", router: "docs", actual: "board" }]);
+		// Hybrid: a and c go straight to an agent (c to the wrong one), b and d to the Dispatch agent.
+		assert.deepEqual(r.hybrid, {
+			direct: 2,
+			directRight: 1,
+			directWrong: 1,
+			escalated: 2,
+			escalatedToAgent: 1,
+			wasEscalated: 2,
+			wasDirect: 2,
+			wrong: [{ time: T(2), text: "the modal", router: "docs", actual: "board" }],
+		});
 		const out = formatRoutingReport(r);
 		assert.match(out, /agrees +2 \(50%\)/);
+		assert.match(out, /direct to an agent +2 \(50%\): right 1, wrong 1/);
 		assert.match(out, /router docs, actual board: the modal/);
 	});
 
 	it("says how to start when there are no router calls", () => {
-		assert.match(formatRoutingReport(routingReport("", 0)), /"mode": "shadow"/);
+		assert.match(formatRoutingReport(routingReport("", 0)), /"mode": "hybrid"/);
 	});
 });

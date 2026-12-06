@@ -23,7 +23,7 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
 import { joinReplyMarker } from "../../src/protocol/reply-to.ts";
-import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
+import { sleep, tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
 class ScriptedClassifier implements RouteClassifier {
@@ -123,6 +123,7 @@ describe("Dispatch module", () => {
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-br-"));
+		useClassifierRouter(home);
 		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
@@ -1361,6 +1362,7 @@ describe("dispatch catch-up", () => {
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-bc-"));
+		useClassifierRouter(home);
 		world = new FakeAgents();
 		world.add("board", "Board", "The board app", "b");
 		world.add("docs", "Docs", "Docs");
@@ -1481,19 +1483,23 @@ describe("Dispatch router.mode", () => {
 	let helm: ReturnType<typeof testHelm>;
 	let classifier: ScriptedClassifier;
 	let asked: Array<{ messageId: string; text: string; mode?: string; hasImages?: boolean }>;
-	let answer: { target: string; modelTarget?: string; guessed?: boolean; error?: string };
+	let answer: { target: string; modelTarget?: string; guessed?: boolean; forDispatch?: boolean; error?: string };
 
-	async function start(mode: "current" | "shadow" | "direct"): Promise<void> {
+	let suggestFails: string | undefined;
+
+	async function start(mode: "current" | "shadow" | "direct" | "hybrid" | undefined): Promise<void> {
 		({ home, cleanup } = tempHome("helm-rm-"));
-		writeFileSync(join(home, "config.json"), JSON.stringify({ router: { mode } }));
+		if (mode) writeFileSync(join(home, "config.json"), JSON.stringify({ router: { mode } }));
 		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
 		asked = [];
 		answer = { target: "docs", modelTarget: "docs" };
+		suggestFails = undefined;
 		const suggestStub: DaemonPlugin = (ctx) => {
 			ctx.handlers.register("routing.suggest", (params) => {
 				asked.push(params);
+				if (suggestFails) throw new Error(suggestFails);
 				return {
 					record: {
 						kind: "suggestion",
@@ -1541,7 +1547,7 @@ describe("Dispatch router.mode", () => {
 		cleanup();
 	});
 
-	it("current (the default): never asks the router", async () => {
+	it("current: never asks the router", async () => {
 		await start("current");
 		await pi.input("the inspector panel overflows");
 		assert.equal(world.sends[0]?.agentId, "board");
@@ -1604,5 +1610,105 @@ describe("Dispatch router.mode", () => {
 		assert.equal(world.sends.length, 0);
 		const logged = await waitFor(() => decisions()[0]);
 		assert.equal(logged.step, "escalation");
+	});
+
+	describe("hybrid", () => {
+		const hint = () => String(pi.messagesOf(ROUTE_HINT).at(-1)?.content);
+
+		it("is the default: a confident agent goes straight to it, with no classifier call", async () => {
+			await start(undefined);
+			assert.equal((await pi.input("the changelog is missing 1.2")).action, "handled");
+			assert.equal(classifier.inputs.length, 0, "the classifier is not called");
+			assert.equal(asked[0]?.mode, "hybrid");
+			assert.equal(world.sends[0]?.agentId, "docs");
+			assert.equal(world.sends[0]?.messageId, asked[0]?.messageId);
+			const logged = await waitFor(() => decisions()[0]);
+			assert.equal(logged.step, "router");
+			assert.equal(logged.target, "docs");
+			assert.equal(pi.messagesOf(HELM_MESSAGE.routed).length, 1, "shown like any routed message");
+		});
+
+		it("unclear goes to the Dispatch agent: no picker, no sticky guess", async () => {
+			await start("hybrid");
+			answer = { target: "unclear", modelTarget: "unclear" };
+			pi.selectAnswer = "Docs (docs)";
+			assert.equal((await pi.input("and that one too")).action, "continue");
+			assert.equal(world.sends.length, 0);
+			assert.match(hint(), /router could not tell which agent/u);
+			const logged = await waitFor(() => decisions()[0]);
+			assert.equal(logged.step, "escalation");
+			assert.equal(classifier.inputs.length, 0);
+		});
+
+		it("a guess from helmd is not trusted: it goes to the Dispatch agent", async () => {
+			await start("hybrid");
+			answer = { target: "board", modelTarget: "unclear", guessed: true };
+			assert.equal((await pi.input("and that one too")).action, "continue");
+			assert.equal(world.sends.length, 0);
+		});
+
+		it("intent for Dispatch itself (helm) goes to the Dispatch agent with a hint to act on it", async () => {
+			await start("hybrid");
+			answer = { target: "helm", modelTarget: "helm" };
+			assert.equal((await pi.input("make an agent for my garden planner")).action, "continue");
+			assert.equal(world.sends.length, 0);
+			assert.match(hint(), /says it is for you/u);
+			const logged = await waitFor(() => decisions()[0]);
+			assert.equal(logged.step, "escalation");
+		});
+
+		it("forDispatch goes to the Dispatch agent even when an agent's id is helm", async () => {
+			await start("hybrid");
+			world.add("helm", "Helm", "The Helm codebase");
+			answer = { target: "helm", modelTarget: "helm", forDispatch: true };
+			assert.equal((await pi.input("rename the docs agent")).action, "continue");
+			assert.equal(world.sends.length, 0);
+			answer = { target: "helm", modelTarget: "helm" };
+			assert.equal((await pi.input("the app modal is off")).action, "handled");
+			assert.equal(world.sends[0]?.agentId, "helm");
+		});
+
+		it("a failed or timed-out router call goes to the Dispatch agent, not the classifier", async () => {
+			await start("hybrid");
+			answer = { target: "unclear", error: "no answer within 8000 ms" };
+			assert.equal((await pi.input("the inspector panel overflows")).action, "continue");
+			assert.match(hint(), /router failed or timed out/u);
+			assert.match(hint(), /no answer within 8000 ms/u);
+			suggestFails = "helmd broke";
+			assert.equal((await pi.input("the inspector panel overflows again")).action, "continue");
+			assert.match(hint(), /router failed or timed out/u);
+			assert.match(hint(), /helmd broke/u);
+			assert.equal(world.sends.length, 0);
+			assert.equal(classifier.inputs.length, 0);
+		});
+
+		it("the rules come first: an address, /to and a mention never ask the router", async () => {
+			await start("hybrid");
+			await pi.input("@board fix the inspector");
+			await pi.commands.get("to")!.handler("docs update the changelog", pi.ctx());
+			await pi.input("the inspector bug is fixed, tell @b thanks");
+			await sleep(50);
+			assert.deepEqual(
+				world.sends.map((s) => s.agentId),
+				["board", "docs", "board"],
+			);
+			assert.equal(asked.length, 0);
+			assert.equal(classifier.inputs.length, 0);
+		});
+
+		it("an answer to Dispatch's own open question goes to the Dispatch agent without asking anyone", async () => {
+			await start("hybrid");
+			answer = { target: "unclear", modelTarget: "unclear" };
+			await pi.input("set up a project in ~/Code/shell");
+			await pi.emit("agent_end", {
+				type: "agent_end",
+				messages: [{ role: "assistant", content: [{ type: "text", text: "Should I make the directory first?" }] }],
+			});
+			const before = asked.length;
+			assert.equal((await pi.input("yes")).action, "continue");
+			assert.equal(asked.length, before, "the router is not asked");
+			assert.equal(classifier.inputs.length, 0);
+			assert.match(hint(), /your own last reply ended with a question/u);
+		});
 	});
 });

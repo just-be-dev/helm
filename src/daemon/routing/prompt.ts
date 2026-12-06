@@ -5,18 +5,23 @@
  * out. Pure functions; `index.ts` gathers the facts and runs the call.
  *
  * The system prompt is the one the replay measured (Sonnet 5.5: 64 of 68 right, 4 `unclear`, 0
- * wrong), plus `new` and a line about the Helm app itself. Change it with a replay, not by feel.
+ * wrong), plus `new`, and `dispatch` for messages meant for Helm's own agent (managing agents,
+ * questions about Helm or all agents; `router.mode` "hybrid" sends them to the Dispatch agent).
+ * Change it with a replay, not by feel.
  */
 
 import { ROUTE_UNCLEAR } from "../../protocol/model.ts";
 
 export const ROUTE_NEW = "new";
+/** The message is for Dispatch, Helm's own agent, not for one of the agents. */
+export const ROUTE_DISPATCH = "dispatch";
 
-export const ROUTE_SYSTEM_PROMPT = `You route the user's messages in Helm, a tool where several "agents" (long-running AI agents, each owning one area of work) work for one user. Decide which agent should receive the message.
+export const ROUTE_SYSTEM_PROMPT = `You route the user's messages in Helm, a tool where several "agents" (long-running AI agents, each owning one area of work) work for one user. Helm itself has an agent too, "Dispatch", which manages the agents and answers questions about Helm. Decide who should receive the message.
 
-Answer with JSON only, on one line, nothing else: {"route": "<agent id>", "why": "<few words>"} or {"route": "unclear", "why": "..."} or {"route": "new", "why": "..."}.
+Answer with JSON only, on one line, nothing else: {"route": "<agent id>", "why": "<few words>"} or {"route": "dispatch", "why": "..."} or {"route": "unclear", "why": "..."} or {"route": "new", "why": "..."}.
 - An agent id when the message is about that agent's area, or continues the conversation with it. Short replies ("yes", "go for it", "try again", "resume") almost always go to the agent the user was just talking to.
-- "new" only when the message clearly asks for work in an area no agent owns, or asks to create an agent.
+- "dispatch" when the message is for Helm rather than for one agent's work: it asks to create, rename, archive, restart or otherwise manage agents ("make an agent for…", "archive the blog agent"); it asks about Helm or about the agents as a whole ("what's everyone doing?", "which agent owns X?", "what needs me?"); or it is addressed to Dispatch or Helm. Never pick an agent for these, even when the message names one.
+- "new" only when the message clearly asks for work in an area no agent owns.
 - "unclear" when it could fit several agents equally, or you would have to guess.
 - An agent's purpose may still name its first job; "now" and "recently done" say what it works on today.
 - A message sent from the Helm browser extension ends with "[browser]" lines: the page the user is on, and "Helm matched this page to agent <id>" when an agent's deployment URL or dev-server directory is that page. That match is strong evidence: route to it unless the message clearly concerns another agent's area.`;
@@ -117,10 +122,12 @@ export function buildRoutePrompt(input: RoutePromptInput): string {
 export type RouteAnswer =
 	| { route: string; why?: string }
 	| { route: typeof ROUTE_UNCLEAR; why?: string }
-	| { route: typeof ROUTE_NEW; why?: string };
+	| { route: typeof ROUTE_NEW; why?: string }
+	| { route: typeof ROUTE_DISPATCH; why?: string };
 
 /**
- * The model's line of JSON: a known agent (by id, name or alias, any case), `unclear` or `new`.
+ * The model's line of JSON: a known agent (by id, name or alias, any case), `unclear`, `new` or
+ * `dispatch` (an agent of that id or name still wins: the user named it).
  * Anything else (prose, an unknown agent) is an error: the caller falls back as for `unclear`.
  */
 export function parseRouteAnswer(
@@ -147,6 +154,8 @@ export function parseRouteAnswer(
 	const agent =
 		agents.find((c) => c.id === route) ??
 		agents.find((c) => c.id.toLowerCase() === key || c.name.toLowerCase() === key || c.alias?.toLowerCase() === key);
+	if (!agent && (key === ROUTE_DISPATCH || key === "helm"))
+		return { ok: true, answer: withWhy({ route: ROUTE_DISPATCH }) };
 	if (!agent) return { ok: false, error: `unknown agent "${excerpt(route, 40)}"` };
 	return { ok: true, answer: withWhy({ route: agent.id }) };
 }

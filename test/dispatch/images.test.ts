@@ -21,7 +21,7 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ENV } from "../../src/protocol/env.ts";
 import { imageId, type RoutingDecisionRecord } from "../../src/protocol/index.ts";
 import { b64, jpeg, png } from "../fixtures/images.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
 class ScriptedClassifier implements RouteClassifier {
@@ -43,6 +43,7 @@ const scores = (probabilities: Record<string, number>): RouteScores => ({ label:
 describe("dispatch: image paths in a message", () => {
 	it("reads absolute, ~/, quoted, escaped and file:// image paths; leaves other paths and text alone", () => {
 		const { home, cleanup } = tempHome("helm-imgp-");
+		useClassifierRouter(home);
 		try {
 			const dir = join(home, "My Shots");
 			mkdirSync(dir);
@@ -115,6 +116,7 @@ describe("dispatch: routing messages with images", () => {
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-brimg-"));
+		useClassifierRouter(home);
 		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
@@ -253,6 +255,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-brone-"));
+		useClassifierRouter(home);
 		process.env[ENV.dispatchHosted] = "1";
 		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");

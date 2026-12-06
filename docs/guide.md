@@ -328,12 +328,22 @@ with `@alias` is free. See [Models and cost](#models-and-cost).
 
 ### The one-call router
 
-`router.mode` (`current` by default) switches on helmd's one-call router, the first phase of
-[docs/proposals/dispatch-routing.md](proposals/dispatch-routing.md). It handles messages with
-no `@address`, mention or `/to`. helmd makes one model call (`router.model`, else
-`models.dispatch`), with no tools and no session. The call gets every agent's purpose, headline,
-open needs-you items and recently finished work, plus the last few turns and recent `/reroute`
-corrections. The model answers an agent, `unclear`, or `new`.
+`router.mode` (`hybrid` by default) picks who decides a message with no `@address`, mention or
+`/to` (those rules always come first; see
+[docs/proposals/dispatch-routing.md](proposals/dispatch-routing.md)). helmd's one-call router
+makes one model call (`router.model`, else `models.dispatch`), with no tools and no session, in a
+Pi child it starts ahead of time so the next call skips Pi's startup. The call gets every agent's
+purpose, headline, open needs-you items and recently finished work, plus the last few turns and
+recent `/reroute` corrections. The model answers an agent, `unclear`, `new` (create an agent), or
+`dispatch` (the message is for Helm itself: managing agents, a question about Helm or all agents,
+or addressed to Dispatch).
+
+- `hybrid` (the default): the router decides. When it names an agent, the message goes straight
+  there (logged with step `router`). Anything else goes to the Dispatch agent with a hidden note
+  saying why: `unclear`, `new` or `dispatch`, a failed call, or no answer within
+  `router.suggestTimeoutMs`. Hybrid never guesses the last agent and never calls the classifier.
+  An answer to the Dispatch agent's own open question goes back to it without asking the router.
+- `current`: the classifier decides, escalating to the Dispatch model when it is not confident.
 
 - `shadow`: routing works as before (classifier, then the Dispatch model). The router runs on
   the side and logs a `suggestion` record to `routing.jsonl` for each message.
@@ -344,7 +354,9 @@ corrections. The model answers an agent, `unclear`, or `new`.
   (or its call fails or times out), the message goes to the agent you last wrote to within
   `router.stickyMinutes`. That route is marked **guessed** (`→ Board · guessed`), and the
   app's card offers *Move…*, which fills in `/reroute`. With no recent agent, Helm asks you to
-  pick one. `new`, or no agents at all, goes to the Dispatch model, which creates an agent.
+  pick one. `new`, `dispatch`, or no agents at all, goes to the Dispatch model.
+
+To go back to the classifier, set `"router": { "mode": "current" }` in `~/.helm/config.json`.
 
 ### Images
 
@@ -1260,7 +1272,7 @@ Usage:
                                 their current step, helmd restarts, and they resume. --at: later
   helm thread pause|resume <thread> | --all
                                 pause a thread after its current step / resume it
-  helm routing report           how the one-call router (router.mode shadow/direct) compares with
+  helm routing report           how the one-call router (router.mode hybrid/shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm network retry [thread]   offline? check the network now and resume what waits for it
   helm doctor                   check pi, node, helmd, models, and classifier credentials
@@ -1401,7 +1413,7 @@ that `pi --list-models` doesn't list with `✗`.
     "timeoutMs": 3000,
     "maxCorrections": 10,
     "splitMinScore": 0.3,
-    "mode": "current",
+    "mode": "hybrid",
     "model": "",
     "suggestTimeoutMs": 8000,
     "stickyMinutes": 30
@@ -1461,7 +1473,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
 | `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more agents each score this much asks the Dispatch model to split it. `0` turns it off. |
-| `router.mode` | `current` | Which router decides a message with no address or mention. `current`: the classifier, escalating to the Dispatch model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
+| `router.mode` | `hybrid` | Which router decides a message with no address or mention. `hybrid`: helmd's one-call router sends it to the agent it names; anything else (`unclear`, for Helm itself, a failure or timeout) goes to the Dispatch model; the classifier is not called. `current`: the classifier, escalating to the Dispatch model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
 | `router.model` | `""` (`models.dispatch`) | Model of the one-call router. |
 | `router.suggestTimeoutMs` | `8000` | Budget of one routing call, Pi start included; past it the call counts as failed (the sticky fallback applies). |
 | `router.stickyMinutes` | `30` | A message the one-call router finds `unclear` goes to the agent you last wrote to within this many minutes, marked guessed. |

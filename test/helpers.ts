@@ -18,6 +18,14 @@ export function tempHome(prefix = "helm-", base = tmpdir()): { home: string; cle
 	return { home, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 
+/**
+ * Pins `router.mode` "current" (the classifier, escalating to the Dispatch model) in `home`'s
+ * config.json, for tests of the classifier path written before "hybrid" became the default.
+ */
+export function useClassifierRouter(home: string): void {
+	writeFileSync(join(home, "config.json"), JSON.stringify({ router: { mode: "current" } }));
+}
+
 /** An env with HELM_HOME set and HELM_SOCKET cleared. */
 export function testEnv(home: string): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, HELM_HOME: home };

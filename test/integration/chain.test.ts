@@ -33,7 +33,7 @@ import type { HelmEvent } from "../../src/protocol/events.ts";
 import type { Digest, Thread } from "../../src/protocol/model.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../agent/harness.ts";
 import { FakePi, testHelm } from "../dispatch/helpers.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { tempHome, useClassifierRouter, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
 
 class ScriptedClassifier implements RouteClassifier {
@@ -179,6 +179,7 @@ describe("chain: Dispatch → helmd → agent → thread (only Pi faked)", () =>
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-chain-"));
+		useClassifierRouter(home);
 		processes = new Map();
 		turnErrors = [];
 		agentTurn = (text) => (text.startsWith(SETUP_NOTE) ? "Ready." : "Noted.");

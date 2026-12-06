@@ -370,6 +370,16 @@ export function withModelHint(message: string, model: string, setting: string): 
 /** Runs one prompt on a model; helmd's default is a short-lived Pi child (`piModelRunner`). */
 export type ModelRunner = (call: ModelCall, signal: AbortSignal) => Promise<ModelAnswer>;
 
+/** Pi's flags for a one-prompt call: no tools, skills, context files, templates, themes or MCP. */
+export const ONE_CALL_PI_ARGS: readonly string[] = [
+	"--no-tools",
+	"--no-skills",
+	"--no-context-files",
+	"--no-prompt-templates",
+	"--no-themes",
+	"--no-mcp",
+];
+
 /**
  * One prompt through a fresh `pi --mode rpc` with no tools, skills, context files or thinking, in
  * `call.sessionFile` (helmd's usage ledger counts it there), else in a temporary file removed
@@ -398,15 +408,7 @@ export function piModelRunner(
 			thinking: "off",
 			env: { [ENV.role]: "", ...(call.env ?? {}) },
 			command: options.command,
-			extraArgs: [
-				"--no-tools",
-				"--no-skills",
-				"--no-context-files",
-				"--no-prompt-templates",
-				"--no-themes",
-				"--no-mcp",
-				...(options.extraArgs ?? []),
-			],
+			extraArgs: [...ONE_CALL_PI_ARGS, ...(options.extraArgs ?? [])],
 			appendSystemPrompt: [call.system],
 			name: options.name ?? "Helm recent work",
 		});

@@ -670,7 +670,7 @@ export const Schedule = MutableStruct({
 export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
 
 /** Which router step decided (DESIGN.md "The router"). */
-/** `router`: helmd's one-call router decided (`router.mode` "direct", `routing.suggest`). */
+/** `router`: helmd's one-call router decided (`router.mode` "direct" or "hybrid", `routing.suggest`). */
 export const RoutingStep = Schema.Literals(["command", "address", "classifier", "escalation", "router"]).annotate({
 	identifier: "RoutingStep",
 });
@@ -725,7 +725,8 @@ export interface RoutingDecisionRecord extends Schema.Schema.Type<typeof Routing
 /**
  * What helmd's one-call router (`routing.suggest`) answered for a message, written by helmd on every
  * call: in `router.mode` "shadow" it is only a comparison (`helm routing report` matches it against
- * where the message went), in "direct" the Dispatch extension also routes by it and logs a decision.
+ * where the message went), in "direct" and "hybrid" the Dispatch extension also routes by it and logs
+ * a decision (in "hybrid" only an agent id is routed; anything else goes to the Dispatch agent).
  */
 export const RoutingSuggestionRecord = MutableStruct({
 	kind: Schema.Literal("suggestion"),
@@ -733,13 +734,22 @@ export const RoutingSuggestionRecord = MutableStruct({
 	messageId: Schema.String,
 	text: Schema.String,
 	/** `router.mode` when it was asked. */
-	mode: Schema.Literals(["shadow", "direct"]),
-	/** Final answer: an agent id (the model's or the sticky one), or `unclear` (the user has to pick). */
+	mode: Schema.Literals(["shadow", "direct", "hybrid"]),
+	/**
+	 * Final answer: an agent id (the model's or, in "shadow" and "direct", the sticky one), `helm`
+	 * (for the Dispatch agent: create an agent, a question about Helm or all agents, or no agents),
+	 * or `unclear`.
+	 */
 	target: RouteTarget,
 	/** What the model said, before the fallback: an agent id, `unclear`, or absent when the call failed. */
 	modelTarget: Schema.optionalKey(RouteTarget),
 	/** `target` is the sticky agent, not the model's pick. */
 	guessed: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * `helm` in `target` means the Dispatch agent (the model answered `new` or `dispatch`, or there
+	 * are no agents), not an agent whose id is `helm`. Records written before it existed leave it out.
+	 */
+	forDispatch: Schema.optionalKey(Schema.Boolean),
 	/** "provider/id". */
 	model: Schema.String,
 	/** Wall time of the call, Pi start included. */

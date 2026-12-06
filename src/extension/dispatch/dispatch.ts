@@ -29,6 +29,7 @@ import type { AgentCreateResult, AgentInfo, AgentSendResult } from "../../protoc
 import {
 	type Agent,
 	type DeliveryMode,
+	ROUTE_HELM,
 	ROUTE_UNCLEAR,
 	type RoutingDecisionRecord,
 	type RoutingStep,
@@ -883,12 +884,18 @@ export class Dispatch {
 		// Dispatch's own open question still goes to the Dispatch model). It falls back to the
 		// classifier path below when helmd cannot answer at all.
 		if (nameless && routerMode === "direct" && !openQuestion) {
-			const done = await this.routeDirect(ctx, messageId, agents, event, input);
+			const done = await this.routeDirect(ctx, messageId, agents, event, input, "direct");
+			if (done) return done;
+		}
+		// "hybrid": the one-call router sends what it is sure of; the rest goes to the Dispatch
+		// agent, as does a reply to Dispatch's open question (below, with no classifier call).
+		if (nameless && routerMode === "hybrid" && !openQuestion) {
+			const done = await this.routeDirect(ctx, messageId, agents, event, input, "hybrid");
 			if (done) return done;
 		}
 		// "shadow": ask it too, without waiting; helmd logs its answer for `helm routing report`.
 		if (nameless && routerMode === "shadow") this.shadowSuggest(messageId, input.text, hasImages);
-		if (nameless) {
+		if (nameless && routerMode !== "hybrid") {
 			this.setStatus("routing…");
 			const classifier = this.classifier(ctx);
 			const routeInput = await this.buildRouteInput(input.text, agents, browser);
@@ -1051,6 +1058,11 @@ export class Dispatch {
 	 * one marked `guessed`) is sent to; `helm` (create an agent, or none exist) goes to the Dispatch
 	 * model; `unclear` with nobody to fall back on asks the user, else the Dispatch model.
 	 * Undefined: helmd could not answer at all, route as before.
+	 *
+	 * "hybrid": only an agent the model named is sent to (helmd never guesses in this mode).
+	 * `unclear`, `helm` (a request for Dispatch itself: managing agents, questions about Helm or
+	 * all agents), a failed call or a timeout go to the Dispatch agent; the user is never asked to
+	 * pick, and the classifier is not called. Never undefined.
 	 */
 	private async routeDirect(
 		ctx: ExtensionContext,
@@ -1058,7 +1070,9 @@ export class Dispatch {
 		agents: readonly RouteAgent[],
 		event: InputEvent,
 		input: RouteInputMessage,
+		routerMode: "direct" | "hybrid",
 	): Promise<InputEventResult | undefined> {
+		const hybrid = routerMode === "hybrid";
 		const parsed = parseAddress(input.text, agents);
 		const text = input.browser ? joinBrowserContext(parsed.body, input.browser.block) : parsed.body;
 		// helmd's router reads the typed text and the page's URL and matched agents, not the whole block.
@@ -1075,21 +1089,34 @@ export class Dispatch {
 					client.request("routing.suggest", {
 						messageId,
 						text: suggestText,
-						mode: "direct",
+						mode: routerMode,
 						...(hasImages ? { hasImages } : {}),
 					}),
 					timeoutMs,
 					"routing.suggest",
 				)
 			).record;
-		} catch {
-			return undefined;
+		} catch (error) {
+			if (!hybrid) return undefined;
+			const note = `router unavailable: ${errorText(error)}`;
+			return this.escalate(
+				{ action: "escalate", reason: "router-unavailable", text, mode, note },
+				messageId,
+				agents,
+				event,
+				input,
+			);
 		}
 		const why = suggestion.error ? `router failed: ${suggestion.error}` : suggestion.why;
 		let note = `router ${suggestion.model} ${suggestion.latencyMs} ms${why ? `: ${why}` : ""}`;
 		let target = suggestion.target;
 		let guessed = suggestion.guessed === true;
-		if (target === ROUTE_UNCLEAR && ctx.hasUI && agents.length > 0) {
+		// helmd does not guess in "hybrid"; an old helmd might.
+		if (hybrid && guessed) {
+			target = ROUTE_UNCLEAR;
+			guessed = false;
+		}
+		if (!hybrid && target === ROUTE_UNCLEAR && ctx.hasUI && agents.length > 0) {
 			const pick = await this.pickAgent(
 				ctx,
 				agents.map((c) => c.id),
@@ -1105,7 +1132,8 @@ export class Dispatch {
 				note += "; unclear, the user picked";
 			}
 		}
-		if (agents.some((c) => c.id === target)) {
+		// `helm` may be both the Dispatch agent and an agent's id: `forDispatch` tells them apart.
+		if (suggestion.forDispatch !== true && agents.some((c) => c.id === target)) {
 			const req: SendRequest = { agentId: target, text, mode, messageId, step: "router", note };
 			if (guessed) req.guessed = true;
 			if (hasImages) req.images = input.images;
@@ -1134,7 +1162,11 @@ export class Dispatch {
 				);
 			}
 		}
-		const reason: EscalationReason = target === ROUTE_UNCLEAR ? "unclear" : "helm";
+		const reason = routerEscalation(
+			routerMode,
+			suggestion.forDispatch === true ? ROUTE_HELM : target,
+			suggestion.error !== undefined,
+		);
 		return this.escalate({ action: "escalate", reason, text, mode, note }, messageId, agents, event, input);
 	}
 
@@ -1578,6 +1610,13 @@ export function endsWithQuestion(text: string): boolean {
 
 function isTimeout(error: unknown): boolean {
 	return isHelmError(error, ErrorCode.Unavailable) || /timed out/iu.test(errorText(error));
+}
+
+/** Why a message the one-call router did not send to an agent goes to the Dispatch model. */
+function routerEscalation(routerMode: "direct" | "hybrid", target: string, failed: boolean): EscalationReason {
+	if (routerMode === "direct") return target === ROUTE_UNCLEAR ? "unclear" : "helm";
+	if (failed) return "router-unavailable";
+	return target === ROUTE_UNCLEAR ? "router-unclear" : "router-dispatch";
 }
 
 function shortReason(reason: EscalationReason): string {

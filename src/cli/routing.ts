@@ -7,6 +7,11 @@
  * last decision with an agent (an escalation's `helm_route`, a `/reroute` correction), or
  * `helm` when the Dispatch model answered it itself. A correction always wins: it is the user
  * saying where the message belonged.
+ *
+ * The "hybrid" section replays `router.mode` "hybrid" on the same calls: a message goes straight to
+ * the agent the model named (no sticky guess), anything else (`unclear`, `helm`, an error) to the
+ * Dispatch agent; it is set against how the message was routed then (classifier or address, or
+ * the Dispatch model).
  */
 
 import { readText } from "../store/fs.ts";
@@ -20,6 +25,7 @@ interface Suggestion {
 	target: string;
 	modelTarget?: string;
 	guessed?: boolean;
+	forDispatch?: boolean;
 	latencyMs: number;
 	costUsd?: number;
 	error?: string;
@@ -48,6 +54,23 @@ export interface RoutingReport {
 	costUsd: number;
 	/** The newest disagreements, newest first. */
 	misses: { time: string; text: string; router: string; actual: string; guessed?: boolean }[];
+	/** What `router.mode` "hybrid" does (or would have done) with the compared messages. */
+	hybrid: {
+		/** Sent straight to the agent the model named. */
+		direct: number;
+		/** Of them, to the agent the message belonged to / to another one. */
+		directRight: number;
+		directWrong: number;
+		/** Sent to the Dispatch agent (`unclear`, `helm`, a failed call). */
+		escalated: number;
+		/** Of them, messages that ended at an agent (Dispatch forwarded them). */
+		escalatedToAgent: number;
+		/** How the same messages were routed when they came: by the Dispatch model / by a rule or the classifier or the router. */
+		wasEscalated: number;
+		wasDirect: number;
+		/** The wrong direct routes, newest first. */
+		wrong: { time: string; text: string; router: string; actual: string }[];
+	};
 }
 
 const RANGES: Record<string, number> = { today: 0, "7d": 7, "30d": 30, all: -1 };
@@ -82,6 +105,7 @@ function toSuggestion(r: Record<string, unknown>, messageId: string): Suggestion
 	};
 	if (typeof r.modelTarget === "string") s.modelTarget = r.modelTarget;
 	if (r.guessed === true) s.guessed = true;
+	if (r.forDispatch === true) s.forDispatch = true;
 	if (typeof r.costUsd === "number") s.costUsd = r.costUsd;
 	if (typeof r.error === "string") s.error = r.error;
 	return s;
@@ -92,6 +116,8 @@ export function routingReport(text: string, since: number): RoutingReport {
 	const suggestions: Suggestion[] = [];
 	const actual = new Map<string, string>();
 	const corrected = new Set<string>();
+	/** The step of the first decision for a message: how it was routed when it came. */
+	const firstStep = new Map<string, string>();
 	for (const line of text.split("\n")) {
 		if (!line.trim()) continue;
 		let r: Record<string, unknown>;
@@ -106,6 +132,7 @@ export function routingReport(text: string, since: number): RoutingReport {
 			const t = Date.parse(String(r.time));
 			if (Number.isFinite(t) && t >= since) suggestions.push(toSuggestion(r, id));
 		} else if (r.kind === "decision" && !corrected.has(id)) {
+			if (!firstStep.has(id) && typeof r.step === "string") firstStep.set(id, r.step);
 			// A split message's parts go to several agents: the router does not split, skip them.
 			if (typeof r.part === "number") actual.set(id, "split");
 			else if (typeof r.target === "string") actual.set(id, r.target);
@@ -129,6 +156,16 @@ export function routingReport(text: string, since: number): RoutingReport {
 		latencyMs: { p50: 0, p90: 0, max: 0 },
 		costUsd: 0,
 		misses: [],
+		hybrid: {
+			direct: 0,
+			directRight: 0,
+			directWrong: 0,
+			escalated: 0,
+			escalatedToAgent: 0,
+			wasEscalated: 0,
+			wasDirect: 0,
+			wrong: [],
+		},
 	};
 	const latencies: number[] = [];
 	// One suggestion per message (the newest): shadow and direct can both have asked.
@@ -151,6 +188,22 @@ export function routingReport(text: string, since: number): RoutingReport {
 			if (s.guessed && s.target === truth) report.guessedRight++;
 			if (s.target === "unclear") report.asked++;
 		} else if (model !== truth) report.wrong++;
+		const hybrid = report.hybrid;
+		if (firstStep.get(s.messageId) === "escalation") hybrid.wasEscalated++;
+		else hybrid.wasDirect++;
+		// `helm` is the Dispatch agent only with `forDispatch`; otherwise it is an agent of that id
+		// (records written before the flag existed: the router then had no `dispatch` answer).
+		if (!s.error && model !== "unclear" && s.forDispatch !== true) {
+			hybrid.direct++;
+			if (model === truth) hybrid.directRight++;
+			else {
+				hybrid.directWrong++;
+				hybrid.wrong.push({ time: s.time, text: s.text, router: model, actual: truth });
+			}
+		} else {
+			hybrid.escalated++;
+			if (truth !== "helm") hybrid.escalatedToAgent++;
+		}
 		if (s.target !== truth && s.target !== "unclear") {
 			const miss: RoutingReport["misses"][number] = { time: s.time, text: s.text, router: s.target, actual: truth };
 			if (s.guessed) miss.guessed = true;
@@ -159,6 +212,8 @@ export function routingReport(text: string, since: number): RoutingReport {
 	}
 	report.misses.sort((a, b) => b.time.localeCompare(a.time));
 	report.misses = report.misses.slice(0, 10);
+	report.hybrid.wrong.sort((a, b) => b.time.localeCompare(a.time));
+	report.hybrid.wrong = report.hybrid.wrong.slice(0, 10);
 	latencies.sort((a, b) => a - b);
 	report.latencyMs = {
 		p50: percentile(latencies, 50),
@@ -177,7 +232,9 @@ const oneLine = (s: string, max: number): string => {
 export function formatRoutingReport(r: RoutingReport): string {
 	const lines = [`Router since ${r.since.slice(0, 16).replace("T", " ")}: ${r.suggestions} calls`];
 	if (r.suggestions === 0) {
-		lines.push('No router calls yet. Set "router": { "mode": "shadow" } in Helm\'s config.json to start comparing.');
+		lines.push(
+			'No router calls yet. "router": { "mode": "hybrid" } (the default) or "shadow" in Helm\'s config.json asks it.',
+		);
 		return `${lines.join("\n")}\n`;
 	}
 	lines.push(
@@ -190,6 +247,22 @@ export function formatRoutingReport(r: RoutingReport): string {
 		`  latency                p50 ${(r.latencyMs.p50 / 1000).toFixed(1)} s, p90 ${(r.latencyMs.p90 / 1000).toFixed(1)} s, max ${(r.latencyMs.max / 1000).toFixed(1)} s`,
 		`  cost                   $${r.costUsd.toFixed(3)}${r.compared ? ` ($${(r.costUsd / Math.max(1, r.suggestions)).toFixed(4)} per call)` : ""}`,
 	);
+	const h = r.hybrid;
+	if (r.compared > 0)
+		lines.push(
+			"",
+			"Hybrid (router first, the rest to the Dispatch agent), on the same messages:",
+			`  direct to an agent     ${h.direct} (${pct(h.direct, r.compared)}): right ${h.directRight}, wrong ${h.directWrong}`,
+			`  to the Dispatch agent  ${h.escalated} (${pct(h.escalated, r.compared)}), ${h.escalatedToAgent} of them then went to an agent`,
+			`  as routed then         Dispatch model ${h.wasEscalated} (${pct(h.wasEscalated, r.compared)}), rules, classifier or router ${h.wasDirect}`,
+		);
+	if (h.wrong.length > 0) {
+		lines.push("", "Hybrid's wrong direct routes (newest first):");
+		for (const m of h.wrong)
+			lines.push(
+				`  ${m.time.slice(5, 16).replace("T", " ")}  router ${m.router}, actual ${m.actual}: ${oneLine(m.text, 70)}`,
+			);
+	}
 	if (r.misses.length > 0) {
 		lines.push("", "Disagreements (newest first):");
 		for (const m of r.misses)

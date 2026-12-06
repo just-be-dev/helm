@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
 import { registerDispatch } from "../../src/extension/dispatch/index.ts";
 import { HELM_MESSAGE } from "../../src/extension/shared/messages.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { tempHome, useClassifierRouter, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 import { FakePi, testHelm } from "./helpers.ts";
 
@@ -22,6 +22,7 @@ describe("dispatch with the real supervisor", () => {
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-bs-"));
+		useClassifierRouter(home);
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "The board app", alias: "b" });
 		await h.event("agent.reply", (e) => e.agentId === "board");

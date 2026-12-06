@@ -225,7 +225,16 @@ export type EscalationReason =
 	/** Sending to the agent failed (helmd down, agent archived, …). Set by the caller. */
 	| "send-failed"
 	/** Helm could not read the agents (helmd unreachable). Set by the caller. */
-	| "helm-unavailable";
+	| "helm-unavailable"
+	/** `router.mode` "hybrid": helmd's one-call router named no agent (`unclear`). Set by the caller. */
+	| "router-unclear"
+	/**
+	 * "hybrid": the router says the message is for Dispatch itself (create or manage agents, a
+	 * question about Helm or all agents, addressed to Dispatch), or there are no agents. Set by the caller.
+	 */
+	| "router-dispatch"
+	/** "hybrid": the router call failed or timed out. Set by the caller. */
+	| "router-unavailable";
 
 export type RouteDecision =
 	| {

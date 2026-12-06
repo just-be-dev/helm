@@ -1174,7 +1174,8 @@
 			"enum": [
 				"current",
 				"shadow",
-				"direct"
+				"direct",
+				"hybrid"
 			]
 		},
 		"AttachmentLimits": {
@@ -4235,7 +4236,8 @@
 					"type": "string",
 					"enum": [
 						"shadow",
-						"direct"
+						"direct",
+						"hybrid"
 					]
 				},
 				"target": {
@@ -4245,6 +4247,9 @@
 					"$ref": "#/$defs/RouteTarget"
 				},
 				"guessed": {
+					"type": "boolean"
+				},
+				"forDispatch": {
 					"type": "boolean"
 				},
 				"model": {
@@ -4319,7 +4324,8 @@
 					"type": "string",
 					"enum": [
 						"shadow",
-						"direct"
+						"direct",
+						"hybrid"
 					]
 				}
 			},

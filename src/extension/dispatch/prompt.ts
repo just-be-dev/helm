@@ -73,6 +73,10 @@ const REASONS: Record<string, string> = {
 	"helm-unavailable": "helmd is unreachable",
 	followup:
 		'your own last reply ended with a question, so this is most likely the answer to it. Act on it yourself first; if it also holds a request for an agent ("yes, and tell Helm X"), forward that part with helm_route_split or helm_route',
+	"router-unclear": "Helm's router could not tell which agent it is for",
+	"router-dispatch":
+		"Helm's router says it is for you, not for one agent (managing agents, a question about Helm or all agents, or addressed to you). Act on it yourself; forward it with helm_route only if it is plainly an agent's work",
+	"router-unavailable": "Helm's router failed or timed out",
 	split: "the classifier scored two or more agents high enough that the message may hold separate requests for each",
 };
 

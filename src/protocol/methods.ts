@@ -1237,8 +1237,9 @@ export interface RoutingCorrectResult extends Schema.Schema.Type<typeof RoutingC
 
 /**
  * helmd's one-call router (docs/proposals/dispatch-routing.md, phase 1): one model call with no
- * tools and no session picks the agent for a message that names none; `unclear`, an error or a
- * timeout fall back to the agent the user last wrote to within `router.stickyMinutes`. helmd
+ * tools and no session picks the agent for a message that names none; in "shadow" and "direct",
+ * `unclear`, an error or a timeout fall back to the agent the user last wrote to within
+ * `router.stickyMinutes` (never in "hybrid"). helmd
  * appends a `RoutingSuggestionRecord` for every call. It never sends the message: the caller does.
  */
 export const RoutingSuggestParams = MutableStruct({
@@ -1248,8 +1249,11 @@ export const RoutingSuggestParams = MutableStruct({
 	text: Schema.String,
 	/** The message carries images (the model is told, it does not see them). */
 	hasImages: Schema.optionalKey(Schema.Boolean),
-	/** Written into the record. Default: `router.mode` when that is "shadow" or "direct", else "shadow". */
-	mode: Schema.optionalKey(Schema.Literals(["shadow", "direct"])),
+	/**
+	 * Written into the record. Default: `router.mode` when that is "shadow", "direct" or "hybrid",
+	 * else "shadow". Only "shadow" and "direct" fall back to the sticky agent.
+	 */
+	mode: Schema.optionalKey(Schema.Literals(["shadow", "direct", "hybrid"])),
 }).annotate({ identifier: "RoutingSuggestParams" });
 export interface RoutingSuggestParams extends Schema.Schema.Type<typeof RoutingSuggestParams> {}
 export const RoutingSuggestResult = MutableStruct({

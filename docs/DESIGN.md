@@ -2354,8 +2354,8 @@ block off with `splitBrowserContext`, so `@addresses`, mentions and the classifi
 the user typed; an address still wins over the hint. The classifier gets the page as
 `browser_page { url, matched_agents: [{ label, why }] }` (only agents that still exist) and an
 instruction that the matched agents are strong evidence for the first of them unless the message
-clearly concerns another agent's area. helmd's one-call router (`router.mode` "direct" or
-"shadow") gets the typed text plus "Helm matched this page to agent <id> (<name>), by …" lines,
+clearly concerns another agent's area. helmd's one-call router (`router.mode` "hybrid", the
+default, "direct" or "shadow") gets the typed text plus "Helm matched this page to agent <id> (<name>), by …" lines,
 and its system prompt says the same. When the router escalates, the matched agents become the
 candidates of the Dispatch model's route hint (unless the decision has its own), and Dispatch's
 system prompt tells the model about the block. Whatever the route, the agent gets the whole

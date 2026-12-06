@@ -15,8 +15,8 @@
  * user, `agent.reply` to the user), seeded from `events.jsonl` at start, so it is the same for
  * every client (terminal Dispatch, the app, `helm send`).
  *
- * Not done (phase 1): a pre-started Pi child. A cold call measured ~1.2–1.3 s against ~1 s warm;
- * a warm child would need its own restart and staleness handling, so it waits for phase 2.
+ * Each call runs on a pre-started one-prompt Pi child (`warm.ts`), so Pi's start is not on the
+ * message's path.
  */
 
 import { ENV } from "../../protocol/env.ts";
@@ -27,20 +27,22 @@ import { ROUTE_HELM, ROUTE_UNCLEAR, type RoutingSuggestionRecord } from "../../p
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { recentOutcomes } from "../../store/digest.ts";
 import { errorMessage } from "../supervisor/util.ts";
-import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
+import type { ModelRunner } from "../work/summarize.ts";
 import {
 	buildRoutePrompt,
 	type PromptAgent,
 	type PromptTurn,
 	parseRouteAnswer,
+	ROUTE_DISPATCH,
 	ROUTE_NEW,
 	ROUTE_SYSTEM_PROMPT,
 } from "./prompt.ts";
+import { type WarmLaunch, WarmRunner } from "./warm.ts";
 
 export { buildRoutePrompt, parseRouteAnswer, ROUTE_SYSTEM_PROMPT } from "./prompt.ts";
 
 export interface RouterPluginOptions {
-	/** Runs the routing prompt. Default: a short-lived Pi child from `ctx.piChildFactory`. */
+	/** Runs the routing prompt. Default: a pre-started one-prompt Pi child from `ctx.piChildFactory` (`warm.ts`). */
 	runner?: ModelRunner;
 	/** Clock (tests). */
 	now?: () => number;
@@ -84,11 +86,25 @@ export class Router {
 	private readonly now: () => number;
 	readonly memory = new RouterMemory();
 	private readonly abort = new AbortController();
+	readonly warm: WarmRunner;
 
 	constructor(ctx: DaemonContext, options: RouterPluginOptions = {}) {
 		this.ctx = ctx;
 		this.runner = options.runner;
 		this.now = options.now ?? Date.now;
+		this.warm = new WarmRunner(ctx.piChildFactory, "Helm router");
+	}
+
+	/** What the warm child is started with, from the config of now. */
+	launch(): WarmLaunch {
+		const config = this.ctx.config();
+		const piBin = process.env[ENV.piBin];
+		return {
+			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
+			extraArgs: [...config.pi.extraArgs],
+			model: config.router.model || config.models.dispatch,
+			system: ROUTE_SYSTEM_PROMPT,
+		};
 	}
 
 	seed(): void {
@@ -98,6 +114,7 @@ export class Router {
 
 	close(): void {
 		this.abort.abort();
+		this.warm.close();
 	}
 
 	/** The agent the user last wrote to, when that was within `router.stickyMinutes` and it is still active. */
@@ -113,7 +130,7 @@ export class Router {
 			throw invalidParams("routing.suggest needs messageId and text");
 		const config = this.ctx.config();
 		const configured = config.router.mode;
-		const mode = params.mode ?? (configured === "direct" ? "direct" : "shadow");
+		const mode = params.mode ?? (configured === "direct" || configured === "hybrid" ? configured : "shadow");
 		const model = config.router.model || config.models.dispatch;
 		const store = this.ctx.store;
 		const agents = store.listAgents();
@@ -148,7 +165,8 @@ export class Router {
 			message: params.text,
 			...(params.hasImages ? { hasImages: true } : {}),
 		});
-		const sticky = this.sticky(active);
+		// "hybrid" never guesses: what the model does not name goes to the Dispatch agent.
+		const sticky = mode === "hybrid" ? undefined : this.sticky(active);
 
 		const record: RoutingSuggestionRecord = {
 			kind: "suggestion",
@@ -165,6 +183,7 @@ export class Router {
 			// Nothing to choose from: the caller creates an agent (today: the Dispatch model).
 			record.target = ROUTE_HELM;
 			record.modelTarget = ROUTE_HELM;
+			record.forDispatch = true;
 			record.why = "no agents";
 		} else {
 			try {
@@ -175,8 +194,12 @@ export class Router {
 				if (!parsed.ok) record.error = parsed.error;
 				else {
 					if (parsed.answer.why) record.why = parsed.answer.why;
-					// `new` is Helm's job: the Dispatch model (phase 1) creates the agent.
-					record.modelTarget = parsed.answer.route === ROUTE_NEW ? ROUTE_HELM : parsed.answer.route;
+					// `new` and `dispatch` are Helm's job: the Dispatch agent creates the agent or answers.
+					const route = parsed.answer.route;
+					if (route === ROUTE_NEW || route === ROUTE_DISPATCH) {
+						record.modelTarget = ROUTE_HELM;
+						record.forDispatch = true;
+					} else record.modelTarget = route;
 					if (record.modelTarget !== ROUTE_UNCLEAR) record.target = record.modelTarget;
 				}
 			} catch (error) {
@@ -193,16 +216,9 @@ export class Router {
 	}
 
 	private async call(prompt: string, model: string, timeoutMs: number): Promise<{ text: string; costUsd: number }> {
-		const config = this.ctx.config();
-		const piBin = process.env[ENV.piBin];
-		const runner =
-			this.runner ??
-			piModelRunner(this.ctx.piChildFactory, {
-				command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-				extraArgs: [...config.pi.extraArgs],
-				timeoutMs,
-				name: "Helm router",
-			});
+		const launch = { ...this.launch(), model };
+		const runner: ModelRunner =
+			this.runner ?? ((call, signal) => this.warm.run(launch, { prompt: call.prompt }, signal, timeoutMs));
 		const own = new AbortController();
 		const signal = AbortSignal.any([own.signal, this.abort.signal]);
 		let timer: NodeJS.Timeout | undefined;

@@ -23,7 +23,7 @@ import type { RouteScores } from "../../src/extension/dispatch/router.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { NetworkStatus } from "../../src/protocol/network.ts";
 import { OFFLINE_TEXT } from "../../src/protocol/network.ts";
-import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
+import { sleep, tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
 const ENOTFOUND = "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com";
@@ -182,6 +182,7 @@ describe("Dispatch module offline → online", () => {
 
 	beforeEach(() => {
 		({ home, cleanup } = tempHome("helm-doff-"));
+		useClassifierRouter(home);
 		up = true;
 	});
 	afterEach(async () => {
