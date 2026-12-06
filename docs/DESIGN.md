@@ -712,6 +712,23 @@ itself when none is given (the CLI's `helm send` auto-create). With only main, n
 *Usage:* `usage.summary.byProfile` groups each agent's rows under its current profile, the
 Dispatch and classifier under main.
 
+### MCP servers per agent: generated Pi agent dirs
+
+An agent's Pi config differs from the user's only in MCP servers (v1). The layers are the
+user's `mcp.json` (in the profile's agent dir, else `~/.pi/agent`), then config.json `pi.mcp`
+(Helm-wide), then `Agent.pi.mcp`; each is a `PiMcpConfig` change set (`disable`, `enable`,
+`only`, `exposure`, `add`, `inherit`), merged by `mergeMcp` (`src/protocol/pi-mcp.ts`). When a
+layer changes anything, helmd writes `~/.helm/pi-dirs/<hash>/` (`src/store/pi-dirs.ts`): the
+merged `mcp.json`, a `helm-pi-dir.json` marker naming the base, and a symlink per other entry
+of the base, plus links to `auth.json`, `mcp-auth.json` and `trust.json` even before they exist,
+so Pi's writes land in the user's files. The hash covers the base and the merged text, so equal
+configs share a directory. The child gets `PI_CODING_AGENT_DIR`; a helmd started inside a
+generated dir follows the marker back to the base. Agents and threads use their agent's layers,
+Dispatch (host, `helm dispatch`) only the Helm-wide one (`pi.env`). Directories are leased while
+a child (or a `helm open` holder) runs; the rest are removed after 24 hours untouched, checked at
+start and on every change. `agent.mcp` (user only, so an agent cannot widen its own tools) edits
+the agent's layer and restarts its threads before their next run.
+
 ## Threads
 
 A thread is a full Pi session with the `thread` role. The extension injects the agent's

@@ -797,6 +797,7 @@ impl App {
             }
             self.load_agent(&id);
             self.load_models(&id);
+            self.load_agent_mcp(&id);
             if self.profiles.list.is_none() {
                 self.load_profiles();
             }

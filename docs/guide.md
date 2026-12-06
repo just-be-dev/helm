@@ -739,6 +739,38 @@ only the task brief it was given, the agent's `THREADS.md`, and what it finds in
 human is watching it, so it cannot answer prompts: Pi dialogs from a thread are cancelled
 and the thread is told to use `ask_agent` instead.
 
+### MCP servers per agent
+
+Every Pi that Helm starts gets the MCP servers in your `~/.pi/agent/mcp.json` (or the
+profile's agent dir), changed by two layers, in this order:
+
+1. **Helm-wide**, `pi.mcp` in `~/.helm/config.json`: what Dispatch, every agent and every
+   thread get. For example, to keep the `sesh` server out of everything Helm runs:
+   `{ "pi": { "mcp": { "disable": ["sesh"] } } }`.
+2. **Per agent**, `pi.mcp` on the agent record: what that agent and its threads get.
+
+Each layer is a change, not a copy: `disable` / `enable` (server names), `only` (these on,
+every other one off), `exposure` (`{ "name": "direct" | "codemode" | "deferred" | "hidden" }`),
+`add` (new servers in mcp.json's shape, or `enabled`/`exposure` of one you have), and
+`inherit: false` to start from no servers. Your own file stays untouched: helmd writes the
+merged `mcp.json` into a generated agent dir under `~/.helm/pi-dirs/` that links everything
+else (auth.json, mcp-auth.json for MCP logins, trust.json, settings, extensions, skills)
+back to yours, and starts the child with `PI_CODING_AGENT_DIR` set to it. A login, logout or
+trust decision made in a child lands in your own files. Directories no Pi uses are removed
+after 24 hours.
+
+```console
+$ helm agent show board --effective        # the merged list: each server, on/off, and which layer set it
+$ helm agent mcp board --disable linear    # also --enable, --inherit (drop its own setting), --only a,b|all, --reset
+```
+
+Only you change these (the CLI or the app): agents and threads cannot. The agent's settings page
+in the app lists the servers with an **Inherit / On / Off** choice each. A change restarts the
+agent's and its threads' Pi before their next run. Project servers (`.pi/mcp.json`) still load
+only in trusted projects: Helm's children run Pi in RPC mode, where an untrusted project's
+servers are skipped, and thread worktrees under `~/.helm/worktrees` are outside a trusted
+`~/Code`. `helm open`, `helm dispatch` and the Dispatch host use the same directories.
+
 ### Models and thinking by kind
 
 | Kind | Default model | Default thinking | For |
@@ -1493,6 +1525,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.threadArgs` | `[]` | Appended after `extraArgs`, thread children only. |
 | `pi.threadExcludeTools` | `["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"]` | Tools thread children leave out (names or `*` patterns), passed to Pi as `--exclude-tools` before `threadArgs`, to keep each thread's fixed prompt small: tool schemas are resent on every call. Defaults: the tools thread used least (about one session in seven for `todo` and `lens_diagnostics`, never for context-mode's maintenance tools). `[]` keeps every tool; an `--exclude-tools` in `threadArgs` replaces the list. A `helmd` restart applies it. |
 | `pi.threadExcludeSkills` | `["pi-lens-*"]` | Skills thread children leave out of the skills list in their prompt (names or `*` patterns); the thread module filters them on each run, within 5 minutes of a change. `[]` keeps every skill. |
+| `pi.mcp` | `{}` | The Helm-wide MCP server changes over your `~/.pi/agent/mcp.json` ([MCP servers per agent](#mcp-servers-per-agent)): `disable`, `enable`, `only`, `exposure`, `add`, `inherit`. Applies to each Pi from its next start. |
 | `pi.cacheRetention.agent` / `.thread` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |

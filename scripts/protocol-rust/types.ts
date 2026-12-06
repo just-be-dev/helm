@@ -23,6 +23,7 @@ export const ROOTS: readonly string[] = [
 	// agents and threads
 	"AgentListResult",
 	"AgentGetResult",
+	"AgentMcpResult",
 	"ThreadReadResult",
 	"ReplyQuestion",
 	// digests, needs-you items, commands

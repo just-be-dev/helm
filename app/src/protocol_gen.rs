@@ -88,6 +88,17 @@ pub struct AgentListResult {
     pub agents: Vec<AgentInfo>,
 }
 
+/// `AgentMcpResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentMcpResult {
+    pub agent: Agent,
+    pub servers: Vec<EffectiveMcpServer>,
+    pub base_dir: String,
+    pub agent_dir: Option<String>,
+    pub warnings: Vec<String>,
+}
+
 /// `AgentPiConfig`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -611,6 +622,19 @@ pub struct DispatchReadResult {
 #[serde(rename_all = "camelCase", default)]
 pub struct DispatchStateResult {
     pub state: DispatchHostState,
+}
+
+/// `EffectiveMcpServer`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EffectiveMcpServer {
+    pub name: String,
+    pub transport: String,
+    pub enabled: bool,
+    pub exposure: Option<String>,
+    pub from: String,
+    pub changed_by: Option<String>,
+    pub agent: String,
 }
 
 /// `SubscriptionLimits.extraUsage`.

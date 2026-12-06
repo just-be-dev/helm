@@ -1493,6 +1493,27 @@ pub fn agent_settings(s: &mut App) {
     s.agent_settings.saved = Some("Saved. It applies from the next run.".into());
     s.agent_settings.models_for = "board".into();
     s.agent_settings.models = Some(models());
+    s.agent_settings.mcp_for = "board".into();
+    s.agent_settings.mcp = Some(Ok(agent_mcp(c)));
+}
+
+/// `agent.mcp` for the Board: sesh off Helm-wide, Linear off for this agent, a docs server it added.
+pub fn agent_mcp(mut agent: crate::protocol::Agent) -> crate::protocol::AgentMcpResult {
+    agent.pi = Some(serde_json::from_value(serde_json::json!({ "mcp": { "disable": ["linear"], "enable": ["solidcraft"] } })).expect("sample pi"));
+    let mut result: crate::protocol::AgentMcpResult = serde_json::from_value(serde_json::json!({
+        "servers": [
+            { "name": "sesh", "transport": "stdio", "enabled": false, "exposure": "direct", "from": "user", "changedBy": "helm", "agent": "inherit" },
+            { "name": "linear", "transport": "http", "enabled": false, "from": "user", "changedBy": "agent", "agent": "off" },
+            { "name": "projects", "transport": "http", "enabled": true, "from": "user", "agent": "inherit" },
+            { "name": "solidcraft", "transport": "stdio", "enabled": true, "from": "user", "agent": "on" }
+        ],
+        "baseDir": "~/.pi/agent",
+        "agentDir": "~/.helm/pi-dirs/3f9a1c0e5b7d2a41",
+        "warnings": []
+    }))
+    .expect("sample agent.mcp");
+    result.agent = agent;
+    result
 }
 
 /// `models.list` for the work profile: Claude by subscription and Workers AI. No Haiku, so the
