@@ -25,7 +25,7 @@ import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { SettledRun } from "../../src/pi-child/types.ts";
 import type { HelmConfigFile } from "../../src/protocol/index.ts";
 import { startTestHelm } from "../captain/harness.ts";
-import { sleep } from "../helpers.ts";
+import { sleep, waitFor } from "../helpers.ts";
 
 const PI = findPi(process.env).path;
 const HAIKU = "anthropic/claude-haiku-4-5";
@@ -46,20 +46,6 @@ const entries = (file: string): Entry[] =>
 		.split("\n")
 		.filter((l) => l.trim())
 		.map((l) => JSON.parse(l) as Entry);
-
-async function waitFor<T>(check: () => T | undefined | false, timeoutMs: number): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		try {
-			const value = check();
-			if (value) return value;
-		} catch {
-			// the file may be mid-write
-		}
-		await sleep(250);
-	}
-	throw new Error("waitFor timed out");
-}
 
 async function ask(c: RpcPiChild, text: string): Promise<SettledRun> {
 	const settled = new Promise<SettledRun>((resolve) => {
@@ -125,7 +111,10 @@ describe("background compaction against the real pi", () => {
 				);
 				assert.equal(reply.errorMessage, undefined);
 				// Let a background summary finish and an idle compaction land.
-				await waitFor(() => statuses.at(-1) !== "summarising context in the background", 90_000);
+				await waitFor(() => statuses.at(-1) !== "summarising context in the background", 90_000, {
+					stepMs: 250,
+					ignoreErrors: true,
+				});
 				await sleep(3000);
 				console.log(`after run ${run}: compactions ${JSON.stringify(paths())}, statuses ${statuses.length}`);
 				if (paths().includes("hook")) break;

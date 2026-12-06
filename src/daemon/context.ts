@@ -5,6 +5,7 @@
  */
 
 import type { PiChildFactory } from "../pi-child/types.ts";
+import type { Clock } from "./clock.ts";
 import type { HelmConfig } from "../protocol/config.ts";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
@@ -79,6 +80,8 @@ export interface DaemonContext {
 	 * checked when a call fails on a network error and with backoff while offline.
 	 */
 	readonly network: NetworkMonitor;
+	/** The time source of helmd's timers (`clock.ts`): the system clock, or a test's manual clock. */
+	readonly clock: Clock;
 }
 
 export interface RuntimeStats {

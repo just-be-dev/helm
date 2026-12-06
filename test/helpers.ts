@@ -33,13 +33,46 @@ export function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T)
 	return { promise, resolve };
 }
 
-/** Poll until `check` returns a truthy value or time runs out. */
-export async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 3000, stepMs = 10): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const value = check();
-		if (value) return value;
+/**
+ * How much longer than its nominal timeout a `waitFor` may wait. The timeouts in tests are
+ * "something is wrong" bounds, not expectations: a busy machine (a second `mise run check`, a
+ * cargo build) must not turn a slow pass into a failure, and a passing wait returns as soon as
+ * the check holds, so a generous bound costs nothing. `HELM_TEST_TIME_SCALE` overrides it.
+ */
+export const TIME_SCALE = Math.max(1, Number(process.env.HELM_TEST_TIME_SCALE) || 5);
+
+export interface WaitOptions {
+	/** Poll interval. Default 10 ms. */
+	stepMs?: number;
+	/** Treat a throwing check as "not yet" (e.g. a file read mid-write). */
+	ignoreErrors?: boolean;
+	/** Named in the timeout error. */
+	what?: string;
+}
+
+/**
+ * Poll until `check` returns a truthy value (it may be async) or `timeoutMs` × TIME_SCALE runs
+ * out. The one polling helper for every test (live tests too): a pass returns at once.
+ */
+export async function waitFor<T>(
+	check: () => T | undefined | false | null | Promise<T | undefined | false | null>,
+	timeoutMs = 3000,
+	options: number | WaitOptions = {},
+): Promise<T> {
+	const { stepMs = 10, ignoreErrors = false, what } = typeof options === "number" ? { stepMs: options } : options;
+	const deadline = Date.now() + timeoutMs * TIME_SCALE;
+	let lastError: unknown;
+	for (;;) {
+		try {
+			const value = await check();
+			if (value) return value;
+		} catch (error) {
+			if (!ignoreErrors) throw error;
+			lastError = error;
+		}
+		if (Date.now() >= deadline) break;
 		await sleep(stepMs);
 	}
-	throw new Error("waitFor timed out");
+	const cause = lastError === undefined ? "" : ` (last error: ${String(lastError)})`;
+	throw new Error(`waitFor timed out after ${timeoutMs * TIME_SCALE} ms${what ? `: ${what}` : ""}${cause}`);
 }

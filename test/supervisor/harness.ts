@@ -6,6 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HelmClient } from "../../src/client/index.ts";
+import type { Clock } from "../../src/daemon/clock.ts";
 import type { DaemonContext, DaemonPlugin } from "../../src/daemon/context.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import type { NetworkMonitorOptions } from "../../src/daemon/network.ts";
@@ -31,6 +32,8 @@ export interface Harness {
 	digests: Digests;
 	ctx: DaemonContext;
 	logs: string[];
+	/** helmd's clock (`ctx.clock`): the system clock, or the `ManualClock` passed to boot(). */
+	clock: Clock;
 	clients: HelmClient[];
 	/** Connect as a captain or crew child of `threadId`. */
 	child(role: "captain" | "crew", threadId: string): Promise<HelmClient>;
@@ -59,6 +62,8 @@ export async function boot(
 		 * test runs helmd's hosted Dispatch, which refuses to start beside a terminal one.
 		 */
 		clientRole?: "dispatch" | "cli";
+		/** helmd's clock. Pass a `ManualClock` so timeouts fire only when the test advances it. */
+		clock?: Clock;
 	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
@@ -83,6 +88,7 @@ export async function boot(
 		piChildFactory: world.factory,
 		disposeTimeoutMs: 5000,
 		...(options.network ? { network: options.network } : {}),
+		...(options.clock ? { clock: options.clock } : {}),
 	});
 	if (!parts) throw new Error("supervisor did not start");
 	const ready = parts;
@@ -102,6 +108,7 @@ export async function boot(
 		world,
 		...ready,
 		logs: logger.lines,
+		clock: ready.ctx.clock,
 		clients,
 		async child(role, threadId) {
 			const c = await HelmClient.connect({

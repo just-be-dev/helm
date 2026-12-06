@@ -5,6 +5,7 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { type Clock, systemClock } from "./clock.ts";
 import { chmodSync, rmSync } from "node:fs";
 import { createPiChild } from "../pi-child/rpc-child.ts";
 import type { PiChildFactory } from "../pi-child/types.ts";
@@ -43,6 +44,8 @@ export interface StartDaemonOptions {
 	disposeTimeoutMs?: number;
 	/** The connectivity monitor's probe and backoff (tests inject a fake probe). */
 	network?: Pick<NetworkMonitorOptions, "probe" | "backoffMs">;
+	/** The time source of helmd's timers (`ctx.clock`). Default the system clock; tests pass a `ManualClock`. */
+	clock?: Clock;
 }
 
 export interface RunningDaemon {
@@ -171,8 +174,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			schedulePath: paths.restartSchedule,
 		});
 
+		const clock = options.clock ?? systemClock;
 		const network = new NetworkMonitor({
 			...options.network,
+			clock,
 			log,
 			onChange: (status, offlineSince) => {
 				try {
@@ -222,6 +227,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			},
 			lifecycle,
 			network,
+			clock,
 			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
 					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);
