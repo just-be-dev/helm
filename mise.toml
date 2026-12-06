@@ -88,6 +88,10 @@ run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.li
 description = "Typecheck, lint, test, and format check"
 depends = ["typecheck", "lint", "test", "format:check", "browser:check"]
 
+[tasks."check:all"]
+description = "check and app:check in parallel; app:check only when app/, src/protocol or the schema changed against main (--app forces, --no-app skips)"
+run = "bash scripts/check-all.sh"
+
 [tasks."browser:build"]
 description = "Build the browser extension into browser/dist (load it unpacked; `helm browser install`)"
 run = "node scripts/browser-build.ts"
@@ -158,14 +162,9 @@ dir = "app"
 run = "cargo run --release"
 
 [tasks."app:check"]
-description = "Format check, clippy, and unit tests of the Helm app (and its helm-vt crate)"
+description = "Format check, then clippy and unit tests in parallel, of the Helm app (and its helm-vt crate)"
 depends = ["app:vt"]
-dir = "app"
-run = [
-  "cargo fmt --all --check",
-  "cargo clippy --workspace --all-targets -- -D warnings",
-  "cargo test --workspace",
-]
+run = "bash scripts/app-check.sh"
 
 [tasks."app:overflow"]
 description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
