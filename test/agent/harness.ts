@@ -319,6 +319,14 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				return itemId ? { digest, itemId } : { digest };
 			}),
 		);
+		// Guided review: only through `overrides` (the real methods are src/daemon/review).
+		for (const m of ["review.skeleton", "review.submitGuide", "review.reply"] as const)
+			h.register(
+				m,
+				record(m, () => {
+					throw notImplemented(m);
+				}),
+			);
 		// Only through `overrides` (tasks live in the supervisor, not in this fake).
 		h.register(
 			"task.update",

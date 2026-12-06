@@ -201,10 +201,14 @@ export function reviewCommentsMessage(input: {
 			"",
 			`The branch is thread "${input.thread.name}" (${input.thread.id}), which is archived or gone, so the comments came to you: address them yourself or hand them to a thread.`,
 		);
-	else lines.push("", "Address them on the branch, then update the review guide if the grouping changed.");
+	else
+		lines.push(
+			"",
+			"Address them on the branch, then update the review guide if the grouping changed. Answer a question with review_reply (the comment id is in brackets).",
+		);
 	input.comments.forEach((c, i) => {
 		const [first, ...rest] = commentPlace(c, input.guide, input.hunks);
-		lines.push("", `${i + 1}. ${first}`, ...rest, ...c.text.split("\n").map((l) => `   ${l}`));
+		lines.push("", `${i + 1}. [${c.id}] ${first}`, ...rest, ...c.text.split("\n").map((l) => `   ${l}`));
 	});
 	return lines.join("\n");
 }

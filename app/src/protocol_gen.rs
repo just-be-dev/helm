@@ -817,6 +817,15 @@ pub struct ReviewComment {
     pub text: String,
     pub created_at: String,
     pub sent_at: Option<String>,
+    pub replies: Vec<ReviewCommentReply>,
+}
+
+/// `ReviewCommentReply`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewCommentReply {
+    pub text: String,
+    pub created_at: String,
 }
 
 /// `ReviewFile`.

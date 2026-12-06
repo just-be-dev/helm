@@ -8014,6 +8014,22 @@
 			},
 			"additionalProperties": true
 		},
+		"ReviewCommentReply": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
 		"ReviewComment": {
 			"type": "object",
 			"properties": {
@@ -8031,6 +8047,12 @@
 				},
 				"sentAt": {
 					"type": "string"
+				},
+				"replies": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewCommentReply"
+					}
 				}
 			},
 			"required": [
@@ -9255,6 +9277,48 @@
 			},
 			"required": [
 				"state"
+			],
+			"additionalProperties": true
+		},
+		"ReviewReplyParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"commentId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ReviewReplyResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"comment": {
+					"$ref": "#/$defs/ReviewComment"
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"comment",
+				"link"
 			],
 			"additionalProperties": true
 		},
@@ -11045,6 +11109,22 @@
 					],
 					"additionalProperties": true
 				},
+				"review.reply": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewReplyParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewReplyResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -11184,6 +11264,7 @@
 				"review.submitGuide",
 				"review.state",
 				"review.setState",
+				"review.reply",
 				"output.add",
 				"output.list"
 			],

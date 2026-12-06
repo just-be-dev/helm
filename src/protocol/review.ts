@@ -225,6 +225,15 @@ export const ReviewAnchor = MutableStruct({
 }).annotate({ identifier: "ReviewAnchor" });
 export interface ReviewAnchor extends Schema.Schema.Type<typeof ReviewAnchor> {}
 
+/** The thread's answer to a review comment (`review.reply`, the thread's `review_reply` tool). */
+export const ReviewCommentReply = MutableStruct({
+	/** Markdown. */
+	text: Schema.String,
+	/** ISO 8601. */
+	createdAt: Schema.String,
+}).annotate({ identifier: "ReviewCommentReply" });
+export interface ReviewCommentReply extends Schema.Schema.Type<typeof ReviewCommentReply> {}
+
 export const ReviewComment = MutableStruct({
 	id: Schema.String,
 	anchor: ReviewAnchor,
@@ -233,6 +242,8 @@ export const ReviewComment = MutableStruct({
 	createdAt: Schema.String,
 	/** When it was sent to the thread (drafts have none). */
 	sentAt: Schema.optionalKey(Schema.String),
+	/** The thread's answers, oldest first (questions are answered with `review.reply`). */
+	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewCommentReply))),
 }).annotate({ identifier: "ReviewComment" });
 export interface ReviewComment extends Schema.Schema.Type<typeof ReviewComment> {}
 
@@ -414,6 +425,24 @@ export const ReviewSetStateParams = MutableStruct({
 	itemId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewSetStateParams" });
 export interface ReviewSetStateParams extends Schema.Schema.Type<typeof ReviewSetStateParams> {}
+
+/** The thread answers a sent review comment (a question, usually); `threadId` omitted means "mine". */
+export const ReviewReplyParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+	/** The comment's id, from the message that carried it. */
+	commentId: Schema.String,
+	/** Markdown. */
+	text: Schema.String,
+}).annotate({ identifier: "ReviewReplyParams" });
+export interface ReviewReplyParams extends Schema.Schema.Type<typeof ReviewReplyParams> {}
+
+export const ReviewReplyResult = MutableStruct({
+	threadId: Schema.String,
+	comment: ReviewComment,
+	link: Schema.String,
+}).annotate({ identifier: "ReviewReplyResult" });
+export interface ReviewReplyResult extends Schema.Schema.Type<typeof ReviewReplyResult> {}
 
 export const ReviewSetStateResult = MutableStruct({
 	state: ReviewState,

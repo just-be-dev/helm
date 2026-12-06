@@ -6,6 +6,7 @@
  *   and stored as `drive/reviews/<threadId>/<head>/guide.json`.
  * - `review.get`: the guide for the branch's current head (author, stale author, or flat), the
  *   skeleton, the user's state, and hunk text on request.
+ * - `review.reply`: the thread answers a sent review comment (a question); stored on the comment.
  * - `review.state` / `review.setState`: reviewed marks, draft comments and the verdict in
  *   `drive/reviews/<threadId>/review.json`. The verdict answers the agent's needs-you item through
  *   `needsYou.answer` ("changes_requested" first sends the drafts through `artifact.sendComments`
@@ -219,6 +220,26 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				result.answered = { agentId: t.agent.id, itemId: item.id, messageId: answered.send.messageId };
 			}
 			return result;
+		});
+
+		reg.register("review.reply", async (params, h) => {
+			const t = target(h, params.agentId, params.threadId);
+			const text = params.text.trim();
+			if (!text) throw invalidParams("reply text is empty");
+			if (text.length > COMMENT_MAX) throw invalidParams(`reply is longer than ${COMMENT_MAX} characters`);
+			const result = await withReviewLock(t.thread.id, () => {
+				const state = readState(t.drive, t.thread.id, "", now());
+				const comment = state.comments.find((c) => c.id === params.commentId);
+				if (!comment) throw invalidParams(`no review comment ${params.commentId} on thread ${t.thread.id}`);
+				if (!comment.sentAt) throw invalidParams(`review comment ${params.commentId} has not been sent to the thread`);
+				const at = now().toISOString();
+				comment.replies = [...(comment.replies ?? []), { text, createdAt: at }];
+				state.updatedAt = at;
+				writeState(t.drive, state);
+				return { comment, head: state.head };
+			});
+			changed(t, result.head, "state");
+			return { threadId: t.thread.id, comment: result.comment, link: reviewLink(t.thread.id) };
 		});
 
 		return undefined;

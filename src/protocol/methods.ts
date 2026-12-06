@@ -172,6 +172,8 @@ import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryR
 import {
 	ReviewGetParams,
 	ReviewGetResult,
+	ReviewReplyParams,
+	ReviewReplyResult,
 	ReviewSetStateParams,
 	ReviewSetStateResult,
 	ReviewSkeletonParams,
@@ -1671,6 +1673,10 @@ export const HelmMethods = Schema.Struct({
 		params: ReviewSetStateParams,
 		result: ReviewSetStateResult,
 	}),
+	"review.reply": Schema.Struct({
+		params: ReviewReplyParams,
+		result: ReviewReplyResult,
+	}),
 	"output.add": Schema.Struct({
 		params: OutputAddParams,
 		result: OutputAddResult,
@@ -1858,6 +1864,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"review.submitGuide": ["cli", "thread"],
 	"review.state": ALL,
 	"review.setState": USER,
+	// The thread answers the user's review comments (a question) on its own review.
+	"review.reply": ["cli", "agent", "thread"],
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];
