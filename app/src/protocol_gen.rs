@@ -571,6 +571,17 @@ pub struct DispatchNotice {
     pub level: String,
     pub text: String,
     pub time: String,
+    pub actions: Vec<DispatchNoticeAction>,
+}
+
+/// `DispatchNoticeAction`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DispatchNoticeAction {
+    pub kind: String,
+    pub label: String,
+    pub command: String,
+    pub target: String,
 }
 
 /// `DispatchReadResult`.

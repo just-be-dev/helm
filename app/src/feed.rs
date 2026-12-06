@@ -23,7 +23,9 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
-use crate::protocol::{AgentDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details};
+use crate::protocol::{
+    AgentDigest, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details,
+};
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view;
@@ -177,6 +179,8 @@ pub struct Line {
     pub lifecycle: Option<String>,
     pub thread_id: Option<String>,
     pub time: String,
+    /// A Dispatch notice with one-click fixes (`notice_actions.rs`); such a line stands alone.
+    pub notice: Option<DispatchNotice>,
 }
 
 #[derive(Debug)]
@@ -228,6 +232,7 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
                     lifecycle: None,
                     thread_id: None,
                     time: n.time.clone(),
+                    notice: (!n.actions.is_empty()).then(|| (*n).clone()),
                 },
             )),
             Entry::Notice(_) => {}
@@ -246,6 +251,7 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
     for item in out {
         if let (Some(Item::Lines(prev)), Item::Lines(next)) = (merged.last_mut(), &item)
             && prev.kind == next.kind
+            && prev.lines.iter().chain(&next.lines).all(|l| l.notice.is_none())
         {
             prev.lines.extend(next.lines.iter().cloned());
             continue;
@@ -367,7 +373,15 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
             let kind = if d.lifecycle.is_some() { LinesKind::Thread } else { LinesKind::Notes };
             out.push(line_item(
                 kind,
-                Line { key: item.entry_id.clone(), text, level: d.level, lifecycle: d.lifecycle, thread_id: d.thread_id, time: time.into() },
+                Line {
+                    key: item.entry_id.clone(),
+                    text,
+                    level: d.level,
+                    lifecycle: d.lifecycle,
+                    thread_id: d.thread_id,
+                    time: time.into(),
+                    notice: None,
+                },
             ));
         }
         _ => {}
@@ -794,7 +808,7 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
         Item::Talk(t) if card => talk_card(s, k, t, offset),
         Item::Talk(t) => talk_line(k, t, offset),
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
-        Item::Lines(l) => lines_view(k, l, s.feed.is_open(item.key()), offset),
+        Item::Lines(l) => lines_view(s, k, l, s.feed.is_open(item.key()), offset),
     }
 }
 
@@ -1381,7 +1395,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
 }
 
 /// A rollup row: "3 thread updates: board-4 started · …"; a click lists each one.
-fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
+fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     let first = l.lines.first().map(|x| x.key.clone()).unwrap_or_default();
     let key = format!("feed-{first}");
     let time = clock(l.lines.last().map(|x| x.time.as_str()).unwrap_or(""), offset);
@@ -1394,6 +1408,17 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     if l.lines.len() == 1 {
         let x = &l.lines[0];
         let (mark, ink) = line_mark(x);
+        if let Some(n) = &x.notice {
+            let fixed = crate::notice_actions::all_done(s, n);
+            let (mark, ink) = if fixed { ("✓", k.c.success.icon) } else { (mark, ink) };
+            let what = if fixed { format!("{} (fixed)", plain(&x.text)) } else { plain(&x.text) };
+            let head = compact_row(k, format!("{key}-head"), (mark, ink), "Helm", &what, &[], &time);
+            let mut c = col().key(key.clone()).w_full().gap(4.0).child(head);
+            if let Some(bar) = crate::notice_actions::bar(s, k, &key, n) {
+                c = c.child(bar.pl(34.0).pr(14.0).pb(4.0));
+            }
+            return c;
+        }
         let who = if l.kind == LinesKind::Thread { "Thread" } else { "Helm" };
         let threads: Vec<String> = x.thread_id.iter().filter(|t| is_work_thread(t)).cloned().collect();
         let mut r = compact_row(k, key, (mark, ink), who, &plain(&x.text), &threads, &time);
@@ -1860,6 +1885,7 @@ mod tests {
             level: level.into(),
             text: id.into(),
             time: time.into(),
+            actions: Vec::new(),
         };
         let notices = [n("reloaded", "info", "2026-11-24T17:30:00Z"), n("offline", "warning", "2026-11-24T17:31:00Z")];
         let timeline: Vec<Entry<'_>> = notices.iter().map(Entry::Notice).collect();

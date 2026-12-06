@@ -4348,6 +4348,37 @@
 			],
 			"additionalProperties": true
 		},
+		"DispatchNoticeAction": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"anyOf": [
+						{
+							"type": "string",
+							"enum": [
+								"mcp-login"
+							]
+						}
+					]
+				},
+				"label": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"target": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"kind",
+				"label",
+				"command",
+				"target"
+			],
+			"additionalProperties": true
+		},
 		"DispatchNotice": {
 			"type": "object",
 			"properties": {
@@ -4367,6 +4398,12 @@
 				},
 				"time": {
 					"type": "string"
+				},
+				"actions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/DispatchNoticeAction"
+					}
 				}
 			},
 			"required": [

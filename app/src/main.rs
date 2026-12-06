@@ -34,6 +34,7 @@ mod model_picker;
 mod needs;
 mod network;
 mod notice;
+mod notice_actions;
 mod peek;
 mod profiles;
 mod protocol;
@@ -271,6 +272,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("icon", sample::icon).no_snap(),
     scene("feed", sample::feed).size(1180, 1000),
     scene("feed-long", sample::feed_long),
+    scene("feed-notice-actions", sample::feed_notice_actions),
     scene("feed-cards", sample::feed_cards).size(1180, 1000),
     scene("feed-question", sample::feed_question),
     scene("feed-question-answered", sample::feed_question_answered),

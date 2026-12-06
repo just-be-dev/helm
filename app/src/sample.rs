@@ -85,6 +85,7 @@ pub fn dispatch(s: &mut App) {
         level: "info".into(),
         text: "Agents:\n  Board  (@b)  ~/code/shop   Flaky e2e test fixed on a branch\n  Docs         ~/code/site   Rewriting the install guide\n  Ops          —             no digest yet".into(),
         time: "2026-11-24T17:37:00Z".into(),
+        actions: Vec::new(),
     });
 }
 
@@ -395,6 +396,30 @@ pub fn feed(s: &mut App) {
 }
 
 /// The feed of a long session: many rows on earlier days, thread rollups opened, and long names.
+/// Pi's MCP status notice in the feed with its one-click fixes (`notice_actions.rs`): "Sign in to
+/// platform" waiting, linear already signed in (its run exited 0).
+pub fn feed_notice_actions(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let action = |name: &str| crate::protocol::DispatchNoticeAction {
+        kind: "mcp-login".into(),
+        label: format!("Sign in to {name}"),
+        command: format!("pi mcp login {name}"),
+        target: name.into(),
+    };
+    let notice = DispatchNotice {
+        id: "mcp".into(),
+        level: "warning".into(),
+        text: "MCP servers need attention:\n  platform: needs sign-in\n  linear: needs sign-in\nRun /mcp to fix.".into(),
+        time: format_iso_ms(now_ms() - 20_000),
+        actions: vec![action("platform"), action("linear")],
+    };
+    let mut done = crate::terminal_view::Terminal::replay(80, 4, b"Signed in to linear.\r\n");
+    done.ended(0);
+    s.terminals.insert(crate::notice_actions::run_key(&notice.id, &notice.actions[1]), done);
+    s.dispatch.notices.push(notice);
+}
+
 pub fn feed_long(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
     feed(s);
@@ -634,6 +659,7 @@ pub fn settings(s: &mut App) {
         level: "info".into(),
         text: "Helm doctor\nclassifier: cloudflare-workers-ai/@cf/cloudflare/clef-flash via Workers AI direct\nlive call: cloudflare-workers-ai/@cf/cloudflare/clef-flash answered in 412 ms: board 0.94, docs 0.03".into(),
         time: "2026-11-24T17:45:00Z".into(),
+        actions: Vec::new(),
     });
     s.settings.test_before = Some(Default::default());
 }
@@ -1147,7 +1173,13 @@ pub fn long(s: &mut App) {
           "details": { "level": "warning", "text": format!("**Heads up:** {prose}") } }
     ]))
     .unwrap();
-    s.dispatch.notices.push(DispatchNotice { id: "n-long".into(), level: "warning".into(), text: url.into(), time: "2026-11-24T17:34:00Z".into() });
+    s.dispatch.notices.push(DispatchNotice {
+        id: "n-long".into(),
+        level: "warning".into(),
+        text: url.into(),
+        time: "2026-11-24T17:34:00Z".into(),
+        actions: Vec::new(),
+    });
 }
 
 const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Dispatch host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";

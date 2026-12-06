@@ -23,6 +23,7 @@ import type {
 	DispatchReadResult,
 } from "../../protocol/dispatch.ts";
 import { ENV } from "../../protocol/env.ts";
+import { noticeActions } from "./notice-actions.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import type { ModelRef, ThinkingLevel } from "../../protocol/model.ts";
 import { imagePath, loadImages, storeImages } from "../../store/attachments.ts";
@@ -331,12 +332,10 @@ export class DispatchHost {
 		switch (r.method) {
 			case "notify": {
 				const level = r.notifyType === "warning" || r.notifyType === "error" ? r.notifyType : "info";
-				const notice: DispatchNotice = {
-					id: randomUUID(),
-					level,
-					text: typeof r.message === "string" ? r.message : "",
-					time: new Date().toISOString(),
-				};
+				const text = typeof r.message === "string" ? r.message : "";
+				const notice: DispatchNotice = { id: randomUUID(), level, text, time: new Date().toISOString() };
+				const actions = noticeActions(text);
+				if (actions.length > 0) notice.actions = actions;
 				this.notices.push(notice);
 				if (this.notices.length > MAX_NOTICES) this.notices.splice(0, this.notices.length - MAX_NOTICES);
 				this.broadcast({ type: "notice", notice });
