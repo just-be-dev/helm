@@ -8,7 +8,18 @@ import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-a
 import { parseModelRef } from "../../protocol/config.ts";
 import type { SummaryRequest, SummaryResult } from "./controller.ts";
 import { addUsage } from "./plan.ts";
-import { buildSummaryPrompt, hasTemplate, SUMMARY_SYSTEM_PROMPT, TEMPLATE_NUDGE } from "./prompt.ts";
+import {
+	buildSummaryPrompt,
+	capSummary,
+	cleanPointers,
+	hasTemplate,
+	lengthNudge,
+	pointersOf,
+	SUMMARY_MAX_TOKENS,
+	SUMMARY_SYSTEM_PROMPT,
+	summaryTokens,
+	TEMPLATE_NUDGE,
+} from "./prompt.ts";
 
 /** What the summariser needs from Pi's ExtensionContext. */
 export interface SummaryContext {
@@ -23,7 +34,8 @@ export interface SummaryContext {
 	};
 }
 
-const MAX_SUMMARY_TOKENS = 8192;
+/** Output limit of the summary call: room for the capped summary plus slack (the cap is enforced after). */
+const MAX_SUMMARY_TOKENS = 4096;
 /** Characters per token assumed when fitting the transcript into the summary model's window. */
 const CHARS_PER_TOKEN = 3.5;
 
@@ -62,13 +74,16 @@ export async function summarizeWithModel(ctx: SummaryContext, request: SummaryRe
 	if (!model) throw new Error(`no summary model (${request.model} not found and the session has none)`);
 	const window = typeof model.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : 200_000;
 	const budgetTokens = Math.max(20_000, window - MAX_SUMMARY_TOKENS - 8_000 - 4_000);
-	// SAFETY: the controller passes the messages of Pi's session projection (AgentMessage[]).
-	const transcript = serializeConversation(convertToLlm(request.messages as Parameters<typeof convertToLlm>[0]));
-	const prompt: { role: CompactionPromptRole; previousSummary?: string; conversation: string } = {
+	const { transcript, refs } = serializeWithRefs(request);
+	const prompt: { role: CompactionPromptRole; previousSummary?: string; conversation: string; pointers: boolean } = {
 		role: request.role,
 		conversation: fitTranscript(transcript, Math.floor(budgetTokens * CHARS_PER_TOKEN)),
+		pointers: refs.size > 0,
 	};
-	if (request.previousSummary) prompt.previousSummary = request.previousSummary;
+	if (request.previousSummary) {
+		prompt.previousSummary = request.previousSummary;
+		for (const p of pointersOf(request.previousSummary)) refs.add(p.ref);
+	}
 	const user = {
 		role: "user" as const,
 		content: [{ type: "text" as const, text: buildSummaryPrompt(prompt) }],
@@ -76,21 +91,70 @@ export async function summarizeWithModel(ctx: SummaryContext, request: SummaryRe
 	};
 	const messages: unknown[] = [user];
 	const options = { maxTokens: MAX_SUMMARY_TOKENS, signal: request.signal };
-	let reply = await ctx.modelRegistry.complete(model, { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages }, options);
-	let usage: unknown = reply.usage;
-	let problem = failure(reply);
-	if (problem) throw new Error(problem);
-	let text = textOf(reply);
-	if (!hasTemplate(text)) {
-		messages.push(reply, { role: "user", content: [{ type: "text", text: TEMPLATE_NUDGE }], timestamp: Date.now() });
-		reply = await ctx.modelRegistry.complete(model, { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages }, options);
+	let usage: unknown;
+	let last: AssistantMessage | undefined;
+	const ask = async (followUp?: { reply: AssistantMessage; text: string }): Promise<string> => {
+		if (followUp)
+			messages.push(followUp.reply, {
+				role: "user",
+				content: [{ type: "text", text: followUp.text }],
+				timestamp: Date.now(),
+			});
+		const reply = await ctx.modelRegistry.complete(model, { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages }, options);
 		usage = addUsage(usage, reply.usage);
-		problem = failure(reply);
+		const problem = failure(reply);
 		if (problem) throw new Error(problem);
-		text = textOf(reply);
+		last = reply;
+		return textOf(reply);
+	};
+	let text = await ask();
+	if (!hasTemplate(text)) {
+		text = await ask({ reply: last!, text: TEMPLATE_NUDGE });
 		if (!hasTemplate(text)) throw new Error("the summary did not follow the template twice");
 	}
-	return { summary: text, model: `${model.provider}/${model.id}`, usage };
+	text = cleanPointers(text, refs.size > 0 ? refs : undefined);
+	const tokens = summaryTokens(text);
+	if (tokens > SUMMARY_MAX_TOKENS) {
+		// One request to shorten it; the hard cap below holds either way.
+		const shorter = cleanPointers(
+			await ask({ reply: last!, text: lengthNudge(tokens) }),
+			refs.size > 0 ? refs : undefined,
+		);
+		if (hasTemplate(shorter) && shorter.length < text.length) text = shorter;
+	}
+	return { summary: capSummary(text), model: `${model.provider}/${model.id}`, usage };
+}
+
+/**
+ * The transcript with each session entry's history ref before its messages (`[ref helm-102:3f9a1c0e]`),
+ * when the request names the history thread; the plain transcript otherwise. Also the refs it shows.
+ */
+export function serializeWithRefs(request: Pick<SummaryRequest, "messages" | "entryIds" | "historyThreadId">): {
+	transcript: string;
+	refs: Set<string>;
+} {
+	// SAFETY: the controller passes the messages of Pi's session projection (AgentMessage[]).
+	const serialize = (messages: unknown[]) =>
+		serializeConversation(convertToLlm(messages as Parameters<typeof convertToLlm>[0]));
+	const refs = new Set<string>();
+	const ids = request.entryIds;
+	if (!request.historyThreadId || !ids || ids.length !== request.messages.length)
+		return { transcript: serialize(request.messages), refs };
+	const parts: string[] = [];
+	let i = 0;
+	while (i < request.messages.length) {
+		const id = ids[i]!;
+		let j = i;
+		while (j < request.messages.length && ids[j] === id) j++;
+		const text = serialize(request.messages.slice(i, j));
+		if (text.trim()) {
+			const ref = `${request.historyThreadId}:${id}`;
+			refs.add(ref);
+			parts.push(`[ref ${ref}]\n${text}`);
+		}
+		i = j;
+	}
+	return { transcript: parts.join("\n\n"), refs };
 }
 
 type CompactionPromptRole = SummaryRequest["role"];

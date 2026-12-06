@@ -22,7 +22,8 @@ export const TOOL_RESULT_TAIL_CHARS = 500;
 /** Any other row (a pasted log in a user message, a long summary). */
 export const TEXT_MAX_CHARS = 16_000;
 
-const STATE_BLOCK = /<helm-state>[\s\S]*?(<\/helm-state>|$)/g;
+/** Helm's blocks in a compaction summary (the state block and the recall note): not worth indexing. */
+const STATE_BLOCK = /<helm-(state|recall)>[\s\S]*?(<\/helm-\1>|$)/g;
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
 	[/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]"],
