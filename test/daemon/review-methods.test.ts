@@ -1,0 +1,284 @@
+/**
+ * Guided review methods in helmd (src/daemon/review/plugin.ts): skeleton, guide submission and
+ * storage, stale guides, marks, comments sent through `artifact.sendComments`, and the verdict
+ * answering the needs-you item. Fake Pi children; no model calls.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { formatReview } from "../../src/cli/review.ts";
+import { quotedLines, reviewPlugin } from "../../src/daemon/review/index.ts";
+import { ErrorCode, type HelmError, type Thread } from "../../src/protocol/index.ts";
+import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
+import { boot, type Harness } from "../supervisor/harness.ts";
+
+const lines = (n: number, f: (i: number) => string): string =>
+	`${Array.from({ length: n }, (_, i) => f(i)).join("\n")}\n`;
+
+const FILES = {
+	"src/core.ts": lines(30, (i) => `export const c${i} = ${i};`),
+	"src/extra.ts": lines(30, (i) => `export const e${i} = ${i};`),
+	"package-lock.json": '{\n  "lockfileVersion": 3\n}\n',
+};
+
+const isCode = (code: number) => (e: HelmError) => e.code === code;
+
+describe("guided review: review.* methods", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness | undefined;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-rv-"));
+	});
+	afterEach(async () => {
+		await h?.close();
+		h = undefined;
+		cleanup();
+	});
+
+	async function setup(): Promise<{ h: Harness; thread: Thread; other: Thread; wt: string }> {
+		const repo = makeRepo(join(home, "proj"), FILES);
+		const harness = await boot(home, { plugins: [reviewPlugin()] });
+		h = harness;
+		await harness.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
+		const { thread } = await harness.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const { thread: other } = await harness.client.request("thread.start", {
+			agentId: "board",
+			name: "Other",
+			task: "t",
+		});
+		await waitFor(() => harness.supervisor.thread(thread.id).state === "idle");
+		const wt = thread.worktree?.path ?? "";
+		writeFileSync(join(wt, "src/core.ts"), FILES["src/core.ts"].replace("c3 = 3", "c3 = 33"));
+		writeFileSync(join(wt, "src/extra.ts"), FILES["src/extra.ts"].replace("e20 = 20", "e20 = 2020"));
+		writeFileSync(join(wt, "package-lock.json"), '{\n  "lockfileVersion": 3,\n  "packages": {}\n}\n');
+		git(wt, "add", ".");
+		git(wt, "commit", "-q", "-m", "work");
+		return { h: harness, thread, other, wt };
+	}
+
+	it("serves the skeleton, stores a validated guide per head, and flags it stale when the branch moves", async () => {
+		const { h, thread, other, wt } = await setup();
+		const child = await h.child("thread", thread.id);
+		const { skeleton } = await child.request("review.skeleton", {});
+		assert.equal(skeleton.totals.files, 3);
+		const core = skeleton.files.find((f) => f.path === "src/core.ts")?.hunks[0]?.id ?? "";
+		const extra = skeleton.files.find((f) => f.path === "src/extra.ts")?.hunks[0]?.id ?? "";
+		assert.ok(core && extra);
+
+		// A thread reaches only its own review; it submits only its own guide.
+		await assert.rejects(child.request("review.skeleton", { threadId: other.id }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(
+			child.request("review.submitGuide", { threadId: other.id, guide: {} }),
+			isCode(ErrorCode.Forbidden),
+		);
+
+		// Before a guide: the flat fallback.
+		const flat = await h.client.request("review.get", { threadId: thread.id });
+		assert.equal(flat.guide.source, "flat");
+		assert.equal(flat.stale, undefined);
+		assert.equal(flat.link, `helm://review/${thread.id}`);
+
+		const bad = await child.request("review.submitGuide", {
+			guide: {
+				title: "T",
+				overview: "o",
+				groups: [
+					{
+						id: "g1",
+						title: "x",
+						summary: "s",
+						attention: "judgment",
+						risk: "low",
+						why: "w",
+						hunks: [{ id: "nope#00000000" }],
+					},
+				],
+			},
+		});
+		assert.equal(bad.accepted, false);
+		assert.ok(
+			bad.errors.some((e) => e.includes("nope#00000000")),
+			bad.errors.join("\n"),
+		);
+
+		const moved = await child.request("review.submitGuide", { head: "0000000", guide: {} });
+		assert.equal(moved.accepted, false);
+		assert.match(moved.errors[0] ?? "", /branch moved/);
+
+		const guide = {
+			title: "Core change",
+			overview: "Changes c3.",
+			groups: [
+				{
+					id: "core",
+					title: "Core",
+					summary: "c3",
+					attention: "judgment",
+					risk: "high",
+					why: "public value",
+					hunks: [{ id: core, note: "the point" }],
+				},
+				{
+					id: "extra",
+					title: "Extra",
+					summary: "e20",
+					attention: "skim",
+					risk: "low",
+					why: "minor",
+					hunks: [{ id: extra }],
+				},
+			],
+			checks: ["mise run check passed"],
+		};
+		const ok = await child.request("review.submitGuide", { head: skeleton.head, guide });
+		assert.equal(ok.accepted, true, ok.errors.join("\n"));
+		const drive = h.ctx.store.agentPaths("board").drive;
+		assert.ok(existsSync(join(drive, "reviews", thread.id, skeleton.head, "guide.json")));
+		await h.event("review.changed", (e) => e.threadId === thread.id && e.change === "guide");
+
+		const got = await h.client.request("review.get", { threadId: thread.id, hunks: [core, "missing#1"] });
+		assert.equal(got.guide.source, "author");
+		assert.equal(got.guide.groups[0]?.id, "core");
+		assert.equal(got.hunks?.length, 1);
+		assert.ok(got.hunks?.[0]?.lines.includes("+export const c3 = 33;"));
+		const text = formatReview(got);
+		assert.match(text, /1\. Core \[high risk, judgment\]/);
+		assert.match(text, /Mechanical/);
+
+		// The agent reads its threads' reviews too.
+		const agent = await h.child("agent", "board-agent");
+		assert.equal((await agent.request("review.get", { threadId: thread.id })).guide.title, "Core change");
+
+		// The branch moves: the old guide is served as stale.
+		writeFileSync(join(wt, "README.md"), "more\n");
+		git(wt, "add", ".");
+		git(wt, "commit", "-q", "-m", "more");
+		const stale = await h.client.request("review.get", { threadId: thread.id });
+		assert.equal(stale.guide.source, "author");
+		assert.deepEqual(stale.stale, { guideHead: skeleton.head, head: stale.head });
+		assert.match(formatReview(stale), /Stale: the guide is for/);
+	});
+
+	it("records marks and comments, holds Approve on unreviewed high-risk groups, and answers the needs-you item", async () => {
+		const { h, thread } = await setup();
+		const child = await h.child("thread", thread.id);
+		const { skeleton } = await child.request("review.skeleton", {});
+		const core = skeleton.files.find((f) => f.path === "src/core.ts")?.hunks[0];
+		assert.ok(core);
+		await child.request("review.submitGuide", {
+			guide: {
+				title: "Core",
+				overview: "o",
+				groups: [
+					{
+						id: "core",
+						title: "Core",
+						summary: "s",
+						attention: "judgment",
+						risk: "high",
+						why: "w",
+						hunks: [{ id: core.id }],
+					},
+				],
+			},
+		});
+		const agent = await h.child("agent", "board-agent");
+		await agent.request("digest.needsYou", {
+			add: {
+				id: "merge-fix",
+				text: "Merge Fix?",
+				threadId: thread.id,
+				link: `helm://review/${thread.id}`,
+				options: [{ label: "Approve" }, { label: "Request changes" }],
+			},
+		});
+
+		// Marks and a line comment; the user's role only.
+		await assert.rejects(
+			child.request("review.setState", { threadId: thread.id, reviewed: { hunks: [core.id] } }),
+			isCode(ErrorCode.Forbidden),
+		);
+		await assert.rejects(
+			h.client.request("review.setState", { threadId: thread.id, reviewed: { groups: ["nope"] } }),
+			isCode(ErrorCode.InvalidParams),
+		);
+		const line = core.newStart + 3;
+		const marked = await h.client.request("review.setState", {
+			threadId: thread.id,
+			reviewed: { hunks: [core.id] },
+			comment: { id: "c1", anchor: { groupId: "core", hunkId: core.id, startLine: line }, text: "Why 33?" },
+		});
+		assert.deepEqual(marked.state.reviewedHunks, [core.id]);
+		assert.equal(marked.state.comments.length, 1);
+		assert.equal((await agent.request("review.state", { threadId: thread.id })).state.comments[0]?.text, "Why 33?");
+
+		// Approve is held back while the high-risk group is unreviewed.
+		const held = await h.client.request("review.setState", { threadId: thread.id, verdict: "approved" });
+		assert.deepEqual(held.gate, { unreviewedHighRisk: ["core"] });
+		assert.equal(held.state.verdict, undefined);
+		assert.equal(held.answered, undefined);
+
+		// Request changes: the drafts go to the thread (artifact.sendComments, review target), then the item is answered.
+		const before = h.world.children.flatMap((c) => c.received).length;
+		const changes = await h.client.request("review.setState", { threadId: thread.id, verdict: "changes_requested" });
+		assert.equal(changes.state.verdict?.kind, "changes_requested");
+		assert.equal(changes.sent?.count, 1);
+		assert.ok(changes.state.comments[0]?.sentAt);
+		assert.equal(changes.answered?.itemId, "merge-fix");
+		await waitFor(() => h.world.children.flatMap((c) => c.received).length >= before + 2);
+		const texts = h.world.children.flatMap((c) => c.received.map((r) => r.text));
+		const toThread = texts.find((t) => t.includes("Why 33?"));
+		assert.ok(toThread, "comments reach the thread");
+		assert.match(toThread, /\+export const c3 = 33;/);
+		assert.match(toThread, /group "Core"/);
+		assert.ok(
+			texts.some((t) => t.includes("Request changes")),
+			"the agent gets the answer",
+		);
+		const item = h.ctx.store.getDigest("board").needsYou.find((i) => i.id === "merge-fix");
+		assert.equal(item?.answer?.option, "Request changes");
+
+		// A sent comment cannot change; nothing left to send.
+		await assert.rejects(
+			h.client.request("review.setState", { threadId: thread.id, deleteComment: "c1" }),
+			isCode(ErrorCode.InvalidParams),
+		);
+		await assert.rejects(
+			h.client.request("artifact.sendComments", { agentId: "board", id: thread.id, review: true }),
+			isCode(ErrorCode.InvalidParams),
+		);
+
+		// Approve anyway: recorded with the override; no open item left, so nothing answered.
+		const approved = await h.client.request("review.setState", {
+			threadId: thread.id,
+			verdict: "approved",
+			override: true,
+		});
+		assert.equal(approved.state.verdict?.kind, "approved");
+		assert.equal(approved.state.verdict?.overrode, true);
+		assert.equal(approved.answered, undefined);
+	});
+
+	it("quotes the commented lines of a hunk", () => {
+		const hunk = {
+			id: "a#1",
+			path: "a",
+			oldStart: 10,
+			oldLines: 3,
+			newStart: 10,
+			newLines: 3,
+			lines: [
+				{ kind: " " as const, text: "keep" },
+				{ kind: "-" as const, text: "old" },
+				{ kind: "+" as const, text: "new" },
+				{ kind: " " as const, text: "tail" },
+			],
+		};
+		assert.deepEqual(quotedLines(hunk, 11, 11), ["+new"]);
+		assert.deepEqual(quotedLines(hunk, 11, 11, "old"), ["-old"]);
+		assert.deepEqual(quotedLines(hunk, 10, 12), [" keep", "+new", " tail"]);
+	});
+});

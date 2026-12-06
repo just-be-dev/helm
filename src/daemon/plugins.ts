@@ -9,6 +9,7 @@ import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
+import { defaultReviewPlugin } from "./review/index.ts";
 import { defaultRouterPlugin } from "./routing/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
@@ -26,5 +27,6 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultModelsPlugin,
 	defaultHistoryPlugin,
 	defaultWorkPlugin,
+	defaultReviewPlugin,
 	defaultRouterPlugin,
 ];

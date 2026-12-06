@@ -58,6 +58,10 @@ export const ROOTS: readonly string[] = [
 	"ReviewSkeleton",
 	"ReviewGuide",
 	"ReviewState",
+	"ReviewGetResult",
+	"ReviewStateResult",
+	"ReviewSetStateResult",
+	"ReviewSubmitGuideResult",
 ];
 
 /** Names for inline object schemas (`Def.prop`, `Def.prop[]` for array items). */
@@ -129,6 +133,9 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">>
 	"ReviewTotals.added": "u32",
 	"ReviewTotals.removed": "u32",
 	"ReviewTotals.mechanical": "u32",
+	"ReviewHunkText.oldStart": "u32",
+	"ReviewHunkText.newStart": "u32",
+	"ReviewSent.count": "u32",
 	"ReviewAnchor.startLine": "u32",
 	"ReviewAnchor.endLine": "u32",
 };

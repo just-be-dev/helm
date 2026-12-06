@@ -3805,6 +3805,7 @@
 				"settings.changed",
 				"dev.reload",
 				"work.changed",
+				"review.changed",
 				"network.changed",
 				"artifact.published",
 				"artifact.preview",
@@ -7903,6 +7904,9 @@
 				},
 				"includeDecisions": {
 					"type": "boolean"
+				},
+				"review": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -7985,6 +7989,58 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewAnchor": {
+			"type": "object",
+			"properties": {
+				"groupId": {
+					"type": "string"
+				},
+				"hunkId": {
+					"type": "string"
+				},
+				"startLine": {
+					"type": "number"
+				},
+				"endLine": {
+					"type": "number"
+				},
+				"side": {
+					"type": "string",
+					"enum": [
+						"old",
+						"new"
+					]
+				}
+			},
+			"additionalProperties": true
+		},
+		"ReviewComment": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"anchor": {
+					"$ref": "#/$defs/ReviewAnchor"
+				},
+				"text": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"sentAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"anchor",
+				"text",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactSendCommentsResult": {
 			"type": "object",
 			"properties": {
@@ -7998,6 +8054,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/DecisionAnswer"
+					}
+				},
+				"reviewSent": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewComment"
 					}
 				},
 				"to": {
@@ -8381,6 +8443,818 @@
 			},
 			"required": [
 				"comment"
+			],
+			"additionalProperties": true
+		},
+		"ReviewGetParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"ReviewGuideSource": {
+			"type": "string",
+			"enum": [
+				"author",
+				"flat"
+			]
+		},
+		"ReviewAttention": {
+			"type": "string",
+			"enum": [
+				"judgment",
+				"skim"
+			]
+		},
+		"ReviewRisk": {
+			"type": "string",
+			"enum": [
+				"high",
+				"medium",
+				"low"
+			]
+		},
+		"ReviewHunkRef": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"ReviewGroup": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string"
+				},
+				"attention": {
+					"$ref": "#/$defs/ReviewAttention"
+				},
+				"risk": {
+					"$ref": "#/$defs/ReviewRisk"
+				},
+				"why": {
+					"type": "string"
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewHunkRef"
+					}
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"summary",
+				"attention",
+				"risk",
+				"why",
+				"hunks"
+			],
+			"additionalProperties": true
+		},
+		"MechanicalKind": {
+			"type": "string",
+			"enum": [
+				"generated",
+				"lockfile",
+				"snapshot",
+				"rename",
+				"whitespace",
+				"docs",
+				"repeated"
+			]
+		},
+		"ReviewMechanicalGroup": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"reason": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/MechanicalKind"
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"sample": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"id",
+				"reason",
+				"kind",
+				"hunks",
+				"sample"
+			],
+			"additionalProperties": true
+		},
+		"ReviewGuide": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"base": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"source": {
+					"$ref": "#/$defs/ReviewGuideSource"
+				},
+				"title": {
+					"type": "string"
+				},
+				"overview": {
+					"type": "string"
+				},
+				"groups": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewGroup"
+					}
+				},
+				"mechanical": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewMechanicalGroup"
+					}
+				},
+				"checks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"createdAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"version",
+				"threadId",
+				"base",
+				"head",
+				"source",
+				"title",
+				"overview",
+				"groups",
+				"mechanical",
+				"checks",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
+		"ReviewStale": {
+			"type": "object",
+			"properties": {
+				"guideHead": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"guideHead",
+				"head"
+			],
+			"additionalProperties": true
+		},
+		"ReviewFileStatus": {
+			"type": "string",
+			"enum": [
+				"added",
+				"modified",
+				"deleted",
+				"renamed",
+				"copied",
+				"typechange"
+			]
+		},
+		"ReviewHunk": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"header": {
+					"type": "string"
+				},
+				"oldStart": {
+					"type": "number"
+				},
+				"oldLines": {
+					"type": "number"
+				},
+				"newStart": {
+					"type": "number"
+				},
+				"newLines": {
+					"type": "number"
+				},
+				"added": {
+					"type": "number"
+				},
+				"removed": {
+					"type": "number"
+				},
+				"excerpt": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"mechanical": {
+					"$ref": "#/$defs/MechanicalKind"
+				}
+			},
+			"required": [
+				"id",
+				"path",
+				"oldStart",
+				"oldLines",
+				"newStart",
+				"newLines",
+				"added",
+				"removed",
+				"excerpt"
+			],
+			"additionalProperties": true
+		},
+		"ReviewFile": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"oldPath": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/ReviewFileStatus"
+				},
+				"similarity": {
+					"type": "number"
+				},
+				"binary": {
+					"type": "boolean"
+				},
+				"added": {
+					"type": "number"
+				},
+				"removed": {
+					"type": "number"
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewHunk"
+					}
+				}
+			},
+			"required": [
+				"path",
+				"status",
+				"added",
+				"removed",
+				"hunks"
+			],
+			"additionalProperties": true
+		},
+		"ReviewTotals": {
+			"type": "object",
+			"properties": {
+				"files": {
+					"type": "number"
+				},
+				"hunks": {
+					"type": "number"
+				},
+				"added": {
+					"type": "number"
+				},
+				"removed": {
+					"type": "number"
+				},
+				"mechanical": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"files",
+				"hunks",
+				"added",
+				"removed",
+				"mechanical"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSkeleton": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"baseRef": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"base": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"commits": {
+					"type": "number"
+				},
+				"files": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewFile"
+					}
+				},
+				"totals": {
+					"$ref": "#/$defs/ReviewTotals"
+				}
+			},
+			"required": [
+				"version",
+				"baseRef",
+				"branch",
+				"base",
+				"head",
+				"commits",
+				"files",
+				"totals"
+			],
+			"additionalProperties": true
+		},
+		"ReviewVerdictKind": {
+			"type": "string",
+			"enum": [
+				"approved",
+				"changes_requested"
+			]
+		},
+		"ReviewVerdict": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"$ref": "#/$defs/ReviewVerdictKind"
+				},
+				"at": {
+					"type": "string"
+				},
+				"overrode": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"kind",
+				"at"
+			],
+			"additionalProperties": true
+		},
+		"ReviewState": {
+			"type": "object",
+			"properties": {
+				"version": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"reviewedGroups": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"reviewedHunks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"comments": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewComment"
+					}
+				},
+				"verdict": {
+					"$ref": "#/$defs/ReviewVerdict"
+				},
+				"updatedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"version",
+				"threadId",
+				"head",
+				"reviewedGroups",
+				"reviewedHunks",
+				"comments",
+				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"ReviewHunkText": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"header": {
+					"type": "string"
+				},
+				"oldStart": {
+					"type": "number"
+				},
+				"newStart": {
+					"type": "number"
+				},
+				"lines": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"id",
+				"path",
+				"oldStart",
+				"newStart",
+				"lines"
+			],
+			"additionalProperties": true
+		},
+		"ReviewGetResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"baseRef": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"base": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"guide": {
+					"$ref": "#/$defs/ReviewGuide"
+				},
+				"stale": {
+					"$ref": "#/$defs/ReviewStale"
+				},
+				"skeleton": {
+					"$ref": "#/$defs/ReviewSkeleton"
+				},
+				"state": {
+					"$ref": "#/$defs/ReviewState"
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewHunkText"
+					}
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"threadId",
+				"baseRef",
+				"branch",
+				"base",
+				"head",
+				"guide",
+				"skeleton",
+				"state",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSkeletonParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ReviewSkeletonResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"skeleton": {
+					"$ref": "#/$defs/ReviewSkeleton"
+				}
+			},
+			"required": [
+				"threadId",
+				"skeleton"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSubmitGuideParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"guide": {}
+			},
+			"required": [
+				"guide"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSubmitGuideResult": {
+			"type": "object",
+			"properties": {
+				"accepted": {
+					"type": "boolean"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"head": {
+					"type": "string"
+				},
+				"guide": {
+					"$ref": "#/$defs/ReviewGuide"
+				},
+				"errors": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"accepted",
+				"threadId",
+				"head",
+				"errors",
+				"warnings",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ReviewStateParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ReviewStateResult": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/ReviewState"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": true
+		},
+		"ReviewMarks": {
+			"type": "object",
+			"properties": {
+				"groups": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"hunks": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"ReviewCommentDraft": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"anchor": {
+					"$ref": "#/$defs/ReviewAnchor"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"anchor",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSetStateParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"reviewed": {
+					"$ref": "#/$defs/ReviewMarks"
+				},
+				"unreviewed": {
+					"$ref": "#/$defs/ReviewMarks"
+				},
+				"comment": {
+					"$ref": "#/$defs/ReviewCommentDraft"
+				},
+				"deleteComment": {
+					"type": "string"
+				},
+				"verdict": {
+					"$ref": "#/$defs/ReviewVerdictKind"
+				},
+				"override": {
+					"type": "boolean"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ReviewGate": {
+			"type": "object",
+			"properties": {
+				"unreviewedHighRisk": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"unreviewedHighRisk"
+			],
+			"additionalProperties": true
+		},
+		"ReviewAnswered": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"itemId",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSent": {
+			"type": "object",
+			"properties": {
+				"count": {
+					"type": "number"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"count",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"ReviewSetStateResult": {
+			"type": "object",
+			"properties": {
+				"state": {
+					"$ref": "#/$defs/ReviewState"
+				},
+				"gate": {
+					"$ref": "#/$defs/ReviewGate"
+				},
+				"answered": {
+					"$ref": "#/$defs/ReviewAnswered"
+				},
+				"sent": {
+					"$ref": "#/$defs/ReviewSent"
+				}
+			},
+			"required": [
+				"state"
 			],
 			"additionalProperties": true
 		},
@@ -10091,6 +10965,86 @@
 					],
 					"additionalProperties": true
 				},
+				"review.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"review.skeleton": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewSkeletonParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewSkeletonResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"review.submitGuide": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewSubmitGuideParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewSubmitGuideResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"review.state": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewStateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewStateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"review.setState": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewSetStateParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewSetStateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -10225,6 +11179,11 @@
 				"artifact.followUp",
 				"artifact.reply",
 				"artifact.resolveProposal",
+				"review.get",
+				"review.skeleton",
+				"review.submitGuide",
+				"review.state",
+				"review.setState",
 				"output.add",
 				"output.list"
 			],
@@ -11133,6 +12092,49 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"review.changed"
+					]
+				},
+				"head": {
+					"type": "string"
+				},
+				"change": {
+					"type": "string",
+					"enum": [
+						"guide",
+						"state"
+					]
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"threadId",
+				"type",
+				"head",
+				"change"
+			],
+			"additionalProperties": true
+		},
 		"NetworkChangedEvent": {
 			"type": "object",
 			"properties": {
@@ -11520,6 +12522,9 @@
 				},
 				{
 					"$ref": "#/$defs/WorkChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/ReviewChangedEvent"
 				},
 				{
 					"$ref": "#/$defs/NetworkChangedEvent"
@@ -12236,490 +13241,6 @@
 					"additionalProperties": true
 				}
 			},
-			"additionalProperties": true
-		},
-		"ReviewGuideSource": {
-			"type": "string",
-			"enum": [
-				"author",
-				"flat"
-			]
-		},
-		"ReviewAttention": {
-			"type": "string",
-			"enum": [
-				"judgment",
-				"skim"
-			]
-		},
-		"ReviewRisk": {
-			"type": "string",
-			"enum": [
-				"high",
-				"medium",
-				"low"
-			]
-		},
-		"ReviewHunkRef": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"note": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"id"
-			],
-			"additionalProperties": true
-		},
-		"ReviewGroup": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"title": {
-					"type": "string"
-				},
-				"summary": {
-					"type": "string"
-				},
-				"attention": {
-					"$ref": "#/$defs/ReviewAttention"
-				},
-				"risk": {
-					"$ref": "#/$defs/ReviewRisk"
-				},
-				"why": {
-					"type": "string"
-				},
-				"hunks": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewHunkRef"
-					}
-				}
-			},
-			"required": [
-				"id",
-				"title",
-				"summary",
-				"attention",
-				"risk",
-				"why",
-				"hunks"
-			],
-			"additionalProperties": true
-		},
-		"MechanicalKind": {
-			"type": "string",
-			"enum": [
-				"generated",
-				"lockfile",
-				"snapshot",
-				"rename",
-				"whitespace",
-				"docs",
-				"repeated"
-			]
-		},
-		"ReviewMechanicalGroup": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"reason": {
-					"type": "string"
-				},
-				"kind": {
-					"$ref": "#/$defs/MechanicalKind"
-				},
-				"hunks": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"sample": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				}
-			},
-			"required": [
-				"id",
-				"reason",
-				"kind",
-				"hunks",
-				"sample"
-			],
-			"additionalProperties": true
-		},
-		"ReviewGuide": {
-			"type": "object",
-			"properties": {
-				"version": {
-					"type": "number"
-				},
-				"threadId": {
-					"type": "string"
-				},
-				"base": {
-					"type": "string"
-				},
-				"head": {
-					"type": "string"
-				},
-				"source": {
-					"$ref": "#/$defs/ReviewGuideSource"
-				},
-				"title": {
-					"type": "string"
-				},
-				"overview": {
-					"type": "string"
-				},
-				"groups": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewGroup"
-					}
-				},
-				"mechanical": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewMechanicalGroup"
-					}
-				},
-				"checks": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"createdAt": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"version",
-				"threadId",
-				"base",
-				"head",
-				"source",
-				"title",
-				"overview",
-				"groups",
-				"mechanical",
-				"checks",
-				"createdAt"
-			],
-			"additionalProperties": true
-		},
-		"ReviewAnchor": {
-			"type": "object",
-			"properties": {
-				"groupId": {
-					"type": "string"
-				},
-				"hunkId": {
-					"type": "string"
-				},
-				"startLine": {
-					"type": "number"
-				},
-				"endLine": {
-					"type": "number"
-				},
-				"side": {
-					"type": "string",
-					"enum": [
-						"old",
-						"new"
-					]
-				}
-			},
-			"additionalProperties": true
-		},
-		"ReviewComment": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"anchor": {
-					"$ref": "#/$defs/ReviewAnchor"
-				},
-				"text": {
-					"type": "string"
-				},
-				"createdAt": {
-					"type": "string"
-				},
-				"sentAt": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"id",
-				"anchor",
-				"text",
-				"createdAt"
-			],
-			"additionalProperties": true
-		},
-		"ReviewVerdictKind": {
-			"type": "string",
-			"enum": [
-				"approved",
-				"changes_requested"
-			]
-		},
-		"ReviewVerdict": {
-			"type": "object",
-			"properties": {
-				"kind": {
-					"$ref": "#/$defs/ReviewVerdictKind"
-				},
-				"at": {
-					"type": "string"
-				},
-				"overrode": {
-					"type": "boolean"
-				}
-			},
-			"required": [
-				"kind",
-				"at"
-			],
-			"additionalProperties": true
-		},
-		"ReviewState": {
-			"type": "object",
-			"properties": {
-				"version": {
-					"type": "number"
-				},
-				"threadId": {
-					"type": "string"
-				},
-				"head": {
-					"type": "string"
-				},
-				"reviewedGroups": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"reviewedHunks": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"comments": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewComment"
-					}
-				},
-				"verdict": {
-					"$ref": "#/$defs/ReviewVerdict"
-				},
-				"updatedAt": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"version",
-				"threadId",
-				"head",
-				"reviewedGroups",
-				"reviewedHunks",
-				"comments",
-				"updatedAt"
-			],
-			"additionalProperties": true
-		},
-		"ReviewFileStatus": {
-			"type": "string",
-			"enum": [
-				"added",
-				"modified",
-				"deleted",
-				"renamed",
-				"copied",
-				"typechange"
-			]
-		},
-		"ReviewHunk": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"path": {
-					"type": "string"
-				},
-				"header": {
-					"type": "string"
-				},
-				"oldStart": {
-					"type": "number"
-				},
-				"oldLines": {
-					"type": "number"
-				},
-				"newStart": {
-					"type": "number"
-				},
-				"newLines": {
-					"type": "number"
-				},
-				"added": {
-					"type": "number"
-				},
-				"removed": {
-					"type": "number"
-				},
-				"excerpt": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"mechanical": {
-					"$ref": "#/$defs/MechanicalKind"
-				}
-			},
-			"required": [
-				"id",
-				"path",
-				"oldStart",
-				"oldLines",
-				"newStart",
-				"newLines",
-				"added",
-				"removed",
-				"excerpt"
-			],
-			"additionalProperties": true
-		},
-		"ReviewFile": {
-			"type": "object",
-			"properties": {
-				"path": {
-					"type": "string"
-				},
-				"oldPath": {
-					"type": "string"
-				},
-				"status": {
-					"$ref": "#/$defs/ReviewFileStatus"
-				},
-				"similarity": {
-					"type": "number"
-				},
-				"binary": {
-					"type": "boolean"
-				},
-				"added": {
-					"type": "number"
-				},
-				"removed": {
-					"type": "number"
-				},
-				"hunks": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewHunk"
-					}
-				}
-			},
-			"required": [
-				"path",
-				"status",
-				"added",
-				"removed",
-				"hunks"
-			],
-			"additionalProperties": true
-		},
-		"ReviewTotals": {
-			"type": "object",
-			"properties": {
-				"files": {
-					"type": "number"
-				},
-				"hunks": {
-					"type": "number"
-				},
-				"added": {
-					"type": "number"
-				},
-				"removed": {
-					"type": "number"
-				},
-				"mechanical": {
-					"type": "number"
-				}
-			},
-			"required": [
-				"files",
-				"hunks",
-				"added",
-				"removed",
-				"mechanical"
-			],
-			"additionalProperties": true
-		},
-		"ReviewSkeleton": {
-			"type": "object",
-			"properties": {
-				"version": {
-					"type": "number"
-				},
-				"baseRef": {
-					"type": "string"
-				},
-				"branch": {
-					"type": "string"
-				},
-				"base": {
-					"type": "string"
-				},
-				"head": {
-					"type": "string"
-				},
-				"commits": {
-					"type": "number"
-				},
-				"files": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReviewFile"
-					}
-				},
-				"totals": {
-					"$ref": "#/$defs/ReviewTotals"
-				}
-			},
-			"required": [
-				"version",
-				"baseRef",
-				"branch",
-				"base",
-				"head",
-				"commits",
-				"files",
-				"totals"
-			],
 			"additionalProperties": true
 		},
 		"ReviewGuideSubmission": {

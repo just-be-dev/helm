@@ -264,3 +264,179 @@ export const ReviewState = MutableStruct({
 	updatedAt: Schema.String,
 }).annotate({ identifier: "ReviewState" });
 export interface ReviewState extends Schema.Schema.Type<typeof ReviewState> {}
+
+// ------------------------------------------------------------------ methods (`review.*`)
+
+/** The link that opens a thread's review in the app (on needs-you items, in chat). */
+export const REVIEW_LINK_PREFIX = "helm://review/";
+export function reviewLink(threadId: string): string {
+	return `${REVIEW_LINK_PREFIX}${threadId}`;
+}
+
+/** A hunk's text, served from git (never stored): `lines` carry their ` `/`+`/`-` mark. */
+export const ReviewHunkText = MutableStruct({
+	id: Schema.String,
+	path: Schema.String,
+	header: Schema.optionalKey(Schema.String),
+	oldStart: Schema.Finite,
+	newStart: Schema.Finite,
+	lines: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "ReviewHunkText" });
+export interface ReviewHunkText extends Schema.Schema.Type<typeof ReviewHunkText> {}
+
+/** The served guide was written for an older head: "guide is for abc123, branch is now def456". */
+export const ReviewStale = MutableStruct({
+	guideHead: Schema.String,
+	head: Schema.String,
+}).annotate({ identifier: "ReviewStale" });
+export interface ReviewStale extends Schema.Schema.Type<typeof ReviewStale> {}
+
+/**
+ * Which thread's review. `threadId` may be omitted by a thread (its own). An agent and a thread
+ * reach only their own agent's threads; `agentId`, when given, must be the thread's agent.
+ */
+export const ReviewGetParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+	/** Hunk ids whose text to include in `hunks` (the app loads them per group). */
+	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "ReviewGetParams" });
+export interface ReviewGetParams extends Schema.Schema.Type<typeof ReviewGetParams> {}
+
+export const ReviewGetResult = MutableStruct({
+	agentId: Schema.String,
+	threadId: Schema.String,
+	/** The branch now: its base ref and name, merge-base and head shas. */
+	baseRef: Schema.String,
+	branch: Schema.String,
+	base: Schema.String,
+	head: Schema.String,
+	/**
+	 * The author guide for `head`; else the newest author guide of an older head (then `stale`
+	 * is set); else helmd's flat guide for `head` (`source: "flat"`, not stored).
+	 */
+	guide: ReviewGuide,
+	stale: Schema.optionalKey(ReviewStale),
+	/** The current diff's files and hunks (stats, headers, excerpts, mechanical tags). */
+	skeleton: ReviewSkeleton,
+	state: ReviewState,
+	/** The text of the hunks asked for in `hunks` that exist at `head`, in the order asked. */
+	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewHunkText))),
+	/** The link that opens this review (`helm://review/<threadId>`). */
+	link: Schema.String,
+}).annotate({ identifier: "ReviewGetResult" });
+export interface ReviewGetResult extends Schema.Schema.Type<typeof ReviewGetResult> {}
+
+export const ReviewSkeletonParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReviewSkeletonParams" });
+export interface ReviewSkeletonParams extends Schema.Schema.Type<typeof ReviewSkeletonParams> {}
+
+export const ReviewSkeletonResult = MutableStruct({
+	threadId: Schema.String,
+	skeleton: ReviewSkeleton,
+}).annotate({ identifier: "ReviewSkeletonResult" });
+export interface ReviewSkeletonResult extends Schema.Schema.Type<typeof ReviewSkeletonResult> {}
+
+/** A thread submits the guide for its own branch (the CLI may name a thread). */
+export const ReviewSubmitGuideParams = MutableStruct({
+	threadId: Schema.optionalKey(Schema.String),
+	/** The head the guide was written against (the skeleton's); refused when the branch moved since. */
+	head: Schema.optionalKey(Schema.String),
+	/**
+	 * A `ReviewGuideSubmission`. Typed loosely on purpose: helmd validates it against the real
+	 * diff and returns every problem in `errors`, so the thread can fix them in one retry.
+	 */
+	guide: Schema.Unknown,
+}).annotate({ identifier: "ReviewSubmitGuideParams" });
+export interface ReviewSubmitGuideParams extends Schema.Schema.Type<typeof ReviewSubmitGuideParams> {}
+
+export const ReviewSubmitGuideResult = MutableStruct({
+	/** Stored as `drive/reviews/<threadId>/<head>/guide.json`. False: see `errors`. */
+	accepted: Schema.Boolean,
+	threadId: Schema.String,
+	head: Schema.String,
+	guide: Schema.optionalKey(ReviewGuide),
+	errors: Schema.mutable(Schema.Array(Schema.String)),
+	warnings: Schema.mutable(Schema.Array(Schema.String)),
+	link: Schema.String,
+}).annotate({ identifier: "ReviewSubmitGuideResult" });
+export interface ReviewSubmitGuideResult extends Schema.Schema.Type<typeof ReviewSubmitGuideResult> {}
+
+export const ReviewStateParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReviewStateParams" });
+export interface ReviewStateParams extends Schema.Schema.Type<typeof ReviewStateParams> {}
+
+export const ReviewStateResult = MutableStruct({
+	state: ReviewState,
+}).annotate({ identifier: "ReviewStateResult" });
+export interface ReviewStateResult extends Schema.Schema.Type<typeof ReviewStateResult> {}
+
+export const ReviewMarks = MutableStruct({
+	groups: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "ReviewMarks" });
+export interface ReviewMarks extends Schema.Schema.Type<typeof ReviewMarks> {}
+
+/** A draft comment: new, or a draft's new text (same `id`). Sent comments cannot change. */
+export const ReviewCommentDraft = MutableStruct({
+	/** `[A-Za-z0-9_-]`, at most 64; the app makes it. */
+	id: Schema.String,
+	anchor: ReviewAnchor,
+	text: Schema.String,
+}).annotate({ identifier: "ReviewCommentDraft" });
+export interface ReviewCommentDraft extends Schema.Schema.Type<typeof ReviewCommentDraft> {}
+
+/**
+ * The user's changes to a review, applied in this order: marks, comment edits, then the verdict.
+ *
+ * The verdict answers the agent's needs-you item for the review (`itemId`, else its open item
+ * linked to `helm://review/<threadId>`, else its open item about the thread with an "Approve"
+ * option) through `needsYou.answer`; the agent merges after an Approve as before. "changes_requested"
+ * first sends the draft comments to the thread (`artifact.sendComments` with `review: true`).
+ * Approving while high-risk groups are unreviewed is held back (see `gate`) unless `override`.
+ */
+export const ReviewSetStateParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.String,
+	reviewed: Schema.optionalKey(ReviewMarks),
+	unreviewed: Schema.optionalKey(ReviewMarks),
+	comment: Schema.optionalKey(ReviewCommentDraft),
+	/** A draft comment's id. */
+	deleteComment: Schema.optionalKey(Schema.String),
+	verdict: Schema.optionalKey(ReviewVerdictKind),
+	/** "Approve anyway": approve with high-risk groups unreviewed. */
+	override: Schema.optionalKey(Schema.Boolean),
+	/** The needs-you item the verdict answers (default: found as above). */
+	itemId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReviewSetStateParams" });
+export interface ReviewSetStateParams extends Schema.Schema.Type<typeof ReviewSetStateParams> {}
+
+export const ReviewSetStateResult = MutableStruct({
+	state: ReviewState,
+	/** Approve was held back (nothing recorded): these high-risk groups are unreviewed. */
+	gate: Schema.optionalKey(
+		MutableStruct({
+			unreviewedHighRisk: Schema.mutable(Schema.Array(Schema.String)),
+		}).annotate({ identifier: "ReviewGate" }),
+	),
+	/** The needs-you item the verdict answered; absent when the agent had none open. */
+	answered: Schema.optionalKey(
+		MutableStruct({
+			agentId: Schema.String,
+			itemId: Schema.String,
+			messageId: Schema.String,
+		}).annotate({ identifier: "ReviewAnswered" }),
+	),
+	/** Draft comments sent to the thread with "changes_requested". */
+	sent: Schema.optionalKey(
+		MutableStruct({
+			count: Schema.Finite,
+			messageId: Schema.String,
+		}).annotate({ identifier: "ReviewSent" }),
+	),
+}).annotate({ identifier: "ReviewSetStateResult" });
+export interface ReviewSetStateResult extends Schema.Schema.Type<typeof ReviewSetStateResult> {}

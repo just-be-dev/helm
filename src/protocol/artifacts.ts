@@ -10,6 +10,7 @@
 
 import * as Schema from "effect/Schema";
 import { DeliveryOutcome } from "./model.ts";
+import { ReviewComment } from "./review.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image"] as const;
@@ -572,6 +573,12 @@ export const ArtifactSendCommentsParams = MutableStruct({
 	 * Default: true when `commentIds` is absent (a "Send all"), false when it names comments.
 	 */
 	includeDecisions: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * A review target (guided review): `id` is then a thread id, and the drafts are that thread's
+	 * review comments (`review.setState`), sent to the thread with the code they point at.
+	 * Decisions do not apply.
+	 */
+	review: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactSendCommentsParams" });
 export interface ArtifactSendCommentsParams extends Schema.Schema.Type<typeof ArtifactSendCommentsParams> {}
 
@@ -580,6 +587,8 @@ export const ArtifactSendCommentsResult = MutableStruct({
 	sent: Schema.mutable(Schema.Array(ArtifactComment)),
 	/** The decisions sent with them, now marked sent. */
 	decisions: Schema.optionalKey(Schema.mutable(Schema.Array(DecisionAnswer))),
+	/** With `review`: the review comments sent, now marked sent (`sent` is then empty). */
+	reviewSent: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewComment))),
 	to: ArtifactCommentTarget,
 	delivery: DeliveryOutcome,
 	messageId: Schema.String,

@@ -269,6 +269,7 @@ pub struct ArtifactSaveCommentResult {
 pub struct ArtifactSendCommentsResult {
     pub sent: Vec<ArtifactComment>,
     pub decisions: Vec<DecisionAnswer>,
+    pub review_sent: Vec<ReviewComment>,
     pub to: ArtifactCommentTarget,
     pub delivery: String,
     pub message_id: String,
@@ -798,6 +799,15 @@ pub struct ReviewAnchor {
     pub side: Option<String>,
 }
 
+/// `ReviewAnswered`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewAnswered {
+    pub agent_id: String,
+    pub item_id: String,
+    pub message_id: String,
+}
+
 /// `ReviewComment`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -821,6 +831,31 @@ pub struct ReviewFile {
     pub added: u32,
     pub removed: u32,
     pub hunks: Vec<ReviewHunk>,
+}
+
+/// `ReviewGate`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewGate {
+    pub unreviewed_high_risk: Vec<String>,
+}
+
+/// `ReviewGetResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewGetResult {
+    pub agent_id: String,
+    pub thread_id: String,
+    pub base_ref: String,
+    pub branch: String,
+    pub base: String,
+    pub head: String,
+    pub guide: ReviewGuide,
+    pub stale: Option<ReviewStale>,
+    pub skeleton: ReviewSkeleton,
+    pub state: ReviewState,
+    pub hunks: Vec<ReviewHunkText>,
+    pub link: String,
 }
 
 /// `ReviewGroup`.
@@ -878,6 +913,18 @@ pub struct ReviewHunkRef {
     pub note: Option<String>,
 }
 
+/// `ReviewHunkText`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewHunkText {
+    pub id: String,
+    pub path: String,
+    pub header: Option<String>,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub lines: Vec<String>,
+}
+
 /// `ReviewMechanicalGroup`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -887,6 +934,24 @@ pub struct ReviewMechanicalGroup {
     pub kind: String,
     pub hunks: Vec<String>,
     pub sample: Vec<String>,
+}
+
+/// `ReviewSent`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewSent {
+    pub count: u32,
+    pub message_id: String,
+}
+
+/// `ReviewSetStateResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewSetStateResult {
+    pub state: ReviewState,
+    pub gate: Option<ReviewGate>,
+    pub answered: Option<ReviewAnswered>,
+    pub sent: Option<ReviewSent>,
 }
 
 /// `ReviewSkeleton`.
@@ -903,6 +968,14 @@ pub struct ReviewSkeleton {
     pub totals: ReviewTotals,
 }
 
+/// `ReviewStale`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewStale {
+    pub guide_head: String,
+    pub head: String,
+}
+
 /// `ReviewState`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -915,6 +988,26 @@ pub struct ReviewState {
     pub comments: Vec<ReviewComment>,
     pub verdict: Option<ReviewVerdict>,
     pub updated_at: String,
+}
+
+/// `ReviewStateResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewStateResult {
+    pub state: ReviewState,
+}
+
+/// `ReviewSubmitGuideResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewSubmitGuideResult {
+    pub accepted: bool,
+    pub thread_id: String,
+    pub head: String,
+    pub guide: Option<ReviewGuide>,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub link: String,
 }
 
 /// `ReviewTotals`.

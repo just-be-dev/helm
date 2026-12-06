@@ -50,7 +50,7 @@ export const Protocol = Schema.Struct({
 		reviewGuide: ReviewGuide,
 		reviewState: ReviewState,
 	}),
-	/** Guided review shapes not yet carried by a method (helmd's `review.*` methods come later). */
+	/** Guided review shapes no method result carries (`review.submitGuide` takes the submission untyped). */
 	review: Schema.Struct({
 		skeleton: ReviewSkeleton,
 		submission: ReviewGuideSubmission,

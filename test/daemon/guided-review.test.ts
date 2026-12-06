@@ -29,9 +29,9 @@ const BASE_FILES: Record<string, string> = {
 	"package-lock.json": '{\n  "lockfileVersion": 3\n}\n',
 	"old/name.ts": lines(20, (i) => `export const keep${i} = "${i}";`),
 	"README.md": "# Project\n\nOld text.\n",
-	"lib/a.ts": "export const captain = 1;\nconst x = 1;\n",
-	"lib/b.ts": "const y = 2;\nexport function captain() {}\n",
-	"pkg/c.ts": "// header\nlet captain: string;\n",
+	"lib/a.ts": "export const skipper = 1;\nconst x = 1;\n",
+	"lib/b.ts": "const y = 2;\nexport function skipper() {}\n",
+	"pkg/c.ts": "// header\nlet skipper: string;\n",
 };
 
 function write(repo: string, path: string, body: string | Buffer): void {

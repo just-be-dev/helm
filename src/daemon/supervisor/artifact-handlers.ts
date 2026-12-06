@@ -60,6 +60,7 @@ import {
 	withPreviews,
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
+import { sendReviewComments } from "../review/service.ts";
 import type { HandlerContext } from "../registry.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
@@ -369,8 +370,19 @@ export function registerArtifactHandlers(
 		}),
 	);
 
-	reg.register("artifact.sendComments", (params, h) =>
-		commentsLock.run(async () => {
+	reg.register("artifact.sendComments", async (params, h) => {
+		// A review target (guided review): the drafts are the thread's review comments.
+		if (params.review === true) {
+			const agent = agentOrThrow(params.agentId);
+			const r = await sendReviewComments(ctx, {
+				agentId: agent.id,
+				threadId: params.id,
+				...(params.commentIds ? { commentIds: params.commentIds } : {}),
+				sendAsUser: send.sendAsUser,
+			});
+			return { sent: [], ...r };
+		}
+		return commentsLock.run(async () => {
 			const { agent, artifact } = commentedArtifact(params);
 			const cp = store.agentPaths(agent.id);
 			const drafts = draftsToSend(cp, artifact.id, params.commentIds);
@@ -429,8 +441,8 @@ export function registerArtifactHandlers(
 				});
 			syncDecisions(artifact, { by: h.conn.clientName ?? "", messageId });
 			return { sent, decisions: decided, to, delivery, messageId };
-		}),
-	);
+		});
+	});
 
 	reg.register("artifact.cancelDecisions", (params, h) =>
 		commentsLock.run(async () => {

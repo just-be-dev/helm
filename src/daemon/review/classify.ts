@@ -11,7 +11,7 @@
  * 6. `docs`: a documentation file (`*.md`, `docs/…`), or a code hunk whose changed lines are all
  *    comments (or blank).
  * 7. `repeated`: the same edit made in several places: either the identical change text, or a
- *    line-for-line substitution whose every token replacement (e.g. `captain`→`agent`) recurs, in
+ *    line-for-line substitution whose every token replacement (e.g. `skipper`→`agent`) recurs, in
  *    at least `REPEATED_MIN_HUNKS` hunks across at least two files.
  */
 
@@ -213,7 +213,7 @@ function core(a: string, b: string): string {
 
 /**
  * The replacements a hunk makes, when it is a line-for-line substitution: per line pair, each
- * differing token pair reduced to its core (`captainId`→`agentId` gives `captai→agen`). Undefined
+ * differing token pair reduced to its core (`skipperId`→`agentId` gives `skippe→agen`). Undefined
  * when lines are added or removed outright.
  */
 export function substitutions(hunk: DiffHunk): Set<string> | undefined {

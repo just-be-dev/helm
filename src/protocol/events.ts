@@ -456,6 +456,18 @@ export const WorkChangedEvent = MutableStruct({
 }).annotate({ identifier: "WorkChangedEvent" });
 export interface WorkChangedEvent extends Schema.Schema.Type<typeof WorkChangedEvent> {}
 
+/** A thread's guided review changed: a guide was submitted, or the user's state (marks, comments, verdict). */
+export const ReviewChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("review.changed"),
+	agentId: Schema.String,
+	threadId: Schema.String,
+	/** The branch head the change was made against. */
+	head: Schema.String,
+	change: Schema.Literals(["guide", "state"]),
+}).annotate({ identifier: "ReviewChangedEvent" });
+export interface ReviewChangedEvent extends Schema.Schema.Type<typeof ReviewChangedEvent> {}
+
 /** helmd's connectivity monitor saw the network go away or come back (docs/DESIGN.md "Offline"). */
 export const NetworkChangedEvent = MutableStruct({
 	...EventBase.fields,
@@ -485,6 +497,7 @@ export const HelmEvent = Schema.Union([
 	SettingsChangedEvent,
 	DevReloadEvent,
 	WorkChangedEvent,
+	ReviewChangedEvent,
 	NetworkChangedEvent,
 	ArtifactPublishedEvent,
 	ArtifactPreviewEvent,
@@ -521,6 +534,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"settings.changed",
 	"dev.reload",
 	"work.changed",
+	"review.changed",
 	"network.changed",
 	"artifact.published",
 	"artifact.preview",

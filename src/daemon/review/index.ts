@@ -15,3 +15,20 @@ export {
 	validateGuide,
 } from "./guide.ts";
 export { type BranchReview, buildBranchReview, skeletonHunks, toSkeleton } from "./skeleton.ts";
+export {
+	applyChanges,
+	defaultReviewPlugin,
+	type ReviewPluginOptions,
+	reviewPlugin,
+	verdictAnswer,
+	verdictItem,
+} from "./plugin.ts";
+export {
+	currentReview,
+	quotedLines,
+	type ReviewTarget,
+	resolveTarget,
+	reviewCommentsMessage,
+	sendReviewComments,
+} from "./service.ts";
+export { guidePath, latestGuide, readGuide, readState, reviewsDir, statePath } from "./store.ts";
