@@ -8,6 +8,10 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+// helmd's atomic writes skip fsync in tests (read at each write, so import order does not matter;
+// helmd processes the tests start inherit it). See writeFileAtomic in src/store/fs.ts.
+process.env.HELM_TEST_NO_FSYNC = "1";
+
 export function tempHome(prefix = "helm-"): { home: string; cleanup: () => void } {
 	// realpath: macOS tmpdir is a symlink; keep paths short for the socket.
 	const home = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
