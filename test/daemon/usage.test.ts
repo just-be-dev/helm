@@ -261,6 +261,23 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 0, "nothing new");
 	});
 
+	it("carries cursors of lines written before the agents rename over to the moved sessions", () => {
+		const paths = helmPaths(home, {});
+		write(session("board", "board-agent"), [assistant(at(0, 9), OPUS, 1)]);
+		const size = readFileSync(session("board", "board-agent")).length;
+		const row = [at(0, 9).slice(0, 13), OPUS, "turn", 1, 0, 0, 0, 0, 1];
+		writeFileSync(
+			paths.usage,
+			`${JSON.stringify({ src: "captains/board/sessions/board-captain.jsonl", to: size, c: "board", t: "board-captain", r: "captain", rows: [row] })}\n`,
+		);
+		const ledger = new UsageLedger(paths);
+		assert.equal(ledger.scan(), 0, "the moved session is not read again");
+		assert.equal(cost(ledger), 1);
+		const [r] = [...ledger.rows()];
+		assert.equal(r?.role, "agent");
+		assert.equal(r?.threadId, "board-agent");
+	});
+
 	it("counts helmd's recent-work summary calls under the role summary, for their agent", () => {
 		const paths = helmPaths(home, {});
 		write(join(home, "agents", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [
