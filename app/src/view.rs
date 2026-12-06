@@ -460,7 +460,7 @@ fn dispatch_pane(s: &App, k: &Kit) -> El {
     if let Some(strip) = activity_strip(s, k) {
         pane = pane.child(strip);
     }
-    pane.child(composer(s, k, "Message Helm — @captain to address one, / for commands"))
+    pane.child(composer(s, k, "Message Helm — @agent to address one, / for commands"))
 }
 
 /// What running threads do now, above the composer: one row each (who, doing now, elapsed and
@@ -526,7 +526,7 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         title.push(format!("{open} need{} you", if open == 1 { "s" } else { "" }));
     }
     if answered > 0 {
-        title.push(format!("{answered} answered, waiting for the captain"));
+        title.push(format!("{answered} answered, waiting for the agent"));
     }
     let head = row()
         .w_full()
@@ -607,7 +607,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .open(true)
             .fit()
             .width(440.0)
-            .description("The captain resolved this item meanwhile.")
+            .description("The agent resolved this item meanwhile.")
             .on_close(|s: &mut App| s.close_need())
             .build(k, layer);
         return;
@@ -746,7 +746,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .icon(&crate::feed::CONVERSATION)
-                .help("The captain's conversation, at the turn that asked this")
+                .help("The agent's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&cid3, &source))
                 .build(k)
                 .key("need-go-conversation"),
@@ -784,9 +784,9 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
 
 pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
     let lead = if s.status.as_ref().is_some_and(|st| !st.agents.is_empty()) {
-        "Say what you need. Helm sends it to the captain it belongs to, or asks."
+        "Say what you need. Helm sends it to the agent it belongs to, or asks."
     } else {
-        "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"."
+        "No agents yet. Tell Helm what you want to work on, for example: \"Set up a agent for the docs in ~/code/site\"."
     };
     col()
         .key("empty")
@@ -1066,8 +1066,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 card = card.child(cards);
             }
             if let Some(error) = &d.error {
-                card =
-                    card.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
+                card = card.child(ui::para(text(format!("Incomplete: the agent's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
             }
             Some(card)
         }
@@ -1085,7 +1084,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
             let body = if d.text.is_empty() { item.text.clone() } else { d.text };
-            // A crew thread's lifecycle: its own mark, quiet text; clicking opens the thread.
+            // A thread's lifecycle: its own mark, quiet text; clicking opens the thread.
             if let (Some(lifecycle), Some(thread)) = (d.lifecycle.as_deref(), d.thread_id.clone()) {
                 let (mark, ink) = lifecycle_mark(k, lifecycle);
                 return Some(
@@ -1281,7 +1280,7 @@ fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &DispatchIt
     Some(answer_marker(k, format!("item-{}", item.entry_id), &d, card_key))
 }
 
-/// The mark of a crew lifecycle notice (Dispatch's renderer uses the same).
+/// The mark of a thread lifecycle notice (Dispatch's renderer uses the same).
 pub(crate) fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     match lifecycle {
         "started" => ("▸", k.c.text_accent),
@@ -1382,8 +1381,8 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates an agent.
         let (hint, color) = match address {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
-            Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
-            Address::Archived(name) => (format!("@{name} is archived: /captain unarchive it first"), k.c.danger.icon),
+            Address::Create(name) => (format!("creates agent “{name}”"), k.c.warning.icon),
+            Address::Archived(name) => (format!("@{name} is archived: /agent unarchive it first"), k.c.danger.icon),
             Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
             Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
         };
@@ -1576,7 +1575,7 @@ fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         if let Some(dir) = &d.agent.project_dir {
             meta.push(dir.clone());
         }
-        meta.push(format!("captain {}", d.thread.state_label()));
+        meta.push(format!("agent {}", d.thread.state_label()));
         head = head.child(text(meta.join(" · ")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere());
     }
     if let Some(live) = digest.and_then(|c| crate::deployments::chips(k, id, &c.digest.deployments)) {
@@ -1584,9 +1583,9 @@ fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     }
     body = body.child(head);
     // The agent's own thread (state, cost, last reply) right under the header: the first thing
-    // to read. Crew threads keep their list at the bottom.
+    // to read. Threads keep their list at the bottom.
     if let Some(d) = detail {
-        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
+        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Agent thread")).child(thread_row(s, k, &d.thread)));
     }
     if let Some(c) = digest {
         let dg = &c.digest;
@@ -1614,13 +1613,13 @@ fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         body = body.child(files);
     }
 
-    // With tasks, crew threads are reached through their task rows: the list keeps any crew
+    // With tasks, threads are reached through their task rows: the list keeps any
     // thread without a task.
     let tasks = s.tasks.by_agent.get(id);
     let threads: Vec<&Thread> =
         detail.map(|d| d.work_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))).collect()).unwrap_or_default();
     if !threads.is_empty() {
-        let title = format!("Crew threads ({})", threads.len());
+        let title = format!("Threads ({})", threads.len());
         let mut list = col().key("threads").gap(6.0).child(label(k, &title));
         for t in threads {
             list = list.child(thread_row(s, k, t));
@@ -1640,7 +1639,7 @@ fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
 }
 
 /// An agent's needs-you items; each opens the answer panel, and the thread chip of an item about
-/// a crew thread opens that thread.
+/// a thread opens that thread.
 fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> El {
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
@@ -1706,7 +1705,7 @@ fn label(k: &Kit, t: &str) -> El {
     text(t.to_string()).font(k.ty.small_medium).color(k.c.text_faint)
 }
 
-/// In progress (before tasks). An item about a crew thread opens it on a click; one with only a web link
+/// In progress (before tasks). An item about a thread opens it on a click; one with only a web link
 /// opens that in the browser; the rest are plain lines.
 fn digest_list(s: &App, k: &Kit, agent_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
     let mut c = col().gap(6.0).child(label(k, title));

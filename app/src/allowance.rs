@@ -4,7 +4,7 @@
 //! Costs view has the full breakdown. Without a subscription login it shows the cost as before.
 //!
 //! "API spend" is everything not covered by a subscription login (`cost_usd - subscription_usd`
-//! of `status.usage`, all time, agents and crew): calls on an API key and calls with a key from
+//! of `status.usage`, all time, agents and threads): calls on an API key and calls with a key from
 //! the environment ("other" billing), both billed at API rates.
 //!
 //! The allowance comes from `usage.limits` (cached 60 s in helmd). The app reads it on connect,

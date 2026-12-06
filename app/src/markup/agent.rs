@@ -23,7 +23,7 @@ pub const NAME: &str = "Helm";
 /// The created agent's purpose: what it owns and how it handles changes to Helm.
 pub fn purpose() -> String {
     format!(
-        "Owns this user's copy of Helm, the app and daemon that run their captains. Source: {UPSTREAM}. \
+        "Owns this user's copy of Helm, the app and daemon that run their agents. Source: {UPSTREAM}. \
          If there is no local checkout, clone it (e.g. to ~/Code/helm) and work there. Make changes locally \
          on the user's own copy and build/install it from there. The user sends annotations of Helm's UI \
          (notes pinned to screenshots of the app) for you to act on. When a task that changed Helm is \
@@ -81,7 +81,7 @@ pub fn is_checkout(dir: &str) -> bool {
 }
 
 /// The user's local Helm checkout: the one this app was built from, else ~/Code/helm. A Helm
-/// worktree (`~/.helm/worktrees/…`, a crew thread's) is not the user's copy.
+/// worktree (`~/.helm/worktrees/…`, a thread's) is not the user's copy.
 pub fn local_checkout(is_checkout: impl Fn(&str) -> bool) -> Option<String> {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(|p| p.to_string_lossy().into_owned());
     let home = std::env::var("HOME").ok().map(|h| format!("{h}/Code/helm"));

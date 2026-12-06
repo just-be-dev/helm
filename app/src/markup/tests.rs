@@ -98,17 +98,17 @@ fn message_numbers_each_annotation_with_its_context() {
     a.text = "Send".into();
     a.key = Some("composer-send".into());
     a.chain = vec!["main-pane".into(), "composer".into(), "composer-send".into()];
-    a.ids = vec!["captain board".into()];
+    a.ids = vec!["agent board".into()];
     let marks = vec![
-        Mark { note: "Too small\nand grey".into(), target: a, view: "captain “Board” (board)".into(), shot: 0 },
+        Mark { note: "Too small\nand grey".into(), target: a, view: "agent “Board” (board)".into(), shot: 0 },
         Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Dispatch (feed)".into(), shot: 0 },
     ];
     let m = message(&marks, [1180.0, 760.0], &[Ok(())]);
     assert!(m.starts_with("UI annotations from the Helm app (2)"), "{m}");
     assert!(m.contains("Window 1180×760 points"), "{m}");
     assert!(m.contains("attached screenshot"), "{m}");
-    assert!(m.contains("\n1. Too small\n   and grey\n   View: captain “Board” (board)\n   Picked: button in composer “Send”\n"), "{m}");
-    assert!(m.contains("   Where: main pane; key `composer-send`\n   Element path: main-pane › composer › composer-send\n   Ids: captain board\n   Bounds: x 10, y 20, w 101, h 30\n"), "{m}");
+    assert!(m.contains("\n1. Too small\n   and grey\n   View: agent “Board” (board)\n   Picked: button in composer “Send”\n"), "{m}");
+    assert!(m.contains("   Where: main pane; key `composer-send`\n   Element path: main-pane › composer › composer-send\n   Ids: agent board\n   Bounds: x 10, y 20, w 101, h 30\n"), "{m}");
     assert!(m.contains("\n2. Cramped\n   View: Dispatch (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
     let none = message(&marks[..1], [800.0, 600.0], &[Err("no native window to capture".into())]);
     assert!(none.contains("(1): the user marked one place") && none.contains("No screenshot: no native window to capture."), "{none}");
@@ -423,7 +423,7 @@ fn the_helm_agent_is_found_by_handle_or_checkout() {
     let checkout = |d: &str| d == "~/Code/helm";
     let list = [agent_of("ops", None, Some("~/Code/helm"), "active"), agent_of("tools", Some("Helm"), None, "active")];
     assert_eq!(agent::find(&list, checkout).map(|c| c.id.as_str()), Some("tools"), "id or alias first");
-    assert_eq!(agent::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a captain in a Helm checkout");
+    assert_eq!(agent::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a agent in a Helm checkout");
     let archived = [agent_of("helm", None, None, "archived"), agent_of("docs", None, Some("~/Code/docs"), "active")];
     assert!(agent::find(&archived, checkout).is_none(), "archived ones and other projects do not count");
     let named = [agent_of("helm-2", None, None, "active")];
@@ -447,7 +447,7 @@ fn the_helm_agent_is_found_by_handle_or_checkout() {
     for part in ["https://github.com/just-be-dev/helm", "clone it", "~/Code/helm", "pull request upstream", "never push"] {
         assert!(purpose.contains(part), "{part}: {purpose}");
     }
-    assert!(agent::create_params("Helm", None).get("projectDir").is_none(), "no checkout: the captain clones it");
+    assert!(agent::create_params("Helm", None).get("projectDir").is_none(), "no checkout: the agent clones it");
 }
 
 /// Two annotations with their screenshot, ready to send.
@@ -486,7 +486,7 @@ fn a_user_without_a_helm_agent_gets_one() {
     assert!(params["text"].as_str().unwrap().starts_with("/to helm "), "{params}");
     assert_eq!(params["images"].as_array().map(Vec::len), Some(1));
     assert!(!rt.state.markup.on);
-    assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Created a Helm captain and sent 2 annotations"));
+    assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Created a Helm agent and sent 2 annotations"));
 }
 
 #[test]

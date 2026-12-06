@@ -258,7 +258,7 @@ pub struct ReplyDetails {
     pub catch_up: bool,
     pub error: Option<String>,
     pub split: Option<ReplySplit>,
-    /// An open question (`agent.reply.question`): `open` on the reply that deferred to crew,
+    /// An open question (`agent.reply.question`): `open` on the reply that deferred to its threads,
     /// `answered` on the later reply that answers the message `message_id`.
     pub question: Option<ReplyQuestion>,
 }
@@ -299,7 +299,7 @@ pub struct NoticeDetails {
     pub text: String,
     pub agent_id: Option<String>,
     pub thread_id: Option<String>,
-    /// A crew thread's lifecycle notice: "started", "finished", "failed" or "asking".
+    /// A thread's lifecycle notice: "started", "finished", "failed" or "asking".
     pub lifecycle: Option<String>,
 }
 

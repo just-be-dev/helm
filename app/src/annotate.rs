@@ -446,7 +446,7 @@ pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
     let name = s.thread_name(&r.to.agent_id, &r.to.thread_id);
     let mut note = match &r.to.fallback_from {
         Some(from) => {
-            format!("Sent {what} to the captain ({name}): {}, which published it, is archived or gone.", s.thread_name(&r.to.agent_id, from))
+            format!("Sent {what} to the agent ({name}): {}, which published it, is archived or gone.", s.thread_name(&r.to.agent_id, from))
         }
         None => format!("Sent {what} to {name}."),
     };

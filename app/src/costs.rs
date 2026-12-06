@@ -313,7 +313,7 @@ pub fn thread_title(t: &UsageByThread) -> String {
     t.name.clone().unwrap_or_else(|| t.thread_id.clone())
 }
 
-/// "agent" for an agent's own thread, else the crew kind ("coding", "simple", "trivial", "crew").
+/// "agent" for an agent's own thread, else the thread kind ("coding", "simple", "trivial", "crew").
 pub fn thread_kind(t: &UsageByThread) -> String {
     if t.role == "agent" { "agent".into() } else { t.kind.clone().unwrap_or_else(|| "thread".into()) }
 }
@@ -332,8 +332,8 @@ pub fn role_blurb(role: &str) -> &'static str {
     match role {
         // "bridge": the role's name in a helmd from before the rename.
         "dispatch" | "bridge" => "the Dispatch model",
-        "agent" => "captains' own turns",
-        "thread" => "crew threads",
+        "agent" => "agents' own turns",
+        "thread" => "threads",
         "compaction" => "context summaries",
         "summary" => "recent-work summaries",
         "classifier" => "router classifier (no cost data)",
@@ -685,7 +685,7 @@ fn agents_table(s: &App, k: &Kit) -> El {
         |s: &App| s.costs.agent_order.len(),
         |s: &App, i| Cow::Borrowed(s.costs.agent(i).map_or("", |c| c.agent_id.as_str())),
     )
-    .name("Top captains by cost")
+    .name("Top agents by cost")
     .column(TableColumn::new("agent", "Agent").flex(2.0).min(140.0).sortable())
     .column(TableColumn::new("calls", "Calls").width(80.0).align(Align::End).sortable())
     .column(TableColumn::new("cache", "Cached").width(80.0).align(Align::End).sortable())
@@ -712,7 +712,7 @@ fn agents_table(s: &App, k: &Kit) -> El {
     })
     .build(s, k);
     card(k, "costs-agents")
-        .child(label(k, "Top captains"))
+        .child(label(k, "Top agents"))
         .child(col().key("costs-agents-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }
 
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(
             sort_threads(&s.by_thread, Some(("thread", SortDir::Ascending))),
             vec![1, 2, 0],
-            "case-insensitive; a nameless thread by id (b-captain < beta)"
+            "case-insensitive; a nameless thread by id (b-agent < beta)"
         );
         assert_eq!(sort_threads(&s.by_thread, Some(("cache", SortDir::Descending)))[0], 2);
         assert_eq!(sort_agents(&s.by_agent, None), vec![1, 0]);

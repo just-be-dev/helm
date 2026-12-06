@@ -178,7 +178,7 @@ impl App {
             s.settings.saving = None;
             match reply {
                 Ok(v) => {
-                    s.settings.saved = Some("Saved. New captains use it from now on.".into());
+                    s.settings.saved = Some("Saved. New agents use it from now on.".into());
                     s.apply_settings(v);
                 }
                 Err(e) => s.settings.error = Some(settings_error(&e)),
@@ -442,7 +442,7 @@ fn projects_root_view(s: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(text("Projects root").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("Where your projects live. A captain created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
+            text("Where your projects live. A agent created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .wrap(),

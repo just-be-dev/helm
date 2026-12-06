@@ -804,7 +804,7 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         .on_press(move |s: &mut App| s.open_artifact(t.clone()))
         .child(kind_mark(k))
         .child(info)
-        // The thread that published it (a crew thread's id; an agent's own thread shows none).
+        // The thread that published it (a thread's id; an agent's own thread shows none).
         .children(
             known
                 .map(|a| a.thread_id.as_str())

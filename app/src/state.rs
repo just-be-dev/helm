@@ -16,7 +16,7 @@ use crate::protocol::{
     HelmEvent, StatusResult, ThreadReadResult,
 };
 
-/// What clicking a digest item opens: the crew thread it is about, else its web link. Items with
+/// What clicking a digest item opens: the thread it is about, else its web link. Items with
 /// neither are not clickable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DigestTarget {
@@ -1128,7 +1128,7 @@ impl App {
         let Some(panel) = self.need.as_ref() else { return };
         let Some(item) = self.need_item(&panel.agent_id, &panel.item_id) else {
             self.need = None;
-            self.set_notice(crate::notice::Notice::error("That item was resolved by its captain."));
+            self.set_notice(crate::notice::Notice::error("That item was resolved by its agent."));
             return;
         };
         let Some(params) = panel.params(item) else { return };
@@ -1484,7 +1484,7 @@ mod tests {
         let mut s = with_agents();
         type_text(&mut s, "@garden");
         let (_, rows) = s.mention().expect("popup");
-        assert_eq!(rows.last().unwrap().label, "Create captain “garden”");
+        assert_eq!(rows.last().unwrap().label, "Create agent “garden”");
         assert!(s.mention_key(&key(rune::Key::Enter)));
         assert_eq!(s.draft.text, "@garden ");
         assert_eq!(s.mention_address(), Some(mention::Address::Create("garden".into())));
@@ -1496,7 +1496,7 @@ mod tests {
         assert!(s.mention().is_some(), "typing again reopens it");
 
         s.view = View::Agent("board".into());
-        assert!(s.mention().is_none(), "a captain pane is already addressed");
+        assert!(s.mention().is_none(), "a agent pane is already addressed");
     }
 
     #[test]
@@ -1534,7 +1534,7 @@ mod tests {
         s.status = Some(serde_json::from_value(json!({ "agents": [{ "agentId": "board", "name": "Board", "state": "active" }] })).unwrap());
         s.send_need();
         assert!(s.need.is_none());
-        assert_eq!(s.notice, Some(crate::notice::Notice::error("That item was resolved by its captain.")));
+        assert_eq!(s.notice, Some(crate::notice::Notice::error("That item was resolved by its agent.")));
         s.go_to_need("board", Some("board-3"));
         assert_eq!(s.view, View::Agent("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
@@ -1569,7 +1569,7 @@ mod tests {
     fn notices_interleave_by_time() {
         let mut s = App { items: vec![item("a", "2026-01-01T00:00:01Z"), item("b", "2026-01-01T00:00:03Z")], ..Default::default() };
         s.dispatch.notices =
-            vec![DispatchNotice { id: "n".into(), level: "info".into(), text: "2 captains".into(), time: "2026-01-01T00:00:02Z".into() }];
+            vec![DispatchNotice { id: "n".into(), level: "info".into(), text: "2 agents".into(), time: "2026-01-01T00:00:02Z".into() }];
         let order: Vec<&str> = s
             .timeline()
             .iter()

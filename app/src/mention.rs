@@ -225,8 +225,8 @@ pub fn rows(query: &str, agents: &[MentionAgent]) -> Vec<MentionRow> {
         out.push(MentionRow {
             kind: RowKind::Create { name: name.clone() },
             handle: query.to_string(),
-            label: format!("Create captain “{name}”"),
-            description: format!("no captain matches @{query}: sending creates one"),
+            label: format!("Create agent “{name}”"),
+            description: format!("no agent matches @{query}: sending creates one"),
         });
     } else {
         let ids: Vec<String> = archived.iter().map(|c| c.id.clone()).collect();
@@ -234,7 +234,7 @@ pub fn rows(query: &str, agents: &[MentionAgent]) -> Vec<MentionRow> {
             kind: RowKind::Archived { ids: ids.clone() },
             handle: query.to_string(),
             label: format!("@{query} (archived)"),
-            description: format!("archived captain {}: /captain unarchive {} first", ids.join(", "), ids[0]),
+            description: format!("archived agent {}: /agent unarchive {} first", ids.join(", "), ids[0]),
         });
     }
     out
@@ -460,7 +460,7 @@ mod tests {
         let r = rows("b", &agents());
         assert_eq!(r[0].handle, "brd");
         assert_eq!(r.last().unwrap().kind, RowKind::Create { name: "b".into() });
-        assert_eq!(r.last().unwrap().label, "Create captain “b”");
+        assert_eq!(r.last().unwrap().label, "Create agent “b”");
         let r = rows("garden", &agents());
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].kind, RowKind::Create { name: "garden".into() });

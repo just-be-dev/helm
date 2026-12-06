@@ -251,15 +251,16 @@ pub fn card_of(text: &str) -> Option<(String, String, String)> {
     let rest = text.strip_prefix("[helm]")?.trim_start();
     let (first, body) = rest.split_once('\n').unwrap_or((rest, ""));
     let backticked = |s: &str| -> Vec<String> { s.split('`').skip(1).step_by(2).map(str::to_string).collect() };
-    if first.starts_with("Crew report") {
+    // Old spelling ("Crew report", "new captain") still arrives in sessions from before the agents rename.
+    if first.starts_with("Thread report") || first.starts_with("Crew report") {
         // `## name (`id`) finished its turn` per report.
         let ids: Vec<String> = body.lines().filter(|l| l.starts_with("## ")).flat_map(|l| backticked(l).into_iter().take(1)).collect();
-        let title = if first.starts_with("Crew reports") { "Crew reports" } else { "Crew report" };
+        let title = if first.starts_with("Thread reports") || first.starts_with("Crew reports") { "Thread reports" } else { "Thread report" };
         return Some((title.into(), ids.join(", "), body.trim().to_string()));
     }
-    if first.starts_with("You are the new captain") {
+    if first.starts_with("You are the new agent") || first.starts_with("You are the new captain") {
         let name = first.split('"').nth(1).unwrap_or("").to_string();
-        return Some(("Captain brief".into(), name, rest.to_string()));
+        return Some(("Agent brief".into(), name, rest.to_string()));
     }
     if first.starts_with("The user answered your needs-you item") {
         let id = backticked(first).into_iter().next().unwrap_or_default();
@@ -336,12 +337,15 @@ pub fn summary(c: &Call) -> String {
             if path.is_empty() { format!("Find {}", flat(pat, 80)) } else { format!("Find {} in {path}", flat(pat, 80)) }
         }
         "ls" => format!("List {}", if path.is_empty() { "." } else { path }),
-        "crew_start" => {
+        // Tool names: the current one and the one from before the agents rename (old sessions).
+        "thread_start" | "crew_start" => {
             let kind = arg(a, "kind").map(|k| format!(" ({k})")).unwrap_or_default();
-            format!("crew_start {}{kind}", quoted("name", 80))
+            format!("{} {}{kind}", c.name, quoted("name", 80))
         }
-        "crew_send" => format!("crew_send {} {}", arg(a, "threadId").unwrap_or(""), quoted("message", 80)).trim_end().to_string(),
-        "crew_read" | "crew_stop" | "crew_archive" => format!("{} {}", c.name, arg(a, "threadId").unwrap_or("")).trim_end().to_string(),
+        "thread_send" | "crew_send" => format!("{} {} {}", c.name, arg(a, "threadId").unwrap_or(""), quoted("message", 80)).trim_end().to_string(),
+        "thread_read" | "thread_stop" | "thread_archive" | "crew_read" | "crew_stop" | "crew_archive" => {
+            format!("{} {}", c.name, arg(a, "threadId").unwrap_or("")).trim_end().to_string()
+        }
         "digest_set" => format!("digest_set {}", quoted("headline", 90)),
         "needs_you" => {
             let action = arg(a, "action").unwrap_or("");
@@ -349,7 +353,7 @@ pub fn summary(c: &Call) -> String {
             format!("needs_you {action} {what}").trim_end().to_string()
         }
         "report" => format!("report {}", quoted("title", 90)),
-        "ask_captain" => format!("ask_captain {}", quoted("question", 90)),
+        "ask_agent" | "ask_captain" => format!("{} {}", c.name, quoted("question", 90)),
         n if n.contains("search") || n.contains("fetch") => {
             let q =
                 arg(a, "query").or_else(|| a.get("queries").and_then(|q| q.get(0)).and_then(Value::as_str)).or_else(|| arg(a, "url")).unwrap_or("");
@@ -382,10 +386,10 @@ pub fn icon_of(name: &str) -> &'static Icon {
         "edit" => &PENCIL,
         "write" => &glyphs::FILE_CODE,
         "grep" | "find" | "ls" => &glyphs::SEARCH,
-        "crew_start" | "crew_list" | "captain_list" => &THREAD,
-        "crew_send" | "crew_read" | "crew_stop" | "crew_archive" => &SEND,
-        "digest_set" | "captain_digest" | "schedule" => &glyphs::FILE_TEXT,
-        "needs_you" | "ask_captain" => &FLAG,
+        "thread_start" | "thread_list" | "agent_list" | "crew_start" | "crew_list" | "captain_list" => &THREAD,
+        "thread_send" | "thread_read" | "thread_stop" | "thread_archive" | "crew_send" | "crew_read" | "crew_stop" | "crew_archive" => &SEND,
+        "digest_set" | "agent_digest" | "captain_digest" | "schedule" => &glyphs::FILE_TEXT,
+        "needs_you" | "ask_agent" | "ask_captain" => &FLAG,
         "report" => &glyphs::FILE_TEXT,
         n if n.contains("search") || n.contains("fetch") || n.contains("web") => &GLOBE,
         _ => &TOOLBOX,
@@ -1088,12 +1092,16 @@ mod tests {
     #[test]
     fn helm_messages_become_labelled_cards() {
         let (t, sub, body) = card_of("[helm] Crew report\n\n## Fix wrapping (`helm-25`) finished its turn\n\nDone.").unwrap();
-        assert_eq!((t.as_str(), sub.as_str()), ("Crew report", "helm-25"));
+        assert_eq!((t.as_str(), sub.as_str()), ("Thread report", "helm-25"));
         assert!(body.starts_with("## Fix wrapping"));
         let (t, sub, _) = card_of("[helm] Crew reports (2, batched while you were busy)\n## A (`h-1`) failed\n## B (`h-2`) stopped").unwrap();
-        assert_eq!((t.as_str(), sub.as_str()), ("Crew reports", "h-1, h-2"));
+        assert_eq!((t.as_str(), sub.as_str()), ("Thread reports", "h-1, h-2"));
         let (t, sub, _) = card_of("[helm] You are the new captain \"Warp\" (id `warp`). First turn.").unwrap();
-        assert_eq!((t.as_str(), sub.as_str()), ("Captain brief", "Warp"));
+        assert_eq!((t.as_str(), sub.as_str()), ("Agent brief", "Warp"));
+        let (t, sub, _) = card_of("[helm] You are the new agent \"Warp\" (id `warp`).").unwrap();
+        assert_eq!((t.as_str(), sub.as_str()), ("Agent brief", "Warp"));
+        let (t, _, _) = card_of("[helm] Thread report\n\n## X (`h-9`) finished").unwrap();
+        assert_eq!(t, "Thread report");
         let (t, sub, _) = card_of("[helm] The user answered your needs-you item `n-3`: yes").unwrap();
         assert_eq!((t.as_str(), sub.as_str()), ("Needs-you answer", "n-3"));
         assert!(card_of("plain message").is_none());

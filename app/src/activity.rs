@@ -45,7 +45,7 @@ pub struct ActivityPicture {
 }
 
 impl ThreadActivity {
-    /// The agent's name, or the crew thread's id and name.
+    /// The agent's name, or the thread's id and name.
     pub fn label(&self) -> String {
         if self.role == "agent" {
             return if self.name.is_empty() { self.agent_id.clone() } else { self.name.clone() };
