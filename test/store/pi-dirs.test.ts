@@ -56,6 +56,10 @@ describe("generated Pi agent directories", () => {
 			assert.equal(readlinkSync(join(dir, name)), join(userDir, name));
 		}
 		assert.equal(JSON.parse(readFileSync(join(dir, PI_DIR_MARKER), "utf8")).base, userDir);
+		// trust.json does not exist yet: a dangling link, so Pi's first write lands in the user's dir.
+		assert.equal(readlinkSync(join(dir, "trust.json")), join(userDir, "trust.json"));
+		writeFileSync(join(dir, "trust.json"), "{}");
+		assert.equal(readFileSync(join(userDir, "trust.json"), "utf8"), "{}");
 		assert.equal(piChildEnv(paths, { helm: { disable: ["sesh"] }, env }).dir, dir, "content-addressed");
 		const other = piChildEnv(paths, { helm: { disable: ["sesh"] }, agent: { disable: ["linear"] }, env }).dir;
 		assert.notEqual(other, dir);

@@ -17,11 +17,16 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
-import { type EffectiveMcpServer, type McpLayer, mergeMcp, type PiMcpConfig } from "../protocol/pi-mcp.ts";
-import { isEmptyMcpConfig } from "../protocol/pi-mcp.ts";
+import {
+	type EffectiveMcpServer,
+	isEmptyMcpConfig,
+	type McpLayer,
+	mergeMcp,
+	type PiMcpConfig,
+} from "../protocol/pi-mcp.ts";
 import { writeFileAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";
 import { linkSharedEntries, PI_AGENT_DIR_ENV, piAgentDir, profileChildEnv } from "./profiles.ts";
@@ -110,6 +115,16 @@ export function preparePiDir(plan: PiDirPlan): void {
 	if (!dir || mcpText === undefined) return;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	linkSharedEntries(dir, baseDir, (name) => name === "mcp.json" || name === PI_DIR_MARKER);
+	// State Pi writes later goes to the user's directory even when it has no such file yet
+	// (a dangling link: Pi creates the target), so a login or trust decision made here is shared.
+	for (const name of SHARED_STATE) {
+		const link = join(dir, name);
+		try {
+			lstatSync(link);
+		} catch {
+			symlinkSync(join(baseDir, name), link);
+		}
+	}
 	const mcpPath = join(dir, "mcp.json");
 	let current: string | undefined;
 	try {
@@ -123,6 +138,9 @@ export function preparePiDir(plan: PiDirPlan): void {
 	const now = new Date();
 	utimesSync(dir, now, now);
 }
+
+/** Files Pi writes at run time that every generated directory shares with its base. */
+const SHARED_STATE = ["auth.json", "mcp-auth.json", "trust.json"] as const;
 
 export interface PiEnvInput {
 	/** The agent's profile; undefined or `main` for Pi's own directory. */
