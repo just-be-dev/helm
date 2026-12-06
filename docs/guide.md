@@ -1673,6 +1673,37 @@ In rough order of impact:
 
 Everything above was only exercised against Anthropic models.
 
+## Guided review
+
+Instead of reading a raw diff, review a finished branch from a guide the thread wrote.
+
+**Opening it.** A merge question from your agent carries a **Review** button; so does any thread
+row or header whose thread has a branch, and a `helm://review/<threadId>` link in chat. With no
+author guide you get a flat guide (grouped by directory, mechanical changes collapsed, banner
+"no author guide"); the thread can be asked to write one.
+
+**Reading it.** The left rail lists the groups in review order with a risk dot, hunk count and a
+check when reviewed. The overview comes first, then one group at a time: summary, why, and its
+hunks as a diff. `J` goes to the next group, `R` marks it reviewed and advances, `Shift-R`
+unmarks. Mechanical changes (lockfiles, generated files, renames, snapshots) are summarized with
+a sample; "Show all" opens them. A guide made for an older head is marked stale: ask the thread
+to update it.
+
+**Commenting.** Comment on a group, a hunk or a line range. Drafts collect in the panel. A
+question gets an answer from the thread (`review_reply`).
+
+**Verdict.** **Approve** answers the merge question; your agent then merges, as with any approved
+merge (Helm has no Merge button). **Request changes** sends your drafts to the thread as one
+message. If a high-risk group is unreviewed, Approve warns ("2 high-risk groups not reviewed")
+and a second click, **Approve anyway**, goes through; it is never blocked.
+
+**From the shell.** `helm review <thread>` prints the guide as text.
+
+**Guide shape.** `title`, `overview`, ordered `groups` (`summary`, `attention` judgment or skim,
+`risk` high, medium or low with `why`, hunk ids), `mechanical` summaries and `checks`; stored in
+`~/.helm/agents/<agent>/drive/reviews/<threadId>/<head>/guide.json` with your marks and comments
+in `review.json` beside it. See DESIGN.md "Guided review".
+
 ## Compaction
 
 A long session gets slow, expensive (every turn sends the whole conversation) and worse at its

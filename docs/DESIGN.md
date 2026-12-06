@@ -1112,6 +1112,65 @@ options:
   decision" (once cancelled: "Plan cancelled" and "Reopen plan"; the cards take no picks and show
   the reason). Older versions show their cards read-only; Source shows the raw blocks.
 
+## Guided review
+
+A thread that finishes a branch writes a **review guide**; the user reviews the branch in the app
+from that guide instead of from a raw diff. helmd does what must be correct (the diff, hunk ids,
+validation); the thread supplies the story. helmd makes no model call, so the usage ledger has
+no entry for it.
+
+### Flow
+
+1. The thread calls `review_skeleton` (helmd's `review.skeleton`): the `baseBranch...branch`
+   diff as files and hunks with stable ids (`<path>:<head>:h<n>`), small excerpts, and a
+   mechanical classifier (generated, lockfile, snapshot, rename, whitespace, docs, repeated
+   edits).
+2. It calls `review_guide` (`review.submitGuide`) with groups that reference hunk ids only.
+   helmd validates against the real diff: every id resolves, none twice, at most 8 groups and
+   14 hunks per group, and a classifier-mechanical hunk may be promoted into a judgment group
+   but a non-mechanical hunk cannot be demoted into the mechanical set. Omitted hunks go to an
+   "Unassigned" group. A refused guide returns the precise errors for one retry.
+3. No guide (never submitted, thread archived, or two refusals): `review.get` serves a **flat
+   guide** (`source: "flat"`: grouped by directory, non-mechanical first, banner "no author
+   guide").
+4. The agent links `helm://review/<threadId>` on its merge needs-you item (options Approve /
+   Request changes). The app shows a Review button on such items and on thread rows with a branch.
+5. The user steps through groups (`J` next, `R` reviewed), comments on groups, hunks or lines,
+   and answers. A question can be answered by the thread with `review_reply` (`review.reply`).
+6. **Approve** answers the needs-you item; **the agent then merges**, as for any approved merge.
+   There is no Merge button and no merge code in helmd or the app. **Request changes** sends the
+   drafted comments to the thread as one numbered message and answers "Changes requested".
+
+A guide is keyed by `(thread, head sha)`. When the branch head moves the guide is **stale**
+(shown as "guide is for abc123, branch is now def456") and the thread is asked to update it.
+
+### Schema
+
+`src/protocol/review.ts` (Effect Schema; Rust types generated). Stored by helmd only, in
+`drive/reviews/<threadId>/<headSha>/guide.json`; the diff is never stored, only hunk ids.
+
+```
+guide    { version: 1, threadId, base, head, source: "author"|"flat", title,
+           overview (markdown, <=1500), groups[], mechanical[], checks[] }
+group    { id, title, summary, attention: "judgment"|"skim", risk: "high"|"medium"|"low",
+           why (<=600), hunks: [{ id, note? }] }          // order = review order
+mechanical { id, reason, kind: rename|generated|lockfile|snapshot|docs|format, hunks[], sample[] }
+```
+
+Review state (`review.json` beside it, written through `review.setState`, user connections
+only): per-hunk and per-group `reviewed`, comments, the verdict. `helm review <thread>` prints
+a guide as text.
+
+### Soft gate
+
+While a high-risk group is unreviewed, Approve shows "N high-risk groups not reviewed"; a
+second click, "Approve anyway", overrides. It is never blocked.
+
+### Methods
+
+`review.get`, `review.skeleton`, `review.state` (any role), `review.submitGuide` (cli, thread; a
+thread only its own), `review.setState` (user), `review.reply` (cli, agent, thread).
+
 ## Compaction
 
 *Built after WP10* (`src/extension/compaction/`, registered by the agent, thread and Dispatch
