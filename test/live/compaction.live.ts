@@ -17,7 +17,7 @@
 
 import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { findPi } from "../../src/cli/pi.ts";
@@ -66,11 +66,24 @@ describe("background compaction against the real pi", () => {
 	it("applies a held summary through the hook while idle and as a boundary draft inside a run", async () => {
 		const helm = await startTestHelm();
 		const config: HelmConfigFile = {
-			compaction: { model: HAIKU, keepRecentTokens: 18_000, thread: { startTokens: 1, swapTokens: 1 } },
+			compaction: {
+				model: HAIKU,
+				keepRecentTokens: 18_000,
+				// No growth floor after a compaction: the tool run after the hook compaction must summarise again.
+				minGrowthTokens: 0,
+				thread: { startTokens: 1, swapTokens: 1 },
+			},
 		};
 		writeFileSync(join(helm.home, "config.json"), JSON.stringify(config));
 		helm.daemon.ctx.reloadConfig();
 		const sessionFile = join(helm.home, "agents", "board", "sessions", "board-1.jsonl");
+		// Pi prepares its own cut before it fires session_before_compact and refuses ("Nothing to
+		// compact") when its keepRecentTokens (default 20000) keeps the whole session. With Helm keeping
+		// 18000, the held summary of the first message is ready before Pi would cut anywhere, so give Pi
+		// a smaller budget (project settings in the child's cwd, trusted with --approve); the hook still decides the cut.
+		const drive = join(helm.home, "agents", "board", "drive");
+		mkdirSync(join(drive, ".pi"), { recursive: true });
+		writeFileSync(join(drive, ".pi", "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 5000 } }));
 		const c = new RpcPiChild({
 			command: PI,
 			sessionFile,
@@ -85,6 +98,8 @@ describe("background compaction against the real pi", () => {
 				"--no-context-files",
 				"--no-mcp",
 				"--no-prompt-templates",
+				// Trust the cwd so Pi reads the .pi/settings.json above.
+				"--approve",
 			],
 			env: {
 				HELM_ROLE: "thread",

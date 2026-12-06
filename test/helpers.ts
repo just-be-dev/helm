@@ -12,9 +12,9 @@ import { dirname, join } from "node:path";
 // helmd processes the tests start inherit it). See writeFileAtomic in src/store/fs.ts.
 process.env.HELM_TEST_NO_FSYNC = "1";
 
-export function tempHome(prefix = "helm-"): { home: string; cleanup: () => void } {
+export function tempHome(prefix = "helm-", base = tmpdir()): { home: string; cleanup: () => void } {
 	// realpath: macOS tmpdir is a symlink; keep paths short for the socket.
-	const home = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+	const home = realpathSync(mkdtempSync(join(base, prefix)));
 	return { home, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 

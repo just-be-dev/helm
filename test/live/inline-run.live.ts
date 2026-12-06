@@ -21,7 +21,9 @@ const PASSWORD = "hunter2-s3cret";
 
 describe("inline command runner", { skip: existsSync(APP) ? false : "app not built (mise run app:build)" }, () => {
 	it("runs a proposed command in the app and tells the agent, without the password", async () => {
-		const { home, cleanup } = tempHome("helm-inline-");
+		// A short home: macOS's tmpdir (/var/folders/…/T) makes the run's
+		// `<home>/run/commands/<id>-<hex>/pty.sock` longer than a Unix socket path may be (104 bytes).
+		const { home, cleanup } = tempHome("helm-inline-", process.platform === "win32" ? undefined : "/tmp");
 		const world = new FakePiWorld();
 		const h = await boot(home, { world, clientRole: "cli", plugin: { commandPollMs: 50 } });
 		try {
