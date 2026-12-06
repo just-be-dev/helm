@@ -392,7 +392,8 @@ mod scene_tests {
 
     #[test]
     fn every_listed_scene_renders() {
-        let listed: Vec<&str> = list_scenes().lines().map(|l| l.split(' ').next().unwrap()).collect();
+        let list = list_scenes();
+        let listed: Vec<&str> = list.lines().map(|l| l.split(' ').next().unwrap()).collect();
         assert_eq!(listed.len(), SCENE_DEFS.len());
         for def in SCENE_DEFS {
             assert_eq!(listed.iter().filter(|n| **n == def.name).count(), 1, "scene {} listed once", def.name);
