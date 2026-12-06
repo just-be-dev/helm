@@ -2118,6 +2118,26 @@ rune-kit's shell with the OpenCode theme:
   overrides). Every app build has Rune's headless tooling and scenes with sample data
   (`mise run app:snap`) so its look is checked without helmd.
 
+**Protocol types are generated.** The app's Rust types for the protocol live in
+`app/src/protocol_gen.rs`, generated from the Effect Schemas (through the JSON Schema,
+`docs/protocol.schema.json`) by `mise run protocol:gen` (`scripts/protocol-rust/`). One file,
+`scripts/protocol-rust/types.ts`, lists the entry points the app reads (method results, records);
+every struct they reference is generated too, each with every field of its schema, so a new
+protocol field reaches the app without a Rust edit. The rules: `#[serde(rename_all = "camelCase",
+default)]` on every struct (records from an older or newer helmd parse); a required field is `T`,
+an optional one `Option<T>` except arrays (`Vec`), records (`BTreeMap`) and booleans (`bool`, false
+when absent); string-literal unions are `String`, other unions `serde_json::Value`; numbers are
+`f64` unless `types.ts` names an integer type for the property. Inline object schemas get their
+Rust name in `types.ts`, as do the few fields where the rules do not fit the app (for example
+`Option<bool>` where absence means true). `app/src/protocol.rs` re-exports the generated types and
+holds what stays hand-written: the app's helper `impl`s on them, the event unions (`HelmEvent`,
+read as one loose struct, and the `DispatchEvent` tagged enum), and the `details` shapes of Helm
+items in the Dispatch thread, which are not protocol schemas. `test/protocol/schema.test.ts`
+fails when `protocol_gen.rs` is stale.
+
+To add a protocol field: add it to the schema in `src/protocol/`, run `mise run protocol:gen`,
+commit the three files. Use it from the app if it needs it.
+
 ## Browser extension
 
 A Chrome (MV3) extension with a side panel for asking for changes to the web page in the current

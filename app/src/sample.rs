@@ -560,7 +560,7 @@ pub fn profiles_key(s: &mut App) {
     // No subscription login: the sidebar counter shows the cost ("$3.87").
     s.costs.limits = Some(Default::default());
     if let Some(st) = s.status.as_mut() {
-        st.usage.subscription_usd = 0.0;
+        st.usage.subscription_usd = Some(0.0);
     }
     s.set_add_step("personal", crate::profiles::AddStep::Key("anthropic".into()));
 }
@@ -603,7 +603,7 @@ pub fn settings(s: &mut App) {
     s.view = View::Settings;
     s.load_settings(); // no client: only fills the empty fields
     s.settings.loading = false;
-    s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone()));
+    s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
     s.settings.result = Some(result);
     s.settings.show_gateway = true;
     s.settings.saved = Some("Saved. Dispatch uses it from the next message; no restart needed.".into());
@@ -1102,7 +1102,7 @@ pub fn long(s: &mut App) {
     s.costs.limits_failed = true;
     if let Some(st) = s.status.as_mut() {
         st.usage.cost_usd = 1238.17;
-        st.usage.subscription_usd = 33.67;
+        st.usage.subscription_usd = Some(33.67);
         st.counts.waiting = 3;
     }
     let prose = "I want captains to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work captains use the company key. Right now every captain shares Dispatch's credentials, which means a single rate limit hits everyone. The preset should be chosen per captain when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each captain uses. Does that sound reasonable, or is there a simpler way to get the same result?";
@@ -1340,7 +1340,7 @@ pub fn thread_captain(s: &mut App) {
 }
 
 /// Board's "Recent work" (`work.recent`): the recap paragraph of what shipped lately.
-fn recent_work() -> crate::protocol::WorkRecent {
+fn recent_work() -> crate::protocol::WorkRecentResult {
     serde_json::from_value(json!({
         "pending": 1, "running": false,
         "summary": { "captainId": "board", "updatedAt": "2026-11-24T17:45:00Z",
@@ -1719,6 +1719,7 @@ pub fn artifact_question(s: &mut App) {
         text: text.into(),
         at: at.into(),
         proposal: None,
+        ..Default::default()
     };
     let to = Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None });
     let p = s.artifacts.panel.as_mut().unwrap();

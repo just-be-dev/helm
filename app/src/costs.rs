@@ -18,7 +18,7 @@ use rune_kit::{Cell, Kit, SegmentedControl, SortDir, Table, TableColumn, TableSt
 use serde_json::json;
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{SubscriptionLimits, UsageByCaptain, UsageByThread, UsageLimits, UsageSummary, UsageTotals};
+use crate::protocol::{SubscriptionLimits, UsageByCaptain, UsageByThread, UsageLimitsResult, UsageSummaryResult, UsageTotals};
 use crate::state::{App, View};
 
 /// The ranges `usage.summary` takes, with their labels.
@@ -30,9 +30,9 @@ const NOT_IMPLEMENTED: i64 = -32000;
 pub struct Costs {
     /// Index into `RANGES`.
     pub range: usize,
-    pub result: Option<UsageSummary>,
+    pub result: Option<UsageSummaryResult>,
     /// Subscription allowance left; `None` until read, or from an older helmd.
-    pub limits: Option<UsageLimits>,
+    pub limits: Option<UsageLimitsResult>,
     /// The last read of `usage.limits` failed (the sidebar says so); `limits` keeps the last good one.
     pub limits_failed: bool,
     pub limits_loading: bool,
@@ -83,7 +83,7 @@ impl Costs {
     }
 
     /// Take a new summary and keep the tables' sorts.
-    pub fn apply(&mut self, result: UsageSummary) {
+    pub fn apply(&mut self, result: UsageSummaryResult) {
         self.thread_order = sort_threads(&result.by_thread, self.threads.sort());
         self.captain_order = sort_captains(&result.by_captain, self.captains.sort());
         self.result = Some(result);
@@ -407,7 +407,7 @@ fn share_bar(k: &Kit, share: f64, color: Color) -> El {
     track
 }
 
-fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
+fn headline(s: &App, k: &Kit, r: &UsageSummaryResult) -> El {
     let t = &r.total;
     let big = TextStyle { size: 30.0, ..k.ty.body_medium };
     let since = r.since.as_deref().or(r.first_at.as_deref()).map(|d| point_label(&d[..10.min(d.len())]));
@@ -456,7 +456,7 @@ fn headline(s: &App, k: &Kit, r: &UsageSummary) -> El {
 }
 
 /// "$0.40 billed at API rates · $4.87 API-equivalent, covered by subscription".
-fn billing_line(k: &Kit, r: &UsageSummary) -> El {
+fn billing_line(k: &Kit, r: &UsageSummaryResult) -> El {
     let cost = |m: &str| r.billing(m).map_or(0.0, |t| t.cost_usd);
     let stat = |key: &str, value: f64, what: &str, help: &str| {
         row()
@@ -487,7 +487,7 @@ fn billing_line(k: &Kit, r: &UsageSummary) -> El {
 }
 
 /// Spend by how it is paid for.
-fn billing_card(k: &Kit, r: &UsageSummary) -> El {
+fn billing_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let total = r.total.cost_usd;
     let mut c = card(k, "costs-billing").child(label(k, "By billing"));
     for (i, b) in r.by_billing.iter().filter(|b| b.totals.calls > 0).enumerate() {
@@ -498,7 +498,7 @@ fn billing_card(k: &Kit, r: &UsageSummary) -> El {
 }
 
 /// Allowance left per Claude subscription login: a bar per window, filled by what is used.
-fn limits_card(k: &Kit, limits: &UsageLimits, now_ms: i64) -> El {
+fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
     let mut c = card(k, "costs-limits").child(label(k, "Subscription allowance left"));
     for (i, l) in limits.logins.iter().enumerate() {
         let (who, whence) = login_title(l);
@@ -565,19 +565,19 @@ fn limits_card(k: &Kit, limits: &UsageLimits, now_ms: i64) -> El {
 
 const CHART_H: f32 = 120.0;
 
-fn trend_chart(k: &Kit, r: &UsageSummary) -> El {
+fn trend_chart(k: &Kit, r: &UsageSummaryResult) -> El {
     let max = r.trend.iter().map(|p| p.cost_usd).fold(0.0, f64::max);
     let n = r.trend.len();
     let mut bars = row().key("costs-bars").w_full().h(CHART_H).gap(if n > 40 { 1.0 } else { 3.0 }).items_end();
     let mut labels = row().w_full().gap(if n > 40 { 1.0 } else { 3.0 });
     for (i, p) in r.trend.iter().enumerate() {
         let h = if max > 0.0 { (p.cost_usd / max * CHART_H as f64) as f32 } else { 0.0 };
-        let tip = if p.subscription_usd > 0.0 {
+        let tip = if p.subscription_usd.unwrap_or(0.0) > 0.0 {
             format!(
                 "{}: {} ({} covered by subscription) · {} calls",
                 point_label(&p.start),
                 usd(p.cost_usd),
-                usd(p.subscription_usd),
+                usd(p.subscription_usd.unwrap_or(0.0)),
                 group_digits(p.calls)
             )
         } else {
@@ -626,7 +626,7 @@ fn share_row(k: &Kit, key: String, color: Color, (name, blurb): (String, String)
         .child(share_bar(k, share, color))
 }
 
-fn roles_card(k: &Kit, r: &UsageSummary) -> El {
+fn roles_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let total = r.total.cost_usd;
     let mut c = card(k, "costs-roles").child(label(k, "By role"));
     let mut roles: Vec<_> = r.by_role.iter().filter(|x| x.totals.calls > 0).collect();
@@ -644,7 +644,7 @@ fn roles_card(k: &Kit, r: &UsageSummary) -> El {
     c
 }
 
-fn models_card(k: &Kit, r: &UsageSummary) -> El {
+fn models_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let total = r.total.cost_usd;
     let mut c = card(k, "costs-models").child(label(k, "By model"));
     for (i, m) in r.by_model.iter().enumerate() {
@@ -657,11 +657,11 @@ fn models_card(k: &Kit, r: &UsageSummary) -> El {
 }
 
 /// Shown once more than main has spent: each captain counts under the profile it uses now.
-fn show_profiles(r: &UsageSummary) -> bool {
+fn show_profiles(r: &UsageSummaryResult) -> bool {
     r.by_profile.len() > 1 || r.by_profile.iter().any(|c| c.profile_id != "main")
 }
 
-fn profiles_card(k: &Kit, r: &UsageSummary) -> El {
+fn profiles_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let total = r.total.cost_usd;
     let mut c = card(k, "costs-profiles").child(label(k, "By profile"));
     for (i, ch) in r.by_profile.iter().enumerate() {
@@ -836,7 +836,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
 mod tests {
     use super::*;
 
-    fn summary() -> UsageSummary {
+    fn summary() -> UsageSummaryResult {
         serde_json::from_value(json!({
             "range": "7d", "until": "2026-11-25T17:00:00Z",
             "total": { "calls": 10, "inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 80, "cacheWriteTokens": 10, "costUsd": 4.5 },
@@ -946,15 +946,15 @@ mod tests {
             ]
         }))
         .unwrap();
-        let s: UsageSummary = serde_json::from_value(v.take()).unwrap();
-        assert_eq!(s.total.subscription_usd, 4.6);
+        let s: UsageSummaryResult = serde_json::from_value(v.take()).unwrap();
+        assert_eq!(s.total.subscription_usd, Some(4.6));
         assert_eq!(s.billing("api").map(|t| t.cost_usd), Some(0.4));
         assert_eq!(s.billing("subscription").map(|t| t.calls), Some(2));
         assert_eq!(billing_words("subscription").1, "API-equivalent, covered by subscription");
-        let old: UsageSummary = serde_json::from_value(json!({ "range": "7d", "total": { "costUsd": 1.0 } })).unwrap();
+        let old: UsageSummaryResult = serde_json::from_value(json!({ "range": "7d", "total": { "costUsd": 1.0 } })).unwrap();
         assert!(old.by_billing.is_empty() && old.billing("api").is_none(), "an older helmd has no split");
 
-        let limits: UsageLimits = serde_json::from_value(json!({ "logins": [{
+        let limits: UsageLimitsResult = serde_json::from_value(json!({ "logins": [{
             "profileId": "main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok", "fetchedAt": "2026-11-25T17:00:00.000Z",
             "windows": [
                 { "id": "five_hour", "label": "5-hour", "utilization": 42, "resetsAt": "2026-11-25T20:20:00.000Z" },

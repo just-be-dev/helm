@@ -213,8 +213,8 @@ fn money(usd: f64) -> String {
 
 /// A thread's cost, saying how much a subscription covers: "$4.10", "$4.10 sub" (all on a
 /// subscription login, API-equivalent), "$0.20 API + $3.90 sub".
-fn usage_money(u: &crate::protocol::Usage) -> String {
-    let sub = u.subscription_usd.clamp(0.0, u.cost_usd.max(0.0));
+fn usage_money(u: &crate::protocol::ThreadUsage) -> String {
+    let sub = u.subscription_usd.unwrap_or(0.0).clamp(0.0, u.cost_usd.max(0.0));
     if sub < 0.005 {
         return money(u.cost_usd);
     }
@@ -400,7 +400,7 @@ fn footer(s: &App, k: &Kit) -> El {
 
 /// The subscription allowance left and the API spend, or the cost without a subscription
 /// (`allowance::counter`); a click opens the Costs view.
-fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::Usage) -> El {
+fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::ThreadUsage) -> El {
     let counter = crate::allowance::counter(usage, s.known_limits(), crate::activity::now_ms());
     let open = s.view == View::Costs;
     row()
@@ -2002,7 +2002,8 @@ fn clip(t: &str, max: usize) -> String {
 mod tests {
     #[test]
     fn thread_cost_says_what_a_subscription_covers() {
-        let u = |cost_usd, subscription_usd| crate::protocol::Usage { cost_usd, subscription_usd, ..Default::default() };
+        let u =
+            |cost_usd, subscription_usd| crate::protocol::ThreadUsage { cost_usd, subscription_usd: Some(subscription_usd), ..Default::default() };
         assert_eq!(super::usage_money(&u(4.1, 0.0)), "$4.10");
         assert_eq!(super::usage_money(&u(4.1, 4.1)), "$4.10 sub");
         assert_eq!(super::usage_money(&u(4.1, 3.9)), "$0.20 API + $3.90 sub");

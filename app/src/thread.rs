@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::activity::ThreadActivity;
 use crate::links;
-use crate::protocol::{ToolCall, TranscriptItem, TurnUsage};
+use crate::protocol::{TranscriptItem, TranscriptToolCall, TranscriptUsage};
 use crate::state::{App, OpenThread};
 use crate::ui::{line, para, plain};
 
@@ -109,7 +109,7 @@ impl Block {
 /// calls without a result in the last tool group are in flight.
 pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
-    let mut turn_usage = TurnUsage::default();
+    let mut turn_usage = TranscriptUsage::default();
     let mut turn_model: Option<String> = None;
     let mut turn_calls = 0u32;
     for item in items {
@@ -207,16 +207,16 @@ pub fn anchor_key(items: &[TranscriptItem], entry_id: &str) -> Option<String> {
     items[..at].iter().rev().find_map(|i| of(&i.entry_id).pop())
 }
 
-fn flush_footer(out: &mut Vec<Block>, usage: &mut TurnUsage, model: &mut Option<String>, calls: &mut u32, key: &str) {
+fn flush_footer(out: &mut Vec<Block>, usage: &mut TranscriptUsage, model: &mut Option<String>, calls: &mut u32, key: &str) {
     if *calls > 0 {
         out.push(Block::Footer { key: format!("{key}-foot"), text: footer_text(model.as_deref(), usage) });
     }
-    *usage = TurnUsage::default();
+    *usage = TranscriptUsage::default();
     *model = None;
     *calls = 0;
 }
 
-fn push_call(out: &mut Vec<Block>, key: &str, tc: &ToolCall) {
+fn push_call(out: &mut Vec<Block>, key: &str, tc: &TranscriptToolCall) {
     let call = Call { id: tc.id.clone(), name: tc.name.clone(), args: tc.args.clone(), result: None, running: false };
     if let Some(Block::Tools { calls, .. }) = out.last_mut() {
         calls.push(call);
@@ -518,7 +518,7 @@ fn tokens(n: u64) -> String {
 /// "in" is uncached input only. Cache reads (a tenth of the input price) and cache writes (1.25x)
 /// are shown apart: summed into "in", a turn that read 280k from the cache looked like 280k of
 /// fresh input, and a turn that rewrote the cache looked the same as one that read it.
-pub fn footer_text(model: Option<&str>, u: &TurnUsage) -> String {
+pub fn footer_text(model: Option<&str>, u: &TranscriptUsage) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(m) = model {
         parts.push(m.to_string());

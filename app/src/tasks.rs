@@ -223,7 +223,7 @@ pub fn ordered<'a>(tasks: &'a [TaskInfo], phases: &[&str]) -> Vec<(&'a TaskInfo,
 }
 
 /// The sidebar's count line: "2 running · 1 to check · 3 ready · 4 blocked" (None without open tasks).
-pub fn counts_line(counts: &HashMap<String, u32>) -> Option<String> {
+pub fn counts_line(counts: &std::collections::BTreeMap<String, u32>) -> Option<String> {
     let n = |phases: &[&str]| phases.iter().map(|p| counts.get(*p).copied().unwrap_or(0)).sum::<u32>();
     let parts: Vec<String> = [
         (n(&["running"]), "running"),
@@ -621,10 +621,10 @@ mod tests {
 
     #[test]
     fn counts_line_names_what_is_open() {
-        let counts: HashMap<String, u32> =
+        let counts: std::collections::BTreeMap<String, u32> =
             [("running", 2), ("reported", 1), ("needs_input", 1), ("blocked", 4)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         assert_eq!(counts_line(&counts).as_deref(), Some("2 running · 2 to check · 4 blocked"));
-        assert_eq!(counts_line(&HashMap::new()), None);
+        assert_eq!(counts_line(&Default::default()), None);
     }
 
     #[test]
