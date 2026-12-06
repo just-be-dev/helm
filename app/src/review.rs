@@ -26,8 +26,8 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButt
 use serde_json::{Value, json};
 
 use crate::protocol::{
-    DigestItem, ReviewAnchor, ReviewComment, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk, ReviewHunkText, ReviewSetStateResult,
-    ReviewStateResult,
+    DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk, ReviewHunkText,
+    ReviewSetStateResult, ReviewStateResult,
 };
 use crate::state::App;
 use crate::ui;
@@ -535,7 +535,8 @@ impl App {
         let id = c.editing.clone().unwrap_or_else(crate::annotate::new_id);
         let now = crate::activity::format_iso_ms(crate::activity::now_ms());
         if let Some(g) = r.got.as_mut() {
-            let comment = ReviewComment { id: id.clone(), anchor: c.anchor.clone(), text: body.clone(), created_at: now, sent_at: None };
+            let comment =
+                ReviewComment { id: id.clone(), anchor: c.anchor.clone(), text: body.clone(), created_at: now, sent_at: None, replies: Vec::new() };
             match g.state.comments.iter_mut().find(|x| x.id == id) {
                 Some(x) => x.text = body.clone(),
                 None => g.state.comments.push(comment),
@@ -1309,6 +1310,18 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
         .fill(k.c.surface_raised_base)
         .child(head)
         .child(ui::para(text(c.text.clone()).font(k.ty.ui).color(if sent { k.c.text_muted } else { k.c.text_base })).selectable(true))
+        .children(c.replies.iter().map(|rp| reply(k, rp)))
+}
+
+/// The thread's answer to a sent comment (`review.reply`), indented under it.
+fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
+    col()
+        .w_full()
+        .gap(2.0)
+        .pl(8.0)
+        .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_weak)
+        .child(text("Thread replied").font(k.ty.small).color(k.c.text_faint))
+        .child(ui::para(text(rp.text.clone()).font(k.ty.ui).color(k.c.text_base)).selectable(true))
 }
 
 fn composer(k: &Kit, c: &Composer) -> El {

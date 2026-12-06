@@ -2221,7 +2221,8 @@ fn review_got() -> crate::protocol::ReviewGetResult {
                    "comments": [
                        { "id": "c1", "anchor": { "hunkId": "e2e/pages/checkout.ts#1a2b3c4d", "startLine": 45, "endLine": 46 },
                          "text": "Log the first failure before retrying, so a flake still shows in the report.", "createdAt": "2026-11-24T17:42:00Z" },
-                       { "id": "c0", "anchor": { "groupId": "wait" }, "text": "Is 10s enough on the CI sandbox?", "createdAt": "2026-11-24T17:30:00Z", "sentAt": "2026-11-24T17:31:00Z" }
+                       { "id": "c0", "anchor": { "groupId": "wait" }, "text": "Is 10s enough on the CI sandbox?", "createdAt": "2026-11-24T17:30:00Z", "sentAt": "2026-11-24T17:31:00Z",
+                         "replies": [{ "text": "It waits up to 10s but returns as soon as `load` fires; CI sandbox p99 is about 3s.", "createdAt": "2026-11-24T17:36:00Z" }] }
                    ],
                    "updatedAt": "2026-11-24T17:42:00Z" },
         "hunks": [],
