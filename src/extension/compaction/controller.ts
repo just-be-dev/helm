@@ -38,7 +38,7 @@ import {
 	promptAfterBase,
 	type SummaryPlan,
 } from "./plan.ts";
-import { stripStateBlock, withStateBlock } from "./prompt.ts";
+import { finishSummary, recallNote, stripHelmBlocks } from "./prompt.ts";
 
 /** Custom entry type of a held summary saved in the session. */
 export const HELD_ENTRY_TYPE = "helm-compaction";
@@ -50,6 +50,10 @@ export interface SummaryRequest {
 	role: CompactionRole;
 	model: string;
 	messages: unknown[];
+	/** The session entry id of each of `messages`, for history refs. */
+	entryIds?: string[];
+	/** The session's own history thread (refs are `<historyThreadId>:<entryId>`). */
+	historyThreadId?: string;
 	previousSummary?: string;
 	signal: AbortSignal;
 }
@@ -102,6 +106,8 @@ export interface CompactionDeps {
 	summarize(request: SummaryRequest, ctx: CompactionContext): Promise<SummaryResult>;
 	/** Persist a held summary while idle (`pi.appendEntry`). */
 	appendEntry(customType: string, data: unknown): void;
+	/** The session's thread id in helmd's history (`HELM_THREAD_ID`): summaries point into it. */
+	historyThreadId?: string;
 	/** Agents: the deterministic block of open threads and needs-you items, from helmd. */
 	stateBlock?(): Promise<string | undefined>;
 	/** After any compaction of the session (Helm's or Pi's). */
@@ -487,7 +493,7 @@ export class CompactionController {
 				// keep the one from summary time
 			}
 		}
-		return withStateBlock(held.summary, block);
+		return finishSummary(held.summary, recallNote(this.deps.role, this.deps.historyThreadId), block);
 	}
 
 	private compactNow(ctx: CompactionContext): void {
@@ -521,9 +527,11 @@ export class CompactionController {
 			role: this.deps.role,
 			model: s.model,
 			messages: plan.messages,
+			entryIds: plan.entryIds,
 			signal: abort.signal,
 		};
-		if (plan.previousSummary) request.previousSummary = stripStateBlock(plan.previousSummary);
+		if (this.deps.historyThreadId) request.historyThreadId = this.deps.historyThreadId;
+		if (plan.previousSummary) request.previousSummary = stripHelmBlocks(plan.previousSummary);
 		const what = catchUp ? "catch-up" : "background summary";
 		this.log(
 			`compaction: ${what} of ~${plan.summarisedTokens} tokens started (keeping ~${plan.keptTokens} from ${plan.cutEntryId})`,

@@ -20,6 +20,7 @@ import {
 import type { HelmExtension } from "../context.ts";
 import { type BoundaryDraft, type CompactionContext, CompactionController, type CompactionDeps } from "./controller.ts";
 import { type SummaryContext, summarizeWithModel } from "./summarize.ts";
+import { capToolOutputs } from "./tool-cap.ts";
 
 export { COMPACTION_STATUS_KEY, CompactionController, HELD_ENTRY_TYPE, STATUS_SUMMARISING } from "./controller.ts";
 
@@ -32,6 +33,8 @@ export interface CompactionOptions {
 	/** Overrides for tests. */
 	settings?: () => Promise<CompactionSettings>;
 	summarize?: CompactionDeps["summarize"];
+	/** The session's history thread id. Default: `HELM_THREAD_ID` (`helm.env.threadId`). */
+	historyThreadId?: string;
 	log?: (message: string) => void;
 }
 
@@ -73,9 +76,19 @@ function boundaryResult(
 	return { entries: [...existing, ...(drafts as unknown as SessionBoundaryDraft[])] };
 }
 
+/** Tool call id → id of the session entry holding its result. */
+function toolResultEntries(branch: readonly { id: string; message?: unknown }[]): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const entry of branch) {
+		const m = entry.message as { role?: string; toolCallId?: unknown } | undefined;
+		if (m?.role === "toolResult" && typeof m.toolCallId === "string") out.set(m.toolCallId, entry.id);
+	}
+	return out;
+}
+
 export function registerCompaction(
 	pi: ExtensionAPI,
-	helm: Pick<HelmExtension, "client" | "onShutdown">,
+	helm: Pick<HelmExtension, "client" | "onShutdown"> & { env?: HelmExtension["env"] },
 	options: CompactionOptions,
 ): CompactionController {
 	const deps: CompactionDeps = {
@@ -84,6 +97,9 @@ export function registerCompaction(
 		summarize: options.summarize ?? ((request, ctx) => summarizeWithModel(asSummaryContext(ctx), request)),
 		appendEntry: (customType, data) => pi.appendEntry(customType, data),
 	};
+	const historyThreadId = options.historyThreadId ?? helm.env?.threadId;
+	// Dispatch has no history tools: no refs to point to.
+	if (historyThreadId && options.role !== "dispatch") deps.historyThreadId = historyThreadId;
 	if (options.stateBlock) deps.stateBlock = options.stateBlock;
 	if (options.onCompacted) deps.onCompacted = options.onCompacted;
 	const log =
@@ -113,6 +129,18 @@ export function registerCompaction(
 	});
 	pi.on("session_compact", (event) => {
 		controller.onCompacted(event);
+	});
+	// The tool-output cap, on the context the model sees (the session file keeps the full output).
+	pi.on("context", (event, ctx) => {
+		let refs: Map<string, string> | undefined;
+		const refOf = (toolCallId: string | undefined): string | undefined => {
+			if (!toolCallId || !deps.historyThreadId) return undefined;
+			refs ??= toolResultEntries(asCompactionContext(ctx).sessionManager.getBranch());
+			const entryId = refs.get(toolCallId);
+			return entryId ? `${deps.historyThreadId}:${entryId}` : undefined;
+		};
+		const { messages, capped } = capToolOutputs(event.messages, refOf);
+		return capped > 0 ? { messages } : undefined;
 	});
 	helm.onShutdown(() => controller.dispose());
 	return controller;

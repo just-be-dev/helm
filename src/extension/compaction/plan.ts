@@ -11,6 +11,8 @@
  * bash-execution or custom message, never at a tool result (it must stay with its tool call).
  */
 
+import { TOOL_OUTPUT_MAX_CHARS, toolResultTextChars } from "./tool-cap.ts";
+
 /** The parts of a session entry the planner reads. */
 export interface EntryLike {
 	type: string;
@@ -56,6 +58,10 @@ const SKIPPED_KEYS = new Set([
 /** Rough token count of one message: characters / 4, images 1200 (what Pi's estimate does). */
 export function estimateMessageTokens(message: unknown): number {
 	let chars = 0;
+	// A tool result over the cap is sent capped (tool-cap.ts): count what the model sees.
+	const toolChars = toolResultTextChars(message);
+	const overCap = toolChars !== undefined ? Math.max(0, toolChars - TOOL_OUTPUT_MAX_CHARS) : 0;
+	chars -= overCap;
 	const visit = (value: unknown): void => {
 		if (typeof value === "string") chars += value.length;
 		else if (Array.isArray(value)) for (const item of value) visit(item);
@@ -176,6 +182,8 @@ export interface SummaryPlan<M = unknown> {
 	previousSummary?: string;
 	/** Model-visible messages before the cut, system messages left out. */
 	messages: M[];
+	/** The session entry id of each of `messages` (same order), for history refs. */
+	entryIds: string[];
 	/** Tokens of `messages` (estimate times `tokenScale`). */
 	summarisedTokens: number;
 	/** Tokens kept verbatim, the cut and after (estimate times `tokenScale`). */
@@ -246,12 +254,20 @@ function planFrom<M>(
 	}
 	if (index <= start || !isCutPoint(projected[index]!)) return undefined;
 	const before = projected.slice(start, index);
-	const messages = before.flatMap((e) => e.messages.filter((m) => (m as { role?: string }).role !== "system"));
+	const messages: M[] = [];
+	const entryIds: string[] = [];
+	for (const e of before)
+		for (const m of e.messages) {
+			if ((m as { role?: string }).role === "system") continue;
+			messages.push(m);
+			entryIds.push(e.sourceEntry.id);
+		}
 	const summarisedTokens = Math.round(messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0) * scale);
 	if (messages.length === 0 || summarisedTokens < minSummarisedTokens) return undefined;
 	return {
 		cutEntryId: projected[index]!.sourceEntry.id,
 		messages,
+		entryIds,
 		summarisedTokens,
 		keptTokens: Math.round(kept),
 	};

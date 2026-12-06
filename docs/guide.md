@@ -1423,13 +1423,13 @@ that `pi --list-models` doesn't list with `✗`.
   "compaction": {
     "enabled": true,
     "model": "anthropic/claude-haiku-5-5",
-    "keepRecentTokens": 25000,
+    "keepRecentTokens": 15000,
     "minGrowthTokens": 40000,
     "maxFailures": 2,
     "waitSeconds": 60,
     "agent": { "startTokens": 120000, "swapTokens": 160000, "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
     "thread": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
-    "dispatch": { "startTokens": 120000, "swapTokens": 160000 }
+    "dispatch": { "startTokens": 120000, "swapTokens": 160000, "keepRecentTokens": 25000 }
   },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 },
   "dev": {
@@ -1482,11 +1482,11 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.cacheRetention.agent` / `.thread` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
-| `compaction.keepRecentTokens` | `25000` | Newest conversation kept word for word after a compaction (about). At least 1. |
+| `compaction.keepRecentTokens` | `15000` (Dispatch `25000`) | Newest conversation kept word for word after a compaction (about). At least 1. |
 | `compaction.minGrowthTokens` | `40000` | Prompt tokens a session must grow after a compaction before Helm summarises or swaps again (no back-to-back compactions when one freed little). Pi's own compaction is not held back. 0 turns it off. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
-| `compaction.agent` / `.thread` / `.dispatch` | 120k/160k, 110k/140k (thread keeps 15k), 120k/160k | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `agent` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `compaction.agent` / `.thread` / `.dispatch` | 120k/160k, 110k/140k, 120k/160k (Dispatch keeps 25k) | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `agent` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `recentWork.enabled` | `true` | Keep each agent's [recent work](#recent-work) summary. The work log is kept either way. |
 | `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
 | `recentWork.minIntervalMinutes` | `30` | At most one summary per agent this often (after its turns); `helm agent recent --update` and `/recent --update` don't wait. |
@@ -1686,16 +1686,24 @@ moment.
 
 1. **Background summary.** After a turn, once the prompt has reached `startTokens` (agents
    120k, thread 110k), Helm summarises everything before a cut point that keeps about
-   `keepRecentTokens` (25k, thread 15k) of the newest conversation word for word. Tokens here are
+   `keepRecentTokens` (15k; Dispatch 25k) of the newest conversation word for word. Tokens here are
    real ones: the planner's characters / 4 estimate is scaled by what the provider reported for
    the session's own calls (code and tool output come out about 1.65x the estimate, so before this
    a thread's "20k kept" was about 40k). The cut is always at a
    finished message (a user or assistant message, never a tool result), so nothing of the turn in
    progress is summarised. The summary is written by `compaction.model` (default
    `anthropic/claude-haiku-5-5`; the session's own model when that one is not available) through
-   the thread's own Pi credentials, with fixed sections: Objective, Requirements, Decisions, Work
-   State, Next Move, Relevant Files, Important Context. From the second compaction on it is an
-   *update*: the previous summary and the newer conversation are merged into one.
+   the thread's own Pi credentials. The summary is **thin**: it carries only what is needed to
+   keep going, in fixed sections (Goal, Current State, Decisions, Next Step, User Preferences,
+   Files & Branches, Errors) plus **Pointers**: up to 15 history refs (`helm-102:3f9a1c0e`), one
+   line each saying what is there ("full test failure output", "user's answer on X"). Tool output,
+   file contents and step-by-step narration are left out: the model reads them back with
+   `history_read <ref>` or `history_search` when it needs them, and the summary ends with a note
+   saying so (an agent's also names `NOTES.md` and `RECENT.md`). The summariser sees each message's
+   ref; pointers to refs it was not shown are dropped. The model-written part is capped at 2,000
+   tokens (one request to shorten it, then a hard cut that keeps every heading). From the second
+   compaction on it is an *update*: the previous summary and the newer conversation are merged
+   into one.
 2. **Held, not applied.** The summary is kept (and saved in the session file as a
    `helm-compaction` entry, so a thread whose process was stopped while idle still has it). Using
    it right away would throw away the prompt cache for every turn until compaction is due.
@@ -1710,7 +1718,7 @@ moment.
    `keepRecentTokens`. The thread keeps working; the swap happens at the first boundary after the
    catch-up is ready, or with the held summary as it is once the prompt is `2 x keepRecentTokens`
    (at most 30k) past `swapTokens`. A thread's context after a swap is the fixed prompt
-   (about 23k) plus the summary (about 4k) plus `keepRecentTokens`: about 45k with the defaults.
+   (about 23k) plus the summary (about 1-1.5k) plus `keepRecentTokens`: about 40k with the defaults.
    A replay of 85 thread sessions (`test/compaction/replay.ts`, summaries taking 25 s + 1 s per 1k
    tokens) puts the median context after a swap at 53k, 35% of the size before it (the old
    settings: 68k, 48%), with a fifth fewer swaps.
@@ -1742,8 +1750,16 @@ before:
 - Pi refuses to compact a session shorter than its own `keepRecentTokens` (20k); only matters
   with very low thresholds (the held summary then waits for the next turn boundary).
 
-**What a summary loses.** Detail: exact wording, tool output, reasoning, anything the model did
-not think worth keeping. Each compaction summarises the previous summary again, so for an agent
+**Tool-output cap.** In the context the model is sent (Pi's `context` event; the session file is
+never rewritten), a tool result's text is cut to about 10k tokens (40,000 characters), keeping
+its head and tail, with a marker giving the result's history ref (`history_read` with `maxChars`
+50000) or saying to rerun the command / read the file with an offset. Pi's own tools already stop
+at 50 KB or 2000 lines and context-mode trims large outputs earlier, so this mostly catches
+extension and MCP tools (in the sessions measured, 5 of 32,000 tool results were over it).
+
+**What a summary loses.** Detail in the context: exact wording, tool output, reasoning, anything
+the model did not point to. It is not gone: `history_read` and `history_search` read it back from
+the session files. Each compaction summarises the previous summary again, so for an agent
 that lives for weeks old detail fades with every cycle. That is why an agent keeps its plan,
 decisions and open questions in `NOTES.md` and its threads and questions are restated from
 `helmd`, and why thread report findings in files (`report`). The full conversation stays in the

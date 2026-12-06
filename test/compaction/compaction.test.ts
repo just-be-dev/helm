@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CompactionController, HELD_ENTRY_TYPE } from "../../src/extension/compaction/controller.ts";
+import { registerCompaction } from "../../src/extension/compaction/index.ts";
 import {
 	checkHeld,
 	estimateEntriesTokens,
@@ -19,13 +20,31 @@ import {
 } from "../../src/extension/compaction/plan.ts";
 import {
 	buildSummaryPrompt,
+	capSummary,
+	cleanPointers,
+	finishSummary,
 	hasTemplate,
+	MAX_POINTERS,
+	parsePointer,
+	pointersOf,
+	RECALL_BLOCK_START,
+	recallNote,
+	SUMMARY_MAX_TOKENS,
+	SUMMARY_SECTIONS,
 	STATE_BLOCK_END,
 	STATE_BLOCK_START,
+	stripHelmBlocks,
 	stripStateBlock,
+	summaryTokens,
 	withStateBlock,
 } from "../../src/extension/compaction/prompt.ts";
-import { fitTranscript, resolveSummaryModel, summarizeWithModel } from "../../src/extension/compaction/summarize.ts";
+import {
+	fitTranscript,
+	resolveSummaryModel,
+	serializeWithRefs,
+	summarizeWithModel,
+} from "../../src/extension/compaction/summarize.ts";
+import { capText, capToolOutputs, TOOL_OUTPUT_MAX_CHARS } from "../../src/extension/compaction/tool-cap.ts";
 import {
 	type CompactionSettings,
 	compactionSettings,
@@ -37,14 +56,14 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: agent 120k/160k (25k kept), thread 110k/140k (15k kept), 40k growth, haiku", () => {
+	it("has absolute per-role defaults: agent 120k/160k (15k kept), thread 110k/140k (15k kept), 40k growth, haiku", () => {
 		const agent = compactionSettings(DEFAULT_CONFIG, "agent");
 		assert.deepEqual(agent, {
 			enabled: true,
 			model: "anthropic/claude-haiku-5-5",
 			startTokens: 120_000,
 			swapTokens: 160_000,
-			keepRecentTokens: 25_000,
+			keepRecentTokens: 15_000,
 			minGrowthTokens: 40_000,
 			maxFailures: 2,
 			waitMs: 60_000,
@@ -61,6 +80,7 @@ describe("compaction config", () => {
 		assert.ok(workThread.swapTokens - (23_000 + 4_000 + workThread.keepRecentTokens) >= 2 * workThread.minGrowthTokens);
 		assert.equal(workThread.idleCompactMinutes, 0, "only agents compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
+		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").keepRecentTokens, 25_000);
 	});
 
 	it("applies shared values and per-role overrides", () => {
@@ -279,6 +299,7 @@ function rig(patch: Partial<CompactionSettings> = {}, stateBlock?: () => Promise
 			s.custom.push({ type: "custom", id: `x${appended.length}`, customType: type, data });
 		},
 		onCompacted: (info) => compacted.push(info),
+		historyThreadId: "board-agent",
 		...(stateBlock ? { stateBlock } : {}),
 	});
 	c.onSessionStart(s);
@@ -373,8 +394,17 @@ describe("compaction controller: the swap", () => {
 		assert.equal(draft.type, "compaction");
 		if (draft.type !== "compaction") return;
 		assert.equal(draft.firstKeptEntryId, cut);
-		assert.match(draft.summary, /## Objective\n- agent work/);
+		assert.match(draft.summary, /## Goal\n- agent work/);
 		assert.ok(draft.summary.includes(`${STATE_BLOCK_START}\n## Helm state\n- board-1 idle\n${STATE_BLOCK_END}`));
+		// The recall note sits between the model's text and the state block.
+		const recall = draft.summary.indexOf(RECALL_BLOCK_START);
+		assert.ok(recall > 0 && recall < draft.summary.indexOf(STATE_BLOCK_START));
+		assert.match(draft.summary, /history_read with a ref from Pointers \(e\.g\. ref: "board-agent:<entry>"\)/);
+		assert.match(draft.summary, /NOTES\.md and RECENT\.md/);
+		// The request carried the history thread and one entry id per message.
+		const request = sum.calls[0]!.request;
+		assert.equal(request.historyThreadId, "board-agent");
+		assert.equal(request.entryIds?.length, request.messages.length);
 		assert.deepEqual(draft.usage, { input: 1, output: 2 });
 		assert.deepEqual((draft.details as { helm: { path: string } }).helm.path, "boundary");
 		assert.deepEqual(compacted, [{ byHelm: true }]);
@@ -725,38 +755,117 @@ describe("compaction controller: persistence", () => {
 // ---------------------------------------------------------------- prompt and summariser
 
 describe("compaction prompt", () => {
-	it("has the opencode-style sections and an update mode that merges the previous summary", () => {
-		const fresh = buildSummaryPrompt({ role: "thread", conversation: "[User]: fix it" });
+	it("has the thin sections, pointer rules with refs, and an update mode that merges the previous summary", () => {
+		const fresh = buildSummaryPrompt({ role: "thread", conversation: "[User]: fix it", pointers: true });
+		for (const h of SUMMARY_SECTIONS) assert.ok(fresh.includes(`## ${h}`), h);
 		for (const h of [
-			"Objective",
-			"Requirements",
+			"Goal",
+			"Current State",
 			"Decisions",
-			"Work State",
-			"Next Move",
-			"Relevant Files",
-			"Important Context",
+			"Next Step",
+			"User Preferences",
+			"Files & Branches",
+			"Errors",
+			"Pointers",
 		])
-			assert.match(fresh, new RegExp(`## ${h}`));
+			assert.ok((SUMMARY_SECTIONS as readonly string[]).includes(h));
 		assert.match(fresh, /<conversation>\n\[User\]: fix it\n<\/conversation>/);
+		assert.match(fresh, /\[ref helm-102:3f9a1c0e\]/, "explains the ref markers");
+		assert.match(fresh, new RegExp(`up to ${MAX_POINTERS} refs`));
+		assert.match(fresh, new RegExp(`under ${SUMMARY_MAX_TOKENS} tokens`));
+		assert.match(fresh, /Do not copy details a pointer can recover/);
 		assert.doesNotMatch(fresh, /previous-checkpoint/);
+		const noRefs = buildSummaryPrompt({ role: "dispatch", conversation: "[User]: hi" });
+		assert.match(noRefs, /Under Pointers write "- none"/);
 		const update = buildSummaryPrompt({
 			role: "agent",
 			conversation: "[User]: next",
-			previousSummary: withStateBlock("## Objective\n- old", "## Helm state\n- x"),
+			pointers: true,
+			previousSummary: finishSummary("## Goal\n- old", recallNote("agent", "x-agent"), "## Helm state\n- x"),
 		});
-		assert.match(update, /<previous-checkpoint>\n## Objective\n- old\n<\/previous-checkpoint>/);
-		assert.doesNotMatch(update, /helm-state/, "the state block is rebuilt, not fed back");
+		assert.match(update, /<previous-checkpoint>\n## Goal\n- old\n<\/previous-checkpoint>/);
+		assert.doesNotMatch(update, /helm-state|helm-recall/, "the Helm blocks are rebuilt, not fed back");
 		assert.match(update, /Newer history takes precedence/);
-		assert.match(update, /NOTES\.md/);
+		assert.match(update, /NOTES\.md \(its plan and memory\) and RECENT\.md/);
 	});
 
 	it("checks the template and replaces the state block", () => {
 		assert.equal(hasTemplate(templateSummary()), true);
-		assert.equal(hasTemplate("## Objective\n- x"), false);
+		assert.equal(hasTemplate("## Goal\n- x"), false);
 		const once = withStateBlock("summary", "A");
 		const twice = withStateBlock(once, "B");
 		assert.equal(twice, `summary\n\n${STATE_BLOCK_START}\nB\n${STATE_BLOCK_END}`);
 		assert.equal(stripStateBlock(twice), "summary");
+	});
+
+	it("ends with a recall note naming the history thread (none for Dispatch or without a thread id)", () => {
+		const note = recallNote("thread", "helm-109");
+		assert.match(note ?? "", /history_read with a ref from Pointers \(e\.g\. ref: "helm-109:<entry>"\)/);
+		assert.match(note ?? "", /history_search \(thread: "helm-109"\)/);
+		assert.doesNotMatch(note ?? "", /NOTES\.md/);
+		assert.match(recallNote("agent", "helm-agent") ?? "", /NOTES\.md and RECENT\.md/);
+		assert.equal(recallNote("dispatch", "dispatch"), undefined);
+		assert.equal(recallNote("thread", undefined), undefined);
+		const done = finishSummary("## Goal\n- g", note, "state");
+		assert.equal(finishSummary(done, note, "state"), done, "idempotent");
+		assert.equal(stripHelmBlocks(done), "## Goal\n- g");
+		assert.equal(finishSummary("## Goal\n- g", undefined, undefined), "## Goal\n- g");
+	});
+
+	it("parses and cleans pointers: ref format, known refs only, no duplicates, at most 15", () => {
+		assert.deepEqual(parsePointer("- `helm-102:3f9a1c0e`: full test failure output"), {
+			ref: "helm-102:3f9a1c0e",
+			what: "full test failure output",
+		});
+		assert.deepEqual(parsePointer("* helm-agent:ab12 — user's answer on X"), {
+			ref: "helm-agent:ab12",
+			what: "user's answer on X",
+		});
+		assert.deepEqual(parsePointer("- ref helm-34:abb0b8e0: task statement"), {
+			ref: "helm-34:abb0b8e0",
+			what: "task statement",
+		});
+		assert.deepEqual(parsePointer("- [ref helm-34:abb0b8e0] task"), { ref: "helm-34:abb0b8e0", what: "task" });
+		assert.equal(parsePointer("- none"), undefined);
+		assert.equal(parsePointer("- see the logs"), undefined);
+		const lines = Array.from({ length: 20 }, (_, i) => `- \`t-1:e${i}\`: moment ${i}`);
+		const summary = `${templateSummary("x").replace(/## Pointers\n- x/, `## Pointers\n${lines.join("\n")}\n- \`t-1:e0\`: dup\n- \`t-1:bogus\`: made up\n- prose`)}`;
+		const known = new Set(Array.from({ length: 20 }, (_, i) => `t-1:e${i}`));
+		const cleaned = cleanPointers(summary, known);
+		const pointers = pointersOf(cleaned);
+		assert.equal(pointers.length, MAX_POINTERS);
+		assert.deepEqual(pointers[0], { ref: "t-1:e0", what: "moment 0" });
+		assert.ok(!pointers.some((p) => p.ref === "t-1:bogus"));
+		assert.match(cleaned, /^- `t-1:e3`: moment 3$/m, "one canonical line per pointer");
+		assert.equal(hasTemplate(cleaned), true);
+		assert.match(cleanPointers(templateSummary("x"), known), /## Pointers\n- none$/);
+		const bare = templateSummary("x").replace(
+			/## Pointers\n- x/,
+			"## Pointers\n- `3f9a1c0e`: bare entry id\n- `ffffff`: unknown",
+		);
+		assert.deepEqual(pointersOf(cleanPointers(bare, new Set(["t-1:3f9a1c0e"]))), [
+			{ ref: "t-1:3f9a1c0e", what: "bare entry id" },
+		]);
+	});
+
+	it("enforces the hard size cap and keeps every heading", () => {
+		const long = SUMMARY_SECTIONS.map(
+			(s, i) =>
+				`## ${s}\n${Array.from({ length: i === 1 ? 300 : 20 }, (_, j) => `- ${s} line ${j} ${"detail ".repeat(5)}`).join("\n")}`,
+		).join("\n\n");
+		assert.ok(summaryTokens(long) > SUMMARY_MAX_TOKENS);
+		const capped = capSummary(long);
+		assert.ok(summaryTokens(capped) <= SUMMARY_MAX_TOKENS, `${summaryTokens(capped)} tokens`);
+		assert.equal(hasTemplate(capped), true);
+		assert.match(capped, /cut to fit the size cap/);
+		assert.match(capped, /- Goal line 0 /, "short sections are kept whole");
+		assert.equal(capSummary("## Goal\n- short"), "## Goal\n- short");
+		const prose = "word ".repeat(SUMMARY_MAX_TOKENS * 2);
+		assert.ok(summaryTokens(capSummary(prose)) <= SUMMARY_MAX_TOKENS);
+		const huge = `## Goal\n- ${"x".repeat(SUMMARY_MAX_TOKENS * 6)}\n\n## Pointers\n- none`;
+		const hugeCapped = capSummary(huge);
+		assert.ok(summaryTokens(hugeCapped) <= SUMMARY_MAX_TOKENS);
+		assert.match(hugeCapped, /## Pointers/);
 	});
 });
 
@@ -801,11 +910,49 @@ describe("compaction summariser", () => {
 		const { ctx: c, calls } = ctx([reply("just prose"), reply(templateSummary("fixed"))]);
 		const result = await summarizeWithModel(c as never, request());
 		assert.equal(result.model, "anthropic/claude-haiku-5-5");
-		assert.match(result.summary, /## Next Move/);
+		assert.match(result.summary, /## Next Step/);
 		assert.equal(calls.length, 2);
 		assert.match(JSON.stringify(calls[0]!.messages), /fix the flake/);
 		assert.match(JSON.stringify(calls[1]!.messages), /did not follow the template/);
 		assert.equal((result.usage as { input: number }).input, 20, "usage of both calls");
+	});
+
+	it("shows each message's history ref and keeps only pointers to refs it showed", async () => {
+		const summary = templateSummary("ok").replace(
+			/## Pointers\n- ok/,
+			"## Pointers\n- `helm-9:e2`: the plan\n- `helm-9:zzzz`: invented\n- `helm-8:old1`: from before",
+		);
+		const { ctx: c, calls } = ctx([reply(summary)]);
+		const result = await summarizeWithModel(c as never, {
+			...request(),
+			entryIds: ["e1", "e2"],
+			historyThreadId: "helm-9",
+			previousSummary: templateSummary("prev").replace(/## Pointers\n- prev/, "## Pointers\n- `helm-8:old1`: earlier"),
+		});
+		const prompt = JSON.stringify(calls[0]!.messages);
+		assert.match(prompt, /\[ref helm-9:e1\]\\n\[User\]: fix the flake/);
+		assert.match(prompt, /\[ref helm-9:e2\]\\n\[Assistant\]: on it/);
+		assert.deepEqual(
+			pointersOf(result.summary).map((p) => p.ref),
+			["helm-9:e2", "helm-8:old1"],
+			"invented refs are dropped, the previous summary's are kept",
+		);
+		const plain = serializeWithRefs({ messages: request().messages });
+		assert.equal(plain.refs.size, 0);
+		assert.doesNotMatch(plain.transcript, /\[ref /);
+	});
+
+	it("asks once to shorten a summary over the cap, then caps it hard", async () => {
+		const long = SUMMARY_SECTIONS.map((s) => `## ${s}\n${`- ${"word ".repeat(30)}\n`.repeat(40)}`).join("\n");
+		const { ctx: c, calls } = ctx([reply(long), reply(long)]);
+		const result = await summarizeWithModel(c as never, request());
+		assert.equal(calls.length, 2);
+		assert.match(JSON.stringify(calls[1]!.messages), /the limit is 2000/);
+		assert.ok(summaryTokens(result.summary) <= SUMMARY_MAX_TOKENS);
+		assert.equal(hasTemplate(result.summary), true);
+		const short = templateSummary("short");
+		const second = ctx([reply(long), reply(short)]);
+		assert.equal((await summarizeWithModel(second.ctx as never, request())).summary, cleanPointers(short));
 	});
 
 	it("fails on a second miss or a model error, and falls back to the session's model", async () => {
@@ -822,5 +969,120 @@ describe("compaction summariser", () => {
 		assert.match(fitted, /earlier characters of the conversation omitted/);
 		assert.match(fitted, /new line\n$/);
 		assert.equal(fitTranscript("short", 200), "short");
+	});
+});
+
+// ---------------------------------------------------------------- tool-output cap and refs
+
+describe("tool-output cap", () => {
+	const result = (text: string, id = "call-1") => ({
+		role: "toolResult",
+		toolCallId: id,
+		toolName: "bash",
+		content: [{ type: "text", text }],
+		isError: false,
+	});
+
+	it("caps a tool result's text at ~10k tokens with head, tail and a marker naming the history ref", () => {
+		const big = Array.from({ length: 20_000 }, (_, i) => `line ${i}`).join("\n");
+		const messages = [{ role: "user", content: "go" }, result("small"), result(big, "call-2")];
+		const { messages: out, capped } = capToolOutputs(messages, (id) =>
+			id === "call-2" ? "helm-9:abcd1234" : undefined,
+		);
+		assert.equal(capped, 1);
+		assert.equal(out[0], messages[0], "other messages untouched");
+		assert.equal(out[1], messages[1], "small results untouched");
+		const text = (out[2] as ReturnType<typeof result>).content[0]!.text;
+		assert.ok(text.length <= TOOL_OUTPUT_MAX_CHARS, `${text.length} chars`);
+		assert.ok(text.startsWith("line 0\nline 1\n"), "keeps the head");
+		assert.ok(text.endsWith("line 19999"), "keeps the tail");
+		assert.match(text, /characters cut: tool output is capped at ~10000 tokens/);
+		assert.match(text, /history_read with ref "helm-9:abcd1234" and maxChars 50000/);
+		assert.match(text, /rerun the command \/ read the file with offset and limit/);
+		assert.equal((messages[2] as ReturnType<typeof result>).content[0]!.text, big, "input not mutated");
+		assert.deepEqual(capToolOutputs(out, () => "x:y").messages, out, "a capped result stays put (stable prompt)");
+	});
+
+	it("without a ref points to rerunning; keeps images; caps string content", () => {
+		const big = "y".repeat(60_000);
+		assert.match(capText(big, 1000, undefined), /Full output: rerun the command or read the file/);
+		const withImage = {
+			role: "toolResult",
+			toolCallId: "c",
+			content: [
+				{ type: "image", data: "…" },
+				{ type: "text", text: big },
+				{ type: "text", text: "tail part" },
+			],
+		};
+		const out = capToolOutputs([withImage], () => undefined).messages[0] as typeof withImage;
+		assert.equal(out.content.length, 2);
+		assert.equal(out.content[0]!.type, "image");
+		assert.match(out.content[1]!.text ?? "", /tail part$/);
+		const str = capToolOutputs([{ role: "toolResult", content: big }], () => undefined).messages[0] as {
+			content: string;
+		};
+		assert.ok(str.content.length <= TOOL_OUTPUT_MAX_CHARS);
+	});
+
+	it("the planner counts a tool result as capped", () => {
+		const small = estimateMessageTokens(result("z".repeat(TOOL_OUTPUT_MAX_CHARS)));
+		const huge = estimateMessageTokens(result("z".repeat(TOOL_OUTPUT_MAX_CHARS * 5)));
+		assert.equal(huge, small);
+	});
+
+	it("a summary plan carries the entry id of every summarised message", () => {
+		const s = new FakeSession();
+		grow(s, 60_000);
+		const plan = planSummary(s.entries, 10_000)!;
+		assert.equal(plan.entryIds.length, plan.messages.length);
+		const ids = new Set(s.entries.map((e) => e.sourceEntry.id));
+		assert.ok(plan.entryIds.every((id) => ids.has(id)));
+		assert.ok(!plan.entryIds.includes(plan.cutEntryId));
+	});
+});
+
+describe("tool-output cap in Pi's context event", () => {
+	function wire(threadId: string | undefined, role: "thread" | "dispatch" = "thread") {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+		const pi = {
+			on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, fn),
+			appendEntry() {},
+		};
+		const helm = {
+			client: async () => {
+				throw new Error("offline");
+			},
+			onShutdown() {},
+			env: threadId ? { threadId } : {},
+		};
+		// SAFETY: registerCompaction only calls `on` and `appendEntry` on pi, and the members of helm given here.
+		const controller = registerCompaction(pi as never, helm as never, {
+			role,
+			settings: async () => SETTINGS,
+			log: () => {},
+		});
+		controller.dispose();
+		return handlers.get("context")!;
+	}
+	const branch = [
+		{ type: "message", id: "u1", message: { role: "user" } },
+		{ type: "message", id: "r2", message: { role: "toolResult", toolCallId: "call-9" } },
+	];
+	const ctx = { sessionManager: { getBranch: () => branch, buildSessionProjection: () => ({ entries: [] }) } };
+	const big = { role: "toolResult", toolCallId: "call-9", content: [{ type: "text", text: "q".repeat(100_000) }] };
+
+	it("caps over-long results with the result entry's history ref, and leaves small contexts alone", async () => {
+		const context = wire("helm-109");
+		const out = (await context({ type: "context", messages: [big] }, ctx)) as { messages: Array<typeof big> };
+		assert.match(out.messages[0]!.content[0]!.text, /history_read with ref "helm-109:r2"/);
+		assert.equal(await context({ type: "context", messages: [{ role: "user", content: "hi" }] }, ctx), undefined);
+	});
+
+	it("Dispatch (no history tools) gets the rerun marker", async () => {
+		const out = (await wire("dispatch", "dispatch")({ type: "context", messages: [big] }, ctx)) as {
+			messages: Array<typeof big>;
+		};
+		assert.match(out.messages[0]!.content[0]!.text, /Full output: rerun the command/);
 	});
 });
