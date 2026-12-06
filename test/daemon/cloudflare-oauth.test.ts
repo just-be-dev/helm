@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import {
 	AUTHORIZE_URL,
 	authorizeUrl,
@@ -36,7 +36,7 @@ import {
 } from "../../src/daemon/settings/cloudflare-oauth.ts";
 import { classifierStatuses, readPiAuth } from "../../src/daemon/settings/pi-auth.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
-import { tempHome } from "../helpers.ts";
+import { freePort, tempHome } from "../helpers.ts";
 
 // Fake values only.
 const CLIENT = "client-FAKE";
@@ -354,12 +354,17 @@ describe("cloudflare oauth: the auth.json entry", () => {
 });
 
 describe("cloudflare oauth: the loopback redirect", () => {
-	const redirect = "http://127.0.0.1:18971/oauth/callback";
+	let port = 0;
+	let redirect = "";
+	before(async () => {
+		port = await freePort();
+		redirect = `http://127.0.0.1:${port}/oauth/callback`;
+	});
 
 	it("resolves with the code when the state matches, and closes", async () => {
 		const listener = await listenForCallback(redirect, "st-1");
 		try {
-			const wrongPath = await fetch("http://127.0.0.1:18971/other");
+			const wrongPath = await fetch(`http://127.0.0.1:${port}/other`);
 			assert.equal(wrongPath.status, 404);
 			const response = await fetch(`${redirect}?code=abc&state=st-1`);
 			assert.equal(response.status, 200);
@@ -392,7 +397,7 @@ describe("cloudflare oauth: the loopback redirect", () => {
 		const controller = new AbortController();
 		const listener = await listenForCallback(redirect, "s", controller.signal);
 		try {
-			await assert.rejects(listenForCallback(redirect, "s"), /port 18971 is in use/u);
+			await assert.rejects(listenForCallback(redirect, "s"), new RegExp(`port ${port} is in use`, "u"));
 			controller.abort();
 			await assert.rejects(listener.code, /cancelled/u);
 		} finally {

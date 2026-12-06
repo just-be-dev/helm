@@ -2,6 +2,7 @@
  * Test helpers. Every test uses a temp HELM_HOME; never ~/.helm.
  */
 
+import { createServer } from "node:net";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,4 +76,20 @@ export async function waitFor<T>(
 	}
 	const cause = lastError === undefined ? "" : ` (last error: ${String(lastError)})`;
 	throw new Error(`waitFor timed out after ${timeoutMs * TIME_SCALE} ms${what ? `: ${what}` : ""}${cause}`);
+}
+
+/**
+ * A TCP port free on 127.0.0.1 right now. Tests that need a fixed-looking port (an OAuth redirect
+ * URL) take one per run, so two suites running at once (two worktrees) do not collide.
+ */
+export function freePort(): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const server = createServer();
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			const port = typeof address === "object" && address ? address.port : 0;
+			server.close(() => resolve(port));
+		});
+	});
 }
