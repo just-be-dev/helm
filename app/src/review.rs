@@ -1321,7 +1321,7 @@ fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
         .pl(8.0)
         .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_weak)
         .child(text("Thread replied").font(k.ty.small).color(k.c.text_faint))
-        .child(ui::para(text(rp.text.clone()).font(k.ty.ui).color(k.c.text_base)).selectable(true))
+        .child(crate::links::markdown(rp.text.clone()).selectable(true).build(k))
 }
 
 fn composer(k: &Kit, c: &Composer) -> El {
@@ -1370,8 +1370,9 @@ fn composer(k: &Kit, c: &Composer) -> El {
 /// and Approve / Request changes tied to the agent's question.
 fn footer(s: &App, k: &Kit, r: &Review) -> El {
     let mut c = col().key("review-footer").w_full().gap(6.0).px(12.0).py(10.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
+    let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref());
     let drafts = r.drafts().len();
-    if drafts > 0 {
+    if drafts > 0 && verdict.is_none() {
         c = c.child(
             row()
                 .key("review-drafts")
@@ -1399,8 +1400,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
             ui::para(text(o.text.clone()).font(k.ty.small).color(if o.ok { k.c.success.icon } else { k.c.danger.icon })).key("review-outcome"),
         );
     }
-    let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref());
-    if let Some(gate) = &r.gate {
+    if let Some(gate) = r.gate.as_ref().filter(|_| verdict.is_none()) {
         let names: Vec<String> = gate.iter().map(|id| section_title(r, &Step::Group(id.clone()))).collect();
         let n = names.len();
         let msg =
@@ -1421,13 +1421,25 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
     }
     let item = verdict_item(s, &r.thread_id, r.item_id.as_deref());
     let about = match (item, verdict) {
-        (_, Some(v)) if r.outcome.is_none() => {
+        (_, Some(v)) => {
             let what = if v.kind == "approved" { if v.overrode { "Approved anyway" } else { "Approved" } } else { "Changes requested" };
             format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
         }
         (Some((agent, i)), _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
         (None, _) => "No open question from the agent; the verdict is recorded.".into(),
     };
+    if verdict.is_some() {
+        // Decided: the verdict state replaces the buttons.
+        return c.child(
+            row()
+                .key("review-verdict")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(text(if verdict.is_some_and(|v| v.kind == "approved") { "✓" } else { "↩" }).font(k.ty.small).color(k.c.success.icon))
+                .child(ui::line(text(about).font(k.ty.small).color(k.c.text_muted)).grow(1.0).min_w(120.0)),
+        );
+    }
     let anyway = r.gate.is_some();
     let approve = Button::new(if r.busy {
         "Sending…"

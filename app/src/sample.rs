@@ -2353,6 +2353,12 @@ pub fn review_done(s: &mut App) {
             ok: true,
             text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),
         });
+        if let Some(g) = r.got.as_mut() {
+            g.state.verdict = Some(crate::protocol::ReviewVerdict { kind: "approved".into(), at: "2026-11-24T18:40:00Z".into(), overrode: false });
+            for c in g.state.comments.iter_mut() {
+                c.sent_at.get_or_insert_with(|| "2026-11-24T18:40:00Z".into());
+            }
+        }
     }
 }
 
