@@ -278,6 +278,53 @@ describe("usage: the ledger", () => {
 		assert.equal(r?.threadId, "board-agent");
 	});
 
+	it("reads ledger lines with the legacy roles captain and crew as agent and thread, and summarizes them", () => {
+		const paths = helmPaths(home, {});
+		const row = (cost: number) => [at(0, 9).slice(0, 13), OPUS, "turn", 1, 0, 0, 0, 0, cost];
+		const lines = [
+			{
+				src: "agents/board/sessions/board-agent.jsonl",
+				to: 1,
+				c: "board",
+				t: "board-agent",
+				r: "captain",
+				rows: [row(1)],
+			},
+			{ src: "agents/board/sessions/board-3.jsonl", to: 1, c: "board", t: "board-3", r: "crew", rows: [row(2)] },
+			{ src: "agents/board/sessions/board-4.jsonl", to: 1, c: "board", t: "board-4", r: "thread", rows: [row(4)] },
+		];
+		writeFileSync(paths.usage, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+		const ledger = new UsageLedger(paths);
+		const roles = [...ledger.rows()].map((r) => r.role).sort();
+		assert.deepEqual(roles, ["agent", "thread", "thread"]);
+		const s = summarize(
+			ledger.rows(),
+			{ getThread: () => undefined, getAgent: () => undefined },
+			{ range: "all" },
+			Date.parse(at(1, 0)),
+		);
+		assert.equal(s.total.costUsd, 7);
+		assert.equal(s.byRole.find((r) => r.role === "thread")?.costUsd, 6);
+		assert.equal(s.byRole.find((r) => r.role === "agent")?.costUsd, 1);
+	});
+
+	it("leaves a row with an unknown role out of the by-role totals instead of failing", () => {
+		const paths = helmPaths(home, {});
+		const row = [at(0, 9).slice(0, 13), OPUS, "turn", 1, 0, 0, 0, 0, 3];
+		writeFileSync(paths.usage, `${JSON.stringify({ src: "x/y.jsonl", to: 1, r: "mystery", rows: [row] })}\n`);
+		const s = summarize(
+			new UsageLedger(paths).rows(),
+			{ getThread: () => undefined, getAgent: () => undefined },
+			{ range: "all" },
+			Date.parse(at(1, 0)),
+		);
+		assert.equal(s.total.costUsd, 3);
+		assert.equal(
+			s.byRole.reduce((n, r) => n + r.costUsd, 0),
+			0,
+		);
+	});
+
 	it("counts helmd's recent-work summary calls under the role summary, for their agent", () => {
 		const paths = helmPaths(home, {});
 		write(join(home, "agents", "board", "work", "sessions", "2026-11-26T12-00-00-000Z.jsonl"), [

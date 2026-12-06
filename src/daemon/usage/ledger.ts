@@ -31,8 +31,8 @@ import { USAGE_BILLING, type UsageBilling } from "../../protocol/usage.ts";
 import { isNotFound, writeFileAtomic } from "../../store/fs.ts";
 import { LEGACY_AGENTS_DIR, LegacyIds } from "../../store/migrate-agents.ts";
 
-/** The agent's role in ledger lines written before the agents rename. */
-const LEGACY_AGENT_ROLE = "captain";
+/** Legacy roles in ledger lines from before the agents rename (and the bridge → dispatch rename). */
+const LEGACY_ROLES: Readonly<Record<string, SessionRole>> = { captain: "agent", crew: "thread", bridge: "dispatch" };
 import type { HelmPaths } from "../../store/paths.ts";
 import { isAgentThreadId } from "../../store/store.ts";
 import { archivePath } from "../../store/rotate.ts";
@@ -222,17 +222,17 @@ export class UsageLedger {
 	private apply(line: LedgerLine): void {
 		if (!line || typeof line.src !== "string" || typeof line.to !== "number") return;
 		// Lines from before the agents rename: `captains/<id>/…` sources, `<id>-captain` threads, role
-		// LEGACY_AGENT_ROLE. The files moved with their bytes intact, so the cursor carries over to the new path.
+		// `captain`/`crew` (LEGACY_ROLES). The files moved with their bytes intact, so the cursor carries over to the new path.
 		if (line.src.startsWith(`${LEGACY_AGENTS_DIR}/`)) {
 			this.legacy ??= new LegacyIds(this.paths.home);
 			line.src = this.legacy.relativePath(line.src);
 			if (typeof line.t === "string") line.t = this.legacy.threadId(line.t);
 		}
-		if ((line.r as string | undefined) === LEGACY_AGENT_ROLE) line.r = "agent";
+		const legacyRole = typeof line.r === "string" ? LEGACY_ROLES[line.r as string] : undefined;
+		if (legacyRole) line.r = legacyRole;
 		let s = this.sources.get(line.src);
 		if (!s) {
-			// Lines written before Dispatch was renamed name its role "bridge".
-			const role = (line.r as string | undefined) === "bridge" ? "dispatch" : (line.r ?? "thread");
+			const role = line.r ?? "thread";
 			s = { src: line.src, role, offset: 0, state: { seen: [] }, rows: new RowSet() };
 			if (typeof line.c === "string") s.agentId = line.c;
 			if (typeof line.t === "string") s.threadId = line.t;

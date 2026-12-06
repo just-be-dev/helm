@@ -71,6 +71,14 @@ export function roleOf(row: OwnedRow): UsageRole {
 	return row.role;
 }
 
+const warnedRoles = new Set<string>();
+/** A role no bucket exists for (a ledger value from an older or newer Helm): counted in the total only, logged once. */
+function warnUnknownRole(role: string): void {
+	if (warnedRoles.has(role)) return;
+	warnedRoles.add(role);
+	console.warn(`helm usage: unknown role ${JSON.stringify(role)} left out of the by-role totals`);
+}
+
 function add(t: UsageTotals, r: OwnedRow): void {
 	t.calls += r.calls;
 	t.inputTokens += r.inputTokens;
@@ -149,7 +157,9 @@ export function summarize(
 	for (const row of inRange) {
 		add(total, row);
 		const role = roleOf(row);
-		add(roles.get(role)!, row);
+		const roleTotals = roles.get(role);
+		if (roleTotals) add(roleTotals, row);
+		else warnUnknownRole(role);
 		add(billings.get(row.billing ?? "other")!, row);
 		if (role === "classifier") classifierCalls += row.calls;
 		let m = models.get(row.model);
