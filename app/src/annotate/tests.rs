@@ -428,7 +428,7 @@ fn the_sent_note_names_the_thread_or_the_agent() {
         ..Default::default()
     };
     let note = sent_note(&s, &r);
-    assert!(note.starts_with("Sent 1 comment to the captain"), "{note}");
+    assert!(note.starts_with("Sent 1 comment to the agent"), "{note}");
     assert!(note.contains("archived or gone"), "{note}");
 }
 

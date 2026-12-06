@@ -2,7 +2,7 @@
 //! native pop-up menu (`NSMenu` through Rune's `Tx::popup_menu`) of what can be done with it.
 //!
 //! One place for every row's menu: a row says what it is (`Target`), `menu` lists the items
-//! that make sense for it now, and `pick` runs the chosen one. A new kind of row (a task, a crew
+//! that make sense for it now, and `pick` runs the chosen one. A new kind of row (a task, a thread
 //! thread, a needs-you item) adds a `Target` variant and its arms; `with_menu` attaches it.
 //!
 //! Headless runs and tests: the menu stays open in `Runtime::popup_menu()` until it is answered
@@ -72,14 +72,14 @@ pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
                 .item(PopupItem::new(item::SETTINGS, "Settings").symbol("gearshape"))
                 .separator()
                 .item(PopupItem::new(item::DRIVE, "Open Drive in Finder").symbol("folder").enabled(connected || drive_path(s, id).is_some()))
-                .item(PopupItem::new(item::COPY_ID, "Copy captain id").symbol("doc.on.doc"))
+                .item(PopupItem::new(item::COPY_ID, "Copy agent id").symbol("doc.on.doc"))
                 .separator()
-                .item(PopupItem::new(item::ARCHIVE, "Archive captain…").symbol("archivebox").enabled(connected))
+                .item(PopupItem::new(item::ARCHIVE, "Archive agent…").symbol("archivebox").enabled(connected))
         }
         Target::Agents => {
             let archived = crate::archive::archived(s);
             if archived.is_empty() {
-                PopupMenu::new().item(PopupItem::new(item::NONE_ARCHIVED, "No archived captains").enabled(false))
+                PopupMenu::new().item(PopupItem::new(item::NONE_ARCHIVED, "No archived agents").enabled(false))
             } else {
                 let items =
                     archived.iter().map(|c| PopupItem::new(format!("{}{}", item::RESTORE, c.id), format!("Restore {}", c.name)).enabled(connected));
@@ -144,7 +144,7 @@ fn reveal_drive(s: &mut App, id: &str) {
             let path = got.drive_path.clone();
             s.agents.insert(id, got);
             if path.is_empty() {
-                s.set_notice(crate::notice::Notice::error("helmd did not say where that captain's Drive is."));
+                s.set_notice(crate::notice::Notice::error("helmd did not say where that agent's Drive is."));
             } else {
                 s.reveal(&path);
             }

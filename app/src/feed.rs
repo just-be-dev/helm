@@ -4,9 +4,9 @@
 //! composer, where they can be answered without scrolling.
 //!
 //! - [`project`] is the pure part: it turns the Dispatch timeline (items and notices) into
-//!   [`Item`]s. Your message and the replies it drew are one [`Talk`]; consecutive crew lifecycle
+//!   [`Item`]s. Your message and the replies it drew are one [`Talk`]; consecutive thread lifecycle
 //!   notices and Helm notes fold into one [`Lines`] row each; an answer folds into its card.
-//!   Only what matters stays ([`shows_note`], [`shows_needs`]): the in-between status (crew
+//!   Only what matters stays ([`shows_note`], [`shows_needs`]): the in-between status (thread
 //!   started or finished, routine helmd notes, settled needs-you items and commands) is the
 //!   transcript's.
 //! - [`pane`] draws them, with the pinned strip ([`pinned`]) and the composer.
@@ -76,7 +76,7 @@ pub struct Talk<'a> {
     pub replies: Vec<(&'a DispatchItem, ReplyDetails)>,
     /// Dispatch's own messages and tool output.
     pub helm: Vec<&'a DispatchItem>,
-    /// The crew threads this exchange is about, first seen first ([`talk_threads`]).
+    /// The threads this exchange is about, first seen first ([`talk_threads`]).
     pub threads: Vec<String>,
     /// Latest activity: the feed orders by it, so a late reply brings its talk down.
     pub last: String,
@@ -135,7 +135,7 @@ impl Talk<'_> {
         answered && self.waiting().is_empty() && !self.failed() && self.pending().is_none()
     }
 
-    /// An agent deferred its answer to crew (an open question) and the answer has not come yet:
+    /// An agent deferred its answer to its threads (an open question) and the answer has not come yet:
     /// the reply that deferred.
     pub fn pending(&self) -> Option<&ReplyDetails> {
         let (_, open) = self.replies.iter().rev().find(|(_, d)| d.question.as_ref().is_some_and(|q| !q.answered()))?;
@@ -162,7 +162,7 @@ impl Talk<'_> {
 /// What a [`Lines`] row rolls up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinesKind {
-    /// Crew threads that failed (`helm-notice` with `lifecycle`; started, finished and asking
+    /// Threads that failed (`helm-notice` with `lifecycle`; started, finished and asking
     /// lines are the transcript's).
     Thread,
     /// Helm's own notes that warn: helmd and Dispatch notices with level warning or error.
@@ -404,7 +404,7 @@ fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
     t.replies.push((item, d));
 }
 
-/// A crew lifecycle notice names its thread: the thread belongs to the latest talk with its
+/// A thread lifecycle notice names its thread: the thread belongs to the latest talk with its
 /// agent at the time, unless an earlier talk already has it (a thread that started for one
 /// request and finished after the next one began stays with the first).
 fn attach_thread(out: &mut [Item<'_>], agent_id: &str, thread_id: &str) {
@@ -421,7 +421,7 @@ fn attach_thread(out: &mut [Item<'_>], agent_id: &str, thread_id: &str) {
     }
 }
 
-/// A crew thread's id (`<agent>-<n>`), not an agent's own thread (`<agent>-agent`, or
+/// A thread's id (`<agent>-<n>`), not an agent's own thread (`<agent>-agent`, or
 /// `<agent>-captain` in data from before the agents rename).
 pub fn is_work_thread(id: &str) -> bool {
     !id.is_empty() && !id.ends_with("-agent") && !id.ends_with("-captain")
@@ -437,7 +437,7 @@ pub fn is_own_thread(id: &str, agent_id: &str) -> bool {
     id.strip_prefix(agent_id).is_some_and(|rest| rest == "-agent" || rest == "-captain")
 }
 
-/// The crew thread ids an agent's reply names: `<agentId>-<n>`, as helmd allocates them
+/// The thread ids an agent's reply names: `<agentId>-<n>`, as helmd allocates them
 /// (`allocateThreadId`), standing alone (not inside a longer word or path). In order, once each.
 pub fn mentioned_threads(md: &str, agent_id: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -467,12 +467,12 @@ pub fn mentioned_threads(md: &str, agent_id: &str) -> Vec<String> {
     out
 }
 
-/// How much a note asks of the user: its `level`, and a crew lifecycle's own word (a crew
+/// How much a note asks of the user: its `level`, and a thread lifecycle's own word (a thread
 /// failure is sent as "info", since its agent handles it, but it is still something that went
 /// wrong).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
-    /// Routine: a crew thread started or finished, helmd reloaded, the app was rebuilt.
+    /// Routine: a thread started or finished, helmd reloaded, the app was rebuilt.
     Info,
     /// Something went wrong or needs a look: a failed build, an agent that stopped on an error.
     Attention,
@@ -483,7 +483,7 @@ pub fn weight(level: &str, lifecycle: Option<&str>) -> Weight {
     if wrong { Weight::Attention } else { Weight::Info }
 }
 
-/// Whether a notice (helmd's, Dispatch's, a crew lifecycle line) is a feed row: only when
+/// Whether a notice (helmd's, Dispatch's, a thread lifecycle line) is a feed row: only when
 /// something went wrong. The rest stays in the transcript.
 pub fn shows_note(level: &str, lifecycle: Option<&str>) -> bool {
     weight(level, lifecycle) == Weight::Attention
@@ -513,13 +513,13 @@ pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> b
 
 // ---------------------------------------------------------------- done or still going
 
-/// What is still going on, from live state: crew threads that run (or wait on an answer) and
+/// What is still going on, from live state: threads that run (or wait on an answer) and
 /// open needs-you or command items. [`Work::of`] reads it from the app.
 #[derive(Debug, Default)]
 pub struct Work {
-    /// Crew threads running, queued or waiting on an answer.
+    /// Threads running, queued or waiting on an answer.
     pub running: HashSet<String>,
-    /// Open items that name a crew thread.
+    /// Open items that name a thread.
     pub open_threads: HashSet<String>,
     /// Agents with an open item that names no thread (it holds the agent's latest talk).
     pub open_agents: HashSet<String>,
@@ -532,7 +532,7 @@ impl Work {
         for a in s.activity.iter().filter(|a| a.role != "agent") {
             w.running.insert(a.thread_id.clone());
         }
-        // Crew lists of agents the app has loaded (the agent view): their states.
+        // Thread lists of agents the app has loaded (the agent view): their states.
         for got in s.agents.values() {
             for t in got.work_threads.iter().filter(|t| matches!(t.state.as_str(), "running" | "needs_input")) {
                 w.running.insert(t.id.clone());
@@ -554,7 +554,7 @@ impl Work {
         w
     }
 
-    /// Whether something of this talk still goes on: one of its crew threads runs or has an open
+    /// Whether something of this talk still goes on: one of its threads runs or has an open
     /// item, or `agent_open` (an open item of an agent whose latest talk this is).
     fn busy(&self, t: &Talk<'_>, agent_open: bool) -> bool {
         agent_open || t.threads.iter().any(|id| self.running.contains(id) || self.open_threads.contains(id))
@@ -775,7 +775,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
     if let Some(strip) = view::activity_strip(s, k) {
         pane = pane.child(strip);
     }
-    pane.child(view::composer(s, k, "Message Helm — @captain to address one, / for commands"))
+    pane.child(view::composer(s, k, "Message Helm — @agent to address one, / for commands"))
 }
 
 fn day_header(k: &Kit, d: i64, today: i64) -> El {
@@ -837,7 +837,7 @@ fn talk_headline(t: &Talk<'_>) -> String {
     }
 }
 
-/// A crew thread's id as a small chip; a click opens the thread.
+/// A thread's id as a small chip; a click opens the thread.
 pub(crate) fn thread_chip(k: &Kit, key: String, id: &str) -> El {
     let tid = id.to_string();
     row()
@@ -878,7 +878,7 @@ fn talk_action(t: &Talk<'_>) -> String {
 
 /// A done talk as a compact row: ▸, "You: request" over "→ what was done", the thread chips,
 /// who and when. A click (or the chevron) opens the full card; a chip opens its thread, and with
-/// no crew thread the agent's name opens the agent's thread.
+/// no thread the agent's name opens the agent's thread.
 fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let key = t.key.clone();
     let fkey = format!("feed-{key}");
@@ -1106,7 +1106,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let (kind, kind_ink) = if failed {
         ("needs a look", k.c.warning.icon)
     } else if pending.is_some() {
-        ("waiting on crew", k.c.text_faint)
+        ("waiting on threads", k.c.text_faint)
     } else if t.replies.iter().any(|(_, d)| Talk::is_answer(d)) {
         ("answered", k.c.text_accent)
     } else if !t.replies.is_empty() {
@@ -1190,7 +1190,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             part = part.child(pending_line(s, k, &ikey, d, q));
         }
         if let Some(error) = &d.error {
-            part = part.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
+            part = part.child(ui::para(text(format!("Incomplete: the agent's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
         }
         body = body.child(part);
     }
@@ -1244,7 +1244,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             body = body.child(ui::line(text(format!("↳ {}", tools.join(", "))).font(k.ty.small.mono()).color(k.c.text_faint)).pl(26.0));
         }
     }
-    // Below the reply: Move… (consequential, so a text button) and the crew thread chips.
+    // Below the reply: Move… (consequential, so a text button) and the thread chips.
     let mut extras = row().key(format!("{key}-extras")).gap(6.0).pl(26.0).flex_wrap().center_y();
     let mut has_extras = !t.threads.is_empty();
     // The router guessed (the agent you last wrote to): offer to move it, while /reroute can.
@@ -1252,13 +1252,13 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         has_extras = true;
         extras = extras.child(
             small_button("Move…", ButtonVariant::Outline)
-                .help("The router guessed this captain: send the message to another one (/reroute)")
+                .help("The router guessed this agent: send the message to another one (/reroute)")
                 .on_press(|s: &mut App| s.move_last())
                 .build(k)
                 .key(format!("{key}-move")),
         );
     }
-    // The crew threads it started or reported on, each a chip that opens it.
+    // The threads it started or reported on, each a chip that opens it.
     extras = extras.children(thread_chips(k, &key, &t.threads));
     if has_extras {
         body = body.child(extras);
@@ -1276,7 +1276,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)
 }
 
-/// Under a reply that deferred to crew: a spinner, who works on it, and how long the question has
+/// Under a reply that deferred to its threads: a spinner, who works on it, and how long the question has
 /// been open ("Waiting on board-1 for the answer · 12m").
 fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion) -> El {
     let threads = if q.thread_ids.is_empty() { "thread".to_string() } else { q.thread_ids.join(", ") };
@@ -1348,7 +1348,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
             if card.state == ItemState::Open {
                 "pinned below".into()
             } else {
-                "answered, waiting for the captain".into()
+                "answered, waiting for the agent".into()
             }
         }
         (None, _) => {
@@ -1380,7 +1380,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
         .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
 }
 
-/// A rollup row: "3 crew updates: board-4 started · …"; a click lists each one.
+/// A rollup row: "3 thread updates: board-4 started · …"; a click lists each one.
 fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     let first = l.lines.first().map(|x| x.key.clone()).unwrap_or_default();
     let key = format!("feed-{first}");
@@ -1405,7 +1405,7 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     let failed = l.lines.iter().any(|x| x.lifecycle.as_deref() == Some("failed") || x.level == "error");
     let (mark, ink) = if failed { ("!", k.c.warning.icon) } else { ("≡", k.c.text_faint) };
     let (who, noun) = match l.kind {
-        LinesKind::Thread => ("Thread", "crew updates"),
+        LinesKind::Thread => ("Thread", "thread updates"),
         LinesKind::Notes => ("Helm", "notes"),
     };
     let summary = l.lines.iter().rev().take(3).map(|x| view::one_line(&plain(&x.text), 60)).collect::<Vec<_>>().join(" · ");
@@ -1458,7 +1458,7 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
         let mut title = vec![if open > 0 { format!("{open} need{} your call", if open == 1 { "s" } else { "" }) } else { String::new() }];
         let answered = list.len() - open;
         if answered > 0 {
-            title.push(format!("{answered} answered, waiting for the captain"));
+            title.push(format!("{answered} answered, waiting for the agent"));
         }
         title.retain(|t| !t.is_empty());
         c = c.child(
@@ -1596,7 +1596,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect()))
             .child(ui::line(text(format!("you answered: {said} · waiting for {}", n.agent_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0));
     }
-    // Open thread as an icon, unless the thread's chip (a crew thread) already opens it, or
+    // Open thread as an icon, unless the thread's chip (a thread) already opens it, or
     // "Open conversation" goes there anyway.
     let open = n.item.thread_id.clone().filter(|t| !is_work_thread(t) && n.item.source.is_none()).map(|thread| {
         icon_action(&OPEN, "Open thread", format!("Open thread {thread}"))
@@ -1664,7 +1664,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         let (glyph, words, help) = if expanded {
             (&glyphs::CHEVRON_UP, "Less", "Back to one line")
         } else {
-            (&glyphs::CHEVRON_DOWN, "Why?", "The captain's context and what each option changes")
+            (&glyphs::CHEVRON_DOWN, "Why?", "The agent's context and what each option changes")
         };
         acts = acts.child(
             small_button(words, ButtonVariant::GhostMuted)
@@ -1680,7 +1680,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         acts = acts.child(
             small_button("Open conversation", ButtonVariant::GhostMuted)
                 .icon(&CONVERSATION)
-                .help("The captain's conversation, at the turn that asked this")
+                .help("The agent's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
                 .build(k)
                 .key(format!("{key}-open-conversation")),
@@ -1785,12 +1785,12 @@ mod tests {
             item(json!({ "entryId": "u", "timestamp": "2026-11-24T17:36:00Z", "role": "user", "text": "what's up?" })),
             item(json!({ "entryId": "a1", "timestamp": "2026-11-24T17:36:04Z", "role": "assistant", "text": "", "toolCalls": ["helm_status"] })),
             item(json!({ "entryId": "t", "timestamp": "2026-11-24T17:36:05Z", "role": "tool", "toolName": "helm_status", "text": "3" })),
-            item(json!({ "entryId": "a2", "timestamp": "2026-11-24T17:36:09Z", "role": "assistant", "text": "Two captains are busy." })),
+            item(json!({ "entryId": "a2", "timestamp": "2026-11-24T17:36:09Z", "role": "assistant", "text": "Two agents are busy." })),
         ];
         let f = feed(&items);
         assert_eq!(kinds(&f), ["talk:u+0r+3h"]);
         let Item::Talk(t) = &f[0] else { panic!() };
-        assert_eq!(talk_headline(t), "Two captains are busy.");
+        assert_eq!(talk_headline(t), "Two agents are busy.");
     }
 
     #[test]
@@ -1828,7 +1828,7 @@ mod tests {
         assert_eq!(weight("info", Some("started")), Weight::Info);
         assert_eq!(weight("info", Some("finished")), Weight::Info);
         assert_eq!(weight("info", Some("asking")), Weight::Info);
-        assert_eq!(weight("info", Some("failed")), Weight::Attention, "a crew failure is sent as info");
+        assert_eq!(weight("info", Some("failed")), Weight::Attention, "a thread failure is sent as info");
         assert_eq!(weight("warning", None), Weight::Attention);
         assert_eq!(weight("error", None), Weight::Attention);
     }
@@ -1902,8 +1902,8 @@ mod tests {
     #[test]
     fn headlines_are_the_first_sentence() {
         assert_eq!(
-            headline("Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it.\n\n- waits"),
-            ("Found it: the test raced the payment iframe.".to_string(), "Crew thread board-3 fixed it. waits".to_string())
+            headline("Found it: the test raced the **payment iframe**. Thread `board-3` fixed it.\n\n- waits"),
+            ("Found it: the test raced the payment iframe.".to_string(), "Thread board-3 fixed it. waits".to_string())
         );
         let (h, rest) = headline("Run this:\n\n```sh\nmise run deploy\n```\n\nThen check.");
         assert_eq!(h, "Run this: Then check.");
@@ -1987,7 +1987,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // ops-1 has no talk with Ops to join: no chip anywhere. An agent's thread is no crew thread.
+        // ops-1 has no talk with Ops to join: no chip anywhere. An agent's thread is no thread.
         assert_eq!(threads, [("r2", vec!["docs-2".to_string()]), ("r1", vec!["board-4".to_string(), "board-5".to_string()])]);
         assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", "helm"), ["helm-19", "helm-20"]);
         assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", "helm").is_empty());
@@ -2152,7 +2152,7 @@ mod tests {
     /// same talk, which moves below newer ones and is done.
     #[test]
     fn a_deferred_answer_joins_its_question() {
-        let mut ack = reply("b", "2026-11-24T17:31:00Z", "board", Some("m1"), "Checking with crew.");
+        let mut ack = reply("b", "2026-11-24T17:31:00Z", "board", Some("m1"), "Checking with its threads.");
         ack.details.as_mut().unwrap()["question"] = question("open");
         let mut answer = reply("e", "2026-11-24T17:50:00Z", "board", None, "Stripe in test mode.");
         answer.details.as_mut().unwrap()["question"] = question("answered");
@@ -2165,7 +2165,7 @@ mod tests {
         let items = feed(&pending);
         assert_eq!(kinds(&items), ["talk:a+1r+0h", "talk:c+1r+0h"]);
         let Item::Talk(t) = &items[0] else { panic!() };
-        assert!(t.pending().is_some() && !t.finished(), "waiting on crew: not done");
+        assert!(t.pending().is_some() && !t.finished(), "waiting on threads: not done");
         let work = Work::default();
         assert!(!compact_talks(&items, &work, None, 0).contains("a"), "a pending question keeps its card");
 

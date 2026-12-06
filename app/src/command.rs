@@ -1,4 +1,4 @@
-//! Proposed commands: the command card. An agent or crew thread proposes a shell command
+//! Proposed commands: the command card. An agent or thread proposes a shell command
 //! (`propose_command`, helmd's `command.propose`); it arrives as a needs-you item with `command`.
 //! The card shows why, the exact command, where it runs and who proposed it, with three buttons:
 //!
@@ -141,7 +141,7 @@ pub fn current(
     snapshot.cloned()
 }
 
-/// Who proposed it, for the card and the terminal's title: the thread's name when it is a crew
+/// Who proposed it, for the card and the terminal's title: the thread's name when it is a
 /// thread the app knows, else the agent's name.
 fn proposer(s: &App, agent_id: &str, agent_name: &str, c: &CommandProposal) -> String {
     if c.proposed_by.is_empty() || crate::feed::is_own_thread(&c.proposed_by, agent_id) {

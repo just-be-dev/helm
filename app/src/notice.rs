@@ -147,7 +147,7 @@ mod tests {
         s.acted();
         assert!(s.notice.is_none());
 
-        s.set_notice(Notice::error("That item was resolved by its captain."));
+        s.set_notice(Notice::error("That item was resolved by its agent."));
         s.acted();
         let mut tx = Tx::default();
         for now in [0.0, 5.0, 60.0, 3600.0] {

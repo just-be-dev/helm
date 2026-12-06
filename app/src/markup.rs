@@ -224,8 +224,8 @@ const KINDS: &[(&str, &str)] = &[
     ("nav-dispatch", "sidebar: Dispatch row"),
     ("nav-settings", "sidebar: Settings button"),
     ("nav-costs", "sidebar: cost counter"),
-    ("nav-", "sidebar: captain row"),
-    ("agents", "sidebar: captain list"),
+    ("nav-", "sidebar: agent row"),
+    ("agents", "sidebar: agent list"),
     ("footer", "sidebar footer"),
     ("toolbar", "toolbar"),
     ("feed-day-", "Dispatch feed: day"),
@@ -237,13 +237,13 @@ const KINDS: &[(&str, &str)] = &[
     ("needs", "needs-you strip"),
     ("composer", "composer"),
     ("attachment-", "composer attachment"),
-    ("agent-need-", "captain pane: needs-you item"),
-    ("agent-digest-", "captain pane: digest item"),
-    ("agent-deployment", "captain pane: deployment"),
-    ("agent-settings", "captain settings"),
-    ("agent-thread", "captain pane: captain thread"),
-    ("agent-", "captain pane"),
-    ("threads", "captain pane: crew thread list"),
+    ("agent-need-", "agent pane: needs-you item"),
+    ("agent-digest-", "agent pane: digest item"),
+    ("agent-deployment", "agent pane: deployment"),
+    ("agent-settings", "agent settings"),
+    ("agent-thread", "agent pane: agent thread"),
+    ("agent-", "agent pane"),
+    ("threads", "agent pane: thread list"),
     ("thread-files", "thread: files"),
     ("thread-", "thread"),
     ("t-", "thread transcript item"),
@@ -583,7 +583,7 @@ pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -
 /// The confirmation.
 pub fn sent_text(n: usize, created: bool) -> String {
     let what = if n == 1 { "1 annotation".to_string() } else { format!("{n} annotations") };
-    if created { format!("Created a Helm captain and sent {what}") } else { format!("Sent {what} to Helm") }
+    if created { format!("Created a Helm agent and sent {what}") } else { format!("Sent {what} to Helm") }
 }
 
 // ------------------------------------------------------------------ the screenshot
@@ -1037,7 +1037,7 @@ impl App {
                                 s.refresh_roster();
                                 s.markup_post(&id, text, images, n, true);
                             }
-                            Err(e) => s.markup_failed(&format!("could not create a Helm captain: {}", e.message)),
+                            Err(e) => s.markup_failed(&format!("could not create a Helm agent: {}", e.message)),
                         }
                     });
                 }

@@ -106,7 +106,7 @@ impl App {
         self.tasks.error = None;
     }
 
-    /// Start a task as a crew thread (`force`: although a blocker is not done) and open the thread.
+    /// Start a task as a thread (`force`: although a blocker is not done) and open the thread.
     pub fn start_task(&mut self, agent_id: &str, task_id: &str, force: bool) {
         if !self.tasks.busy.insert(task_id.to_string()) {
             return;
@@ -299,7 +299,7 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
             Button::new(if busy { "Starting…" } else { "Start" })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
-                .help(format!("Start {} as a crew thread", task.id))
+                .help(format!("Start {} as a thread", task.id))
                 .disabled(busy || !s.connected())
                 .on_press(move |s: &mut App| s.start_task(&cid2, &tid2, false))
                 .build(k)
@@ -376,7 +376,7 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
     let mut c = col().key("tasks").w_full().gap(10.0).child(label(k, &format!("Tasks ({open} open)")));
     if tasks.is_empty() {
         return Some(c.child(ui::para(
-            text("No tasks yet. Ask the captain to plan larger work as tasks; they show here before they start.").font(k.ty.ui).color(k.c.text_faint),
+            text("No tasks yet. Ask the agent to plan larger work as tasks; they show here before they start.").font(k.ty.ui).color(k.c.text_faint),
         )));
     }
     for (title, phases) in GROUPS {
@@ -508,7 +508,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             Button::new(if confirm { format!("{what}?") } else { "Cancel task".to_string() })
                 .variant(if confirm { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
                 .control_size(ControlSize::Small)
-                .help("The captain is told.")
+                .help("The agent is told.")
                 .disabled(busy || !s.connected())
                 .on_press(move |s: &mut App| {
                     if confirm {
@@ -534,11 +534,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             Button::new(label)
                 .variant(if force { ButtonVariant::Outline } else { ButtonVariant::Submit })
                 .control_size(ControlSize::Small)
-                .help(if force {
-                    "Start before its blockers are done; the captain is told."
-                } else {
-                    "Start it as a crew thread; the captain is told."
-                })
+                .help(if force { "Start before its blockers are done; the agent is told." } else { "Start it as a thread; the agent is told." })
                 .disabled(busy || !s.connected())
                 .on_press(move |s: &mut App| s.start_task(&c2, &t2, force))
                 .build(k)

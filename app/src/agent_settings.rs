@@ -166,7 +166,7 @@ impl App {
         let cs = &self.agent_settings;
         let Some(params) = rename_params(id, &cs.name.text, &cs.alias.text, &cs.orig_name, &cs.orig_alias) else {
             if self.agent_settings.name.text.trim().is_empty() {
-                self.agent_settings.error = Some("A captain needs a name.".into());
+                self.agent_settings.error = Some("A agent needs a name.".into());
             }
             return;
         };
@@ -354,7 +354,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
     let back_id = id.to_string();
     body = body.child(
         row().child(
-            Button::new("Back to captain")
+            Button::new("Back to agent")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| s.select(View::Agent(back_id.clone())))
@@ -384,12 +384,12 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
             .key("agent-model")
             .w_full()
             .gap(6.0)
-            .child(label(k, "Captain model"))
-            .child(model_field(s, k, layer, id, "model", "Captain model"))
+            .child(label(k, "Agent model"))
+            .child(model_field(s, k, layer, id, "model", "Agent model"))
             .child(label(k, "Thinking"))
             .child(thinking_row(k, id, &current, s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()))),
     );
-    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Crew models"));
+    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Thread models"));
     let kinds = [
         ("coding", "Coding", "code changes and design"),
         ("simple", "Simple", "small, well-defined edits and lookups"),
@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn an_unavailable_current_value_is_shown_and_marked() {
         let mut rt = loaded();
-        // The trivial crew model, Haiku, is not in this profile's list.
+        // The trivial thread model, Haiku, is not in this profile's list.
         assert!(rt.find("agent-model-trivial-unavailable").is_some());
         assert!(rt.find("agent-model-coding-unavailable").is_none());
         press(&mut rt, "agent-model-trivial-trigger");

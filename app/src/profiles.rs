@@ -299,7 +299,7 @@ impl App {
         {
             self.profiles.waiting = None;
             self.profiles.error = None;
-            self.profiles.saved = Some(format!("Signed in to {}. Its captains use it from their next run.", provider_name(&w.provider)));
+            self.profiles.saved = Some(format!("Signed in to {}. Its agents use it from their next run.", provider_name(&w.provider)));
         }
         self.profiles.list = Some(list);
     }
@@ -347,7 +347,7 @@ impl App {
             id.to_string(),
             "profile.update",
             json!({ "profileId": id, "patch": { "description": description } }),
-            "Saved. New captains are matched against the descriptions.",
+            "Saved. New agents are matched against the descriptions.",
         );
     }
 
@@ -356,7 +356,7 @@ impl App {
             id.to_string(),
             "profile.setDefault",
             json!({ "profileId": id }),
-            "Default profile changed. Existing captains keep theirs.",
+            "Default profile changed. Existing agents keep theirs.",
         );
     }
 
@@ -382,7 +382,7 @@ impl App {
             format!("{id}/{provider}"),
             "profile.setCredentials",
             json!({ "profileId": id, "set": { provider: key } }),
-            "Key stored. Its captains use it from their next run.",
+            "Key stored. Its agents use it from their next run.",
         );
     }
 
@@ -636,7 +636,7 @@ fn key_form(s: &App, k: &Kit, c: &ProfileInfo, provider: &str, busy: bool) -> El
 fn agents_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
     let mut b = col().key(format!("profile-agents-{}", c.id)).w_full().gap(6.0).child(label(k, "Agents"));
     if c.agents.is_empty() {
-        b = b.child(crate::ui::para(text("No captain uses it.").font(k.ty.ui).color(k.c.text_base)));
+        b = b.child(crate::ui::para(text("No agent uses it.").font(k.ty.ui).color(k.c.text_base)));
     } else {
         // Each opens that agent's settings page.
         let mut using = row().w_full().gap(4.0).flex_wrap();
@@ -727,7 +727,7 @@ fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
         let mut r = row().w_full().gap(8.0).items_end().child(
             TextInput::new(edit)
                 .label("Description")
-                .placeholder("What it is for, e.g. \"my personal projects\": new captains are matched against it".to_string())
+                .placeholder("What it is for, e.g. \"my personal projects\": new agents are matched against it".to_string())
                 .width(None)
                 .disabled(!s.connected())
                 .on_edit(move |s: &mut App| s.profiles.descriptions.entry(eid.clone()).or_default())
@@ -801,7 +801,7 @@ pub fn profiles_section(s: &App, k: &Kit) -> El {
         .gap(12.0)
         .child(text("Profiles").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("A profile is the account a captain uses: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their profile's credentials; Dispatch uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
+            text("A profile is the account a agent uses: its API keys and subscription logins. A agent, its threads, their summaries and side calls all use their profile's credentials; Dispatch uses main. New agents get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap_anywhere()
