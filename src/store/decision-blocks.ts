@@ -48,6 +48,8 @@ const CLOSE = /^::\s*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const PROPS_INFO = /^yaml\s+\[props\]\s*$/i;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+/** A `|` or `>` block scalar header, with an optional chomping sign and `# comment` (as YAML allows). */
+const BLOCK_SCALAR = /^[|>][+-]?(?:\s+#.*)?$/;
 
 /** A fence opened at a line: its marker character and length (closed by at least as many). */
 interface Fence {
@@ -281,7 +283,7 @@ function parseYaml(raw: readonly string[], firstLine: number, errors: string[]):
 			const items = blockList(lines, i, l.indent, errors);
 			i = items.next;
 			out.set(kv.key, { value: items.value, line: l.n });
-		} else if (/^[|>][+-]?$/.test(kv.rest)) {
+		} else if (BLOCK_SCALAR.test(kv.rest)) {
 			const s = blockScalar(lines, i, l.indent, kv.rest[0] === ">");
 			i = s.next;
 			out.set(kv.key, { value: s.value, line: l.n });
@@ -311,10 +313,13 @@ function blockScalar(
 ): { value: string; next: number } {
 	let i = from;
 	const parts: string[] = [];
+	// The block's indentation is its first non-empty line's; a literal keeps any deeper indent (YAML).
+	let base: number | undefined;
 	for (; i < lines.length; i++) {
 		const l = lines[i] as YamlLine;
 		if (l.text !== "" && l.indent <= indent) break;
-		parts.push(l.text);
+		if (l.text !== "") base ??= l.indent;
+		parts.push(!folded && l.text !== "" ? " ".repeat(Math.max(0, l.indent - (base ?? l.indent))) + l.text : l.text);
 	}
 	while (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 	if (!folded) return { value: parts.join("\n"), next: i };
@@ -402,7 +407,7 @@ function setKey(
 ): void {
 	const n = (lines[at] as YamlLine).n;
 	if (key in map) errors.push(`line ${n}: "${key}" is given twice`);
-	if (/^[|>][+-]?$/.test(rest)) {
+	if (BLOCK_SCALAR.test(rest)) {
 		const s = blockScalar(lines, at + 1, keyIndent, rest[0] === ">");
 		map[key] = s.value;
 		jump(s.next);
@@ -421,7 +426,7 @@ function setKey(
 function flowValue(src: string, n: number, errors: string[]): Scalar | Scalar[] | undefined {
 	const s = src.trim();
 	if (s.startsWith("[")) {
-		const close = s.lastIndexOf("]");
+		const close = flowEnd(s);
 		if (close < 0 || stripComment(s.slice(close + 1)) !== "") {
 			errors.push(`line ${n}: a list [a, b] must end with ] on the same line`);
 			return undefined;
@@ -441,6 +446,20 @@ function flowValue(src: string, n: number, errors: string[]): Scalar | Scalar[] 
 		return undefined;
 	}
 	return scalar(s, n, errors, false);
+}
+
+/** The index of the `]` that closes the flow list `s` opens (outside quotes), or -1. */
+function flowEnd(s: string): number {
+	let quote: string | undefined;
+	for (let i = 1; i < s.length; i++) {
+		const c = s[i] as string;
+		if (quote) {
+			if (c === "\\" && quote === '"') i++;
+			else if (c === quote) quote = undefined;
+		} else if (c === '"' || c === "'") quote = c;
+		else if (c === "]") return i;
+	}
+	return -1;
 }
 
 /** Split a flow list's inside at commas outside quotes. */

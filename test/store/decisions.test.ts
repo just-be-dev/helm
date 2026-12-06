@@ -107,6 +107,23 @@ describe("decisions: the parser", () => {
 		);
 	});
 
+	it("takes a comment after | or > and after a flow list, and keeps a literal's inner indent", () => {
+		const { blocks, errors } = parseDecisionBlocks(
+			block(
+				"steps",
+				"Which?",
+				"type: multi\noptions:\n  - key: a\n    label: >  # folded\n      One link\n      per show\n    why: |  # literal\n      Steps:\n        1. keep this indent\n  - key: b\n    label: B\nsettled: [a] # not [b] yet",
+			),
+		);
+		assert.deepEqual(errors, []);
+		assert.deepEqual(blocks[0]?.options[0], {
+			key: "a",
+			label: "One link per show",
+			why: "Steps:\n  1. keep this indent",
+		});
+		assert.deepEqual(blocks[0]?.settled, ["a"]);
+	});
+
 	it("ignores blocks inside code fences, and fences inside a question", () => {
 		const doc = [
 			"````md",
