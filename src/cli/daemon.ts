@@ -7,7 +7,7 @@ import { ensureDaemon } from "../client/index.ts";
 import { processAlive, readPid, socketAlive } from "../daemon/lock.ts";
 import { ENV } from "../protocol/env.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
-import type { PendingRestart, ResultOf, StatusResult } from "../protocol/methods.ts";
+import type { PendingRestart, ResultOf } from "../protocol/methods.ts";
 import { loadConfig } from "../store/config.ts";
 import { readText } from "../store/fs.ts";
 import { CliError, type CliIO, cliHome, cliPaths, connectCli, printJson } from "./io.ts";
@@ -136,29 +136,27 @@ function untilText(iso: string | undefined, now = Date.now()): string {
 /** One line on a pending restart, for `helm daemon status` and `helm daemon restart`. */
 export function describePendingRestart(p: PendingRestart, now = Date.now()): string {
 	const waiting = p.waitingFor;
-	const what = waiting.length > 0 ? `waiting for ${waiting.join(", ")}` : "nothing running";
 	switch (p.phase) {
 		case "scheduled":
-			return `restart scheduled for ${p.at ?? "?"} (${untilText(p.at, now)}, ${p.mode === "idle" ? "when idle" : "draining"}): ${p.reason}`;
-		case "draining":
-			return `restart draining since ${p.since}: ${p.reason}; no new turns start; ${what}; running turns pause ${untilText(p.deadline, now)} (${p.deadline ?? "?"})`;
+			return `restart scheduled for ${p.at ?? "?"} (${untilText(p.at, now)}): ${p.reason}`;
 		case "pausing":
-			return `restart pausing threads at their next tool boundary: ${p.reason}; ${what}`;
+			return `restart pausing ${waiting.length > 0 ? `${waiting.length} running (${waiting.join(", ")})` : "nothing"} at the next step boundary: ${p.reason}`;
 		default:
+			// A helmd from before first-class pauses (`waiting`, `draining`).
 			return `restart pending since ${p.since}: ${p.reason}${waiting.length > 0 ? `; waiting for ${waiting.join(", ")}` : ""}`;
 	}
 }
 
 /**
- * `helm daemon restart [--drain | --when-idle] [--at <time>] [--cancel]`: restart helmd on the code
- * now on disk. Plain: now, interrupting running turns (as with stop and start). `--when-idle`: once
- * nothing has run for `dev.quietSeconds`. `--drain`: no new turns start, running ones get
- * `daemon.restartGraceMinutes`, then pause and resume after the restart. `--at` schedules either
- * (draining unless `--when-idle`). The waiting kinds return at once.
+ * `helm daemon restart [--at <time>] [--cancel]`: restart helmd on the code now on disk
+ * (docs/DESIGN.md "Restart"). Running threads pause at their next step boundary, helmd restarts,
+ * and the threads resume. Returns once the new helmd is up, or at once when the restart waits for
+ * threads to pause or is scheduled (`--at`). `--drain` and `--when-idle` are accepted and ignored
+ * (every restart is like that now).
  */
 export async function daemonRestart(
 	io: CliIO,
-	opts: { json: boolean; whenIdle: boolean; cancel: boolean; timeoutSeconds: number; drain?: boolean; at?: number },
+	opts: { json: boolean; cancel: boolean; timeoutSeconds: number; at?: number },
 ): Promise<number> {
 	const paths = cliPaths(io);
 	if (!(await socketAlive(paths.socket))) {
@@ -173,14 +171,11 @@ export async function daemonRestart(
 	const client = await connectCli(io, { ensure: false });
 	let result: ResultOf<"daemon.restart"> | undefined;
 	try {
-		// `whenIdle` goes along with `drain`: a helmd from before drain ignores `drain` and `at` and
-		// would otherwise restart at once; this way it restarts when idle (and `at` is cancelled below).
-		const drain = opts.drain === true || (opts.at !== undefined && !opts.whenIdle);
+		// `drain` and `whenIdle` ask a helmd from before first-class pauses for its closest kind (a
+		// draining restart); this helmd ignores them.
 		result = await client.request("daemon.restart", {
-			...(drain ? { drain: true } : {}),
-			...(opts.whenIdle || drain ? { whenIdle: true } : {}),
+			...(opts.cancel ? { cancel: true } : { drain: true, whenIdle: true }),
 			...(opts.at !== undefined ? { at: new Date(opts.at).toISOString() } : {}),
-			...(opts.cancel ? { cancel: true } : {}),
 			reason: "helm daemon restart",
 		});
 	} catch (error) {
@@ -189,9 +184,9 @@ export async function daemonRestart(
 		await client.close();
 	}
 	if (!result) {
-		if (opts.drain || opts.at !== undefined)
-			throw new CliError("this helmd has no draining or scheduled restart; use --when-idle (or restart it once first)");
-		return legacyRestart(io, opts);
+		if (opts.at !== undefined) throw new CliError("this helmd cannot schedule a restart; restart it once first");
+		await daemonStop(io, { json: false, timeoutSeconds: opts.timeoutSeconds });
+		return daemonStart(io, { json: opts.json });
 	}
 	if (opts.cancel) {
 		if (opts.json) printJson(io, { cancelled: result.cancelled === true });
@@ -199,33 +194,8 @@ export async function daemonRestart(
 		return 0;
 	}
 	if (result.pending) {
-		if (!result.pending.phase && opts.at !== undefined) {
-			// A helmd from before drain took the request as a when-idle restart now: take it back.
-			const again = await connectCli(io, { ensure: false });
-			try {
-				await again.request("daemon.restart", { cancel: true });
-			} finally {
-				await again.close();
-			}
-			throw new CliError(
-				"this helmd cannot schedule a restart (it predates --at); nothing is pending. Restart it once with --when-idle first.",
-			);
-		} else if (opts.json) printJson(io, { restarting: false, pending: result.pending });
-		else if (!result.pending.phase && opts.drain) {
-			// A helmd from before drain took the request as a plain when-idle restart.
-			io.stdout(
-				"this helmd has no draining restart; it restarts once idle instead (helm daemon status shows it; --cancel cancels)\n",
-			);
-		} else if (result.pending.phase && result.pending.phase !== "waiting") {
-			io.stdout(`${describePendingRestart(result.pending)}\n(helm daemon status shows it; --cancel cancels)\n`);
-		} else {
-			const waiting = result.pending.waitingFor;
-			io.stdout(
-				waiting.length > 0
-					? `helmd restarts once idle; waiting for ${waiting.join(", ")} (helm daemon status shows it; --cancel cancels)\n`
-					: "helmd restarts once it has been idle for a moment\n",
-			);
-		}
+		if (opts.json) printJson(io, { restarting: false, pending: result.pending });
+		else io.stdout(`${describePendingRestart(result.pending)}\n(helm daemon status shows it; --cancel cancels)\n`);
 		return 0;
 	}
 	const pid = await waitForSuccessor(io, oldPid, opts.timeoutSeconds);
@@ -235,40 +205,6 @@ export async function daemonRestart(
 	if (opts.json) printJson(io, { restarted: true, oldPid, pid });
 	else io.stdout(`helmd restarted (pid ${oldPid ?? "?"} → ${pid})\n`);
 	return 0;
-}
-
-/** Restart a helmd that has no `daemon.restart`: wait for idle if asked, then stop and start. */
-async function legacyRestart(
-	io: CliIO,
-	opts: { json: boolean; whenIdle: boolean; timeoutSeconds: number },
-): Promise<number> {
-	if (opts.whenIdle) {
-		const quietMs = loadConfig(cliPaths(io).config).config.dev.quietSeconds * 1000;
-		if (!opts.json) io.stdout("this helmd has no restart method; waiting here until no thread runs…\n");
-		let quietSince: number | undefined;
-		let last = "";
-		for (;;) {
-			const client = await connectCli(io, { ensure: false });
-			let status: StatusResult;
-			try {
-				status = await client.request("status", {});
-			} finally {
-				await client.close();
-			}
-			const busy = status.counts.running + status.counts.waiting;
-			const line = busy > 0 ? `${status.counts.running} running, ${status.counts.waiting} waiting` : "";
-			if (line && line !== last && !opts.json) io.stdout(`  ${line}\n`);
-			last = line;
-			if (busy > 0) quietSince = undefined;
-			else {
-				quietSince ??= Date.now();
-				if (Date.now() - quietSince >= quietMs) break;
-			}
-			await sleep(1000);
-		}
-	}
-	await daemonStop(io, { json: false, timeoutSeconds: opts.timeoutSeconds });
-	return daemonStart(io, { json: opts.json });
 }
 
 export async function daemonStatus(io: CliIO, opts: { json: boolean }): Promise<number> {

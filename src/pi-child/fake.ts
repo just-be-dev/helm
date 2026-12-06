@@ -16,6 +16,9 @@
  */
 
 import type { ModelRef } from "../protocol/model.ts";
+import { ENV } from "../protocol/env.ts";
+import { helmPaths } from "../store/paths.ts";
+import { threadPaused } from "../store/thread-pause.ts";
 import { emptyRunUsage } from "./rpc-child.ts";
 import type {
 	DialogAnswer,
@@ -54,6 +57,12 @@ export interface FakeReplySpec {
 	usage?: Partial<RunUsage>;
 	/** Ask a dialog before replying; the child's dialog handler answers it. */
 	dialog?: PiDialogRequest;
+	/**
+	 * Model steps with a tool call before the reply, each taking the reply's latency. After each,
+	 * the run stops (aborted) when the thread's record holds a pause, as Helm's extension does at
+	 * Pi's `turn_end` (`src/extension/pause-gate`).
+	 */
+	toolSteps?: number;
 }
 
 export type FakeReply = string | FakeReplySpec;
@@ -74,6 +83,8 @@ export class FakePiWorld {
 	delayMs: number;
 	/** Context size per session file, answered by `get_session_stats` (tests of idle compaction). */
 	readonly contextTokens = new Map<string, number>();
+	/** Tool steps finished, per session file (`FakeReplySpec.toolSteps`). */
+	readonly toolSteps = new Map<string, number>();
 	/** Pi commands other than the common ones that children received (`compact`). */
 	readonly commands: Array<{ sessionFile: string; type: string }> = [];
 	/** How long a `compact` command takes. */
@@ -304,6 +315,20 @@ export class FakePiChild implements PiChild {
 		}
 	}
 
+	/** The pause gate of Helm's extension: the thread's record holds a pause. */
+	private pausedHere(): boolean {
+		const env = this.options.env ?? {};
+		const home = env[ENV.home];
+		const agentId = env[ENV.agentId];
+		const threadId = env[ENV.threadId];
+		return (
+			home !== undefined &&
+			agentId !== undefined &&
+			threadId !== undefined &&
+			threadPaused(helmPaths(home, env), agentId, threadId)
+		);
+	}
+
 	private assertReady(): void {
 		if (this._status !== "ready") throw new Error(`pi child is not running (${this._status})`);
 	}
@@ -342,6 +367,21 @@ export class FakePiChild implements PiChild {
 					: { cancelled: true };
 				this.emit({ type: "dialog", request: reply.dialog, answer });
 			}
+			let paused = false;
+			for (let step = 0; step < (reply.toolSteps ?? 0); step++) {
+				await this.sleep(reply.delayMs ?? this.world.delayMs);
+				if (this.aborted || this._status !== "ready") break;
+				assistantMessages++;
+				history.push({ role: "assistant", text: `(tool step ${step + 1})` });
+				const file = this.options.sessionFile;
+				this.world.toolSteps.set(file, (this.world.toolSteps.get(file) ?? 0) + 1);
+				if (this.pausedHere()) {
+					paused = true;
+					this.aborted = true;
+					break;
+				}
+			}
+			if (paused || this.aborted || this._status !== "ready") break;
 			await this.sleep(reply.delayMs ?? this.world.delayMs);
 			if (this.aborted || this._status !== "ready") break;
 			assistantMessages++;

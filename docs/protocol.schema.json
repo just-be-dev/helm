@@ -91,6 +91,9 @@
 						"type": "string"
 					}
 				},
+				"pausing": {
+					"type": "number"
+				},
 				"mode": {
 					"$ref": "#/$defs/RestartMode"
 				},
@@ -166,6 +169,12 @@
 				},
 				"pendingRestart": {
 					"$ref": "#/$defs/PendingRestart"
+				},
+				"resuming": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				},
 				"liveReload": {
 					"type": "object",
@@ -268,8 +277,35 @@
 				"interrupted",
 				"error",
 				"stopped",
-				"archived"
+				"archived",
+				"paused"
 			]
+		},
+		"PauseReason": {
+			"type": "string",
+			"enum": [
+				"restart",
+				"user"
+			]
+		},
+		"ThreadPause": {
+			"type": "object",
+			"properties": {
+				"reason": {
+					"$ref": "#/$defs/PauseReason"
+				},
+				"since": {
+					"type": "string"
+				},
+				"midRun": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"reason",
+				"since"
+			],
+			"additionalProperties": true
 		},
 		"ThreadUsage": {
 			"type": "object",
@@ -361,6 +397,9 @@
 				},
 				"heldBy": {
 					"type": "string"
+				},
+				"pause": {
+					"$ref": "#/$defs/ThreadPause"
 				},
 				"pausedForRestart": {
 					"type": "string"
@@ -1026,6 +1065,12 @@
 						"pendingRestart": {
 							"$ref": "#/$defs/PendingRestart"
 						},
+						"resuming": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
 						"liveReload": {
 							"type": "object",
 							"properties": {
@@ -1531,18 +1576,6 @@
 					],
 					"additionalProperties": true
 				},
-				"daemon": {
-					"type": "object",
-					"properties": {
-						"restartGraceMinutes": {
-							"type": "number"
-						}
-					},
-					"required": [
-						"restartGraceMinutes"
-					],
-					"additionalProperties": true
-				},
 				"dev": {
 					"type": "object",
 					"properties": {
@@ -1554,12 +1587,6 @@
 						},
 						"settleSeconds": {
 							"type": "number"
-						},
-						"quietSeconds": {
-							"type": "number"
-						},
-						"restartMode": {
-							"$ref": "#/$defs/RestartMode"
 						},
 						"appInstall": {
 							"type": "boolean"
@@ -1575,8 +1602,6 @@
 						"liveReload",
 						"branch",
 						"settleSeconds",
-						"quietSeconds",
-						"restartMode",
 						"appInstall",
 						"appInstallCommand",
 						"installCommand"
@@ -1595,7 +1620,6 @@
 				"recentWork",
 				"projects",
 				"cloudflare",
-				"daemon",
 				"dev"
 			],
 			"additionalProperties": true
@@ -2711,6 +2735,33 @@
 			},
 			"required": [
 				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadPauseParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"all": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ThreadPauseResult": {
+			"type": "object",
+			"properties": {
+				"threads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Thread"
+					}
+				}
+			},
+			"required": [
+				"threads"
 			],
 			"additionalProperties": true
 		},
@@ -9773,6 +9824,38 @@
 					],
 					"additionalProperties": true
 				},
+				"thread.pause": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadPauseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadPauseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"thread.resume": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadPauseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadPauseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.archive": {
 					"type": "object",
 					"properties": {
@@ -11218,6 +11301,8 @@
 				"thread.read",
 				"thread.send",
 				"thread.stop",
+				"thread.pause",
+				"thread.resume",
 				"thread.archive",
 				"thread.release",
 				"thread.reclaim",
@@ -11782,6 +11867,9 @@
 						"paused",
 						"resumed"
 					]
+				},
+				"pause": {
+					"$ref": "#/$defs/ThreadPause"
 				},
 				"networkWait": {
 					"type": "string",
@@ -13322,15 +13410,6 @@
 					},
 					"additionalProperties": true
 				},
-				"daemon": {
-					"type": "object",
-					"properties": {
-						"restartGraceMinutes": {
-							"type": "number"
-						}
-					},
-					"additionalProperties": true
-				},
 				"dev": {
 					"type": "object",
 					"properties": {
@@ -13342,12 +13421,6 @@
 						},
 						"settleSeconds": {
 							"type": "number"
-						},
-						"quietSeconds": {
-							"type": "number"
-						},
-						"restartMode": {
-							"$ref": "#/$defs/RestartMode"
 						},
 						"appInstall": {
 							"type": "boolean"

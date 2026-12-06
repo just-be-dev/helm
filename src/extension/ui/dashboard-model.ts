@@ -25,15 +25,19 @@ const STATE_LOOK: Record<ThreadState, StateLook> = {
 	idle: { marker: "○", tone: "muted", label: "idle" },
 	stopped: { marker: "■", tone: "muted", label: "stopped" },
 	archived: { marker: "·", tone: "dim", label: "archived" },
+	paused: { marker: "‖", tone: "muted", label: "paused" },
 };
 
 /** How a thread's state reads, including the queued and held sub-states. */
 export function threadLook(
 	thread: Pick<Thread, "state" | "queuedSince" | "heldBy"> &
-		Partial<Pick<Thread, "pausedForRestart" | "waitingForNetwork">>,
+		Partial<Pick<Thread, "pausedForRestart" | "pause" | "waitingForNetwork">>,
 ): StateLook {
 	const base = STATE_LOOK[thread.state] ?? { marker: "?", tone: "muted", label: String(thread.state) };
 	if (thread.heldBy) return { marker: "⇄", tone: "warning", label: "held" };
+	if (thread.state === "paused" && thread.pause?.reason === "restart")
+		return { marker: "‖", tone: "muted", label: "paused for restart" };
+	if (thread.state === "running" && thread.pause) return { marker: "‖", tone: "accent", label: "pausing" };
 	if (thread.state === "interrupted" && thread.pausedForRestart)
 		return { marker: "‖", tone: "muted", label: "paused for restart" };
 	if (thread.state === "interrupted" && thread.waitingForNetwork)
@@ -83,9 +87,10 @@ const THREAD_ORDER: Record<ThreadState, number> = {
 	error: 1,
 	interrupted: 2,
 	running: 3,
-	idle: 4,
-	stopped: 5,
-	archived: 6,
+	paused: 4,
+	idle: 5,
+	stopped: 6,
+	archived: 7,
 };
 
 function agentThreadOf(c: AgentDigest, threads: Thread[]): Thread | undefined {

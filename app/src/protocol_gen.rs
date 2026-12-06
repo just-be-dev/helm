@@ -392,6 +392,7 @@ pub struct DaemonInfo {
     pub home: String,
     pub socket: String,
     pub pending_restart: Option<PendingRestart>,
+    pub resuming: Vec<String>,
     pub live_reload: Option<LiveReloadInfo>,
     pub network: Option<NetworkStatus>,
 }
@@ -406,6 +407,7 @@ pub struct DaemonStatus {
     pub home: String,
     pub socket: String,
     pub pending_restart: Option<PendingRestart>,
+    pub resuming: Vec<String>,
     pub live_reload: Option<LiveReloadInfo>,
     pub network: Option<NetworkStatus>,
     pub uptime_seconds: f64,
@@ -739,6 +741,7 @@ pub struct PendingRestart {
     pub reason: String,
     pub since: String,
     pub waiting_for: Vec<String>,
+    pub pausing: Option<f64>,
     pub mode: Option<String>,
     pub phase: Option<String>,
     pub at: Option<String>,
@@ -1187,6 +1190,7 @@ pub struct Thread {
     pub error: Option<String>,
     pub queued_since: Option<String>,
     pub held_by: Option<String>,
+    pub pause: Option<ThreadPause>,
     pub paused_for_restart: Option<String>,
     pub resumed_after_restart: Option<String>,
     pub waiting_for_network: Option<String>,
@@ -1234,6 +1238,15 @@ pub struct ThreadModelPrice {
     pub output: f64,
     pub cache_read: Option<f64>,
     pub cache_write: Option<f64>,
+}
+
+/// `ThreadPause`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadPause {
+    pub reason: String,
+    pub since: String,
+    pub mid_run: bool,
 }
 
 /// `ThreadReadResult`.

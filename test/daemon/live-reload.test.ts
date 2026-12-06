@@ -64,14 +64,13 @@ describe("live reload: config", () => {
 		assert.equal(DEFAULT_CONFIG.dev.branch, "main");
 		assert.match(DEFAULT_CONFIG.dev.installCommand, /--no-save/);
 		const { config, warnings } = resolveConfig({
-			dev: { liveReload: false, branch: "trunk", settleSeconds: 1, quietSeconds: "x", appInstall: false, bogus: 1 },
+			dev: { liveReload: false, branch: "trunk", settleSeconds: "x", appInstall: false, bogus: 1 },
 		});
 		assert.equal(config.dev.liveReload, false);
 		assert.equal(config.dev.branch, "trunk");
-		assert.equal(config.dev.settleSeconds, 1);
-		assert.equal(config.dev.quietSeconds, DEFAULT_CONFIG.dev.quietSeconds);
+		assert.equal(config.dev.settleSeconds, DEFAULT_CONFIG.dev.settleSeconds);
 		assert.equal(config.dev.appInstall, false);
-		assert.ok(warnings.some((w) => w.includes("dev.quietSeconds")));
+		assert.ok(warnings.some((w) => w.includes("dev.settleSeconds")));
 		assert.ok(warnings.some((w) => w.includes("dev.bogus")));
 		assert.equal(resolveConfig({ dev: { liveReload: "no" } }).config.dev.liveReload, true);
 	});
@@ -289,11 +288,9 @@ describe("live reload: applying changes in helmd", () => {
 		assert.deepEqual(pending.parts, { daemon: true, extension: true, app: true, deps: true });
 		assert.deepEqual(pending.waitingFor, ["board-agent"]);
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-agent");
-		// dev.restartMode "drain" (default): new turns wait, running ones get the grace period.
-		assert.equal(d.ctx.lifecycle.pendingRestart()?.mode, "drain");
-		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "draining");
-		assert.ok(d.ctx.lifecycle.pendingRestart()?.deadline);
-		assert.match(pending.text, /new turns wait/);
+		// Running threads pause at their next step boundary; new turns wait.
+		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "pausing");
+		assert.match(pending.text, /pause at their next step; they resume after it/);
 		assert.equal(d.restartRequested, false);
 		busy = [];
 		await d.closed;
@@ -325,17 +322,6 @@ describe("live reload: applying changes in helmd", () => {
 		await d.closed;
 		assert.equal(d.restartRequested, true);
 		assert.deepEqual(commands, []);
-	});
-
-	it("waits for idle instead with dev.restartMode idle", async () => {
-		const d = await boot({ restartMode: "idle" });
-		d.ctx.lifecycle.addBusyCheck("test", () => ["board-agent"]);
-		commit(root, { "src/daemon/server.ts": "export const x = 9;\n" });
-		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
-		assert.match(pending.text, /once nothing runs/);
-		assert.equal(d.ctx.lifecycle.pendingRestart()?.mode, "idle");
-		assert.equal(d.ctx.lifecycle.pendingRestart()?.deadline, undefined);
-		assert.ok(d.ctx.lifecycle.cancelRestart());
 	});
 
 	it("only recycles Pi processes when only extension code changed, and skips the app when only it is untouched", async () => {
@@ -372,15 +358,14 @@ describe("live reload: applying changes in helmd", () => {
 
 	it("does nothing while dev.liveReload is off (read at each change), during a merge, or on another branch", async () => {
 		const d = await boot({ liveReload: false });
+		// Hold the restart (a busy thread) so it can be cancelled below.
+		d.ctx.lifecycle.addBusyCheck("test", () => ["board-agent"]);
 		commit(root, { "src/daemon/server.ts": "export const x = 5;\n" });
 		await waitFor(() => d.ctx.info.liveReload?.commit === git(root, "rev-parse", "HEAD"));
 		assert.deepEqual(reloads(), []);
 
 		// Switched on again without a restart.
-		writeFileSync(
-			join(home, "config.json"),
-			JSON.stringify({ dev: { settleSeconds: 0.05, quietSeconds: 60, restartMode: "idle" } }),
-		);
+		writeFileSync(join(home, "config.json"), JSON.stringify({ dev: { settleSeconds: 0.05 } }));
 		git(root, "checkout", "-q", "-b", "feature");
 		commit(root, { "src/daemon/server.ts": "export const x = 6;\n" });
 		git(root, "checkout", "-q", "main");

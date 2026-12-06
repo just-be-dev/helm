@@ -30,8 +30,10 @@ export interface Delivery {
 	/** Images that go with the text (references into the attachment store; DESIGN.md "Images"). */
 	images?: ImageRef[];
 	time: string;
-	/** helm's note that resumes a thread a draining restart paused: the run it starts is marked `resumedAfterRestart`. */
+	/** helm's note that resumes a thread helmd's restart paused: the run it starts is marked `resumedAfterRestart`. */
 	resume?: true;
+	/** helm's note that resumes a thread the user paused mid-run (`thread.resume`). */
+	unpause?: true;
 	/** helm's note that resumes a thread whose run stopped on a network error (docs/DESIGN.md "Offline"). */
 	network?: true;
 	/** helm's note that retries a run that stopped on a held credential-store lock. */

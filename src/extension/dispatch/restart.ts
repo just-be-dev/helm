@@ -1,7 +1,7 @@
 /**
  * A pending helmd restart in the terminal Dispatch (docs/guide.md "Restarting helmd"): a footer line
- * such as `helmd restarting in 3m (draining 2 threads)` while one is scheduled, waiting or draining,
- * refreshed every 30 seconds so the countdown moves. The notices in the thread come from
+ * such as `Restarting helmd: pausing 2 threads` while one pauses threads, or `helmd restart
+ * scheduled in 3m`, refreshed every 30 seconds so a scheduled one counts down. The notices in the thread come from
  * `interpretEvent` (events.ts); this is only the footer.
  */
 
@@ -27,19 +27,16 @@ function things(n: number): string {
 	return `${n} thread${n === 1 ? "" : "s"}`;
 }
 
-/** One short line on a pending restart: "helmd restarting in 3m (draining 2 threads)". */
+/** One short line on a pending restart: "Restarting helmd: pausing 2 threads". */
 export function restartStatusText(p: PendingRestart, now: number): string {
 	const n = p.waitingFor.length;
 	switch (p.phase) {
 		case "scheduled":
 			return `helmd restart scheduled ${untilText(p.at, now)}`;
-		case "draining":
-			return n > 0
-				? `helmd restarting ${untilText(p.deadline, now)} (draining ${things(n)})`
-				: "helmd restarting now (drained)";
 		case "pausing":
-			return n > 0 ? `helmd restarting: pausing ${things(n)} at a tool boundary` : "helmd restarting now";
+			return n > 0 ? `Restarting helmd: pausing ${things(n)}` : "Restarting helmd";
 		default:
+			// A helmd from before first-class pauses (`waiting`, `draining`).
 			return n > 0 ? `helmd restarts once idle (waiting for ${things(n)})` : "helmd restarts once idle";
 	}
 }

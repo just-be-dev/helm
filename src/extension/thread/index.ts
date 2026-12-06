@@ -23,6 +23,7 @@ import { LEGACY_THREADS_MD, THREADS_MD } from "../../store/migrate-agents.ts";
 import { loadSelf } from "../agent/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerPauseGate } from "../pause-gate/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
 	buildThreadPrompt,
@@ -41,6 +42,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	for (const tool of threadTools(toolContext)) pi.registerTool(tool);
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
+	// A paused thread stops at its next step boundary.
+	registerPauseGate(pi, helm);
 	registerCompaction(pi, helm, { role: "thread" });
 
 	const excludedSkills = threadExcludedSkills(helm);

@@ -64,6 +64,8 @@ export async function boot(
 		clientRole?: "dispatch" | "cli";
 		/** helmd's clock. Pass a `ManualClock` so timeouts fire only when the test advances it. */
 		clock?: Clock;
+		/** A restart's safety timeouts. */
+		restartTimeouts?: { pauseMs?: number; stopMs?: number };
 	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));
@@ -89,6 +91,7 @@ export async function boot(
 		disposeTimeoutMs: 5000,
 		...(options.network ? { network: options.network } : {}),
 		...(options.clock ? { clock: options.clock } : {}),
+		...(options.restartTimeouts ? { restartTimeouts: options.restartTimeouts } : {}),
 	});
 	if (!parts) throw new Error("supervisor did not start");
 	const ready = parts;

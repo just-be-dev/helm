@@ -81,9 +81,14 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  * - `running`: a run is in progress (from the prompt until Pi's `agent_settled`).
  * - `needs_input`: the thread asked its agent (`thread.ask`); `Thread.needs` says what.
  *   A message to it starts a run and clears `needs`.
+ * - `paused`: paused (`Thread.pause` says why): its run stopped at a step boundary, after the model
+ *   step and tool calls in flight finished, or it had no run when the user paused it. Messages to
+ *   it wait (`waiting`) and go out on `thread.resume`, which continues a stopped run with a
+ *   `[helm]` note. helmd pauses every running thread for its own restart (`pause.reason`
+ *   `restart`) and resumes those by itself after it; a user pause (`user`) lasts until
+ *   `thread.resume`, restarts included. Not a failure and not idle: its agent is not told.
  * - `interrupted`: it was `running` when helmd stopped; its agent is told. A message resumes it.
- *   Also a thread a draining restart paused (`Thread.pausedForRestart` set): it resumes by itself
- *   after the restart, and its agent is not told. Also a thread whose run failed on a network
+ *   Also a thread whose run failed on a network
  *   error (`Thread.waitingForNetwork` set): helmd resumes it once the network is back, with a
  *   `[helm]` note, and its agent is not told about the failed attempt.
  * - `error`: the last run failed (provider error after retries, or the child crashed);
@@ -101,6 +106,7 @@ export const ThreadState = Schema.Literals([
 	"error",
 	"stopped",
 	"archived",
+	"paused",
 ]).annotate({ identifier: "ThreadState" });
 export type ThreadState = typeof ThreadState.Type;
 export const THREAD_STATES: readonly ThreadState[] = [
@@ -111,7 +117,25 @@ export const THREAD_STATES: readonly ThreadState[] = [
 	"error",
 	"stopped",
 	"archived",
+	"paused",
 ];
+
+/** Why a thread is paused: helmd's own restart (resumed by itself after it) or the user (until `thread.resume`). */
+export const PauseReason = Schema.Literals(["restart", "user"]).annotate({ identifier: "PauseReason" });
+export type PauseReason = typeof PauseReason.Type;
+
+/**
+ * A pause (`Thread.pause`). Set from the moment the pause is asked for: while the run still
+ * finishes its step the thread stays `running` ("pausing"), then it is `paused`.
+ */
+export const ThreadPause = MutableStruct({
+	reason: PauseReason,
+	/** ISO time the pause was asked for. */
+	since: Schema.String,
+	/** A run was stopped at a step boundary: the resume continues it (a `[helm]` note). */
+	midRun: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "ThreadPause" });
+export interface ThreadPause extends Schema.Schema.Type<typeof ThreadPause> {}
 
 export const AgentState = Schema.Literals(["active", "archived"]).annotate({ identifier: "AgentState" });
 export type AgentState = typeof AgentState.Type;
@@ -255,9 +279,11 @@ export const Thread = MutableStruct({
 	 * helmd starts no child for the thread until `thread.reclaim`; deliveries wait (`waiting`).
 	 */
 	heldBy: Schema.optionalKey(Schema.String),
+	/** Paused, or pausing (state still `running` until the run reaches its step boundary). Deliveries wait. */
+	pause: Schema.optionalKey(ThreadPause),
 	/**
-	 * ISO time a draining restart paused the thread's run at a tool boundary (state `interrupted`).
-	 * The next helmd resumes it with a `[helm]` note and clears this.
+	 * Deprecated: a helmd before first-class pauses set this (state `interrupted`) for a thread its
+	 * draining restart paused; the next helmd resumes such a thread and clears it. Not written any more.
 	 */
 	pausedForRestart: Schema.optionalKey(Schema.String),
 	/** ISO time the thread's latest run began as the resume after such a pause; cleared when another run starts. */

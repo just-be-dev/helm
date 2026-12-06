@@ -83,10 +83,11 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		ctx.setRuntimeStats(() => supervisor.stats());
 		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
 		const offRecycle = ctx.lifecycle.addRecycler((reason) => supervisor.recycle(reason));
-		const offDrain = ctx.lifecycle.addDrainer({
-			begin: () => supervisor.beginDrain(),
+		const offPause = ctx.lifecycle.addPauser({
 			pause: () => supervisor.pauseForRestart(),
-			end: () => supervisor.endDrain(),
+			stop: () => supervisor.stopForRestart(),
+			resume: () => supervisor.cancelRestartPause(),
+			resuming: () => [...supervisor.resuming],
 		});
 
 		// Plugins run before helmd marks interrupted threads; `daemon.started` comes after that
@@ -109,7 +110,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			offCommands();
 			offBusy();
 			offRecycle();
-			offDrain();
+			offPause();
 			offChildren();
 			offActivity();
 			offLeftovers();

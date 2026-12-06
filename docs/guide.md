@@ -839,7 +839,8 @@ Plain git works too (`git worktree list`, `git worktree remove <path>`, `git bra
 | `idle` | No run in progress; a message starts one. Also the state after an idle stop. If a turn is waiting for a free slot, `helm threads` shows `idle (queued)`. |
 | `running` | A run is in progress. |
 | `needs_input` | The thread asked its agent something (`ask_agent`). A message starts a run and clears it. |
-| `interrupted` | It was running when `helmd` stopped; its agent is told on restart. A message resumes it. Shown as `paused for restart` when a [draining restart](#restarting-helmd) paused it: then it resumes by itself after the restart and its agent is not told. Shown as `waiting for network` when its run failed on a network error: see [When the network is down](#when-the-network-is-down). |
+| `paused` | Paused after a step: by you (`helm thread pause`, the app's Pause) or by a [helmd restart](#restarting-helmd) (shown `paused for restart`). Messages to it wait and go out when it resumes; its agent is not told. A restart's pause ends by itself after the restart; yours ends with `helm thread resume` or the app's Resume. Neither idle nor failed. |
+| `interrupted` | It was running when `helmd` stopped; its agent is told on restart. A message resumes it. Shown as `waiting for network` when its run failed on a network error: see [When the network is down](#when-the-network-is-down). |
 | `error` | The last run failed (a provider error after Pi's retries, a crash, a timeout). Shown with `✗`. A message starts a new run. |
 | `stopped` | The run was aborted, or the session was handed to `helm open` (shown `stopped (held)`). |
 | `archived` | Finished; hidden from lists; messages are rejected. |
@@ -1254,11 +1255,11 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
-  helm daemon restart [--drain | --when-idle] [--at <+10m|14:30|ISO>] [--cancel]
-                                restart helmd on the code on disk (now: running turns are cut
-                                short). --drain: no new turns, running ones finish or pause after
-                                daemon.restartGraceMinutes and resume after it. --when-idle: once
-                                nothing runs. --at: later (draining unless --when-idle).
+  helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
+                                restart helmd on the code on disk: running threads pause after
+                                their current step, helmd restarts, and they resume. --at: later
+  helm thread pause|resume <thread> | --all
+                                pause a thread after its current step / resume it
   helm routing report           how the one-call router (router.mode shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm network retry [thread]   offline? check the network now and resume what waits for it
@@ -1283,7 +1284,7 @@ model calls), so replies and costs are placeholders.
 | `helm agents [--all]` | Each agent: id and alias, purpose, headline, thread counts, and its settings (model and thinking, thread models, max thread). |
 | `helm agent set <agent> …` | Change an agent's settings; see [Per-agent model, thinking and limits](#per-agent-model-thinking-and-limits). Checks models with `pi --list-models` first. `--profile` moves it to another profile. |
 | `helm profile …` | Profiles, the accounts agents run on; see [Profiles](#profiles-which-account-a-agent-runs-on). |
-| `helm threads [agent] [--state s,…] [--all]` | Threads, agent threads included. States: `idle`, `running`, `needs_input`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes an agent, not a thread id. |
+| `helm threads [agent] [--state s,…] [--all]` | Threads, agent threads included. States: `idle`, `running`, `needs_input`, `paused`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes an agent, not a thread id. |
 | `helm tasks [agent] [--all]` / `helm task <id>` | Tasks grouped by phase (needs attention, running, ready, blocked, and with `--all` done and cancelled), with what each waits on; one task in full (brief, blocked by, blocks, its thread). Task ids are thread ids: `helm-34` is a task and its thread. |
 | `helm send <agent> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the agent's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
 | `helm worktrees [agent] [--remove] [--all]` | Thread worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
@@ -1291,6 +1292,8 @@ model calls), so replies and costs are placeholders.
 | `helm daemon start` | Starts `helmd` if it isn't running. It resumes what was interrupted: interrupted threads report to their agents, interrupted agents are told to continue (each at most twice in a row without finishing a run), waiting messages are delivered. |
 | `helm daemon stop [--force] [--timeout s]` | Asks `helmd` to shut down and waits (default 30 s). `--force` gives children 1 s instead of 5 s to exit. It stays stopped, also with a Dispatch open, until `helm daemon start` or `helm`. |
 | `helm daemon status` | Running or not. Exit code 3 when not running. |
+| `helm daemon restart [--at …] [--cancel]` | See [Restarting helmd](#restarting-helmd). |
+| `helm thread pause\|resume <thread> \| --all` | Pauses a thread after its current step (a running one finishes its model step and tool calls first), or resumes it where it stopped. `--all`: every running thread / every paused thread. See [Restarting helmd](#restarting-helmd). |
 | `helm daemon logs [-n N] [-f]` | Tail `run/helmd.log` (50 lines by default); `-f` follows until Ctrl+C. |
 | `helm network retry [thread] [--json]` | While `helmd` is offline: check the network now and, if it is back, resume the threads waiting for it (all, or just `thread`) at once. Exit 1 when still offline. See [When the network is down](#when-the-network-is-down). |
 | `helm doctor [--json]` | Checks; exit 1 if any check is `✗`. Changes nothing and does not start `helmd`. |
@@ -1436,7 +1439,6 @@ that `pi --list-models` doesn't list with `✗`.
     "liveReload": true,
     "branch": "main",
     "settleSeconds": 5,
-    "quietSeconds": 10,
     "appInstall": true,
     "appInstallCommand": "mise run app:install",
     "installCommand": "npm install --no-save --no-audit --no-fund"
@@ -1494,12 +1496,9 @@ that `pi --list-models` doesn't list with `✗`.
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
 | `dev.branch` | `main` | The branch live reload follows. While the checkout is on another branch, nothing happens. |
 | `dev.settleSeconds` | `5` | A new commit must stay put this long (no further commits, no merge or rebase in progress) before it applies. |
-| `dev.quietSeconds` | `10` | A when-idle `helmd` restart waits until nothing has run for this long. |
-| `dev.restartMode` | `drain` | How live reload restarts `helmd` on new code: `drain` ([Restarting helmd](#restarting-helmd): new turns wait, running ones get `daemon.restartGraceMinutes`, then pause and resume after it) or `idle` (wait until nothing runs, however long that takes). |
 | `cloudflare.oauth.clientId` | `""` | The Client ID of your Cloudflare OAuth client, for `helm cloudflare login` ([Cloudflare login](#cloudflare-login-instead-of-an-api-key)). `HELM_CLOUDFLARE_CLIENT_ID` overrides it. |
 | `cloudflare.oauth.redirectUri` | `http://localhost:8971/oauth/callback` | The loopback redirect URL registered on that client. Must be `http://localhost`, `127.0.0.1` or `[::1]` with a port. |
 | `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "ai.write", "offline_access"]` | The scopes the login asks for. |
-| `daemon.restartGraceMinutes` | `5` | How long a [draining restart](#restarting-helmd) lets running turns finish before it pauses them. `0` pauses at once. |
 | `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists, and only by the `helmd` on `~/.helm` and its default socket: the installer relaunches the app with `helmd`'s environment, so a `helmd` on another `HELM_HOME` would take the app over). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
 | `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
@@ -2345,55 +2344,55 @@ You don't have to wait for the next check:
 
 `helmd` loads its code when it starts, so new code (a merge, a `git pull`, an upgrade) goes live
 with a restart. [Live reload](#live-reload) does it by itself; `helm daemon restart` does it by
-hand. There are three kinds:
+hand. Either way a restart is **pause all, restart, resume**:
 
-| Command | What happens to running turns |
-| --- | --- |
-| `helm daemon restart` | Restarts now. Running turns are cut short, as with stop and start: they come back `interrupted` and their agents are told. |
-| `helm daemon restart --drain` | **Drains.** No new turn starts: messages from you, thread sends, reports and schedules wait on disk. Running turns get `daemon.restartGraceMinutes` (default 5) to finish; whatever still runs then is paused at a tool boundary. `helmd` restarts as soon as nothing runs, and the paused threads resume on the new `helmd`. The command returns at once. |
-| `helm daemon restart --when-idle` | Waits until nothing has run for `dev.quietSeconds`, however long that takes; nothing is held back meanwhile. |
+1. No new turn starts: messages from you, thread sends, reports and schedules wait on disk.
+2. Every running thread pauses after its current step: the model call and the tool calls it made
+   finish and get their results, and the next model call does not start. Nothing is cut in half and
+   no work is lost. A thread that is compacting finishes that first.
+3. Once nothing runs, `helmd` restarts. There is no grace period or countdown: it waits only for
+   each thread to reach the end of its step.
+4. The new `helmd` resumes every thread the restart paused, on the same Pi session, with
+   `[helm] helmd restarted while you were working; your turn was paused after a step for it.
+   Continue where you left off.` followed by whatever waited for it. Its state then reads
+   `running (resumed after restart)`. Its agent hears nothing: a pause is not a thread report.
+
+If a thread has not reached the end of its step 90 s after the restart began (a tool call that
+takes minutes), Helm stops it the way Pi's Escape does. Pi passes its abort signal to a running
+`bash`, so a long build or test run ends early, and the model sees that in the tool result when it
+resumes. The thread still resumes after the restart. If something is still busy 30 s after that (a
+Pi process that does not answer, the hosted Dispatch in a long turn), `helmd` restarts anyway, and
+whatever was cut short then comes back `interrupted`, as with `helm daemon stop` and start.
 
 `--at <time>` schedules a restart instead: `+10m`, `+1h30m`, `14:30` (the next time the clock
-shows it) or an ISO time. At that time it starts draining (or waiting, with `--when-idle`). A
-scheduled restart is kept in `run/restart.json`, so it still happens when `helmd` crashed or was
-stopped and started again before then. `--cancel` drops a pending or scheduled restart; a drain
-that is cancelled starts what waited and resumes threads it had paused. A second request joins
-the first: a drain wins over when-idle, an earlier `--at` wins, and the grace period keeps its
-deadline.
+shows it) or an ISO time. Nothing pauses until then. A scheduled restart is kept in
+`run/restart.json`, so it still happens when `helmd` crashed or was stopped and started again
+before then. `--cancel` drops a pending or scheduled restart; the threads it already paused resume
+at once. A second request joins the first, and the earlier `--at` wins. `--drain` and
+`--when-idle` are still accepted and do nothing.
 
-**What a draining thread sees.** A turn that is running keeps going and still takes your
-`!queue` and `!steer` messages; an `!interrupt` is steered into it instead (an interrupt would
-start a new turn). When the grace period ends, Helm takes back the messages queued into the turn
-and aborts it the way Pi's Escape does: the agent stops after the tool call that runs now returns,
-so no file write is cut in half by Helm. (Pi does pass its abort signal to a running `bash`
-command, which ends a long build or test run early; the model sees that in the tool result when it
-resumes.) A thread that is compacting is left to finish first; compaction counts as running. The
-thread shows `paused for restart` (state `interrupted`) and its agent hears nothing: the pause is
-not a thread report. When the new `helmd` starts, each paused thread gets, on the same Pi session,
-`[helm] helmd restarted while you were working; your turn was paused between tool calls for it.
-Continue where you left off.`, followed by whatever waited for it; its state then reads `running
-(resumed after restart)`. Messages that waited for idle threads are delivered once, as after any
-restart.
+**Pausing a thread yourself.** `helm thread pause <thread>` (or `--all`, or Pause in the app's
+thread view) pauses a thread the same way: a running one finishes its step first. Messages sent to
+it wait and are delivered when you resume it with `helm thread resume <thread>` (or Resume in the
+app). A restart leaves your pauses alone: the thread is still paused afterwards.
 
-**What you see.** The terminal Dispatch shows one quiet line when a restart is scheduled, starts
-draining and starts pausing, and a footer such as `helmd restarting in 3m (draining 2 threads)`
-that counts down; after the restart, `helmd restarted; 1 thread(s) paused for it resume now
-(board-4).`. The app shows the same footer line under the sidebar's counts, and threads read
-`paused for restart` or `running (resumed after restart)`. `helm daemon status` prints the phase,
-the deadline and what it waits for:
+**What you see.** The terminal Dispatch shows a quiet line when a restart is scheduled and when it
+starts pausing, and the footer reads `Restarting helmd: pausing 2 threads`. After the restart it
+says `helmd restarted; 1 thread(s) paused for it resume now (board-4).`. The app shows the same
+footer line under the sidebar's counts, then `Restarting helmd: resuming 2 threads` until their
+runs start again. Paused threads have a `paused` badge in the running strip, the agent's thread
+list and the thread view. `helm daemon status` prints the phase and what it waits for:
 
 ```text
-restart draining since 2026-03-02T10:00:00.000Z: helm daemon restart; no new turns start; waiting for board-agent, board-4; running turns pause in 3m (2026-03-02T10:05:00.000Z)
+restart pausing 2 running (board-agent, board-4) at the next step boundary: helm daemon restart
 ```
 
-If something is still busy 2 minutes after the pause (a Pi process that does not answer, the
-hosted Dispatch in a long turn), `helmd` restarts anyway, and whatever was cut short then comes
-back `interrupted` as with a plain restart. A restart that fails to come back loses nothing: the
-messages wait on disk (`agents/<agent>/pending/<thread>.json`), and the next `helmd` that
-starts delivers them and resumes the paused threads.
+A restart that fails to come back loses nothing: the messages wait on disk
+(`agents/<agent>/pending/<thread>.json`), the pause is in each thread's `thread.json`, and the next
+`helmd` that starts delivers the messages and resumes the paused threads.
 
-A `helmd` from before draining restarts (the one you restart onto this code) does a when-idle
-restart for `--drain` and refuses `--at`; restart it once with `--when-idle`.
+A `helmd` from before first-class pauses (the one you restart onto this code) does a draining
+restart for `helm daemon restart`; the threads it paused resume on this code all the same.
 
 ## Live reload
 
@@ -2402,7 +2401,7 @@ doctor` shows `extension …/src/extension/index.ts`), a new commit on `main` of
 picked up by everything that is running, with no steps of yours: a merge of a thread branch, your
 own commit, a `git pull`. You turn it on once:
 
-1. Restart `helmd` on code that has live reload: `helm daemon restart --when-idle`. (A `helmd`
+1. Restart `helmd` on code that has live reload: `helm daemon restart`. (A `helmd`
    from before it has no restart method; the command then waits in your terminal until no thread
    runs, and stops and starts it.)
 2. Install the app once more so it can relaunch itself: `mise run app:install`.
@@ -2431,7 +2430,7 @@ fresh process), and docs nothing. In order:
 | `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Dispatch and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
 | extension code | The terminal Dispatch runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Agent and thread Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Dispatch `helmd` hosts for the app does the same. |
 | `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Dispatch show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
-| helmd's code | `helmd` restarts **draining** ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running turns get `daemon.restartGraceMinutes` (5) to finish, and those still running then pause at a tool boundary and resume after the restart. So the thread whose merge triggered the reload usually finishes its turn first, and a system where some thread always runs still restarts within minutes. With `dev.restartMode: "idle"` it waits instead until no thread has a turn running or waiting for a slot, the hosted Dispatch is not busy, and that has lasted `dev.quietSeconds`. Either way it shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Dispatch, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
+| helmd's code | `helmd` restarts ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running threads pause after their current step, and they resume after the restart. So the thread whose merge triggered the reload only finishes its step first, and a system where some thread always runs still restarts within seconds. It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Dispatch, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
 
@@ -2456,10 +2455,8 @@ Settings fields are not saved (they hold the relaunch instead).
 
 - A failed `npm install` or app build: the old code (or app) keeps running, a warning appears in
   Dispatch and the app, and the next commit tries again.
-- With `dev.restartMode: "idle"`, a thread that never goes idle holds a `helmd` restart back;
-  `helm daemon status` names it, and `helm daemon restart` (plain) forces it, `--drain` drains it.
-- A turn that starts in the instant between the idle check and the shutdown (idle mode) is
-  interrupted like any restart, and its agent is told.
+- A tool call that runs for minutes holds the restart back for at most 90 s; then it is stopped
+  and its thread resumes after the restart (see [Restarting helmd](#restarting-helmd)).
 - Uncommitted edits in the checkout are not watched; the code on disk is what loads at the next
   restart anyway.
 - History rewritten under `helmd` (a reset, a force-pull): when the diff cannot be computed,

@@ -178,30 +178,27 @@ describe("dispatch events", () => {
 
 	it("shows a pending restart once per phase, and the threads it resumed", () => {
 		const s = stateWithBoard();
-		const t0 = Date.parse(time);
 		const pending = {
 			reason: "new code",
 			since: time,
 			waitingFor: ["board-agent", "board-3"],
-			mode: "drain" as const,
-			phase: "draining" as const,
-			deadline: new Date(t0 + 3 * 60_000).toISOString(),
+			phase: "pausing" as const,
 		};
 		const draining = interpretEvent(
-			{ type: "daemon.restart", seq: ++seq, time, phase: "draining", reason: "new code", pending },
+			{ type: "daemon.restart", seq: ++seq, time, phase: "pausing", reason: "new code", pending },
 			s,
 		);
 		assert.equal(draining.length, 1);
 		assert.match(
 			draining[0]?.type === "notice" ? draining[0].details.text : "",
-			/^helmd restarting in 3m \(draining 2 threads\)/,
+			/^Restarting helmd: pausing 2 threads/,
 		);
 		const again = interpretEvent(
 			{
 				type: "daemon.restart",
 				seq: ++seq,
 				time,
-				phase: "draining",
+				phase: "pausing",
 				reason: "new code",
 				pending: { ...pending, waitingFor: ["board-3"] },
 			},

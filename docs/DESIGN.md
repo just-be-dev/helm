@@ -1339,41 +1339,61 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   on disk so the next start marks them `interrupted`. Each child gets 5 s after stdin closes
   before it is signalled; with `shutdown { force: true }` (`helm daemon stop --force`) 1 s, and
   each plugin disposer at most 5 s. Neither waits for running turns to finish.
-- **Draining restarts** (`src/daemon/lifecycle.ts`, the supervisor's `beginDrain`/`pauseForRestart`/
-  `endDrain`). `daemon.restart { drain }` (`helm daemon restart --drain`, and live reload by
-  default) restarts helmd without waiting for every thread to be idle, and without losing turns.
-  The timeline, as `status.daemon.pendingRestart.phase` and the `daemon.restart` event show it:
-  1. `scheduled` (only with `at`): a timer; the schedule is kept in `run/restart.json` so a crashed
-     or restarted helmd schedules it again (one whose time has passed is dropped: that start did it).
-  2. `draining`, until `deadline` = start + `daemon.restartGraceMinutes` (5): the lifecycle tells its
-     drainers to `begin`. The supervisor starts no new turn: every delivery that would start one
-     (user, thread send, report wake, schedule, slot grant, reclaim) waits in the thread's inbox on
-     disk (`pending/<thread>.json`), turns waiting for a slot give it up, idle compaction does not
-     start. Running turns go on and still take `queue`/`steer` messages; an `interrupt` becomes a
-     `steer` (it would start a new turn). helmd restarts as soon as the busy checks are empty (no
-     quiet period: nothing new can start).
-  3. `pausing`, from the deadline: drainers `pause`. Each run still going is aborted with reason
-     `restart`: `clear_queue` takes back what was queued into it (to the front of the inbox), then
-     Pi's `abort`, which ends the agent loop once the current tool call returns (Pi hands its abort
-     signal to tools, so a running `bash` is killed; a write is not cut in half). A thread that is
-     compacting (`compaction_start` … `compaction_end` from Pi; busy, like a run) is paused once its
-     compaction ends. The run ends without a report and without an agent reply; the thread goes
-     to `interrupted` with `pausedForRestart` (`thread.state { restart: "paused" }`), and keeps the
-     user message ids it answers (`runUserIds`). Still busy `PAUSE_TIMEOUT_MS` (2 min) later, helmd
-     restarts anyway (what is cut short then is an ordinary interruption).
-  4. The restart: shutdown as above (no stopped marker), successor on the same socket. On
-     `daemon.started { resumed }` the supervisor puts a resume note (`RESUME_AFTER_RESTART_NOTE`,
-     a `system` delivery marked `resume`) at the front of each paused thread's inbox, followed by
-     its deferred and waiting messages, and starts it on its session; the run sets
-     `resumedAfterRestart` (`thread.state { restart: "resumed" }`). Paused threads are not in
-     `interrupted`: no thread report, no agent wake, and the restart-wake limit is untouched.
-  `daemon.restart { cancel }` while draining or pausing tells drainers to `end`: paused threads
-  resume at once (with a note that says the restart was cancelled) and waiting messages go out. A
-  plain `daemon.restart` supersedes a pending one without `end` (the shutdown stops the work; paused
-  threads resume on the next start). A second drain or when-idle request joins a pending one
-  (reasons add up, drain wins over idle, the earlier `at` wins, the deadline stays). A helmd from
-  before draining restarts ignores `drain` and `at`; the CLI sends `whenIdle` with them so it falls
-  back to a when-idle restart, and cancels it again for `at`.
+- **Pause** (`thread.pause` / `thread.resume`, `helm thread pause|resume <id>|--all`, the app's
+  Pause/Resume in the inspector). `Thread.pause { reason: "user" | "restart", since, midRun? }`
+  marks a paused thread; it is saved in `thread.json`, so it survives a helmd restart. Pausing an
+  idle thread makes it `paused` at once. Pausing a running thread sets `pause` and leaves the state
+  `running`: `clear_queue` takes back what was queued into the run (to the front of the inbox), and
+  the run goes on to its next **step boundary**. That boundary is Pi's `turn_end` event, seen by
+  Helm's extension in the child (`src/extension/pause-gate`): the model step and every tool call it
+  made have finished and been answered, and the next model call has not started. If the thread's
+  record holds a pause there, the gate calls `ctx.abort()`, so the session ends with no
+  unanswered tool_use and nothing to repair. (A turn without tool calls ends the run anyway; the
+  gate leaves it alone.) The supervisor then sets `paused` with `midRun: true`, sends no thread
+  report and no agent reply, and keeps the run's user message ids (`runUserIds`). While a thread is
+  paused nothing starts it: every delivery (user, thread send, report, schedule) waits in
+  `pending/<thread>.json`. `thread.resume` clears the pause (`idle`, or `needs_input`), and a
+  mid-run pause gets a note first in its inbox (`RESUME_AFTER_PAUSE_NOTE`, or
+  `RESUME_AFTER_RESTART_NOTE`), followed by everything that waited, all in one prompt on the same
+  session. Pi has no "continue without a message" in RPC mode, so the note is the nudge. A thread
+  still on its way to the boundary just goes on. A user pause takes over a restart pause, so the
+  restart does not resume it. `paused` is neither idle nor failed: the activity strip lists a
+  mid-run paused thread with `‖`, and `thread_list`, reports and the app show `paused`.
+- **Restarts** (`src/daemon/lifecycle.ts`; the supervisor's `pauseForRestart`/`stopForRestart`/
+  `cancelRestartPause`). Every `daemon.restart` (`helm daemon restart`, live reload) works the same
+  way: **pause all → restart → resume**. The timeline, as `status.daemon.pendingRestart.phase` and
+  the `daemon.restart` event show it:
+  1. `scheduled` (only with `at`, `helm daemon restart --at`): a timer. The schedule is kept in
+     `run/restart.json`, so a crashed or restarted helmd schedules it again (one whose time has
+     passed is dropped: that start did it). It stays because a scheduled restart still has to wait
+     somewhere; nothing is paused meanwhile.
+  2. `pausing`: the lifecycle tells its pausers to `pause`. The supervisor starts no new turn
+     (deliveries and turns waiting for a slot wait in the inbox on disk; idle compaction does not
+     start) and pauses every running thread with reason `restart`, as above. helmd restarts as
+     soon as the busy checks are empty (the supervisor names threads with a run in progress, the
+     Dispatch host names the hosted Dispatch while it runs or shows a dialog). There is no grace
+     period and no quiet period. A thread that is compacting (`compaction_start` …
+     `compaction_end`; busy, like a run) is paused once its compaction ends.
+  3. Safety timeout: still busy `PAUSE_TIMEOUT_MS` (90 s) after pausing began, the pausers `stop`.
+     The supervisor aborts each run that has not reached its boundary (Pi's `abort`, which waits for
+     the running tool call to return but passes its abort signal to it, so a long `bash` ends early).
+     The thread is still marked paused for the restart. If a tool_use is cut off, the tool-pairing
+     extension (`src/extension/tool-pairing`) repairs it. `STOP_TIMEOUT_MS` (30 s) later helmd
+     restarts anyway, and whatever was still cut short is an ordinary interruption.
+  4. The restart: shutdown as above (no stopped marker), and a successor on the same socket. On
+     startup the supervisor resumes every thread whose `pause.reason` is `restart` (and the
+     `pausedForRestart` threads of a helmd before first-class pauses). Threads the user paused stay
+     paused. Until each resumed thread's run starts it is listed in `status.daemon.resuming`, and
+     its run sets `resumedAfterRestart` (`thread.state { restart: "resumed" }`). Paused threads are
+     not `interrupted`: they get no thread report and no agent wake, and the restart-wake limit is
+     untouched.
+  `daemon.restart { cancel }` while pausing tells the pausers to `resume`: the threads the restart
+  paused resume at once (with `RESUME_AFTER_CANCELLED_RESTART_NOTE`) and waiting messages go out.
+  A second request joins a pending one (the reasons add up and the earlier `at` wins). `drain`,
+  `whenIdle` and `graceMinutes` in `daemon.restart`, `helm daemon restart --drain|--when-idle`, and
+  the config keys `daemon.restartGraceMinutes` and `dev.restartMode` are accepted and ignored. The
+  CLI still sends `drain`/`whenIdle`, so a helmd from before first-class pauses does a draining
+  restart.
 - **Deleting an agent** stops and archives all its threads, removes worktrees only with
   `removeWorktrees` (*WP8:* without `--force`: worktrees with modified or untracked files are
   kept and listed in the result's `keptWorktrees`), and moves the agent's directory to `~/.helm/deleted/<slug>-<time>/`.
@@ -1954,8 +1974,8 @@ CLI), `needsYou.history` (Dispatch, CLI, an agent for its own),
 *Live reload:* helmd follows the git checkout it runs from (`src/daemon/live-reload/`): a settled
 new commit on `dev.branch` installs dependencies, publishes `dev.reload` events (the terminal
 Dispatch `/reload`s itself, the app relaunches on its new binary), recycles idle Pi processes, and
-restarts helmd through `ctx.lifecycle`, draining by default (`dev.restartMode`; "Draining restarts"
-under Delivery). Plugins register busy checks, recyclers and drainers there. docs/guide.md "Live
+restarts helmd through `ctx.lifecycle`, which pauses running threads first ("Restarts" under
+Supervisor). Plugins register busy checks, recyclers and pausers there. docs/guide.md "Live
 reload" has the details.
 
 *Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): Dispatch and CLI
@@ -2084,9 +2104,9 @@ Events (also the lines of `events.jsonl`): `thread.state`, `thread.reply`, `agen
 some text, and `question` for open questions), `question.closed`, `agent.message`, `digest.changed` (with `resolved`, the `NeedsYouRecord`s of
 items the change took off the open list),
 `agent.changed`, `thread.created`, `thread.report`, `thread.archived`, `schedule.fired`,
-`daemon.started` (with the threads marked `interrupted`, and those a draining restart paused as
+`daemon.started` (with the threads marked `interrupted`, and those the restart paused as
 `resumed`), `daemon.stopping`, `daemon.restart` (a pending restart's `phase` and `pending`: scheduled,
-waiting, draining, pausing, cancelled, restarting), `settings.changed`
+pausing, cancelled, restarting; `waiting` and `draining` only from a helmd before first-class pauses), `settings.changed`
 (the classifier credentials changed; field names only), `work.changed` (a new recent-work
 summary). Each has `seq`,
 `time`, and, when it concerns one, `agentId` and `threadId`. `events.subscribe` returns

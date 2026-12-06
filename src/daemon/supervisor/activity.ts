@@ -460,6 +460,10 @@ export class ActivityTracker {
 		if (live) {
 			out.doing = t.doing;
 			out.doingSince = t.doingSince;
+		} else if (thread.state === "paused") {
+			// Stopped at a step boundary; the resume continues the run (docs/DESIGN.md "Pause").
+			out.doing = "paused";
+			out.doingSince = thread.pause?.since ?? thread.updatedAt;
 		} else if (thread.queuedSince) {
 			out.doing = "waiting for a free slot";
 			out.doingSince = thread.queuedSince;
@@ -477,11 +481,19 @@ export class ActivityTracker {
 		return out;
 	}
 
-	/** Threads that run or wait for a slot now, agents first, then by when they started. */
+	/**
+	 * Threads that run, wait for a slot, or are paused in the middle of a run, agents first, then by
+	 * when they started.
+	 */
 	snapshot(filter: { agentId?: string } = {}): ThreadActivity[] {
 		const threads = this.store
 			.listThreads(filter.agentId ? { agentId: filter.agentId } : {})
-			.filter((thread) => thread.state === "running" || thread.queuedSince !== undefined);
+			.filter(
+				(thread) =>
+					thread.state === "running" ||
+					thread.queuedSince !== undefined ||
+					(thread.state === "paused" && thread.pause?.midRun === true),
+			);
 		return threads
 			.map((thread) => this.view(thread, this.tracks.get(thread.id), ACTIVITY_RECENT_STEPS))
 			.sort(

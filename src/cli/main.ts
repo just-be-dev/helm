@@ -19,10 +19,11 @@
  *   helm profile list|new|edit|rm|login|default …
  *   helm worktrees [agent] [--remove] [--json]
  *   helm threads [agent] [--state s,…] [--all] [--json]
+ *   helm thread pause|resume <thread> | --all [--json]
  *   helm tasks [agent] [--all] [--json]
  *   helm task <id> [--json]
  *   helm open <thread>
- *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
+ *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--at T] [--cancel] [--json]
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
  *   helm browser install|uninstall|status [--json]
  *   helm network retry [thread] [--json]
@@ -57,6 +58,7 @@ import {
 	statusCommand,
 	taskCommand,
 	tasksCommand,
+	threadPauseCommand,
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
@@ -110,6 +112,9 @@ Usage:
                                 log it into a subscription with Pi's own login (default anthropic)
   helm profile default|rm <profile>
   helm threads [agent]          list threads [--state idle,running,…] [--all]
+  helm thread pause|resume <thread> | --all
+                                pause running threads after their current step (messages wait) /
+                                resume paused ones
   helm tasks [agent]            tasks by phase: needs attention, running, ready, blocked [--all: done too]
   helm task <id>                one task: brief, dependencies both ways, its thread
   helm worktrees [agent]        thread worktrees: merged? uncommitted changes? [--all]
@@ -117,11 +122,9 @@ Usage:
   helm open <thread>            take over a thread's session in an interactive pi
   helm review <thread>          a thread's guided review: the guide (author or flat), groups, state
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
-  helm daemon restart [--drain | --when-idle] [--at <+10m|14:30|ISO>] [--cancel]
-                                restart helmd on the code on disk (now: running turns are cut
-                                short). --drain: no new turns, running ones finish or pause after
-                                daemon.restartGraceMinutes and resume after it. --when-idle: once
-                                nothing runs. --at: later (draining unless --when-idle).
+  helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
+                                restart helmd on the code on disk: running threads pause at their
+                                next step, helmd restarts, they resume. --at: later.
   helm cloudflare login         log the Dispatch classifier in to Cloudflare (OAuth, instead of an API key)
        [--account id|name] [--client-id id] [--no-browser] [--timeout <seconds>]
   helm cloudflare status|logout the login and how the classifier authenticates / remove (and revoke) it
@@ -234,6 +237,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	],
 	profile: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
+	thread: ["all"],
 	tasks: ["all"],
 	task: [],
 	open: [],
@@ -370,7 +374,9 @@ function daemonCommand(
 		lines?: string | undefined;
 		follow?: boolean | undefined;
 		force?: boolean | undefined;
+		/** Hidden: accepted from older scripts and ignored. */
 		"when-idle"?: boolean | undefined;
+		/** Hidden: accepted from older scripts and ignored. */
 		drain?: boolean | undefined;
 		at?: string | undefined;
 		cancel?: boolean | undefined;
@@ -381,8 +387,6 @@ function daemonCommand(
 	if (action === "restart")
 		return daemonRestart(io, {
 			json,
-			whenIdle: values["when-idle"] === true,
-			drain: values.drain === true,
 			...(values.at !== undefined ? { at: parseRestartAt(values.at) } : {}),
 			cancel: values.cancel === true,
 			timeoutSeconds: positiveNumber(values.timeout, "--timeout", 60),
@@ -498,6 +502,12 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "threads":
 			expectArgs(rest, 1, "helm threads [agent] [--state s,…] [--all] [--json]");
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
+		case "thread": {
+			const [action, ref, ...extra] = rest;
+			if ((action !== "pause" && action !== "resume") || extra.length > 0 || (!ref && !all) || (ref && all))
+				throw new CliError("usage: helm thread pause|resume <thread> | --all [--json]");
+			return threadPauseCommand(io, action, ref, { json, all });
+		}
 		case "tasks":
 			expectArgs(rest, 1, "helm tasks [agent] [--all] [--json]");
 			return tasksCommand(io, rest[0], { json, all });

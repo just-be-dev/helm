@@ -221,8 +221,10 @@ export const DaemonInfo = MutableStruct({
 	startedAt: Schema.String,
 	home: Schema.String,
 	socket: Schema.String,
-	/** A restart waiting for helmd to be idle (`daemon.restart { whenIdle }`, live reload). */
+	/** A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). */
 	pendingRestart: Schema.optionalKey(PendingRestart),
+	/** Threads this helmd resumes after its restart paused them, until each has started again. */
+	resuming: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** Live reload: the checkout and commit helmd follows, when it is on (docs/guide.md "Live reload"). */
 	liveReload: Schema.optionalKey(
 		MutableStruct({
@@ -252,18 +254,19 @@ export const HelloResult = MutableStruct({
 }).annotate({ identifier: "HelloResult" });
 export interface HelloResult extends Schema.Schema.Type<typeof HelloResult> {}
 
+/**
+ * Restart helmd (docs/DESIGN.md "Restart"): pause every running thread at its next step boundary
+ * (no new turns start; messages wait on disk), restart once all are paused (or after a safety
+ * timeout, stopping the rest), and resume the threads the restart paused on the new helmd.
+ */
 export const DaemonRestartParams = MutableStruct({
-	/** Wait until no thread turn runs (and nothing has for `dev.quietSeconds`). Default false: restart now, interrupting running turns. */
+	/** Deprecated and ignored (a helmd before first-class pauses waited for idle). */
 	whenIdle: Schema.optionalKey(Schema.Boolean),
-	/**
-	 * Drain: start no new turns (messages wait on disk and are delivered after the restart), let
-	 * running turns finish for `graceMinutes`, then pause the rest at a tool boundary; they resume
-	 * on the new helmd. Wins over `whenIdle`.
-	 */
+	/** Deprecated and ignored (a helmd before first-class pauses drained). */
 	drain: Schema.optionalKey(Schema.Boolean),
-	/** ISO 8601: begin the restart then instead of now (with `drain`, or `whenIdle`; neither means `drain`). Survives a helmd crash. */
+	/** ISO 8601: begin the restart then instead of now. Survives a helmd crash. */
 	at: Schema.optionalKey(Schema.String),
-	/** Drain grace period; default `daemon.restartGraceMinutes`. */
+	/** Deprecated and ignored. */
 	graceMinutes: Schema.optionalKey(Schema.Finite),
 	/** Cancel a pending restart instead. */
 	cancel: Schema.optionalKey(Schema.Boolean),
@@ -273,7 +276,7 @@ export interface DaemonRestartParams extends Schema.Schema.Type<typeof DaemonRes
 export const DaemonRestartResult = MutableStruct({
 	/** helmd restarts now (it answers first). */
 	restarting: Schema.Boolean,
-	/** A restart waits (scheduled, for idle, or draining: `pendingRestart` in `status.daemon`). */
+	/** A restart waits (scheduled, or pausing threads: `pendingRestart` in `status.daemon`). */
 	pending: Schema.optionalKey(PendingRestart),
 	/** `cancel`: whether a pending restart was cancelled. */
 	cancelled: Schema.optionalKey(Schema.Boolean),
@@ -707,6 +710,21 @@ export const ThreadSendResult = MutableStruct({
 	delivery: DeliveryOutcome,
 }).annotate({ identifier: "ThreadSendResult" });
 export interface ThreadSendResult extends Schema.Schema.Type<typeof ThreadSendResult> {}
+
+/**
+ * `thread.pause` / `thread.resume`: one thread, or with `all` every thread that runs (pause) or
+ * is paused (resume): over all agents for the user, over its own threads for an agent.
+ */
+export const ThreadPauseParams = MutableStruct({
+	threadId: Schema.optionalKey(Schema.String),
+	all: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "ThreadPauseParams" });
+export interface ThreadPauseParams extends Schema.Schema.Type<typeof ThreadPauseParams> {}
+export const ThreadPauseResult = MutableStruct({
+	/** The threads as they are now: a running one stays `running` (with `pause`) until its step ends. */
+	threads: Schema.mutable(Schema.Array(Thread)),
+}).annotate({ identifier: "ThreadPauseResult" });
+export interface ThreadPauseResult extends Schema.Schema.Type<typeof ThreadPauseResult> {}
 
 export const ThreadStopParams = MutableStruct({
 	threadId: Schema.String,
@@ -1329,6 +1347,14 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadStopParams,
 		result: ThreadStopResult,
 	}),
+	"thread.pause": Schema.Struct({
+		params: ThreadPauseParams,
+		result: ThreadPauseResult,
+	}),
+	"thread.resume": Schema.Struct({
+		params: ThreadPauseParams,
+		result: ThreadPauseResult,
+	}),
 	"thread.archive": Schema.Struct({
 		params: ThreadArchiveParams,
 		result: ThreadArchiveResult,
@@ -1728,6 +1754,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.read": USER_AGENT,
 	"thread.send": USER_AGENT,
 	"thread.stop": USER_AGENT,
+	"thread.pause": USER_AGENT,
+	"thread.resume": USER_AGENT,
 	"thread.archive": USER_AGENT,
 	"thread.release": USER,
 	"thread.reclaim": USER,
