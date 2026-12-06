@@ -1633,6 +1633,11 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         b.build(k).key(format!("{key}-opt-{i}"))
     };
     let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
+    // A branch to review (`helm://review/<thread>`): the guided review first (`review.rs`).
+    if let Some(thread) = n.item.link.as_deref().and_then(crate::review::parse_link) {
+        let i2 = iid.clone();
+        acts = acts.child(crate::review::review_button(k, format!("{key}-review"), move |s: &mut App| s.open_review(&thread, Some(i2.clone()))));
+    }
     if expanded {
         let mut list = col().key(format!("{key}-options")).w_full().shrink().gap(6.0).pl(20.0).pr(8.0);
         for (i, o) in n.item.options.iter().enumerate().take(4) {

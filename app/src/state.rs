@@ -24,12 +24,17 @@ pub enum DigestTarget {
     Link(String),
     /// A `helm://artifact/…` link: the deliverable the item is about.
     Artifact(crate::artifacts::Target),
+    /// A `helm://review/<threadId>` link: the thread's guided review.
+    Review(String),
 }
 
 impl DigestTarget {
     /// An artifact link wins (it is what the item points at), then the thread, then a web link;
     /// only `http(s)` links open in the browser.
     pub fn of(item: &crate::protocol::DigestItem) -> Option<Self> {
+        if let Some(t) = item.link.as_deref().and_then(crate::review::parse_link) {
+            return Some(Self::Review(t));
+        }
         if let Some(t) = item.link.as_deref().and_then(crate::artifacts::parse_link) {
             return Some(Self::Artifact(t));
         }
@@ -183,6 +188,8 @@ pub struct App {
     pub lightbox: crate::lightbox::Lightbox,
     /// The artifact panel, output files and known artifacts (`artifacts.rs`).
     pub artifacts: crate::artifacts::Artifacts,
+    /// A thread's guided review, in the panel's place (`review.rs`).
+    pub review: Option<crate::review::Review>,
     /// Find in the artifact panel's document (`find.rs`).
     pub find: crate::find::Find,
     /// Run / Decline clicks on proposed commands in flight, and their errors (`command.rs`).
@@ -260,6 +267,7 @@ impl Default for App {
             viewing: None,
             lightbox: Default::default(),
             artifacts: Default::default(),
+            review: None,
             find: Default::default(),
             commands: Default::default(),
             terminals: Default::default(),
@@ -465,6 +473,9 @@ impl App {
         }
         if event.kind == "artifact.comment" {
             self.on_artifact_comment(event);
+        }
+        if event.kind == "review.changed" {
+            self.on_review_changed(event.thread_id.as_deref(), event.change.as_deref());
         }
         if event.kind == "artifact.decision" || event.kind == "artifact.plan" {
             self.on_artifact_decision(event);
@@ -792,6 +803,7 @@ impl App {
             self.tasks.sheet = None;
             self.thread = None;
             self.artifacts.panel = None;
+            self.review = None;
             self.inspector.set_open(false);
         }
         self.view = view;
@@ -834,6 +846,7 @@ impl App {
         let seek = entry.map(str::to_string);
         self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, seek, ..Default::default() });
         self.artifacts.panel = None;
+        self.review = None;
         self.inspector.set_open(true);
         self.load_thread(id);
     }
@@ -841,6 +854,7 @@ impl App {
     pub fn close_thread(&mut self) {
         self.thread = None;
         self.artifacts.panel = None;
+        self.review = None;
         self.inspector.set_open(false);
     }
 
@@ -1189,6 +1203,7 @@ impl App {
         match target {
             DigestTarget::Thread(id) => self.open_thread(id),
             DigestTarget::Artifact(t) => self.open_artifact(t.clone()),
+            DigestTarget::Review(t) => self.open_review(t, None),
             DigestTarget::Link(url) => {
                 if !cfg!(test) {
                     let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();

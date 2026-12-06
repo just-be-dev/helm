@@ -182,7 +182,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 /// Below this window width an open thread replaces the other panes.
-const NARROW: f32 = 760.0;
+pub(crate) const NARROW: f32 = 760.0;
 
 fn agent_name(s: &App, id: &str) -> String {
     s.status
@@ -739,6 +739,13 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .key("need-go-agent"),
     );
     actions = actions.children(crate::feed::link_action(s, k, "need-link", item.link.as_deref()));
+    if let Some(rt) = item.link.as_deref().and_then(crate::review::parse_link) {
+        let iid = item.id.clone();
+        actions = actions.child(crate::review::review_button(k, "need-review", move |s: &mut App| {
+            s.close_need();
+            s.open_review(&rt, Some(iid.clone()));
+        }));
+    }
     if let Some(source) = item.source.clone() {
         let cid3 = panel.agent_id.clone();
         actions = actions.child(
@@ -1691,6 +1698,10 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
         if let Some(l) = crate::feed::link_action(s, k, format!("agent-need-link-{}", item.id), item.link.as_deref()) {
             line = line.hover_group().child(crate::feed::header_actions(format!("agent-need-icons-{}", item.id)).child(l));
         }
+        if !answered && let Some(tid) = item.link.as_deref().and_then(crate::review::parse_link) {
+            let (iid, key) = (item.id.clone(), format!("agent-need-review-{}", item.id));
+            line = line.child(crate::review::review_button(k, key, move |s: &mut App| s.open_review(&tid, Some(iid.clone()))));
+        }
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
         } else {
@@ -1736,6 +1747,7 @@ fn digest_list(s: &App, k: &Kit, agent_id: &str, title: &str, items: &[crate::pr
                 let title = s.artifacts.known(t).map_or_else(|| t.id.clone(), |a| a.title.clone());
                 (format!("Open artifact {title}"), "artifact".to_string())
             }
+            DigestTarget::Review(tid) => (format!("Review {}", s.thread_name(agent_id, tid)), "review".to_string()),
         };
         line = line
             .role("button")
@@ -1800,12 +1812,22 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     if let Some(kind) = &t.kind {
         meta.push(kind.clone());
     }
-    c.child(text(meta.join(" · ")).font(k.ty.small.mono()).color(k.c.text_faint).truncate())
+    let meta = text(meta.join(" · ")).font(k.ty.small.mono()).color(k.c.text_faint).truncate();
+    // A finished branch can be reviewed from its row (guided review, `review.rs`).
+    if t.worktree.is_some() && t.role == "thread" && t.state != "running" {
+        let rid = t.id.clone();
+        let review = crate::review::review_button(k, format!("thread-review-{}", t.id), move |s: &mut App| s.open_review(&rid, None));
+        return c.child(row().w_full().gap(8.0).center_y().child(meta.grow(1.0).shrink()).child(review));
+    }
+    c.child(meta)
 }
 
 // ---------------------------------------------------------------- inspector
 
 fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
+    if let Some(r) = &s.review {
+        return crate::review::panel(s, k, r);
+    }
     if let Some(p) = &s.artifacts.panel {
         return crate::artifacts::panel(s, k, cx, p);
     }
@@ -1843,6 +1865,13 @@ fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
                 .build(k)
                 .key("thread-network-retry"),
         );
+    }
+    if let Some(t) = thread
+        && t.worktree.is_some()
+        && t.role == "thread"
+    {
+        let id = t.id.clone();
+        head = head.child(crate::review::review_button(k, "thread-review", move |s: &mut App| s.open_review(&id, None)));
     }
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
