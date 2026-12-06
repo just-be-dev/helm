@@ -762,11 +762,19 @@ after 24 hours.
 ```console
 $ helm agent show board --effective        # the merged list: each server, on/off, and which layer set it
 $ helm agent mcp board --disable linear    # also --enable, --inherit (drop its own setting), --only a,b|all, --reset
+$ helm mcp                                 # the Helm-wide list: each server, on/off, which agents differ
+$ helm mcp --disable sesh                  # for every agent; also --enable, --inherit sesh (back to your mcp.json), --reset
 ```
 
-Only you change these (the CLI or the app): agents and threads cannot. The agent's settings page
-in the app lists the servers with an **Inherit / On / Off** choice each. A change restarts the
-agent's and its threads' Pi before their next run. Project servers (`.pi/mcp.json`) still load
+Only you change these (the CLI, the app, or `settings.mcp` / `agent.mcp`): agents and threads
+cannot. In the app, **Settings → MCP servers (all agents)** edits the Helm-wide layer and the
+agent's settings page edits its own; both show a summary ("15 servers · 10 on · 3 overridden")
+that opens into one row per server, enabled ones first, then by name, with a filter past eight
+servers. A row's switch shows the server's effective state; flipping it sets the server in that
+layer ("set here" / "set for all agents", with ↺ to drop the setting again), and hovering a row
+says where its state comes from. The Helm-wide list also says how many agents set a server
+differently. "Reset all" drops the layer. A change restarts the affected threads' Pi before their
+next run (every thread for a Helm-wide change; Dispatch from its next start). Project servers (`.pi/mcp.json`) still load
 only in trusted projects: Helm's children run Pi in RPC mode, where an untrusted project's
 servers are skipped, and thread worktrees under `~/.helm/worktrees` are outside a trusted
 `~/Code`. `helm open`, `helm dispatch` and the Dispatch host use the same directories.

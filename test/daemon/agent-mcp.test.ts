@@ -124,6 +124,40 @@ describe("agent.mcp", () => {
 		assert.equal(daemon?.ctx.store.getAgent(a.agent.id)?.pi, undefined);
 	});
 
+	it("settings.mcp reads and edits the Helm-wide layer in config.json, names overriding agents", async () => {
+		const cli = await connect();
+		const a = await cli.request("agent.create", { name: "Alpha", purpose: "p" });
+		await cli.request("agent.mcp", { agentId: a.agent.id, enable: ["sesh"] });
+		const read = await cli.request("settings.mcp", {});
+		const sesh = read.servers.find((s) => s.name === "sesh");
+		assert.equal(sesh?.agent, "off");
+		assert.equal(sesh?.enabled, false);
+		assert.deepEqual(sesh?.overriddenBy, ["Alpha"]);
+		assert.equal(read.servers.find((s) => s.name === "linear")?.agent, "inherit");
+		assert.deepEqual(read.mcp, { disable: ["sesh"] });
+
+		writeFileSync(
+			join(home, "config.json"),
+			JSON.stringify({ projects: { root: "/p" }, pi: { mcp: { disable: ["sesh"] } } }),
+		);
+		daemon?.ctx.reloadConfig();
+		const changed = await cli.request("settings.mcp", { inherit: ["sesh"], disable: ["linear"] });
+		assert.equal(changed.servers.find((s) => s.name === "linear")?.agent, "off");
+		assert.equal(changed.servers.find((s) => s.name === "sesh")?.enabled, true);
+		const file = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+		assert.deepEqual(file, { projects: { root: "/p" }, pi: { mcp: { disable: ["linear"] } } });
+
+		const reset = await cli.request("settings.mcp", { reset: true });
+		assert.equal(reset.mcp, undefined);
+		assert.deepEqual(JSON.parse(readFileSync(join(home, "config.json"), "utf8")), { projects: { root: "/p" } });
+
+		const asAgent = await connect("agent", a.agent.threadId);
+		await assert.rejects(
+			asAgent.request("settings.mcp", { disable: ["sesh"] }),
+			(e: HelmError) => e.code === ErrorCode.Forbidden,
+		);
+	});
+
 	it("helm agent mcp and helm agent show --effective", async () => {
 		const out: string[] = [];
 		const err: string[] = [];
@@ -145,5 +179,10 @@ describe("agent.mcp", () => {
 		assert.equal(await runCli(["agent", "show", "board", "--effective"], io), 0, err.join(""));
 		assert.match(out.join(""), /sesh\s+off\s+stdio\s+codemode\s+user, off by agent/);
 		assert.match(out.join(""), /its own pi\.mcp: \{"disable":\["linear","sesh"\]\}/);
+		out.length = 0;
+		assert.equal(await runCli(["mcp", "--enable", "sesh"], io), 0, err.join(""));
+		assert.match(out.join(""), /sesh\s+on\s+stdio\s+codemode\s+user, set by helm-wide/);
+		assert.match(out.join(""), /config\.json pi\.mcp: \{"enable":\["sesh"\]\}/);
+		assert.match(out.join(""), /sesh: set by agent Board/);
 	});
 });

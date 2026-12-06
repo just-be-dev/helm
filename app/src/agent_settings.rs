@@ -2,7 +2,8 @@
 //! and thinking level, and read-only facts. Everything here is what `helm agent set` changes,
 //! through `agent.update`; a change applies at once, and the page reloads from helmd's reply
 //! and `agent.changed` / `settings.changed` events. Its MCP servers (`helm agent mcp`) go
-//! through `agent.mcp`: each server inherits, or is on or off for this agent and its threads.
+//! through `agent.mcp` and the shared list in `mcp_list.rs`: each server inherits, or is set on or
+//! off for this agent and its threads.
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::model_picker::{ModelPicker, thinking_levels};
 use crate::profiles::credential_rows;
-use crate::protocol::{Agent, AgentMcpResult, EffectiveMcpServer, ModelRef, ModelsListResult};
+use crate::protocol::{Agent, AgentMcpResult, ModelRef, ModelsListResult};
 use crate::state::{App, View};
 
 pub const THINKING: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -34,10 +35,8 @@ pub struct AgentSettings {
     /// `agent.mcp` for the agent shown (`None` while loading), and whose it is.
     pub mcp: Option<Result<AgentMcpResult, String>>,
     pub mcp_for: String,
+    pub mcp_list: crate::mcp_list::McpListState,
 }
-
-/// The agent's own settings for MCP servers, as the toggle offers them.
-pub const MCP_SETTINGS: [(&str, &str); 3] = [("inherit", "Inherit"), ("on", "On"), ("off", "Off")];
 
 /// The `agent.mcp` params that set one server to `setting` ("inherit", "on" or "off").
 pub fn mcp_params(id: &str, server: &str, setting: &str) -> Value {
@@ -47,22 +46,6 @@ pub fn mcp_params(id: &str, server: &str, setting: &str) -> Value {
         _ => "inherit",
     };
     json!({ "agentId": id, key: [server] })
-}
-
-/// Where a server's state comes from, in words: "yours", "yours, off Helm-wide", "this agent's".
-pub fn mcp_source(s: &EffectiveMcpServer) -> String {
-    let who = |w: &str| match w {
-        "user" => "yours (~/.pi/agent)",
-        "helm" => "Helm-wide (config.json)",
-        _ => "this agent's",
-    };
-    let mut out = format!("{}, {}", s.transport, who(&s.from));
-    if let Some(by) = &s.changed_by
-        && by != "agent"
-    {
-        out.push_str(&format!("; {} {}", if s.enabled { "set" } else { "off" }, if by == "helm" { "Helm-wide" } else { "by you" }));
-    }
-    out
 }
 
 /// The `agent.rename` params for the name and alias fields; `None` when the name is blank or
@@ -427,66 +410,30 @@ fn profile_block(s: &App, k: &Kit, c: &Agent) -> El {
 }
 
 fn mcp_block(s: &App, k: &Kit, id: &str) -> El {
-    let mut b = col().key("agent-mcp").w_full().gap(6.0).child(label(k, "MCP servers"));
-    b = b.child(crate::ui::para(
-        text("What its Pi and its threads get: yours, then config.json's pi.mcp, then this agent's choice. Changes apply from their next run.")
-            .font(k.ty.small)
-            .color(k.c.text_faint),
-    ));
     let cs = &s.agent_settings;
+    let b = col().key("agent-mcp-section").w_full().gap(6.0).child(label(k, "MCP servers"));
     let result = match cs.mcp.as_ref().filter(|_| cs.mcp_for == id) {
         None => return b.child(crate::ui::line(text("Loading…").font(k.ty.small).color(k.c.text_muted))),
         Some(Err(e)) => return b.child(crate::ui::para(text(e.clone()).key("agent-mcp-error").font(k.ty.small).color(k.c.danger.icon))),
         Some(Ok(r)) => r,
     };
-    if result.servers.is_empty() {
-        b = b.child(crate::ui::line(text("No MCP servers.").font(k.ty.small).color(k.c.text_muted)));
-    }
-    let names: Vec<&str> = MCP_SETTINGS.iter().map(|(_, n)| *n).collect();
-    for server in &result.servers {
-        let dot = rune::el().size(7.0, 7.0).radius(3.5).fill(if server.enabled { k.c.success.icon } else { k.c.text_faint });
-        let selected = MCP_SETTINGS.iter().position(|(key, _)| *key == server.agent);
-        let (aid, name, current) = (id.to_string(), server.name.clone(), server.agent.clone());
-        let head = row()
-            .w_full()
-            .gap(8.0)
-            .center_y()
-            .child(dot)
-            .child(crate::ui::line(text(server.name.clone()).font(k.ty.small_medium).color(k.c.text_base)))
-            .child(col().grow(1.0).shrink().child(crate::ui::para(text(mcp_source(server)).font(k.ty.small).color(k.c.text_faint))));
-        // At most 240pt, narrower when the page is (it can be under 200pt next to the sidebar).
-        let pick = SegmentedControl::new(&names, selected)
-            .label(format!("{} for this agent", server.name))
-            .width(None)
-            .on_pick(move |s: &mut App, i, _| {
-                if let Some((key, _)) = MCP_SETTINGS.get(i)
-                    && *key != current
-                {
-                    s.set_agent_mcp(&aid, &name, key);
-                }
-            })
-            .build(k)
-            .key(format!("agent-mcp-{}-pick", server.name));
-        b = b.child(col().key(format!("agent-mcp-{}", server.name)).w_full().gap(4.0).child(head).child(col().w_full().max_w(240.0).child(pick)));
-    }
-    for w in &result.warnings {
-        b = b.child(crate::ui::para(text(w.clone()).font(k.ty.small).color(k.c.warning.icon)));
-    }
-    if result.agent.pi.as_ref().is_some_and(|p| p.mcp.is_some()) {
-        let rid = id.to_string();
-        b = b.child(
-            row().child(
-                Button::new("Reset to inherited")
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Small)
-                    .disabled(!s.connected())
-                    .on_press(move |s: &mut App| s.reset_agent_mcp(&rid))
-                    .build(k)
-                    .key("agent-mcp-reset"),
-            ),
-        );
-    }
-    b
+    let (aid, rid) = (id.to_string(), id.to_string());
+    b.child(crate::mcp_list::view(
+        crate::mcp_list::McpList {
+            key: "agent-mcp",
+            title: "Servers",
+            blurb: "Inherits your Pi servers and the all-agents settings. Changes apply from the next run.",
+            scope: crate::mcp_list::Scope::Agent,
+            servers: &result.servers,
+            warnings: &result.warnings,
+            state: &cs.mcp_list,
+            state_mut: |a: &mut App| &mut a.agent_settings.mcp_list,
+            enabled: s.connected(),
+            set: std::rc::Rc::new(move |a: &mut App, server: &str, setting: &str| a.set_agent_mcp(&aid, server, setting)),
+            reset_all: std::rc::Rc::new(move |a: &mut App| a.reset_agent_mcp(&rid)),
+        },
+        k,
+    ))
 }
 
 pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
@@ -766,7 +713,13 @@ mod tests {
     #[test]
     fn an_mcp_toggle_saves_through_agent_mcp() {
         let mut rt = loaded();
-        assert!(rt.find("agent-mcp-projects-pick").is_some(), "one row per server");
+        rt.update(|s, _| s.agent_settings.mcp_list.open = false);
+        settle(&mut rt);
+        assert!(rt.find("agent-mcp-summary").is_some(), "a collapsed summary first");
+        assert!(rt.find("agent-mcp-projects-switch").is_none());
+        rt.update(|s, _| s.agent_settings.mcp_list.open = true);
+        settle(&mut rt);
+        assert!(rt.find("agent-mcp-projects-switch").is_some(), "one row per server once open");
         rt.update(|s, _| s.set_agent_mcp("board", "projects", "off"));
         let mut reply = serde_json::to_value(json!({
             "agent": { "id": "board", "name": "Board" },
@@ -780,27 +733,11 @@ mod tests {
         let mcp = rt.state.agent_settings.mcp.as_ref().unwrap().as_ref().unwrap();
         assert_eq!(mcp.servers[0].agent, "off");
         assert!(rt.state.agent_settings.saved.as_deref().unwrap_or_default().starts_with("Saved"));
-        assert!(rt.find("agent-mcp-reset").is_some());
+        assert!(rt.find("agent-mcp-projects-reset").is_some(), "an overridden row has ↺");
+        assert!(rt.find("agent-mcp-projects-tag").is_some());
+        assert!(rt.find("agent-mcp-reset-all").is_some());
         assert_eq!(mcp_params("board", "x", "inherit"), json!({ "agentId": "board", "inherit": ["x"] }));
         assert_eq!(mcp_params("board", "x", "on"), json!({ "agentId": "board", "enable": ["x"] }));
-    }
-
-    #[test]
-    fn mcp_sources_are_said_in_words() {
-        let s = |from: &str, by: Option<&str>, enabled: bool| {
-            mcp_source(&EffectiveMcpServer {
-                name: "x".into(),
-                transport: "stdio".into(),
-                enabled,
-                from: from.into(),
-                changed_by: by.map(Into::into),
-                agent: "inherit".into(),
-                ..Default::default()
-            })
-        };
-        assert_eq!(s("user", None, true), "stdio, yours (~/.pi/agent)");
-        assert_eq!(s("user", Some("helm"), false), "stdio, yours (~/.pi/agent); off Helm-wide");
-        assert_eq!(s("agent", Some("agent"), true), "stdio, this agent's");
     }
 
     #[test]

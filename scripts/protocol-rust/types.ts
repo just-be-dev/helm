@@ -24,6 +24,7 @@ export const ROOTS: readonly string[] = [
 	"AgentListResult",
 	"AgentGetResult",
 	"AgentMcpResult",
+	"SettingsMcpResult",
 	"ThreadReadResult",
 	"ReplyQuestion",
 	// digests, needs-you items, commands

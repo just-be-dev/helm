@@ -635,6 +635,7 @@ pub struct EffectiveMcpServer {
     pub from: String,
     pub changed_by: Option<String>,
     pub agent: String,
+    pub overridden_by: Vec<String>,
 }
 
 /// `SubscriptionLimits.extraUsage`.
@@ -1107,6 +1108,16 @@ pub struct SettingsGetResult {
     pub auth_file: String,
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
+}
+
+/// `SettingsMcpResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsMcpResult {
+    pub mcp: Option<PiMcpConfig>,
+    pub servers: Vec<EffectiveMcpServer>,
+    pub base_dir: String,
+    pub warnings: Vec<String>,
 }
 
 /// `StatusResult`.

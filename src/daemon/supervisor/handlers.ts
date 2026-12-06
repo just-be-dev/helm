@@ -67,7 +67,8 @@ import { loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } from "../../store/pi-dirs.ts";
-import { editMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
+import { agentSetting, editMcpConfig, isEmptyMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
+import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -711,6 +712,57 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			servers: plan.servers,
 			baseDir: plan.baseDir,
 			...(plan.dir ? { agentDir: plan.dir } : {}),
+			warnings: plan.warnings,
+		};
+	});
+
+	reg.register("settings.mcp", (params) => {
+		const names = (value: unknown, what: string): string[] | undefined => {
+			if (value === undefined) return undefined;
+			if (!Array.isArray(value) || !value.every((n) => typeof n === "string" && n.trim()))
+				throw invalidParams(`${what} must be a list of server names`);
+			return value.map((n: string) => n.trim());
+		};
+		const edit: McpEdit = {};
+		if (params.reset === true) edit.reset = true;
+		const disable = names(params.disable, "disable");
+		const enable = names(params.enable, "enable");
+		const inherit = names(params.inherit, "inherit");
+		if (disable) edit.disable = disable;
+		if (enable) edit.enable = enable;
+		if (inherit) edit.inherit = inherit;
+		if (Object.keys(edit).length > 0) {
+			const current = ctx.config().pi.mcp;
+			const mcp = editMcpConfig(current, edit);
+			const before = JSON.stringify(isEmptyMcpConfig(current) ? null : current);
+			if (JSON.stringify(mcp ?? null) !== before) {
+				// Only `pi.mcp` changes; the rest of the user's config.json stays as written.
+				const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
+				const pi: Record<string, unknown> =
+					file.pi && typeof file.pi === "object" && !Array.isArray(file.pi) ? { ...(file.pi as object) } : {};
+				if (mcp) pi.mcp = mcp;
+				else delete pi.mcp;
+				const next: Record<string, unknown> = { ...file, pi };
+				if (Object.keys(pi).length === 0) delete next.pi;
+				writeJsonAtomic(ctx.paths.config, next);
+				ctx.reloadConfig();
+				ctx.log.info(`Helm-wide MCP servers ${before} -> ${JSON.stringify(mcp ?? null)}`);
+				// Every thread gets the new servers from its next run; Dispatch from its next start.
+				for (const t of store.listThreads({})) sup.restartBeforeNextRun(t.id);
+				collectPiDirs();
+			}
+		}
+		const helm = ctx.config().pi.mcp;
+		const plan = planChildPiDir(ctx.paths, dispatchPiInput(helm));
+		const agents = store.listAgents().filter((a) => a.state !== "archived");
+		const servers = plan.servers.map((s) => {
+			const overriddenBy = agents.filter((a) => agentSetting(a.pi?.mcp, s.name) !== "inherit").map((a) => a.name);
+			return { ...s, agent: agentSetting(helm, s.name), ...(overriddenBy.length ? { overriddenBy } : {}) };
+		});
+		return {
+			...(helm && !isEmptyMcpConfig(helm) ? { mcp: helm } : {}),
+			servers,
+			baseDir: plan.baseDir,
 			warnings: plan.warnings,
 		};
 	});

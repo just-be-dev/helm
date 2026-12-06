@@ -28,6 +28,7 @@ mod host;
 mod lightbox;
 mod links;
 mod markup;
+mod mcp_list;
 mod mention;
 mod menus;
 mod model_picker;
@@ -233,8 +234,10 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("no-network-checking", sample::no_network_checking),
     scene("no-network-retried", sample::no_network_retried),
     scene("settings", sample::settings),
+    scene("settings-mcp", sample::settings_mcp),
+    scene("agent-mcp-many", sample::agent_mcp_many).size(1100, 1500),
     scene("profiles", sample::profiles),
-    scene("agent-settings", sample::agent_settings),
+    scene("agent-settings", sample::agent_settings).size(1100, 1300),
     scene("agent-mcp", sample::agent_settings).size(1180, 2200),
     scene("agent-model-picker", sample::agent_model_picker),
     scene("agent-rename", sample::agent_rename),

@@ -1495,6 +1495,46 @@ pub fn agent_settings(s: &mut App) {
     s.agent_settings.models = Some(models());
     s.agent_settings.mcp_for = "board".into();
     s.agent_settings.mcp = Some(Ok(agent_mcp(c)));
+    s.agent_settings.mcp_list.open = true;
+}
+
+/// An agent's MCP servers at scale: 15 servers, the filter field, a few set for this agent.
+pub fn agent_mcp_many(s: &mut App) {
+    agent_settings(s);
+    let c = s.agents["board"].agent.clone();
+    let mut result = agent_mcp(c);
+    let names = ["github", "slack", "notion", "figma", "postgres", "sentry", "cloudflare", "stripe", "vercel", "jira", "browser"];
+    for (i, name) in names.iter().enumerate() {
+        result.servers.push(
+            serde_json::from_value(serde_json::json!({
+                "name": name, "transport": if i % 3 == 0 { "stdio" } else { "http" }, "enabled": i % 4 != 1,
+                "from": "user", "agent": if i == 2 { "off" } else { "inherit" }
+            }))
+            .expect("sample server"),
+        );
+    }
+    s.agent_settings.mcp = Some(Ok(result));
+    s.agent_settings.saved = None;
+}
+
+/// Settings → MCP servers (all agents): sesh off for everyone, Linear on though off in mcp.json,
+/// and agents that differ.
+pub fn settings_mcp(s: &mut App) {
+    settings(s);
+    s.settings.saved = None;
+    s.settings.mcp = Some(Ok(serde_json::from_value(serde_json::json!({
+        "mcp": { "disable": ["sesh"], "enable": ["linear"] },
+        "servers": [
+            { "name": "sesh", "transport": "stdio", "enabled": false, "from": "user", "changedBy": "helm", "agent": "off", "overriddenBy": ["Board"] },
+            { "name": "linear", "transport": "http", "enabled": true, "from": "user", "changedBy": "helm", "agent": "on" },
+            { "name": "projects", "transport": "http", "enabled": true, "from": "user", "agent": "inherit", "overriddenBy": ["Board", "Shell"] },
+            { "name": "solidcraft", "transport": "stdio", "enabled": true, "from": "user", "agent": "inherit" },
+            { "name": "platform", "transport": "http", "enabled": false, "from": "user", "agent": "inherit" }
+        ],
+        "baseDir": "~/.pi/agent",
+        "warnings": []
+    })).expect("sample settings.mcp")));
+    s.settings.mcp_list.open = true;
 }
 
 /// `agent.mcp` for the Board: sesh off Helm-wide, Linear off for this agent, a docs server it added.

@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 use serde_json::{Map, Value, json};
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{ClassifierCandidateStatus, CredentialStatus, SettingsGetResult};
+use crate::protocol::{ClassifierCandidateStatus, CredentialStatus, SettingsGetResult, SettingsMcpResult};
 use crate::state::{App, View};
 
 /// A group of fields saved together.
@@ -61,6 +61,9 @@ pub struct Settings {
     /// Notice ids that existed when Test was pressed; the answer is the first new doctor notice.
     pub test_before: Option<HashSet<String>>,
     pub test_error: Option<String>,
+    /// `settings.mcp`: the Helm-wide MCP servers (`None` while loading).
+    pub mcp: Option<Result<SettingsMcpResult, String>>,
+    pub mcp_list: crate::mcp_list::McpListState,
 }
 
 impl Settings {
@@ -124,6 +127,7 @@ impl App {
     pub fn open_settings(&mut self) {
         self.select(View::Settings);
         self.load_settings();
+        self.call_settings_mcp(json!({}), None);
         self.load_profiles();
     }
 
@@ -162,6 +166,39 @@ impl App {
             self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
         self.settings.result = Some(result);
+    }
+
+    /// Set one server "on", "off" or "inherit" for every agent (config.json `pi.mcp`).
+    pub fn set_helm_mcp(&mut self, server: &str, setting: &str) {
+        let key = match setting {
+            "on" => "enable",
+            "off" => "disable",
+            _ => "inherit",
+        };
+        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Agents, threads and Dispatch get it from their next run."));
+    }
+
+    /// Drop the whole Helm-wide `pi.mcp`.
+    pub fn reset_helm_mcp(&mut self) {
+        self.call_settings_mcp(json!({ "reset": true }), Some("Reset: every server as in your mcp.json."));
+    }
+
+    fn call_settings_mcp(&mut self, params: Value, saved: Option<&'static str>) {
+        if saved.is_some() {
+            self.settings.error = None;
+            self.settings.saved = None;
+        }
+        self.settings_call("settings.mcp", params, move |s, _, reply| match reply.map(serde_json::from_value::<SettingsMcpResult>) {
+            Ok(Ok(result)) => {
+                s.settings.mcp = Some(Ok(result));
+                if let Some(saved) = saved {
+                    s.settings.saved = Some(saved.into());
+                }
+            }
+            Ok(Err(e)) => s.settings.mcp = Some(Err(e.to_string())),
+            Err(e) if saved.is_some() => s.settings.error = Some(settings_error(&e)),
+            Err(e) => s.settings.mcp = Some(Err(e.message)),
+        });
     }
 
     /// Store the projects root typed into its field (empty removes the setting).
@@ -474,6 +511,34 @@ fn projects_root_view(s: &App, k: &Kit) -> El {
     )
 }
 
+fn mcp_view(s: &App, k: &Kit) -> El {
+    let mut c =
+        col().key("settings-mcp-section").w_full().gap(10.0).child(text("MCP servers (all agents)").font(k.ty.body_medium).color(k.c.text_strong));
+    let mut card = col().w_full().px(16.0).py(10.0).radius(10.0).fill(k.c.surface_raised_base).border(1.0, k.c.border_weak);
+    card = match &s.settings.mcp {
+        None => card.child(crate::ui::line(text("Loading…").font(k.ty.small).color(k.c.text_muted))),
+        Some(Err(e)) => card.child(crate::ui::para(text(e.clone()).key("settings-mcp-error").font(k.ty.small).color(k.c.danger.icon))),
+        Some(Ok(r)) => card.child(crate::mcp_list::view(
+            crate::mcp_list::McpList {
+                key: "settings-mcp",
+                title: "Servers",
+                blurb: "Applies to every agent, thread and Dispatch from their next run. An agent's own Tools settings can override this.",
+                scope: crate::mcp_list::Scope::AllAgents,
+                servers: &r.servers,
+                warnings: &r.warnings,
+                state: &s.settings.mcp_list,
+                state_mut: |a: &mut App| &mut a.settings.mcp_list,
+                enabled: s.connected(),
+                set: std::rc::Rc::new(|a: &mut App, server: &str, setting: &str| a.set_helm_mcp(server, setting)),
+                reset_all: std::rc::Rc::new(|a: &mut App| a.reset_helm_mcp()),
+            },
+            k,
+        )),
+    };
+    c = c.child(card);
+    c
+}
+
 pub fn settings_pane(s: &App, k: &Kit) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
@@ -488,6 +553,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
             .child(projects_root_view(s, k)),
     );
+    body = body.child(mcp_view(s, k));
     if let Some(archived) = crate::archive::settings_list(s, k) {
         body = body.child(archived);
     }

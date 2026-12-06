@@ -68,6 +68,8 @@ export const EffectiveMcpServer = MutableStruct({
 	changedBy: Schema.optionalKey(McpSource),
 	/** The agent's own setting for it (the app's inherited/on/off toggle). */
 	agent: McpAgentSetting,
+	/** `settings.mcp` only: the agents (by name) whose own `pi.mcp` turns it on or off. */
+	overriddenBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "EffectiveMcpServer" });
 export interface EffectiveMcpServer extends Schema.Schema.Type<typeof EffectiveMcpServer> {}
 

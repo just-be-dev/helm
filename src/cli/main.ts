@@ -49,6 +49,7 @@ import {
 	agentRecentCommand,
 	agentRenameCommand,
 	agentMcpCommand,
+	helmMcpCommand,
 	agentSetCommand,
 	agentShowCommand,
 	agentsCommand,
@@ -102,6 +103,9 @@ Usage:
   helm agent show <agent>       its settings [--effective: also the MCP servers its Pi gets, and from where]
   helm agent mcp <agent>        change its MCP servers (over yours and config.json's pi.mcp; its threads too):
        [--disable x,…] [--enable x,…] [--inherit x,…] (drop its own setting) [--only a,b|all] [--reset]
+  helm mcp                      the Helm-wide MCP servers (config.json pi.mcp; every agent, thread and
+                                Dispatch): [--disable x,…] [--enable x,…] [--inherit x,…] (back to your
+                                mcp.json) [--reset] (drop the whole layer)
   helm agent rename <agent> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
                                 name and alias still reach it [--alias a] (--alias "" removes it)
@@ -271,6 +275,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	worktrees: ["remove", "all"],
 	dispatch: [],
+	mcp: ["disable", "enable", "inherit", "reset"],
 	app: [],
 	browser: [],
 };
@@ -622,6 +627,15 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "daemon":
 			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");
 			return daemonCommand(io, rest[0], values, json);
+		case "mcp":
+			expectArgs(rest, 0, "helm mcp [--disable x,…] [--enable x,…] [--inherit x,…] [--reset] [--json]");
+			return helmMcpCommand(io, {
+				json,
+				disable: values.disable,
+				enable: values.enable,
+				inherit: values.inherit,
+				reset: values.reset === true,
+			});
 		case "app":
 			expectArgs(rest, 0, "helm app");
 			return appCommand(io);

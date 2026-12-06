@@ -132,7 +132,7 @@ import {
 	TranscriptItem,
 } from "./model.ts";
 import { NetworkStatus } from "./network.ts";
-import { EffectiveMcpServer } from "./pi-mcp.ts";
+import { EffectiveMcpServer, PiMcpConfig } from "./pi-mcp.ts";
 import {
 	ProfileChoiceBy,
 	ProfileCreateParams,
@@ -524,6 +524,36 @@ export const AgentMcpResult = MutableStruct({
 	warnings: Schema.mutable(Schema.Array(Schema.String)),
 }).annotate({ identifier: "AgentMcpResult" });
 export interface AgentMcpResult extends Schema.Schema.Type<typeof AgentMcpResult> {}
+
+/**
+ * The Helm-wide MCP servers (config.json `pi.mcp`, docs/guide.md "MCP servers per agent"): change
+ * that layer (user only; no change fields reads it) and return the list Dispatch and every agent
+ * start from: the user's `mcp.json` with the Helm-wide layer over it. In this result each server's
+ * `agent` field is the Helm-wide setting (inherit = as in the user's `mcp.json`), and
+ * `overriddenBy` names the agents whose own `pi.mcp` sets it. Changes apply to each thread from
+ * its next run (they restart) and to Dispatch from its next start.
+ */
+export const SettingsMcpParams = MutableStruct({
+	/** Drop the whole Helm-wide `pi.mcp` first. */
+	reset: Schema.optionalKey(Schema.Boolean),
+	/** Turn these off for every agent. */
+	disable: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Turn these on for every agent (also when the user's `mcp.json` turned them off). */
+	enable: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Drop the Helm-wide setting for these (back to the user's `mcp.json`). */
+	inherit: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "SettingsMcpParams" });
+export interface SettingsMcpParams extends Schema.Schema.Type<typeof SettingsMcpParams> {}
+export const SettingsMcpResult = MutableStruct({
+	/** The Helm-wide `pi.mcp` as now written (absent: none). */
+	mcp: Schema.optionalKey(PiMcpConfig),
+	/** The merged list, in the order Pi sees it. */
+	servers: Schema.mutable(Schema.Array(EffectiveMcpServer)),
+	/** Pi's own agent directory (`~/.pi/agent`) the layer starts from. */
+	baseDir: Schema.String,
+	warnings: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "SettingsMcpResult" });
+export interface SettingsMcpResult extends Schema.Schema.Type<typeof SettingsMcpResult> {}
 
 /**
  * The environment a Pi that the CLI starts itself needs (cli only): `PI_CODING_AGENT_DIR` of the
@@ -1363,6 +1393,10 @@ export const HelmMethods = Schema.Struct({
 		params: AgentMcpParams,
 		result: AgentMcpResult,
 	}),
+	"settings.mcp": Schema.Struct({
+		params: SettingsMcpParams,
+		result: SettingsMcpResult,
+	}),
 	"pi.env": Schema.Struct({
 		params: PiEnvParams,
 		result: PiEnvResult,
@@ -1804,6 +1838,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"agent.update": USER,
 	// The user changes an agent's MCP servers, never the agent itself (self-escalation).
 	"agent.mcp": USER,
+	"settings.mcp": USER,
 	"pi.env": ["cli"],
 	"agent.rename": USER,
 	"agent.archive": USER,

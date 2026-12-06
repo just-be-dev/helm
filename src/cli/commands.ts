@@ -19,6 +19,7 @@ import type {
 	AgentInfo,
 	AgentMcpParams,
 	AgentMcpResult,
+	SettingsMcpParams,
 	AgentSendResult,
 } from "../protocol/methods.ts";
 import { formatEffectiveMcp } from "../protocol/pi-mcp.ts";
@@ -547,6 +548,42 @@ export async function agentMcpCommand(
 	}
 	printEffectiveMcp(io, result);
 	io.stdout("Its threads (its own included) get these servers from their next run.\n");
+	return 0;
+}
+
+/** `helm mcp`: the Helm-wide MCP servers (config.json `pi.mcp`); with options, change them. */
+export async function helmMcpCommand(
+	io: CliIO,
+	opts: { json: boolean; disable?: string[]; enable?: string[]; inherit?: string[]; reset: boolean },
+): Promise<number> {
+	const list = (values: string[] | undefined): string[] | undefined => {
+		const names = (values ?? [])
+			.flatMap((v) => v.split(","))
+			.map((n) => n.trim())
+			.filter(Boolean);
+		return names.length > 0 ? names : undefined;
+	};
+	const params: SettingsMcpParams = {};
+	if (opts.reset) params.reset = true;
+	const disable = list(opts.disable);
+	const enable = list(opts.enable);
+	const inherit = list(opts.inherit);
+	if (disable) params.disable = disable;
+	if (enable) params.enable = enable;
+	if (inherit) params.inherit = inherit;
+	const changing = Object.keys(params).length > 0;
+	const result = await withClient(io, (client) => client.request("settings.mcp", params));
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	io.stdout("Helm-wide MCP servers (every agent, thread and Dispatch)\n");
+	for (const l of formatEffectiveMcp(result.servers)) io.stdout(`  ${l}\n`);
+	io.stdout(`  config.json pi.mcp: ${result.mcp ? JSON.stringify(result.mcp) : "none"}\n`);
+	for (const s of result.servers)
+		if (s.overriddenBy?.length) io.stdout(`  ${s.name}: set by agent ${s.overriddenBy.join(", ")}\n`);
+	for (const w of result.warnings) io.stdout(`  warning: ${w}\n`);
+	if (changing) io.stdout("Agents, threads and Dispatch get these servers from their next run.\n");
 	return 0;
 }
 

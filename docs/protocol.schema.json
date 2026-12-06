@@ -2323,6 +2323,12 @@
 				},
 				"agent": {
 					"$ref": "#/$defs/McpAgentSetting"
+				},
+				"overriddenBy": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [
@@ -2361,6 +2367,62 @@
 			},
 			"required": [
 				"agent",
+				"servers",
+				"baseDir",
+				"warnings"
+			],
+			"additionalProperties": true
+		},
+		"SettingsMcpParams": {
+			"type": "object",
+			"properties": {
+				"reset": {
+					"type": "boolean"
+				},
+				"disable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"enable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"inherit": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"SettingsMcpResult": {
+			"type": "object",
+			"properties": {
+				"mcp": {
+					"$ref": "#/$defs/PiMcpConfig"
+				},
+				"servers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/EffectiveMcpServer"
+					}
+				},
+				"baseDir": {
+					"type": "string"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
 				"servers",
 				"baseDir",
 				"warnings"
@@ -9918,6 +9980,22 @@
 					],
 					"additionalProperties": true
 				},
+				"settings.mcp": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsMcpParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsMcpResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"pi.env": {
 					"type": "object",
 					"properties": {
@@ -11562,6 +11640,7 @@
 				"agent.update",
 				"agent.rename",
 				"agent.mcp",
+				"settings.mcp",
 				"pi.env",
 				"agent.archive",
 				"agent.unarchive",
