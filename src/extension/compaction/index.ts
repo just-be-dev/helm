@@ -19,6 +19,7 @@ import {
 } from "../../protocol/config.ts";
 import type { HelmExtension } from "../context.ts";
 import { type BoundaryDraft, type CompactionContext, CompactionController, type CompactionDeps } from "./controller.ts";
+import { PI_DEFAULT_KEEP_RECENT_TOKENS, piKeepRecentTokens } from "./plan.ts";
 import { type SummaryContext, summarizeWithModel } from "./summarize.ts";
 import { capToolOutputs } from "./tool-cap.ts";
 
@@ -33,6 +34,7 @@ export interface CompactionOptions {
 	/** Overrides for tests. */
 	settings?: () => Promise<CompactionSettings>;
 	summarize?: CompactionDeps["summarize"];
+	piKeepRecentTokens?: CompactionDeps["piKeepRecentTokens"];
 	/** The session's history thread id. Default: `HELM_THREAD_ID` (`helm.env.threadId`). */
 	historyThreadId?: string;
 	log?: (message: string) => void;
@@ -96,6 +98,16 @@ export function registerCompaction(
 		settings: options.settings ?? helmdSettings(helm, options.role),
 		summarize: options.summarize ?? ((request, ctx) => summarizeWithModel(asSummaryContext(ctx), request)),
 		appendEntry: (customType, data) => pi.appendEntry(customType, data),
+		piKeepRecentTokens:
+			options.piKeepRecentTokens ??
+			((ctx) => {
+				const model = (ctx as { model?: { provider: string; id: string } }).model;
+				try {
+					return piKeepRecentTokens(pi.getSettings(), model);
+				} catch {
+					return PI_DEFAULT_KEEP_RECENT_TOKENS;
+				}
+			}),
 	};
 	const historyThreadId = options.historyThreadId ?? helm.env?.threadId;
 	// Dispatch has no history tools: no refs to point to.

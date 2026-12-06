@@ -33,6 +33,7 @@ import {
 	type EntryLike,
 	estimateEntriesTokens,
 	type ProjectedLike,
+	piWouldRefuseCompaction,
 	planCatchUp,
 	planSummary,
 	promptAfterBase,
@@ -103,6 +104,11 @@ export interface CompactionDeps {
 	role: CompactionRole;
 	/** Current settings (the caller caches config). */
 	settings(): Promise<CompactionSettings>;
+	/**
+	 * Pi's effective `compaction.keepRecentTokens` for the session's model. Helm keeps at least as
+	 * much, and skips an idle `ctx.compact()` Pi would refuse. Undefined: no adjustment.
+	 */
+	piKeepRecentTokens?(ctx: CompactionContext): number | undefined;
 	summarize(request: SummaryRequest, ctx: CompactionContext): Promise<SummaryResult>;
 	/** Persist a held summary while idle (`pi.appendEntry`). */
 	appendEntry(customType: string, data: unknown): void;
@@ -262,7 +268,7 @@ export class CompactionController {
 	/** `agent_settled`: idle. Apply a summary that got ready after the last boundary, or fall back. */
 	async onSettled(ctx: CompactionContext): Promise<void> {
 		this.lastCtx = ctx;
-		const s = await this.deps.settings();
+		const s = await this.settings(ctx);
 		this.saveNow();
 		if (!s.enabled) return;
 		const tokens = this.tokens(ctx);
@@ -314,7 +320,7 @@ export class CompactionController {
 		| undefined
 	> {
 		this.lastCtx = ctx;
-		const s = await this.deps.settings();
+		const s = await this.settings(ctx);
 		const ours = this.swapAsked;
 		this.swapAsked = false;
 		if (!s.enabled) return undefined;
@@ -422,7 +428,7 @@ export class CompactionController {
 
 	private async boundary(ctx: CompactionContext): Promise<BoundaryDraft[]> {
 		this.lastCtx = ctx;
-		const s = await this.deps.settings();
+		const s = await this.settings(ctx);
 		if (!s.enabled) return this.saveDraft();
 		const tokens = this.tokens(ctx);
 		if (tokens === undefined || !this.grown(tokens, s)) return this.saveDraft();
@@ -496,7 +502,24 @@ export class CompactionController {
 		return finishSummary(held.summary, recallNote(this.deps.role, this.deps.historyThreadId), block);
 	}
 
+	/**
+	 * Helm's settings with `keepRecentTokens` raised to Pi's own when Pi keeps more: Pi prepares its
+	 * cut with its keep before `session_before_compact` runs and refuses when that keeps everything,
+	 * so a held cut under Pi's keep could not be applied while idle.
+	 */
+	private async settings(ctx: CompactionContext): Promise<CompactionSettings> {
+		const s = await this.deps.settings();
+		const piKeep = this.deps.piKeepRecentTokens?.(ctx);
+		return piKeep !== undefined && piKeep > s.keepRecentTokens ? { ...s, keepRecentTokens: piKeep } : s;
+	}
+
 	private compactNow(ctx: CompactionContext): void {
+		// Pi's compact() would refuse before the hook runs: leave the swap to the next boundary.
+		const piKeep = this.deps.piKeepRecentTokens?.(ctx);
+		if (piKeep !== undefined && piWouldRefuseCompaction(ctx.sessionManager.getBranch(), this.projection(ctx), piKeep)) {
+			this.log(`compaction: Pi would refuse to compact under its keep (${piKeep}); swapping at the next boundary`);
+			return;
+		}
 		this.swapAsked = true;
 		try {
 			ctx.compact({
@@ -597,7 +620,7 @@ export class CompactionController {
 		}
 		if (!idle) return; // the next boundary saves and swaps
 		this.saveNow();
-		const s = await this.deps.settings();
+		const s = await this.settings(ctx);
 		const tokens = this.tokens(ctx);
 		if (!s.enabled || tokens === undefined || tokens < s.swapTokens || !this.held || !this.grown(tokens, s)) return;
 		if (this.check(ctx, s).ok && !this.deferSwap(ctx, s, tokens)) this.compactNow(ctx);

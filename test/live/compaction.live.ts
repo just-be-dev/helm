@@ -7,17 +7,16 @@
  *
  * What it shows:
  * - Idle path: a summary ready only after its run settled is applied with ctx.compact() through the
- *   extension's session_before_compact handler, with Helm's own firstKeptEntryId. (While the
- *   session is under Pi's own keepRecentTokens, 20k, Pi refuses with "Nothing to compact" before
- *   the handler runs; the summary stays held.) Later summaries use the update prompt.
+ *   extension's session_before_compact handler, with Helm's own firstKeptEntryId. Helm keeps at
+ *   least Pi's own keepRecentTokens (20k by default) so Pi's pre-check passes, and skips the call
+ *   while Pi would still refuse; the summary stays held.) Later summaries use the update prompt.
  * - Boundary path: in a run with two tool calls, the summary started at the first turn boundary is
  *   swapped in at a later one as a compaction draft, inside the run.
  * - The code word from the first run survives the compactions.
  */
 
-import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { findPi } from "../../src/cli/pi.ts";
@@ -27,6 +26,7 @@ import type { SettledRun } from "../../src/pi-child/types.ts";
 import type { HelmConfigFile } from "../../src/protocol/index.ts";
 import { startTestHelm } from "../agent/harness.ts";
 import { sleep, waitFor } from "../helpers.ts";
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const PI = findPi(process.env).path;
 const HAIKU = LIVE_MODEL;
@@ -77,13 +77,6 @@ describe("background compaction against the real pi", () => {
 		writeFileSync(join(helm.home, "config.json"), JSON.stringify(config));
 		helm.daemon.ctx.reloadConfig();
 		const sessionFile = join(helm.home, "agents", "board", "sessions", "board-1.jsonl");
-		// Pi prepares its own cut before it fires session_before_compact and refuses ("Nothing to
-		// compact") when its keepRecentTokens (default 20000) keeps the whole session. With Helm keeping
-		// 18000, the held summary of the first message is ready before Pi would cut anywhere, so give Pi
-		// a smaller budget (project settings in the child's cwd, trusted with --approve); the hook still decides the cut.
-		const drive = join(helm.home, "agents", "board", "drive");
-		mkdirSync(join(drive, ".pi"), { recursive: true });
-		writeFileSync(join(drive, ".pi", "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 5000 } }));
 		const c = new RpcPiChild({
 			command: PI,
 			sessionFile,
@@ -98,8 +91,6 @@ describe("background compaction against the real pi", () => {
 				"--no-context-files",
 				"--no-mcp",
 				"--no-prompt-templates",
-				// Trust the cwd so Pi reads the .pi/settings.json above.
-				"--approve",
 			],
 			env: {
 				HELM_ROLE: "thread",
