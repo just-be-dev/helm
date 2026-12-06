@@ -37,6 +37,8 @@ import { ensureDir } from "../../store/fs.ts";
 import type { DaemonContext } from "../context.ts";
 import { errorMessage, withTimeout } from "../supervisor/util.ts";
 import { readDispatchTranscript } from "./transcript.ts";
+import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
+import { joinReplyMarker } from "../../protocol/reply-to.ts";
 
 export interface DispatchHostOptions {
 	/** Stop Dispatch this long after it settled with no subscriber. Default `limits.idleStopSeconds`. */
@@ -485,7 +487,9 @@ export class DispatchHost {
 		text: string,
 		behavior: "steer" | "followUp" | undefined,
 		images?: unknown,
+		replyTo?: unknown,
 	): Promise<"started" | "queued" | "handled"> {
+		const target = checkReplyTo(replyTo);
 		// Checked and stored first: a refused image sends nothing.
 		const refs = storeImages(this.ctx.paths.attachments, images, this.ctx.config().attachments);
 		if (typeof text !== "string" || (text.trim().length === 0 && refs.length === 0))
@@ -493,6 +497,8 @@ export class DispatchHost {
 		if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp")
 			throw invalidParams("behavior must be steer or followUp");
 		const message = withImagePaths(text, refs, this.ctx.paths.attachments);
+		// A reply to a feed card: the router reads the marker line (src/protocol/reply-to.ts).
+		if (target) message.text = joinReplyMarker(resolveReplyTo(this.read({ limit: 2000 }).items, target), message.text);
 		const loaded = message.inline ? loadImages(this.ctx.paths.attachments, refs).images : [];
 		const child = await this.ensureChild();
 		this.clearIdle();

@@ -163,6 +163,19 @@ export const DispatchOpenResult = MutableStruct({
 }).annotate({ identifier: "DispatchOpenResult" });
 export interface DispatchOpenResult extends Schema.Schema.Type<typeof DispatchOpenResult> {}
 
+/**
+ * The feed card a message replies to (the app's Reply): helmd sends it straight to `agentId`, with
+ * a short reference to that exchange before the user's text (src/protocol/reply-to.ts).
+ */
+export const DispatchReplyTo = MutableStruct({
+	agentId: Schema.String,
+	/** The card's user message (`helm-routed` `messageId`). */
+	messageId: Schema.optionalKey(Schema.String),
+	/** The Dispatch entry id of the agent's reply on the card (`helm-reply`). */
+	replyId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DispatchReplyTo" });
+export interface DispatchReplyTo extends Schema.Schema.Type<typeof DispatchReplyTo> {}
+
 export const DispatchSendParams = MutableStruct({
 	/** May be empty when `images` are given. */
 	text: Schema.String,
@@ -176,6 +189,8 @@ export const DispatchSendParams = MutableStruct({
 	 * paths to the text instead (Dispatch reads image paths in a message as attachments).
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageInput))),
+	/** Reply to this feed card: no classifier call, and the agent gets a reference to the exchange. */
+	replyTo: Schema.optionalKey(DispatchReplyTo),
 }).annotate({ identifier: "DispatchSendParams" });
 export interface DispatchSendParams extends Schema.Schema.Type<typeof DispatchSendParams> {}
 export const DispatchSendResult = MutableStruct({

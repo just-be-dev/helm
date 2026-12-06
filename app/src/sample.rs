@@ -89,6 +89,23 @@ pub fn dispatch(s: &mut App) {
     });
 }
 
+/// Reply on a card: a new card marked "↩ reply to …", and the composer replying to Board's answer.
+pub fn reply(s: &mut App) {
+    dispatch(s);
+    s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:39:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
+        "details": { "messageId": "m4", "text": "what did the iframe race look like?", "agentId": "board", "agentName": "Board", "step": "address", "delivery": "queue",
+                     "replyTo": { "agentId": "board", "messageId": "m1", "replyId": "e2", "quote": "Found it: the test raced the payment iframe." } } })).unwrap());
+    let t = crate::feed::ReplyTarget {
+        agent_id: "board".into(),
+        agent_name: "Board".into(),
+        message_id: Some("m1".into()),
+        reply_id: Some("e2".into()),
+        quote: "Found it: the test raced the payment iframe.".into(),
+    };
+    s.reply_to(t);
+    s.draft = rune::TextEdit::new("@b merge it");
+}
+
 /// The `@` popup: "@o" lists Ops and Docs, then offers to create an agent "o".
 pub fn mention(s: &mut App) {
     dispatch(s);

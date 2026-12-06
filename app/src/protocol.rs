@@ -223,6 +223,18 @@ pub struct RoutedDetails {
     pub guessed: bool,
     /// One part of a message split across agents; `text` is then that part.
     pub split: Option<RoutedSplit>,
+    /// The message replies to an earlier feed card (Reply): "↩ reply to …" on its card.
+    pub reply_to: Option<RoutedReplyTo>,
+}
+
+/// The card a message replied to (`HelmRoutedDetails.replyTo`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoutedReplyTo {
+    pub agent_id: String,
+    pub message_id: Option<String>,
+    pub reply_id: Option<String>,
+    pub quote: String,
 }
 
 /// `HelmRoutedDetails.split`: which part of a split message this routing line is.

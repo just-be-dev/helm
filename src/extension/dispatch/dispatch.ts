@@ -13,6 +13,7 @@ import type {
 	InputEventResult,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+import { type ReplyMarker, splitReplyMarker } from "../../protocol/reply-to.ts";
 import { type BrowserContextParts, joinBrowserContext, splitBrowserContext } from "../../browser/context-block.ts";
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { cachedCloudflareToken } from "../../daemon/settings/cloudflare-oauth.ts";
@@ -111,6 +112,8 @@ export interface SendRequest {
 	split?: SplitSend;
 	/** Step "router": the sticky fallback chose the agent, not the model. */
 	guessed?: boolean;
+	/** A reply to a feed card: the reference block the agent reads before `text`, and the card. */
+	reply?: ReplyMarker;
 }
 
 /** What a send of one part of a split message carries besides the framed text. */
@@ -590,7 +593,7 @@ export class Dispatch {
 			images?: ImageInput[];
 		} = {
 			agentId: req.agentId,
-			text: req.text,
+			text: req.reply ? `${req.reply.context}\n\n${req.text}` : req.text,
 			mode: req.mode,
 			fromUser: true,
 			messageId: req.messageId,
@@ -662,6 +665,10 @@ export class Dispatch {
 		if (req.step === "classifier" && req.probability !== undefined) details.confidence = req.probability;
 		if (req.step === "escalation" && req.reworded) details.reworded = true;
 		if (req.guessed) details.guessed = true;
+		if (req.reply) {
+			const { context: _context, ...card } = req.reply;
+			details.replyTo = card;
+		}
 		if (req.rerouted) details.rerouted = true;
 		if (req.reroutedFrom) details.reroutedFrom = this.state.agentName(req.reroutedFrom);
 		if (images.length > 0) details.images = images;
@@ -833,6 +840,9 @@ export class Dispatch {
 		}
 		// A message from the browser extension: the router reads what the user typed, the classifier
 		// gets the page and its matched agent as a hint, and the block goes along wherever it is sent.
+		// A reply to a feed card (the app's Reply): helmd put the card in a marker line.
+		const replied = splitReplyMarker(text);
+		if (replied) text = replied.body;
 		const browser = splitBrowserContext(text);
 		if (browser) text = browser.body;
 		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
@@ -856,6 +866,11 @@ export class Dispatch {
 				event,
 				input,
 			);
+		}
+
+		if (replied) {
+			const done = await this.routeReply(replied.marker, messageId, agents, input, hasImages);
+			if (done) return done;
 		}
 
 		let scores: RouteScores | "unavailable" | undefined;
@@ -987,6 +1002,39 @@ export class Dispatch {
 
 		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
 		return this.escalate(decision, messageId, agents, event, input, error);
+	}
+
+	/**
+	 * A reply to a feed card goes straight to the card's agent, with no classifier call, unless the
+	 * user addressed another agent (or the card's agent is gone): then it routes as usual.
+	 */
+	private async routeReply(
+		marker: ReplyMarker,
+		messageId: string,
+		agents: RouteAgent[],
+		input: RouteInputMessage,
+		hasImages: boolean,
+	): Promise<InputEventResult | undefined> {
+		if (!agents.some((a) => a.id === marker.agentId)) return undefined;
+		const address = parseAddress(input.text, agents);
+		if (address.kind !== "none" && !(address.kind === "match" && address.agent.id === marker.agentId)) return undefined;
+		const text = address.body || input.text.trim();
+		if (!text && !hasImages) return undefined;
+		const req: SendRequest = {
+			agentId: marker.agentId,
+			text,
+			mode: address.mode ?? "queue",
+			messageId,
+			step: "address",
+			reply: marker,
+		};
+		if (hasImages) req.images = input.images;
+		try {
+			await this.sendToAgent(req);
+			return { action: "handled" };
+		} catch {
+			return undefined; // the usual path tells the user and asks the Dispatch model
+		}
 	}
 
 	/** Ask helmd's router about a message and forget about it (shadow mode: the answer is only logged). */

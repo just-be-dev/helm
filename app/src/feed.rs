@@ -718,8 +718,10 @@ impl App {
         self.send_need();
     }
 
-    /// *Reply* on a card: the composer, addressed to that agent, with what was typed kept.
-    pub fn reply_to(&mut self, agent_id: &str) {
+    /// *Reply* on a card: the composer, addressed to that agent (what was typed kept), with the
+    /// card as the reply target (a chip above the field; helmd tells the agent which exchange).
+    pub fn reply_to(&mut self, target: ReplyTarget) {
+        let agent_id = target.agent_id.clone();
         let handle = self.mention_agents().iter().find(|c| c.id == agent_id).map(crate::mention::handle).unwrap_or_else(|| agent_id.to_string());
         let typed = self.draft.text.trim_start();
         // Replace an address already at the front; keep the rest of the draft.
@@ -729,12 +731,69 @@ impl App {
         };
         self.draft = rune::TextEdit::new(format!("@{handle} {rest}"));
         self.draft.focused = true;
+        self.reply_target = Some(target);
+    }
+
+    /// The chip's ×: the next message is no reply (its @address stays).
+    pub fn clear_reply(&mut self) {
+        self.reply_target = None;
     }
 
     /// *Move* on a guessed route: the composer with `/reroute `, for the agent it should have gone to.
     pub fn move_last(&mut self) {
         self.draft = rune::TextEdit::new("/reroute @".to_string());
         self.draft.focused = true;
+    }
+}
+
+/// The feed card the next message replies to (`dispatch.send`'s `replyTo`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReplyTarget {
+    pub agent_id: String,
+    pub agent_name: String,
+    /// The card's user message (`helm-routed` `messageId`).
+    pub message_id: Option<String>,
+    /// The Dispatch entry id of the agent's reply on the card.
+    pub reply_id: Option<String>,
+    /// What the chip quotes: the answer's headline, else your question.
+    pub quote: String,
+}
+
+impl ReplyTarget {
+    /// The target of Reply to `agent_id` on a card: its latest reply from that agent, and the
+    /// message that agent got.
+    pub fn of(t: &Talk<'_>, agent_id: &str, agent_name: &str) -> Self {
+        let reply = t.replies.iter().rev().find(|(_, d)| d.agent_id == agent_id);
+        let message_id = t
+            .routes
+            .iter()
+            .find(|r| r.agent_id == agent_id && !r.message_id.is_empty())
+            .map(|r| r.message_id.clone())
+            .or_else(|| reply.and_then(|(_, d)| d.in_reply_to.clone()))
+            .or_else(|| t.message_ids.first().cloned());
+        let quote = match reply {
+            Some((item, d)) => headline(if d.text.is_empty() { &item.text } else { &d.text }).0,
+            None => t.message.clone().unwrap_or_default(),
+        };
+        ReplyTarget {
+            agent_id: agent_id.to_string(),
+            agent_name: agent_name.to_string(),
+            message_id,
+            reply_id: reply.map(|(item, _)| item.entry_id.clone()),
+            quote: view::one_line(&quote, 120),
+        }
+    }
+
+    /// `dispatch.send`'s `replyTo`.
+    pub fn params(&self) -> serde_json::Value {
+        let mut v = serde_json::json!({ "agentId": self.agent_id });
+        if let Some(m) = &self.message_id {
+            v["messageId"] = m.clone().into();
+        }
+        if let Some(r) = &self.reply_id {
+            v["replyId"] = r.clone().into();
+        }
+        v
     }
 }
 
@@ -1134,16 +1193,21 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     };
     let thread = t.replies.iter().map(|(_, d)| d.thread_id.as_str()).find(|id| !id.is_empty()).map(str::to_string);
     let reply = |id: &str, name: &str| {
-        let cid = id.to_string();
+        let target = ReplyTarget::of(t, id, name);
         let label = if people.len() > 1 { format!("Reply to {name}") } else { "Reply".to_string() };
-        icon_action(&REPLY, label, format!("Reply: address your next message to {name}"))
-            .on_press(move |s: &mut App| s.reply_to(&cid))
+        icon_action(&REPLY, label, format!("Reply to this message: {name} gets your next message with a reference to it"))
+            .on_press(move |s: &mut App| s.reply_to(target.clone()))
             .build(k)
             .key(format!("{key}-reply-{id}"))
     };
     // With several agents, each one's Reply sits on its own name line; the rest go up top.
     let mut replied_inline: Vec<&str> = Vec::new();
     let mut body = col().w_full().gap(8.0);
+    // A reply to an earlier card (Reply): which message it answers.
+    if let Some(r) = t.routes.iter().find_map(|r| r.reply_to.as_ref()) {
+        let to = if r.quote.is_empty() { "an earlier message".to_string() } else { format!("“{}”", view::one_line(&r.quote, 100)) };
+        body = body.child(ui::line(text(format!("↩ reply to {to}")).font(k.ty.small).color(k.c.text_faint)).key(format!("{key}-replying")).pl(26.0));
+    }
     if let Some(m) = &t.message {
         let mut you = row()
             .key(format!("{key}-you"))
@@ -1973,15 +2037,20 @@ mod tests {
     fn reply_prefills_the_address_and_keeps_the_draft() {
         let mut s = App::default();
         crate::sample::dispatch(&mut s);
-        s.reply_to("board");
+        let to = |id: &str| ReplyTarget { agent_id: id.into(), ..Default::default() };
+        s.reply_to(to("board"));
         assert_eq!(s.draft.text, "@b ");
         assert!(s.draft.focused);
         s.draft = rune::TextEdit::new("@docs also the changelog");
-        s.reply_to("ops");
+        s.reply_to(to("ops"));
         assert_eq!(s.draft.text, "@ops also the changelog");
         s.draft = rune::TextEdit::new("thanks");
-        s.reply_to("docs");
+        s.reply_to(to("docs"));
         assert_eq!(s.draft.text, "@docs thanks");
+        assert_eq!(s.reply_target.as_ref().map(|t| t.agent_id.as_str()), Some("docs"));
+        s.clear_reply();
+        assert!(s.reply_target.is_none());
+        assert_eq!(s.draft.text, "@docs thanks", "clearing the target keeps the address");
     }
 
     #[test]

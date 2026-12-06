@@ -96,6 +96,9 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .fill(k.c.surface_raised_base)
         .border(1.0, if s.drop_over { k.c.border_focus } else { k.c.border_base })
         .radius(k.radius.lg);
+    if let Some(chip) = reply_chip(s, k) {
+        boxed = boxed.child(chip);
+    }
     if let Some(chips) = attachment_chips(s, k) {
         boxed = boxed.child(chips);
     }
@@ -112,6 +115,38 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .on_drop_files(|s: &mut App, files, _| s.attach_files(files))
         .accepts_extensions(attach::EXTENSIONS)
         .on_drop_hover(|s: &mut App, over, _| s.drop_over = over)
+}
+
+/// The card the next message replies to (Reply): "↩ Replying to Board: “quote”", with × to clear it.
+fn reply_chip(s: &App, k: &Kit) -> Option<El> {
+    let t = s.reply_target.as_ref()?;
+    let name = if t.agent_name.is_empty() { t.agent_id.clone() } else { t.agent_name.clone() };
+    let quote = if t.quote.is_empty() { String::new() } else { format!(": “{}”", crate::view::text::one_line(&t.quote, 120)) };
+    let remove = IconButton::new(&glyphs::CLOSE)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Stop replying to this message")
+        .help("Not a reply (keeps the @address)")
+        .on_press(|s: &mut App| s.clear_reply())
+        .build(k)
+        .key("composer-reply-clear");
+    let chip = row()
+        .key("composer-reply")
+        .role("group")
+        .label(format!("Replying to {name}{quote}"))
+        .w_full()
+        .gap(6.0)
+        .py(2.0)
+        .pl(10.0)
+        .pr(2.0)
+        .radius(8.0)
+        .center_y()
+        .fill(k.c.surface_weak)
+        .border(1.0, k.c.border_weak)
+        .child(text("↩").font(k.ty.small).color(k.c.text_accent))
+        .child(ui::line(text(format!("Replying to {name}{quote}")).font(k.ty.small).color(k.c.text_muted)).grow(1.0).shrink())
+        .child(remove);
+    Some(row().w_full().px(10.0).pt(10.0).child(chip))
 }
 
 /// The images waiting in the composer: thumbnails above the field, each with a remove button.
