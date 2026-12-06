@@ -15,7 +15,7 @@ import {
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import {
-	Captain,
+	Agent,
 	CommandProposal,
 	DeliveryMode,
 	DeliveryOutcome,
@@ -34,8 +34,8 @@ const EventBase = MutableStruct({
 	seq: Schema.Finite,
 	/** ISO 8601. */
 	time: Schema.String,
-	/** Set on every event about a captain or one of its threads; used by subscription filters. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Set on every event about an agent or one of its threads; used by subscription filters. */
+	agentId: Schema.optionalKey(Schema.String),
 	threadId: Schema.optionalKey(Schema.String),
 });
 
@@ -48,7 +48,7 @@ export const DaemonStartedEvent = MutableStruct({
 	interrupted: Schema.mutable(Schema.Array(Schema.String)),
 	/**
 	 * Threads a draining restart paused (`Thread.pausedForRestart`): they resume by themselves now,
-	 * with a `[helm]` note, and their captains get no report about it. Absent from older helmd.
+	 * with a `[helm]` note, and their agents get no report about it. Absent from older helmd.
 	 */
 	resumed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "DaemonStartedEvent" });
@@ -76,13 +76,13 @@ export const DaemonStoppingEvent = MutableStruct({
 }).annotate({ identifier: "DaemonStoppingEvent" });
 export interface DaemonStoppingEvent extends Schema.Schema.Type<typeof DaemonStoppingEvent> {}
 
-export const CaptainChangedEvent = MutableStruct({
+export const AgentChangedEvent = MutableStruct({
 	...EventBase.fields,
-	type: Schema.Literal("captain.changed"),
-	captainId: Schema.String,
+	type: Schema.Literal("agent.changed"),
+	agentId: Schema.String,
 	change: Schema.Literals(["created", "updated", "archived", "unarchived", "deleted"]),
-	/** The captain after the change (before it, for `deleted`). */
-	captain: Captain,
+	/** The agent after the change (before it, for `deleted`). */
+	agent: Agent,
 	/** Set on an `updated` that changed the name or alias: what they were before. */
 	renamedFrom: Schema.optionalKey(
 		MutableStruct({
@@ -90,14 +90,14 @@ export const CaptainChangedEvent = MutableStruct({
 			alias: Schema.optionalKey(Schema.String),
 		}),
 	),
-}).annotate({ identifier: "CaptainChangedEvent" });
-export interface CaptainChangedEvent extends Schema.Schema.Type<typeof CaptainChangedEvent> {}
+}).annotate({ identifier: "AgentChangedEvent" });
+export interface AgentChangedEvent extends Schema.Schema.Type<typeof AgentChangedEvent> {}
 
-/** A message was delivered to a captain (from the user via Dispatch or CLI, a schedule, or a report). */
-export const CaptainMessageEvent = MutableStruct({
+/** A message was delivered to an agent (from the user via Dispatch or CLI, a schedule, or a report). */
+export const AgentMessageEvent = MutableStruct({
 	...EventBase.fields,
-	type: Schema.Literal("captain.message"),
-	captainId: Schema.String,
+	type: Schema.Literal("agent.message"),
+	agentId: Schema.String,
 	threadId: Schema.String,
 	messageId: Schema.String,
 	text: Schema.String,
@@ -106,15 +106,15 @@ export const CaptainMessageEvent = MutableStruct({
 	delivery: DeliveryOutcome,
 	/** Images that went with the message: references only, the bytes are in `<HELM_HOME>/attachments/`. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
-}).annotate({ identifier: "CaptainMessageEvent" });
-export interface CaptainMessageEvent extends Schema.Schema.Type<typeof CaptainMessageEvent> {}
+}).annotate({ identifier: "AgentMessageEvent" });
+export interface AgentMessageEvent extends Schema.Schema.Type<typeof AgentMessageEvent> {}
 
 /**
  * An open question (DESIGN.md "Open questions"): a user message whose reply deferred the answer
- * (the captain started or messaged crew in that turn), until the captain answers it.
+ * (the agent started or messaged crew in that turn), until the agent answers it.
  */
 export const ReplyQuestion = MutableStruct({
-	/** The user message it is about (`captain.message.messageId`, Dispatch's `helm-routed` id). */
+	/** The user message it is about (`agent.message.messageId`, Dispatch's `helm-routed` id). */
 	messageId: Schema.String,
 	/** `open`: this reply deferred the answer. `answered`: this reply is the answer. */
 	status: Schema.Literals(["open", "answered"]),
@@ -130,15 +130,15 @@ export const ReplyQuestion = MutableStruct({
 export interface ReplyQuestion extends Schema.Schema.Type<typeof ReplyQuestion> {}
 
 /**
- * A captain's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true,
+ * An agent's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true,
  * `needsYouChanged` is true, or it answers an open question (`question.status` "answered"); other
- * captain turns only move the digest. Also published, with `question` "answered", when a captain
- * delivers an answer with its `answer_user` tool (`captain.answer`) in the middle of a turn.
+ * agent turns only move the digest. Also published, with `question` "answered", when an agent
+ * delivers an answer with its `answer_user` tool (`agent.answer`) in the middle of a turn.
  */
-export const CaptainReplyEvent = MutableStruct({
+export const AgentReplyEvent = MutableStruct({
 	...EventBase.fields,
-	type: Schema.Literal("captain.reply"),
-	captainId: Schema.String,
+	type: Schema.Literal("agent.reply"),
+	agentId: Schema.String,
 	threadId: Schema.String,
 	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
 	text: Schema.String,
@@ -148,19 +148,19 @@ export const CaptainReplyEvent = MutableStruct({
 	inReplyTo: Schema.optionalKey(Schema.String),
 	/** Every user message the run answered, oldest first, when several were queued into one run. */
 	inReplyToAll: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-	/** The captain's needs-you list changed during the turn. */
+	/** The agent's needs-you list changed during the turn. */
 	needsYouChanged: Schema.Boolean,
 	/**
 	 * Set when the run ended with an error (a provider error after some text): `text` is what the
-	 * captain wrote before it failed, and the thread is now in `error`.
+	 * agent wrote before it failed, and the thread is now in `error`.
 	 */
 	error: Schema.optionalKey(Schema.String),
 	/**
-	 * The reply opened a question (it answered a user message and deferred: the captain started or
+	 * The reply opened a question (it answered a user message and deferred: the agent started or
 	 * messaged crew in the turn) or answers one (a later turn, typically on a crew report).
 	 */
 	question: Schema.optionalKey(ReplyQuestion),
-}).annotate({ identifier: "CaptainReplyEvent" });
+}).annotate({ identifier: "AgentReplyEvent" });
 
 /**
  * An open question closed without a reply that answers it: answered by a reply to a newer user
@@ -170,7 +170,7 @@ export const CaptainReplyEvent = MutableStruct({
 export const QuestionClosedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("question.closed"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	messageId: Schema.String,
 	reason: Schema.Literals(["answered", "superseded", "expired"]),
@@ -178,12 +178,12 @@ export const QuestionClosedEvent = MutableStruct({
 	text: Schema.String,
 }).annotate({ identifier: "QuestionClosedEvent" });
 export interface QuestionClosedEvent extends Schema.Schema.Type<typeof QuestionClosedEvent> {}
-export interface CaptainReplyEvent extends Schema.Schema.Type<typeof CaptainReplyEvent> {}
+export interface AgentReplyEvent extends Schema.Schema.Type<typeof AgentReplyEvent> {}
 
 export const ThreadCreatedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.created"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	thread: Thread,
 }).annotate({ identifier: "ThreadCreatedEvent" });
@@ -196,7 +196,7 @@ export interface ThreadCreatedEvent extends Schema.Schema.Type<typeof ThreadCrea
 export const ThreadStateEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.state"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	state: ThreadState,
 	prev: ThreadState,
@@ -215,13 +215,13 @@ export const ThreadStateEvent = MutableStruct({
 }).annotate({ identifier: "ThreadStateEvent" });
 export interface ThreadStateEvent extends Schema.Schema.Type<typeof ThreadStateEvent> {}
 
-/** Any thread's turn settled (captain or crew). For captains, `captain.reply` follows. */
+/** Any thread's turn settled (agent or crew). For agents, `agent.reply` follows. */
 export const ThreadReplyEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.reply"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
-	role: Schema.Literals(["captain", "crew"]),
+	role: Schema.Literals(["agent", "thread"]),
 	/** Final assistant text, truncated to LAST_REPLY_MAX_CHARS. */
 	text: Schema.String,
 	aborted: Schema.Boolean,
@@ -233,7 +233,7 @@ export interface ThreadReplyEvent extends Schema.Schema.Type<typeof ThreadReplyE
 export const ThreadReportEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.report"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	title: Schema.String,
 	path: Schema.String,
@@ -244,7 +244,7 @@ export interface ThreadReportEvent extends Schema.Schema.Type<typeof ThreadRepor
 export const ArtifactPublishedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("artifact.published"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	artifact: Artifact,
 	version: ArtifactVersion,
@@ -259,7 +259,7 @@ export interface ArtifactPublishedEvent extends Schema.Schema.Type<typeof Artifa
 export const ArtifactPreviewEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("artifact.preview"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	artifactId: Schema.String,
 	version: Schema.Finite,
 	preview: Schema.optionalKey(Schema.String),
@@ -275,7 +275,7 @@ export interface ArtifactPreviewEvent extends Schema.Schema.Type<typeof Artifact
 export const ArtifactCommentEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("artifact.comment"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	artifactId: Schema.String,
 	comment: ArtifactComment,
 	/** The thread that answered (an `artifact.reply`); absent for the user's follow-up. */
@@ -291,7 +291,7 @@ export interface ArtifactCommentEvent extends Schema.Schema.Type<typeof Artifact
 export const ArtifactDecisionEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("artifact.decision"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	artifactId: Schema.String,
 	blockId: Schema.String,
 	answer: Schema.optionalKey(DecisionAnswer),
@@ -307,7 +307,7 @@ export interface ArtifactDecisionEvent extends Schema.Schema.Type<typeof Artifac
 export const ArtifactPlanEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("artifact.plan"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	artifactId: Schema.String,
 	cancelled: Schema.optionalKey(DecisionsCancelled),
 	open: Schema.Finite,
@@ -318,7 +318,7 @@ export interface ArtifactPlanEvent extends Schema.Schema.Type<typeof ArtifactPla
 export const OutputAddedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("output.added"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	file: OutputFile,
 }).annotate({ identifier: "OutputAddedEvent" });
@@ -327,7 +327,7 @@ export interface OutputAddedEvent extends Schema.Schema.Type<typeof OutputAddedE
 export const ThreadArchivedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("thread.archived"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	thread: Thread,
 }).annotate({ identifier: "ThreadArchivedEvent" });
@@ -336,7 +336,7 @@ export interface ThreadArchivedEvent extends Schema.Schema.Type<typeof ThreadArc
 export const DigestChangedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("digest.changed"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	digest: Digest,
 	needsYouChanged: Schema.Boolean,
 	/**
@@ -348,14 +348,14 @@ export const DigestChangedEvent = MutableStruct({
 export interface DigestChangedEvent extends Schema.Schema.Type<typeof DigestChangedEvent> {}
 
 /**
- * Tasks of a captain were created or changed (docs/design/tasks.md). `tasks` holds each changed
+ * Tasks of an agent were created or changed (docs/design/tasks.md). `tasks` holds each changed
  * task as it is now; `ready` the ids this change made ready to start (a last blocker became done).
  * A thread's state changes are `thread.state` events; they do not repeat here.
  */
 export const TaskChangedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("task.changed"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	tasks: Schema.mutable(Schema.Array(Task)),
 	ready: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "TaskChangedEvent" });
@@ -370,7 +370,7 @@ export interface TaskChangedEvent extends Schema.Schema.Type<typeof TaskChangedE
 export const CommandChangedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("command.changed"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** The proposing thread. */
 	threadId: Schema.String,
 	itemId: Schema.String,
@@ -382,7 +382,7 @@ export interface CommandChangedEvent extends Schema.Schema.Type<typeof CommandCh
 export const ScheduleFiredEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("schedule.fired"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	schedule: Schedule,
 }).annotate({ identifier: "ScheduleFiredEvent" });
 export interface ScheduleFiredEvent extends Schema.Schema.Type<typeof ScheduleFiredEvent> {}
@@ -446,11 +446,11 @@ export const DevReloadEvent = MutableStruct({
 }).annotate({ identifier: "DevReloadEvent" });
 export interface DevReloadEvent extends Schema.Schema.Type<typeof DevReloadEvent> {}
 
-/** A captain's recent-work summary was rewritten (`work.recent` has it). */
+/** An agent's recent-work summary was rewritten (`work.recent` has it). */
 export const WorkChangedEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("work.changed"),
-	captainId: Schema.String,
+	agentId: Schema.String,
 	updatedAt: Schema.String,
 	entries: Schema.Finite,
 }).annotate({ identifier: "WorkChangedEvent" });
@@ -470,9 +470,9 @@ export const HelmEvent = Schema.Union([
 	DaemonStartedEvent,
 	DaemonStoppingEvent,
 	DaemonRestartEvent,
-	CaptainChangedEvent,
-	CaptainMessageEvent,
-	CaptainReplyEvent,
+	AgentChangedEvent,
+	AgentMessageEvent,
+	AgentReplyEvent,
 	QuestionClosedEvent,
 	ThreadCreatedEvent,
 	ThreadStateEvent,
@@ -506,9 +506,9 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"daemon.started",
 	"daemon.stopping",
 	"daemon.restart",
-	"captain.changed",
-	"captain.message",
-	"captain.reply",
+	"agent.changed",
+	"agent.message",
+	"agent.reply",
 	"question.closed",
 	"thread.created",
 	"thread.state",

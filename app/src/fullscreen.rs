@@ -204,7 +204,7 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     let mut sub = Vec::new();
     if let Some(g) = &p.got {
         if !g.version.thread_id.is_empty() {
-            sub.push(s.thread_name(&g.artifact.captain_id, &g.version.thread_id));
+            sub.push(s.thread_name(&g.artifact.agent_id, &g.version.thread_id));
         }
         let day = crate::recent::short_day(&g.version.created_at);
         if !day.is_empty() {

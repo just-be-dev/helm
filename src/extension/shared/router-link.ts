@@ -1,7 +1,7 @@
 /**
  * How the ui module (WP4) sends a user message through the Dispatch module's router (WP3) without
  * importing it: Dispatch registers a link for its `HelmExtension` (both modules get the same
- * object), and the ui module looks it up when the user messages a captain from the `/helm`
+ * object), and the ui module looks it up when the user messages an agent from the `/helm`
  * dashboard. Sending through Dispatch gives one routed item in the thread, a `routing.log`
  * decision, and makes the message the one `/reroute` moves.
  */
@@ -10,11 +10,11 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DeliveryMode, DeliveryOutcome } from "../../protocol/model.ts";
 
 export interface RouterLink {
-	/** Send `text` to a captain as the user (routing step "command"). Throws when it was not sent. */
+	/** Send `text` to an agent as the user (routing step "command"). Throws when it was not sent. */
 	sendUserMessage(
 		ctx: ExtensionContext,
-		req: { captainId: string; text: string; mode?: DeliveryMode; note?: string },
-	): Promise<{ captainId: string; messageId: string; delivery: DeliveryOutcome; duplicate?: boolean; kept?: string }>;
+		req: { agentId: string; text: string; mode?: DeliveryMode; note?: string },
+	): Promise<{ agentId: string; messageId: string; delivery: DeliveryOutcome; duplicate?: boolean; kept?: string }>;
 }
 
 const links = new WeakMap<WeakKey, RouterLink>();

@@ -1,11 +1,11 @@
-//! Annotating Helm's own UI: mark what you dislike and send it to the Helm captain.
+//! Annotating Helm's own UI: mark what you dislike and send it to the Helm agent.
 //!
 //! ⇧⌘A (or View › Annotate UI) starts **picking**. A catcher covers the window: moving the
 //! pointer highlights the element under it, a click picks it, a drag marks a free rectangle. A
 //! note box opens beside the pick; Enter adds the annotation, drawn on the window as a numbered
-//! pin, and stops picking (⇧⌘A or Add another picks the next pin of the same draft). ⌘↩ sends every annotation as one user message to the Helm captain (`/to <it> …` through
+//! pin, and stops picking (⇧⌘A or Add another picks the next pin of the same draft). ⌘↩ sends every annotation as one user message to the Helm agent (`/to <it> …` through
 //! `dispatch.send`, the composer's path), with screenshots, pins and all; a user without a Helm
-//! captain gets one first (`captain.create`, [`captain`]).
+//! agent gets one first (`agent.create`, [`agent`]).
 //!
 //! Picking and using the app are separate states. Scrolling always passes through the catcher
 //! (to the viewport under the pointer, [`scroller_at`]), and holding ⌥ lifts the catcher so
@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 use crate::notice::Notice;
 use crate::state::{App, View};
 
-/// The captain the annotations go to.
+/// The agent the annotations go to.
 /// The prefix of every key this module draws: [`pick`] never picks its own layer.
 pub const PREFIX: &str = "markup-";
 /// A press that moves less than this is a click, not a drag (points).
@@ -69,7 +69,7 @@ pub struct Target {
     pub chain: Vec<String>,
     /// Sidebar, main pane, inspector, artifact panel, …
     pub area: String,
-    /// "captain board", "thread board-3": ids the keys mention that the app knows.
+    /// "agent board", "thread board-3": ids the keys mention that the app knows.
     pub ids: Vec<String>,
     /// Window points, `[x, y, w, h]`.
     pub rect: [f32; 4],
@@ -225,7 +225,7 @@ const KINDS: &[(&str, &str)] = &[
     ("nav-settings", "sidebar: Settings button"),
     ("nav-costs", "sidebar: cost counter"),
     ("nav-", "sidebar: captain row"),
-    ("captains", "sidebar: captain list"),
+    ("agents", "sidebar: captain list"),
     ("footer", "sidebar footer"),
     ("toolbar", "toolbar"),
     ("feed-day-", "Dispatch feed: day"),
@@ -237,12 +237,12 @@ const KINDS: &[(&str, &str)] = &[
     ("needs", "needs-you strip"),
     ("composer", "composer"),
     ("attachment-", "composer attachment"),
-    ("captain-need-", "captain pane: needs-you item"),
-    ("captain-digest-", "captain pane: digest item"),
-    ("captain-deployment", "captain pane: deployment"),
-    ("captain-settings", "captain settings"),
-    ("captain-thread", "captain pane: captain thread"),
-    ("captain-", "captain pane"),
+    ("agent-need-", "captain pane: needs-you item"),
+    ("agent-digest-", "captain pane: digest item"),
+    ("agent-deployment", "captain pane: deployment"),
+    ("agent-settings", "captain settings"),
+    ("agent-thread", "captain pane: captain thread"),
+    ("agent-", "captain pane"),
     ("threads", "captain pane: crew thread list"),
     ("thread-files", "thread: files"),
     ("thread-", "thread"),
@@ -367,15 +367,15 @@ fn text_in(elements: &[ElementInfo], e: &ElementInfo) -> String {
 }
 
 /// Ids the app knows that the keys mention: a key equal to the id, ending in `-id`, starting
-/// with `id-` or holding `-id-`. Threads first (their ids hold their captain's).
-pub fn ids_in(chain: &[String], captains: &[String], threads: &[String]) -> Vec<String> {
+/// with `id-` or holding `-id-`. Threads first (their ids hold their agent's).
+pub fn ids_in(chain: &[String], agents: &[String], threads: &[String]) -> Vec<String> {
     let mentions = |seg: &str, id: &str| {
         !id.is_empty() && (seg == id || seg.ends_with(&format!("-{id}")) || seg.starts_with(&format!("{id}-")) || seg.contains(&format!("-{id}-")))
     };
     let mut out = Vec::new();
     let mut threads: Vec<&String> = threads.iter().collect();
     threads.sort_by_key(|t| std::cmp::Reverse(t.len()));
-    for (what, ids) in [("thread", threads), ("captain", captains.iter().collect())] {
+    for (what, ids) in [("thread", threads), ("agent", agents.iter().collect())] {
         for id in ids {
             let label = format!("{what} {id}");
             if chain.iter().any(|s| mentions(s, id)) && !out.contains(&label) {
@@ -386,32 +386,32 @@ pub fn ids_in(chain: &[String], captains: &[String], threads: &[String]) -> Vec<
     out
 }
 
-/// What the app knows to name: captain ids and thread ids.
+/// What the app knows to name: agent ids and thread ids.
 fn known_ids(s: &App) -> (Vec<String>, Vec<String>) {
-    let mut captains: Vec<String> = s.status.as_ref().map(|st| st.captains.iter().map(|c| c.captain_id.clone()).collect()).unwrap_or_default();
+    let mut agents: Vec<String> = s.status.as_ref().map(|st| st.agents.iter().map(|c| c.agent_id.clone()).collect()).unwrap_or_default();
     let mut threads = Vec::new();
-    for (id, c) in &s.captains {
-        if !captains.contains(id) {
-            captains.push(id.clone());
+    for (id, c) in &s.agents {
+        if !agents.contains(id) {
+            agents.push(id.clone());
         }
         threads.push(c.thread.id.clone());
-        threads.extend(c.crew_threads.iter().map(|t| t.id.clone()));
+        threads.extend(c.work_threads.iter().map(|t| t.id.clone()));
     }
     threads.extend(s.activity.iter().map(|a| a.thread_id.clone()));
     if let Some(t) = &s.thread {
         threads.push(t.id.clone());
     }
-    captains.sort();
-    captains.dedup();
+    agents.sort();
+    agents.dedup();
     threads.sort();
     threads.dedup();
-    (captains, threads)
+    (agents, threads)
 }
 
 /// The element under `(x, y)` worth annotating: the deepest one drawn there, or the nearest
 /// ancestor with an interactive role or a key of the app's. A text inside a huge keyed block
 /// (a paragraph of a long reply) still picks the block, with the paragraph's words in `text`.
-pub fn pick(elements: &[ElementInfo], x: f32, y: f32, captains: &[String], threads: &[String]) -> Option<Target> {
+pub fn pick(elements: &[ElementInfo], x: f32, y: f32, agents: &[String], threads: &[String]) -> Option<Target> {
     let deepest = elements.iter().enumerate().filter(|(_, e)| shown(e) && contains(e.visible, x, y)).max_by_key(|(i, e)| (depth(e), *i))?.0;
     let mut at = Some(deepest);
     let mut chosen = None;
@@ -434,12 +434,12 @@ pub fn pick(elements: &[ElementInfo], x: f32, y: f32, captains: &[String], threa
     {
         text = format!("{} (pointer on: “{}”)", cut(&text, 200), cut(&t, 120));
     }
-    let ids = ids_in(&chain, captains, threads);
+    let ids = ids_in(&chain, agents, threads);
     Some(Target { kind: kind_of(e, &chain), text, key: e.key.clone().filter(|k| meaningful(k)), area: area_of(&e.path), chain, ids, rect: e.visible })
 }
 
 /// A free rectangle: the texts drawn inside it, and the deepest part of the UI holding it all.
-pub fn region(elements: &[ElementInfo], r: [f32; 4], captains: &[String], threads: &[String]) -> Target {
+pub fn region(elements: &[ElementInfo], r: [f32; 4], agents: &[String], threads: &[String]) -> Target {
     let inside = |e: &ElementInfo| {
         let v = e.visible;
         v[2] > 0.0
@@ -475,7 +475,7 @@ pub fn region(elements: &[ElementInfo], r: [f32; 4], captains: &[String], thread
         text: cut(&parts.join(" · "), 300),
         key: None,
         area: within.map(|e| area_of(&e.path)).unwrap_or_else(|| "window".into()),
-        ids: ids_in(&keys, captains, threads),
+        ids: ids_in(&keys, agents, threads),
         chain,
         rect: r,
     }
@@ -485,9 +485,9 @@ pub fn region(elements: &[ElementInfo], r: [f32; 4], captains: &[String], thread
 
 /// Where the user is: the view, and the thread or artifact open beside it.
 pub fn view_label(s: &App) -> String {
-    let captain = |id: &str| {
-        let name = s.status.as_ref().and_then(|st| st.captains.iter().find(|c| c.captain_id == id)).map(|c| c.name.clone());
-        let name = name.or_else(|| s.captains.get(id).map(|c| c.captain.name.clone()));
+    let agent = |id: &str| {
+        let name = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id)).map(|c| c.name.clone());
+        let name = name.or_else(|| s.agents.get(id).map(|c| c.agent.name.clone()));
         match name {
             Some(n) if n != id => format!("“{n}” ({id})"),
             _ => id.to_string(),
@@ -496,8 +496,8 @@ pub fn view_label(s: &App) -> String {
     let mut v = match &s.view {
         View::Dispatch if s.feed.transcript => "Dispatch (transcript)".to_string(),
         View::Dispatch => "Dispatch (feed)".to_string(),
-        View::Captain(id) => format!("captain {}", captain(id)),
-        View::CaptainSettings(id) => format!("captain settings of {}", captain(id)),
+        View::Agent(id) => format!("agent {}", agent(id)),
+        View::AgentSettings(id) => format!("agent settings of {}", agent(id)),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
     };
@@ -507,7 +507,7 @@ pub fn view_label(s: &App) -> String {
         v.push_str(&format!("; thread {} open in the inspector", t.id));
     }
     if let Some(p) = &s.artifacts.panel {
-        let id = p.target.as_ref().map(|t| format!(" ({}/{})", t.captain_id, t.id)).unwrap_or_default();
+        let id = p.target.as_ref().map(|t| format!(" ({}/{})", t.agent_id, t.id)).unwrap_or_default();
         v.push_str(&format!("; artifact panel open: “{}”{id}", p.title()));
     }
     v
@@ -517,7 +517,7 @@ fn bounds(r: [f32; 4]) -> String {
     format!("x {}, y {}, w {}, h {}", r[0].round(), r[1].round(), r[2].round(), r[3].round())
 }
 
-/// The message the captain gets (without the `/to <captain>` that addresses it).
+/// The message the agent gets (without the `/to <agent>` that addresses it).
 /// `shots`: each screenshot taken (`Ok`) or why not, in order; the taken ones are attached in
 /// that order. With more than one, each annotation names its own.
 pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -> String {
@@ -1012,31 +1012,28 @@ impl App {
         let text = message(&marks, m.window, &shots);
         let n = marks.len();
         let session = m.session;
-        // To the Helm captain; one is created first when there is none (`markup/captain.rs`).
-        self.call("captain.list", json!({ "includeArchived": true }), move |s, _, reply| {
+        // To the Helm agent; one is created first when there is none (`markup/agent.rs`).
+        self.call("agent.list", json!({ "includeArchived": true }), move |s, _, reply| {
             if s.markup.session != session {
                 return;
             }
-            let captains: Vec<_> = match reply {
-                Ok(v) => serde_json::from_value::<crate::protocol::CaptainListResult>(v)
-                    .unwrap_or_default()
-                    .captains
-                    .into_iter()
-                    .map(|c| c.captain)
-                    .collect(),
+            let agents: Vec<_> = match reply {
+                Ok(v) => {
+                    serde_json::from_value::<crate::protocol::AgentListResult>(v).unwrap_or_default().agents.into_iter().map(|c| c.agent).collect()
+                }
                 Err(e) => return s.markup_failed(&e.message),
             };
-            match captain::find(&captains, captain::is_checkout).map(|c| c.id.clone()) {
+            match agent::find(&agents, agent::is_checkout).map(|c| c.id.clone()) {
                 Some(id) => s.markup_post(&id, text, images, n, false),
                 None => {
-                    let params = captain::create_params(&captain::free_name(&captains), captain::local_checkout(captain::is_checkout).as_deref());
-                    s.call("captain.create", params, move |s, _, reply| {
+                    let params = agent::create_params(&agent::free_name(&agents), agent::local_checkout(agent::is_checkout).as_deref());
+                    s.call("agent.create", params, move |s, _, reply| {
                         if s.markup.session != session {
                             return;
                         }
                         match reply {
                             Ok(v) => {
-                                let id = v["captain"]["id"].as_str().unwrap_or(captain::HANDLE).to_string();
+                                let id = v["agent"]["id"].as_str().unwrap_or(agent::HANDLE).to_string();
                                 s.refresh_roster();
                                 s.markup_post(&id, text, images, n, true);
                             }
@@ -1048,9 +1045,9 @@ impl App {
         });
     }
 
-    /// `/to <captain>` with the message and screenshots, through `dispatch.send`.
-    fn markup_post(&mut self, captain: &str, text: String, images: Vec<Value>, n: usize, created: bool) {
-        let mut params = json!({ "text": format!("/to {captain} {text}") });
+    /// `/to <agent>` with the message and screenshots, through `dispatch.send`.
+    fn markup_post(&mut self, agent: &str, text: String, images: Vec<Value>, n: usize, created: bool) {
+        let mut params = json!({ "text": format!("/to {agent} {text}") });
         if !images.is_empty() {
             params["images"] = Value::from(images);
         }
@@ -1082,14 +1079,14 @@ impl App {
     /// What is under the pointer now: the highlight, and the viewport a wheel there scrolls.
     fn markup_rehover(&mut self, tx: &mut Tx) {
         let Some([x, y]) = self.markup.pointer else { return };
-        let (captains, threads) = known_ids(self);
+        let (agents, threads) = known_ids(self);
         tx.read_elements(move |s: &mut App, elements, _| {
             s.markup.window = window_size(elements);
             s.markup.viewport = scroller_at(elements, x, y);
             if !s.markup.catching() || s.markup.editing.is_some() || s.markup.busy() {
                 return;
             }
-            let t = pick(elements, x, y, &captains, &threads);
+            let t = pick(elements, x, y, &agents, &threads);
             if s.markup.hover != t {
                 s.markup.hover = t;
             }
@@ -1129,19 +1126,19 @@ impl App {
                 if d.cancelled() {
                     return;
                 }
-                let (captains, threads) = known_ids(self);
+                let (agents, threads) = known_ids(self);
                 match dragged {
                     Some((a, b)) => {
                         let r = rect_of(a, b);
                         tx.read_elements(move |s: &mut App, elements, _| {
                             s.markup.window = window_size(elements);
-                            s.markup_pick(region(elements, r, &captains, &threads));
+                            s.markup_pick(region(elements, r, &agents, &threads));
                         });
                     }
                     None => {
                         tx.read_elements(move |s: &mut App, elements, _| {
                             s.markup.window = window_size(elements);
-                            if let Some(t) = pick(elements, p[0], p[1], &captains, &threads) {
+                            if let Some(t) = pick(elements, p[0], p[1], &agents, &threads) {
                                 s.markup_pick(t);
                             }
                         });
@@ -1520,7 +1517,7 @@ fn toast(k: &Kit, n: &Notice) -> El {
         .inert()
 }
 
-pub mod captain;
+pub mod agent;
 
 #[cfg(test)]
 mod tests;

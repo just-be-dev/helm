@@ -1,5 +1,5 @@
 /**
- * Manual check helper: run a helmd that serves fixture captains, digests, threads and
+ * Manual check helper: run a helmd that serves fixture agents, digests, threads and
  * transcripts, so the Dispatch UI can be looked at in the real `pi` TUI without a model call.
  *
  *   HELM_HOME=$(mktemp -d) node test/ui/fixture-helmd.ts [design|many|empty] [--tick]
@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { createMemoryLogger, startDaemon } from "../../src/daemon/index.ts";
 import type { ThreadState, TranscriptItem } from "../../src/protocol/model.ts";
 import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
-import { designCaptains, digest, manyCaptains, thread } from "./fixtures.ts";
+import { designAgents, digest, manyAgents, thread } from "./fixtures.ts";
 
 const home = process.env.HELM_HOME;
 if (!home || home === join(homedir(), ".helm")) {
@@ -42,23 +42,23 @@ function transcript(task: string, reply: string): TranscriptItem[] {
 }
 
 function world(): FixtureWorld {
-	if (scenario === "empty") return { captains: [], threads: [], transcripts: {}, calls: [] };
-	const captains = scenario === "many" ? manyCaptains() : designCaptains();
+	if (scenario === "empty") return { agents: [], threads: [], transcripts: {}, calls: [] };
+	const agents = scenario === "many" ? manyAgents() : designAgents();
 	const threads = [];
 	const transcripts: Record<string, TranscriptItem[]> = {};
-	for (const c of captains) {
+	for (const c of agents) {
 		threads.push(
-			thread(`${c.captainId}-agent`, c.captainId, "captain", c.captainThreadState, {
+			thread(`${c.agentId}-agent`, c.agentId, "agent", c.agentThreadState, {
 				lastReply: `Updated the digest for ${c.name}.`,
 				updatedAt: iso(3),
 			}),
 		);
 		for (let i = 0; i < c.running; i++) {
-			const id = `${c.captainId}-${i + 1}`;
+			const id = `${c.agentId}-${i + 1}`;
 			const reply =
 				i === 0 ? "Found the race: the inspector mounts before fonts load. Patching the wait." : "Halfway through.";
 			threads.push(
-				thread(id, c.captainId, i === 0 ? "fix e2e flake" : `task ${i + 1}`, "running", {
+				thread(id, c.agentId, i === 0 ? "fix e2e flake" : `task ${i + 1}`, "running", {
 					lastReply: reply,
 					updatedAt: iso(i + 1),
 					task: "Fix the flaky inspector e2e test",
@@ -67,9 +67,9 @@ function world(): FixtureWorld {
 			transcripts[id] = transcript("Fix the flaky inspector e2e test", reply);
 		}
 		for (let i = 0; i < c.needsInput; i++) {
-			const id = `${c.captainId}-q${i + 1}`;
+			const id = `${c.agentId}-q${i + 1}`;
 			threads.push(
-				thread(id, c.captainId, "restyle", "needs_input", {
+				thread(id, c.agentId, "restyle", "needs_input", {
 					needs: "Which breakpoint should the panel collapse at?",
 					updatedAt: iso(4),
 				}),
@@ -89,14 +89,14 @@ function world(): FixtureWorld {
 		"You own the board app: inspector, e2e, release.",
 		"Started board-1 on the flake; asked you about merging #41.",
 	);
-	return { captains, threads, transcripts, calls: [] };
+	return { agents, threads, transcripts, calls: [] };
 }
 
 const fx = fixtureDaemon(world());
 const daemon = await startDaemon({ home, plugins: [fx.plugin], logger: createMemoryLogger(), handleSignals: true });
 console.log(`fixture helmd (${scenario}) on ${daemon.paths.socket}`);
 
-if (tick && fx.world.captains.length > 0) {
+if (tick && fx.world.agents.length > 0) {
 	let n = 0;
 	const timer = setInterval(() => {
 		n++;
@@ -105,12 +105,12 @@ if (tick && fx.world.captains.length > 0) {
 			const prev = t.state;
 			const state: ThreadState = prev === "running" ? "idle" : "running";
 			t.state = state;
-			fx.publish({ type: "thread.state", captainId: "warp", threadId: t.id, state, prev });
+			fx.publish({ type: "thread.state", agentId: "warp", threadId: t.id, state, prev });
 		}
-		const warp = fx.world.captains.find((c) => c.captainId === "warp");
+		const warp = fx.world.agents.find((c) => c.agentId === "warp");
 		if (warp) {
 			warp.digest = digest(`Codemode behind a flag; tick ${n}`, n % 2 ? ["approve flag rollout to 10%?"] : []);
-			fx.publish({ type: "digest.changed", captainId: "warp", digest: warp.digest, needsYouChanged: true });
+			fx.publish({ type: "digest.changed", agentId: "warp", digest: warp.digest, needsYouChanged: true });
 		}
 	}, 4000);
 	timer.unref();

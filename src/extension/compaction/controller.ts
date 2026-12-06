@@ -102,7 +102,7 @@ export interface CompactionDeps {
 	summarize(request: SummaryRequest, ctx: CompactionContext): Promise<SummaryResult>;
 	/** Persist a held summary while idle (`pi.appendEntry`). */
 	appendEntry(customType: string, data: unknown): void;
-	/** Captains: the deterministic block of open threads and needs-you items, from helmd. */
+	/** Agents: the deterministic block of open threads and needs-you items, from helmd. */
 	stateBlock?(): Promise<string | undefined>;
 	/** After any compaction of the session (Helm's or Pi's). */
 	onCompacted?(info: { byHelm: boolean }): void;
@@ -312,7 +312,7 @@ export class CompactionController {
 		const ours = this.swapAsked;
 		this.swapAsked = false;
 		if (!s.enabled) return undefined;
-		// Nothing held and nothing in flight (an idle captain compacted before its cache expires, or
+		// Nothing held and nothing in flight (an idle agent compacted before its cache expires, or
 		// Pi's own threshold): write the summary now with the compaction model, not Pi's session model.
 		if (!this.held && !this.inflight && event.reason !== "overflow" && s.waitMs > 0) this.maybeStart(ctx, s);
 		if (!this.held && this.inflight && event.reason !== "overflow" && s.waitMs > 0) {

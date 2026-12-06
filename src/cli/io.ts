@@ -13,7 +13,7 @@ export interface CliIO {
 	env: NodeJS.ProcessEnv;
 	stdout(text: string): void;
 	stderr(text: string): void;
-	/** Read all of stdin (for `helm send <captain> -`). */
+	/** Read all of stdin (for `helm send <agent> -`). */
 	readStdin(): Promise<string>;
 }
 

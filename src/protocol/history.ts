@@ -1,12 +1,12 @@
 /**
- * Searchable history (docs/design/history.md): helmd keeps a full-text index of every captain's
+ * Searchable history (docs/design/history.md): helmd keeps a full-text index of every agent's
  * and crew thread's Pi session (`$HELM_HOME/history.db`, see `src/daemon/history/`), so agents can
  * find what was said or done before a compaction or in another thread, then read the entries
  * around a hit.
  *
- * Scope: a captain searches its own captain (its session and all its crew threads) by default and
- * may search another captain, or all of them, read-only. A crew thread searches its own captain
- * only. The user's connections (dispatch, cli) search every captain. Only Helm's own sessions are
+ * Scope: an agent searches its own agent (its session and all its crew threads) by default and
+ * may search another agent, or all of them, read-only. A crew thread searches its own agent
+ * only. The user's connections (dispatch, cli) search every agent. Only Helm's own sessions are
  * indexed, never the user's other Pi sessions.
  */
 
@@ -29,8 +29,8 @@ export const HistorySearchParams = MutableStruct({
 	 * is retried with each word quoted. Empty: the newest entries that match the filters.
 	 */
 	query: Schema.String,
-	/** A captain id, or "all". Default: the caller's own captain (captain, crew); every captain (dispatch, cli). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** An agent id, or "all". Default: the caller's own agent (agent, crew); every agent (dispatch, cli). */
+	agentId: Schema.optionalKey(Schema.String),
 	/** Only this thread (a crew thread's id is its task's id). */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Default: every kind but `summary`. */
@@ -48,7 +48,7 @@ export interface HistorySearchParams extends Schema.Schema.Type<typeof HistorySe
 export const HistoryHit = MutableStruct({
 	/** `<threadId>:<entryId>`: pass it to `history.read`. */
 	ref: Schema.String,
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	threadName: Schema.optionalKey(Schema.String),
 	kind: HistoryKind,
@@ -85,7 +85,7 @@ export const HistoryReadParams = MutableStruct({
 export interface HistoryReadParams extends Schema.Schema.Type<typeof HistoryReadParams> {}
 
 export const HistoryReadResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadId: Schema.String,
 	threadName: Schema.optionalKey(Schema.String),
 	items: Schema.mutable(Schema.Array(TranscriptItem)),
@@ -107,11 +107,11 @@ export const HistoryStatsResult = MutableStruct({
 	sources: Schema.Finite,
 	bytes: Schema.Finite,
 	pending: Schema.Finite,
-	/** Per captain: indexed rows. */
-	byCaptain: Schema.mutable(
+	/** Per agent: indexed rows. */
+	byAgent: Schema.mutable(
 		Schema.Array(
 			MutableStruct({
-				captainId: Schema.String,
+				agentId: Schema.String,
 				rows: Schema.Finite,
 			}),
 		),

@@ -3,17 +3,17 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
-import { register } from "../../src/extension/crew/index.ts";
+import { register } from "../../src/extension/thread/index.ts";
 import {
-	buildCrewPrompt,
-	CREW_RULES_SECTION,
-	CREW_SECTION,
-	CREW_TASK_SECTION,
-} from "../../src/extension/crew/prompt.ts";
-import { CREW_TOOL_NAMES } from "../../src/extension/crew/tools.ts";
+	buildThreadPrompt,
+	THREAD_RULES_SECTION,
+	THREAD_SECTION,
+	THREAD_TASK_SECTION,
+} from "../../src/extension/thread/prompt.ts";
+import { THREAD_TOOL_NAMES } from "../../src/extension/thread/tools.ts";
 import { resolveConfig } from "../../src/protocol/config.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/errors.ts";
-import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "../captain/harness.ts";
+import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "../agent/harness.ts";
 
 describe("crew module", () => {
 	let helm: TestHelm;
@@ -23,11 +23,11 @@ describe("crew module", () => {
 
 	beforeEach(async () => {
 		helm = await startTestHelm();
-		client = await helm.connect("crew");
+		client = await helm.connect("thread");
 		api = fakePi();
 		register(
 			api.pi,
-			fakeHelm("crew", helm.home, async () => client, { captainId: "board", threadId: "board-1" }),
+			fakeHelm("thread", helm.home, async () => client, { agentId: "board", threadId: "board-1" }),
 		);
 		drive = join(helm.home, "agents", "board", "drive");
 	});
@@ -36,7 +36,7 @@ describe("crew module", () => {
 	});
 
 	it("registers report and ask_captain", () => {
-		assert.deepEqual([...api.tools.keys()], [...CREW_TOOL_NAMES]);
+		assert.deepEqual([...api.tools.keys()], [...THREAD_TOOL_NAMES]);
 		assert.deepEqual(api.events().sort(), [
 			"agent_before_settle",
 			"agent_settled",
@@ -54,23 +54,23 @@ describe("crew module", () => {
 		const event = beforeAgentStart();
 		await api.fire("before_agent_start", event);
 		const sections = event.systemPromptOptions.sections;
-		assert.match(sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
-		assert.match(sections[CREW_RULES_SECTION] ?? "", /Crew rules for Board/);
+		assert.match(sections[THREAD_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
+		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Crew rules for Board/);
 	});
 
 	it("says who the thread works for, repeats the task, and injects THREADS.md re-read on every run", async () => {
 		const event = beforeAgentStart();
 		await api.fire("before_agent_start", event);
 		const sections = event.systemPromptOptions.sections;
-		assert.match(sections[CREW_SECTION] ?? "", /thread "Fix flaky e2e" \(board-1\), working for the captain Board/);
-		assert.match(sections[CREW_SECTION] ?? "", /final message of each turn is your report/);
-		assert.match(sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
-		assert.match(sections[CREW_RULES_SECTION] ?? "", /Crew rules for Board/);
+		assert.match(sections[THREAD_SECTION] ?? "", /thread "Fix flaky e2e" \(board-1\), working for the captain Board/);
+		assert.match(sections[THREAD_SECTION] ?? "", /final message of each turn is your report/);
+		assert.match(sections[THREAD_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
+		assert.match(sections[THREAD_RULES_SECTION] ?? "", /Crew rules for Board/);
 
 		writeFileSync(join(drive, "THREADS.md"), "# Crew rules\n\n- Run `npm test` before reporting.\n");
 		const next = beforeAgentStart();
 		await api.fire("before_agent_start", next);
-		assert.match(next.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
+		assert.match(next.systemPromptOptions.sections[THREAD_RULES_SECTION] ?? "", /Run `npm test` before reporting/);
 	});
 
 	it("reads CREW.md when a Drive from before the agents rename has no THREADS.md", async () => {
@@ -78,7 +78,7 @@ describe("crew module", () => {
 		writeFileSync(join(drive, "CREW.md"), "# Old rules\n\n- Keep commits small.\n");
 		const event = beforeAgentStart();
 		await api.fire("before_agent_start", event);
-		const rules = event.systemPromptOptions.sections[CREW_RULES_SECTION] ?? "";
+		const rules = event.systemPromptOptions.sections[THREAD_RULES_SECTION] ?? "";
 		assert.match(rules, /Keep commits small/);
 		assert.match(rules, /drive\/CREW\.md/);
 	});
@@ -88,23 +88,26 @@ describe("crew module", () => {
 		// The first run: the task is the prompt.
 		const first = { ...beforeAgentStart(), prompt: task };
 		await api.fire("before_agent_start", first);
-		assert.equal(first.systemPromptOptions.sections[CREW_TASK_SECTION], undefined);
-		assert.match(first.systemPromptOptions.sections[CREW_SECTION] ?? "", /your first message/);
+		assert.equal(first.systemPromptOptions.sections[THREAD_TASK_SECTION], undefined);
+		assert.match(first.systemPromptOptions.sections[THREAD_SECTION] ?? "", /your first message/);
 		// A later run: the task is a user message in the context.
 		const entries = [{ type: "message", message: { role: "user", content: [{ type: "text", text: task }] } }];
 		const later = beforeAgentStart();
 		await api.fire("before_agent_start", later, { sessionManager: { buildContextEntries: () => entries } });
-		assert.equal(later.systemPromptOptions.sections[CREW_TASK_SECTION], undefined);
+		assert.equal(later.systemPromptOptions.sections[THREAD_TASK_SECTION], undefined);
 		// After a compaction summarised it away: the section brings it back.
 		const compacted = beforeAgentStart();
 		await api.fire("before_agent_start", compacted, {
 			sessionManager: { buildContextEntries: () => [{ type: "compaction", summary: "…" }] },
 		});
-		assert.match(compacted.systemPromptOptions.sections[CREW_TASK_SECTION] ?? "", /Find why the e2e login test flakes/);
+		assert.match(
+			compacted.systemPromptOptions.sections[THREAD_TASK_SECTION] ?? "",
+			/Find why the e2e login test flakes/,
+		);
 	});
 
-	it("drops the skills pi.crewExcludeSkills names from the prompt", async () => {
-		const { config } = resolveConfig({ pi: { crewExcludeSkills: ["effect*", "web-perf"] } });
+	it("drops the skills pi.threadExcludeSkills names from the prompt", async () => {
+		const { config } = resolveConfig({ pi: { threadExcludeSkills: ["effect*", "web-perf"] } });
 		// SAFETY: the crew module only calls `request`; config.get answers from the config above.
 		const stub = {
 			request: async (method: string, params: unknown) =>
@@ -113,7 +116,7 @@ describe("crew module", () => {
 		const own = fakePi();
 		register(
 			own.pi,
-			fakeHelm("crew", helm.home, async () => stub, { captainId: "board", threadId: "board-1" }),
+			fakeHelm("thread", helm.home, async () => stub, { agentId: "board", threadId: "board-1" }),
 		);
 		const skill = (name: string) => ({ name, description: name, filePath: `/s/${name}/SKILL.md` });
 		const event = {
@@ -131,13 +134,13 @@ describe("crew module", () => {
 	});
 
 	it("keeps a thread with a worktree out of the user's checkout and explains [helm] messages", () => {
-		const prompt = buildCrewPrompt({
+		const prompt = buildThreadPrompt({
 			thread: {
-				...helm.crewThread,
+				...helm.workThread,
 				cwd: "/h/worktrees/board/fix/app",
 				worktree: { path: "/h/worktrees/board/fix", branch: "helm/board/fix", baseBranch: "main", repo: "/tmp/proj" },
 			},
-			captain: helm.captain,
+			agent: helm.agent,
 			drivePath: drive,
 		});
 		assert.match(prompt, /Work only inside \/h\/worktrees\/board\/fix\./);
@@ -152,14 +155,14 @@ describe("crew module", () => {
 	});
 
 	it("report writes a file in the Drive's reports/ through helmd", async () => {
-		// helmd does not wake the captain for a report file; it lists the path in the next report.
+		// helmd does not wake the agent for a report file; it lists the path in the next report.
 		const description = api.tools.get("report")?.description ?? "";
 		assert.match(description, /lists the file's path under the report your captain gets when your turn ends/);
 		assert.doesNotMatch(description, /is notified/);
 		const { text } = await runTool(api.tools, "report", { title: "Flake root cause", body: "The fixture races." });
 		const call = helm.calls.at(-1);
-		assert.equal(call?.method, "crew.report");
-		assert.equal(call?.role, "crew");
+		assert.equal(call?.method, "thread.report");
+		assert.equal(call?.role, "thread");
 		assert.equal(call?.threadId, "board-1");
 		const path = text.match(/saved to (\S+)\./)?.[1] ?? "";
 		assert.ok(path.startsWith(join(drive, "reports")), path);

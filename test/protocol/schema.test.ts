@@ -16,15 +16,7 @@ import { HelmConfigFile } from "../../src/protocol/config.ts";
 import { HelmEvent } from "../../src/protocol/events.ts";
 import { protocolJsonSchema, protocolJsonSchemaText } from "../../src/protocol/json-schema.ts";
 import { protocolRustStructNames, protocolRustText } from "../../scripts/protocol-rust/generate.ts";
-import {
-	Captain,
-	Digest,
-	ModelRef,
-	NeedsYouRecord,
-	RoutingRecord,
-	Schedule,
-	Thread,
-} from "../../src/protocol/model.ts";
+import { Agent, Digest, ModelRef, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "../../src/protocol/model.ts";
 import { ModelsListResult } from "../../src/protocol/models.ts";
 import { decodeJson, decodeJsonOrThrow } from "../../src/protocol/schema.ts";
 import { Task } from "../../src/protocol/tasks.ts";
@@ -37,7 +29,7 @@ const SCHEMAS: Record<string, Schema.Top & { readonly DecodingServices: never; r
 	config: HelmConfigFile,
 	event: HelmEvent,
 	routing: RoutingRecord,
-	captain: Captain,
+	agent: Agent,
 	digest: Digest,
 	"needs-you": NeedsYouRecord,
 	thread: Thread,
@@ -207,7 +199,7 @@ describe("protocol schemas: app/src/protocol.rs", () => {
 	const generated = new Set(protocolRustStructNames());
 
 	it("parses the Rust structs", () => {
-		assert.ok(structs.find((s) => s.name === "HelmEvent")?.fields.includes("captainId"));
+		assert.ok(structs.find((s) => s.name === "HelmEvent")?.fields.includes("agentId"));
 	});
 
 	it("hand-writes only what is not generated, and says why", () => {

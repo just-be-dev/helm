@@ -9,7 +9,7 @@
  * is aborted or times out, but not when the shell exits while a background job runs on: that job
  * is re-parented to pid 1 and lives on, unseen.
  *
- * helmd starts each captain and crew Pi with `BASH_ENV` pointing at `record.sh` and
+ * helmd starts each agent and crew Pi with `BASH_ENV` pointing at `record.sh` and
  * `HELM_SHELLS_DIR` at `run/shells/<thread-id>/`. Bash sources `BASH_ENV` before running a
  * `-c` command, so every shell Pi starts creates `<dir>/<its pid>` (the file's mtime is its start)
  * and then removes both variables, so the shells it starts do not record themselves (the user's

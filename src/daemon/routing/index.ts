@@ -1,18 +1,18 @@
 /**
  * helmd plugin: the one-call router, `routing.suggest` (docs/proposals/dispatch-routing.md,
- * phase 1). For a message that names no captain, one model call with no tools and no session
- * (`piModelRunner`, the summarizer's runner) gets every captain's purpose, headline, open
+ * phase 1). For a message that names no agent, one model call with no tools and no session
+ * (`piModelRunner`, the summarizer's runner) gets every agent's purpose, headline, open
  * needs-you items and recent done items, the last few turns and the recent corrections, and
- * answers a captain id, `unclear` or `new`. `unclear`, a failed call and a timeout go to the
- * captain the user last wrote to within `router.stickyMinutes` (`guessed`); with none the answer
+ * answers an agent id, `unclear` or `new`. `unclear`, a failed call and a timeout go to the
+ * agent the user last wrote to within `router.stickyMinutes` (`guessed`); with none the answer
  * stays `unclear` and the caller lets the user pick.
  *
  * helmd appends a `RoutingSuggestionRecord` to `routing.jsonl` for every call, so `router.mode`
  * "shadow" can be compared with what the classifier and the Dispatch model did (`helm routing
- * report`). helmd never sends the message here: the Dispatch extension does, with `captain.send`.
+ * report`). helmd never sends the message here: the Dispatch extension does, with `agent.send`.
  *
- * What it knows of the conversation comes from published events (`captain.message` from the
- * user, `captain.reply` to the user), seeded from `events.jsonl` at start, so it is the same for
+ * What it knows of the conversation comes from published events (`agent.message` from the
+ * user, `agent.reply` to the user), seeded from `events.jsonl` at start, so it is the same for
  * every client (terminal Dispatch, the app, `helm send`).
  *
  * Not done (phase 1): a pre-started Pi child. A cold call measured ~1.2–1.3 s against ~1 s warm;
@@ -30,7 +30,7 @@ import { errorMessage } from "../supervisor/util.ts";
 import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
 import {
 	buildRoutePrompt,
-	type PromptCaptain,
+	type PromptAgent,
 	type PromptTurn,
 	parseRouteAnswer,
 	ROUTE_NEW,
@@ -55,17 +55,17 @@ const SEED_EVENTS = 2000;
 export class RouterMemory {
 	readonly turns: PromptTurn[] = [];
 	readonly lastSpokeAt = new Map<string, number>();
-	lastUserTo: { captainId: string; at: number } | undefined;
+	lastUserTo: { agentId: string; at: number } | undefined;
 
 	observe(event: HelmEvent): void {
 		const at = Date.parse(event.time);
 		if (!Number.isFinite(at)) return;
-		if (event.type === "captain.message" && event.source === "user") {
-			this.push({ at, from: "user", to: event.captainId, text: event.text });
-			this.lastUserTo = { captainId: event.captainId, at };
-		} else if (event.type === "captain.reply" && event.inReplyToUser) {
-			this.push({ at, from: event.captainId, text: event.text });
-			this.lastSpokeAt.set(event.captainId, at);
+		if (event.type === "agent.message" && event.source === "user") {
+			this.push({ at, from: "user", to: event.agentId, text: event.text });
+			this.lastUserTo = { agentId: event.agentId, at };
+		} else if (event.type === "agent.reply" && event.inReplyToUser) {
+			this.push({ at, from: event.agentId, text: event.text });
+			this.lastSpokeAt.set(event.agentId, at);
 		}
 	}
 
@@ -100,12 +100,12 @@ export class Router {
 		this.abort.abort();
 	}
 
-	/** The captain the user last wrote to, when that was within `router.stickyMinutes` and it is still active. */
+	/** The agent the user last wrote to, when that was within `router.stickyMinutes` and it is still active. */
 	sticky(active: ReadonlySet<string>): string | undefined {
 		const last = this.memory.lastUserTo;
 		const minutes = this.ctx.config().router.stickyMinutes;
-		if (!last || minutes <= 0 || !active.has(last.captainId)) return undefined;
-		return this.now() - last.at <= minutes * 60_000 ? last.captainId : undefined;
+		if (!last || minutes <= 0 || !active.has(last.agentId)) return undefined;
+		return this.now() - last.at <= minutes * 60_000 ? last.agentId : undefined;
 	}
 
 	async suggest(params: RoutingSuggestParams): Promise<RoutingSuggestResult> {
@@ -116,19 +116,19 @@ export class Router {
 		const mode = params.mode ?? (configured === "direct" ? "direct" : "shadow");
 		const model = config.router.model || config.models.dispatch;
 		const store = this.ctx.store;
-		const captains = store.listCaptains();
-		const active = new Set(captains.map((c) => c.id));
-		// Gathered now, before the caller sends the message (its own captain.message would show up).
+		const agents = store.listAgents();
+		const active = new Set(agents.map((c) => c.id));
+		// Gathered now, before the caller sends the message (its own agent.message would show up).
 		const now = this.now();
-		const promptCaptains: PromptCaptain[] = captains.map((c) => {
+		const promptAgents: PromptAgent[] = agents.map((c) => {
 			const digest = store.getDigest(c.id);
-			const p: PromptCaptain = {
+			const p: PromptAgent = {
 				id: c.id,
 				name: c.name,
 				purpose: c.purpose,
 				needsYou: digest.needsYou.map((i) => i.text),
 				// Done tasks' outcomes, then outcomes without a task; newest first.
-				done: recentOutcomes(store.listTasks({ captainId: c.id }), digest.done).map((i) => i.text),
+				done: recentOutcomes(store.listTasks({ agentId: c.id }), digest.done).map((i) => i.text),
 			};
 			if (c.alias) p.alias = c.alias;
 			if (digest.headline) p.headline = digest.headline;
@@ -138,13 +138,11 @@ export class Router {
 		});
 		const corrections = this.ctx.routing.recent(config.router.maxCorrections, "correction").flatMap((r) => {
 			if (r.kind !== "correction") return [];
-			return [
-				{ text: r.text, toCaptainId: r.toCaptainId, ...(r.fromCaptainId ? { fromCaptainId: r.fromCaptainId } : {}) },
-			];
+			return [{ text: r.text, toAgentId: r.toAgentId, ...(r.fromAgentId ? { fromAgentId: r.fromAgentId } : {}) }];
 		});
 		const prompt = buildRoutePrompt({
 			now,
-			captains: promptCaptains,
+			agents: promptAgents,
 			recent: [...this.memory.turns],
 			corrections,
 			message: params.text,
@@ -163,8 +161,8 @@ export class Router {
 			latencyMs: 0,
 		};
 		const started = Date.now();
-		if (captains.length === 0) {
-			// Nothing to choose from: the caller creates a captain (today: the Dispatch model).
+		if (agents.length === 0) {
+			// Nothing to choose from: the caller creates an agent (today: the Dispatch model).
 			record.target = ROUTE_HELM;
 			record.modelTarget = ROUTE_HELM;
 			record.why = "no captains";
@@ -173,11 +171,11 @@ export class Router {
 				const answer = await this.call(prompt, model, config.router.suggestTimeoutMs);
 				record.latencyMs = Date.now() - started;
 				if (answer.costUsd > 0) record.costUsd = answer.costUsd;
-				const parsed = parseRouteAnswer(answer.text, captains);
+				const parsed = parseRouteAnswer(answer.text, agents);
 				if (!parsed.ok) record.error = parsed.error;
 				else {
 					if (parsed.answer.why) record.why = parsed.answer.why;
-					// `new` is Helm's job: the Dispatch model (phase 1) creates the captain.
+					// `new` is Helm's job: the Dispatch model (phase 1) creates the agent.
 					record.modelTarget = parsed.answer.route === ROUTE_NEW ? ROUTE_HELM : parsed.answer.route;
 					if (record.modelTarget !== ROUTE_UNCLEAR) record.target = record.modelTarget;
 				}

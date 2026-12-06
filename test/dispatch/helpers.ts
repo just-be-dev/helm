@@ -1,5 +1,5 @@
 /**
- * Test doubles for Dispatch: a helmd plugin that fakes WP2's captain handlers in memory, a
+ * Test doubles for Dispatch: a helmd plugin that fakes WP2's agent handlers in memory, a
  * minimal ExtensionAPI that records what Dispatch does, and an ExtensionContext.
  */
 
@@ -16,25 +16,25 @@ import type { HelmExtension } from "../../src/extension/context.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type {
-	CaptainCreateParams,
-	CaptainInfo,
-	CaptainSendParams,
-	CaptainUpdateParams,
+	AgentCreateParams,
+	AgentInfo,
+	AgentSendParams,
+	AgentUpdateParams,
 	RoutingCorrectParams,
 } from "../../src/protocol/methods.ts";
-import type { Captain, DigestItem, Thread } from "../../src/protocol/model.ts";
+import type { Agent, DigestItem, Thread } from "../../src/protocol/model.ts";
 import { emptyUsage, helmPaths } from "../../src/store/index.ts";
 
 const T0 = "2026-01-01T00:00:00.000Z";
 
-export function makeCaptain(id: string, name: string, purpose: string, alias?: string): Captain {
+export function makeAgent(id: string, name: string, purpose: string, alias?: string): Agent {
 	const model = { provider: "anthropic", id: "claude-opus-5-5" };
-	const c: Captain = {
+	const c: Agent = {
 		id,
 		name,
 		purpose,
 		model,
-		crewModels: { coding: model, simple: model, trivial: model },
+		threadModels: { coding: model, simple: model, trivial: model },
 		threadId: `${id}-agent`,
 		state: "active",
 		createdAt: T0,
@@ -44,16 +44,16 @@ export function makeCaptain(id: string, name: string, purpose: string, alias?: s
 	return c;
 }
 
-export function makeThread(captain: Captain): Thread {
+export function makeThread(agent: Agent): Thread {
 	return {
-		id: captain.threadId,
-		captainId: captain.id,
-		role: "captain",
-		name: captain.name,
+		id: agent.threadId,
+		agentId: agent.id,
+		role: "agent",
+		name: agent.name,
 		cwd: "/tmp",
-		model: captain.model,
+		model: agent.model,
 		thinking: "medium",
-		sessionFile: `/tmp/${captain.threadId}.jsonl`,
+		sessionFile: `/tmp/${agent.threadId}.jsonl`,
 		state: "idle",
 		usage: emptyUsage(),
 		createdAt: T0,
@@ -61,120 +61,120 @@ export function makeThread(captain: Captain): Thread {
 	};
 }
 
-/** In-memory captains behind helmd's captain/routing methods (what WP2 will implement for real). */
-export class FakeCaptains {
-	readonly captains = new Map<string, { captain: Captain; needsYou: DigestItem[]; headline: string }>();
-	readonly sends: CaptainSendParams[] = [];
+/** In-memory agents behind helmd's agent/routing methods (what WP2 will implement for real). */
+export class FakeAgents {
+	readonly agents = new Map<string, { agent: Agent; needsYou: DigestItem[]; headline: string }>();
+	readonly sends: AgentSendParams[] = [];
 	readonly corrections: RoutingCorrectParams[] = [];
-	readonly creates: Array<CaptainCreateParams & { messageId?: string }> = [];
-	readonly updates: CaptainUpdateParams[] = [];
-	/** Make captain.send fail with this error. */
+	readonly creates: Array<AgentCreateParams & { messageId?: string }> = [];
+	readonly updates: AgentUpdateParams[] = [];
+	/** Make agent.send fail with this error. */
 	sendError: HelmError | undefined;
-	/** Make captain.send to these captains fail with the error. */
+	/** Make agent.send to these agents fail with the error. */
 	readonly sendErrorFor = new Map<string, HelmError>();
-	/** Deliver the next captain.send, then fail it with this error (a reply lost on the way back). */
+	/** Deliver the next agent.send, then fail it with this error (a reply lost on the way back). */
 	deliverThenFail: HelmError | undefined;
 	/**
-	 * Like helmd after the WP7 protocol additions: a repeated (captainId, messageId) is not delivered
+	 * Like helmd after the WP7 protocol additions: a repeated (agentId, messageId) is not delivered
 	 * again and answers with the original result plus `duplicate: true`.
 	 */
 	dedupe = true;
 	/** Delivery mode routing.correct reports it used (helmd ≥ the WP7 protocol additions). */
 	correctMode: "queue" | "steer" | "interrupt" | undefined;
-	/** Delay captain.send by this many ms. */
+	/** Delay agent.send by this many ms. */
 	sendDelayMs = 0;
 	/** Implement routing.correct (false: leave helmd's NotImplemented stub). */
 	implementCorrect = true;
 	ctx: DaemonContext | undefined;
 
-	add(id: string, name: string, purpose: string, alias?: string, needsYou: string[] = []): Captain {
-		const captain = makeCaptain(id, name, purpose, alias);
-		this.captains.set(id, {
-			captain,
+	add(id: string, name: string, purpose: string, alias?: string, needsYou: string[] = []): Agent {
+		const agent = makeAgent(id, name, purpose, alias);
+		this.agents.set(id, {
+			agent,
 			needsYou: needsYou.map((text, i) => ({ id: `${id}-n${i + 1}`, text })),
 			headline: "",
 		});
-		return captain;
+		return agent;
 	}
 
-	info(id: string): CaptainInfo {
-		const entry = this.captains.get(id);
+	info(id: string): AgentInfo {
+		const entry = this.agents.get(id);
 		if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${id} not found`);
 		return {
-			captain: entry.captain,
-			thread: makeThread(entry.captain),
+			agent: entry.agent,
+			thread: makeThread(entry.agent),
 			digest: { headline: entry.headline, needsYou: entry.needsYou, inProgress: [], done: [], updatedAt: T0 },
-			crew: { total: 0, running: 0, needsInput: 0 },
+			threadCounts: { total: 0, running: 0, needsInput: 0 },
 		};
 	}
 
 	readonly plugin: DaemonPlugin = (ctx) => {
 		this.ctx = ctx;
 		const h = ctx.handlers;
-		h.register("captain.list", (params) => ({
-			captains: [...this.captains.values()]
-				.filter((e) => params.includeArchived || e.captain.state === "active")
-				.map((e) => this.info(e.captain.id)),
+		h.register("agent.list", (params) => ({
+			agents: [...this.agents.values()]
+				.filter((e) => params.includeArchived || e.agent.state === "active")
+				.map((e) => this.info(e.agent.id)),
 		}));
-		h.register("captain.get", (params) => ({
-			...this.info(params.captainId ?? ""),
-			crewThreads: [],
+		h.register("agent.get", (params) => ({
+			...this.info(params.agentId ?? ""),
+			workThreads: [],
 			drivePath: "/tmp/drive",
 		}));
-		h.register("captain.create", (params) => {
+		h.register("agent.create", (params) => {
 			this.creates.push(params);
 			const id = params.id ?? params.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-			const captain = this.add(id, params.name, params.purpose, params.alias);
-			ctx.publish({ type: "captain.changed", captainId: id, change: "created", captain });
-			return { captain, thread: makeThread(captain) };
+			const agent = this.add(id, params.name, params.purpose, params.alias);
+			ctx.publish({ type: "agent.changed", agentId: id, change: "created", agent });
+			return { agent, thread: makeThread(agent) };
 		});
-		h.register("captain.update", (params) => {
-			const entry = this.captains.get(params.captainId);
+		h.register("agent.update", (params) => {
+			const entry = this.agents.get(params.agentId);
 			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such captain");
 			this.updates.push(params);
 			const p = params.patch;
-			if (p.name) entry.captain.name = p.name;
-			if (p.purpose) entry.captain.purpose = p.purpose;
-			if (p.model) entry.captain.model = p.model;
-			if (p.thinking) entry.captain.thinking = p.thinking;
-			if (p.crewModels) entry.captain.crewModels = { ...entry.captain.crewModels, ...p.crewModels };
-			if (p.limits === null) delete entry.captain.limits;
-			else if (p.limits) entry.captain.limits = p.limits;
-			return { captain: entry.captain };
+			if (p.name) entry.agent.name = p.name;
+			if (p.purpose) entry.agent.purpose = p.purpose;
+			if (p.model) entry.agent.model = p.model;
+			if (p.thinking) entry.agent.thinking = p.thinking;
+			if (p.threadModels) entry.agent.threadModels = { ...entry.agent.threadModels, ...p.threadModels };
+			if (p.limits === null) delete entry.agent.limits;
+			else if (p.limits) entry.agent.limits = p.limits;
+			return { agent: entry.agent };
 		});
-		h.register("captain.archive", (params) => {
-			const entry = this.captains.get(params.captainId);
+		h.register("agent.archive", (params) => {
+			const entry = this.agents.get(params.agentId);
 			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such captain");
-			entry.captain.state = "archived";
-			return { captain: entry.captain };
+			entry.agent.state = "archived";
+			return { agent: entry.agent };
 		});
-		h.register("captain.send", async (params) => {
+		h.register("agent.send", async (params) => {
 			if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
 			if (this.sendError) throw this.sendError;
-			const failFor = this.sendErrorFor.get(params.captainId);
+			const failFor = this.sendErrorFor.get(params.agentId);
 			if (failFor) throw failFor;
-			const entry = this.captains.get(params.captainId);
-			if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${params.captainId} not found`);
-			if (entry.captain.state !== "active") throw new HelmError(ErrorCode.InvalidState, "captain is archived");
+			const entry = this.agents.get(params.agentId);
+			if (!entry) throw new HelmError(ErrorCode.NotFound, `captain ${params.agentId} not found`);
+			if (entry.agent.state !== "active") throw new HelmError(ErrorCode.InvalidState, "captain is archived");
 			const messageId = params.messageId ?? `gen-${this.sends.length + 1}`;
 			const result = {
-				captainId: params.captainId,
-				threadId: entry.captain.threadId,
+				agentId: params.agentId,
+				threadId: entry.agent.threadId,
 				messageId,
 				delivery: "started" as const,
 			};
 			if (
 				this.dedupe &&
 				params.messageId &&
-				this.sends.some((s) => s.captainId === params.captainId && s.messageId === params.messageId)
+				this.sends.some((s) => s.agentId === params.agentId && s.messageId === params.messageId)
 			) {
 				return { ...result, duplicate: true };
 			}
 			this.sends.push(params);
 			ctx.publish({
-				type: "captain.message",
-				captainId: params.captainId,
-				threadId: entry.captain.threadId,
+				type: "agent.message",
+				agentId: params.agentId,
+				threadId: entry.agent.threadId,
 				messageId,
 				text: params.text,
 				source: "user",
@@ -204,19 +204,19 @@ export class FakeCaptains {
 					time: new Date().toISOString(),
 					...(params.messageId ? { messageId: params.messageId } : {}),
 					text,
-					...(last?.kind === "decision" && last.target ? { fromCaptainId: last.target } : {}),
-					toCaptainId: params.toCaptainId,
+					...(last?.kind === "decision" && last.target ? { fromAgentId: last.target } : {}),
+					toAgentId: params.toAgentId,
 					...(params.part !== undefined ? { part: params.part } : {}),
 				});
-				const entry = this.captains.get(params.toCaptainId)!;
+				const entry = this.agents.get(params.toAgentId)!;
 				const send = {
-					captainId: params.toCaptainId,
-					threadId: entry.captain.threadId,
+					agentId: params.toAgentId,
+					threadId: entry.agent.threadId,
 					messageId: params.messageId ?? "x",
 					delivery: "started" as const,
 				};
-				this.sends.push({ captainId: params.toCaptainId, text, messageId: send.messageId });
-				const fromNotified = record.fromCaptainId !== undefined && record.fromCaptainId !== params.toCaptainId;
+				this.sends.push({ agentId: params.toAgentId, text, messageId: send.messageId });
+				const fromNotified = record.fromAgentId !== undefined && record.fromAgentId !== params.toAgentId;
 				return this.correctMode
 					? { record, send, mode: this.correctMode, fromNotified }
 					: { record, send, fromNotified };
@@ -225,16 +225,16 @@ export class FakeCaptains {
 		return undefined;
 	};
 
-	/** Publish a captain reply event. */
+	/** Publish an agent reply event. */
 	reply(
-		captainId: string,
+		agentId: string,
 		text: string,
 		options: { inReplyTo?: string; needsYouChanged?: boolean; error?: string } = {},
 	) {
 		const event = {
-			type: "captain.reply" as const,
-			captainId,
-			threadId: `${captainId}-agent`,
+			type: "agent.reply" as const,
+			agentId,
+			threadId: `${agentId}-agent`,
 			text,
 			inReplyToUser: options.inReplyTo !== undefined,
 			needsYouChanged: options.needsYouChanged === true,
@@ -244,12 +244,12 @@ export class FakeCaptains {
 		return this.ctx!.publish(event);
 	}
 
-	setNeedsYou(captainId: string, items: string[]) {
-		const entry = this.captains.get(captainId)!;
-		entry.needsYou = items.map((text, i) => ({ id: `${captainId}-n${i + 1}`, text }));
+	setNeedsYou(agentId: string, items: string[]) {
+		const entry = this.agents.get(agentId)!;
+		entry.needsYou = items.map((text, i) => ({ id: `${agentId}-n${i + 1}`, text }));
 		return this.ctx!.publish({
 			type: "digest.changed",
-			captainId,
+			agentId,
 			digest: { headline: entry.headline, needsYou: entry.needsYou, inProgress: [], done: [], updatedAt: T0 },
 			needsYouChanged: true,
 		});

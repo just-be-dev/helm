@@ -8,16 +8,16 @@ import { ExtensionRole, resolveRole } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const ENV = {
-	/** `dispatch`, `captain`, or `crew`. Unset: the extension registers nothing. */
+	/** `dispatch`, `agent`, or `crew`. Unset: the extension registers nothing. */
 	role: "HELM_ROLE",
 	/** State directory. Default `~/.helm`. */
 	home: "HELM_HOME",
 	/** Socket path override. Default `$HELM_HOME/run/helm.sock`. */
 	socket: "HELM_SOCKET",
-	/** Thread id of a captain or crew child. */
+	/** Thread id of an agent or crew child. */
 	threadId: "HELM_THREAD_ID",
-	/** Captain id of a captain or crew child. */
-	captainId: "HELM_CAPTAIN_ID",
+	/** Agent id of an agent or crew child. */
+	agentId: "HELM_AGENT_ID",
 	/** Per-thread secret helmd gives each child; sent in `hello`. */
 	token: "HELM_TOKEN",
 	/** Pi command helmd uses for children. Overrides `config.pi.command`. */
@@ -81,7 +81,7 @@ export const HelmEnv = MutableStruct({
 	home: Schema.optionalKey(Schema.String),
 	socket: Schema.optionalKey(Schema.String),
 	threadId: Schema.optionalKey(Schema.String),
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	token: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "HelmEnv" });
 export interface HelmEnv extends Schema.Schema.Type<typeof HelmEnv> {}
@@ -89,7 +89,7 @@ export interface HelmEnv extends Schema.Schema.Type<typeof HelmEnv> {}
 /** `HELM_ROLE` as an extension role; the legacy `bridge` reads as `dispatch`. */
 export function parseExtensionRole(value: string | undefined): ExtensionRole | undefined {
 	const role = resolveRole(value);
-	return role === "dispatch" || role === "captain" || role === "crew" ? role : undefined;
+	return role === "dispatch" || role === "agent" || role === "thread" ? role : undefined;
 }
 
 /** Read the Helm variables from an environment (default `process.env`). Empty strings count as unset. */
@@ -107,8 +107,8 @@ export function readHelmEnv(env: NodeJS.ProcessEnv = process.env): HelmEnv {
 	if (socket) result.socket = socket;
 	const threadId = get(ENV.threadId);
 	if (threadId) result.threadId = threadId;
-	const captainId = get(ENV.captainId);
-	if (captainId) result.captainId = captainId;
+	const agentId = get(ENV.agentId);
+	if (agentId) result.agentId = agentId;
 	const token = get(ENV.token);
 	if (token) result.token = token;
 	return result;

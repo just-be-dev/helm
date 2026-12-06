@@ -8,18 +8,18 @@ import {
 	threadLook,
 	threadText,
 } from "../../src/extension/ui/dashboard-model.ts";
-import { matchCaptains, matchThreads } from "../../src/extension/ui/match.ts";
-import { designCaptains, thread } from "./fixtures.ts";
+import { matchAgents, matchThreads } from "../../src/extension/ui/match.ts";
+import { designAgents, thread } from "./fixtures.ts";
 
 const NOW = Date.parse("2025-01-01T12:05:00Z");
 
 function threads() {
 	return [
-		thread("board-agent", "board", "captain", "idle", { lastReply: "Started board-2 for the restyle." }),
+		thread("board-agent", "board", "agent", "idle", { lastReply: "Started board-2 for the restyle." }),
 		thread("board-1", "board", "e2e flake", "running", { updatedAt: "2025-01-01T12:04:00.000Z" }),
 		thread("board-2", "board", "restyle", "needs_input", { needs: "Which breakpoint?" }),
 		thread("board-3", "board", "old", "archived"),
-		thread("warp-agent", "warp", "captain", "running"),
+		thread("warp-agent", "warp", "agent", "running"),
 		thread("warp-7", "warp", "codemode", "idle", {
 			lastReply: "Tests green.\nDetails follow.",
 			queuedSince: "2025-01-01T12:04:30.000Z",
@@ -30,17 +30,17 @@ function threads() {
 
 describe("dashboard rows", () => {
 	it("lists captains in widget order, each followed by its crew, attention first, archived hidden", () => {
-		const rows = buildDashboardRows(designCaptains(), threads(), NOW);
+		const rows = buildDashboardRows(designAgents(), threads(), NOW);
 		assert.deepEqual(
 			rows.map((r) => `${r.kind}:${r.threadId}`),
 			[
-				"captain:board-agent",
-				"crew:board-2",
-				"crew:board-1",
-				"captain:warp-agent",
-				"crew:warp-7",
-				"captain:gatekeeper-agent",
-				"crew:ghost-1",
+				"agent:board-agent",
+				"thread:board-2",
+				"thread:board-1",
+				"agent:warp-agent",
+				"thread:warp-7",
+				"agent:gatekeeper-agent",
+				"thread:ghost-1",
 			],
 		);
 		const board = rows[0]!;
@@ -56,8 +56,8 @@ describe("dashboard rows", () => {
 	});
 
 	it("carries a captain's deployment links as a live line", () => {
-		const captains = designCaptains();
-		const board = captains.find((c) => c.captainId === "board");
+		const agents = designAgents();
+		const board = agents.find((c) => c.agentId === "board");
 		assert.ok(board);
 		board.digest = {
 			...board.digest,
@@ -66,7 +66,7 @@ describe("dashboard rows", () => {
 				{ url: "https://docs.board.dev", updatedAt: "2025-01-01T12:00:00Z" },
 			],
 		};
-		const rows = buildDashboardRows(captains, threads(), NOW);
+		const rows = buildDashboardRows(agents, threads(), NOW);
 		const row = rows.find((r) => r.threadId === "board-agent");
 		assert.equal(row?.links, "live: prod https://board.workers.dev · https://docs.board.dev");
 		assert.equal(rows.find((r) => r.threadId === "warp-agent")?.links, "");
@@ -82,7 +82,7 @@ describe("dashboard rows", () => {
 	});
 
 	it("has a plain-text form for RPC hosts", () => {
-		const text = dashboardText(buildDashboardRows(designCaptains(), threads(), NOW));
+		const text = dashboardText(buildDashboardRows(designAgents(), threads(), NOW));
 		assert.match(text[0]!, /^⚑ Board @board — needs you: merge #41\? \[2 crew · 2 running\] \(captain idle\)$/);
 		assert.match(text[1]!, /^ {4}\? board-2 restyle — needs input · .* · Which breakpoint\?$/);
 		assert.deepEqual(dashboardText([]), ["No captains yet."]);
@@ -125,21 +125,21 @@ describe("thread detail", () => {
 });
 
 describe("matching", () => {
-	const caps = designCaptains();
+	const caps = designAgents();
 	it("matches captains by alias, slug, name start, or a word of the name", () => {
 		assert.deepEqual(
-			matchCaptains(caps, "@board").map((c) => c.captainId),
+			matchAgents(caps, "@board").map((c) => c.agentId),
 			["board"],
 		);
 		assert.deepEqual(
-			matchCaptains(caps, "agent").map((c) => c.captainId),
+			matchAgents(caps, "agent").map((c) => c.agentId),
 			["warp"],
 		);
 		assert.deepEqual(
-			matchCaptains(caps, "Gate").map((c) => c.captainId),
+			matchAgents(caps, "Gate").map((c) => c.agentId),
 			["gatekeeper"],
 		);
-		assert.deepEqual(matchCaptains(caps, "zzz"), []);
+		assert.deepEqual(matchAgents(caps, "zzz"), []);
 	});
 	it("matches threads by id, by captain, or by prefix", () => {
 		const ts = threads();

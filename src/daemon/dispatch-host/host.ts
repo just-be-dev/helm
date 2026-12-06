@@ -445,7 +445,7 @@ export class DispatchHost {
 		this.changedTimer.unref();
 	}
 
-	/** Custom entries Dispatch appends (captain replies, notices) produce no Pi event: watch the file. */
+	/** Custom entries Dispatch appends (agent replies, notices) produce no Pi event: watch the file. */
 	private watchSession(): void {
 		this.unwatchSession();
 		const dir = this.ctx.paths.dispatchSessions;

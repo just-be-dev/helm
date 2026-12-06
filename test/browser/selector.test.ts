@@ -140,12 +140,12 @@ describe("context block", () => {
 		screenshot: "screenshot.png",
 		hints: [
 			{
-				captainId: "acme-site",
+				agentId: "acme-site",
 				name: "Acme site",
 				why: "dev server cwd /Users/me/acme (port 5173)",
 				projectDir: "/Users/me/acme",
 			},
-			{ captainId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
+			{ agentId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
 		],
 	};
 
@@ -193,8 +193,8 @@ describe("context block", () => {
 		assert.equal(parts?.body, "@docs make it violet");
 		assert.equal(parts?.url, "http://localhost:5173/settings");
 		assert.deepEqual(parts?.hints, [
-			{ captainId: "acme-site", name: "Acme site", why: "dev server cwd /Users/me/acme (port 5173)" },
-			{ captainId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
+			{ agentId: "acme-site", name: "Acme site", why: "dev server cwd /Users/me/acme (port 5173)" },
+			{ agentId: "acme", name: "Acme", why: "monorepo parent: dev server cwd /Users/me/acme (port 5173)" },
 		]);
 		assert.ok(parts?.block.startsWith("[browser] Sent from"));
 		assert.ok(parts?.block.includes("Elements they picked"));
@@ -207,14 +207,14 @@ describe("context block", () => {
 	});
 
 	it("escapes the hint name, so a name holding ' [x], by ' reads back whole; old blocks still read", () => {
-		const hint = { captainId: "acme", name: "Docs [v2], by Acme \\ co", why: "deployment [x], by y" };
+		const hint = { agentId: "acme", name: "Docs [v2], by Acme \\ co", why: "deployment [x], by y" };
 		const sent = composeMessage({ url: "https://a.dev/", title: "", elements: [], hints: [hint] }, "hi");
 		assert.ok(sent.includes("Docs \\[v2], by Acme \\\\ co [acme], by deployment [x], by y"));
 		assert.deepEqual(splitBrowserContext(sent)?.hints, [hint]);
 		// Written before the escaping: unchanged reading (and its URL line makes it a block).
 		const old = `${BROWSER_HEADER}\n- URL: https://a.dev/\n- Matched captain (hint): Acme site [acme-site], by dev server cwd /a (port 5173)`;
 		assert.deepEqual(splitBrowserContext(old)?.hints, [
-			{ captainId: "acme-site", name: "Acme site", why: "dev server cwd /a (port 5173)" },
+			{ agentId: "acme-site", name: "Acme site", why: "dev server cwd /a (port 5173)" },
 		]);
 	});
 

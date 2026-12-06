@@ -1,5 +1,5 @@
 /**
- * Profiles, the pure parts: choosing a new captain's profile, the captain settings patch, the
+ * Profiles, the pure parts: choosing a new agent's profile, the agent settings patch, the
  * registry on disk, and a profile's agent directory (links to Pi's shared one, its own auth.json).
  */
 
@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { captainSettingsPatch, describeCaptainSettings } from "../../src/protocol/captain-settings.ts";
-import type { Captain } from "../../src/protocol/model.ts";
+import { agentSettingsPatch, describeAgentSettings } from "../../src/protocol/agent-settings.ts";
+import type { Agent } from "../../src/protocol/model.ts";
 import { decideProfile, findProfile, pickProfile } from "../../src/protocol/profiles.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import {
@@ -64,22 +64,22 @@ describe("profiles: choosing one for a new captain", () => {
 
 describe("profiles: captain settings", () => {
 	it("--profile becomes patch.profile; a bad id is refused", () => {
-		assert.deepEqual(captainSettingsPatch({ profile: " Personal " }).patch, { profile: "personal" });
-		assert.throws(() => captainSettingsPatch({ profile: "no spaces allowed" }), /--profile must be a profile id/u);
+		assert.deepEqual(agentSettingsPatch({ profile: " Personal " }).patch, { profile: "personal" });
+		assert.throws(() => agentSettingsPatch({ profile: "no spaces allowed" }), /--profile must be a profile id/u);
 	});
 
 	it("shows the profile and why only when the captain has one", () => {
-		const captain = {
+		const agent = {
 			model: { provider: "anthropic", id: "m" },
-			crewModels: {
+			threadModels: {
 				coding: { provider: "anthropic", id: "m" },
 				simple: { provider: "anthropic", id: "m" },
 				trivial: { provider: "anthropic", id: "m" },
 			},
-		} as Captain;
-		assert.equal(describeCaptainSettings(captain).length, 4);
-		const lines = describeCaptainSettings({
-			...captain,
+		} as Agent;
+		assert.equal(describeAgentSettings(agent).length, 4);
+		const lines = describeAgentSettings({
+			...agent,
 			profile: "personal",
 			profileChoice: { by: "classifier", reason: "classifier: Personal 0.86", at: "" },
 		});

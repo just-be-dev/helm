@@ -2,12 +2,12 @@
  * Helm extension, crew module (WP5).
  *
  * - On every run (`before_agent_start`), the system prompt gets: who this thread works for and
- *   that its final message is the captain's report (`helm_crew`), its original task
+ *   that its final message is the agent's report (`helm_crew`), its original task
  *   (`crew_task`, only once a compaction dropped the first message that carries it, so it is not
- *   sent twice), and the captain's THREADS.md (`crew_rules`), re-read each time. Pi only sends a
+ *   sent twice), and the agent's THREADS.md (`crew_rules`), re-read each time. Pi only sends a
  *   section again when it changed.
- * - Skills matching `pi.crewExcludeSkills` leave the prompt (tools: helmd passes
- *   `pi.crewExcludeTools` to Pi as `--exclude-tools`).
+ * - Skills matching `pi.threadExcludeSkills` leave the prompt (tools: helmd passes
+ *   `pi.threadExcludeTools` to Pi as `--exclude-tools`).
  * - Tools: `report` and `ask_captain` (`tools.ts`).
  * - Background compaction (`../compaction/`). The sections above are part of the system prompt, which
  *   Pi keeps through a compaction, so the task and the rules survive it.
@@ -17,33 +17,33 @@
 
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_CREW_EXCLUDE_SKILLS, matchesNamePattern } from "../../protocol/config.ts";
+import { DEFAULT_THREAD_EXCLUDE_SKILLS, matchesNamePattern } from "../../protocol/config.ts";
 import { readText } from "../../store/fs.ts";
 import { LEGACY_THREADS_MD, THREADS_MD } from "../../store/migrate-agents.ts";
-import { loadSelf } from "../captain/self.ts";
+import { loadSelf } from "../agent/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
-	buildCrewPrompt,
-	buildCrewRulesSection,
-	buildCrewTaskSection,
-	CREW_RULES_SECTION,
-	CREW_SECTION,
-	CREW_TASK_SECTION,
+	buildThreadPrompt,
+	buildThreadRulesSection,
+	buildThreadTaskSection,
+	THREAD_RULES_SECTION,
+	THREAD_SECTION,
+	THREAD_TASK_SECTION,
 	taskInContext,
 } from "./prompt.ts";
-import { crewTools } from "./tools.ts";
+import { threadTools } from "./tools.ts";
 
 export function register(pi: ExtensionAPI, helm: HelmExtension): void {
-	const toolContext: Parameters<typeof crewTools>[0] = { client: () => helm.client() };
+	const toolContext: Parameters<typeof threadTools>[0] = { client: () => helm.client() };
 	if (helm.env.threadId) toolContext.threadId = helm.env.threadId;
-	for (const tool of crewTools(toolContext)) pi.registerTool(tool);
+	for (const tool of threadTools(toolContext)) pi.registerTool(tool);
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
-	registerCompaction(pi, helm, { role: "crew" });
+	registerCompaction(pi, helm, { role: "thread" });
 
-	const excludedSkills = crewExcludedSkills(helm);
+	const excludedSkills = threadExcludedSkills(helm);
 	pi.on("before_agent_start", async (event, ctx) => {
 		const sections = event.systemPromptOptions.sections;
 		const skills = event.systemPromptOptions.skills;
@@ -56,46 +56,46 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		}
 		const self = await loadSelf(helm);
 		if (!self) {
-			sections[CREW_SECTION] =
+			sections[THREAD_SECTION] =
 				"You are a crew thread in Helm, but Helm's daemon could not be reached to say for whom. Do the task in your messages; your final message of each turn is the report your captain reads.";
 			return;
 		}
-		sections[CREW_SECTION] = buildCrewPrompt(self);
+		sections[THREAD_SECTION] = buildThreadPrompt(self);
 		const task = self.thread.task?.trim();
 		// `ctx` is Pi's ExtensionContext; tests may pass none.
 		const entries = ctx?.sessionManager?.buildContextEntries?.() ?? [];
 		const prompt = event.messageType === "user" ? event.prompt : undefined;
-		if (task && !taskInContext(task, prompt, entries)) sections[CREW_TASK_SECTION] = buildCrewTaskSection(task);
-		else delete sections[CREW_TASK_SECTION];
+		if (task && !taskInContext(task, prompt, entries)) sections[THREAD_TASK_SECTION] = buildThreadTaskSection(task);
+		else delete sections[THREAD_TASK_SECTION];
 
 		// THREADS.md; CREW.md in a Drive from before the agents rename (one release).
-		let crewPath = join(self.drivePath, THREADS_MD);
-		let crewMd = readText(crewPath);
-		if (crewMd === undefined) {
-			crewPath = join(self.drivePath, LEGACY_THREADS_MD);
-			crewMd = readText(crewPath);
+		let threadPath = join(self.drivePath, THREADS_MD);
+		let threadsMd = readText(threadPath);
+		if (threadsMd === undefined) {
+			threadPath = join(self.drivePath, LEGACY_THREADS_MD);
+			threadsMd = readText(threadPath);
 		}
-		if (crewMd?.trim()) sections[CREW_RULES_SECTION] = buildCrewRulesSection(crewMd, crewPath);
-		else delete sections[CREW_RULES_SECTION];
+		if (threadsMd?.trim()) sections[THREAD_RULES_SECTION] = buildThreadRulesSection(threadsMd, threadPath);
+		else delete sections[THREAD_RULES_SECTION];
 	});
 }
 
 const CONFIG_TTL_MS = 5 * 60_000;
 
-/** `pi.crewExcludeSkills` from helmd's config, cached; the default while helmd cannot be reached. */
-function crewExcludedSkills(helm: Pick<HelmExtension, "client">): () => Promise<string[]> {
+/** `pi.threadExcludeSkills` from helmd's config, cached; the default while helmd cannot be reached. */
+function threadExcludedSkills(helm: Pick<HelmExtension, "client">): () => Promise<string[]> {
 	let cached: { at: number; value: string[] } | undefined;
 	return async () => {
 		if (cached && Date.now() - cached.at < CONFIG_TTL_MS) return cached.value;
 		try {
 			const client = await helm.client();
-			const value = (await client.request("config.get", {})).config.pi.crewExcludeSkills ?? [
-				...DEFAULT_CREW_EXCLUDE_SKILLS,
+			const value = (await client.request("config.get", {})).config.pi.threadExcludeSkills ?? [
+				...DEFAULT_THREAD_EXCLUDE_SKILLS,
 			];
 			cached = { at: Date.now(), value };
 			return value;
 		} catch {
-			return cached?.value ?? [...DEFAULT_CREW_EXCLUDE_SKILLS];
+			return cached?.value ?? [...DEFAULT_THREAD_EXCLUDE_SKILLS];
 		}
 	};
 }

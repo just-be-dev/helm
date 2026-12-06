@@ -1,6 +1,6 @@
 /**
  * The history index (docs/design/history.md "The index"): one SQLite database with an FTS5
- * table over every captain's and crew thread's session file. It is a derived cache: deleting the
+ * table over every agent's and crew thread's session file. It is a derived cache: deleting the
  * file rebuilds it from the sessions.
  *
  * Indexing is incremental with a byte cursor per session file, like the usage ledger: a pass
@@ -40,15 +40,15 @@ function countOf(row: unknown): number {
 
 export interface SessionSource {
 	path: string;
-	captainId: string;
+	agentId: string;
 	threadId: string;
 }
 
 export interface IndexQuery {
 	/** FTS5 query; empty: newest first. */
 	query: string;
-	/** Undefined: every captain. */
-	captainIds?: string[];
+	/** Undefined: every agent. */
+	agentIds?: string[];
 	threadId?: string;
 	kinds: HistoryKind[];
 	since?: string;
@@ -59,7 +59,7 @@ export interface IndexQuery {
 }
 
 export interface IndexHit {
-	captainId: string;
+	agentId: string;
 	threadId: string;
 	entryId: string;
 	ts: string;
@@ -108,25 +108,25 @@ function sizeOf(path: string): number | undefined {
 	}
 }
 
-/** Every Helm thread session: `captains/<id>/sessions/<thread>.jsonl`. Never the user's other Pi sessions. */
-export function discoverSessions(captainsDir: string): SessionSource[] {
+/** Every Helm thread session: `agents/<id>/sessions/<thread>.jsonl`. Never the user's other Pi sessions. */
+export function discoverSessions(agentsDir: string): SessionSource[] {
 	const found: SessionSource[] = [];
-	let captains: string[] = [];
+	let agents: string[] = [];
 	try {
-		captains = readdirSync(captainsDir);
+		agents = readdirSync(agentsDir);
 	} catch {
 		return found;
 	}
-	for (const captainId of captains) {
+	for (const agentId of agents) {
 		let names: string[] = [];
 		try {
-			names = readdirSync(join(captainsDir, captainId, "sessions"));
+			names = readdirSync(join(agentsDir, agentId, "sessions"));
 		} catch {
 			continue;
 		}
 		for (const name of names) {
 			if (!name.endsWith(".jsonl")) continue;
-			found.push({ path: join(captainsDir, captainId, "sessions", name), captainId, threadId: name.slice(0, -6) });
+			found.push({ path: join(agentsDir, agentId, "sessions", name), agentId, threadId: name.slice(0, -6) });
 		}
 	}
 	return found;
@@ -144,7 +144,7 @@ export function quoteTerms(query: string): string {
 export class HistoryIndex {
 	private db: DatabaseSync;
 	private readonly path: string;
-	private readonly captainsDir: string;
+	private readonly agentsDir: string;
 	private readonly sliceBytes: number;
 	private readonly sqlite: Sqlite;
 	private queue: SessionSource[] = [];
@@ -162,10 +162,10 @@ export class HistoryIndex {
 		ranked: StatementSync;
 	};
 
-	constructor(sqlite: Sqlite, options: { path: string; captainsDir: string; sliceBytes?: number }) {
+	constructor(sqlite: Sqlite, options: { path: string; agentsDir: string; sliceBytes?: number }) {
 		this.sqlite = sqlite;
 		this.path = options.path;
-		this.captainsDir = options.captainsDir;
+		this.agentsDir = options.agentsDir;
 		this.sliceBytes = options.sliceBytes ?? 2 * 1024 * 1024;
 		this.db = this.open();
 	}
@@ -220,17 +220,17 @@ export class HistoryIndex {
 			),
 			allSources: db.prepare("SELECT id, path FROM sources"),
 			countNewest: db.prepare(
-				"SELECT count(*) AS n FROM entries e WHERE ($captains IS NULL OR e.captain IN (SELECT value FROM json_each($captains))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
+				"SELECT count(*) AS n FROM entries e WHERE ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
 			),
 			newest: db.prepare(
-				"SELECT e.captain, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, substr(e.body, 1, 240) AS snip FROM entries e WHERE ($captains IS NULL OR e.captain IN (SELECT value FROM json_each($captains))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY e.ts DESC, e.rowid DESC LIMIT $limit",
+				"SELECT e.captain AS agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, substr(e.body, 1, 240) AS snip FROM entries e WHERE ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY e.ts DESC, e.rowid DESC LIMIT $limit",
 			),
 			countRanked: db.prepare(
-				"SELECT count(*) AS n FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($captains IS NULL OR e.captain IN (SELECT value FROM json_each($captains))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
+				"SELECT count(*) AS n FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until)",
 			),
 			// The kind weights are KIND_WEIGHTS (tool_call 0.6, tool_result 0.3, the rest 1).
 			ranked: db.prepare(
-				"SELECT e.captain, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, snippet(entries_fts, 0, '«', '»', '…', 24) AS snip, bm25(entries_fts) * (CASE e.kind WHEN 'tool_call' THEN 0.6 WHEN 'tool_result' THEN 0.3 ELSE 1.0 END) AS score FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($captains IS NULL OR e.captain IN (SELECT value FROM json_each($captains))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY score LIMIT $limit",
+				"SELECT e.captain AS agent, e.thread, e.entry_id, e.ts, e.kind, e.tool, e.is_error, snippet(entries_fts, 0, '«', '»', '…', 24) AS snip, bm25(entries_fts) * (CASE e.kind WHEN 'tool_call' THEN 0.6 WHEN 'tool_result' THEN 0.3 ELSE 1.0 END) AS score FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid WHERE entries_fts MATCH $match AND ($agents IS NULL OR e.captain IN (SELECT value FROM json_each($agents))) AND ($thread IS NULL OR e.thread = $thread) AND ($kinds IS NULL OR e.kind IN (SELECT value FROM json_each($kinds))) AND ($since IS NULL OR e.ts >= $since) AND ($until IS NULL OR e.ts < $until) ORDER BY score LIMIT $limit",
 			),
 		};
 		return db;
@@ -262,7 +262,7 @@ export class HistoryIndex {
 	 * files that are gone. Returns the queue length.
 	 */
 	plan(): number {
-		const found = discoverSessions(this.captainsDir);
+		const found = discoverSessions(this.agentsDir);
 		const present = new Set(found.map((s) => s.path));
 		for (const row of rowsOf<{ id: number; path: string }>(this.stmts.allSources.all())) {
 			if (present.has(row.path)) continue;
@@ -318,7 +318,7 @@ export class HistoryIndex {
 			known = { ...known, offset: 0, head: "" };
 		}
 		if (!known) {
-			const inserted = this.stmts.insertSource.get(source.path, source.captainId, source.threadId, "", now) as {
+			const inserted = this.stmts.insertSource.get(source.path, source.agentId, source.threadId, "", now) as {
 				id: number;
 			};
 			known = { id: inserted.id, path: source.path, offset: 0, head: "" };
@@ -350,7 +350,7 @@ export class HistoryIndex {
 	private insert(sourceId: number, source: SessionSource, row: HistoryRow): void {
 		this.stmts.insertRow.run(
 			sourceId,
-			source.captainId,
+			source.agentId,
 			source.threadId,
 			row.entryId,
 			row.ts,
@@ -373,10 +373,10 @@ export class HistoryIndex {
 	}
 
 	search(q: IndexQuery): IndexResult {
-		if (q.captainIds && q.captainIds.length === 0) return { hits: [], total: 0 };
+		if (q.agentIds && q.agentIds.length === 0) return { hits: [], total: 0 };
 		// Every filter is a bound parameter; NULL switches it off.
 		const filters: Record<string, SQLInputValue> = {
-			captains: q.captainIds ? JSON.stringify(q.captainIds) : null,
+			agents: q.agentIds ? JSON.stringify(q.agentIds) : null,
 			thread: q.threadId ?? null,
 			kinds: q.kinds.length > 0 ? JSON.stringify(q.kinds) : null,
 			since: q.since ?? null,
@@ -411,28 +411,28 @@ export class HistoryIndex {
 		return { hits: capPerThread(rows, q.limit, q.perThread).map(toHit), total };
 	}
 
-	stats(): { rows: number; sources: number; bytes: number; byCaptain: Array<{ captainId: string; rows: number }> } {
+	stats(): { rows: number; sources: number; bytes: number; byAgent: Array<{ agentId: string; rows: number }> } {
 		const rows = (this.db.prepare("SELECT count(*) AS n FROM entries").get() as { n: number }).n;
 		const sources = (this.db.prepare("SELECT count(*) AS n FROM sources").get() as { n: number }).n;
-		const byCaptain = rowsOf<{ captain: string; n: number }>(
-			this.db.prepare("SELECT captain, count(*) AS n FROM entries GROUP BY captain ORDER BY n DESC").all(),
-		).map((r) => ({ captainId: r.captain, rows: r.n }));
+		const byAgent = rowsOf<{ agent: string; n: number }>(
+			this.db.prepare("SELECT captain AS agent, count(*) AS n FROM entries GROUP BY captain ORDER BY n DESC").all(),
+		).map((r) => ({ agentId: r.agent, rows: r.n }));
 		let bytes = 0;
 		for (const suffix of ["", "-wal"]) bytes += sizeOf(`${this.path}${suffix}`) ?? 0;
-		return { rows, sources, bytes, byCaptain };
+		return { rows, sources, bytes, byAgent };
 	}
 
-	/** The captain and thread a session file of `threadId` was indexed under (for refs whose thread record is gone). */
-	sourceOf(threadId: string): { captainId: string; path: string } | undefined {
-		const row = this.db.prepare("SELECT captain, path FROM sources WHERE thread = ? LIMIT 1").get(threadId) as
-			| { captain: string; path: string }
+	/** The agent and thread a session file of `threadId` was indexed under (for refs whose thread record is gone). */
+	sourceOf(threadId: string): { agentId: string; path: string } | undefined {
+		const row = this.db.prepare("SELECT captain AS agent, path FROM sources WHERE thread = ? LIMIT 1").get(threadId) as
+			| { agent: string; path: string }
 			| undefined;
-		return row ? { captainId: row.captain, path: row.path } : undefined;
+		return row ? { agentId: row.agent, path: row.path } : undefined;
 	}
 }
 
 interface RawHit {
-	captain: string;
+	agent: string;
 	thread: string;
 	entry_id: string;
 	ts: string;
@@ -447,7 +447,7 @@ function capPerThread(rows: RawHit[], limit: number, perThread: number): RawHit[
 	const out: RawHit[] = [];
 	const counts = new Map<string, number>();
 	for (const row of rows) {
-		const key = `${row.captain}/${row.thread}`;
+		const key = `${row.agent}/${row.thread}`;
 		const n = counts.get(key) ?? 0;
 		if (perThread > 0 && n >= perThread) continue;
 		counts.set(key, n + 1);
@@ -459,7 +459,7 @@ function capPerThread(rows: RawHit[], limit: number, perThread: number): RawHit[
 
 function toHit(row: RawHit): IndexHit {
 	const hit: IndexHit = {
-		captainId: row.captain,
+		agentId: row.agent,
 		threadId: row.thread,
 		entryId: row.entry_id,
 		ts: row.ts,

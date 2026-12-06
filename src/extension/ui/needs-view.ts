@@ -1,11 +1,11 @@
 /**
- * The `/needs` overlay (also on `alt+n`): what captains need from the user, and a way to answer
+ * The `/needs` overlay (also on `alt+n`): what agents need from the user, and a way to answer
  * each item in place without leaving Dispatch.
  *
  * Two screens. The list: every needs-you item, open ones first (⚑), answered ones after (✓).
- * Enter opens one: the item in context (captain, when it was asked, text, linked thread or PR,
- * the answer so far) and its choices: the captain's options, "Write an answer…", and showing
- * the linked thread or the captain's thread. Picking an option sends it; Tab on an option adds a
+ * Enter opens one: the item in context (agent, when it was asked, text, linked thread or PR,
+ * the answer so far) and its choices: the agent's options, "Write an answer…", and showing
+ * the linked thread or the agent's thread. Picking an option sends it; Tab on an option adds a
  * note first. Esc goes back (from the item to the list, from the list out). Nothing here opens
  * by itself: the user opens it.
  *
@@ -46,8 +46,8 @@ export interface NeedsActions {
 
 type Screen =
 	| { kind: "list" }
-	| { kind: "item"; captainId: string; itemId: string }
-	| { kind: "write"; captainId: string; itemId: string; option?: string };
+	| { kind: "item"; agentId: string; itemId: string }
+	| { kind: "write"; agentId: string; itemId: string; option?: string };
 
 export class NeedsView implements Component, Focusable {
 	private _focused = false;
@@ -101,12 +101,12 @@ export class NeedsView implements Component, Focusable {
 
 	private refresh(): void {
 		const selected = this.entries[this.listIndex];
-		this.entries = needEntries(this.actions.snapshot().captains);
+		this.entries = needEntries(this.actions.snapshot().agents);
 		const again = selected
-			? this.entries.findIndex((e) => e.captainId === selected.captainId && e.item.id === selected.item.id)
+			? this.entries.findIndex((e) => e.agentId === selected.agentId && e.item.id === selected.item.id)
 			: -1;
 		this.listIndex = again >= 0 ? again : Math.min(this.listIndex, Math.max(0, this.entries.length - 1));
-		// The open item was resolved (or its captain archived): back to the list, saying so.
+		// The open item was resolved (or its agent archived): back to the list, saying so.
 		if (this.screen.kind !== "list" && !this.current()) {
 			this.screen = { kind: "list" };
 			this.input = undefined;
@@ -117,11 +117,11 @@ export class NeedsView implements Component, Focusable {
 	private current(): NeedEntry | undefined {
 		const sc = this.screen;
 		if (sc.kind === "list") return undefined;
-		return this.entries.find((e) => e.captainId === sc.captainId && e.item.id === sc.itemId);
+		return this.entries.find((e) => e.agentId === sc.agentId && e.item.id === sc.itemId);
 	}
 
 	private openItem(entry: NeedEntry): void {
-		this.screen = { kind: "item", captainId: entry.captainId, itemId: entry.item.id };
+		this.screen = { kind: "item", agentId: entry.agentId, itemId: entry.item.id };
 		this.choiceIndex = 0;
 		this.flash = undefined;
 	}
@@ -211,7 +211,7 @@ export class NeedsView implements Component, Focusable {
 		input.focused = this._focused;
 		const back = (): void => {
 			this.input = undefined;
-			this.screen = { kind: "item", captainId: entry.captainId, itemId: entry.item.id };
+			this.screen = { kind: "item", agentId: entry.agentId, itemId: entry.item.id };
 			this.tui.requestRender();
 		};
 		input.onSubmit = (value) => {
@@ -221,7 +221,7 @@ export class NeedsView implements Component, Focusable {
 		};
 		input.onEscape = back;
 		this.input = input;
-		const screen: Screen = { kind: "write", captainId: entry.captainId, itemId: entry.item.id };
+		const screen: Screen = { kind: "write", agentId: entry.agentId, itemId: entry.item.id };
 		if (option) screen.option = option;
 		this.screen = screen;
 		this.flash = undefined;
@@ -229,7 +229,7 @@ export class NeedsView implements Component, Focusable {
 
 	private send(entry: NeedEntry, answer: { option?: string; text?: string }): void {
 		this.busy = true;
-		this.flash = { text: `sending to ${entry.captainName}…`, tone: "muted" };
+		this.flash = { text: `sending to ${entry.agentName}…`, tone: "muted" };
 		this.actions
 			.answer(entry, answer)
 			.then((text) => {
@@ -241,7 +241,7 @@ export class NeedsView implements Component, Focusable {
 				}
 				this.screen = { kind: "list" };
 				const next = this.entries.findIndex(
-					(e) => !isAnswered(e.item) && !(e.item.id === entry.item.id && e.captainId === entry.captainId),
+					(e) => !isAnswered(e.item) && !(e.item.id === entry.item.id && e.agentId === entry.agentId),
 				);
 				if (next >= 0) this.listIndex = next;
 			})
@@ -309,7 +309,7 @@ export class NeedsView implements Component, Focusable {
 	private renderList(width: number): string[] {
 		const s = this.s;
 		if (this.entries.length === 0) return [s.fg("muted", "Nothing needs you right now.")];
-		const nameW = Math.min(18, Math.max(...this.entries.map((e) => visibleWidth(e.captainName))));
+		const nameW = Math.min(18, Math.max(...this.entries.map((e) => visibleWidth(e.agentName))));
 		const now = this.now();
 		return this.entries.map((e, i) => {
 			const selected = i === this.listIndex;
@@ -319,7 +319,7 @@ export class NeedsView implements Component, Focusable {
 			const rightW = Math.min(Math.max(8, Math.floor(width * 0.3)), visibleWidth(right));
 			const textW = Math.max(4, width - 2 - 2 - nameW - 2 - rightW - 2);
 			const text = isAnswered(e.item) ? s.fg("muted", fit(e.item.text, textW)) : fit(e.item.text, textW);
-			const line = `${selected ? s.fg("accent", "▶") : " "} ${marker} ${s.bold(padRight(e.captainName, nameW))}  ${padRight(text, textW)}  ${s.fg(state.tone, fit(right, rightW))}`;
+			const line = `${selected ? s.fg("accent", "▶") : " "} ${marker} ${s.bold(padRight(e.agentName, nameW))}  ${padRight(text, textW)}  ${s.fg(state.tone, fit(right, rightW))}`;
 			return selected ? this.theme.bg("selectedBg", padRight(fit(line, width), width)) : line;
 		});
 	}
@@ -349,8 +349,8 @@ export class NeedsView implements Component, Focusable {
 			const line = fit(`${pointer} ${s.fg(c.kind === "option" ? "accent" : "dim", key)} ${label}${desc}`, width);
 			out.push(selected ? this.theme.bg("selectedBg", padRight(line, width)) : line);
 			// Separate the answers from the ways to look around.
-			if (c.kind !== "thread" && c.kind !== "captain" && choices[i + 1] && choices[i + 1]!.kind !== c.kind)
-				if (choices[i + 1]!.kind === "thread" || choices[i + 1]!.kind === "captain") out.push("");
+			if (c.kind !== "thread" && c.kind !== "agent" && choices[i + 1] && choices[i + 1]!.kind !== c.kind)
+				if (choices[i + 1]!.kind === "thread" || choices[i + 1]!.kind === "agent") out.push("");
 		});
 		return out;
 	}
@@ -360,7 +360,7 @@ export class NeedsView implements Component, Focusable {
 		const sc = this.screen;
 		if (sc.kind === "write" && this.input) {
 			const entry = this.current();
-			const label = sc.option ? `${sc.option} + note` : `answer ${entry?.captainName ?? ""}`;
+			const label = sc.option ? `${sc.option} + note` : `answer ${entry?.agentName ?? ""}`;
 			const prompt = `${s.fg("accent", label)} ${s.fg("dim", "›")} `;
 			return prompt + (this.input.render(Math.max(10, width - visibleWidth(prompt)))[0] ?? "");
 		}

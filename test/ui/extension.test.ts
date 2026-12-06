@@ -19,7 +19,7 @@ import { readHelmEnv } from "../../src/protocol/env.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
-import { designCaptains, thread } from "./fixtures.ts";
+import { designAgents, thread } from "./fixtures.ts";
 
 type Handler = (...args: unknown[]) => unknown;
 
@@ -92,11 +92,11 @@ describe("ui module in a Dispatch", () => {
 	let disposers: Array<() => Promise<void>> = [];
 
 	const w = (): FixtureWorld => ({
-		captains: designCaptains(),
+		agents: designAgents(),
 		threads: [
-			thread("board-agent", "board", "captain", "idle"),
+			thread("board-agent", "board", "agent", "idle"),
 			thread("board-1", "board", "e2e flake", "running", { lastReply: "Found the race." }),
-			thread("warp-agent", "warp", "captain", "running"),
+			thread("warp-agent", "warp", "agent", "running"),
 		],
 		transcripts: {
 			"board-1": [
@@ -204,10 +204,7 @@ describe("ui module in a Dispatch", () => {
 
 	it("/needs: lists items as text under RPC, answers one by option label or text, and has a TUI shortcut", async () => {
 		const world = w();
-		world.captains[0]!.digest.needsYou[0]!.options = [
-			{ label: "Merge", description: "CI is green" },
-			{ label: "Wait" },
-		];
+		world.agents[0]!.digest.needsYou[0]!.options = [{ label: "Merge", description: "CI is green" }, { label: "Wait" }];
 		const { pi, c } = await setup("rpc", true, world);
 		await waitFor(() => Array.isArray(c.widgets.get(UI_KEYS.digestWidget)));
 		assert.ok(pi.shortcuts.has("alt+n"));
@@ -215,7 +212,7 @@ describe("ui module in a Dispatch", () => {
 		const listed = c.notes.at(-1)!.text;
 		assert.match(listed, /⚑ Board \(@board\) needs you[\s\S]*merge #41\?[\s\S]*- Merge: CI is green\n {2}- Wait/);
 		await pi.commands.get("needs")!.handler("n0 merge", c.ctx);
-		assert.match(world.calls.at(-1)!, /^needsYou.answer:\{"captainId":"board","itemId":"n0","option":"Merge"\}$/);
+		assert.match(world.calls.at(-1)!, /^needsYou.answer:\{"agentId":"board","itemId":"n0","option":"Merge"\}$/);
 		assert.match(c.notes.at(-1)!.text, /^Sent to Board\.$/);
 		await pi.commands.get("needs")!.handler("n0 after the release", c.ctx);
 		assert.match(world.calls.at(-1)!, /"text":"after the release"/);
@@ -236,8 +233,8 @@ describe("ui module in a Dispatch", () => {
 	it("activity: plain lines under RPC while something runs, and /activity as text", async () => {
 		const running: ThreadActivity = {
 			threadId: "board-1",
-			captainId: "board",
-			role: "crew",
+			agentId: "board",
+			role: "thread",
 			name: "e2e flake",
 			state: "running",
 			runStartedAt: new Date(Date.now() - 125_000).toISOString(),
@@ -272,7 +269,7 @@ describe("ui module in a Dispatch", () => {
 
 		await pi.commands.get("digest")!.handler("@board", c.ctx);
 		const one = pi.entries.filter((e) => e.type === UI_ENTRY.digest).at(-1);
-		assert.equal(one?.data.captainId, "board");
+		assert.equal(one?.data.agentId, "board");
 		assert.match(String(one?.data.markdown), /# Board/);
 
 		await pi.commands.get("thread")!.handler("board-1", c.ctx);
@@ -322,7 +319,7 @@ describe("dashboard messages", () => {
 		setRouterLink(helm, {
 			sendUserMessage: async (_ctx, req) => {
 				calls.push(req);
-				return { captainId: req.captainId, messageId: "m-1", delivery: "queued" };
+				return { agentId: req.agentId, messageId: "m-1", delivery: "queued" };
 			},
 		});
 		const pi = fakePi();
@@ -334,7 +331,7 @@ describe("dashboard messages", () => {
 		// SAFETY: sendFromDashboard only calls request on the client.
 		const status = await sendFromDashboard(pi.pi, helm, client as never, ctx, "board", "Board", "check CI");
 		assert.equal(status, "sent to Board (queued)");
-		assert.deepEqual(calls, [{ captainId: "board", text: "check CI", note: "/helm dashboard" }]);
+		assert.deepEqual(calls, [{ agentId: "board", text: "check CI", note: "/helm dashboard" }]);
 		assert.deepEqual(pi.entries, [], "the router shows the routed item");
 	});
 
@@ -344,7 +341,7 @@ describe("dashboard messages", () => {
 		const client = {
 			request: async (method: string, params: Record<string, unknown>) => {
 				sent.push({ method, params });
-				return { captainId: "board", threadId: "board-agent", messageId: params.messageId, delivery: "started" };
+				return { agentId: "board", threadId: "board-agent", messageId: params.messageId, delivery: "started" };
 			},
 		};
 		// SAFETY: sendFromDashboard only calls request on the client.
@@ -379,8 +376,8 @@ describe("renderers", () => {
 			text(HELM_MESSAGE.routed, {
 				messageId: "m1",
 				text: "fix the flaky e2e test",
-				captainId: "board",
-				captainName: "Board",
+				agentId: "board",
+				agentName: "Board",
 				step: "classifier",
 				classifier: "clef",
 				confidence: 0.93,
@@ -394,8 +391,8 @@ describe("renderers", () => {
 			text(HELM_MESSAGE.routed, {
 				messageId: "m3",
 				text: "this is broken",
-				captainId: "board",
-				captainName: "Board",
+				agentId: "board",
+				agentName: "Board",
 				step: "address",
 				delivery: "queue",
 				images: [img],
@@ -405,8 +402,8 @@ describe("renderers", () => {
 		const imageOnly = text(HELM_MESSAGE.routed, {
 			messageId: "m4",
 			text: "",
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			step: "address",
 			delivery: "queue",
 			images: [img, { ...img, name: "two.png" }],
@@ -417,8 +414,8 @@ describe("renderers", () => {
 		const escalated = text(HELM_MESSAGE.routed, {
 			messageId: "m2",
 			text: "polish the release notes",
-			captainId: "docs",
-			captainName: "Docs",
+			agentId: "docs",
+			agentName: "Docs",
 			step: "escalation",
 			delivery: "queue",
 		});
@@ -428,8 +425,8 @@ describe("renderers", () => {
 			text(HELM_MESSAGE.routed, {
 				messageId: "m2",
 				text: "Polish the notes.",
-				captainId: "docs",
-				captainName: "Docs",
+				agentId: "docs",
+				agentName: "Docs",
 				step: "escalation",
 				delivery: "queue",
 				reworded: true,
@@ -440,8 +437,8 @@ describe("renderers", () => {
 		const moved = text(HELM_MESSAGE.routed, {
 			messageId: "m1",
 			text: `update the changelog ${"and more ".repeat(20)}`,
-			captainId: "docs",
-			captainName: "Docs",
+			agentId: "docs",
+			agentName: "Docs",
 			step: "command",
 			delivery: "steer",
 			rerouted: true,
@@ -452,8 +449,8 @@ describe("renderers", () => {
 		assert.match(moved, /…"/);
 		assert.match(
 			text(HELM_MESSAGE.reply, {
-				captainId: "board",
-				captainName: "Board",
+				agentId: "board",
+				agentName: "Board",
 				threadId: "board-agent",
 				text: "I started on the",
 				seq: 3,
@@ -463,8 +460,8 @@ describe("renderers", () => {
 		);
 		assert.match(
 			text(HELM_MESSAGE.needsYou, {
-				captainId: "board",
-				captainName: "Board",
+				agentId: "board",
+				agentName: "Board",
 				items: [{ id: "a", text: "merge #41 or #42?" }],
 				added: [],
 				changed: ["a"],
@@ -474,8 +471,8 @@ describe("renderers", () => {
 		);
 		assert.match(
 			text(HELM_MESSAGE.reply, {
-				captainId: "board",
-				captainName: "Board",
+				agentId: "board",
+				agentName: "Board",
 				threadId: "board-agent",
 				text: "Merged **#41**.",
 				seq: 3,
@@ -484,8 +481,8 @@ describe("renderers", () => {
 			/Board {2}while you were away[\s\S]*Merged #41\./,
 		);
 		const needs = text(HELM_MESSAGE.needsYou, {
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			items: [
 				{ id: "a", text: "merge #41?" },
 				{ id: "b", text: "approve retry policy" },
@@ -496,7 +493,7 @@ describe("renderers", () => {
 		assert.match(needs, /⚑ Board needs you/);
 		assert.match(needs, /• approve retry policy {2}new/);
 		assert.equal(
-			text(HELM_MESSAGE.needsYou, { captainId: "board", captainName: "Board", items: [], added: [], seq: 5 }).trim(),
+			text(HELM_MESSAGE.needsYou, { agentId: "board", agentName: "Board", items: [], added: [], seq: 5 }).trim(),
 			"",
 		);
 		assert.match(text(HELM_MESSAGE.notice, { level: "error", text: "classifier down" }), /✗ classifier down/);

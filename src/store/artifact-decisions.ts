@@ -25,14 +25,14 @@ import {
 import { invalidParams, invalidState, notFound } from "../protocol/errors.ts";
 import { artifactDir } from "./artifacts.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
-import type { CaptainPaths } from "./paths.ts";
+import type { AgentPaths } from "./paths.ts";
 
-function decisionsJson(cp: CaptainPaths, id: string): string {
+function decisionsJson(cp: AgentPaths, id: string): string {
 	return join(artifactDir(cp, id), "decisions.json");
 }
 
 /** The file as stored (empty when missing or unreadable). */
-function readFile(cp: CaptainPaths, id: string): DecisionsFile {
+function readFile(cp: AgentPaths, id: string): DecisionsFile {
 	try {
 		const file = readJson<DecisionsFile>(decisionsJson(cp, id));
 		const answers = Array.isArray(file?.answers) ? file.answers : [];
@@ -43,12 +43,12 @@ function readFile(cp: CaptainPaths, id: string): DecisionsFile {
 }
 
 /** Every stored answer (none when the file is missing or unreadable). */
-export function readAnswers(cp: CaptainPaths, id: string): DecisionAnswer[] {
+export function readAnswers(cp: AgentPaths, id: string): DecisionAnswer[] {
 	return readFile(cp, id).answers;
 }
 
 /** Write the answers, keeping the rest of the file (a cancel). */
-function writeAnswers(cp: CaptainPaths, id: string, answers: DecisionAnswer[]): void {
+function writeAnswers(cp: AgentPaths, id: string, answers: DecisionAnswer[]): void {
 	const { cancelled } = readFile(cp, id);
 	writeJsonAtomic(decisionsJson(cp, id), (cancelled ? { answers, cancelled } : { answers }) satisfies DecisionsFile);
 }
@@ -57,13 +57,13 @@ function writeAnswers(cp: CaptainPaths, id: string, answers: DecisionAnswer[]): 
  * The user's cancel of the plan, while it applies: it was made on the latest version. A later
  * version opens its decisions again (the record stays, for that older version).
  */
-export function cancelledNow(cp: CaptainPaths, artifact: Artifact): DecisionsCancelled | undefined {
+export function cancelledNow(cp: AgentPaths, artifact: Artifact): DecisionsCancelled | undefined {
 	const { cancelled } = readFile(cp, artifact.id);
 	return cancelled && cancelled.version === artifact.version ? cancelled : undefined;
 }
 
 /** The latest version's open blocks as they stand: none while the plan is cancelled. */
-export function openNow(cp: CaptainPaths, artifact: Artifact): DecisionBlock[] {
+export function openNow(cp: AgentPaths, artifact: Artifact): DecisionBlock[] {
 	if (cancelledNow(cp, artifact)) return [];
 	return openBlocks(latestBlocks(artifact).blocks, readAnswers(cp, artifact.id));
 }
@@ -167,7 +167,7 @@ export interface DecideInput {
  * Returns the block's answer now (undefined when `clear` removed a never-sent draft).
  */
 export function decide(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	input: DecideInput,
 	now = new Date(),
@@ -254,7 +254,7 @@ export function decide(
 }
 
 /** The draft answers to send: every draft that fits the latest version (stale drafts wait). */
-export function draftAnswers(cp: CaptainPaths, artifact: Artifact): DecisionAnswer[] {
+export function draftAnswers(cp: AgentPaths, artifact: Artifact): DecisionAnswer[] {
 	if (cancelledNow(cp, artifact)) return [];
 	const { blocks } = latestBlocks(artifact);
 	return withStale(readAnswers(cp, artifact.id), blocks).filter((a) => a.state === "draft" && !a.stale);
@@ -262,7 +262,7 @@ export function draftAnswers(cp: CaptainPaths, artifact: Artifact): DecisionAnsw
 
 /** Mark these answers sent to `to` at `now`; a changed answer is marked `changed`. */
 export function markAnswersSent(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifactId: string,
 	blockIds: readonly string[],
 	to: ArtifactCommentTarget,
@@ -289,7 +289,7 @@ export function markAnswersSent(
  * record and the blocks whose drafts were discarded.
  */
 export function cancelDecisions(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	input: { version?: unknown; reason?: unknown },
 	now = new Date(),
@@ -332,7 +332,7 @@ export function cancelDecisions(
 }
 
 /** Undo a cancel of the latest version; the record it removed. */
-export function reopenDecisions(cp: CaptainPaths, artifact: Artifact): DecisionsCancelled {
+export function reopenDecisions(cp: AgentPaths, artifact: Artifact): DecisionsCancelled {
 	const cancelled = cancelledNow(cp, artifact);
 	if (!cancelled) throw invalidState(`the plan in v${artifact.version} is not cancelled`);
 	writeJsonAtomic(decisionsJson(cp, artifact.id), { answers: readAnswers(cp, artifact.id) } satisfies DecisionsFile);

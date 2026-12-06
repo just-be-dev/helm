@@ -16,9 +16,9 @@ import { needChoices, needContextLines, needEntries, needsText } from "../../src
 import { type NeedsActions, NeedsView } from "../../src/extension/ui/needs-view.ts";
 import { renderHelmItem } from "../../src/extension/ui/renderers.ts";
 import { applyEvent, fromStatus, initialSnapshot, type UiSnapshot } from "../../src/extension/ui/state.ts";
-import type { CaptainDigest, DigestItem, NeedsYouAnswer, NeedsYouRecord } from "../../src/protocol/model.ts";
+import type { AgentDigest, DigestItem, NeedsYouAnswer, NeedsYouRecord } from "../../src/protocol/model.ts";
 import { indexRecords, needsYouCardState, needsYouItemState } from "../../src/protocol/needs-you.ts";
-import { captain, digest, status } from "./fixtures.ts";
+import { agent, digest, status } from "./fixtures.ts";
 
 const NOW = Date.parse("2025-01-01T12:00:00Z");
 const DOWN = "\x1b[B";
@@ -31,7 +31,7 @@ const theme = {
 	bold: (t: string) => t,
 } as unknown as Theme;
 
-function captains(): CaptainDigest[] {
+function agents(): AgentDigest[] {
 	const board = digest("Board work", ["Which migration strategy?", "Approve the retry policy?"]);
 	board.needsYou[0]!.askedAt = "2025-01-01T11:50:00Z";
 	board.needsYou[0]!.threadId = "board-3";
@@ -43,12 +43,12 @@ function captains(): CaptainDigest[] {
 	board.needsYou[1]!.answer = { text: "yes", answeredAt: "2025-01-01T11:58:00Z", messageId: "a0" };
 	const docs = digest("Docs", ["Publish the 0.4 notes?"]);
 	docs.needsYou[0]!.askedAt = "2025-01-01T11:55:00Z";
-	return [captain("board", "Board", board, 1, 0, "running", "b"), captain("docs", "Docs", docs)];
+	return [agent("board", "Board", board, 1, 0, "running", "b"), agent("docs", "Docs", docs)];
 }
 
 describe("needs-you model", () => {
 	it("lists open items oldest first, then answered ones, with choices and context", () => {
-		const entries = needEntries(captains());
+		const entries = needEntries(agents());
 		assert.deepEqual(
 			entries.map((e) => e.item.text),
 			["Which migration strategy?", "Publish the 0.4 notes?", "Approve the retry policy?"],
@@ -61,7 +61,7 @@ describe("needs-you model", () => {
 				"option:In place",
 				"write:Write something else…",
 				"thread:Show thread board-3",
-				"captain:Show Board's thread",
+				"agent:Show Board's thread",
 			],
 		);
 		assert.deepEqual(needContextLines(first!, NOW), [
@@ -79,7 +79,7 @@ describe("needs-you model", () => {
 });
 
 function setup(itemId?: string) {
-	let snap: UiSnapshot = fromStatus(initialSnapshot(), status(captains()), undefined, NOW);
+	let snap: UiSnapshot = fromStatus(initialSnapshot(), status(agents()), undefined, NOW);
 	const listeners = new Set<() => void>();
 	const calls: string[] = [];
 	let closedWith: string | undefined | null = null;
@@ -91,7 +91,7 @@ function setup(itemId?: string) {
 		},
 		answer: async (entry, answer) => {
 			calls.push(`answer:${entry.item.id}:${JSON.stringify(answer)}`);
-			return `Sent to ${entry.captainName}.`;
+			return `Sent to ${entry.agentName}.`;
 		},
 		showThread: (id) => calls.push(`show:${id}`),
 	};
@@ -112,7 +112,7 @@ function setup(itemId?: string) {
 		for (const k of keys) view.handleInput(k);
 	};
 	const settle = () => new Promise((r) => setTimeout(r, 5));
-	const change = (next: CaptainDigest[]) => {
+	const change = (next: AgentDigest[]) => {
 		snap = fromStatus(snap, status(next), undefined, NOW);
 		for (const l of listeners) l();
 	};
@@ -179,7 +179,7 @@ describe("/needs overlay", () => {
 	it("opens straight onto an item (Esc closes), and leaves an item its captain resolved", () => {
 		const { view, screen, closed, change } = setup("n0");
 		assert.ok(screen().some((l) => /Which migration strategy\?/.test(l) && !/▶ ⚑/.test(l)));
-		const next = captains();
+		const next = agents();
 		next[0]!.digest.needsYou.splice(0, 1);
 		change(next);
 		assert.ok(screen().some((l) => /That item was resolved by its captain\./.test(l)));
@@ -191,13 +191,13 @@ describe("/needs overlay", () => {
 describe("needs-you in the Dispatch thread", () => {
 	it("shows an answer once, from whichever client gave it", () => {
 		const s = new DispatchState();
-		s.upsertCaptain({ id: "board", name: "Board", needsYou: [] });
+		s.upsertAgent({ id: "board", name: "Board", needsYou: [] });
 		const item = { id: "db", text: "Which migration?" };
 		const event = (seq: number, answered: boolean) => ({
 			type: "digest.changed" as const,
 			seq,
 			time: "2025-01-01T12:00:00Z",
-			captainId: "board",
+			agentId: "board",
 			needsYouChanged: false,
 			digest: {
 				headline: "",
@@ -229,8 +229,8 @@ describe("needs-you in the Dispatch thread", () => {
 				.map((l) => stripTerminalSequences(l).trimEnd())
 				.join("\n");
 		const needs = text(HELM_MESSAGE.needsYou, {
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			items: [
 				{ id: "db", text: "Which migration?", options: [{ label: "Blue/green" }, { label: "In place" }] },
 				{ id: "ok", text: "Approve?", answer: { text: "yes", answeredAt: "", messageId: "a" } },
@@ -242,8 +242,8 @@ describe("needs-you in the Dispatch thread", () => {
 		assert.match(needs, /✓ Approve\?\n {6}You wrote "yes" · waiting for Board/);
 		assert.match(needs, /\/needs or alt\+n to answer here/);
 		const answer = text(HELM_MESSAGE.answer, {
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			itemId: "db",
 			itemText: "Which migration?",
 			option: "Blue/green",
@@ -267,14 +267,14 @@ describe("needs-you cards follow their items", () => {
 		messageId: `m-${option ?? text}`,
 	});
 	const card: HelmNeedsYouDetails = {
-		captainId: "helm",
-		captainName: "Helm",
+		agentId: "helm",
+		agentName: "Helm",
 		items: [{ id: "merge", text: "Merge the branch?", options: [{ label: "Merge" }, { label: "Wait" }] }],
 		added: ["merge"],
 		seq: 1,
 	};
 	const record = (itemId: string, outcome: "resolved" | "dropped", a?: NeedsYouAnswer): NeedsYouRecord => ({
-		captainId: "helm",
+		agentId: "helm",
 		itemId,
 		text: "Merge the branch?",
 		outcome,
@@ -283,20 +283,20 @@ describe("needs-you cards follow their items", () => {
 		...(a ? { answer: a } : {}),
 	});
 	const lookup = (needsYou: DigestItem[], records: NeedsYouRecord[] = [], done: DigestItem[] = []): NeedsLookup => {
-		const c = captain("helm", "Helm", digest("h"));
+		const c = agent("helm", "Helm", digest("h"));
 		c.digest.needsYou = needsYou;
 		c.digest.done = done;
-		return { captains: [c], records: indexRecords(records) };
+		return { agents: [c], records: indexRecords(records) };
 	};
 	const render = (d: HelmNeedsYouDetails = card) =>
 		plain(renderHelmItem(HELM_MESSAGE.needsYou, d, { expanded: false, pad: 0 }, theme, "").render(100));
 
 	it("looks each item up: open, answered, resolved (with or without an answer), dropped, closed", () => {
 		const open = card.items[0]!;
-		assert.equal(needsYouItemState("helm", "merge", lookup([open]).captains[0]!.digest, new Map()).state, "open");
+		assert.equal(needsYouItemState("helm", "merge", lookup([open]).agents[0]!.digest, new Map()).state, "open");
 		const answered = lookup([{ ...open, answer: answer("Merge") }]);
 		assert.deepEqual(
-			needsYouItemState("helm", "merge", answered.captains[0]!.digest, answered.records).answer?.option,
+			needsYouItemState("helm", "merge", answered.agents[0]!.digest, answered.records).answer?.option,
 			"Merge",
 		);
 		const cases: Array<[NeedsLookup, string, string | undefined]> = [
@@ -372,7 +372,7 @@ describe("needs-you cards follow their items", () => {
 	it("keeps the records from needsYou.history and each digest.changed in the ui picture", () => {
 		const base = fromStatus(
 			initialSnapshot(),
-			status([captain("helm", "Helm", digest("h", ["Merge?"]))]),
+			status([agent("helm", "Helm", digest("h", ["Merge?"]))]),
 			undefined,
 			NOW,
 			6,
@@ -383,7 +383,7 @@ describe("needs-you cards follow their items", () => {
 			type: "digest.changed",
 			seq: base.baseSeq + 1,
 			time: "2025-01-01T12:05:00Z",
-			captainId: "helm",
+			agentId: "helm",
 			digest: digest("h"),
 			needsYouChanged: true,
 			resolved: [record("n0", "resolved")],
@@ -393,6 +393,6 @@ describe("needs-you cards follow their items", () => {
 			["old", "n0"],
 		);
 		// A resync without the method (an older helmd) keeps what was known.
-		assert.equal(fromStatus(next, status(next.captains), undefined, NOW).needsHistory?.length, 2);
+		assert.equal(fromStatus(next, status(next.agents), undefined, NOW).needsHistory?.length, 2);
 	});
 });

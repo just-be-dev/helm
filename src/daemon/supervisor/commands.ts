@@ -1,5 +1,5 @@
 /**
- * Proposed commands (DESIGN.md "Proposed commands"): a captain or crew thread proposes a shell
+ * Proposed commands (DESIGN.md "Proposed commands"): an agent or crew thread proposes a shell
  * command (`command.propose`); it shows as a needs-you item with `command` (a command card with
  * Run, Copy, Decline). Nothing runs until the user clicks Run in the Helm app, which calls
  * `command.run` and runs the command in its own terminal inside the card (`inline`), or opens it in
@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import {
-	type Captain,
+	type Agent,
 	COMMAND_MAX_CHARS,
 	COMMAND_SHELLS,
 	COMMAND_TAIL_CHARS,
@@ -216,7 +216,7 @@ export function declinedMessage(item: Pick<DigestItem, "id">, command: CommandPr
 }
 
 interface Watch {
-	captainId: string;
+	agentId: string;
 	itemId: string;
 	resultDir: string;
 	/** When the process in `pid` was first seen gone with no `exit` (ms since the epoch). */
@@ -252,17 +252,17 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let disposed = false;
 
-	const captainOrThrow = (id: string): Captain => {
-		const captain = store.getCaptain(id);
-		if (!captain) throw notFound(`captain ${id}`);
-		return captain;
+	const agentOrThrow = (id: string): Agent => {
+		const agent = store.getAgent(id);
+		if (!agent) throw notFound(`captain ${id}`);
+		return agent;
 	};
 
-	/** The proposing thread: an agent's own; for cli, the named one or the captain's. */
+	/** The proposing thread: an agent's own; for cli, the named one or the agent's. */
 	const proposer = (h: HandlerContext, threadId: string | undefined): Thread => {
 		const { role } = h.conn;
 		let id = threadId;
-		if (role === "captain" || role === "crew") {
+		if (role === "agent" || role === "thread") {
 			if (threadId !== undefined && threadId !== h.conn.threadId)
 				throw forbidden(`a ${role} may only propose as its own thread`);
 			id = h.conn.threadId;
@@ -273,34 +273,34 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		return thread;
 	};
 
-	/** A proposed command's item, found by id (in the named captain, or any active one). */
-	const commandItem = (captainId: string | undefined, itemId: unknown): { captain: Captain; item: DigestItem } => {
+	/** A proposed command's item, found by id (in the named agent, or any active one). */
+	const commandItem = (agentId: string | undefined, itemId: unknown): { agent: Agent; item: DigestItem } => {
 		if (typeof itemId !== "string" || !itemId) throw invalidParams("itemId is required");
-		const captains = captainId ? [captainOrThrow(captainId)] : store.listCaptains();
-		for (const captain of captains) {
-			const item = store.getDigest(captain.id).needsYou.find((i) => i.id === itemId);
+		const agents = agentId ? [agentOrThrow(agentId)] : store.listAgents();
+		for (const agent of agents) {
+			const item = store.getDigest(agent.id).needsYou.find((i) => i.id === itemId);
 			if (item) {
 				if (!item.command) throw invalidParams(`item ${itemId} is not a proposed command`);
-				return { captain, item };
+				return { agent, item };
 			}
 		}
 		throw notFound(`open needs-you item ${itemId}`);
 	};
 
 	const publish = (
-		captainId: string,
+		agentId: string,
 		item: DigestItem,
 		phase: "proposed" | "started" | "ended" | "declined" | "cancelled",
 	) => {
 		const command = item.command!;
-		ctx.publish({ type: "command.changed", captainId, threadId: command.proposedBy, itemId: item.id, phase, command });
+		ctx.publish({ type: "command.changed", agentId, threadId: command.proposedBy, itemId: item.id, phase, command });
 	};
 
-	/** Tell the proposer; when it cannot take the note (archived), its captain gets it. */
-	const tell = async (captainId: string, command: CommandProposal, text: string): Promise<void> => {
+	/** Tell the proposer; when it cannot take the note (archived), its agent gets it. */
+	const tell = async (agentId: string, command: CommandProposal, text: string): Promise<void> => {
 		const thread = store.getThread(command.proposedBy);
-		const captain = store.getCaptain(captainId);
-		const targets = [thread, captain && store.getThread(captain.threadId)].filter(
+		const agent = store.getAgent(agentId);
+		const targets = [thread, agent && store.getThread(agent.threadId)].filter(
 			(t, i, all): t is Thread => t !== undefined && all.indexOf(t) === i,
 		);
 		for (const target of targets) {
@@ -316,8 +316,8 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 
 	reg.register("command.propose", (params, h) => {
 		const thread = proposer(h, params.threadId);
-		const captain = captainOrThrow(thread.captainId);
-		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
+		const agent = agentOrThrow(thread.agentId);
+		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
 		if (typeof params.command !== "string" || !params.command.trim()) throw invalidParams("command is required");
 		if (params.command.length > COMMAND_MAX_CHARS)
 			throw invalidParams(`command is longer than ${COMMAND_MAX_CHARS} characters`);
@@ -348,17 +348,17 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 			askedAt: now,
 			command,
 		};
-		if (thread.role === "crew") item.threadId = thread.id;
+		if (thread.role === "thread") item.threadId = thread.id;
 		const source = askedFrom(ctx, thread.id);
 		if (source) item.source = source;
-		const digest = digests.addCommandItem(captain.id, item);
+		const digest = digests.addCommandItem(agent.id, item);
 		const stored = digest.needsYou.find((i) => i.id === item.id) ?? item;
-		publish(captain.id, stored, "proposed");
-		return { captainId: captain.id, item: stored, digest };
+		publish(agent.id, stored, "proposed");
+		return { agentId: agent.id, item: stored, digest };
 	});
 
 	reg.register("command.run", (params, h) => {
-		const { captain, item } = commandItem(params.captainId, params.itemId);
+		const { agent, item } = commandItem(params.agentId, params.itemId);
 		const command = item.command!;
 		if (params.command !== command.command)
 			throw invalidParams("the command differs from the proposal; reload it and look again");
@@ -372,34 +372,34 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		if (params.inline === true) run.inline = true;
 		// The user may keep the output to themselves for this run (never turn sharing on).
 		const shareOutput = command.shareOutput && params.shareOutput !== false;
-		const changed = digests.updateItem(captain.id, item.id, (it) => ({
+		const changed = digests.updateItem(agent.id, item.id, (it) => ({
 			...it,
 			command: { ...it.command!, shareOutput, run },
 		}));
 		if (!changed) throw notFound(`open needs-you item ${item.id}`);
-		publish(captain.id, changed.item, "started");
-		watch({ captainId: captain.id, itemId: item.id, resultDir });
-		return { captainId: captain.id, item: changed.item, command: changed.item.command! };
+		publish(agent.id, changed.item, "started");
+		watch({ agentId: agent.id, itemId: item.id, resultDir });
+		return { agentId: agent.id, item: changed.item, command: changed.item.command! };
 	});
 
 	reg.register("command.cancel", (params) => {
-		const { captain, item } = commandItem(params.captainId, params.itemId);
+		const { agent, item } = commandItem(params.agentId, params.itemId);
 		const run = item.command!.run;
 		if (!run || run.exitCode !== undefined) throw invalidState(`item ${item.id} is not starting`);
 		unwatch(item.id);
 		rmSync(run.resultDir, { recursive: true, force: true });
-		const changed = digests.updateItem(captain.id, item.id, (it) => {
+		const changed = digests.updateItem(agent.id, item.id, (it) => {
 			const { run: _, ...rest } = it.command!;
 			return { ...it, command: rest };
 		});
 		if (!changed) throw notFound(`open needs-you item ${item.id}`);
 		if (params.error) ctx.log.warn(`proposed command ${item.id}: could not start: ${params.error}`);
-		publish(captain.id, changed.item, "cancelled");
-		return { captainId: captain.id, item: changed.item };
+		publish(agent.id, changed.item, "cancelled");
+		return { agentId: agent.id, item: changed.item };
 	});
 
 	reg.register("command.decline", async (params, h) => {
-		const { captain, item } = commandItem(params.captainId, params.itemId);
+		const { agent, item } = commandItem(params.agentId, params.itemId);
 		if (params.text !== undefined && typeof params.text !== "string") throw invalidParams("text must be a string");
 		const run = item.command!.run;
 		if (run?.exitCode !== undefined) throw invalidState(`item ${item.id} already ran`);
@@ -411,11 +411,11 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		if (h.conn.clientName) declined.by = h.conn.clientName;
 		if (params.text?.trim()) declined.text = params.text.trim();
 		const last: DigestItem = { ...item, command: { ...item.command!, declined } };
-		const digest = digests.closeItem(captain.id, item.id, true, last);
+		const digest = digests.closeItem(agent.id, item.id, true, last);
 		if (!digest) throw notFound(`open needs-you item ${item.id}`);
-		publish(captain.id, last, "declined");
-		await tell(captain.id, last.command!, declinedMessage(item, last.command!, params.text));
-		return { captainId: captain.id, command: last.command!, digest };
+		publish(agent.id, last, "declined");
+		await tell(agent.id, last.command!, declinedMessage(item, last.command!, params.text));
+		return { agentId: agent.id, command: last.command!, digest };
 	});
 
 	// ------------------------------------------------------------ result directories
@@ -478,10 +478,10 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 			return;
 		}
 		unwatch(w.itemId);
-		const item = store.getDigest(w.captainId).needsYou.find((i) => i.id === w.itemId);
+		const item = store.getDigest(w.agentId).needsYou.find((i) => i.id === w.itemId);
 		const command = item?.command;
 		if (!item || !command?.run || command.run.resultDir !== w.resultDir) {
-			// The captain resolved it meanwhile, or it was declined: nothing to report into.
+			// The agent resolved it meanwhile, or it was declined: nothing to report into.
 			rmSync(w.resultDir, { recursive: true, force: true });
 			return;
 		}
@@ -494,18 +494,18 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		}
 		rmSync(w.resultDir, { recursive: true, force: true });
 		const last: DigestItem = { ...item, command: { ...command, run } };
-		digests.closeItem(w.captainId, item.id, false, last);
-		publish(w.captainId, last, "ended");
-		await tell(w.captainId, last.command!, ranMessage(item, last.command!));
+		digests.closeItem(w.agentId, item.id, false, last);
+		publish(w.agentId, last, "ended");
+		await tell(w.agentId, last.command!, ranMessage(item, last.command!));
 	};
 
 	/** After a restart: follow the runs that were going when helmd stopped. */
 	const recover = (): void => {
-		for (const captain of store.listCaptains()) {
-			for (const item of store.getDigest(captain.id).needsYou) {
+		for (const agent of store.listAgents()) {
+			for (const item of store.getDigest(agent.id).needsYou) {
 				const run = item.command?.run;
 				if (run && run.exitCode === undefined && !run.lost)
-					watch({ captainId: captain.id, itemId: item.id, resultDir: run.resultDir });
+					watch({ agentId: agent.id, itemId: item.id, resultDir: run.resultDir });
 			}
 		}
 	};

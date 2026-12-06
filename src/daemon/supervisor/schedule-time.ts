@@ -11,7 +11,7 @@ import type { ScheduleSpec, Weekday } from "../../protocol/model.ts";
 const WEEKDAYS: readonly Weekday[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const MINUTE = 60_000;
 
-/** Shortest interval a schedule may have: each fire is a paid captain turn. */
+/** Shortest interval a schedule may have: each fire is a paid agent turn. */
 export const MIN_INTERVAL_MINUTES = 10;
 
 /** Throws InvalidParams when the spec is malformed; returns a clean copy. */

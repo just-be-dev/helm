@@ -1,7 +1,7 @@
 /**
  * The needs-you card in the Dispatch thread (`helm-needs-you`), as a plain model the renderer
- * colors. A card is a snapshot of a captain's list when it changed; each item is drawn with its
- * state now (open, answered, resolved, dropped), looked up by captain id and item id in the live
+ * colors. A card is a snapshot of an agent's list when it changed; each item is drawn with its
+ * state now (open, answered, resolved, dropped), looked up by agent id and item id in the live
  * digest and helmd's record of items that left the list (`needsYouItemState`). Without a live
  * picture (an RPC host, helmd not reached yet) the snapshot's own answers are all there is.
  *
@@ -10,7 +10,7 @@
  * the chat on each frame (and redraws in full when a changed line is above the viewport).
  */
 
-import type { CaptainDigest, DigestItem, NeedsYouAnswer } from "../../protocol/model.ts";
+import type { AgentDigest, DigestItem, NeedsYouAnswer } from "../../protocol/model.ts";
 import {
 	type NeedsYouCardState,
 	type NeedsYouItemState,
@@ -21,9 +21,9 @@ import {
 import type { HelmNeedsYouDetails } from "../shared/messages.ts";
 import { oneLine } from "./text.ts";
 
-/** What the cards look items up in: the live captains (with digests) and the resolution records. */
+/** What the cards look items up in: the live agents (with digests) and the resolution records. */
 export interface NeedsLookup {
-	captains: readonly CaptainDigest[];
+	agents: readonly AgentDigest[];
 	records: NeedsYouRecordIndex;
 }
 
@@ -93,13 +93,13 @@ export function answerPhrase(words: AnswerWords): string {
  * The line under an item that is no longer open: "You chose Merge · waiting for Board",
  * "✓ Resolved · you chose Merge", "No longer needed", "No longer open". Undefined while open.
  */
-export function itemStatusLine(item: NeedsCardItem, captain: string): string | undefined {
+export function itemStatusLine(item: NeedsCardItem, agent: string): string | undefined {
 	const chose = item.answer ? answerPhrase(item.answer) : "";
 	switch (item.state) {
 		case "open":
 			return undefined;
 		case "answered":
-			return `${chose ? `Y${chose.slice(1)}` : "Answered"} · waiting for ${captain}`;
+			return `${chose ? `Y${chose.slice(1)}` : "Answered"} · waiting for ${agent}`;
 		case "resolved":
 			return `✓ Resolved${chose ? ` · ${chose}` : ""}`;
 		case "dropped":
@@ -109,18 +109,18 @@ export function itemStatusLine(item: NeedsCardItem, captain: string): string | u
 	}
 }
 
-export function cardTitle(state: NeedsYouCardState, captain: string): string {
+export function cardTitle(state: NeedsYouCardState, agent: string): string {
 	switch (state) {
 		case "open":
-			return `${captain} needs you`;
+			return `${agent} needs you`;
 		case "answered":
-			return `${captain}: answered, waiting for the captain`;
+			return `${agent}: answered, waiting for the captain`;
 		case "resolved":
-			return `${captain}: resolved`;
+			return `${agent}: resolved`;
 		case "dropped":
-			return `${captain}: no longer needed`;
+			return `${agent}: no longer needed`;
 		case "closed":
-			return `${captain}: closed`;
+			return `${agent}: closed`;
 	}
 }
 
@@ -130,7 +130,7 @@ export function cardTitle(state: NeedsYouCardState, captain: string): string {
  */
 export function needsCardModel(
 	d: Partial<HelmNeedsYouDetails> | undefined,
-	captain: string,
+	agent: string,
 	lookup: NeedsLookup | undefined,
 ): NeedsCardModel | undefined {
 	const items = (Array.isArray(d?.items) ? d.items : []).filter(
@@ -139,14 +139,14 @@ export function needsCardModel(
 	if (items.length === 0) return undefined;
 	const added = new Set(Array.isArray(d?.added) ? d.added : []);
 	const changed = new Set(Array.isArray(d?.changed) ? d.changed : []);
-	const captainId = typeof d?.captainId === "string" ? d.captainId : "";
-	const digest = lookup?.captains.find((c) => c.captainId === captainId)?.digest;
+	const agentId = typeof d?.agentId === "string" ? d.agentId : "";
+	const digest = lookup?.agents.find((c) => c.agentId === agentId)?.digest;
 	const out: NeedsCardItem[] = items.map((item) => {
 		const snapshotAnswer = isRecord(item.answer) ? (item.answer as NeedsYouAnswer) : undefined;
 		let state: NeedsYouItemState;
 		let answer: NeedsYouAnswer | undefined;
 		if (lookup) {
-			const status = needsYouItemState(captainId, item.id, digest, lookup.records);
+			const status = needsYouItemState(agentId, item.id, digest, lookup.records);
 			state = status.state;
 			answer = status.answer ?? (state === "open" ? undefined : snapshotAnswer);
 		} else {
@@ -173,5 +173,5 @@ export function needsCardModel(
 		return card;
 	});
 	const state = needsYouCardState(out.map((i) => i.state));
-	return { state, title: cardTitle(state, captain), items: out };
+	return { state, title: cardTitle(state, agent), items: out };
 }

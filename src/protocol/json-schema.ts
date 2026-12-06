@@ -17,7 +17,7 @@ import { HelmErrorShape } from "./errors.ts";
 import { HelmEvent } from "./events.ts";
 import { JsonRpcMessage } from "./jsonrpc.ts";
 import { EventNotificationParams, HelmMethods, PROTOCOL_VERSION } from "./methods.ts";
-import { Captain, Digest, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "./model.ts";
+import { Agent, Digest, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "./model.ts";
 import { Task } from "./tasks.ts";
 import { WorkLogEntry, WorkSummary } from "./work.ts";
 
@@ -35,7 +35,7 @@ export const Protocol = Schema.Struct({
 	/** Files under `~/.helm`. */
 	records: Schema.Struct({
 		config: HelmConfigFile,
-		captain: Captain,
+		agent: Agent,
 		thread: Thread,
 		task: Task,
 		digest: Digest,

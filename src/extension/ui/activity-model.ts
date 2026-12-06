@@ -2,7 +2,7 @@
  * The activity widget and the `/activity` view as pure functions of helmd's activity picture
  * (`ThreadActivity[]`, see `src/protocol/activity.ts`).
  *
- * The widget shows one line per running thread, captains first:
+ * The widget shows one line per running thread, agents first:
  *
  *     ● Board            checking on board-3                       2m · $0.42
  *     ● board-3 Fix log… running mise run check                   12m · $1.84
@@ -38,9 +38,9 @@ export function cost(usd: number): string {
 	return usd >= 10 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
 }
 
-/** The label of a thread: the captain's name, or the crew thread's id and name. */
+/** The label of a thread: the agent's name, or the crew thread's id and name. */
 export function activityLabel(a: ThreadActivity): string {
-	if (a.role === "captain") return oneLine(a.name) || a.captainId;
+	if (a.role === "agent") return oneLine(a.name) || a.agentId;
 	const name = oneLine(a.name);
 	return name && name !== a.threadId ? `${a.threadId} ${name}` : a.threadId;
 }
@@ -137,7 +137,7 @@ export function activityText(threads: readonly ThreadActivity[], nowMs: number, 
 	const lines: string[] = [];
 	for (const a of threads) {
 		const row = activityRow(a, nowMs);
-		const head = [row.label, a.role === "captain" ? "captain" : "", row.info].filter(Boolean).join(" · ");
+		const head = [row.label, a.role === "agent" ? "agent" : "", row.info].filter(Boolean).join(" · ");
 		const status = a.runEndedAt ? `${row.doing} ${elapsed(a.runEndedAt, nowMs)} ago` : row.doing;
 		lines.push(`${row.marker} ${head}`);
 		lines.push(`  now: ${status}${a.toolCalls ? ` · ${a.toolCalls} tool call${a.toolCalls === 1 ? "" : "s"}` : ""}`);

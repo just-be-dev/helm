@@ -28,7 +28,7 @@ export interface ConnectHelmOptions {
 
 /**
  * Connect with the settings in the environment: socket from HELM_HOME / HELM_SOCKET, and for
- * captain and crew the thread id and token from HELM_THREAD_ID / HELM_TOKEN.
+ * agent and crew the thread id and token from HELM_THREAD_ID / HELM_TOKEN.
  */
 export async function connectHelm(options: ConnectHelmOptions): Promise<HelmClient> {
 	const env = options.env ?? process.env;
@@ -41,7 +41,7 @@ export async function connectHelm(options: ConnectHelmOptions): Promise<HelmClie
 		role: options.role,
 		client: { pid: process.pid, ...(options.client ?? { name: "helm" }) },
 	};
-	if (options.role === "captain" || options.role === "crew") {
+	if (options.role === "agent" || options.role === "thread") {
 		if (!helmEnv.threadId || !helmEnv.token)
 			throw new Error(`${ENV.threadId} and ${ENV.token} must be set for ${options.role}`);
 		hello.threadId = helmEnv.threadId;

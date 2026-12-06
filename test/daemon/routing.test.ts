@@ -1,7 +1,7 @@
 /**
  * helmd's one-call router (`routing.suggest`, docs/proposals/dispatch-routing.md phase 1): the
  * prompt and answer parsing, the plugin (model answer, `unclear` with and without the sticky
- * fallback, failures and timeouts, no captains, the suggestion record), and `helm routing report`.
+ * fallback, failures and timeouts, no agents, the suggestion record), and `helm routing report`.
  */
 
 import assert from "node:assert/strict";
@@ -14,31 +14,31 @@ import type { RoutingSuggestionRecord } from "../../src/protocol/model.ts";
 import { tempHome } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 
-const captains = [
+const agents = [
 	{ id: "board", name: "Board", alias: "b" },
 	{ id: "docs", name: "Docs" },
 ];
 
 describe("router prompt", () => {
 	it("parses a captain by id, name or alias, unclear, new, and rejects the rest", () => {
-		assert.deepEqual(parseRouteAnswer('{"route":"board","why":"e2e"}', captains), {
+		assert.deepEqual(parseRouteAnswer('{"route":"board","why":"e2e"}', agents), {
 			ok: true,
 			answer: { route: "board", why: "e2e" },
 		});
-		assert.deepEqual(parseRouteAnswer('Sure: {"route": "@B"}', captains), { ok: true, answer: { route: "board" } });
-		assert.deepEqual(parseRouteAnswer('{"route":"Docs"}', captains), { ok: true, answer: { route: "docs" } });
-		assert.deepEqual(parseRouteAnswer('{"route":"unclear"}', captains), { ok: true, answer: { route: "unclear" } });
-		assert.deepEqual(parseRouteAnswer('{"route":"new"}', captains), { ok: true, answer: { route: "new" } });
-		assert.equal(parseRouteAnswer('{"route":"garden"}', captains).ok, false);
-		assert.equal(parseRouteAnswer("board", captains).ok, false);
-		assert.equal(parseRouteAnswer('{"why":"x"}', captains).ok, false);
+		assert.deepEqual(parseRouteAnswer('Sure: {"route": "@B"}', agents), { ok: true, answer: { route: "board" } });
+		assert.deepEqual(parseRouteAnswer('{"route":"Docs"}', agents), { ok: true, answer: { route: "docs" } });
+		assert.deepEqual(parseRouteAnswer('{"route":"unclear"}', agents), { ok: true, answer: { route: "unclear" } });
+		assert.deepEqual(parseRouteAnswer('{"route":"new"}', agents), { ok: true, answer: { route: "new" } });
+		assert.equal(parseRouteAnswer('{"route":"garden"}', agents).ok, false);
+		assert.equal(parseRouteAnswer("board", agents).ok, false);
+		assert.equal(parseRouteAnswer('{"why":"x"}', agents).ok, false);
 	});
 
 	it("shows every captain's purpose, headline, needs-you and done items, the turns and corrections", () => {
 		const now = Date.parse("2026-11-25T10:00:00Z");
 		const prompt = buildRoutePrompt({
 			now,
-			captains: [
+			agents: [
 				{
 					id: "helm",
 					name: "Helm",
@@ -54,7 +54,7 @@ describe("router prompt", () => {
 				{ at: now - 300_000, from: "user", to: "helm", text: "make the feed compact" },
 				{ at: now - 200_000, from: "helm", text: "Done: compact cards." },
 			],
-			corrections: [{ text: "the changelog", fromCaptainId: "helm", toCaptainId: "docs" }],
+			corrections: [{ text: "the changelog", fromAgentId: "helm", toAgentId: "docs" }],
 			message: "and the dark theme",
 		});
 		for (const want of [
@@ -115,8 +115,8 @@ describe("routing.suggest", () => {
 
 	it("routes on the model's answer, with no tools or session, and logs a suggestion record", async () => {
 		const h = await start();
-		await h.client.request("captain.create", { name: "Board", purpose: "The board app: UI and e2e tests" });
-		await h.client.request("captain.create", { name: "Docs", purpose: "User documentation" });
+		await h.client.request("agent.create", { name: "Board", purpose: "The board app: UI and e2e tests" });
+		await h.client.request("agent.create", { name: "Docs", purpose: "User documentation" });
 		const record = await suggest("the e2e test flakes", { mode: "shadow", hasImages: true });
 		assert.equal(record.target, "board");
 		assert.equal(record.modelTarget, "board");
@@ -137,10 +137,10 @@ describe("routing.suggest", () => {
 
 	it("unclear goes to the captain last written to within router.stickyMinutes, marked guessed", async () => {
 		const h = await start({ stickyMinutes: 30 });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await h.client.request("captain.create", { name: "Docs", purpose: "q" });
-		await h.client.request("captain.send", { captainId: "docs", text: "update the changelog" });
-		await h.event("captain.message", (e) => e.captainId === "docs" && e.source === "user");
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Docs", purpose: "q" });
+		await h.client.request("agent.send", { agentId: "docs", text: "update the changelog" });
+		await h.event("agent.message", (e) => e.agentId === "docs" && e.source === "user");
 		answer = async () => ({ text: '{"route":"unclear"}', costUsd: 0.002 });
 		const sticky = await suggest("and the readme too");
 		assert.equal(sticky.modelTarget, "unclear");
@@ -157,9 +157,9 @@ describe("routing.suggest", () => {
 
 	it("a failed call, a bad answer and a timeout fall back like unclear and record the error", async () => {
 		const h = await start({ stickyMinutes: 30 });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await h.client.request("captain.send", { captainId: "board", text: "fix it" });
-		await h.event("captain.message", (e) => e.source === "user");
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.send", { agentId: "board", text: "fix it" });
+		await h.event("agent.message", (e) => e.source === "user");
 
 		answer = async () => {
 			throw new Error("model down");
@@ -193,7 +193,7 @@ describe("routing.suggest", () => {
 		const none = await suggest("start a garden planner");
 		assert.equal(none.target, "helm");
 		assert.equal(calls.length, 0, "no model call without captains");
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		answer = async () => ({ text: '{"route":"new"}', costUsd: 0 });
 		const fresh = await suggest("start a garden planner");
 		assert.equal(fresh.modelTarget, "helm");
@@ -264,8 +264,8 @@ describe("helm routing report", () => {
 				time: T(3),
 				messageId: "c",
 				text: "the modal",
-				fromCaptainId: "docs",
-				toCaptainId: "board",
+				fromAgentId: "docs",
+				toAgentId: "board",
 			}),
 			// Unclear and nobody to fall back on; the Dispatch model answered itself.
 			line({

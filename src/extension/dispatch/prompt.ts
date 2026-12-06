@@ -1,10 +1,10 @@
 /**
  * What the Dispatch model is told: a static system prompt section (cache-friendly), and a hidden
  * per-message hint (`helm-route-hint`) with why the router escalated, the classifier's
- * probabilities, and the captains.
+ * probabilities, and the agents.
  */
 
-import type { RouteCaptain, RouteDecision } from "./router.ts";
+import type { RouteAgent, RouteDecision } from "./router.ts";
 import { rankScores } from "./router.ts";
 
 /** Tag of the system prompt section (`systemPromptOptions.sections`). */
@@ -59,7 +59,7 @@ function fmtScores(scores: Record<string, number>): string {
 }
 
 const REASONS: Record<string, string> = {
-	"no-captains": "there are no captains yet",
+	"no-agents": "there are no captains yet",
 	"classifier-unavailable": "the classifier is unavailable",
 	"low-confidence": "the classifier was not confident enough",
 	helm: "the classifier says it is about Helm itself",
@@ -67,7 +67,7 @@ const REASONS: Record<string, string> = {
 	"ambiguous-address": "the address matches more than one captain",
 	mentions:
 		"the message mentions several captains, so it may be for one of them, hold a part for each, or only refer to some (the candidates are the captains it mentions)",
-	"unknown-captain": "the address names no captain, and Helm could not create one",
+	"unknown-agent": "the address names no captain, and Helm could not create one",
 	images: "it is images without text, so there was nothing to classify (helm_route forwards the images with it)",
 	"send-failed": "sending it to the captain failed",
 	"helm-unavailable": "helmd is unreachable",
@@ -79,7 +79,7 @@ const REASONS: Record<string, string> = {
 export function routeHintDetails(
 	decision: Extract<RouteDecision, { action: "escalate" }>,
 	messageId: string,
-	captains: readonly RouteCaptain[],
+	agents: readonly RouteAgent[],
 	classifierError?: string,
 ): RouteHintDetails {
 	const details: RouteHintDetails = {
@@ -90,26 +90,26 @@ export function routeHintDetails(
 	};
 	if (decision.scores) {
 		details.classifier = decision.scores.label;
-		details.scores = Object.fromEntries(rankScores(decision.scores, captains).map((r) => [r.label, r.p]));
+		details.scores = Object.fromEntries(rankScores(decision.scores, agents).map((r) => [r.label, r.p]));
 	}
 	if (decision.candidates?.length) details.candidates = decision.candidates;
 	return details;
 }
 
 /** The hint's text, as the model reads it. */
-export function routeHintContent(details: RouteHintDetails, captains: readonly RouteCaptain[]): string {
+export function routeHintContent(details: RouteHintDetails, agents: readonly RouteAgent[]): string {
 	const lines = [
 		`[Helm router] The user's message (id ${details.messageId}) was not routed automatically: ${REASONS[details.reason] ?? details.reason} (${details.note}).`,
 	];
 	if (details.scores) lines.push(`Classifier ${details.classifier ?? ""} probabilities: ${fmtScores(details.scores)}.`);
 	if (details.candidates?.length) lines.push(`Candidates: ${details.candidates.join(", ")}.`);
-	if (captains.length === 0) {
+	if (agents.length === 0) {
 		lines.push(
 			"There are no captains yet. If the user asked for one, create it; otherwise offer to create one for this request.",
 		);
 	} else {
 		lines.push("Active captains:");
-		for (const c of captains) {
+		for (const c of agents) {
 			const alias = c.alias ? ` (@${c.alias})` : "";
 			const headline = c.headline ? ` Now: ${c.headline}.` : "";
 			const needs = c.needsYou.length ? ` Needs the user: ${c.needsYou.join("; ")}.` : "";

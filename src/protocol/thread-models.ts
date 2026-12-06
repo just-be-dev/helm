@@ -1,22 +1,22 @@
 /**
- * Crew model allowlist: the models (and thinking levels) a captain may pick for its crew threads.
+ * Crew model allowlist: the models (and thinking levels) an agent may pick for its crew threads.
  *
- * The user sets it: `models.crewAllowed` in config.json is the global list; a captain's own
- * `crewAllowed` (set with `helm captain set --allow` or `/captain set --allow`) replaces it for
- * that captain. The models behind the crew kinds (`crewModels`: coding, simple, trivial) are on
- * every captain's list implicitly. `thread.start` (crew_start), `thread.send` (crew_send with a
- * model) and `task.plan`/`task.update` check a captain's choices against it.
+ * The user sets it: `models.threadAllowed` in config.json is the global list; an agent's own
+ * `threadAllowed` (set with `helm agent set --allow` or `/agent set --allow`) replaces it for
+ * that agent. The models behind the crew kinds (`threadModels`: coding, simple, trivial) are on
+ * every agent's list implicitly. `thread.start` (crew_start), `thread.send` (crew_send with a
+ * model) and `task.plan`/`task.update` check an agent's choices against it.
  *
- * Pure helpers, no I/O: helmd, the captain extension and the CLI share them.
+ * Pure helpers, no I/O: helmd, the agent extension and the CLI share them.
  */
 
 import * as Schema from "effect/Schema";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import {
-	CREW_KINDS,
-	CrewKind,
-	CrewModelChoice,
-	CrewModelPrice,
+	THREAD_KINDS,
+	ThreadKind,
+	ThreadModelChoice,
+	ThreadModelPrice,
 	type ModelRef,
 	THINKING_LEVELS,
 	type ThinkingLevel,
@@ -25,14 +25,14 @@ import {
 import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";
 
-export { CrewModelChoice, CrewModelPrice };
+export { ThreadModelChoice, ThreadModelPrice };
 
-/** An entry of a captain's effective list: also the kinds whose default model it is. */
-export const AllowedCrewModel = MutableStruct({
-	...CrewModelChoice.fields,
-	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(CrewKind))),
-}).annotate({ identifier: "AllowedCrewModel" });
-export interface AllowedCrewModel extends Schema.Schema.Type<typeof AllowedCrewModel> {}
+/** An entry of an agent's effective list: also the kinds whose default model it is. */
+export const AllowedThreadModel = MutableStruct({
+	...ThreadModelChoice.fields,
+	kinds: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadKind))),
+}).annotate({ identifier: "AllowedThreadModel" });
+export interface AllowedThreadModel extends Schema.Schema.Type<typeof AllowedThreadModel> {}
 
 /** The order of thinking levels (off = 0). */
 export function thinkingRank(level: ThinkingLevel): number {
@@ -48,35 +48,35 @@ export function sameModel(a: ModelRef, b: ModelRef): boolean {
 	return a.provider === b.provider && a.id === b.id;
 }
 
-export function findCrewModel<T extends CrewModelChoice>(list: readonly T[], model: ModelRef): T | undefined {
+export function findThreadModel<T extends ThreadModelChoice>(list: readonly T[], model: ModelRef): T | undefined {
 	return list.find((entry) => sameModel(entry.model, model));
 }
 
 /**
- * A captain's effective list: its own `crewAllowed`, else the global list; entries without a note
+ * An agent's effective list: its own `threadAllowed`, else the global list; entries without a note
  * or price take them from the global entry of the same model; each crew kind's model is added
  * (or marked) as that kind's default.
  */
-export function effectiveCrewModels(
-	captain: { crewModels: Record<CrewKind, ModelRef>; crewAllowed?: readonly CrewModelChoice[] | undefined },
-	global: readonly CrewModelChoice[],
-): AllowedCrewModel[] {
-	const enrich = (entry: CrewModelChoice): AllowedCrewModel => {
-		const out: AllowedCrewModel = { ...entry, model: { ...entry.model } };
-		const fallback = findCrewModel(global, entry.model);
+export function effectiveThreadModels(
+	agent: { threadModels: Record<ThreadKind, ModelRef>; threadAllowed?: readonly ThreadModelChoice[] | undefined },
+	global: readonly ThreadModelChoice[],
+): AllowedThreadModel[] {
+	const enrich = (entry: ThreadModelChoice): AllowedThreadModel => {
+		const out: AllowedThreadModel = { ...entry, model: { ...entry.model } };
+		const fallback = findThreadModel(global, entry.model);
 		if (fallback) {
 			if (out.goodFor === undefined && fallback.goodFor !== undefined) out.goodFor = fallback.goodFor;
 			if (out.price === undefined && fallback.price !== undefined) out.price = { ...fallback.price };
 		}
 		return out;
 	};
-	const list: AllowedCrewModel[] = [];
-	for (const entry of captain.crewAllowed ?? global) {
-		if (!findCrewModel(list, entry.model)) list.push(enrich(entry));
+	const list: AllowedThreadModel[] = [];
+	for (const entry of agent.threadAllowed ?? global) {
+		if (!findThreadModel(list, entry.model)) list.push(enrich(entry));
 	}
-	for (const kind of CREW_KINDS) {
-		const model = captain.crewModels[kind];
-		let entry = findCrewModel(list, model);
+	for (const kind of THREAD_KINDS) {
+		const model = agent.threadModels[kind];
+		let entry = findThreadModel(list, model);
 		if (!entry) {
 			entry = enrich({ model });
 			list.push(entry);
@@ -86,21 +86,21 @@ export function effectiveCrewModels(
 	return list;
 }
 
-/** A captain's effective list under a resolved config (`models.crewAllowed`, absent in very old configs: none). */
-export function crewChoicesFor(
-	captain: { crewModels: Record<CrewKind, ModelRef>; crewAllowed?: readonly CrewModelChoice[] | undefined },
-	config: { models: { crewAllowed?: readonly CrewModelChoice[] } },
-): AllowedCrewModel[] {
-	return effectiveCrewModels(captain, config.models.crewAllowed ?? []);
+/** An agent's effective list under a resolved config (`models.threadAllowed`, absent in very old configs: none). */
+export function threadChoicesFor(
+	agent: { threadModels: Record<ThreadKind, ModelRef>; threadAllowed?: readonly ThreadModelChoice[] | undefined },
+	config: { models: { threadAllowed?: readonly ThreadModelChoice[] } },
+): AllowedThreadModel[] {
+	return effectiveThreadModels(agent, config.models.threadAllowed ?? []);
 }
 
 /** "anthropic/claude-sonnet-5-5 (max thinking high)", for error messages and lists. */
-function shortChoice(entry: AllowedCrewModel): string {
+function shortChoice(entry: AllowedThreadModel): string {
 	return `${formatModelRef(entry.model)}${entry.maxThinking ? ` (max thinking ${entry.maxThinking})` : ""}`;
 }
 
 /** The allowed choices in one line: "a (max thinking high), b, c". */
-export function allowedChoicesText(list: readonly AllowedCrewModel[]): string {
+export function allowedChoicesText(list: readonly AllowedThreadModel[]): string {
 	return list.map(shortChoice).join(", ");
 }
 
@@ -109,13 +109,13 @@ export function allowedChoicesText(list: readonly AllowedCrewModel[]): string {
  * an Error naming the allowed choices when the model is not on the list or the level is above the
  * entry's cap.
  */
-export function checkCrewChoice(
-	list: readonly AllowedCrewModel[],
+export function checkThreadChoice(
+	list: readonly AllowedThreadModel[],
 	model: ModelRef,
 	thinking: ThinkingLevel | undefined,
 	where = "model",
-): AllowedCrewModel {
-	const entry = findCrewModel(list, model);
+): AllowedThreadModel {
+	const entry = findThreadModel(list, model);
 	if (!entry)
 		throw new Error(
 			`${where} ${formatModelRef(model)} is not on this captain's crew model list (the user sets it). Allowed: ${allowedChoicesText(list)}`,
@@ -136,15 +136,15 @@ function formatPerMTok(usd: number): string {
 }
 
 /** "$3 in / $15 out / $0.3 cache read per MTok". */
-export function formatPrice(price: CrewModelPrice): string {
+export function formatPrice(price: ThreadModelPrice): string {
 	const parts = [`${formatPerMTok(price.input)} in`, `${formatPerMTok(price.output)} out`];
 	if (price.cacheRead !== undefined) parts.push(`${formatPerMTok(price.cacheRead)} cache read`);
 	if (price.cacheWrite !== undefined) parts.push(`${formatPerMTok(price.cacheWrite)} cache write`);
 	return `${parts.join(" / ")} per MTok`;
 }
 
-/** One line per entry, for the captain prompt and `captain set`. */
-export function formatCrewModelLine(entry: AllowedCrewModel): string {
+/** One line per entry, for the agent prompt and `agent set`. */
+export function formatThreadModelLine(entry: AllowedThreadModel): string {
 	const bits: string[] = [];
 	if (entry.kinds?.length) bits.push(`default for ${entry.kinds.join(", ")}`);
 	bits.push(entry.maxThinking ? `thinking up to ${entry.maxThinking}` : "any thinking level");
@@ -164,7 +164,7 @@ export function formatRunLine(thread: Pick<Thread, "model" | "thinking" | "kind"
 
 // ---------------------------------------------------------------- parsing (config, CLI)
 
-function isPrice(value: unknown): value is CrewModelPrice {
+function isPrice(value: unknown): value is ThreadModelPrice {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const p = value as Record<string, unknown>;
 	const num = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
@@ -178,7 +178,7 @@ function isPrice(value: unknown): value is CrewModelPrice {
  * One entry as written in config.json (`{ model, maxThinking?, goodFor?, price? }`) or sent over
  * the protocol (model as a ModelRef). Returns an error message instead of throwing.
  */
-export function parseCrewModelChoice(value: unknown): CrewModelChoice | string {
+export function parseThreadModelChoice(value: unknown): ThreadModelChoice | string {
 	if (typeof value === "string") return parseAllowSpec(value);
 	if (typeof value !== "object" || value === null || Array.isArray(value))
 		return 'expected { "model": "provider/id", "maxThinking"?, "goodFor"?, "price"? }';
@@ -193,7 +193,7 @@ export function parseCrewModelChoice(value: unknown): CrewModelChoice | string {
 			model = { provider: m.provider, id: m.id };
 	}
 	if (!model) return 'model must be "provider/id"';
-	const out: CrewModelChoice = { model };
+	const out: ThreadModelChoice = { model };
 	if (v.maxThinking !== undefined) {
 		if (!THINKING_LEVELS.includes(v.maxThinking as ThinkingLevel))
 			return `maxThinking must be one of ${THINKING_LEVELS.join(", ")}`;
@@ -212,7 +212,7 @@ export function parseCrewModelChoice(value: unknown): CrewModelChoice | string {
 }
 
 /** `provider/id[:maxThinking]`, the form `--allow` takes. Returns an error message instead of throwing. */
-export function parseAllowSpec(spec: string): CrewModelChoice | string {
+export function parseAllowSpec(spec: string): ThreadModelChoice | string {
 	const value = spec.trim();
 	const colon = value.lastIndexOf(":");
 	const level = colon > 0 ? value.slice(colon + 1).toLowerCase() : "";

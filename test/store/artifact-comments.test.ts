@@ -20,7 +20,7 @@ import {
 	saveComment,
 } from "../../src/store/artifact-comments.ts";
 import { publishArtifact } from "../../src/store/artifacts.ts";
-import { type CaptainPaths, captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { type AgentPaths, agentPaths, helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const code = (error: unknown): number => (error as HelmError).code;
@@ -53,17 +53,17 @@ describe("artifact comments: anchors", () => {
 
 describe("artifact comments: drafts and sending", () => {
 	let cleanup: () => void;
-	let cp: CaptainPaths;
+	let cp: AgentPaths;
 	beforeEach(() => {
 		const t = tempHome("helm-comments-");
 		cleanup = t.cleanup;
-		cp = captainPaths(helmPaths(t.home, testEnv(t.home)), "board");
+		cp = agentPaths(helmPaths(t.home, testEnv(t.home)), "board");
 	});
 	afterEach(() => cleanup());
 
 	const publish = (text: string, id?: string) =>
 		publishArtifact(cp, {
-			captainId: "board",
+			agentId: "board",
 			threadId: "board-1",
 			title: "Plan",
 			kind: "markdown",
@@ -89,7 +89,7 @@ describe("artifact comments: drafts and sending", () => {
 				["b", 2],
 			],
 		);
-		const sent = markSent(cp, "plan", ["a"], { threadId: "board-1", captainId: "board" });
+		const sent = markSent(cp, "plan", ["a"], { threadId: "board-1", agentId: "board" });
 		assert.equal(sent.length, 1);
 		assert.deepEqual(
 			draftsToSend(cp, "plan", undefined).map((c) => c.id),
@@ -131,7 +131,7 @@ describe("artifact comments: drafts and sending", () => {
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
 			sentAt: "2026-01-01T00:01:00.000Z",
-			sentTo: { threadId: "board-1", captainId: "board" },
+			sentTo: { threadId: "board-1", agentId: "board" },
 		};
 		writeFileSync(join(dir, "comments.json"), JSON.stringify({ comments: [old] }));
 		const [c] = readComments(cp, a.id);
@@ -155,7 +155,7 @@ describe("artifact comments: drafts and sending", () => {
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:02:00.000Z",
 			sentAt: "2026-01-01T00:01:00.000Z",
-			sentTo: { threadId: "board-1", captainId: "board" },
+			sentTo: { threadId: "board-1", agentId: "board" },
 			kind: "question",
 			replies: [{ id: "r1", author: "board-1", text: "Because.", at: "2026-01-01T00:02:00.000Z" }],
 		};
@@ -200,7 +200,7 @@ describe("artifact comments: drafts and sending", () => {
 			(e) => code(e) === ErrorCode.InvalidState,
 			"not sent yet",
 		);
-		const to = { threadId: "board-1", captainId: "board" };
+		const to = { threadId: "board-1", agentId: "board" };
 		markSent(cp, a.id, ["q"], to);
 		const t0 = new Date("2026-02-01T10:00:00.000Z");
 		addReply(cp, a.id, "q", { author: "board-1", text: "Because." }, t0);
@@ -236,7 +236,7 @@ describe("artifact comments: drafts and sending", () => {
 });
 
 describe("artifact comments: the message", () => {
-	const artifact = { id: "plan", title: "Plan", version: 2, captainId: "board" };
+	const artifact = { id: "plan", title: "Plan", version: 2, agentId: "board" };
 
 	it("quotes each passage with its place and the comment, and asks for a new version", () => {
 		const text = artifactCommentsMessage({

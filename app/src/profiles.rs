@@ -1,4 +1,4 @@
-//! Settings → Profiles: named sets of Pi credentials a captain uses ("cantrip uses
+//! Settings → Profiles: named sets of Pi credentials an agent uses ("cantrip uses
 //! the Personal profile"). helmd keeps them (`profile.*`, src/protocol/profiles.ts) and answers
 //! only which providers hold a credential and of what kind; an API key typed here is sent once and
 //! then dropped from the field (a secure `TextEdit`).
@@ -15,7 +15,7 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, Tex
 use serde_json::{Value, json};
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{Captain, ProfileInfo, ProfileListResult};
+use crate::protocol::{Agent, ProfileInfo, ProfileListResult};
 use crate::state::App;
 
 const NOT_IMPLEMENTED: i64 = -32000;
@@ -154,9 +154,9 @@ pub fn add_options(c: &ProfileInfo) -> Vec<AddOption> {
     out
 }
 
-/// Captains that could be moved under this profile (not already on it).
-pub fn assignable<'a>(c: &ProfileInfo, roster: &'a [Captain]) -> Vec<&'a Captain> {
-    roster.iter().filter(|x| !c.captains.contains(&x.id)).collect()
+/// Agents that could be moved under this profile (not already on it).
+pub fn assignable<'a>(c: &ProfileInfo, roster: &'a [Agent]) -> Vec<&'a Agent> {
+    roster.iter().filter(|x| !c.agents.contains(&x.id)).collect()
 }
 
 impl Profiles {
@@ -164,7 +164,7 @@ impl Profiles {
         self.list.as_ref()?.profiles.iter().find(|c| c.id == id)
     }
 
-    /// The profiles a captain can be moved to, in list order.
+    /// The profiles an agent can be moved to, in list order.
     pub fn all(&self) -> &[ProfileInfo] {
         self.list.as_ref().map(|l| l.profiles.as_slice()).unwrap_or_default()
     }
@@ -207,26 +207,26 @@ pub fn credentials_text(c: &ProfileInfo) -> String {
         .join(", ")
 }
 
-/// The captain's profile for display: its name and how it was chosen.
+/// The agent's profile for display: its name and how it was chosen.
 #[cfg(test)]
-pub fn captain_profile_text(s: &Profiles, captain: &Captain) -> String {
-    let id = captain.profile.as_deref().unwrap_or("main");
+pub fn agent_profile_text(s: &Profiles, agent: &Agent) -> String {
+    let id = agent.profile.as_deref().unwrap_or("main");
     let name = s.profile(id).map_or_else(|| id.to_string(), |c| c.name.clone());
-    match &captain.profile_choice {
+    match &agent.profile_choice {
         Some(choice) if !choice.reason.is_empty() => format!("{name} profile ({})", choice.reason),
         _ => format!("{name} profile"),
     }
 }
 
-/// The name of the captain's profile ("Personal").
-pub fn captain_profile_name(s: &Profiles, captain: &Captain) -> String {
-    let id = captain.profile.as_deref().unwrap_or("main");
+/// The name of the agent's profile ("Personal").
+pub fn agent_profile_name(s: &Profiles, agent: &Agent) -> String {
+    let id = agent.profile.as_deref().unwrap_or("main");
     s.profile(id).map_or_else(|| id.to_string(), |c| c.name.clone())
 }
 
-/// Where a captain's profile came from, in words.
-pub fn profile_source(captain: &Captain) -> String {
-    match &captain.profile_choice {
+/// Where an agent's profile came from, in words.
+pub fn profile_source(agent: &Agent) -> String {
+    match &agent.profile_choice {
         Some(ch) => {
             let how = match ch.by.as_str() {
                 "user" => "set by you",
@@ -445,12 +445,12 @@ impl App {
         }
     }
 
-    /// Move a captain to another profile (`captain.update`); its threads switch on their next run.
-    pub fn set_captain_profile(&mut self, captain: &str, profile: &str) {
-        let (captain, profile) = (captain.to_string(), profile.to_string());
-        self.profile_call("captain.update", json!({ "captainId": captain, "patch": { "profile": profile } }), move |s, _, reply| match reply {
+    /// Move an agent to another profile (`agent.update`); its threads switch on their next run.
+    pub fn set_agent_profile(&mut self, agent: &str, profile: &str) {
+        let (agent, profile) = (agent.to_string(), profile.to_string());
+        self.profile_call("agent.update", json!({ "agentId": agent, "patch": { "profile": profile } }), move |s, _, reply| match reply {
             Ok(_) => {
-                s.load_captain(&captain);
+                s.load_agent(&agent);
                 s.load_profiles();
             }
             Err(e) => s.profiles.error = Some(profile_error(&e)),
@@ -633,23 +633,23 @@ fn key_form(s: &App, k: &Kit, c: &ProfileInfo, provider: &str, busy: bool) -> El
     col().w_full().gap(6.0).child(input.w_full()).child(row().w_full().gap(8.0).justify_end().child(cancel).child(save))
 }
 
-fn captains_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
-    let mut b = col().key(format!("profile-captains-{}", c.id)).w_full().gap(6.0).child(label(k, "Captains"));
-    if c.captains.is_empty() {
+fn agents_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
+    let mut b = col().key(format!("profile-agents-{}", c.id)).w_full().gap(6.0).child(label(k, "Agents"));
+    if c.agents.is_empty() {
         b = b.child(crate::ui::para(text("No captain uses it.").font(k.ty.ui).color(k.c.text_base)));
     } else {
-        // Each opens that captain's settings page.
+        // Each opens that agent's settings page.
         let mut using = row().w_full().gap(4.0).flex_wrap();
-        for cap in &c.captains {
+        for cap in &c.agents {
             let target = cap.clone();
-            let name = s.roster.iter().find(|r| r.captain.id == *cap).map_or_else(|| cap.clone(), |r| r.captain.name.clone());
+            let name = s.roster.iter().find(|r| r.agent.id == *cap).map_or_else(|| cap.clone(), |r| r.agent.name.clone());
             using = using.child(small_button(k, &name, ButtonVariant::Outline, false, format!("profile-open-{}-{}", c.id, cap), move |s| {
-                s.select(crate::state::View::CaptainSettings(target.clone()))
+                s.select(crate::state::View::AgentSettings(target.clone()))
             }));
         }
         b = b.child(using);
     }
-    let free = assignable(c, &s.roster.iter().map(|r| r.captain.clone()).collect::<Vec<_>>())
+    let free = assignable(c, &s.roster.iter().map(|r| r.agent.clone()).collect::<Vec<_>>())
         .into_iter()
         .map(|x| (x.id.clone(), if x.name.is_empty() { x.id.clone() } else { x.name.clone() }))
         .collect::<Vec<_>>();
@@ -660,7 +660,7 @@ fn captains_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
             let profile = c.id.clone();
             let cap2 = cap.clone();
             moves = moves.child(small_button(k, &name, ButtonVariant::Ghost, busy, format!("profile-assign-{}-{}", c.id, cap), move |s| {
-                s.set_captain_profile(&cap2, &profile)
+                s.set_agent_profile(&cap2, &profile)
             }));
         }
         b = b.child(moves);
@@ -698,7 +698,7 @@ fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
             k,
             if confirming { "Remove, with its credentials?" } else { "Remove" },
             if confirming { ButtonVariant::Danger } else { ButtonVariant::Ghost },
-            busy || !c.captains.is_empty(),
+            busy || !c.agents.is_empty(),
             format!("profile-remove-{}", c.id),
             move |s| s.remove_profile(&id),
         ));
@@ -746,7 +746,7 @@ fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
         card = card.child(r);
     }
 
-    card.child(credentials_block(s, k, c, busy)).child(captains_block(s, k, c, busy))
+    card.child(credentials_block(s, k, c, busy)).child(agents_block(s, k, c, busy))
 }
 
 fn new_profile(s: &App, k: &Kit) -> El {
@@ -830,9 +830,9 @@ mod tests {
         serde_json::from_value(json!({
             "profiles": [
                 { "id": "main", "name": "Main", "default": true, "builtin": true, "agentDir": "/Users/you/.pi/agent",
-                  "credentials": [{ "provider": "anthropic", "kind": "oauth", "expiresAt": "2026-12-01T00:00:00.000Z" }], "captains": ["board"] },
+                  "credentials": [{ "provider": "anthropic", "kind": "oauth", "expiresAt": "2026-12-01T00:00:00.000Z" }], "agents": ["board"] },
                 { "id": "personal", "name": "Personal", "description": "my side projects", "default": false, "builtin": false,
-                  "agentDir": "/Users/you/.helm/profiles/personal", "credentials": [], "captains": [] }
+                  "agentDir": "/Users/you/.helm/profiles/personal", "credentials": [], "agents": [] }
             ],
             "defaultId": "main"
         }))
@@ -850,15 +850,15 @@ mod tests {
     }
 
     #[test]
-    fn a_captain_shows_its_profile_name_and_why() {
+    fn a_agent_shows_its_profile_name_and_why() {
         let mut s = Profiles { list: Some(list()), ..Default::default() };
-        let mut captain = Captain { id: "cantrip".into(), ..Default::default() };
-        assert_eq!(captain_profile_text(&s, &captain), "Main profile");
-        captain.profile = Some("personal".into());
-        captain.profile_choice = Some(ProfileChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into(), ..Default::default() });
-        assert_eq!(captain_profile_text(&s, &captain), "Personal profile (classifier: Personal 0.91)");
+        let mut agent = Agent { id: "cantrip".into(), ..Default::default() };
+        assert_eq!(agent_profile_text(&s, &agent), "Main profile");
+        agent.profile = Some("personal".into());
+        agent.profile_choice = Some(ProfileChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into(), ..Default::default() });
+        assert_eq!(agent_profile_text(&s, &agent), "Personal profile (classifier: Personal 0.91)");
         s.list = None;
-        assert_eq!(captain_profile_text(&s, &captain), "personal profile (classifier: Personal 0.91)");
+        assert_eq!(agent_profile_text(&s, &agent), "personal profile (classifier: Personal 0.91)");
     }
 
     #[test]
@@ -869,7 +869,7 @@ mod tests {
     }
 
     fn info(credentials: serde_json::Value) -> ProfileInfo {
-        serde_json::from_value(json!({ "id": "p", "name": "P", "agentDir": "/x", "credentials": credentials, "captains": ["a"] })).unwrap()
+        serde_json::from_value(json!({ "id": "p", "name": "P", "agentDir": "/x", "credentials": credentials, "agents": ["a"] })).unwrap()
     }
 
     #[test]
@@ -909,9 +909,9 @@ mod tests {
     }
 
     #[test]
-    fn captains_to_assign_are_those_not_already_under_it() {
+    fn agents_to_assign_are_those_not_already_under_it() {
         let c = info(json!([]));
-        let roster = [Captain { id: "a".into(), ..Default::default() }, Captain { id: "b".into(), ..Default::default() }];
+        let roster = [Agent { id: "a".into(), ..Default::default() }, Agent { id: "b".into(), ..Default::default() }];
         let ids: Vec<&str> = assignable(&c, &roster).iter().map(|x| x.id.as_str()).collect();
         assert_eq!(ids, ["b"]);
     }

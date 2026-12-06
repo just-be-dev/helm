@@ -1,4 +1,4 @@
-//! Proposed commands: the command card. A captain or crew thread proposes a shell command
+//! Proposed commands: the command card. An agent or crew thread proposes a shell command
 //! (`propose_command`, helmd's `command.propose`); it arrives as a needs-you item with `command`.
 //! The card shows why, the exact command, where it runs and who proposed it, with three buttons:
 //!
@@ -20,7 +20,7 @@
 //! text with `command.run` and helmd refuses it if it differs from the proposal.
 //!
 //! The card is one self-contained component ([`card`]) drawn in the Dispatch transcript's
-//! needs-you card, the answer panel and the captain pane, so it can become a feed item later.
+//! needs-you card, the answer panel and the agent pane, so it can become a feed item later.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -29,11 +29,11 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Kit, glyphs};
 use serde_json::{Value, json};
 
-use crate::protocol::{CaptainDigest, CommandProposal, CommandRun, DigestItem};
+use crate::protocol::{AgentDigest, CommandProposal, CommandRun, DigestItem};
 use crate::state::App;
 use crate::ui;
 
-/// The app's side of proposed commands: clicks in flight and their errors, by (captain, item).
+/// The app's side of proposed commands: clicks in flight and their errors, by (agent, item).
 #[derive(Default)]
 pub struct Commands {
     pending: HashSet<(String, String)>,
@@ -43,35 +43,35 @@ pub struct Commands {
 }
 
 impl Commands {
-    pub fn pending(&self, captain_id: &str, item_id: &str) -> bool {
-        self.pending.contains(&(captain_id.to_string(), item_id.to_string()))
+    pub fn pending(&self, agent_id: &str, item_id: &str) -> bool {
+        self.pending.contains(&(agent_id.to_string(), item_id.to_string()))
     }
 
-    pub fn error(&self, captain_id: &str, item_id: &str) -> Option<&str> {
-        self.errors.get(&(captain_id.to_string(), item_id.to_string())).map(String::as_str)
+    pub fn error(&self, agent_id: &str, item_id: &str) -> Option<&str> {
+        self.errors.get(&(agent_id.to_string(), item_id.to_string())).map(String::as_str)
     }
 
     /// Whether this run's output goes back to the proposer: what the proposal asked, unless the
     /// user unticked "Share the output" (they can only turn sharing off).
-    pub fn shares(&self, captain_id: &str, item_id: &str, c: &CommandProposal) -> bool {
-        c.share_output != Some(false) && !self.private.contains(&(captain_id.to_string(), item_id.to_string()))
+    pub fn shares(&self, agent_id: &str, item_id: &str, c: &CommandProposal) -> bool {
+        c.share_output != Some(false) && !self.private.contains(&(agent_id.to_string(), item_id.to_string()))
     }
 
-    pub fn toggle_share(&mut self, captain_id: &str, item_id: &str) {
-        let key = (captain_id.to_string(), item_id.to_string());
+    pub fn toggle_share(&mut self, agent_id: &str, item_id: &str) {
+        let key = (agent_id.to_string(), item_id.to_string());
         if !self.private.remove(&key) {
             self.private.insert(key);
         }
     }
 
-    fn start(&mut self, captain_id: &str, item_id: &str) -> bool {
-        let key = (captain_id.to_string(), item_id.to_string());
+    fn start(&mut self, agent_id: &str, item_id: &str) -> bool {
+        let key = (agent_id.to_string(), item_id.to_string());
         self.errors.remove(&key);
         self.pending.insert(key)
     }
 
-    fn finish(&mut self, captain_id: &str, item_id: &str, error: Option<String>) {
-        let key = (captain_id.to_string(), item_id.to_string());
+    fn finish(&mut self, agent_id: &str, item_id: &str, error: Option<String>) {
+        let key = (agent_id.to_string(), item_id.to_string());
         self.pending.remove(&key);
         match error {
             Some(e) => {
@@ -120,19 +120,19 @@ pub fn interpreter(shell: &str) -> &'static str {
 }
 
 /// The command's state now: the open item's, else the record of how it ended, else the item in
-/// the captain's done list, else `snapshot` (what a transcript card captured).
+/// the agent's done list, else `snapshot` (what a transcript card captured).
 pub fn current(
-    captains: &[CaptainDigest],
+    agents: &[AgentDigest],
     history: Option<&crate::needs::History>,
-    captain_id: &str,
+    agent_id: &str,
     item_id: &str,
     snapshot: Option<&CommandProposal>,
 ) -> Option<CommandProposal> {
-    let digest = captains.iter().find(|c| c.captain_id == captain_id).map(|c| &c.digest);
+    let digest = agents.iter().find(|c| c.agent_id == agent_id).map(|c| &c.digest);
     if let Some(c) = digest.and_then(|d| d.needs_you.iter().find(|i| i.id == item_id)).and_then(|i| i.command.as_ref()) {
         return Some(c.clone());
     }
-    if let Some(c) = history.and_then(|h| h.get(&(captain_id.to_string(), item_id.to_string()))).and_then(|r| r.command.as_ref()) {
+    if let Some(c) = history.and_then(|h| h.get(&(agent_id.to_string(), item_id.to_string()))).and_then(|r| r.command.as_ref()) {
         return Some(c.clone());
     }
     if let Some(c) = digest.and_then(|d| d.done.iter().find(|i| i.id == item_id)).and_then(|i| i.command.as_ref()) {
@@ -142,23 +142,23 @@ pub fn current(
 }
 
 /// Who proposed it, for the card and the terminal's title: the thread's name when it is a crew
-/// thread the app knows, else the captain's name.
-fn proposer(s: &App, captain_id: &str, captain_name: &str, c: &CommandProposal) -> String {
-    if c.proposed_by.is_empty() || crate::feed::is_own_thread(&c.proposed_by, captain_id) {
-        return captain_name.to_string();
+/// thread the app knows, else the agent's name.
+fn proposer(s: &App, agent_id: &str, agent_name: &str, c: &CommandProposal) -> String {
+    if c.proposed_by.is_empty() || crate::feed::is_own_thread(&c.proposed_by, agent_id) {
+        return agent_name.to_string();
     }
-    let name = s.thread_name(captain_id, &c.proposed_by);
-    if name == c.proposed_by { format!("{captain_name} ({name})") } else { format!("{captain_name}'s thread {name}") }
+    let name = s.thread_name(agent_id, &c.proposed_by);
+    if name == c.proposed_by { format!("{agent_name} ({name})") } else { format!("{agent_name}'s thread {name}") }
 }
 
 impl App {
     /// The item a command card shows: the open one, else (once helmd resolved it) the copy its
     /// inline run kept, with the run's exit, so the card goes on showing the finished screen.
-    pub fn command_item(&self, captain_id: &str, item_id: &str) -> Option<DigestItem> {
-        if let Some(item) = self.need_item(captain_id, item_id) {
+    pub fn command_item(&self, agent_id: &str, item_id: &str) -> Option<DigestItem> {
+        if let Some(item) = self.need_item(agent_id, item_id) {
             return Some(item.clone());
         }
-        let t = self.terminals.get(&(captain_id.to_string(), item_id.to_string()))?;
+        let t = self.terminals.get(&(agent_id.to_string(), item_id.to_string()))?;
         let mut item = t.item.clone()?;
         if let Some(run) = item.command.as_mut().and_then(|c| c.run.as_mut()) {
             run.exit_code = run.exit_code.or(t.exit.map(i64::from));
@@ -167,32 +167,31 @@ impl App {
     }
 
     /// The open item a click acts on, with its command.
-    fn open_command(&self, captain_id: &str, item_id: &str) -> Option<(DigestItem, CommandProposal)> {
-        let item = self.need_item(captain_id, item_id)?;
+    fn open_command(&self, agent_id: &str, item_id: &str) -> Option<(DigestItem, CommandProposal)> {
+        let item = self.need_item(agent_id, item_id)?;
         Some((item.clone(), item.command.clone()?))
     }
 
     /// Run on a command card: in the card's own terminal (`inline`), or in the user's terminal
     /// app ("Open in terminal", see the module docs).
-    pub fn run_proposed(&mut self, captain_id: &str, item_id: &str, inline: bool) {
-        let Some((item, c)) = self.open_command(captain_id, item_id) else { return };
+    pub fn run_proposed(&mut self, agent_id: &str, item_id: &str, inline: bool) {
+        let Some((item, c)) = self.open_command(agent_id, item_id) else { return };
         if c.run.is_some() || c.declined.is_some() {
             return;
         }
         if !self.connected() {
-            self.commands.finish(captain_id, item_id, Some("not connected to helmd".into()));
+            self.commands.finish(agent_id, item_id, Some("not connected to helmd".into()));
             return;
         }
-        if !self.commands.start(captain_id, item_id) {
+        if !self.commands.start(agent_id, item_id) {
             return;
         }
-        let name =
-            self.captain_digests().iter().find(|d| d.captain_id == captain_id).map(|d| d.name.clone()).unwrap_or_else(|| captain_id.to_string());
-        let from = proposer(self, captain_id, &name, &c);
-        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let name = self.agent_digests().iter().find(|d| d.agent_id == agent_id).map(|d| d.name.clone()).unwrap_or_else(|| agent_id.to_string());
+        let from = proposer(self, agent_id, &name, &c);
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         let shown = c.command.clone();
-        let share = self.commands.shares(captain_id, item_id, &c);
-        let params = json!({ "captainId": cid, "itemId": iid, "command": shown, "shareOutput": share, "inline": inline });
+        let share = self.commands.shares(agent_id, item_id, &c);
+        let params = json!({ "agentId": cid, "itemId": iid, "command": shown, "shareOutput": share, "inline": inline });
         self.call_public("command.run", params, move |s, tx, reply| {
             let started = reply.map_err(|e| crate::state::dispatch_error_text(&e)).and_then(|v| {
                 let run: Option<CommandRun> = v.pointer("/command/run").cloned().and_then(|r| serde_json::from_value(r).ok());
@@ -224,14 +223,14 @@ impl App {
                     s.commands.finish(&cid, &iid, None);
                     if inline {
                         // The run's terminal is in the item's panel: open it and type there.
-                        if s.need.as_ref().is_none_or(|p| p.captain_id != cid || p.item_id != iid) {
+                        if s.need.as_ref().is_none_or(|p| p.agent_id != cid || p.item_id != iid) {
                             s.open_need(&cid, &iid);
                         }
                         tx.focus_when_shown(crate::terminal_view::focus_key("need-command"), false);
                     }
                 }
                 Err(e) => {
-                    s.call_public("command.cancel", json!({ "captainId": cid, "itemId": iid, "error": e }), |s, _, _| s.refresh_status());
+                    s.call_public("command.cancel", json!({ "agentId": cid, "itemId": iid, "error": e }), |s, _, _| s.refresh_status());
                     s.commands.finish(&cid, &iid, Some(e));
                 }
             }
@@ -242,7 +241,7 @@ impl App {
     /// The command in a PTY of the app's own, shown in the card (`terminal_view.rs`).
     fn start_inline(
         &mut self,
-        captain_id: &str,
+        agent_id: &str,
         item_id: &str,
         cmd: &crate::run::Command,
         run: &CommandRun,
@@ -250,7 +249,7 @@ impl App {
         item: DigestItem,
     ) -> Result<(), String> {
         let to_ui = self.client.as_ref().map(|c| c.to_ui()).ok_or("not connected to helmd")?;
-        let key = (captain_id.to_string(), item_id.to_string());
+        let key = (agent_id.to_string(), item_id.to_string());
         let cwd = std::path::PathBuf::from(&run.cwd);
         let spec = crate::pty::Spec {
             script: &cmd.script,
@@ -275,10 +274,10 @@ impl App {
         }
         let Some(to_ui) = self.client.as_ref().map(|c| c.to_ui()) else { return };
         let mut going = Vec::new();
-        for d in self.captain_digests() {
+        for d in self.agent_digests() {
             for item in &d.digest.needs_you {
                 let Some(run) = item.command.as_ref().and_then(|c| c.run.as_ref()) else { continue };
-                let key = (d.captain_id.clone(), item.id.clone());
+                let key = (d.agent_id.clone(), item.id.clone());
                 if run.inline && run.exit_code.is_none() && !run.lost && self.terminals.may_attach(&key) {
                     going.push((key, Path::new(&run.result_dir).to_path_buf(), item.clone()));
                 }
@@ -299,27 +298,27 @@ impl App {
     }
 
     /// Stop on a card whose command runs in the app.
-    pub fn stop_inline(&mut self, captain_id: &str, item_id: &str) {
-        if let Some(t) = self.terminals.get_mut(&(captain_id.to_string(), item_id.to_string())) {
+    pub fn stop_inline(&mut self, agent_id: &str, item_id: &str) {
+        if let Some(t) = self.terminals.get_mut(&(agent_id.to_string(), item_id.to_string())) {
             t.stop();
         }
     }
 
     /// Decline (or, while it runs, Stop waiting) on a command card.
-    pub fn decline_proposed(&mut self, captain_id: &str, item_id: &str) {
-        let Some((_, c)) = self.open_command(captain_id, item_id) else { return };
+    pub fn decline_proposed(&mut self, agent_id: &str, item_id: &str) {
+        let Some((_, c)) = self.open_command(agent_id, item_id) else { return };
         if !self.connected() {
-            self.commands.finish(captain_id, item_id, Some("not connected to helmd".into()));
+            self.commands.finish(agent_id, item_id, Some("not connected to helmd".into()));
             return;
         }
-        if !self.commands.start(captain_id, item_id) {
+        if !self.commands.start(agent_id, item_id) {
             return;
         }
-        let mut params = json!({ "captainId": captain_id, "itemId": item_id });
+        let mut params = json!({ "agentId": agent_id, "itemId": item_id });
         if phase(&c) == Phase::Running {
             params["text"] = Value::from("I stopped waiting for this run in the Helm app; it may still be running in my terminal.");
         }
-        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         self.call_public("command.decline", params, move |s, _, reply| {
             s.commands.finish(&cid, &iid, reply.err().map(|e| crate::state::dispatch_error_text(&e)));
             s.refresh_status();
@@ -383,10 +382,10 @@ pub enum Tone {
 /// The command card: `title` (the item's text), why, the command verbatim, where it runs, who
 /// proposed it, its outcome, Copy in its header, and Run / Decline while it is open. `key` keys its elements.
 #[allow(clippy::too_many_arguments)]
-pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, item_id: &str, title: &str, c: &CommandProposal) -> El {
+pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_id: &str, title: &str, c: &CommandProposal) -> El {
     let ph = phase(c);
     let open = ph == Phase::Proposed;
-    let from = proposer(s, captain_id, captain_name, c);
+    let from = proposer(s, agent_id, agent_name, c);
     let mut body = col()
         .key(key.to_string())
         .w_full()
@@ -470,7 +469,7 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
             );
         }
     }
-    let run_key = (captain_id.to_string(), item_id.to_string());
+    let run_key = (agent_id.to_string(), item_id.to_string());
     if let Some(t) = s.terminals.get(&run_key) {
         if t.hidden {
             body = body.child(
@@ -484,14 +483,14 @@ pub fn card(s: &App, k: &Kit, key: &str, captain_id: &str, captain_name: &str, i
         }
         body = body.child(crate::terminal_view::view(t, &run_key, key));
     }
-    if let Some(e) = s.commands.error(captain_id, item_id) {
+    if let Some(e) = s.commands.error(agent_id, item_id) {
         body = body.child(ui::para(text(e.to_string()).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)));
     }
     if let Some(note) = run_note(s.connected(), s.offline().is_some(), ph) {
         body = body.child(ui::para(text(note).key(format!("{key}-offline")).font(k.ty.small).color(k.c.warning.icon)));
     }
     if matches!(ph, Phase::Proposed | Phase::Running) {
-        body = body.child(actions(s, k, key, captain_id, item_id, c, ph));
+        body = body.child(actions(s, k, key, agent_id, item_id, c, ph));
     }
     body
 }
@@ -510,16 +509,16 @@ pub fn run_note(connected: bool, network_offline: bool, ph: Phase) -> Option<&'s
     }
 }
 
-fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &CommandProposal, ph: Phase) -> El {
-    let busy = s.commands.pending(captain_id, item_id);
+fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &CommandProposal, ph: Phase) -> El {
+    let busy = s.commands.pending(agent_id, item_id);
     let offline = !s.connected();
     let mut bar = row().w_full().gap(6.0).center_y().flex_wrap();
     let mut bar_share: Option<El> = None;
     if ph == Phase::Proposed && c.share_output != Some(false) {
         // Sharing is the proposal's ask; the user can keep this run's output to themselves.
-        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         bar_share = Some(
-            Checkbox::new(s.commands.shares(captain_id, item_id, c))
+            Checkbox::new(s.commands.shares(agent_id, item_id, c))
                 .label("Share the output's last lines")
                 .description("Unticked, only the exit status goes back.")
                 .disabled(busy)
@@ -529,7 +528,7 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
         );
     }
     if ph == Phase::Proposed {
-        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         bar = bar.child(
             Button::new(if busy { "Starting…" } else { "Run" })
                 .icon(&glyphs::TRIANGLE_RIGHT)
@@ -541,7 +540,7 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
                 .build(k)
                 .key(format!("{key}-run")),
         );
-        let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         let app = crate::run::terminal_name();
         bar = bar.child(
             Button::new("Open in terminal")
@@ -554,7 +553,7 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
                 .key(format!("{key}-external")),
         );
     }
-    let run_key = (captain_id.to_string(), item_id.to_string());
+    let run_key = (agent_id.to_string(), item_id.to_string());
     if ph == Phase::Running
         && let Some(t) = s.terminals.get(&run_key).filter(|t| t.running())
     {
@@ -574,7 +573,7 @@ fn actions(s: &App, k: &Kit, key: &str, captain_id: &str, item_id: &str, c: &Com
         return bar;
     }
     bar = bar.child(el().grow(1.0));
-    let (cid, iid) = (captain_id.to_string(), item_id.to_string());
+    let (cid, iid) = (agent_id.to_string(), item_id.to_string());
     let (label, help) = if ph == Phase::Running {
         ("Stop waiting", "Stop waiting for this run; the proposer hears its result is unknown")
     } else {
@@ -602,7 +601,7 @@ mod tests {
 
     fn proposal(extra: Value) -> CommandProposal {
         let mut v = json!({ "command": "mise run cloudflare:profile", "why": "Rotate the leaked tokens", "shell": "zsh", "cwd": "/tmp",
-                            "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": "2026-11-24T17:30:00Z" });
+                            "shareOutput": true, "proposedBy": "ops-agent", "proposedAt": "2026-11-24T17:30:00Z" });
         if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
             o.extend(e.clone());
         }
@@ -641,12 +640,12 @@ mod tests {
             s.link = crate::client::Link::Connected { daemon: Default::default() };
         }
         let mut c = json!({ "command": "mise run cloudflare:profile", "why": "Rotate the leaked tokens", "shell": "zsh", "cwd": "/tmp",
-                            "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": "2026-11-24T17:30:00Z" });
+                            "shareOutput": true, "proposedBy": "ops-agent", "proposedAt": "2026-11-24T17:30:00Z" });
         if let (Some(o), Some(e)) = (c.as_object_mut(), extra.as_object()) {
             o.extend(e.clone());
         }
         s.status = Some(
-            serde_json::from_value(json!({ "captains": [{ "captainId": "ops", "name": "Ops",
+            serde_json::from_value(json!({ "agents": [{ "agentId": "ops", "name": "Ops",
                 "digest": { "needsYou": [{ "id": "n1", "text": "Run `mise run cloudflare:profile`", "command": c }] } }] }))
             .unwrap(),
         );
@@ -715,17 +714,17 @@ mod tests {
         assert_eq!(phase(&current(&[], Some(&history), "ops", "c1", Some(&snapshot)).unwrap()), Phase::Proposed);
         crate::needs::remember(
             &mut history,
-            [serde_json::from_value(json!({ "captainId": "ops", "itemId": "c1", "text": "Run", "outcome": "resolved", "via": "needsYou",
+            [serde_json::from_value(json!({ "agentId": "ops", "itemId": "c1", "text": "Run", "outcome": "resolved", "via": "needsYou",
                 "command": serde_json::to_value(json!({ "command": "x", "why": "", "shell": "zsh", "cwd": "/", "proposedBy": "", "proposedAt": "",
                     "run": { "startedAt": "x", "cwd": "/", "resultDir": "/r", "exitCode": 0 } })).unwrap() }))
             .unwrap()],
         );
         assert_eq!(phase(&current(&[], Some(&history), "ops", "c1", Some(&snapshot)).unwrap()), Phase::Ended(0));
-        let captains: Vec<CaptainDigest> = serde_json::from_value(json!([{ "captainId": "ops", "name": "Ops",
+        let agents: Vec<AgentDigest> = serde_json::from_value(json!([{ "agentId": "ops", "name": "Ops",
             "digest": { "needsYou": [{ "id": "c1", "text": "Run", "command": { "command": "x", "why": "", "shell": "zsh", "cwd": "/",
                 "proposedBy": "", "proposedAt": "", "run": { "startedAt": "x", "cwd": "/", "resultDir": "/r" } } }] } }]))
         .unwrap();
-        assert_eq!(phase(&current(&captains, Some(&history), "ops", "c1", Some(&ran)).unwrap()), Phase::Running);
+        assert_eq!(phase(&current(&agents, Some(&history), "ops", "c1", Some(&ran)).unwrap()), Phase::Running);
         assert!(current(&[], None, "ops", "c2", None).is_none());
     }
 }

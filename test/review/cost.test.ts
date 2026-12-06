@@ -22,16 +22,16 @@ const FAST = { commandTimeoutMs: 200, stopTimeoutMs: 100, killWaitMs: 200 };
  * text is the last non-empty text (a real Pi run that errors after a tool call keeps the text
  * written before the tool call, e.g. "Let me look at the build log.").
  */
-function workingCrewFactory(world: FakePiWorld, crewText: () => string): PiChildFactory {
+function workingThreadFactory(world: FakePiWorld, threadText: () => string): PiChildFactory {
 	return (options) => {
 		const child = world.spawn(options);
-		if (options.env?.HELM_ROLE !== "crew") return child;
+		if (options.env?.HELM_ROLE !== "thread") return child;
 		const on = child.on.bind(child);
 		const wrapped: PiChild = Object.create(child);
 		wrapped.on = (listener: PiChildListener) =>
 			on((event: PiChildEvent) => {
 				if (event.type === "settled" && !event.run.aborted) {
-					listener({ ...event, run: { ...event.run, assistantMessages: 3, text: crewText() } });
+					listener({ ...event, run: { ...event.run, assistantMessages: 3, text: threadText() } });
 					return;
 				}
 				listener(event);
@@ -53,7 +53,7 @@ describe("review: cost and runaway activity", () => {
 		cleanup();
 	});
 
-	async function captainWithCrew(world: FakePiWorld, plugin = {}, factory?: PiChildFactory): Promise<Harness> {
+	async function agentWithThreads(world: FakePiWorld, plugin = {}, factory?: PiChildFactory): Promise<Harness> {
 		if (factory) {
 			// boot() passes world.factory to startDaemon; swap the world's factory for ours.
 			// SAFETY: `factory` is a plain own property; readonly only in its type.
@@ -61,54 +61,54 @@ describe("review: cost and runaway activity", () => {
 			(world as unknown as { factory: PiChildFactory }).factory = factory;
 		}
 		h = await boot(home, { world, plugin: { ...FAST, ...plugin } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
 
 	// Finding #1 (fixed): DESIGN says "Any message from the user or a schedule ... resets the count", but
 	// deliverLocked resets `talkStreak` only on the *recipient's* runner. Users and schedules
-	// talk to the captain, whose own streak is unused, so a crew thread's streak is never reset
-	// by them. After the guard has tripped once, the user asks the captain for the crew's status,
-	// the captain asks the crew, the crew answers in one message: that answer is held "quiet" and
-	// never reaches the captain (nor the user).
+	// talk to the agent, whose own streak is unused, so a crew thread's streak is never reset
+	// by them. After the guard has tripped once, the user asks the agent for the crew's status,
+	// the agent asks the crew, the crew answers in one message: that answer is held "quiet" and
+	// never reaches the agent (nor the user).
 	it("a user message to the captain resets its crew threads' talk-only counts", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world, { maxTalkOnlyReports: 2 });
-		const captain = await h.child("captain", "board-agent");
+		const h = await agentWithThreads(world, { maxTalkOnlyReports: 2 });
+		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") return "You're welcome!";
+			if (roleOf(child) === "thread") return "You're welcome!";
 			if (text.includes("[helm] Crew report")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "Thanks!" });
+				await agent.request("thread.send", { threadId: "board-1", text: "Thanks!" });
 				return "Thanked the crew.";
 			}
 			return "ok";
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "say hi" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "say hi" });
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")), 5000);
 		await sleep(150);
 
-		// The user now asks the captain for the crew's status; the captain relays it.
-		let crewAnswered = false;
+		// The user now asks the agent for the crew's status; the agent relays it.
+		let threadAnswered = false;
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") {
-				crewAnswered = true;
+			if (roleOf(child) === "thread") {
+				threadAnswered = true;
 				return "Status: all tests pass, nothing left to do.";
 			}
 			if (text.includes("USER-ASKS-STATUS")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "What is your status?" });
+				await agent.request("thread.send", { threadId: "board-1", text: "What is your status?" });
 				return "Asked the crew.";
 			}
 			return "Noted.";
 		};
 		const seqBefore = h.events.at(-1)?.seq ?? 0;
-		await h.client.request("captain.send", { captainId: "board", text: "USER-ASKS-STATUS" });
-		await waitFor(() => crewAnswered, 3000);
-		// Correct: the crew's answer wakes the captain (a report containing it is delivered).
+		await h.client.request("agent.send", { agentId: "board", text: "USER-ASKS-STATUS" });
+		await waitFor(() => threadAnswered, 3000);
+		// Correct: the crew's answer wakes the agent (a report containing it is delivered).
 		const woken = await waitFor(
 			() =>
 				h
-					.eventsOf("captain.message")
+					.eventsOf("agent.message")
 					.find((e) => e.seq > seqBefore && e.source === "report" && e.text.includes("all tests pass")),
 			2000,
 		).catch(() => undefined);
@@ -119,52 +119,52 @@ describe("review: cost and runaway activity", () => {
 	});
 
 	// Finding #2 (fixed): DESIGN counts "a failure (error, crash, start failure)" toward the loop guard. In
-	// reportCrewRun a run that settled with an error counts only if it had <= 1 assistant message
+	// reportThreadRun a run that settled with an error counts only if it had <= 1 assistant message
 	// or repeated its last report text. A crew run that makes a tool call and then fails (provider
 	// overloaded after Pi's retries, context too long after reading a big file, ...) resets the
-	// streak instead, so "captain: retry" / "crew: fails after one tool call" loops until the
-	// hourly wake cap (60 captain runs + 60 crew runs an hour, every hour), each re-sending the
+	// streak instead, so "agent: retry" / "crew: fails after one tool call" loops until the
+	// hourly wake cap (60 agent runs + 60 crew runs an hour, every hour), each re-sending the
 	// full (possibly near-limit) context.
 	it("crew runs that fail after a tool call still count toward the loop guard", async () => {
 		const world = new FakePiWorld();
 		let n = 0;
-		const factory = workingCrewFactory(world, () => `Let me look at the build log (attempt ${++n}).`);
-		const h = await captainWithCrew(world, { maxTalkOnlyReports: 2, maxReportWakesPerHour: 1000 }, factory);
-		const captain = await h.child("captain", "board-agent");
+		const factory = workingThreadFactory(world, () => `Let me look at the build log (attempt ${++n}).`);
+		const h = await agentWithThreads(world, { maxTalkOnlyReports: 2, maxReportWakesPerHour: 1000 }, factory);
+		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") return { text: "", error: "overloaded_error: Overloaded" };
+			if (roleOf(child) === "thread") return { text: "", error: "overloaded_error: Overloaded" };
 			if (text.includes("[helm] Crew report")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "Please retry." });
+				await agent.request("thread.send", { threadId: "board-1", text: "Please retry." });
 				return "Asked it to retry.";
 			}
 			return "ok";
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "fix the build" });
-		const crewRuns = () => h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
-		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")) || crewRuns() >= 15, 5000);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "fix the build" });
+		const threadRuns = () => h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
+		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")) || threadRuns() >= 15, 5000);
 		await sleep(100);
-		assert.ok(crewRuns() <= 5, `crew failed and was retried ${crewRuns()} times without the guard stepping in`);
+		assert.ok(threadRuns() <= 5, `crew failed and was retried ${threadRuns()} times without the guard stepping in`);
 	});
 
 	// SOUND: the hourly cap on report wake-ups holds when the crew does real work every time.
 	it("SOUND: report wake-ups of a captain are capped per hour even when the crew does work", async () => {
 		const world = new FakePiWorld();
 		let n = 0;
-		const factory = workingCrewFactory(world, () => `Did step ${++n}.`);
-		const h = await captainWithCrew(world, { maxReportWakesPerHour: 4 }, factory);
-		const captain = await h.child("captain", "board-agent");
+		const factory = workingThreadFactory(world, () => `Did step ${++n}.`);
+		const h = await agentWithThreads(world, { maxReportWakesPerHour: 4 }, factory);
+		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") return "did a step";
+			if (roleOf(child) === "thread") return "did a step";
 			if (text.includes("[helm] Crew report")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "Continue." });
+				await agent.request("thread.send", { threadId: "board-1", text: "Continue." });
 				return "Told it to continue.";
 			}
 			return "ok";
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "work" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "work" });
 		await waitFor(() => h.logs.some((l) => l.includes("report wake-ups in the last hour")), 5000);
 		await sleep(200);
-		const reportRuns = h.eventsOf("captain.message").filter((e) => e.source === "report").length;
+		const reportRuns = h.eventsOf("agent.message").filter((e) => e.source === "report").length;
 		assert.ok(reportRuns <= 4, `captain woken by reports ${reportRuns} times`);
 	});
 
@@ -175,23 +175,23 @@ describe("review: cost and runaway activity", () => {
 		const world = new FakePiWorld();
 		const factory: PiChildFactory = (options) => {
 			const child = world.spawn(options);
-			if (options.env?.HELM_ROLE === "crew") child.prompt = () => new Promise(() => {}); // wedged
+			if (options.env?.HELM_ROLE === "thread") child.prompt = () => new Promise(() => {}); // wedged
 			return child;
 		};
 		// SAFETY: `factory` is a plain own property; readonly only in its type.
 		(world as unknown as { factory: PiChildFactory }).factory = factory;
 		h = await boot(home, { world, plugin: FAST, config: { limits: { idleStopSeconds: 0.3 } } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "t" }).catch(() => undefined);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "t" }).catch(() => undefined);
 		await waitFor(() => h?.supervisor.thread("board-1").state === "error", 3000);
 		const hh = h;
 		const stopped = await waitFor(() => !hh.supervisor.hasProcess("board-1"), 2000).catch(() => false);
 		assert.ok(stopped, "the crew's Pi process is still alive long after idleStopSeconds");
 	});
 
-	// Finding #4 (fixed): every helmd restart woke an interrupted captain again, without limit, so
-	// a helmd that keeps dying during the restart-note run cost a captain run per restart.
+	// Finding #4 (fixed): every helmd restart woke an interrupted agent again, without limit, so
+	// a helmd that keeps dying during the restart-note run cost an agent run per restart.
 	it("an interrupted captain is woken by at most two restarts in a row; then it waits, in error", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text }) => (text.includes("USER-GO") ? "done" : { text: "working", delayMs: 60_000 }),
@@ -200,7 +200,7 @@ describe("review: cost and runaway activity", () => {
 			world.children.flatMap((c) => c.received.filter((r) => r.via === "prompt" && r.text.includes("helmd restarted")))
 				.length;
 		h = await boot(home, { world, plugin: FAST });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "running");
 		for (let i = 1; i <= 2; i++) {
 			await h.close();
@@ -220,36 +220,36 @@ describe("review: cost and runaway activity", () => {
 			assert.match(h.supervisor.thread("board-agent").error ?? "", /did not wake it again/);
 		}
 		// A message from the user still runs it; a settled run clears the limit.
-		await h.client.request("captain.send", { captainId: "board", text: "USER-GO" });
+		await h.client.request("agent.send", { agentId: "board", text: "USER-GO" });
 		const hh = h;
 		await waitFor(() => hh.supervisor.thread("board-agent").state === "idle", 3000);
 		assert.equal(h.supervisor.pendingFor("board-agent").restartWakes, undefined);
 	});
 
-	// Finding #5 (fixed): a captain could schedule itself every minute, any number of times.
+	// Finding #5 (fixed): an agent could schedule itself every minute, any number of times.
 	it("schedules: everyMinutes of at least 10 and at most 20 enabled schedules per captain", async () => {
 		const world = new FakePiWorld({ respond: () => "ok" });
 		h = await boot(home, { world, plugin: FAST });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		const captain = await h.child("captain", "board-agent");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		const agent = await h.child("agent", "board-agent");
 		await assert.rejects(
-			captain.request("schedule.set", { task: "poll", spec: { kind: "interval", everyMinutes: 1 } }),
+			agent.request("schedule.set", { task: "poll", spec: { kind: "interval", everyMinutes: 1 } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams && /at least 10/.test(e.message),
 		);
 		for (let i = 0; i < 20; i++)
-			await captain.request("schedule.set", { task: `poll ${i}`, spec: { kind: "interval", everyMinutes: 10 } });
+			await agent.request("schedule.set", { task: `poll ${i}`, spec: { kind: "interval", everyMinutes: 10 } });
 		await assert.rejects(
-			captain.request("schedule.set", { task: "one more", spec: { kind: "interval", everyMinutes: 60 } }),
+			agent.request("schedule.set", { task: "one more", spec: { kind: "interval", everyMinutes: 60 } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams && /at most 20 enabled/.test(e.message),
 		);
 		// A disabled one is fine, and editing an existing one is not counted twice.
-		await captain.request("schedule.set", {
+		await agent.request("schedule.set", {
 			task: "off",
 			spec: { kind: "interval", everyMinutes: 60 },
 			enabled: false,
 		});
 		const first = h.scheduler.list("board")[0];
-		await captain.request("schedule.set", {
+		await agent.request("schedule.set", {
 			scheduleId: first?.id,
 			task: "poll 0, edited",
 			spec: { kind: "interval", everyMinutes: 15 },
@@ -263,10 +263,10 @@ describe("review: cost and runaway activity", () => {
 			respond: ({ text }) => (text.includes("Scheduled task") ? { text: "busy", delayMs: 60_000 } : "ok"),
 		});
 		h = await boot(home, { world, plugin: { ...FAST, now: () => new Date(clock), schedulerTickMs: 3_600_000 } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		await h.client.request("schedule.set", {
-			captainId: "board",
+			agentId: "board",
 			task: "check the deploy",
 			spec: { kind: "interval", everyMinutes: 10 },
 		});

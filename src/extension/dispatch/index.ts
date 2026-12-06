@@ -1,13 +1,13 @@
 /**
  * Helm extension, Dispatch module (WP3): the router (address → classifier → escalation), the
- * classifier, the Dispatch model's tools and system prompt, the Dispatch commands, captain replies and
+ * classifier, the Dispatch model's tools and system prompt, the Dispatch commands, agent replies and
  * needs-you changes in the thread, and event catch-up.
  *
  * `register` runs in Pi's extension factory: it only registers tools, commands, and handlers.
  * The helmd connection and the event stream start in `session_start`.
  *
  * How Pi 1.5.2 delivers input (checked in its source and against the real `pi`):
- * - Extension commands (`/captain`, `/to`, …) run before `input` fires.
+ * - Extension commands (`/agent`, `/to`, …) run before `input` fires.
  * - `input` fires for typed (`interactive`), RPC (`rpc`), and `pi.sendUserMessage` (`extension`)
  *   input, idle or while the model streams (`streamingBehavior` "steer"/"followUp"). Returning
  *   `handled` skips the model entirely, also mid-stream (the text is not queued as a steer).
@@ -22,7 +22,7 @@ import { setRouterLink } from "../shared/router-link.ts";
 import { registerDispatchCommands } from "./commands.ts";
 import { Dispatch, type DispatchOptions } from "./dispatch.ts";
 import { isSlashCommand } from "./images.ts";
-import { cachedMentionSource, createMentionProvider, toMentionCaptain } from "./mentions.ts";
+import { cachedMentionSource, createMentionProvider, toMentionAgent } from "./mentions.ts";
 import { DISPATCH_READ_TOOLS, DISPATCH_SYSTEM_PROMPT, PROMPT_SECTION } from "./prompt.ts";
 import { DISPATCH_TOOLS, registerDispatchTools } from "./tools.ts";
 
@@ -65,10 +65,10 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 		} catch {
 			// tool registry not ready; before_agent_start sets the tools again
 		}
-		// `@` at the start of a message lists the captains (then Pi's file matches); see mentions.ts.
+		// `@` at the start of a message lists the agents (then Pi's file matches); see mentions.ts.
 		// Pi drops the providers on reload and session switch, and this runs again.
 		if (ctx.hasUI && typeof ctx.ui.addAutocompleteProvider === "function") {
-			const source = cachedMentionSource(async () => (await dispatch.listCaptains(true)).map(toMentionCaptain));
+			const source = cachedMentionSource(async () => (await dispatch.listAgents(true)).map(toMentionAgent));
 			ctx.ui.addAutocompleteProvider((current) => createMentionProvider(current, source));
 		}
 		const restored = dispatch.restore(ctx);
@@ -106,7 +106,7 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 	});
 
 	// Dispatch is meant to be one thread: `helm` continues the newest Dispatch session, so `/new`
-	// makes the fresh one "the" Dispatch from now on. Captains and their work are unaffected (they
+	// makes the fresh one "the" Dispatch from now on. Agents and their work are unaffected (they
 	// live in helmd), and the new session lists open needs-you items, but the old conversation is
 	// out of view. Ask first when someone can answer; RPC hosts and print mode go ahead.
 	pi.on("session_before_switch", async (event, ctx) => {

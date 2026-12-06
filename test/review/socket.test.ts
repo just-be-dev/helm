@@ -1,5 +1,5 @@
 /**
- * Independent review (WP8): the helmd socket, hello/authorization, scoping of captain and crew
+ * Independent review (WP8): the helmd socket, hello/authorization, scoping of agent and crew
  * connections, the pid lock, and file modes.
  *
  * Tests marked FIXED are regression tests for the review findings (they failed before the fix).
@@ -197,7 +197,7 @@ describe("review: socket skeleton", () => {
 			[ErrorCode.Unauthorized, ErrorCode.Unauthorized],
 			"methods before hello are refused",
 		);
-		const twice = await raw(s, [hello("crew", {}, 1), hello("cli", {}, 2), req(3, "status")], 3);
+		const twice = await raw(s, [hello("thread", {}, 1), hello("cli", {}, 2), req(3, "status")], 3);
 		assert.equal(codeOf(twice[0] as never), ErrorCode.Unauthorized);
 		assert.ok(twice[1]?.result, "a failed hello can be followed by a good one");
 		const again = await raw(s, [hello("cli", {}, 1), hello("dispatch", {}, 2)], 2);
@@ -220,11 +220,11 @@ describe("review: socket skeleton", () => {
 		const rs = await raw(
 			s,
 			[
-				hello("captain", {}, 1),
-				hello("captain", { threadId: "x-agent" }, 2),
-				hello("captain", { threadId: "x-agent", token: "" }, 3),
-				hello("crew", { threadId: "x-1", token: "A".repeat(32) }, 4),
-				hello("crew", { threadId: { length: 1 }, token: ["a"] }, 5),
+				hello("agent", {}, 1),
+				hello("agent", { threadId: "x-agent" }, 2),
+				hello("agent", { threadId: "x-agent", token: "" }, 3),
+				hello("thread", { threadId: "x-1", token: "A".repeat(32) }, 4),
+				hello("thread", { threadId: { length: 1 }, token: ["a"] }, 5),
 			],
 			5,
 		);
@@ -236,8 +236,8 @@ describe("review: socket skeleton", () => {
 
 	it("SOUND: METHOD_ROLES has an entry for every method; crew may not call user-only methods", () => {
 		for (const m of HELM_METHODS) assert.ok(Array.isArray(METHOD_ROLES[m]) && METHOD_ROLES[m].length > 0, m);
-		for (const m of ["shutdown", "captain.create", "captain.delete", "captain.send", "thread.release", "routing.log"])
-			assert.ok(!METHOD_ROLES[m as keyof typeof METHOD_ROLES].includes("crew"), m);
+		for (const m of ["shutdown", "agent.create", "agent.delete", "agent.send", "thread.release", "routing.log"])
+			assert.ok(!METHOD_ROLES[m as keyof typeof METHOD_ROLES].includes("thread"), m);
 	});
 });
 
@@ -254,11 +254,11 @@ describe("review: scoping of captain and crew connections", () => {
 		cleanup();
 	});
 
-	async function twoCaptains(harness: Harness) {
-		await harness.client.request("captain.create", { name: "Board", purpose: "p" });
-		await harness.client.request("captain.create", { name: "Warp", purpose: "secret plans of warp" });
-		const a = (await harness.client.request("thread.start", { captainId: "board", name: "Fix", task: "t" })).thread;
-		const b = (await harness.client.request("thread.start", { captainId: "warp", name: "Other", task: "t" })).thread;
+	async function twoAgents(harness: Harness) {
+		await harness.client.request("agent.create", { name: "Board", purpose: "p" });
+		await harness.client.request("agent.create", { name: "Warp", purpose: "secret plans of warp" });
+		const a = (await harness.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" })).thread;
+		const b = (await harness.client.request("thread.start", { agentId: "warp", name: "Other", task: "t" })).thread;
 		await waitFor(
 			() => harness.supervisor.thread(a.id).state === "idle" && harness.supervisor.thread(b.id).state === "idle",
 		);
@@ -270,25 +270,25 @@ describe("review: scoping of captain and crew connections", () => {
 
 	it("SOUND: a crew connection cannot act on other threads or captains", async () => {
 		h = await boot(home);
-		const { a, b } = await twoCaptains(h);
-		const crew = await h.child("crew", a.id);
-		await forbidden(crew.request("thread.get", { threadId: b.id }));
-		await forbidden(crew.request("thread.get", { threadId: "board-agent" }));
-		await forbidden(crew.request("thread.send", { threadId: b.id, text: "x" }));
-		await forbidden(crew.request("thread.read", { threadId: a.id, transcript: true }));
-		await forbidden(crew.request("crew.report", { threadId: b.id, title: "x", body: "y" }));
-		await forbidden(crew.request("crew.ask", { threadId: b.id, question: "x" }));
-		await forbidden(crew.request("digest.set", { digest: { headline: "x" } } as never));
-		await forbidden(crew.request("schedule.list", {}));
-		await forbidden(crew.request("digest.get", { captainId: "warp" }));
-		await forbidden(crew.request("captain.get", { captainId: "warp" }));
+		const { a, b } = await twoAgents(h);
+		const workThread = await h.child("thread", a.id);
+		await forbidden(workThread.request("thread.get", { threadId: b.id }));
+		await forbidden(workThread.request("thread.get", { threadId: "board-agent" }));
+		await forbidden(workThread.request("thread.send", { threadId: b.id, text: "x" }));
+		await forbidden(workThread.request("thread.read", { threadId: a.id, transcript: true }));
+		await forbidden(workThread.request("thread.report", { threadId: b.id, title: "x", body: "y" }));
+		await forbidden(workThread.request("thread.ask", { threadId: b.id, question: "x" }));
+		await forbidden(workThread.request("digest.set", { digest: { headline: "x" } } as never));
+		await forbidden(workThread.request("schedule.list", {}));
+		await forbidden(workThread.request("digest.get", { agentId: "warp" }));
+		await forbidden(workThread.request("agent.get", { agentId: "warp" }));
 		// report titles cannot escape the reports dir
-		const { path } = await crew.request("crew.report", { title: "../../../../etc/evil", body: "b" });
-		assert.ok(path.startsWith(`${h.ctx.store.captainPaths("board").reports}/`), path);
-		// events are scoped to the crew's captain
+		const { path } = await workThread.request("thread.report", { title: "../../../../etc/evil", body: "b" });
+		assert.ok(path.startsWith(`${h.ctx.store.agentPaths("board").reports}/`), path);
+		// events are scoped to the crew's agent
 		const seen: string[] = [];
-		await crew.subscribe({ sinceSeq: 0 }, (e) => {
-			if (e.captainId) seen.push(e.captainId);
+		await workThread.subscribe({ sinceSeq: 0 }, (e) => {
+			if (e.agentId) seen.push(e.agentId);
 		});
 		await waitFor(() => seen.length > 0);
 		assert.ok(!seen.includes("warp"));
@@ -296,67 +296,64 @@ describe("review: scoping of captain and crew connections", () => {
 
 	it("SOUND: a captain connection cannot act on another captain's threads", async () => {
 		h = await boot(home);
-		const { b } = await twoCaptains(h);
-		const cap = await h.child("captain", "board-agent");
+		const { b } = await twoAgents(h);
+		const cap = await h.child("agent", "board-agent");
 		for (const m of ["thread.send", "thread.stop", "thread.archive"] as const)
 			await forbidden(cap.request(m, { threadId: b.id, text: "x" } as never));
 		await forbidden(cap.request("thread.read", { threadId: b.id, transcript: true }));
-		await forbidden(cap.request("thread.list", { captainId: "warp" }));
-		await forbidden(cap.request("thread.start", { captainId: "warp", name: "n", task: "t" }));
-		await forbidden(cap.request("digest.set", { captainId: "warp", digest: { headline: "x" } } as never));
-		await forbidden(cap.request("digest.needsYou", { captainId: "warp", drop: true } as never));
+		await forbidden(cap.request("thread.list", { agentId: "warp" }));
+		await forbidden(cap.request("thread.start", { agentId: "warp", name: "n", task: "t" }));
+		await forbidden(cap.request("digest.set", { agentId: "warp", digest: { headline: "x" } } as never));
+		await forbidden(cap.request("digest.needsYou", { agentId: "warp", drop: true } as never));
 		await forbidden(
 			cap.request("schedule.set", {
-				captainId: "warp",
+				agentId: "warp",
 				task: "x",
 				spec: { kind: "interval", everyMinutes: 60 },
 			} as never),
 		);
-		await forbidden(cap.request("captain.update", { captainId: "warp", patch: { purpose: "x" } }));
+		await forbidden(cap.request("agent.update", { agentId: "warp", patch: { purpose: "x" } }));
 		await forbidden(cap.request("shutdown", {}));
 		await forbidden(cap.request("routing.recent", {}));
 		await forbidden(cap.request("thread.release", { threadId: b.id, heldBy: "x", withToken: true }));
 		// someone else's schedule cannot be cancelled by id
 		const { schedule } = await h.client.request("schedule.set", {
-			captainId: "warp",
+			agentId: "warp",
 			task: "x",
 			spec: { kind: "interval", everyMinutes: 60 },
 		} as never);
 		await forbidden(cap.request("schedule.cancel", { scheduleId: schedule.id }));
 	});
 
-	// FIXED (review finding #4, low): `status` returned every captain's digest entry (name,
-	// headline, needs-you items) to crew connections, which may only read their own captain.
-	// Captains still see all (their captain_list/captain_digest tools read other captains).
+	// FIXED (review finding #4, low): `status` returned every agent's digest entry (name,
+	// headline, needs-you items) to crew connections, which may only read their own agent.
+	// Agents still see all (their captain_list/captain_digest tools read other agents).
 	it("FIXED: status from a crew connection does not reveal other captains; a captain's does", async () => {
 		h = await boot(home);
-		const { a } = await twoCaptains(h);
-		await h.client.request("digest.set", { captainId: "warp", digest: { headline: "warp secret headline" } } as never);
-		const crew = await h.child("crew", a.id);
-		const status = await crew.request("status", {});
-		assert.ok(
-			!JSON.stringify(status).includes("warp"),
-			`crew sees: ${status.captains.map((c) => c.captainId).join(", ")}`,
-		);
+		const { a } = await twoAgents(h);
+		await h.client.request("digest.set", { agentId: "warp", digest: { headline: "warp secret headline" } } as never);
+		const workThread = await h.child("thread", a.id);
+		const status = await workThread.request("status", {});
+		assert.ok(!JSON.stringify(status).includes("warp"), `crew sees: ${status.agents.map((c) => c.agentId).join(", ")}`);
 		assert.deepEqual(
-			status.captains.map((c) => c.captainId),
+			status.agents.map((c) => c.agentId),
 			["board"],
 		);
-		const cap = await h.child("captain", "board-agent");
-		assert.deepEqual((await cap.request("status", {})).captains.map((c) => c.captainId).sort(), ["board", "warp"]);
+		const cap = await h.child("agent", "board-agent");
+		assert.deepEqual((await cap.request("status", {})).agents.map((c) => c.agentId).sort(), ["board", "warp"]);
 	});
 
-	// FIXED (review finding #3, low): revoking a thread's token (archive / captain.delete ->
+	// FIXED (review finding #3, low): revoking a thread's token (archive / agent.delete ->
 	// Supervisor.forget) did not drop connections already authenticated with it. A `helm open`
-	// session of a deleted captain stayed connected as captainId "board"; a new captain with the
-	// same name gets the same id, and the old session then acted as the new captain.
+	// session of a deleted agent stayed connected as agentId "board"; a new agent with the
+	// same name gets the same id, and the old session then acted as the new agent.
 	it("FIXED: a captain connection does not survive the deletion of its captain", async () => {
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "old" });
+		await h.client.request("agent.create", { name: "Board", purpose: "old" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const old = await h.child("captain", "board-agent");
-		await h.client.request("captain.delete", { captainId: "board" });
-		await h.client.request("captain.create", { id: "board", name: "Board", purpose: "a different captain" });
+		const old = await h.child("agent", "board-agent");
+		await h.client.request("agent.delete", { agentId: "board" });
+		await h.client.request("agent.create", { id: "board", name: "Board", purpose: "a different captain" });
 		// the connection itself is gone, whatever it asks
 		await assert.rejects(old.request("status", {}));
 		await assert.rejects(
@@ -368,18 +365,18 @@ describe("review: scoping of captain and crew connections", () => {
 
 	it("FIXED: archiving a crew thread closes its connection; other connections stay", async () => {
 		h = await boot(home);
-		const { a } = await twoCaptains(h);
-		const crew = await h.child("crew", a.id);
-		const cap = await h.child("captain", "board-agent");
+		const { a } = await twoAgents(h);
+		const workThread = await h.child("thread", a.id);
+		const cap = await h.child("agent", "board-agent");
 		await h.client.request("thread.archive", { threadId: a.id });
-		await assert.rejects(crew.request("crew.report", { title: "late", body: "b" }));
+		await assert.rejects(workThread.request("thread.report", { title: "late", body: "b" }));
 		assert.equal((await cap.request("thread.get", { threadId: a.id })).thread.state, "archived");
 	});
 
 	// SOUND: tokens do not leak into events.jsonl or the log; Dispatch cannot get one.
 	it("SOUND: thread.release withToken only for cli; token not in events or log", async () => {
 		h = await boot(home);
-		const { a } = await twoCaptains(h);
+		const { a } = await twoAgents(h);
 		const viaDispatch = await h.client.request("thread.release", { threadId: a.id, heldBy: "t", withToken: true });
 		assert.equal(viaDispatch.token, undefined);
 		const token = h.ctx.tokens.issue(a.id);
@@ -406,11 +403,11 @@ describe("review: hello token edge cases", () => {
 	// Unauthorized, and an error with a stack in the log.
 	it("FIXED: a non-ASCII token of the right length is Unauthorized, not InternalError", async () => {
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		const real = h.ctx.tokens.issue("board-agent");
 		const bad = `é${real.slice(1)}`;
 		assert.equal(bad.length, real.length);
-		const [r] = await raw(h.daemon.paths.socket, [hello("captain", { threadId: "board-agent", token: bad })], 1);
+		const [r] = await raw(h.daemon.paths.socket, [hello("agent", { threadId: "board-agent", token: bad })], 1);
 		assert.equal(codeOf(r as never), ErrorCode.Unauthorized, JSON.stringify(r));
 	});
 });

@@ -1,6 +1,6 @@
 /**
  * Digests: `digest.set`, `digest.needsYou`, `digest.done`, `digest.get`, the `digest.changed` event, and the
- * global `~/.helm/DIGEST.md`, which is re-rendered (debounced) whenever a digest, a captain, or
+ * global `~/.helm/DIGEST.md`, which is re-rendered (debounced) whenever a digest, an agent, or
  * a thread state changes, because its counts come from thread states.
  */
 
@@ -43,10 +43,10 @@ const ROLLUP_EVENTS = new Set<HelmEvent["type"]>([
 	"thread.created",
 	"thread.archived",
 	"digest.changed",
-	"captain.changed",
+	"agent.changed",
 	"task.changed",
 ]);
-/** Events after which a captain's derived "In progress" (its active tasks) may have changed. */
+/** Events after which an agent's derived "In progress" (its active tasks) may have changed. */
 const IN_PROGRESS_EVENTS = new Set<HelmEvent["type"]>([
 	"thread.state",
 	"thread.created",
@@ -194,24 +194,24 @@ export class Digests {
 	private readonly ctx: DaemonContext;
 	private timer: NodeJS.Timeout | undefined;
 	private readonly off: () => void;
-	/** Captains whose "In progress" is re-derived on the next microtask. */
+	/** Agents whose "In progress" is re-derived on the next microtask. */
 	private readonly stale = new Set<string>();
 
 	constructor(ctx: DaemonContext) {
 		this.ctx = ctx;
 		this.off = ctx.onEvent((event) => {
 			if (ROLLUP_EVENTS.has(event.type)) this.scheduleGlobal();
-			if (IN_PROGRESS_EVENTS.has(event.type) && "captainId" in event && event.captainId)
-				this.refreshInProgress(event.captainId);
+			if (IN_PROGRESS_EVENTS.has(event.type) && "agentId" in event && event.agentId)
+				this.refreshInProgress(event.agentId);
 		});
 	}
 
 	/**
-	 * Re-derive a captain's "In progress" from its tasks (or every captain's) and publish
+	 * Re-derive an agent's "In progress" from its tasks (or every agent's) and publish
 	 * `digest.changed` when it differs (else only re-render DIGEST.md). Batched: an event burst writes the digest once.
 	 */
-	refreshInProgress(captainId?: string): void {
-		const ids = captainId ? [captainId] : this.ctx.store.listCaptains().map((c) => c.id);
+	refreshInProgress(agentId?: string): void {
+		const ids = agentId ? [agentId] : this.ctx.store.listAgents().map((c) => c.id);
 		const first = this.stale.size === 0;
 		for (const id of ids) this.stale.add(id);
 		if (!first) return;
@@ -220,12 +220,12 @@ export class Digests {
 			this.stale.clear();
 			for (const id of due) {
 				try {
-					if (!this.ctx.store.getCaptain(id)) continue;
+					if (!this.ctx.store.getAgent(id)) continue;
 					const current = this.ctx.store.getDigest(id);
 					const next = this.ctx.store.derivedInProgress(id);
 					if (JSON.stringify(next) !== JSON.stringify(current.inProgress)) this.set(id, current, false);
 					// DIGEST.md lists done tasks' outcomes, which change without changing "In progress".
-					else this.ctx.store.rewriteCaptainDigestMd(id);
+					else this.ctx.store.rewriteAgentDigestMd(id);
 				} catch (error) {
 					this.ctx.log.error(`could not refresh the digest of ${id}`, error);
 				}
@@ -234,25 +234,25 @@ export class Digests {
 	}
 
 	/**
-	 * Replace a captain's digest and publish `digest.changed`. `fromCaptain` (default true): the
-	 * input is the captain's, so needs-you items keep `askedAt` and `answer` from the stored digest.
+	 * Replace an agent's digest and publish `digest.changed`. `fromAgent` (default true): the
+	 * input is the agent's, so needs-you items keep `askedAt` and `answer` from the stored digest.
 	 * Needs-you items that left the open list are recorded (`NeedsYouRecord`) and listed in the
 	 * event's `resolved`; `how` says how they left (default: a whole-digest replacement). `source`:
-	 * where a captain's input was written (`askedFrom`), for its new and reworded needs-you items.
+	 * where an agent's input was written (`askedFrom`), for its new and reworded needs-you items.
 	 */
 	set(
-		captainId: string,
+		agentId: string,
 		input: DigestInput | Digest,
-		fromCaptain = true,
+		fromAgent = true,
 		how: { via: "needsYou" | "digest"; dropped?: ReadonlySet<string> } = { via: "digest" },
 		source?: NeedsYouSource,
 	): Digest {
-		const before = this.ctx.store.getDigest(captainId);
-		const digest = this.ctx.store.setDigest(captainId, input, source ? { fromCaptain, source } : { fromCaptain });
-		const resolved = leftNeedsYou(captainId, before, digest, how);
+		const before = this.ctx.store.getDigest(agentId);
+		const digest = this.ctx.store.setDigest(agentId, input, source ? { fromAgent, source } : { fromAgent });
+		const resolved = leftNeedsYou(agentId, before, digest, how);
 		if (resolved.length > 0) {
 			try {
-				this.ctx.store.recordNeedsYou(captainId, resolved);
+				this.ctx.store.recordNeedsYou(agentId, resolved);
 			} catch (error) {
 				// The digest is written; a lost record only makes an old card say "closed".
 				this.ctx.log.error("could not record resolved needs-you items", error);
@@ -260,7 +260,7 @@ export class Digests {
 		}
 		this.ctx.publish({
 			type: "digest.changed",
-			captainId,
+			agentId,
 			digest,
 			needsYouChanged: needsYouChanged(before, digest),
 			...(resolved.length > 0 ? { resolved } : {}),
@@ -268,17 +268,17 @@ export class Digests {
 		return digest;
 	}
 
-	/** A captain's digest as stored. */
-	current(captainId: string): Digest {
-		return this.ctx.store.getDigest(captainId);
+	/** An agent's digest as stored. */
+	current(agentId: string): Digest {
+		return this.ctx.store.getDigest(agentId);
 	}
 
-	/** How a captain's needs-you items ended (or every active captain's), oldest first. */
-	history(captainId: string | undefined): NeedsYouRecord[] {
+	/** How an agent's needs-you items ended (or every active agent's), oldest first. */
+	history(agentId: string | undefined): NeedsYouRecord[] {
 		const store = this.ctx.store;
-		if (captainId) return store.needsYouHistory(captainId);
+		if (agentId) return store.needsYouHistory(agentId);
 		return store
-			.listCaptains()
+			.listAgents()
 			.flatMap((c) => store.needsYouHistory(c.id))
 			.sort((a, b) => a.resolvedAt.localeCompare(b.resolvedAt));
 	}
@@ -288,12 +288,12 @@ export class Digests {
 	 * which holds outcomes); `drop` records it as dropped instead of resolved.
 	 */
 	needsYou(
-		captainId: string,
+		agentId: string,
 		change: { add?: DigestItemInput; resolve?: string; drop?: boolean },
 		source?: NeedsYouSource,
 	): { digest: Digest; itemId?: string } {
 		if (!change.add && !change.resolve) throw invalidParams("pass add or resolve");
-		const current = this.ctx.store.getDigest(captainId);
+		const current = this.ctx.store.getDigest(agentId);
 		const next: Digest = {
 			...current,
 			needsYou: [...current.needsYou],
@@ -311,9 +311,9 @@ export class Digests {
 			next.needsYou = next.needsYou.filter((item) => item.id !== itemId);
 			next.needsYou.push({ ...add, id: itemId, text: add.text.trim() });
 		}
-		// Owned fields of the other items come from the stored digest (fromCaptain).
+		// Owned fields of the other items come from the stored digest (fromAgent).
 		const dropped = new Set(change.resolve && change.drop ? [change.resolve] : []);
-		const digest = this.set(captainId, next, true, { via: "needsYou", dropped }, source);
+		const digest = this.set(agentId, next, true, { via: "needsYou", dropped }, source);
 		return itemId ? { digest, itemId } : { digest };
 	}
 
@@ -322,13 +322,13 @@ export class Digests {
 	 * An existing item with the same id or text moves to the top instead of showing twice.
 	 * `headline` replaces the headline in the same write.
 	 */
-	done(captainId: string, change: { add: unknown; headline?: unknown }): { digest: Digest; itemId: string } {
+	done(agentId: string, change: { add: unknown; headline?: unknown }): { digest: Digest; itemId: string } {
 		if (change.add === undefined) throw invalidParams("add is required");
 		const add = checkItem(change.add, "add");
 		if (change.headline !== undefined && typeof change.headline !== "string")
 			throw invalidParams("headline must be a string");
 		const text = add.text.replace(/\s+/g, " ").trim();
-		const current = this.ctx.store.getDigest(captainId);
+		const current = this.ctx.store.getDigest(agentId);
 		const same = current.done.find((item) => (add.id ? item.id === add.id : item.text.trim() === text));
 		const itemId = add.id || same?.id || newDigestItemId();
 		const item: DigestItemInput = { id: itemId, text };
@@ -344,17 +344,17 @@ export class Digests {
 			],
 		};
 		if (typeof change.headline === "string") next.headline = change.headline;
-		// As stored (fromCaptain false): the needs-you items and their helmd-owned fields stay as they are.
-		return { digest: this.set(captainId, next, false), itemId };
+		// As stored (fromAgent false): the needs-you items and their helmd-owned fields stay as they are.
+		return { digest: this.set(agentId, next, false), itemId };
 	}
 
 	/** Set (replace by label, else URL) or remove (by label or URL) one deployment. */
 	deployment(
-		captainId: string,
+		agentId: string,
 		change: { set?: unknown; remove?: unknown },
 	): { digest: Digest; deployment?: Deployment; removed?: boolean } {
 		if ((change.set === undefined) === (change.remove === undefined)) throw invalidParams("pass set or remove");
-		const current = this.ctx.store.getDigest(captainId);
+		const current = this.ctx.store.getDigest(agentId);
 		const next: Digest = { ...current };
 		const result: { deployment?: Deployment; removed?: boolean } = {};
 		if (change.set !== undefined) {
@@ -370,35 +370,35 @@ export class Digests {
 			result.removed = true;
 		}
 		if (next.deployments?.length === 0) delete next.deployments;
-		return { digest: this.set(captainId, next, false), ...result };
+		return { digest: this.set(agentId, next, false), ...result };
 	}
 
 	/**
 	 * Record the user's answer on an open needs-you item (after it was delivered). Returns undefined
-	 * when the item is gone (the captain resolved it meanwhile): nothing to mark.
+	 * when the item is gone (the agent resolved it meanwhile): nothing to mark.
 	 */
 	markAnswered(
-		captainId: string,
+		agentId: string,
 		itemId: string,
 		answer: NeedsYouAnswer,
 	): { digest: Digest; item: DigestItem } | undefined {
-		const current = this.ctx.store.getDigest(captainId);
+		const current = this.ctx.store.getDigest(agentId);
 		const index = current.needsYou.findIndex((item) => item.id === itemId);
 		if (index === -1) return undefined;
 		const item: DigestItem = { ...current.needsYou[index]!, answer };
 		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
-		const digest = this.set(captainId, { ...current, needsYou }, false);
+		const digest = this.set(agentId, { ...current, needsYou }, false);
 		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
 	}
 
 	/**
 	 * Add a needs-you item that carries a proposed command (`command.propose`). The command is a
-	 * helmd-owned field, so it goes in as stored state, not as a captain's input.
+	 * helmd-owned field, so it goes in as stored state, not as an agent's input.
 	 */
-	addCommandItem(captainId: string, item: DigestItem): Digest {
-		const current = this.ctx.store.getDigest(captainId);
+	addCommandItem(agentId: string, item: DigestItem): Digest {
+		const current = this.ctx.store.getDigest(agentId);
 		const needsYou = [...current.needsYou.filter((i) => i.id !== item.id), item];
-		return this.set(captainId, { ...current, needsYou }, false);
+		return this.set(agentId, { ...current, needsYou }, false);
 	}
 
 	/**
@@ -406,16 +406,16 @@ export class Digests {
 	 * new one. Undefined when the item is no longer open.
 	 */
 	updateItem(
-		captainId: string,
+		agentId: string,
 		itemId: string,
 		change: (item: DigestItem) => DigestItem,
 	): { digest: Digest; item: DigestItem } | undefined {
-		const current = this.ctx.store.getDigest(captainId);
+		const current = this.ctx.store.getDigest(agentId);
 		const index = current.needsYou.findIndex((item) => item.id === itemId);
 		if (index === -1) return undefined;
 		const item = change(structuredClone(current.needsYou[index]!));
 		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
-		const digest = this.set(captainId, { ...current, needsYou }, false);
+		const digest = this.set(agentId, { ...current, needsYou }, false);
 		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
 	}
 
@@ -423,30 +423,30 @@ export class Digests {
 	 * Take an open item off the list as stored (helmd-owned fields kept), recorded as dropped when
 	 * `drop`, else resolved. Undefined when it is not open.
 	 */
-	closeItem(captainId: string, itemId: string, drop: boolean, last?: DigestItem): Digest | undefined {
-		const current = this.ctx.store.getDigest(captainId);
+	closeItem(agentId: string, itemId: string, drop: boolean, last?: DigestItem): Digest | undefined {
+		const current = this.ctx.store.getDigest(agentId);
 		const index = current.needsYou.findIndex((item) => item.id === itemId);
 		if (index === -1) return undefined;
 		// Written as stored first, so the record keeps the item's last state.
 		const item = last ?? current.needsYou[index]!;
 		const before = { ...current, needsYou: current.needsYou.map((it, i) => (i === index ? item : it)) };
-		if (last) this.ctx.store.setDigest(captainId, before, { fromCaptain: false });
+		if (last) this.ctx.store.setDigest(agentId, before, { fromAgent: false });
 		const next: Digest = {
 			...before,
 			needsYou: before.needsYou.filter((_, i) => i !== index),
 		};
-		return this.set(captainId, next, false, { via: "needsYou", dropped: drop ? new Set([itemId]) : new Set() });
+		return this.set(agentId, next, false, { via: "needsYou", dropped: drop ? new Set([itemId]) : new Set() });
 	}
 
-	get(captainId: string | undefined): DigestGetResult {
+	get(agentId: string | undefined): DigestGetResult {
 		const store = this.ctx.store;
-		if (captainId) {
-			const captain = store.getCaptain(captainId);
-			if (!captain) throw notFound(`captain ${captainId}`);
-			return { captains: [store.captainDigest(captain)], markdown: store.readCaptainDigestMarkdown(captainId) };
+		if (agentId) {
+			const agent = store.getAgent(agentId);
+			if (!agent) throw notFound(`captain ${agentId}`);
+			return { agents: [store.agentDigest(agent)], markdown: store.readAgentDigestMarkdown(agentId) };
 		}
-		const captains = store.captainDigests();
-		return { captains, markdown: renderGlobalDigest(captains) };
+		const agents = store.agentDigests();
+		return { agents, markdown: renderGlobalDigest(agents) };
 	}
 
 	scheduleGlobal(): void {

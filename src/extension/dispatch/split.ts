@@ -1,6 +1,6 @@
 /**
  * Explicit split by `@mentions` (DESIGN.md "Split messages"): a pure function of the text and the
- * captains, no model call.
+ * agents, no model call.
  *
  * The rule:
  * - A **split point** is an `@name` token (the same token as an address: it ends at whitespace,
@@ -10,30 +10,30 @@
  * - Mentions anywhere else are references and stay in the text ("ask @cantrip later"). An email
  *   (`me@example.com`) never starts a sentence, and `@` inside backticks or a fenced code block is
  *   ignored.
- * - The message splits only when its split points name **two or more different captains**. A
- *   name that fits no captain counts (the captain is created, as for a leading `@name`); a name
- *   that fits several captains cancels the split, so the usual address handling asks.
- * - Each segment runs from its mention to the next split point naming a different captain. Text
+ * - The message splits only when its split points name **two or more different agents**. A
+ *   name that fits no agent counts (the agent is created, as for a leading `@name`); a name
+ *   that fits several agents cancels the split, so the usual address handling asks.
+ * - Each segment runs from its mention to the next split point naming a different agent. Text
  *   before the first split point is a preamble that goes with every part. Two segments for one
- *   captain become one part. A segment with nothing after its mention is dropped (the preamble
+ *   agent become one part. A segment with nothing after its mention is dropped (the preamble
  *   alone is no part).
  * - `!queue` / `!steer` right after a mention set that part's delivery mode; one at the very start
  *   of the message applies to every part without its own.
  */
 
-import { autoCaptainName } from "../../protocol/auto-captain.ts";
+import { autoAgentName } from "../../protocol/auto-agent.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
-import type { RouteCaptain } from "./router.ts";
-import { matchCaptains, parseAddress } from "./router.ts";
+import type { RouteAgent } from "./router.ts";
+import { matchAgents, parseAddress } from "./router.ts";
 
 export type MentionTarget =
-	| { kind: "captain"; captain: RouteCaptain; ref: string }
-	/** No captain has this name: Dispatch creates one (`src/protocol/auto-captain.ts`). */
+	| { kind: "agent"; agent: RouteAgent; ref: string }
+	/** No agent has this name: Dispatch creates one (`src/protocol/auto-agent.ts`). */
 	| { kind: "new"; ref: string; name: string };
 
 export interface MentionPart {
 	target: MentionTarget;
-	/** The captain's segment(s), mentions removed. The preamble is not included. */
+	/** The agent's segment(s), mentions removed. The preamble is not included. */
 	segment: string;
 	mode?: DeliveryMode;
 }
@@ -81,35 +81,35 @@ interface SplitPoint {
 
 function targetOf(
 	ref: string,
-	captains: readonly RouteCaptain[],
+	agents: readonly RouteAgent[],
 ): { target: MentionTarget; key: string } | "ambiguous" | undefined {
-	const matches = matchCaptains(ref, captains);
+	const matches = matchAgents(ref, agents);
 	if (matches.length > 1) return "ambiguous";
 	if (matches.length === 1) {
-		const captain = matches[0]!;
-		return { target: { kind: "captain", captain, ref }, key: `id:${captain.id}` };
+		const agent = matches[0]!;
+		return { target: { kind: "agent", agent, ref }, key: `id:${agent.id}` };
 	}
-	const name = autoCaptainName(ref);
+	const name = autoAgentName(ref);
 	if (!name) return undefined;
 	return { target: { kind: "new", ref, name }, key: `new:${name.toLowerCase()}` };
 }
 
-/** One `@name` anywhere in a message that fits at least one active captain. */
+/** One `@name` anywhere in a message that fits at least one active agent. */
 export interface FoundMention {
 	/** Where the `@` is. */
 	at: number;
 	/** The name as typed, trailing punctuation removed. */
 	ref: string;
-	/** The captains it fits (`matchCaptains`): one, or several when it is ambiguous. */
-	captains: RouteCaptain[];
+	/** The agents it fits (`matchAgents`): one, or several when it is ambiguous. */
+	agents: RouteAgent[];
 }
 
 /**
- * Every mention of a captain in the text, in order: at the start, mid-sentence, at the end, after
+ * Every mention of an agent in the text, in order: at the start, mid-sentence, at the end, after
  * punctuation or a newline. Code and URLs are skipped, an email address is no mention, and a name
- * that fits no captain is plain text (only a leading address creates a captain).
+ * that fits no agent is plain text (only a leading address creates an agent).
  */
-export function findMentions(text: string, captains: readonly RouteCaptain[]): FoundMention[] {
+export function findMentions(text: string, agents: readonly RouteAgent[]): FoundMention[] {
 	if (!text.includes("@")) return [];
 	const blank = (s: string): string => s.replace(/[^\n]/g, " "); // per UTF-16 unit: same length
 	const masked = maskCode(text).replace(URL_LIKE, blank);
@@ -117,14 +117,14 @@ export function findMentions(text: string, captains: readonly RouteCaptain[]): F
 	for (const m of masked.matchAll(ANY_MENTION)) {
 		const ref = m[1]!.replace(/[,:;.!?]+$/u, "");
 		if (!ref) continue;
-		const fits = matchCaptains(ref, captains);
-		if (fits.length > 0) found.push({ at: m.index, ref, captains: fits });
+		const fits = matchAgents(ref, agents);
+		if (fits.length > 0) found.push({ at: m.index, ref, agents: fits });
 	}
 	return found;
 }
 
 /** Split a message by its sentence-start mentions. `undefined` when it is not a split message. */
-export function splitByMentions(text: string, captains: readonly RouteCaptain[]): MentionSplit | undefined {
+export function splitByMentions(text: string, agents: readonly RouteAgent[]): MentionSplit | undefined {
 	if (!text.includes("@")) return undefined;
 	const masked = maskCode(text);
 	const points: SplitPoint[] = [];
@@ -138,7 +138,7 @@ export function splitByMentions(text: string, captains: readonly RouteCaptain[])
 		else continue;
 		const ref = m[1]!.replace(/[,:;.!?]+$/u, "");
 		if (!ref) continue;
-		const resolved = targetOf(ref, captains);
+		const resolved = targetOf(ref, agents);
 		if (resolved === "ambiguous") return undefined;
 		if (!resolved) continue;
 		points.push({ cut, at, ref, ...resolved });
@@ -156,7 +156,7 @@ export function splitByMentions(text: string, captains: readonly RouteCaptain[])
 	const byKey = new Map<string, { target: MentionTarget; segments: string[]; mode?: DeliveryMode }>();
 	for (let i = 0; i < points.length; i++) {
 		const p = points[i]!;
-		// A run of split points for the same captain is one segment.
+		// A run of split points for the same agent is one segment.
 		if (i > 0 && points[i - 1]!.key === p.key) continue;
 		let end = text.length;
 		for (let j = i + 1; j < points.length; j++) {
@@ -186,7 +186,7 @@ export function splitByMentions(text: string, captains: readonly RouteCaptain[])
 	return { preamble, parts };
 }
 
-/** A part's own words: the preamble (if any), then its segment. What the captain is asked to do. */
+/** A part's own words: the preamble (if any), then its segment. What the agent is asked to do. */
 export function partText(preamble: string, segment: string): string {
 	return preamble ? `${preamble}\n\n${segment}` : segment;
 }

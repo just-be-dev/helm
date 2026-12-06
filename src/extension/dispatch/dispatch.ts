@@ -1,6 +1,6 @@
 /**
  * Dispatch runtime: the routing actions the input handler, the tools, and the commands share
- * (read captains, classify, send to a captain, log, escalate), plus the event stream with
+ * (read agents, classify, send to an agent, log, escalate), plus the event stream with
  * catch-up. One instance per Pi extension runtime (a session replacement or `/reload` builds a
  * new one).
  */
@@ -18,14 +18,15 @@ import type { HelmClient, Subscription } from "../../client/index.ts";
 import { cachedCloudflareToken } from "../../daemon/settings/cloudflare-oauth.ts";
 import { piAuthPath } from "../../daemon/settings/pi-auth.ts";
 import type { ImageInput, ImageRef } from "../../protocol/attachments.ts";
-import { autoCaptainName, autoCaptainParams, autoCaptainPurpose } from "../../protocol/auto-captain.ts";
+import { autoAgentName, autoAgentParams, autoAgentPurpose } from "../../protocol/auto-agent.ts";
 import { DEFAULT_CONFIG, type HelmConfig } from "../../protocol/config.ts";
 import { isHostedDispatch } from "../../protocol/env.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
-import type { CaptainCreateResult, CaptainInfo, CaptainSendResult } from "../../protocol/methods.ts";
+import { sameString, upgradeV1 } from "../../protocol/legacy.ts";
+import type { AgentCreateResult, AgentInfo, AgentSendResult } from "../../protocol/methods.ts";
 import {
-	type Captain,
+	type Agent,
 	type DeliveryMode,
 	ROUTE_UNCLEAR,
 	type RoutingDecisionRecord,
@@ -33,7 +34,7 @@ import {
 	type RoutingSuggestionRecord,
 } from "../../protocol/model.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
-import { captainThreadId } from "../../store/store.ts";
+import { agentThreadId } from "../../store/store.ts";
 import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
@@ -43,9 +44,8 @@ import {
 	type HelmRoutedDetails,
 	UI_KEYS,
 } from "../shared/messages.ts";
-import { type ProfilePick, chooseProfile, type NewCaptainSketch } from "./profile-choice.ts";
 import {
-	type ClassifierCaptain,
+	type ClassifierAgent,
 	type CorrectionExample,
 	NoClassifier,
 	PiRegistryClassifier,
@@ -56,16 +56,17 @@ import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
 import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
 import { DispatchOffline, HELD_MESSAGE_TYPE, NETWORK_RETRY_NOTE, NETWORK_RETRY_TYPE } from "./offline.ts";
+import { chooseProfile, type NewAgentSketch, type ProfilePick } from "./profile-choice.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
 import { DispatchReloader } from "./reload.ts";
 import { RestartStatus } from "./restart.ts";
 import {
 	decideRoute,
 	type EscalationReason,
-	matchCaptains,
+	matchAgents,
 	needsClassifier,
 	parseAddress,
-	type RouteCaptain,
+	type RouteAgent,
 	type RouteDecision,
 	type RouteScores,
 } from "./router.ts";
@@ -91,7 +92,7 @@ export interface DispatchOptions {
 }
 
 export interface SendRequest {
-	captainId: string;
+	agentId: string;
 	text: string;
 	mode: DeliveryMode;
 	messageId: string;
@@ -108,7 +109,7 @@ export interface SendRequest {
 	images?: AttachedImage[];
 	/** One part of a split message: `text` is then the framed part (src/protocol/split.ts). */
 	split?: SplitSend;
-	/** Step "router": the sticky fallback chose the captain, not the model. */
+	/** Step "router": the sticky fallback chose the agent, not the model. */
 	guessed?: boolean;
 }
 
@@ -124,10 +125,10 @@ export interface SplitSend {
 	message: string;
 }
 
-/** One part to send with `sendSplit`: to a captain, or to a captain created by that name. */
+/** One part to send with `sendSplit`: to an agent, or to an agent created by that name. */
 export interface SplitPartRequest {
-	target: { captainId: string } | { ref: string };
-	/** Preamble and segment: what this captain is asked to do. */
+	target: { agentId: string } | { ref: string };
+	/** Preamble and segment: what this agent is asked to do. */
 	part: string;
 	/** The segment alone (for the routing line). */
 	segment: string;
@@ -135,18 +136,18 @@ export interface SplitPartRequest {
 }
 
 export interface SplitOutcome {
-	sent: Array<{ index: number; captainId: string; name: string; outcome?: SendOutcome }>;
+	sent: Array<{ index: number; agentId: string; name: string; outcome?: SendOutcome }>;
 	failed: Array<{ index: number; name: string; error: string }>;
 }
 
-/** What `sendToCaptain` reports: helmd's result, plus how a repeat or a refused delivery went. */
-export interface SendOutcome extends CaptainSendResult {
+/** What `sendToAgent` reports: helmd's result, plus how a repeat or a refused delivery went. */
+export interface SendOutcome extends AgentSendResult {
 	/**
-	 * helmd already had this message id and did not deliver it again (`CaptainSendResult.duplicate`,
-	 * from the WP7 protocol additions). A success: the message reached the captain once.
+	 * helmd already had this message id and did not deliver it again (`AgentSendResult.duplicate`,
+	 * from the WP7 protocol additions). A success: the message reached the agent once.
 	 */
 	duplicate?: boolean;
-	/** helmd kept the message after Pi refused it (`PiError`); it goes with the captain's next run. */
+	/** helmd kept the message after Pi refused it (`PiError`); it goes with the agent's next run. */
 	kept?: string;
 }
 
@@ -162,15 +163,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-export function toRouteCaptain(info: CaptainInfo): RouteCaptain {
-	const c: RouteCaptain = {
-		id: info.captain.id,
-		name: info.captain.name,
-		purpose: info.captain.purpose,
+export function toRouteAgent(info: AgentInfo): RouteAgent {
+	const c: RouteAgent = {
+		id: info.agent.id,
+		name: info.agent.name,
+		purpose: info.agent.purpose,
 		needsYou: info.digest.needsYou.map((i) => i.text),
 	};
-	if (info.captain.alias) c.alias = info.captain.alias;
-	if (info.captain.formerAliases?.length) c.formerAliases = info.captain.formerAliases;
+	if (info.agent.alias) c.alias = info.agent.alias;
+	if (info.agent.formerAliases?.length) c.formerAliases = info.agent.formerAliases;
 	if (info.digest.headline) c.headline = info.digest.headline;
 	return c;
 }
@@ -185,17 +186,17 @@ export interface RestoredSession {
 		text: string;
 		at: number;
 		routedTo?: string;
-		captainName?: string;
+		agentName?: string;
 		mode?: DeliveryMode;
 		/** Split messages: where each part is now (the newest item per part). */
-		parts?: Array<{ index: number; count: number; captainId: string; captainName: string; segment: string }>;
+		parts?: Array<{ index: number; count: number; agentId: string; agentName: string; segment: string }>;
 	}>;
-	/** Captain replies shown in the thread, with the time they were shown. */
+	/** Agent replies shown in the thread, with the time they were shown. */
 	replies: Array<HelmReplyDetails & { at: number }>;
 	/**
 	 * Escalated messages the Dispatch model never answered: no assistant message follows the hint
 	 * (Dispatch quit or was killed before its turn ended) and nothing routed them. They reached
-	 * no captain, although the user's message is in the thread; Dispatch says so on start.
+	 * no agent, although the user's message is in the thread; Dispatch says so on start.
 	 */
 	unhandled: Array<{ messageId: string; text: string }>;
 }
@@ -226,7 +227,8 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 		// matching details shape from ../shared/messages.ts or prompt.ts (`data`/`details` are
 		// `unknown`). Items shown while the Dispatch model streamed are entries (`data`), with a hidden
 		// message copy (`details`) for the model's context: both are read, once.
-		const raw: unknown = entry.type === "custom" ? entry.data : entry.details;
+		// Entries written before the agents rename carry the old keys (`captainId`…).
+		const raw: unknown = upgradeV1(entry.type === "custom" ? entry.data : entry.details, sameString);
 		if (entry.type === "custom" && (entry.customType === CURSOR_ENTRY || entry.customType === LEGACY_CURSOR_ENTRY)) {
 			seen((raw as { seq?: unknown } | undefined)?.seq);
 			continue;
@@ -237,16 +239,16 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 		if (entry.customType === HELM_MESSAGE.routed) {
 			const routed = raw as HelmRoutedDetails;
 			const record = userMessage(routed.messageId, routed.split?.message ?? routed.text, at);
-			record.routedTo = routed.captainId;
-			record.captainName = routed.captainName;
+			record.routedTo = routed.agentId;
+			record.agentName = routed.agentName;
 			if (routed.delivery) record.mode = routed.delivery;
 			if (routed.split) {
 				record.parts ??= [];
 				const part = {
 					index: routed.split.index,
 					count: routed.split.count,
-					captainId: routed.captainId,
-					captainName: routed.captainName,
+					agentId: routed.agentId,
+					agentName: routed.agentName,
 					segment: routed.text,
 				};
 				const i = record.parts.findIndex((p) => p.index === part.index);
@@ -432,12 +434,12 @@ export class Dispatch {
 	}
 
 	/**
-	 * The profile fields of a new captain's `captain.create` (`profile-choice.ts`): `explicit` if
+	 * The profile fields of a new agent's `agent.create` (`profile-choice.ts`): `explicit` if
 	 * given, else the classifier's pick among described profiles, else the default.
 	 */
-	async chooseProfile(captain: NewCaptainSketch, explicit?: string): Promise<ProfilePick> {
+	async chooseProfile(agent: NewAgentSketch, explicit?: string): Promise<ProfilePick> {
 		const client = await this.client();
-		return chooseProfile(client, this.classifier(), captain, explicit, this.config.router.timeoutMs + 2000);
+		return chooseProfile(client, this.classifier(), agent, explicit, this.config.router.timeoutMs + 2000);
 	}
 
 	/** Drop the classifier so the next message builds it again from the current config. */
@@ -445,40 +447,40 @@ export class Dispatch {
 		this.classifierInstance = undefined;
 	}
 
-	/** Active captains, also refreshing the state's names and needs-you lists. */
-	async listCaptains(includeArchived = false): Promise<CaptainInfo[]> {
+	/** Active agents, also refreshing the state's names and needs-you lists. */
+	async listAgents(includeArchived = false): Promise<AgentInfo[]> {
 		const client = await this.client();
-		const { captains } = await client.request("captain.list", { includeArchived });
-		for (const info of captains) {
+		const { agents } = await client.request("agent.list", { includeArchived });
+		for (const info of agents) {
 			const known = {
-				id: info.captain.id,
-				name: info.captain.name,
+				id: info.agent.id,
+				name: info.agent.name,
 				needsYou: info.digest.needsYou,
-				archived: info.captain.state === "archived",
+				archived: info.agent.state === "archived",
 			};
-			this.state.upsertCaptain(info.captain.alias ? { ...known, alias: info.captain.alias } : known);
+			this.state.upsertAgent(info.agent.alias ? { ...known, alias: info.agent.alias } : known);
 		}
-		return captains;
+		return agents;
 	}
 
-	/** Resolve a captain reference (alias, id, start or word of the name) for tools and commands. */
-	async resolveCaptain(
+	/** Resolve an agent reference (alias, id, start or word of the name) for tools and commands. */
+	async resolveAgent(
 		ref: string,
 		options: { includeArchived?: boolean } = {},
-	): Promise<{ ok: true; captain: CaptainInfo } | { ok: false; error: string; ambiguous: boolean }> {
-		const infos = await this.listCaptains(options.includeArchived === true);
+	): Promise<{ ok: true; agent: AgentInfo } | { ok: false; error: string; ambiguous: boolean }> {
+		const infos = await this.listAgents(options.includeArchived === true);
 		const clean = ref.trim().replace(/^@/u, "");
-		const matches = matchCaptains(
+		const matches = matchAgents(
 			clean,
-			infos.map((i) => toRouteCaptain(i)),
+			infos.map((i) => toRouteAgent(i)),
 		);
 		if (matches.length === 1) {
-			const captain = infos.find((i) => i.captain.id === matches[0]!.id)!;
-			return { ok: true, captain };
+			const agent = infos.find((i) => i.agent.id === matches[0]!.id)!;
+			return { ok: true, agent };
 		}
 		if (matches.length > 1)
 			return { ok: false, ambiguous: true, error: `"${ref}" matches ${matches.map((m) => m.id).join(", ")}` };
-		const names = infos.map((i) => i.captain.id).join(", ");
+		const names = infos.map((i) => i.agent.id).join(", ");
 		return {
 			ok: false,
 			ambiguous: false,
@@ -487,23 +489,23 @@ export class Dispatch {
 	}
 
 	/**
-	 * The user sent a message to a captain that does not exist: create it (`captain.create`, named
-	 * after the reference, placeholder purpose, see `src/protocol/auto-captain.ts`) with the message
+	 * The user sent a message to an agent that does not exist: create it (`agent.create`, named
+	 * after the reference, placeholder purpose, see `src/protocol/auto-agent.ts`) with the message
 	 * as its first message, shown and logged like any routed message. Without `message`, only the
 	 * setup note goes (`/reroute` sends the message itself). Throws, creating nothing, when the
-	 * reference matches any captain, archived ones included (unarchive it instead), or holds no name;
+	 * reference matches any agent, archived ones included (unarchive it instead), or holds no name;
 	 * helmd's own checks (a taken alias, an invalid name) also throw.
 	 */
-	async createCaptainFor(ref: string, message?: Omit<SendRequest, "captainId">): Promise<Captain> {
-		const name = autoCaptainName(ref);
+	async createAgentFor(ref: string, message?: Omit<SendRequest, "agentId">): Promise<Agent> {
+		const name = autoAgentName(ref);
 		if (!name) throw new Error(`"${ref}" is not a captain name`);
-		const all = await this.listCaptains(true);
-		const existing = matchCaptains(
+		const all = await this.listAgents(true);
+		const existing = matchAgents(
 			name,
-			all.map((i) => toRouteCaptain(i)),
+			all.map((i) => toRouteAgent(i)),
 		);
 		if (existing.length > 0) {
-			const archived = existing.every((m) => all.find((i) => i.captain.id === m.id)?.captain.state === "archived");
+			const archived = existing.every((m) => all.find((i) => i.agent.id === m.id)?.agent.state === "archived");
 			const ids = existing.map((m) => m.id).join(", ");
 			throw new Error(
 				archived
@@ -511,7 +513,7 @@ export class Dispatch {
 					: `"${name}" matches ${ids}`,
 			);
 		}
-		const params = autoCaptainParams(
+		const params = autoAgentParams(
 			name,
 			message
 				? {
@@ -522,7 +524,7 @@ export class Dispatch {
 				: undefined,
 		);
 		// A part of a split message: the purpose quotes the part, not the framing around it.
-		if (message?.split) params.purpose = autoCaptainPurpose(name, message.split.part);
+		if (message?.split) params.purpose = autoAgentPurpose(name, message.split.part);
 		const client = await this.client();
 		Object.assign(
 			params,
@@ -532,33 +534,33 @@ export class Dispatch {
 				firstMessage: message?.split?.part ?? params.firstMessage,
 			}),
 		);
-		// helmd publishes the first message's captain.message before it answers: it must count as ours.
+		// helmd publishes the first message's agent.message before it answers: it must count as ours.
 		if (params.firstMessage) this.state.markOwn(message!.messageId);
-		const created: CaptainCreateResult = await client.request("captain.create", params);
-		const { captain } = created;
-		this.state.upsertCaptain({
-			id: captain.id,
-			name: captain.name,
+		const created: AgentCreateResult = await client.request("agent.create", params);
+		const { agent } = created;
+		this.state.upsertAgent({
+			id: agent.id,
+			name: agent.name,
 			needsYou: [],
-			...(captain.alias ? { alias: captain.alias } : {}),
+			...(agent.alias ? { alias: agent.alias } : {}),
 		});
 		if (message && params.firstMessage) {
-			const req: SendRequest = { ...message, captainId: captain.id };
-			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${captain.id} for it`;
-			const routed: { captainId: string; messageId: string; images?: ImageRef[] } = {
-				captainId: captain.id,
+			const req: SendRequest = { ...message, agentId: agent.id };
+			req.note = `${message.note ? `${message.note}; ` : ""}created captain ${agent.id} for it`;
+			const routed: { agentId: string; messageId: string; images?: ImageRef[] } = {
+				agentId: agent.id,
 				messageId: created.messageId ?? message.messageId,
 			};
 			if (created.images?.length) routed.images = created.images;
 			this.recordRouted(req, routed);
-			this.setStatus(`→ ${captain.name} · created`);
+			this.setStatus(`→ ${agent.name} · created`);
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no captain "${name}", so Helm created ${captain.name} (id ${captain.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${captain.profile ? ` It uses the ${captain.profile} profile (${captain.profileChoice?.reason ?? "chosen"}); /captain set ${captain.id} --profile <id> changes it.` : ""}`,
-			captainId: captain.id,
+			text: `There was no captain "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /captain set ${agent.id} --profile <id> changes it.` : ""}`,
+			agentId: agent.id,
 		});
-		return captain;
+		return agent;
 	}
 
 	logDecision(record: Omit<RoutingDecisionRecord, "kind" | "time">): void {
@@ -568,18 +570,18 @@ export class Dispatch {
 	}
 
 	/**
-	 * Send a user message to a captain, then show it in the thread (once per message and captain),
-	 * record it, and log the decision. Throws when `captain.send` fails (nothing is shown or logged
+	 * Send a user message to an agent, then show it in the thread (once per message and agent),
+	 * record it, and log the decision. Throws when `agent.send` fails (nothing is shown or logged
 	 * as routed then), except for `PiError`: helmd kept the message and delivers it with the
-	 * captain's next run, so it counts as sent (shown, plus a warning notice).
+	 * agent's next run, so it counts as sent (shown, plus a warning notice).
 	 *
 	 * The id is reused on every attempt for the same user message, and helmd delivers a repeated
-	 * (captainId, messageId) only once (`duplicate`), so resending after a timeout is safe.
+	 * (agentId, messageId) only once (`duplicate`), so resending after a timeout is safe.
 	 */
-	async sendToCaptain(req: SendRequest): Promise<SendOutcome> {
+	async sendToAgent(req: SendRequest): Promise<SendOutcome> {
 		const client = await this.client();
 		const params: {
-			captainId: string;
+			agentId: string;
 			text: string;
 			mode: DeliveryMode;
 			fromUser: boolean;
@@ -587,7 +589,7 @@ export class Dispatch {
 			route: { step: RoutingStep; classifier?: string; probability?: number };
 			images?: ImageInput[];
 		} = {
-			captainId: req.captainId,
+			agentId: req.agentId,
 			text: req.text,
 			mode: req.mode,
 			fromUser: true,
@@ -597,13 +599,13 @@ export class Dispatch {
 		if (req.scores) params.route.classifier = req.scores.label;
 		if (req.probability !== undefined) params.route.probability = req.probability;
 		if (req.images?.length) params.images = req.images.map((i) => i.input);
-		// helmd publishes captain.message before it answers: the echo must already count as ours.
+		// helmd publishes agent.message before it answers: the echo must already count as ours.
 		this.state.markOwn(req.messageId);
 		let result: SendOutcome;
 		try {
-			const sent: CaptainSendResult & { duplicate?: boolean } = await client.request("captain.send", params);
+			const sent: AgentSendResult & { duplicate?: boolean } = await client.request("agent.send", params);
 			result = {
-				captainId: sent.captainId,
+				agentId: sent.agentId,
 				threadId: sent.threadId,
 				messageId: sent.messageId,
 				delivery: sent.delivery,
@@ -613,8 +615,8 @@ export class Dispatch {
 		} catch (error) {
 			if (!isHelmError(error, ErrorCode.PiError)) throw error;
 			result = {
-				captainId: req.captainId,
-				threadId: captainThreadId(req.captainId),
+				agentId: req.agentId,
+				threadId: agentThreadId(req.agentId),
 				messageId: req.messageId,
 				delivery: "waiting",
 				kept: errorText(error),
@@ -623,15 +625,15 @@ export class Dispatch {
 
 		this.recordRouted(req, result);
 		if (result.kept) {
-			const name = this.state.captainName(result.captainId);
+			const name = this.state.agentName(result.agentId);
 			this.emitter.notice({
 				level: "warning",
 				text: `${name} did not take your message right away (${result.kept}). helmd keeps it and delivers it with ${name}'s next run.`,
-				captainId: result.captainId,
+				agentId: result.agentId,
 			});
 		}
 
-		const name = this.state.captainName(result.captainId);
+		const name = this.state.agentName(result.agentId);
 		const conf =
 			req.probability !== undefined ? ` (${req.scores?.label ?? "classifier"} ${req.probability.toFixed(2)})` : "";
 		const how = result.kept ? "kept for its next run" : result.duplicate ? "already delivered" : result.delivery;
@@ -640,19 +642,19 @@ export class Dispatch {
 	}
 
 	/**
-	 * A user message reached a captain (by `captain.send`, or as a new captain's first message):
-	 * show the routed item once per message and captain, remember where it went, and log the
+	 * A user message reached an agent (by `agent.send`, or as a new agent's first message):
+	 * show the routed item once per message and agent, remember where it went, and log the
 	 * decision.
 	 */
-	recordRouted(req: SendRequest, result: { captainId: string; messageId: string; images?: ImageRef[] }): void {
+	recordRouted(req: SendRequest, result: { agentId: string; messageId: string; images?: ImageRef[] }): void {
 		// helmd's references when it answered with them; the same ids computed here otherwise.
 		const images = result.images?.length ? result.images : (req.images ?? []).map((i) => i.ref);
 		const split = req.split;
 		const details: HelmRoutedDetails = {
 			messageId: result.messageId,
 			text: split ? split.segment : req.text,
-			captainId: result.captainId,
-			captainName: this.state.captainName(result.captainId),
+			agentId: result.agentId,
+			agentName: this.state.agentName(result.agentId),
 			step: req.step,
 			delivery: req.mode,
 		};
@@ -661,10 +663,10 @@ export class Dispatch {
 		if (req.step === "escalation" && req.reworded) details.reworded = true;
 		if (req.guessed) details.guessed = true;
 		if (req.rerouted) details.rerouted = true;
-		if (req.reroutedFrom) details.reroutedFrom = this.state.captainName(req.reroutedFrom);
+		if (req.reroutedFrom) details.reroutedFrom = this.state.agentName(req.reroutedFrom);
 		if (images.length > 0) details.images = images;
 		// The parts of a split message share the id; each part is its own item (and record).
-		const shownKey = split ? `${result.captainId}#${split.index}` : result.captainId;
+		const shownKey = split ? `${result.agentId}#${split.index}` : result.agentId;
 		const firstTime = this.state.noteRoutedShown(result.messageId, shownKey);
 		if (split) {
 			details.split = { index: split.index, count: split.count };
@@ -676,13 +678,13 @@ export class Dispatch {
 		if (firstTime) this.emitter.routed(details);
 
 		if (this.state.lastUserMessage?.messageId === req.messageId || this.state.escalations.has(req.messageId)) {
-			this.state.markRouted(req.messageId, result.captainId, req.mode);
+			this.state.markRouted(req.messageId, result.agentId, req.mode);
 		} else {
 			this.state.recordUserMessage({
 				messageId: req.messageId,
 				text: split ? split.message : req.text,
 				at: this.now(),
-				routedTo: result.captainId,
+				routedTo: result.agentId,
 				step: req.step,
 				mode: req.mode,
 				...(req.images?.length ? { images: req.images } : {}),
@@ -692,7 +694,7 @@ export class Dispatch {
 			this.state.setPart(req.messageId, {
 				index: split.index,
 				count: split.count,
-				captainId: result.captainId,
+				agentId: result.agentId,
 				text: split.part,
 				segment: split.segment,
 				message: split.message,
@@ -704,7 +706,7 @@ export class Dispatch {
 			messageId: req.messageId,
 			text: split ? split.part : req.text,
 			step: req.step,
-			target: result.captainId,
+			target: result.agentId,
 			mode: req.mode,
 		};
 		if (split) {
@@ -725,8 +727,8 @@ export class Dispatch {
 	}
 
 	/**
-	 * Send each part of a split message to its captain (creating the captains named by `ref`), framed
-	 * with the whole message and the other captains' names (src/protocol/split.ts). All parts share
+	 * Send each part of a split message to its agent (creating the agents named by `ref`), framed
+	 * with the whole message and the other agents' names (src/protocol/split.ts). All parts share
 	 * `messageId`; each is shown as its own routing line and logged as its own record. A part that
 	 * fails does not stop the others: the outcome lists what went and what did not.
 	 */
@@ -735,9 +737,7 @@ export class Dispatch {
 		common: { messageId: string; step: RoutingStep; message: string; note?: string; images?: AttachedImage[] },
 	): Promise<SplitOutcome> {
 		const names = parts.map((p) =>
-			"captainId" in p.target
-				? this.state.captainName(p.target.captainId)
-				: (autoCaptainName(p.target.ref) ?? p.target.ref),
+			"agentId" in p.target ? this.state.agentName(p.target.agentId) : (autoAgentName(p.target.ref) ?? p.target.ref),
 		);
 		const outcome: SplitOutcome = { sent: [], failed: [] };
 		for (const [i, p] of parts.entries()) {
@@ -750,7 +750,7 @@ export class Dispatch {
 				segment: p.segment,
 				message: common.message,
 			};
-			const req: Omit<SendRequest, "captainId"> = {
+			const req: Omit<SendRequest, "agentId"> = {
 				text: frameSplitPart({ part: p.part, message: common.message, others }),
 				mode: p.mode,
 				messageId: common.messageId,
@@ -760,17 +760,17 @@ export class Dispatch {
 			if (common.note) req.note = common.note;
 			if (common.images?.length) req.images = common.images;
 			try {
-				if ("captainId" in p.target) {
-					const sent = await this.sendToCaptain({ ...req, captainId: p.target.captainId });
+				if ("agentId" in p.target) {
+					const sent = await this.sendToAgent({ ...req, agentId: p.target.agentId });
 					outcome.sent.push({
 						index,
-						captainId: sent.captainId,
-						name: this.state.captainName(sent.captainId),
+						agentId: sent.agentId,
+						name: this.state.agentName(sent.agentId),
 						outcome: sent,
 					});
 				} else {
-					const captain = await this.createCaptainFor(p.target.ref, req);
-					outcome.sent.push({ index, captainId: captain.id, name: captain.name });
+					const agent = await this.createAgentFor(p.target.ref, req);
+					outcome.sent.push({ index, agentId: agent.id, name: agent.name });
 				}
 			} catch (error) {
 				outcome.failed.push({ index, name: names[i]!, error: errorText(error) });
@@ -787,18 +787,18 @@ export class Dispatch {
 	 */
 	sendUserMessage(
 		ctx: ExtensionContext,
-		req: { captainId: string; text: string; mode?: DeliveryMode; note?: string },
+		req: { agentId: string; text: string; mode?: DeliveryMode; note?: string },
 	): Promise<SendOutcome> {
 		this.bind(ctx);
 		const send: SendRequest = {
-			captainId: req.captainId,
+			agentId: req.agentId,
 			text: req.text,
 			mode: req.mode ?? "queue",
 			messageId: `m-${randomUUID()}`,
 			step: "command",
 		};
 		if (req.note) send.note = req.note;
-		return this.sendToCaptain(send);
+		return this.sendToAgent(send);
 	}
 
 	// ------------------------------------------------------------------ the input handler
@@ -832,7 +832,7 @@ export class Dispatch {
 			if (!parseAddress(bare, []).body) text = bare;
 		}
 		// A message from the browser extension: the router reads what the user typed, the classifier
-		// gets the page and its matched captain as a hint, and the block goes along wherever it is sent.
+		// gets the page and its matched agent as a hint, and the block goes along wherever it is sent.
 		const browser = splitBrowserContext(text);
 		if (browser) text = browser.body;
 		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
@@ -840,9 +840,9 @@ export class Dispatch {
 		// Any message uses up the open question: it answers it, or it is addressed elsewhere.
 		const asked = this.pendingQuestion;
 		this.pendingQuestion = undefined;
-		let captains: RouteCaptain[];
+		let agents: RouteAgent[];
 		try {
-			captains = (await this.listCaptains()).map((i) => toRouteCaptain(i));
+			agents = (await this.listAgents()).map((i) => toRouteAgent(i));
 		} catch (error) {
 			return this.escalate(
 				{
@@ -862,13 +862,13 @@ export class Dispatch {
 		let classifierError: string | undefined;
 		let classifierLabel: string | undefined;
 		const routerMode = this.config.router.mode;
-		const nameless = needsClassifier(input.text, captains);
+		const nameless = needsClassifier(input.text, agents);
 		const openQuestion = asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS;
 		// `router.mode` "direct": helmd's one-call router decides what the rules leave (a reply to
 		// Dispatch's own open question still goes to the Dispatch model). It falls back to the
 		// classifier path below when helmd cannot answer at all.
 		if (nameless && routerMode === "direct" && !openQuestion) {
-			const done = await this.routeDirect(ctx, messageId, captains, event, input);
+			const done = await this.routeDirect(ctx, messageId, agents, event, input);
 			if (done) return done;
 		}
 		// "shadow": ask it too, without waiting; helmd logs its answer for `helm routing report`.
@@ -876,7 +876,7 @@ export class Dispatch {
 		if (nameless) {
 			this.setStatus("routing…");
 			const classifier = this.classifier(ctx);
-			const routeInput = await this.buildRouteInput(input.text, captains, browser);
+			const routeInput = await this.buildRouteInput(input.text, agents, browser);
 			const signal = AbortSignal.any([this.aborter.signal]);
 			const result = await classifier.classify(routeInput, signal).catch((error: unknown) => {
 				classifierError = errorText(error);
@@ -892,17 +892,17 @@ export class Dispatch {
 
 		let decision: RouteDecision = decideRoute({
 			text: input.text,
-			captains,
+			agents,
 			scores,
 			config: this.config.router,
 			hasImages,
 			pendingQuestion: openQuestion,
 		});
-		if (browser) decision = withBrowserContext(decision, browser, captains);
+		if (browser) decision = withBrowserContext(decision, browser, agents);
 
-		// More than one captain fits the address: let the user pick, when someone can.
+		// More than one agent fits the address: let the user pick, when someone can.
 		if (decision.action === "escalate" && decision.reason === "ambiguous-address" && ctx.hasUI && decision.text) {
-			const pick = await this.pickCaptain(ctx, decision.candidates ?? []);
+			const pick = await this.pickAgent(ctx, decision.candidates ?? []);
 			if (pick === "cancelled") {
 				ctx.ui.setEditorText(event.text);
 				this.setStatus("not sent");
@@ -912,14 +912,14 @@ export class Dispatch {
 				decision = {
 					action: "route",
 					step: "address",
-					captainId: pick,
+					agentId: pick,
 					text: decision.text,
 					mode: decision.mode ?? "queue",
 				};
 		}
 
 		if (decision.action === "split") {
-			return this.routeSplit(decision, messageId, captains, event, input);
+			return this.routeSplit(decision, messageId, agents, event, input);
 		}
 
 		if (decision.action === "reject") {
@@ -932,7 +932,7 @@ export class Dispatch {
 
 		if (decision.action === "create") {
 			try {
-				await this.createCaptainFor(decision.ref, {
+				await this.createAgentFor(decision.ref, {
 					text: decision.text,
 					mode: decision.mode,
 					messageId,
@@ -943,19 +943,19 @@ export class Dispatch {
 			} catch (error) {
 				const failed: Extract<RouteDecision, { action: "escalate" }> = {
 					action: "escalate",
-					reason: "unknown-captain",
+					reason: "unknown-agent",
 					text: decision.text,
 					mode: decision.mode,
 					note: `no captain named "${decision.ref}", and creating one failed: ${errorText(error)}`,
 				};
-				return this.escalate(failed, messageId, captains, event, input, classifierError);
+				return this.escalate(failed, messageId, agents, event, input, classifierError);
 			}
 		}
 
 		if (decision.action === "route") {
 			try {
 				const req: SendRequest = {
-					captainId: decision.captainId,
+					agentId: decision.agentId,
 					text: decision.text,
 					mode: decision.mode,
 					messageId,
@@ -964,7 +964,7 @@ export class Dispatch {
 				if (hasImages) req.images = images;
 				if (decision.scores) req.scores = decision.scores;
 				if (decision.probability !== undefined) req.probability = decision.probability;
-				await this.sendToCaptain(req);
+				await this.sendToAgent(req);
 				return { action: "handled" };
 			} catch (error) {
 				const failed: Extract<RouteDecision, { action: "escalate" }> = {
@@ -972,21 +972,21 @@ export class Dispatch {
 					reason: "send-failed",
 					text: decision.text,
 					mode: decision.mode,
-					candidates: [decision.captainId],
-					note: `sending to ${decision.captainId} failed: ${errorText(error)}${isTimeout(error) ? " (delivery unknown; helm_route reuses the message id and helmd delivers a repeat only once, so routing it again is safe)" : ""}`,
+					candidates: [decision.agentId],
+					note: `sending to ${decision.agentId} failed: ${errorText(error)}${isTimeout(error) ? " (delivery unknown; helm_route reuses the message id and helmd delivers a repeat only once, so routing it again is safe)" : ""}`,
 				};
 				if (decision.scores) failed.scores = decision.scores;
 				this.emitter.notice({
 					level: "warning",
-					text: `Could not send to ${this.state.captainName(decision.captainId)} (${errorText(error)}); asking the Dispatch model instead.`,
-					captainId: decision.captainId,
+					text: `Could not send to ${this.state.agentName(decision.agentId)} (${errorText(error)}); asking the Dispatch model instead.`,
+					agentId: decision.agentId,
 				});
-				return this.escalate(failed, messageId, captains, event, input, classifierError);
+				return this.escalate(failed, messageId, agents, event, input, classifierError);
 			}
 		}
 
 		const error = scores === "unavailable" && classifierError ? `${classifierLabel}: ${classifierError}` : undefined;
-		return this.escalate(decision, messageId, captains, event, input, error);
+		return this.escalate(decision, messageId, agents, event, input, error);
 	}
 
 	/** Ask helmd's router about a message and forget about it (shadow mode: the answer is only logged). */
@@ -999,21 +999,21 @@ export class Dispatch {
 	}
 
 	/**
-	 * `router.mode` "direct": route by helmd's one model call. A captain (the model's, or the sticky
-	 * one marked `guessed`) is sent to; `helm` (create a captain, or none exist) goes to the Dispatch
+	 * `router.mode` "direct": route by helmd's one model call. An agent (the model's, or the sticky
+	 * one marked `guessed`) is sent to; `helm` (create an agent, or none exist) goes to the Dispatch
 	 * model; `unclear` with nobody to fall back on asks the user, else the Dispatch model.
 	 * Undefined: helmd could not answer at all, route as before.
 	 */
 	private async routeDirect(
 		ctx: ExtensionContext,
 		messageId: string,
-		captains: readonly RouteCaptain[],
+		agents: readonly RouteAgent[],
 		event: InputEvent,
 		input: RouteInputMessage,
 	): Promise<InputEventResult | undefined> {
-		const parsed = parseAddress(input.text, captains);
+		const parsed = parseAddress(input.text, agents);
 		const text = input.browser ? joinBrowserContext(parsed.body, input.browser.block) : parsed.body;
-		// helmd's router reads the typed text and the page's URL and matched captains, not the whole block.
+		// helmd's router reads the typed text and the page's URL and matched agents, not the whole block.
 		const suggestText = input.browser ? browserSummary(parsed.body, input.browser) : text;
 		const mode = parsed.mode ?? "queue";
 		const hasImages = input.images.length > 0;
@@ -1041,10 +1041,10 @@ export class Dispatch {
 		let note = `router ${suggestion.model} ${suggestion.latencyMs} ms${why ? `: ${why}` : ""}`;
 		let target = suggestion.target;
 		let guessed = suggestion.guessed === true;
-		if (target === ROUTE_UNCLEAR && ctx.hasUI && captains.length > 0) {
-			const pick = await this.pickCaptain(
+		if (target === ROUTE_UNCLEAR && ctx.hasUI && agents.length > 0) {
+			const pick = await this.pickAgent(
 				ctx,
-				captains.map((c) => c.id),
+				agents.map((c) => c.id),
 			);
 			if (pick === "cancelled") {
 				ctx.ui.setEditorText(event.text);
@@ -1057,18 +1057,18 @@ export class Dispatch {
 				note += "; unclear, the user picked";
 			}
 		}
-		if (captains.some((c) => c.id === target)) {
-			const req: SendRequest = { captainId: target, text, mode, messageId, step: "router", note };
+		if (agents.some((c) => c.id === target)) {
+			const req: SendRequest = { agentId: target, text, mode, messageId, step: "router", note };
 			if (guessed) req.guessed = true;
 			if (hasImages) req.images = input.images;
 			try {
-				await this.sendToCaptain(req);
+				await this.sendToAgent(req);
 				return { action: "handled" };
 			} catch (error) {
 				this.emitter.notice({
 					level: "warning",
-					text: `Could not send to ${this.state.captainName(target)} (${errorText(error)}); asking the Dispatch model instead.`,
-					captainId: target,
+					text: `Could not send to ${this.state.agentName(target)} (${errorText(error)}); asking the Dispatch model instead.`,
+					agentId: target,
 				});
 				return this.escalate(
 					{
@@ -1080,21 +1080,21 @@ export class Dispatch {
 						note: `sending to ${target} failed: ${errorText(error)}`,
 					},
 					messageId,
-					captains,
+					agents,
 					event,
 					input,
 				);
 			}
 		}
 		const reason: EscalationReason = target === ROUTE_UNCLEAR ? "unclear" : "helm";
-		return this.escalate({ action: "escalate", reason, text, mode, note }, messageId, captains, event, input);
+		return this.escalate({ action: "escalate", reason, text, mode, note }, messageId, agents, event, input);
 	}
 
 	/** A message split by its mentions: send every part; escalate only when none could be sent. */
 	private async routeSplit(
 		decision: Extract<RouteDecision, { action: "split" }>,
 		messageId: string,
-		captains: readonly RouteCaptain[],
+		agents: readonly RouteAgent[],
 		event: InputEvent,
 		input: RouteInputMessage,
 	): Promise<InputEventResult> {
@@ -1114,13 +1114,13 @@ export class Dispatch {
 				text: decision.message,
 				note: `split into ${parts.length} parts, and no part could be sent: ${result.failed.map((f) => `${f.name}: ${f.error}`).join("; ")}`,
 			};
-			const candidates = parts.flatMap((p) => ("captainId" in p.target ? [p.target.captainId] : []));
+			const candidates = parts.flatMap((p) => ("agentId" in p.target ? [p.target.agentId] : []));
 			if (candidates.length) failed.candidates = candidates;
 			this.emitter.notice({
 				level: "warning",
 				text: `Could not send your message to any of its captains; asking the Dispatch model instead.`,
 			});
-			return this.escalate(failed, messageId, captains, event, input);
+			return this.escalate(failed, messageId, agents, event, input);
 		}
 		for (const f of result.failed) {
 			const part = parts[f.index - 1]!;
@@ -1132,9 +1132,9 @@ export class Dispatch {
 		return { action: "handled" };
 	}
 
-	private async pickCaptain(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
+	private async pickAgent(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
 		if (ids.length === 0) return undefined;
-		const labels = ids.map((id) => `${this.state.captainName(id)} (${id})`);
+		const labels = ids.map((id) => `${this.state.agentName(id)} (${id})`);
 		try {
 			const choice = await ctx.ui.select("Which captain?", labels);
 			if (choice === undefined) return "cancelled";
@@ -1148,12 +1148,12 @@ export class Dispatch {
 	private escalate(
 		decision: Extract<RouteDecision, { action: "escalate" }>,
 		messageId: string,
-		captains: readonly RouteCaptain[],
+		agents: readonly RouteAgent[],
 		event: InputEvent,
 		input: RouteInputMessage,
 		classifierError?: string,
 	): InputEventResult {
-		const details = routeHintDetails(decision, messageId, captains, classifierError);
+		const details = routeHintDetails(decision, messageId, agents, classifierError);
 		const userRecord: UserMessageRecord = {
 			messageId,
 			text: decision.text || input.text,
@@ -1171,7 +1171,7 @@ export class Dispatch {
 						? "steer"
 						: "nextTurn";
 			this.pi.sendMessage(
-				{ customType: ROUTE_HINT, content: routeHintContent(details, captains), display: false, details },
+				{ customType: ROUTE_HINT, content: routeHintContent(details, agents), display: false, details },
 				{ deliverAs },
 			);
 		} catch {
@@ -1208,7 +1208,7 @@ export class Dispatch {
 
 	async buildRouteInput(
 		text: string,
-		captains: readonly RouteCaptain[],
+		agents: readonly RouteAgent[],
 		browser?: BrowserContextParts,
 	): Promise<RouteInput> {
 		let corrections: CorrectionExample[] = [];
@@ -1220,8 +1220,8 @@ export class Dispatch {
 			});
 			corrections = records.flatMap((r) => {
 				if (r.kind !== "correction") return [];
-				const c: CorrectionExample = { text: r.text, toCaptainId: r.toCaptainId };
-				if (r.fromCaptainId) c.fromCaptainId = r.fromCaptainId;
+				const c: CorrectionExample = { text: r.text, toAgentId: r.toAgentId };
+				if (r.fromAgentId) c.fromAgentId = r.fromAgentId;
 				return [c];
 			});
 		} catch {
@@ -1229,21 +1229,21 @@ export class Dispatch {
 		}
 		const lastSpokeAt = new Map<string, number>();
 		for (const turn of this.state.recent) if (turn.from !== "user") lastSpokeAt.set(turn.from, turn.at);
-		const classifierCaptains: ClassifierCaptain[] = captains.map((c) => {
+		const classifierAgents: ClassifierAgent[] = agents.map((c) => {
 			const at = lastSpokeAt.get(c.id);
 			return at === undefined ? { ...c } : { ...c, lastSpokeAt: at };
 		});
 		const input: RouteInput = {
 			message: text,
 			now: this.now(),
-			captains: classifierCaptains,
+			agents: classifierAgents,
 			recent: [...this.state.recent],
 			corrections,
 		};
 		if (this.state.lastSpeaker) input.lastSpeaker = { ...this.state.lastSpeaker };
 		if (browser) {
-			const known = new Set(captains.map((c) => c.id));
-			input.browserPage = { matched: browser.hints.filter((h) => known.has(h.captainId)) };
+			const known = new Set(agents.map((c) => c.id));
+			input.browserPage = { matched: browser.hints.filter((h) => known.has(h.agentId)) };
 			if (browser.url) input.browserPage.url = browser.url;
 		}
 		return input;
@@ -1267,8 +1267,8 @@ export class Dispatch {
 		].sort((a, b) => a.at - b.at);
 		for (const { user, reply } of items) {
 			if (reply) {
-				this.state.addTurn({ from: reply.captainId, text: reply.text, at: reply.at });
-				this.state.lastSpeaker = { captainId: reply.captainId, at: reply.at, text: reply.text };
+				this.state.addTurn({ from: reply.agentId, text: reply.text, at: reply.at });
+				this.state.lastSpeaker = { agentId: reply.agentId, at: reply.at, text: reply.text };
 			} else if (user?.routedTo) {
 				this.state.recordUserMessage({
 					messageId: user.messageId,
@@ -1278,18 +1278,18 @@ export class Dispatch {
 					step: "command",
 					...(user.mode ? { mode: user.mode } : {}),
 				});
-				this.state.upsertCaptain({
+				this.state.upsertAgent({
 					id: user.routedTo,
-					name: user.captainName ?? user.routedTo,
-					needsYou: this.state.captains.get(user.routedTo)?.needsYou ?? [],
+					name: user.agentName ?? user.routedTo,
+					needsYou: this.state.agents.get(user.routedTo)?.needsYou ?? [],
 				});
 				for (const p of user.parts ?? []) {
 					const part: UserMessagePart = { ...p, text: p.segment, message: user.text };
 					this.state.setPart(user.messageId, part);
-					this.state.noteRoutedShown(user.messageId, `${p.captainId}#${p.index}`);
+					this.state.noteRoutedShown(user.messageId, `${p.agentId}#${p.index}`);
 					this.state.noteSplitMessageShown(user.messageId);
-					if (!this.state.captains.has(p.captainId))
-						this.state.upsertCaptain({ id: p.captainId, name: p.captainName, needsYou: [] });
+					if (!this.state.agents.has(p.agentId))
+						this.state.upsertAgent({ id: p.agentId, name: p.agentName, needsYou: [] });
 				}
 			} else if (user) {
 				this.state.recordUserMessage({ messageId: user.messageId, text: user.text, at: user.at, step: "escalation" });
@@ -1299,7 +1299,7 @@ export class Dispatch {
 			this.state.cursor = restored.cursor;
 			this.savedCursor = restored.cursor;
 		}
-		// Dispatch stopped while its model was deciding where these go: they reached no captain.
+		// Dispatch stopped while its model was deciding where these go: they reached no agent.
 		for (const { messageId, text } of restored.unhandled) {
 			this.emitter.notice({
 				level: "warning",
@@ -1323,7 +1323,7 @@ export class Dispatch {
 		const client = await this.helm.client();
 		if (this.stopped) return;
 		await this.refreshConfig();
-		const infos = await this.listCaptains(true).catch(() => [] as CaptainInfo[]);
+		const infos = await this.listAgents(true).catch(() => [] as AgentInfo[]);
 		const { headSeq, oldestSeq } = await client.request("status", {});
 		if (this.stopped) return;
 		// helmd compacted events.jsonl past the cursor (Dispatch was closed for a long time): the
@@ -1335,11 +1335,11 @@ export class Dispatch {
 		const catchingUpFrom = hadCursor && headSeq > this.state.cursor;
 		if (!catchingUpFrom) {
 			for (const info of infos)
-				this.state.needsYouSeen.set(info.captain.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
+				this.state.needsYouSeen.set(info.agent.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
 		}
 		// Answers already on the items when Dispatch starts are not news. Replayed digests carry
 		// every answer given so far, so even a catch-up cannot tell which are new: it shows none (the
-		// captains' replies to them still show).
+		// agents' replies to them still show).
 		for (const info of infos)
 			for (const item of info.digest.needsYou) if (item.answer) this.state.answersSeen.add(item.answer.messageId);
 
@@ -1347,7 +1347,7 @@ export class Dispatch {
 			// A new Dispatch session: start at the head instead of replaying all history, and say what is open.
 			this.state.cursor = headSeq;
 			this.saveCursor(true);
-			const open = [...this.state.captains.values()].filter((c) => !c.archived && c.needsYou.length > 0);
+			const open = [...this.state.agents.values()].filter((c) => !c.archived && c.needsYou.length > 0);
 			const lead = missed
 				? "Dispatch was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every captain stands."
 				: undefined;
@@ -1475,19 +1475,19 @@ interface RouteInputMessage {
 }
 
 /**
- * A browser message's decision: the `[browser]` block goes back on the text it sends (the captain
- * needs the page), and an escalation names the matched captains as candidates when it has none.
+ * A browser message's decision: the `[browser]` block goes back on the text it sends (the agent
+ * needs the page), and an escalation names the matched agents as candidates when it has none.
  */
 export function withBrowserContext(
 	decision: RouteDecision,
 	browser: BrowserContextParts,
-	captains: readonly RouteCaptain[],
+	agents: readonly RouteAgent[],
 ): RouteDecision {
 	if (decision.action === "split" || decision.action === "reject") return decision;
 	const out = { ...decision, text: joinBrowserContext(decision.text, browser.block) };
 	if (out.action === "escalate" && !out.candidates?.length) {
-		const known = new Set(captains.map((c) => c.id));
-		const matched = browser.hints.map((h) => h.captainId).filter((id) => known.has(id));
+		const known = new Set(agents.map((c) => c.id));
+		const matched = browser.hints.map((h) => h.agentId).filter((id) => known.has(id));
 		if (matched.length) out.candidates = matched;
 	}
 	return out;
@@ -1497,15 +1497,14 @@ export function withBrowserContext(
 export function browserSummary(body: string, browser: BrowserContextParts): string {
 	const lines = [body, "", "[browser] Sent from the Helm browser extension."];
 	if (browser.url) lines.push(`Page: ${browser.url}`);
-	for (const h of browser.hints)
-		lines.push(`Helm matched this page to captain ${h.captainId} (${h.name}), by ${h.why}.`);
+	for (const h of browser.hints) lines.push(`Helm matched this page to captain ${h.agentId} (${h.name}), by ${h.why}.`);
 	return lines.join("\n").trim();
 }
 
 /** The sends of a message split by its mentions. */
 export function splitRequests(split: Pick<MentionSplit, "preamble" | "parts">): SplitPartRequest[] {
 	return split.parts.map((p) => ({
-		target: p.target.kind === "captain" ? { captainId: p.target.captain.id } : { ref: p.target.ref },
+		target: p.target.kind === "agent" ? { agentId: p.target.agent.id } : { ref: p.target.ref },
 		part: partText(split.preamble, p.segment),
 		segment: p.segment,
 		mode: p.mode ?? "queue",

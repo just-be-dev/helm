@@ -1,5 +1,5 @@
 /**
- * The captain's `notes` tool: append to and read its Drive's NOTES.md without shelling out.
+ * The agent's `notes` tool: append to and read its Drive's NOTES.md without shelling out.
  * The file is always `<drive>/NOTES.md` (no path parameter), and a NOTES.md that resolves outside
  * the Drive (a symlink) is refused. Rewrites and restructuring still use Pi's edit/write tools.
  */

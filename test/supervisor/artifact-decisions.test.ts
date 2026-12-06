@@ -62,33 +62,33 @@ describe("supervisor: artifact decisions", () => {
 	async function setup() {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Doc", task: "write" });
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Doc", task: "write" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
-		const crew = await h.child("crew", thread.id);
-		return { h, world, crewId: thread.id, crew };
+		const workThread = await h.child("thread", thread.id);
+		return { h, world, threadId: thread.id, workThread };
 	}
 
 	const item = async (hh: Harness): Promise<DigestItem | undefined> => {
-		const { captains } = await hh.client.request("digest.get", { captainId: "board" });
-		return captains[0]?.digest.needsYou.find((i) => i.id === decisionItemId("guest-booking"));
+		const { agents } = await hh.client.request("digest.get", { agentId: "board" });
+		return agents[0]?.digest.needsYou.find((i) => i.id === decisionItemId("guest-booking"));
 	};
 
 	it("publish, pick one and comment, send: one message, then 1 of 2 open, then closed when settled", async () => {
-		const { h, world, crewId, crew } = await setup();
-		const pub = await crew.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const { h, world, threadId: workThreadId, workThread } = await setup();
+		const pub = await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
 		assert.deepEqual(pub.decisions, { total: 2, open: 2, settled: 0, warnings: [] });
 		assert.equal(pub.version.decisions?.length, 2);
 		assert.equal((await item(h))?.text, "Guest booking: 2 of 2 decisions open");
 		assert.equal((await item(h))?.link, "helm://artifact/board/guest-booking");
 
-		const base = { captainId: "board", id: "guest-booking" };
-		const listed = await crew.request("artifact.decisions", { id: "guest-booking" });
+		const base = { agentId: "board", id: "guest-booking" };
+		const listed = await workThread.request("artifact.decisions", { id: "guest-booking" });
 		assert.deepEqual(listed.open, ["booking-link", "retention"]);
 
 		await assert.rejects(
-			crew.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["b"] }),
+			workThread.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["b"] }),
 			(e) => code(e) === ErrorCode.Forbidden,
 			"only the user decides",
 		);
@@ -112,7 +112,7 @@ describe("supervisor: artifact decisions", () => {
 			["c1"],
 		);
 		assert.equal(sent.decisions?.[0]?.state, "sent");
-		assert.equal(sent.to.threadId, crewId);
+		assert.equal(sent.to.threadId, workThreadId);
 
 		const msgs = await waitFor(() => {
 			const got = world.children
@@ -134,7 +134,7 @@ describe("supervisor: artifact decisions", () => {
 		assert.equal(answers[0]?.state, "sent");
 
 		// The agent settles the other block: nothing open, the item closes as answered.
-		const v2 = await crew.request("artifact.publish", {
+		const v2 = await workThread.request("artifact.publish", {
 			id: "guest-booking",
 			title: "Guest booking",
 			kind: "markdown",
@@ -142,20 +142,20 @@ describe("supervisor: artifact decisions", () => {
 		});
 		assert.deepEqual(v2.decisions, { total: 2, open: 0, settled: 1, warnings: [] });
 		assert.equal(await item(h), undefined);
-		const history = await h.client.request("needsYou.history", { captainId: "board" });
+		const history = await h.client.request("needsYou.history", { agentId: "board" });
 		const record = history.records.find((r: NeedsYouRecord) => r.itemId === decisionItemId("guest-booking"));
 		assert.equal(record?.outcome, "resolved");
 	});
 
 	it("cancel the plan: drafts discarded, item dropped, publisher told once; reopen; a new version opens a fresh item", async () => {
-		const { h, world, crewId, crew } = await setup();
-		await crew.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
-		const base = { captainId: "board", id: "guest-booking" };
+		const { h, world, threadId: workThreadId, workThread } = await setup();
+		await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const base = { agentId: "board", id: "guest-booking" };
 		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["a"] });
 		assert.ok(await item(h));
 
 		await assert.rejects(
-			crew.request("artifact.cancelDecisions", { ...base, version: 1 }),
+			workThread.request("artifact.cancelDecisions", { ...base, version: 1 }),
 			(e) => code(e) === ErrorCode.Forbidden,
 			"only the user cancels",
 		);
@@ -171,7 +171,7 @@ describe("supervisor: artifact decisions", () => {
 		assert.deepEqual(cancel.cancelled.blockIds, ["booking-link", "retention"]);
 		assert.equal(cancel.cancelled.reason, "We went with the agency instead.");
 		assert.deepEqual(cancel.discarded, ["booking-link"]);
-		assert.equal(cancel.to.threadId, crewId);
+		assert.equal(cancel.to.threadId, workThreadId);
 
 		// The draft is gone, nothing is open, the cards read as cancelled (the app keys on `cancelled`).
 		const after = await h.client.request("artifact.decisions", base);
@@ -191,7 +191,7 @@ describe("supervisor: artifact decisions", () => {
 
 		// The item is dropped, not resolved.
 		assert.equal(await item(h), undefined);
-		const history = await h.client.request("needsYou.history", { captainId: "board" });
+		const history = await h.client.request("needsYou.history", { agentId: "board" });
 		const record = history.records.find((r: NeedsYouRecord) => r.itemId === decisionItemId("guest-booking"));
 		assert.equal(record?.outcome, "dropped");
 
@@ -219,7 +219,7 @@ describe("supervisor: artifact decisions", () => {
 		// Cancel again, then the agent publishes a new version with open decisions: a fresh item.
 		await h.client.request("artifact.cancelDecisions", { ...base, version: 1 });
 		assert.equal(await item(h), undefined);
-		await crew.request("artifact.publish", {
+		await workThread.request("artifact.publish", {
 			id: "guest-booking",
 			title: "Guest booking",
 			kind: "markdown",
@@ -233,9 +233,9 @@ describe("supervisor: artifact decisions", () => {
 	});
 
 	it("cancelling keeps a changed sent answer as it was sent", async () => {
-		const { h, crew } = await setup();
-		await crew.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
-		const base = { captainId: "board", id: "guest-booking" };
+		const { h, workThread } = await setup();
+		await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const base = { agentId: "board", id: "guest-booking" };
 		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["a"] });
 		await h.client.request("artifact.sendComments", base);
 		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["b"] });
@@ -249,8 +249,8 @@ describe("supervisor: artifact decisions", () => {
 	});
 
 	it("decisionsNeedYou: false adds no item", async () => {
-		const { h, crew } = await setup();
-		await crew.request("artifact.publish", {
+		const { h, workThread } = await setup();
+		await workThread.request("artifact.publish", {
 			title: "Guest booking",
 			kind: "markdown",
 			body: doc(),
@@ -260,9 +260,9 @@ describe("supervisor: artifact decisions", () => {
 	});
 
 	it("a malformed block fails the publish with its line", async () => {
-		const { crew } = await setup();
+		const { workThread } = await setup();
 		await assert.rejects(
-			crew.request("artifact.publish", {
+			workThread.request("artifact.publish", {
 				title: "Bad",
 				kind: "markdown",
 				body: doc().replace("type: choose", "type: pick-one"),

@@ -1,5 +1,5 @@
 /**
- * Digests, schedules, worktrees, routing corrections, and captain updates.
+ * Digests, schedules, worktrees, routing corrections, and agent updates.
  */
 
 import assert from "node:assert/strict";
@@ -53,47 +53,47 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		cleanup();
 	});
 
-	it("sets digests, tracks needs-you, renders DIGEST.md, and flags needs-you changes in captain.reply", async () => {
+	it("sets digests, tracks needs-you, renders DIGEST.md, and flags needs-you changes in agent.reply", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const captain = await h.child("captain", "board-agent");
-		const set = await captain.request("digest.set", {
+		const agent = await h.child("agent", "board-agent");
+		const set = await agent.request("digest.set", {
 			digest: { headline: "Restyle in progress", inProgress: [{ text: "Inspector" }] },
 		});
 		assert.equal(set.digest.headline, "Restyle in progress");
-		// In progress is derived from the captain's active tasks (none yet), not written by it.
+		// In progress is derived from the agent's active tasks (none yet), not written by it.
 		assert.deepEqual(set.digest.inProgress, []);
-		const changed = await h.event("digest.changed", (e) => e.captainId === "board");
+		const changed = await h.event("digest.changed", (e) => e.agentId === "board");
 		assert.equal(changed.needsYouChanged, false);
 
-		// A needs-you item added during a captain turn shows up in captain.reply.
+		// A needs-you item added during an agent turn shows up in agent.reply.
 		world.respond = async ({ text }) => {
-			if (text === "need") await captain.request("digest.needsYou", { add: { text: "Merge #41?", id: "merge-41" } });
+			if (text === "need") await agent.request("digest.needsYou", { add: { text: "Merge #41?", id: "merge-41" } });
 			return `ok ${text}`;
 		};
-		const sent = await h.client.request("captain.send", { captainId: "board", text: "need" });
-		const reply = await h.event("captain.reply", (e) => e.inReplyTo === sent.messageId);
+		const sent = await h.client.request("agent.send", { agentId: "board", text: "need" });
+		const reply = await h.event("agent.reply", (e) => e.inReplyTo === sent.messageId);
 		assert.equal(reply.needsYouChanged, true);
 		assert.equal(reply.inReplyToUser, true);
 
-		const got = await h.client.request("digest.get", { captainId: "board" });
+		const got = await h.client.request("digest.get", { agentId: "board" });
 		assert.match(got.markdown, /## Needs you\n\n- Merge #41\?/);
 		await waitFor(() => readFileSync(join(home, "DIGEST.md"), "utf8").includes("Merge #41?"));
 		const global = await h.client.request("digest.get", {});
-		assert.equal(global.captains.length, 1);
+		assert.equal(global.agents.length, 1);
 		assert.match(global.markdown, /1 captain · 0 running · 1 needs you/);
 
-		const resolved = await h.client.request("digest.needsYou", { captainId: "board", resolve: "merge-41" });
+		const resolved = await h.client.request("digest.needsYou", { agentId: "board", resolve: "merge-41" });
 		assert.equal(resolved.digest.needsYou.length, 0);
 		assert.equal(resolved.digest.done.length, 0, "a resolved item does not go to done");
 		await assert.rejects(
-			h.client.request("digest.needsYou", { captainId: "board", resolve: "nope" }),
+			h.client.request("digest.needsYou", { agentId: "board", resolve: "nope" }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,
 		);
 		await assert.rejects(
-			h.client.request("digest.set", { captainId: "board", digest: { headline: 3 } as never }),
+			h.client.request("digest.set", { agentId: "board", digest: { headline: 3 } as never }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 	});
@@ -102,19 +102,19 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		let now = new Date("2026-03-02T08:00:00Z");
 		const world = new FakePiWorld();
 		h = await boot(home, { world, plugin: { now: () => now, schedulerTickMs: 20 } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		const captain = await h.child("captain", "board-agent");
-		const { schedule } = await captain.request("schedule.set", {
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		const agent = await h.child("agent", "board-agent");
+		const { schedule } = await agent.request("schedule.set", {
 			task: "Check CI",
 			spec: { kind: "interval", everyMinutes: 30 },
 		});
 		assert.equal(schedule.nextRunAt, "2026-03-02T08:30:00.000Z");
-		assert.equal((await h.client.request("schedule.list", { captainId: "board" })).schedules.length, 1);
+		assert.equal((await h.client.request("schedule.list", { agentId: "board" })).schedules.length, 1);
 		now = new Date("2026-03-02T08:31:00Z");
 		await h.scheduler.tick();
 		const fired = await h.event("schedule.fired");
 		assert.equal(fired.schedule.id, schedule.id);
-		const msg = await h.event("captain.message", (e) => e.source === "schedule");
+		const msg = await h.event("agent.message", (e) => e.source === "schedule");
 		assert.match(msg.text, /Scheduled task .*: Check CI/);
 		const stored = JSON.parse(readFileSync(join(home, "agents", "board", "schedules.json"), "utf8"));
 		assert.equal(stored[0].lastRunAt, "2026-03-02T08:31:00.000Z");
@@ -131,7 +131,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 			h.eventsOf("schedule.fired").filter((e) => e.seq > (h?.eventsOf("daemon.started").at(-1)?.seq ?? 0)).length,
 			1,
 		);
-		const after = (await h.client.request("schedule.list", { captainId: "board" })).schedules[0];
+		const after = (await h.client.request("schedule.list", { agentId: "board" })).schedules[0];
 		assert.equal(after?.nextRunAt, "2026-03-03T09:30:00.000Z");
 		assert.equal((await h.client.request("schedule.cancel", { scheduleId: schedule.id })).cancelled, true);
 		assert.equal((await h.client.request("schedule.list", {})).schedules.length, 0);
@@ -141,13 +141,13 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const repo = join(home, "proj");
 		makeRepo(repo, APP_REPO);
 		h = await boot(home);
-		await h.client.request("captain.create", {
+		await h.client.request("agent.create", {
 			name: "Board",
 			purpose: "p",
 			projectDir: join(repo, "app"),
 			firstMessage: "hi",
 		});
-		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Fix E2E", task: "t" });
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix E2E", task: "t" });
 		assert.equal(thread.worktree?.branch, "helm/board/fix-e2e");
 		assert.equal(thread.worktree?.baseBranch, "main");
 		assert.equal(thread.worktree?.path, join(home, "worktrees", "board", "fix-e2e"));
@@ -156,10 +156,10 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(git(thread.worktree?.path ?? "", "branch", "--show-current"), "helm/board/fix-e2e");
 
 		// A second thread with the same name gets its own branch.
-		const second = await h.client.request("thread.start", { captainId: "board", name: "Fix E2E", task: "t" });
+		const second = await h.client.request("thread.start", { agentId: "board", name: "Fix E2E", task: "t" });
 		assert.equal(second.thread.worktree?.branch, "helm/board/fix-e2e-2");
 		const plain = await h.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Plain",
 			task: "t",
 			worktree: false,
@@ -186,8 +186,8 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		// Not a git project: crew runs in the project directory.
 		const plainDir = join(home, "plain");
 		mkdirSync(plainDir);
-		await h.client.request("captain.create", { name: "Docs", purpose: "p", projectDir: plainDir, firstMessage: "hi" });
-		const docs = await h.client.request("thread.start", { captainId: "docs", name: "Write", task: "t" });
+		await h.client.request("agent.create", { name: "Docs", purpose: "p", projectDir: plainDir, firstMessage: "hi" });
+		const docs = await h.client.request("thread.start", { agentId: "docs", name: "Write", task: "t" });
 		assert.equal(docs.thread.cwd, plainDir);
 		assert.equal(docs.thread.worktree, undefined);
 	});
@@ -196,9 +196,9 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const repo = join(home, "proj");
 		makeRepo(repo, APP_REPO);
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
 		const start = async (name: string) =>
-			(await h!.client.request("thread.start", { captainId: "board", name, task: "t" })).thread;
+			(await h!.client.request("thread.start", { agentId: "board", name, task: "t" })).thread;
 		const nothing = await start("Nothing"); // no commits: its branch is trivially merged
 		const work = await start("Work"); // a commit not yet merged
 		const dirty = await start("Dirty"); // an untracked file
@@ -209,7 +209,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		writeFileSync(join(dirty.cwd, "scratch.txt"), "x");
 		const list = async () =>
 			Object.fromEntries(
-				(await h!.client.request("worktree.list", { captainId: "board" })).worktrees.map((w) => [w.threadId, w]),
+				(await h!.client.request("worktree.list", { agentId: "board" })).worktrees.map((w) => [w.threadId, w]),
 			);
 		let wts = await list();
 		assert.deepEqual(
@@ -266,10 +266,10 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const elsewhere = join(home, "elsewhere");
 		mkdirSync(elsewhere);
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p", projectDir: repo });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
 
 		const inside = await h.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Src",
 			task: "t",
 			cwd: join(repo, "app", "src"),
@@ -280,7 +280,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 		// A directory outside the project is used as given.
 		const outside = await h.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Out",
 			task: "t",
 			cwd: elsewhere,
@@ -288,12 +288,12 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(outside.thread.worktree, undefined);
 		assert.equal(outside.thread.cwd, elsewhere);
 		await assert.rejects(
-			h.client.request("thread.start", { captainId: "board", name: "Bad", task: "t", cwd: elsewhere, worktree: true }),
+			h.client.request("thread.start", { agentId: "board", name: "Bad", task: "t", cwd: elsewhere, worktree: true }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 		// worktree: false is the explicit way into the user's checkout.
 		const direct = await h.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Direct",
 			task: "t",
 			cwd: join(repo, "app"),
@@ -306,87 +306,87 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 	it("routing.correct records the correction and resends the message", async () => {
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.client.request("captain.create", { name: "Warp", purpose: "q", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Warp", purpose: "q", firstMessage: "hi" });
 		await h.client.request("routing.log", {
 			record: { messageId: "u1", text: "fix the flaky test", step: "classifier", target: "board" },
 		});
-		const result = await h.client.request("routing.correct", { toCaptainId: "warp" });
-		assert.equal(result.record.fromCaptainId, "board");
-		assert.equal(result.record.toCaptainId, "warp");
+		const result = await h.client.request("routing.correct", { toAgentId: "warp" });
+		assert.equal(result.record.fromAgentId, "board");
+		assert.equal(result.record.toAgentId, "warp");
 		assert.equal(result.record.messageId, "u1");
-		assert.equal(result.send?.captainId, "warp");
+		assert.equal(result.send?.agentId, "warp");
 		assert.equal(result.send?.messageId, "u1");
-		const reply = await h.event("captain.reply", (e) => e.captainId === "warp" && e.inReplyTo === "u1");
+		const reply = await h.event("agent.reply", (e) => e.agentId === "warp" && e.inReplyTo === "u1");
 		assert.equal(reply.inReplyToUser, true);
 		const recent = await h.client.request("routing.recent", { kind: "correction" });
 		assert.equal(recent.records.length, 1);
 		await assert.rejects(
-			h.client.request("routing.correct", { messageId: "nope", toCaptainId: "warp" }),
+			h.client.request("routing.correct", { messageId: "nope", toAgentId: "warp" }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,
 		);
 	});
 
-	it("captain.update restarts the captain's process for a new model", async () => {
+	it("agent.update restarts the captain's process for a new model", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		assert.equal(h.supervisor.hasProcess("board-agent"), true);
-		const updated = await h.client.request("captain.update", {
-			captainId: "board",
+		const updated = await h.client.request("agent.update", {
+			agentId: "board",
 			patch: { model: { provider: "anthropic", id: "claude-haiku-4-5" }, alias: "bd", purpose: "new purpose" },
 		});
-		assert.equal(updated.captain.alias, "bd");
+		assert.equal(updated.agent.alias, "bd");
 		await waitFor(() => !h?.supervisor.hasProcess("board-agent"));
-		await h.client.request("captain.send", { captainId: "board", text: "hello" });
+		await h.client.request("agent.send", { agentId: "board", text: "hello" });
 		assert.equal(world.children.at(-1)?.options.model?.id, "claude-haiku-4-5");
-		const cleared = await h.client.request("captain.update", { captainId: "board", patch: { alias: null } });
-		assert.equal(cleared.captain.alias, undefined);
+		const cleared = await h.client.request("agent.update", { agentId: "board", patch: { alias: null } });
+		assert.equal(cleared.agent.alias, undefined);
 		await assert.rejects(
-			h.client.request("captain.update", { captainId: "board", patch: { thinking: "lots" as never } }),
+			h.client.request("agent.update", { agentId: "board", patch: { thinking: "lots" as never } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 	});
 
-	it("captain.update: thinking restarts the captain, crew models apply to new crew, limits are checked and can be reset", async () => {
+	it("agent.update: thinking restarts the captain, crew models apply to new crew, limits are checked and can be reset", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const updated = await h.client.request("captain.update", {
-			captainId: "board",
+		const updated = await h.client.request("agent.update", {
+			agentId: "board",
 			patch: {
 				thinking: "low",
-				crewModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
-				limits: { maxCrew: 1 },
+				threadModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+				limits: { maxThreads: 1 },
 			},
 		});
-		assert.equal(updated.captain.crewModels.coding.id, "claude-sonnet-5-5");
-		assert.equal(updated.captain.crewModels.trivial.id, "claude-haiku-5-5", "other kinds keep their model");
+		assert.equal(updated.agent.threadModels.coding.id, "claude-sonnet-5-5");
+		assert.equal(updated.agent.threadModels.trivial.id, "claude-haiku-5-5", "other kinds keep their model");
 		await waitFor(() => !h?.supervisor.hasProcess("board-agent"));
-		await h.client.request("captain.send", { captainId: "board", text: "hello" });
+		await h.client.request("agent.send", { agentId: "board", text: "hello" });
 		assert.equal(world.children.at(-1)?.options.thinking, "low");
-		const crew = await h.client.request("thread.start", {
-			captainId: "board",
+		const workThread = await h.client.request("thread.start", {
+			agentId: "board",
 			name: "t",
 			task: "x",
 			kind: "coding",
 			worktree: false,
 		});
-		assert.equal(crew.thread.model.id, "claude-sonnet-5-5");
+		assert.equal(workThread.thread.model.id, "claude-sonnet-5-5");
 		await assert.rejects(
-			h.client.request("thread.start", { captainId: "board", name: "t2", task: "x", worktree: false }),
+			h.client.request("thread.start", { agentId: "board", name: "t2", task: "x", worktree: false }),
 			(e: HelmError) => e.code === ErrorCode.LimitReached,
 		);
-		for (const maxCrew of [0, 1.5, -1]) {
+		for (const maxThreads of [0, 1.5, -1]) {
 			await assert.rejects(
-				h.client.request("captain.update", { captainId: "board", patch: { limits: { maxCrew } } }),
+				h.client.request("agent.update", { agentId: "board", patch: { limits: { maxThreads } } }),
 				(e: HelmError) => e.code === ErrorCode.InvalidParams && /at least 1/u.test(e.message),
 			);
 		}
-		const reset = await h.client.request("captain.update", { captainId: "board", patch: { limits: null } });
-		assert.equal(reset.captain.limits, undefined);
+		const reset = await h.client.request("agent.update", { agentId: "board", patch: { limits: null } });
+		assert.equal(reset.agent.limits, undefined);
 	});
 
 	it("a project directory may start with ~/ (Dispatch and CLI pass what the user typed)", async () => {
@@ -395,19 +395,19 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		mkdirSync(join(home, "user", "code"), { recursive: true });
 		const realHome = process.env.HOME;
 		process.env.HOME = join(home, "user"); // os.homedir() reads HOME: never the real one in a test
-		let captain: Awaited<ReturnType<typeof h.client.request<"captain.create">>>["captain"];
+		let agent: Awaited<ReturnType<typeof h.client.request<"agent.create">>>["agent"];
 		try {
-			({ captain } = await h.client.request("captain.create", { name: "Home", purpose: "p", projectDir: "~/code" }));
+			({ agent } = await h.client.request("agent.create", { name: "Home", purpose: "p", projectDir: "~/code" }));
 		} finally {
 			process.env.HOME = realHome;
 		}
-		assert.equal(captain.projectDir, join(home, "user", "code"));
+		assert.equal(agent.projectDir, join(home, "user", "code"));
 		// A relative path needs a projects root (here: none, the home has no ~/Code).
 		mkdirSync(join(home, "empty-home"));
 		process.env.HOME = join(home, "empty-home");
 		try {
 			await assert.rejects(
-				h.client.request("captain.update", { captainId: captain.id, patch: { projectDir: "relative/x" } }),
+				h.client.request("agent.update", { agentId: agent.id, patch: { projectDir: "relative/x" } }),
 				/no projects root/u,
 			);
 		} finally {

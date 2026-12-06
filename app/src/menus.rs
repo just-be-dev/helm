@@ -17,13 +17,13 @@ use crate::state::{App, View};
 pub enum Target {
     /// The sidebar's Dispatch row.
     Dispatch,
-    /// A captain's sidebar row.
-    Captain(String),
-    /// The sidebar's "Captains" section header: restoring archived captains.
-    Captains,
+    /// An agent's sidebar row.
+    Agent(String),
+    /// The sidebar's "Agents" section header: restoring archived agents.
+    Agents,
 }
 
-/// Item ids. A restore item is `restore:<captainId>`.
+/// Item ids. A restore item is `restore:<agentId>`.
 pub mod item {
     pub const OPEN: &str = "open";
     pub const MESSAGE: &str = "message";
@@ -61,8 +61,8 @@ pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
             .item(PopupItem::new(item::MESSAGE, "Message…").symbol("square.and.pencil"))
             .separator()
             .item(PopupItem::new(item::COSTS, "Costs").symbol("chart.bar")),
-        Target::Captain(id) => {
-            let known = s.status.as_ref().is_some_and(|st| st.captains.iter().any(|c| &c.captain_id == id && c.state != "archived"));
+        Target::Agent(id) => {
+            let known = s.status.as_ref().is_some_and(|st| st.agents.iter().any(|c| &c.agent_id == id && c.state != "archived"));
             if !known {
                 return None;
             }
@@ -76,7 +76,7 @@ pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
                 .separator()
                 .item(PopupItem::new(item::ARCHIVE, "Archive captain…").symbol("archivebox").enabled(connected))
         }
-        Target::Captains => {
+        Target::Agents => {
             let archived = crate::archive::archived(s);
             if archived.is_empty() {
                 PopupMenu::new().item(PopupItem::new(item::NONE_ARCHIVED, "No archived captains").enabled(false))
@@ -102,14 +102,14 @@ pub fn pick(s: &mut App, target: &Target, id: &str, tx: &mut Tx) {
             item::COSTS => s.open_costs(),
             _ => {}
         },
-        Target::Captain(cid) => match id {
-            item::OPEN => s.select(View::Captain(cid.clone())),
-            // The captain's pane addresses its composer to it (`/to <captain>`).
+        Target::Agent(cid) => match id {
+            item::OPEN => s.select(View::Agent(cid.clone())),
+            // The agent's pane addresses its composer to it (`/to <agent>`).
             item::MESSAGE => {
-                s.select(View::Captain(cid.clone()));
+                s.select(View::Agent(cid.clone()));
                 tx.focus_when_shown("composer-field", false);
             }
-            item::SETTINGS => s.select(View::CaptainSettings(cid.clone())),
+            item::SETTINGS => s.select(View::AgentSettings(cid.clone())),
             item::DRIVE => reveal_drive(s, cid),
             item::COPY_ID => {
                 tx.copy(cid.clone());
@@ -118,31 +118,31 @@ pub fn pick(s: &mut App, target: &Target, id: &str, tx: &mut Tx) {
             item::ARCHIVE => s.ask_archive(cid),
             _ => {}
         },
-        Target::Captains => {
+        Target::Agents => {
             if let Some(cid) = id.strip_prefix(item::RESTORE) {
-                s.restore_captain(cid);
+                s.restore_agent(cid);
             }
         }
     }
 }
 
-/// The captain's Drive, when `captain.get` has been read.
+/// The agent's Drive, when `agent.get` has been read.
 fn drive_path(s: &App, id: &str) -> Option<String> {
-    s.captains.get(id).map(|d| d.drive_path.clone()).filter(|p| !p.is_empty())
+    s.agents.get(id).map(|d| d.drive_path.clone()).filter(|p| !p.is_empty())
 }
 
-/// Open the captain's Drive in Finder, reading where it is first when the app does not know.
+/// Open the agent's Drive in Finder, reading where it is first when the app does not know.
 fn reveal_drive(s: &mut App, id: &str) {
     if let Some(path) = drive_path(s, id) {
         s.reveal(&path);
         return;
     }
     let id = id.to_string();
-    s.call_public("captain.get", serde_json::json!({ "captainId": id }), move |s, _, reply| match reply {
+    s.call_public("agent.get", serde_json::json!({ "agentId": id }), move |s, _, reply| match reply {
         Ok(v) => {
-            let got: crate::protocol::CaptainGetResult = serde_json::from_value(v).unwrap_or_default();
+            let got: crate::protocol::AgentGetResult = serde_json::from_value(v).unwrap_or_default();
             let path = got.drive_path.clone();
-            s.captains.insert(id, got);
+            s.agents.insert(id, got);
             if path.is_empty() {
                 s.set_notice(crate::notice::Notice::error("helmd did not say where that captain's Drive is."));
             } else {

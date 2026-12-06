@@ -1,6 +1,6 @@
 /**
  * Answerable needs-you items: options on `digest.needsYou`, `needsYou.answer` (delivery to the
- * captain, roles, validation), and the open → answered → resolved transitions.
+ * agent, roles, validation), and the open → answered → resolved transitions.
  */
 
 import assert from "node:assert/strict";
@@ -72,7 +72,7 @@ describe("needs-you answers: pure parts", () => {
 			],
 		});
 		assert.equal(prev.needsYou[0]?.answer?.option, "A", "a stored digest keeps helmd's fields");
-		// The captain's input (digest_set) without options, and with a forged answer.
+		// The agent's input (digest_set) without options, and with a forged answer.
 		const next = normalizeDigest(
 			{
 				headline: "h2",
@@ -148,16 +148,16 @@ describe("needs-you answers: helmd", () => {
 
 	async function bootBoard(world: FakePiWorld) {
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		return { h, captain: await h.child("captain", "board-agent") };
+		return { h, agent: await h.child("agent", "board-agent") };
 	}
 
 	it("adds an item with options, delivers the answer to the captain, marks it answered, then resolves", async () => {
 		const world = new FakePiWorld();
-		const { h, captain } = await bootBoard(world);
+		const { h, agent } = await bootBoard(world);
 
-		const added = await captain.request("digest.needsYou", {
+		const added = await agent.request("digest.needsYou", {
 			add: {
 				id: "db",
 				text: "Which migration strategy?",
@@ -175,14 +175,14 @@ describe("needs-you answers: helmd", () => {
 			option: "blue/green",
 			text: "go ahead tonight",
 		});
-		assert.equal(answered.captainId, "board");
+		assert.equal(answered.agentId, "board");
 		assert.equal(answered.item.answer?.option, "Blue/green");
 		assert.equal(answered.item.answer?.text, "go ahead tonight");
 		assert.equal(answered.item.answer?.messageId, answered.send.messageId);
 		assert.equal(answered.digest.needsYou.length, 1, "answered items stay open until resolved");
 
-		// Delivered to the captain as the user's message, tied to the item.
-		const message = await h.event("captain.message", (e) => e.messageId === answered.send.messageId);
+		// Delivered to the agent as the user's message, tied to the item.
+		const message = await h.event("agent.message", (e) => e.messageId === answered.send.messageId);
 		assert.equal(message.source, "user");
 		assert.match(message.text, /Answer to ⚑ db "Which migration strategy\?": Blue\/green — go ahead tonight/);
 		const child = world.live().find((c) => c.received.some((r) => r.text.includes("needs-you item `db`")));
@@ -190,22 +190,22 @@ describe("needs-you answers: helmd", () => {
 		const delivered = child.received.find((r) => r.text.includes("needs-you item `db`"))?.text ?? "";
 		assert.match(delivered, /^\[helm\] The user answered/);
 		assert.match(delivered, /They picked: \*\*Blue\/green\*\*/);
-		// The captain's reply counts as an answer to the user (shown in Dispatch).
-		const reply = await h.event("captain.reply", (e) => e.inReplyTo === answered.send.messageId);
+		// The agent's reply counts as an answer to the user (shown in Dispatch).
+		const reply = await h.event("agent.reply", (e) => e.inReplyTo === answered.send.messageId);
 		assert.equal(reply.inReplyToUser, true);
 
 		const changed = await h.event("digest.changed", (e) => e.digest.needsYou[0]?.answer !== undefined);
 		assert.equal(changed.needsYouChanged, false, "an answer is not a new question");
 
-		// digest_set from the captain keeps the answer.
-		const kept = await captain.request("digest.set", {
+		// digest_set from the agent keeps the answer.
+		const kept = await agent.request("digest.set", {
 			digest: { headline: "Migrating", needsYou: [{ id: "db", text: "Which migration strategy?" }] },
 		});
 		assert.equal(kept.digest.needsYou[0]?.answer?.option, "Blue/green");
 		assert.equal(kept.digest.needsYou[0]?.options?.length, 2);
 
 		// Resolved: gone from needsYou, and not into done (done holds outcomes).
-		const resolved = await captain.request("digest.needsYou", { resolve: "db" });
+		const resolved = await agent.request("digest.needsYou", { resolve: "db" });
 		assert.equal(resolved.digest.needsYou.length, 0);
 		assert.equal(resolved.digest.done.length, 0);
 		await assert.rejects(
@@ -216,7 +216,7 @@ describe("needs-you answers: helmd", () => {
 
 	it("stores context and a recommended option, and records the thread and entry that added the item", async () => {
 		const world = new FakePiWorld();
-		const { h, captain } = await bootBoard(world);
+		const { h, agent } = await bootBoard(world);
 		const sessionFile = h.supervisor.thread("board-agent").sessionFile;
 		mkdirSync(dirname(sessionFile), { recursive: true });
 		const entries = [
@@ -228,7 +228,7 @@ describe("needs-you answers: helmd", () => {
 		writeFileSync(sessionFile, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
 
 		const context = "The Done section repeats Tasks.\n\nI recommend **Outcomes only**.";
-		const added = await captain.request("digest.needsYou", {
+		const added = await agent.request("digest.needsYou", {
 			add: {
 				id: "done",
 				text: "Captain view's Done section: keep or collapse?",
@@ -247,8 +247,8 @@ describe("needs-you answers: helmd", () => {
 		]);
 		assert.deepEqual(item?.source, { threadId: "board-agent", entryId: "a1" }, "the newest message entry");
 
-		// A whole digest from the captain records it for its new items too.
-		const set = await captain.request("digest.set", {
+		// A whole digest from the agent records it for its new items too.
+		const set = await agent.request("digest.set", {
 			digest: {
 				headline: "h",
 				needsYou: [
@@ -263,7 +263,7 @@ describe("needs-you answers: helmd", () => {
 
 		// The user's own connection (CLI, app) has no thread: no source.
 		const cli = await h.client.request("digest.needsYou", {
-			captainId: "board",
+			agentId: "board",
 			add: { id: "cli", text: "From the CLI" },
 		});
 		assert.equal(cli.digest.needsYou.find((i) => i.id === "cli")?.source, undefined);
@@ -283,7 +283,7 @@ describe("needs-you answers: helmd", () => {
 			],
 			[{ text: "x", options: [{ label: "A", recommended: "yes" }] }, /recommended/],
 		] as const) {
-			await assert.rejects(captain.request("digest.needsYou", { add: add as never }), (e: HelmError) => {
+			await assert.rejects(agent.request("digest.needsYou", { add: add as never }), (e: HelmError) => {
 				assert.equal(e.code, ErrorCode.InvalidParams);
 				assert.match(e.message, pattern);
 				return true;
@@ -293,7 +293,7 @@ describe("needs-you answers: helmd", () => {
 
 	it("validates options on add and answers against the item", async () => {
 		const world = new FakePiWorld();
-		const { h, captain } = await bootBoard(world);
+		const { h, agent } = await bootBoard(world);
 		const bad = [
 			{ text: "x", options: "yes,no" },
 			{ text: "x", options: [{ label: "" }] },
@@ -304,64 +304,67 @@ describe("needs-you answers: helmd", () => {
 		];
 		for (const add of bad) {
 			await assert.rejects(
-				captain.request("digest.needsYou", { add: add as never }),
+				agent.request("digest.needsYou", { add: add as never }),
 				isCode(ErrorCode.InvalidParams),
 				JSON.stringify(add),
 			);
 		}
-		await captain.request("digest.needsYou", {
+		await agent.request("digest.needsYou", {
 			add: { id: "pick", text: "Ship which?", options: [{ label: "A" }, { label: "B" }], allowText: false },
 		});
-		await captain.request("digest.needsYou", { add: { id: "free", text: "Anything else?" } });
+		await agent.request("digest.needsYou", { add: { id: "free", text: "Anything else?" } });
 		await assert.rejects(
-			h.client.request("needsYou.answer", { captainId: "board", itemId: "pick", text: "neither" }),
+			h.client.request("needsYou.answer", { agentId: "board", itemId: "pick", text: "neither" }),
 			isCode(ErrorCode.InvalidParams),
 		);
 		await assert.rejects(
-			h.client.request("needsYou.answer", { captainId: "board", itemId: "pick", option: "C" }),
+			h.client.request("needsYou.answer", { agentId: "board", itemId: "pick", option: "C" }),
 			isCode(ErrorCode.InvalidParams),
 		);
 		await assert.rejects(
-			h.client.request("needsYou.answer", { captainId: "board", itemId: "free", option: "A" }),
+			h.client.request("needsYou.answer", { agentId: "board", itemId: "free", option: "A" }),
 			isCode(ErrorCode.InvalidParams),
 		);
 		await assert.rejects(
 			h.client.request("needsYou.answer", { itemId: "nope", text: "?" }),
 			isCode(ErrorCode.NotFound),
 		);
-		const ok = await h.client.request("needsYou.answer", { captainId: "board", itemId: "free", text: "no" });
+		const ok = await h.client.request("needsYou.answer", { agentId: "board", itemId: "free", text: "no" });
 		assert.equal(ok.item.answer?.text, "no");
 		// Answering again replaces the answer.
-		const again = await h.client.request("needsYou.answer", { captainId: "board", itemId: "free", text: "yes, one" });
+		const again = await h.client.request("needsYou.answer", { agentId: "board", itemId: "free", text: "yes, one" });
 		assert.equal(again.item.answer?.text, "yes, one");
 		assert.notEqual(again.send.messageId, ok.send.messageId);
 	});
 
 	it("only the user's connections may answer", async () => {
 		const world = new FakePiWorld();
-		const { h, captain } = await bootBoard(world);
-		await captain.request("digest.needsYou", { add: { id: "q", text: "Approve?" } });
-		await assert.rejects(captain.request("needsYou.answer", { itemId: "q", text: "yes" }), isCode(ErrorCode.Forbidden));
-		await h.client.request("thread.start", { captainId: "board", name: "w", task: "t", worktree: false });
+		const { h, agent } = await bootBoard(world);
+		await agent.request("digest.needsYou", { add: { id: "q", text: "Approve?" } });
+		await assert.rejects(agent.request("needsYou.answer", { itemId: "q", text: "yes" }), isCode(ErrorCode.Forbidden));
+		await h.client.request("thread.start", { agentId: "board", name: "w", task: "t", worktree: false });
 		await waitFor(() => h.supervisor.thread("board-1").state !== "running");
-		const crew = await h.child("crew", "board-1");
-		await assert.rejects(crew.request("needsYou.answer", { itemId: "q", text: "yes" }), isCode(ErrorCode.Forbidden));
+		const workThread = await h.child("thread", "board-1");
+		await assert.rejects(
+			workThread.request("needsYou.answer", { itemId: "q", text: "yes" }),
+			isCode(ErrorCode.Forbidden),
+		);
 	});
 	it("records resolved and dropped items, pushes them on digest.changed, serves needsYou.history, and keeps them across restarts", async () => {
 		const world = new FakePiWorld();
-		const { h, captain } = await bootBoard(world);
-		await captain.request("digest.needsYou", {
+		const { h, agent } = await bootBoard(world);
+		await agent.request("digest.needsYou", {
 			add: { id: "merge", text: "Merge #41?", options: [{ label: "Merge" }, { label: "Wait" }] },
 		});
-		await captain.request("digest.needsYou", { add: { id: "moot", text: "Rename the repo?" } });
-		await captain.request("digest.needsYou", { add: { id: "chat", text: "Which day works?" } });
-		await captain.request("digest.needsYou", { add: { id: "set", text: "Approve the outline?" } });
-		await captain.request("digest.needsYou", { add: { id: "gone", text: "Still want docs?" } });
-		await h.client.request("needsYou.answer", { captainId: "board", itemId: "merge", option: "Merge" });
-		await h.client.request("needsYou.answer", { captainId: "board", itemId: "set", text: "yes" });
+		await agent.request("digest.needsYou", { add: { id: "moot", text: "Rename the repo?" } });
+		await agent.request("digest.needsYou", { add: { id: "chat", text: "Which day works?" } });
+		await agent.request("digest.needsYou", { add: { id: "set", text: "Approve the outline?" } });
+		await agent.request("digest.needsYou", { add: { id: "gone", text: "Still want docs?" } });
+		await h.client.request("needsYou.answer", { agentId: "board", itemId: "merge", option: "Merge" });
+		await h.client.request("needsYou.answer", { agentId: "board", itemId: "set", text: "yes" });
 
 		// Resolved after an answer: the record keeps it.
-		await captain.request("digest.needsYou", { resolve: "merge" });
+		await agent.request("digest.needsYou", { resolve: "merge" });
 		const merged = await h.event("digest.changed", (e) => e.resolved?.some((r) => r.itemId === "merge") === true);
 		assert.equal(merged.resolved?.length, 1, "only the item that left");
 		const m = merged.resolved?.[0];
@@ -371,10 +374,10 @@ describe("needs-you answers: helmd", () => {
 		assert.equal(m?.answer?.option, "Merge");
 		assert.ok(m?.askedAt && m.resolvedAt);
 		// Dropped, and resolved without an answer (answered in chat).
-		await captain.request("digest.needsYou", { resolve: "moot", drop: true });
-		await captain.request("digest.needsYou", { resolve: "chat" });
+		await agent.request("digest.needsYou", { resolve: "moot", drop: true });
+		await agent.request("digest.needsYou", { resolve: "chat" });
 		// A digest_set that leaves items out: answered → resolved, unanswered and not done → dropped.
-		await captain.request("digest.set", { digest: { headline: "h", needsYou: [] } });
+		await agent.request("digest.set", { digest: { headline: "h", needsYou: [] } });
 		const set = await h.event("digest.changed", (e) => e.resolved?.some((r) => r.itemId === "set") === true);
 		assert.deepEqual(
 			set.resolved?.map((r) => [r.itemId, r.outcome, r.via]),
@@ -396,12 +399,12 @@ describe("needs-you answers: helmd", () => {
 		];
 		const summary = (records: NeedsYouRecord[]) => records.map((r) => [r.itemId, r.outcome, r.answer?.option]);
 		assert.deepEqual(summary((await h.client.request("needsYou.history", {})).records), expected);
-		assert.deepEqual(summary((await h.client.request("needsYou.history", { captainId: "board" })).records), expected);
-		assert.deepEqual(summary((await captain.request("needsYou.history", {})).records), expected, "a captain: its own");
-		await assert.rejects(h.client.request("needsYou.history", { captainId: "nope" }), isCode(ErrorCode.NotFound));
+		assert.deepEqual(summary((await h.client.request("needsYou.history", { agentId: "board" })).records), expected);
+		assert.deepEqual(summary((await agent.request("needsYou.history", {})).records), expected, "a captain: its own");
+		await assert.rejects(h.client.request("needsYou.history", { agentId: "nope" }), isCode(ErrorCode.NotFound));
 
 		// The item state a card looks up, for each outcome.
-		const digest = (await h.client.request("digest.get", { captainId: "board" })).captains[0]?.digest;
+		const digest = (await h.client.request("digest.get", { agentId: "board" })).agents[0]?.digest;
 		const index = indexRecords((await h.client.request("needsYou.history", {})).records);
 		const state = (id: string) => needsYouItemState("board", id, digest, index);
 		assert.equal(state("merge").state, "resolved");

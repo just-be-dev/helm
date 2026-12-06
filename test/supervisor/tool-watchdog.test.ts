@@ -88,7 +88,7 @@ test("helmd reports a crew thread's long call to its captain, once, without stop
 	const { home, cleanup } = tempHome("helm-watchdog-");
 	const world = new FakePiWorld({
 		respond: ({ text, child }) =>
-			roleOf(child) === "crew" && text.includes("work") ? { text: "done", delayMs: 60_000 } : "ok",
+			roleOf(child) === "thread" && text.includes("work") ? { text: "done", delayMs: 60_000 } : "ok",
 	});
 	const h = await boot(home, {
 		world,
@@ -99,33 +99,37 @@ test("helmd reports a crew thread's long call to its captain, once, without stop
 		await h.close();
 		cleanup();
 	});
-	await h.client.request("captain.create", { name: "Board", purpose: "p" });
+	await h.client.request("agent.create", { name: "Board", purpose: "p" });
 	await waitFor(() => h.supervisor.thread("board-agent").state === "idle");
-	const { thread: crew } = await h.client.request("thread.start", { captainId: "board", name: "Fix", task: "plan" });
-	await waitFor(() => h.supervisor.thread(crew.id).state === "idle");
-	const captainChild = world.children.find((c) => roleOf(c) === "captain" && c.status === "ready");
-	assert.ok(captainChild);
-	const before = captainChild.received.length;
+	const { thread: workThread } = await h.client.request("thread.start", {
+		agentId: "board",
+		name: "Fix",
+		task: "plan",
+	});
+	await waitFor(() => h.supervisor.thread(workThread.id).state === "idle");
+	const agentChild = world.children.find((c) => roleOf(c) === "agent" && c.status === "ready");
+	assert.ok(agentChild);
+	const before = agentChild.received.length;
 
-	await h.client.request("thread.send", { threadId: crew.id, text: "work" });
-	await waitFor(() => h.supervisor.thread(crew.id).state === "running");
-	const child = world.children.find((c) => c.options.sessionFile === crew.sessionFile && c.status === "ready");
+	await h.client.request("thread.send", { threadId: workThread.id, text: "work" });
+	await waitFor(() => h.supervisor.thread(workThread.id).state === "running");
+	const child = world.children.find((c) => c.options.sessionFile === workThread.sessionFile && c.status === "ready");
 	assert.ok(child);
 	child.inject(
 		pi({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "bunx vitest" } }),
 	);
 	const got = await waitFor(
-		() => captainChild.received.slice(before).find((m) => m.text.includes("has been running")),
+		() => agentChild.received.slice(before).find((m) => m.text.includes("has been running")),
 		4000,
 	);
 	assert.match(got.text, /Fix.*is still running/);
 	assert.match(got.text, /`bunx vitest`/);
 	await new Promise((resolve) => setTimeout(resolve, 150));
 	assert.equal(
-		captainChild.received.slice(before).filter((m) => m.text.includes("has been running")).length,
+		agentChild.received.slice(before).filter((m) => m.text.includes("has been running")).length,
 		1,
 		"reported once",
 	);
-	assert.equal(h.supervisor.thread(crew.id).state, "running", "not stopped");
-	await h.client.request("thread.stop", { threadId: crew.id });
+	assert.equal(h.supervisor.thread(workThread.id).state, "running", "not stopped");
+	await h.client.request("thread.stop", { threadId: workThread.id });
 });

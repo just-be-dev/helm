@@ -1,14 +1,14 @@
 //! `@` mentions in the Dispatch composer, the app's copy of `src/extension/dispatch/mentions.ts`:
-//! typing `@` at the start of a word, anywhere in a message, lists the captains, filtered as you type; choosing one
+//! typing `@` at the start of a word, anywhere in a message, lists the agents, filtered as you type; choosing one
 //! inserts `@handle `. When the router would not resolve what was typed, the last row says that
-//! sending creates that captain (`src/protocol/auto-captain.ts`), or that the name is archived.
+//! sending creates that agent (`src/protocol/auto-agent.ts`), or that the name is archived.
 //!
-//! Routing stays in helmd: this only mirrors the router's `matchCaptains` so the list and the
+//! Routing stays in helmd: this only mirrors the router's `matchAgents` so the list and the
 //! hint under the field say what sending will do.
 
-/// A captain as the mention list sees it.
+/// An agent as the mention list sees it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MentionCaptain {
+pub struct MentionAgent {
     pub id: String,
     pub name: String,
     pub alias: Option<String>,
@@ -22,14 +22,14 @@ pub struct MentionCaptain {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowKind {
-    Captain {
+    Agent {
         id: String,
     },
-    /// No captain matches: sending creates one by this name.
+    /// No agent matches: sending creates one by this name.
     Create {
         name: String,
     },
-    /// Only archived captains match: sending fails until one is unarchived.
+    /// Only archived agents match: sending fails until one is unarchived.
     Archived {
         ids: Vec<String>,
     },
@@ -47,15 +47,15 @@ pub struct MentionRow {
 /// What a complete leading address does when sent (the hint under the composer).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Address {
-    /// Reaches this captain (its name).
+    /// Reaches this agent (its name).
     Match(String),
-    /// Fits several captains: Dispatch asks which.
+    /// Fits several agents: Dispatch asks which.
     Ambiguous(Vec<String>),
-    /// Names no captain: sending creates one by this name.
+    /// Names no agent: sending creates one by this name.
     Create(String),
-    /// Names only archived captains.
+    /// Names only archived agents.
     Archived(String),
-    /// No leading address, but mentions of several captains (their names): Dispatch's model decides.
+    /// No leading address, but mentions of several agents (their names): Dispatch's model decides.
     Several(Vec<String>),
 }
 
@@ -100,8 +100,8 @@ pub fn query(text: &str, caret: usize) -> Option<&str> {
     if token.is_empty() || is_token(token) { Some(token) } else { None }
 }
 
-/// What `@` inserts for a captain: its alias, else its id (both resolve exactly).
-pub fn handle(c: &MentionCaptain) -> String {
+/// What `@` inserts for an agent: its alias, else its id (both resolve exactly).
+pub fn handle(c: &MentionAgent) -> String {
     match &c.alias {
         Some(a) if is_token(a) => a.clone(),
         _ => c.id.clone(),
@@ -112,15 +112,15 @@ fn words(name: &str) -> impl Iterator<Item = &str> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
-/// The router's `matchCaptains`: an exact alias, id or name wins; then a former name or alias
+/// The router's `matchAgents`: an exact alias, id or name wins; then a former name or alias
 /// (from before a rename); else the start of the name (two characters or more) or a whole word
 /// of it, case-insensitive.
-pub fn match_captains<'a>(reference: &str, captains: impl IntoIterator<Item = &'a MentionCaptain> + Clone) -> Vec<&'a MentionCaptain> {
+pub fn match_agents<'a>(reference: &str, agents: impl IntoIterator<Item = &'a MentionAgent> + Clone) -> Vec<&'a MentionAgent> {
     let needle = reference.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
     }
-    let exact: Vec<_> = captains
+    let exact: Vec<_> = agents
         .clone()
         .into_iter()
         .filter(|c| {
@@ -130,11 +130,11 @@ pub fn match_captains<'a>(reference: &str, captains: impl IntoIterator<Item = &'
     if !exact.is_empty() {
         return exact;
     }
-    let former: Vec<_> = captains.clone().into_iter().filter(|c| c.former_aliases.iter().any(|a| a.to_lowercase() == needle)).collect();
+    let former: Vec<_> = agents.clone().into_iter().filter(|c| c.former_aliases.iter().any(|a| a.to_lowercase() == needle)).collect();
     if !former.is_empty() {
         return former;
     }
-    captains
+    agents
         .into_iter()
         .filter(|c| {
             let name = c.name.to_lowercase();
@@ -153,9 +153,9 @@ fn is_subsequence(needle: &str, hay: &str) -> bool {
     it.peek().is_none()
 }
 
-/// Lower is better; `None` when the query does not fit. Everything `match_captains` accepts
-/// scores 0–2, so the captain a send would reach is always listed.
-fn score(query: &str, c: &MentionCaptain) -> Option<u8> {
+/// Lower is better; `None` when the query does not fit. Everything `match_agents` accepts
+/// scores 0–2, so the agent a send would reach is always listed.
+fn score(query: &str, c: &MentionAgent) -> Option<u8> {
     let q = query.to_lowercase();
     let keys: Vec<String> = [c.alias.as_deref(), Some(c.id.as_str()), Some(c.name.as_str())].into_iter().flatten().map(str::to_lowercase).collect();
     let name = c.name.to_lowercase();
@@ -184,7 +184,7 @@ fn one_line(t: &str, max: usize) -> String {
     s
 }
 
-fn describe(c: &MentionCaptain) -> String {
+fn describe(c: &MentionAgent) -> String {
     let needs = match c.needs_you {
         0 => String::new(),
         1 => " (1 needs you)".into(),
@@ -194,33 +194,33 @@ fn describe(c: &MentionCaptain) -> String {
     one_line(&format!("{head}{}{needs}", c.about), DESCRIPTION_CHARS)
 }
 
-/// The captain name a reference stands for (`autoCaptainName`): no trailing `, : ; . ! ?`.
+/// The agent name a reference stands for (`autoAgentName`): no trailing `, : ; . ! ?`.
 fn auto_name(reference: &str) -> Option<String> {
     let name = reference.trim().trim_end_matches([',', ':', ';', '.', '!', '?']).trim();
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Rows for a query: matching active captains, best first, then (when the router would not
-/// resolve the query to an active captain) what sending does: create one, or fail on an archived one.
-pub fn rows(query: &str, captains: &[MentionCaptain]) -> Vec<MentionRow> {
-    let active: Vec<&MentionCaptain> = captains.iter().filter(|c| !c.archived).collect();
-    let mut scored: Vec<(u8, &MentionCaptain)> =
+/// Rows for a query: matching active agents, best first, then (when the router would not
+/// resolve the query to an active agent) what sending does: create one, or fail on an archived one.
+pub fn rows(query: &str, agents: &[MentionAgent]) -> Vec<MentionRow> {
+    let active: Vec<&MentionAgent> = agents.iter().filter(|c| !c.archived).collect();
+    let mut scored: Vec<(u8, &MentionAgent)> =
         active.iter().filter_map(|c| if query.is_empty() { Some((0, *c)) } else { score(query, c).map(|s| (s, *c)) }).collect();
     scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
     let mut out: Vec<MentionRow> = scored
         .into_iter()
         .map(|(_, c)| MentionRow {
-            kind: RowKind::Captain { id: c.id.clone() },
+            kind: RowKind::Agent { id: c.id.clone() },
             handle: handle(c),
             label: format!("@{}", handle(c)),
             description: describe(c),
         })
         .collect();
-    if query.is_empty() || !match_captains(query, active.iter().copied()).is_empty() {
+    if query.is_empty() || !match_agents(query, active.iter().copied()).is_empty() {
         return out;
     }
     let Some(name) = auto_name(query) else { return out };
-    let archived = match_captains(&name, captains.iter().filter(|c| c.archived));
+    let archived = match_agents(&name, agents.iter().filter(|c| c.archived));
     if archived.is_empty() {
         out.push(MentionRow {
             kind: RowKind::Create { name: name.clone() },
@@ -318,10 +318,10 @@ fn mention_refs(text: &str) -> Vec<String> {
 
 /// The address of a message once its token is complete (followed by whitespace or `, : ; ! ?`),
 /// and what sending does with it; `None` while there is none or it is being typed. A leading
-/// `@name` is the address (and may create a captain); without one, the captains mentioned
-/// anywhere are: one captain is a match, several leave it to Dispatch, unknown names are text.
-pub fn address(text: &str, captains: &[MentionCaptain]) -> Option<Address> {
-    let active: Vec<&MentionCaptain> = captains.iter().filter(|c| !c.archived).collect();
+/// `@name` is the address (and may create an agent); without one, the agents mentioned
+/// anywhere are: one agent is a match, several leave it to Dispatch, unknown names are text.
+pub fn address(text: &str, agents: &[MentionAgent]) -> Option<Address> {
+    let active: Vec<&MentionAgent> = agents.iter().filter(|c| !c.archived).collect();
     let Some(rest) = text.trim_start().strip_prefix('@') else { return mentioned(text, &active) };
     let end = rest.find(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | ';' | '!' | '?'))?;
     let token = &rest[..end];
@@ -332,12 +332,12 @@ pub fn address(text: &str, captains: &[MentionCaptain]) -> Option<Address> {
     if reference.is_empty() {
         return None;
     }
-    let found = match_captains(reference, active.iter().copied());
+    let found = match_agents(reference, active.iter().copied());
     match found.len() {
         1 => Some(Address::Match(found[0].name.clone())),
         n if n > 1 => Some(Address::Ambiguous(found.iter().map(|c| c.id.clone()).collect())),
         _ => {
-            if match_captains(reference, captains.iter().filter(|c| c.archived)).is_empty() {
+            if match_agents(reference, agents.iter().filter(|c| c.archived)).is_empty() {
                 Some(Address::Create(auto_name(reference)?))
             } else {
                 Some(Address::Archived(reference.to_string()))
@@ -347,11 +347,11 @@ pub fn address(text: &str, captains: &[MentionCaptain]) -> Option<Address> {
 }
 
 /// Mentions anywhere (no leading address): the router's `readMentions`.
-fn mentioned(text: &str, active: &[&MentionCaptain]) -> Option<Address> {
-    let mut unique: Vec<&MentionCaptain> = Vec::new();
-    let mut ambiguous: Vec<Vec<&MentionCaptain>> = Vec::new();
+fn mentioned(text: &str, active: &[&MentionAgent]) -> Option<Address> {
+    let mut unique: Vec<&MentionAgent> = Vec::new();
+    let mut ambiguous: Vec<Vec<&MentionAgent>> = Vec::new();
     for reference in mention_refs(text) {
-        let found = match_captains(&reference, active.iter().copied());
+        let found = match_agents(&reference, active.iter().copied());
         match found.len() {
             0 => {}
             1 => {
@@ -386,28 +386,28 @@ fn mentioned(text: &str, active: &[&MentionCaptain]) -> Option<Address> {
 mod tests {
     use super::*;
 
-    fn cap(id: &str, name: &str, alias: Option<&str>) -> MentionCaptain {
-        MentionCaptain { id: id.into(), name: name.into(), alias: alias.map(Into::into), about: format!("{name} purpose"), ..Default::default() }
+    fn cap(id: &str, name: &str, alias: Option<&str>) -> MentionAgent {
+        MentionAgent { id: id.into(), name: name.into(), alias: alias.map(Into::into), about: format!("{name} purpose"), ..Default::default() }
     }
 
-    fn captains() -> Vec<MentionCaptain> {
+    fn agents() -> Vec<MentionAgent> {
         vec![
-            MentionCaptain { needs_you: 1, about: "Shipping the v2 board".into(), ..cap("board", "Board", Some("brd")) },
+            MentionAgent { needs_you: 1, about: "Shipping the v2 board".into(), ..cap("board", "Board", Some("brd")) },
             cap("clef", "Clef music app", None),
             cap("helm", "Helm", None),
-            MentionCaptain { archived: true, ..cap("old", "Oldie", None) },
+            MentionAgent { archived: true, ..cap("old", "Oldie", None) },
         ]
     }
 
     #[test]
     fn a_former_handle_still_resolves_but_a_current_one_wins() {
-        let renamed = MentionCaptain { former_aliases: vec!["Board".into(), "zed".into()], ..cap("board", "Pinboard", Some("pin")) };
+        let renamed = MentionAgent { former_aliases: vec!["Board".into(), "zed".into()], ..cap("board", "Pinboard", Some("pin")) };
         let list = [renamed.clone(), cap("clef", "Clef music app", None)];
-        assert_eq!(match_captains("zed", list.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["board"]);
-        // Another captain that now has the old handle takes it.
+        assert_eq!(match_agents("zed", list.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["board"]);
+        // Another agent that now has the old handle takes it.
         let list2 = [renamed, cap("zed", "Zed", None)];
-        assert_eq!(match_captains("zed", list2.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["zed"]);
-        // Typing the exact old handle lists the captain under its current handle; a prefix of it does not.
+        assert_eq!(match_agents("zed", list2.iter()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["zed"]);
+        // Typing the exact old handle lists the agent under its current handle; a prefix of it does not.
         assert!(score("zed", &list[0]).is_some());
         assert!(score("ze", &list[0]).is_none());
         assert_eq!(handle(&list[0]), "pin");
@@ -445,8 +445,8 @@ mod tests {
     }
 
     #[test]
-    fn lists_active_captains_and_describes_them() {
-        let r = rows("", &captains());
+    fn lists_active_agents_and_describes_them() {
+        let r = rows("", &agents());
         assert_eq!(r.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["@brd", "@clef", "@helm"]);
         assert_eq!(r[0].description, "Board · Shipping the v2 board (1 needs you)");
         assert_eq!(r[2].description, "Helm purpose");
@@ -454,27 +454,27 @@ mod tests {
 
     #[test]
     fn filters_and_offers_to_create() {
-        assert_eq!(rows("music", &captains())[0].handle, "clef");
-        let r = rows("cl", &captains());
+        assert_eq!(rows("music", &agents())[0].handle, "clef");
+        let r = rows("cl", &agents());
         assert_eq!(r.len(), 1);
-        let r = rows("b", &captains());
+        let r = rows("b", &agents());
         assert_eq!(r[0].handle, "brd");
         assert_eq!(r.last().unwrap().kind, RowKind::Create { name: "b".into() });
         assert_eq!(r.last().unwrap().label, "Create captain “b”");
-        let r = rows("garden", &captains());
+        let r = rows("garden", &agents());
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].kind, RowKind::Create { name: "garden".into() });
-        let r = rows("oldie", &captains());
+        let r = rows("oldie", &agents());
         assert_eq!(r[0].kind, RowKind::Archived { ids: vec!["old".into()] });
     }
 
     #[test]
-    fn lists_every_captain_the_router_reaches() {
-        let all = captains();
+    fn lists_every_agent_the_router_reaches() {
+        let all = agents();
         for q in ["board", "brd", "bo", "clef", "music", "helm"] {
-            let found = match_captains(q, all.iter().filter(|c| !c.archived));
+            let found = match_agents(q, all.iter().filter(|c| !c.archived));
             assert_eq!(found.len(), 1, "{q}");
-            assert!(rows(q, &all).iter().any(|r| r.kind == RowKind::Captain { id: found[0].id.clone() }), "{q}");
+            assert!(rows(q, &all).iter().any(|r| r.kind == RowKind::Agent { id: found[0].id.clone() }), "{q}");
         }
     }
 
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn says_what_a_complete_address_does() {
-        let all = captains();
+        let all = agents();
         assert_eq!(address("@brd fix it", &all), Some(Address::Match("Board".into())));
         assert_eq!(address("@garden, plant", &all), Some(Address::Create("garden".into())));
         assert_eq!(address("@oldie hi", &all), Some(Address::Archived("oldie".into())));
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn says_what_mentions_anywhere_do() {
-        let all = captains();
+        let all = agents();
         assert_eq!(address("hi @brd x", &all), Some(Address::Match("Board".into())));
         assert_eq!(address("ask @helm to fix it", &all), Some(Address::Match("Helm".into())));
         assert_eq!(address("fix it (cc @helm)", &all), Some(Address::Match("Helm".into())));

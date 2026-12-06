@@ -1,14 +1,14 @@
 /**
  * artifact.comments / saveComment / deleteComment / sendComments over the socket (DESIGN.md
  * "Artifacts", Comments): drafts persist in the Drive, sending reaches the publishing thread (or
- * its captain once that thread is archived), and sent comments are kept, marked sent.
+ * its agent once that thread is archived), and sent comments are kept, marked sent.
  */
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { artifactReply } from "../../src/extension/captain/artifact-tool.ts";
+import { artifactReply } from "../../src/extension/agent/artifact-tool.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";
@@ -35,20 +35,20 @@ describe("supervisor: artifact comments", () => {
 	async function setup() {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Doc", task: "write" });
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Doc", task: "write" });
 		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
-		const crew = await h.child("crew", thread.id);
-		await crew.request("artifact.publish", { title: "Plan", kind: "markdown", body: DOC });
-		return { h, world, crewId: thread.id, crew };
+		const workThread = await h.child("thread", thread.id);
+		await workThread.request("artifact.publish", { title: "Plan", kind: "markdown", body: DOC });
+		return { h, world, threadId: thread.id, workThread };
 	}
 
 	const anchor = { quote: QUOTE, prefix: "## Storage\n\n", suffix: "\n\nThe end.", start: DOC.indexOf(QUOTE), line: 1 };
 
 	it("saves, edits and deletes drafts in the Drive", async () => {
 		const { h } = await setup();
-		const base = { captainId: "board", id: "plan" };
+		const base = { agentId: "board", id: "plan" };
 		const first = await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "c1", version: 1, anchor: { ...anchor, headings: ["Plan", "Storage"] }, text: "Why not helmd?" },
@@ -89,24 +89,24 @@ describe("supervisor: artifact comments", () => {
 	});
 
 	it("only the user's tools may comment", async () => {
-		const { crew } = await setup();
+		const { workThread } = await setup();
 		await assert.rejects(
-			crew.request("artifact.saveComment", {
-				captainId: "board",
+			workThread.request("artifact.saveComment", {
+				agentId: "board",
 				id: "plan",
 				comment: { id: "c", version: 1, text: "x" },
 			}),
 			(e) => code(e) === ErrorCode.Forbidden,
 		);
 		await assert.rejects(
-			crew.request("artifact.comments", { captainId: "board", id: "plan" }),
+			workThread.request("artifact.comments", { agentId: "board", id: "plan" }),
 			(e) => code(e) === ErrorCode.Forbidden,
 		);
 	});
 
 	it("sends the drafts to the publishing crew thread and marks them sent", async () => {
-		const { h, world, crewId } = await setup();
-		const base = { captainId: "board", id: "plan" };
+		const { h, world, threadId: workThreadId } = await setup();
+		const base = { agentId: "board", id: "plan" };
 		await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "c1", version: 1, anchor, text: "Store them in helmd." },
@@ -116,12 +116,12 @@ describe("supervisor: artifact comments", () => {
 			comment: { id: "c2", version: 1, text: "Add a diagram." },
 		});
 		const r = await h.client.request("artifact.sendComments", base);
-		assert.deepEqual(r.to, { threadId: crewId, captainId: "board" });
+		assert.deepEqual(r.to, { threadId: workThreadId, agentId: "board" });
 		assert.deepEqual(
 			r.sent.map((c) => c.id),
 			["c1", "c2"],
 		);
-		assert.ok(r.sent.every((c) => c.sentAt && c.sentTo?.threadId === crewId));
+		assert.ok(r.sent.every((c) => c.sentAt && c.sentTo?.threadId === workThreadId));
 		const got = await waitFor(() =>
 			world.children
 				.flatMap((c) => c.received)
@@ -148,20 +148,20 @@ describe("supervisor: artifact comments", () => {
 	});
 
 	it("falls back to the captain when the publishing thread is archived", async () => {
-		const { h, crewId } = await setup();
-		const base = { captainId: "board", id: "plan" };
-		await h.client.request("thread.archive", { threadId: crewId });
+		const { h, threadId: workThreadId } = await setup();
+		const base = { agentId: "board", id: "plan" };
+		await h.client.request("thread.archive", { threadId: workThreadId });
 		await h.client.request("artifact.saveComment", { ...base, comment: { id: "c1", version: 1, text: "Tighten it." } });
 		const r = await h.client.request("artifact.sendComments", base);
-		assert.deepEqual(r.to, { threadId: "board-agent", captainId: "board", fallbackFrom: crewId });
-		const ev = await h.event("captain.message", (e) => e.text.includes("Tighten it."));
+		assert.deepEqual(r.to, { threadId: "board-agent", agentId: "board", fallbackFrom: workThreadId });
+		const ev = await h.event("agent.message", (e) => e.text.includes("Tighten it."));
 		assert.equal(ev.source, "user");
 		assert.match(ev.text, /archived or gone, so the comments came to you/);
 	});
 
 	it("a question: sent on its own, answered with artifact.reply (an event), followed up with the exchange quoted", async () => {
-		const { h, world, crewId, crew } = await setup();
-		const base = { captainId: "board", id: "plan" };
+		const { h, world, threadId: workThreadId, workThread } = await setup();
+		const base = { agentId: "board", id: "plan" };
 		await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "c1", version: 1, anchor, text: "Change the storage." },
@@ -172,7 +172,7 @@ describe("supervisor: artifact comments", () => {
 		});
 		assert.equal(saved.comment.kind, "question");
 		await assert.rejects(
-			crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "early" }),
+			workThread.request("artifact.reply", { id: "plan", commentId: "q1", text: "early" }),
 			(e) => code(e) === ErrorCode.InvalidState,
 			"an unsent question takes no reply",
 		);
@@ -189,7 +189,7 @@ describe("supervisor: artifact comments", () => {
 		assert.doesNotMatch(got.text, /Change the storage/, "the revision draft stays behind");
 
 		await assert.rejects(
-			crew.request("artifact.reply", { id: "plan", commentId: "c1", text: "no" }),
+			workThread.request("artifact.reply", { id: "plan", commentId: "c1", text: "no" }),
 			(e) => code(e) === ErrorCode.InvalidState,
 			"a revision comment takes no reply",
 		);
@@ -199,7 +199,7 @@ describe("supervisor: artifact comments", () => {
 			"the user's views ask; agents answer",
 		);
 		// The agent's tool, on the crew thread's own connection: tool → helmd → comments.json → event.
-		const tool = artifactReply({ client: async () => crew });
+		const tool = artifactReply({ client: async () => workThread });
 		const answered = await tool.execute(
 			"call-1",
 			{ id: "plan", commentId: "q1", text: "Because **drafts** are local." },
@@ -210,9 +210,9 @@ describe("supervisor: artifact comments", () => {
 		);
 		const first = answered.content[0];
 		assert.match(first?.type === "text" ? first.text : "", /Replied to question q1 on artifact plan/);
-		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === crewId);
+		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === workThreadId);
 		assert.equal(ev.artifactId, "plan");
-		assert.equal(ev.comment.replies?.[0]?.author, crewId);
+		assert.equal(ev.comment.replies?.[0]?.author, workThreadId);
 		assert.equal(ev.comment.replies?.[0]?.text, "Because **drafts** are local.");
 
 		const follow = await h.client.request("artifact.followUp", {
@@ -222,9 +222,9 @@ describe("supervisor: artifact comments", () => {
 		});
 		assert.deepEqual(
 			follow.comment.replies?.map((r) => r.author),
-			[crewId, "user"],
+			[workThreadId, "user"],
 		);
-		assert.deepEqual(follow.to, { threadId: crewId, captainId: "board" });
+		assert.deepEqual(follow.to, { threadId: workThreadId, agentId: "board" });
 		const followed = await waitFor(() =>
 			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user followed up")),
 		);
@@ -249,8 +249,8 @@ describe("supervisor: artifact comments", () => {
 	});
 
 	it("a proposed change: stored with the answer, accepted into the drafts on the question's passage, delivered on Send", async () => {
-		const { h, world, crewId, crew } = await setup();
-		const base = { captainId: "board", id: "plan" };
+		const { h, world, threadId: workThreadId, workThread } = await setup();
+		const base = { agentId: "board", id: "plan" };
 		await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "q1", version: 1, anchor, text: "Why the app?", kind: "question" },
@@ -259,7 +259,7 @@ describe("supervisor: artifact comments", () => {
 		await waitFor(() =>
 			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user asked a question")),
 		);
-		const tool = artifactReply({ client: async () => crew });
+		const tool = artifactReply({ client: async () => workThread });
 		const answered = await tool.execute(
 			"call-1",
 			{ id: "plan", commentId: "q1", text: "It is local.", proposal: "- Say drafts live in helmd\n- Add a diagram" },
@@ -270,15 +270,15 @@ describe("supervisor: artifact comments", () => {
 		);
 		const first = answered.content[0];
 		assert.match(first?.type === "text" ? first.text : "", /with your proposed change/);
-		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === crewId);
+		const ev = await h.event("artifact.comment", (e) => e.comment.id === "q1" && e.threadId === workThreadId);
 		assert.deepEqual(ev.comment.replies?.[0]?.proposal, { text: "- Say drafts live in helmd\n- Add a diagram" });
-		await crew.request("artifact.reply", {
+		await workThread.request("artifact.reply", {
 			id: "plan",
 			commentId: "q1",
 			text: "Or not.",
 			proposal: "Drop the section.",
 		});
-		await crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "No change.", proposal: "  " });
+		await workThread.request("artifact.reply", { id: "plan", commentId: "q1", text: "No change.", proposal: "  " });
 
 		let { comments } = await h.client.request("artifact.comments", base);
 		const replies = comments.find((c) => c.id === "q1")?.replies ?? [];
@@ -288,7 +288,7 @@ describe("supervisor: artifact comments", () => {
 			"stored with its reply; a blank proposal is none",
 		);
 		await assert.rejects(
-			crew.request("artifact.resolveProposal", { ...base, commentId: "q1", replyId: "r1", action: "accept" }),
+			workThread.request("artifact.resolveProposal", { ...base, commentId: "q1", replyId: "r1", action: "accept" }),
 			(e) => code(e) === ErrorCode.Forbidden,
 			"only the user accepts",
 		);
@@ -338,7 +338,7 @@ describe("supervisor: artifact comments", () => {
 			sent.sent.map((c) => c.id),
 			[draft.id],
 		);
-		assert.deepEqual(sent.to, { threadId: crewId, captainId: "board" });
+		assert.deepEqual(sent.to, { threadId: workThreadId, agentId: "board" });
 		const got = await waitFor(() =>
 			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user left a comment")),
 		);
@@ -352,14 +352,19 @@ describe("supervisor: artifact comments", () => {
 	});
 
 	it("deleting an accepted proposal's draft opens the proposal again", async () => {
-		const { h, crew } = await setup();
-		const base = { captainId: "board", id: "plan" };
+		const { h, workThread } = await setup();
+		const base = { agentId: "board", id: "plan" };
 		await h.client.request("artifact.saveComment", {
 			...base,
 			comment: { id: "q1", version: 1, text: "Shorter?", kind: "question" },
 		});
 		await h.client.request("artifact.sendComments", { ...base, commentIds: ["q1"] });
-		await crew.request("artifact.reply", { id: "plan", commentId: "q1", text: "Yes.", proposal: "Cut the intro." });
+		await workThread.request("artifact.reply", {
+			id: "plan",
+			commentId: "q1",
+			text: "Yes.",
+			proposal: "Cut the intro.",
+		});
 		const { draft } = await h.client.request("artifact.resolveProposal", {
 			...base,
 			commentId: "q1",

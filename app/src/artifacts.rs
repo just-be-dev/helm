@@ -8,7 +8,7 @@
 //!   following an artifact's latest version gets an HTML version) show the page's preview, a
 //!   PNG helmd renders with Quick Look (`ArtifactVersion.preview`).
 //! - **Cards** under a message for every `helm://artifact/…` link in its text.
-//! - **Output files**: the inspector lists the open thread's, the captain pane its captain's
+//! - **Output files**: the inspector lists the open thread's, the agent pane its agent's
 //!   (`output.list`). A click opens artifacts, Markdown, text and images in the panel and reveals
 //!   anything else in Finder (a plain HTML file too: it has no CSP), so a declared script or app
 //!   never runs on a click.
@@ -29,32 +29,32 @@ pub const LINK_PREFIX: &str = "helm://artifact/";
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Characters of source shown in the panel (HTML, long text); the file has the rest.
 const MAX_SHOWN_CHARS: usize = 40_000;
-/// Output files a captain pane lists before "Show all".
-pub const CAPTAIN_FILES: usize = 8;
+/// Output files an agent pane lists before "Show all".
+pub const AGENT_FILES: usize = 8;
 
 /// Where an artifact link points.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    pub captain_id: String,
+    pub agent_id: String,
     pub id: String,
     pub version: Option<u32>,
 }
 
-/// `helm://artifact/<captainId>/<id>` with an optional `?v=<n>` (src/protocol/artifacts.ts
+/// `helm://artifact/<agentId>/<id>` with an optional `?v=<n>` (src/protocol/artifacts.ts
 /// `parseArtifactLink`).
 pub fn parse_link(link: &str) -> Option<Target> {
     let rest = link.trim().strip_prefix(LINK_PREFIX)?;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut parts = path.split('/');
-    let (captain_id, id) = (parts.next()?, parts.next()?);
-    if parts.next().is_some() || captain_id.is_empty() || !is_id(id) {
+    let (agent_id, id) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() || agent_id.is_empty() || !is_id(id) {
         return None;
     }
     let version = match query {
         "" => None,
         q => Some(q.strip_prefix("v=")?.parse().ok().filter(|v| *v > 0)?),
     };
-    Some(Target { captain_id: captain_id.to_string(), id: id.to_string(), version })
+    Some(Target { agent_id: agent_id.to_string(), id: id.to_string(), version })
 }
 
 fn is_id(id: &str) -> bool {
@@ -74,7 +74,7 @@ pub fn links_in(md: &str) -> Vec<(String, Target)> {
         let after = &rest[at + 2..];
         let end = after.find([')', ' ', '"']).unwrap_or(after.len());
         if let Some(t) = parse_link(&after[..end]) {
-            match out.iter_mut().find(|(_, o)| o.captain_id == t.captain_id && o.id == t.id) {
+            match out.iter_mut().find(|(_, o)| o.agent_id == t.agent_id && o.id == t.id) {
                 Some((_, o)) => o.version = t.version,
                 None => out.push((label, t)),
             }
@@ -170,15 +170,15 @@ impl Panel {
 #[derive(Default)]
 pub struct Artifacts {
     pub panel: Option<Panel>,
-    /// Per captain: `output.list`, newest first.
+    /// Per agent: `output.list`, newest first.
     pub outputs: HashMap<String, Vec<OutputFile>>,
     loading: HashSet<String>,
-    /// Captains whose pane lists every output file.
+    /// Agents whose pane lists every output file.
     pub show_all: HashSet<String>,
     /// Threads whose "Files" row in the inspector is open.
     pub files_open: HashSet<String>,
     /// Artifacts the app has seen (`artifact.list`, `artifact.get`, `artifact.published`), by
-    /// captain and id, for the cards' kind and version.
+    /// agent and id, for the cards' kind and version.
     pub known: HashMap<(String, String), Artifact>,
     /// The panel's document expanded to the whole window (`fullscreen.rs`).
     pub full: crate::fullscreen::Full,
@@ -186,14 +186,14 @@ pub struct Artifacts {
 
 impl Artifacts {
     pub fn known(&self, t: &Target) -> Option<&Artifact> {
-        self.known.get(&(t.captain_id.clone(), t.id.clone()))
+        self.known.get(&(t.agent_id.clone(), t.id.clone()))
     }
     pub fn remember(&mut self, a: Artifact) {
-        self.known.insert((a.captain_id.clone(), a.id.clone()), a);
+        self.known.insert((a.agent_id.clone(), a.id.clone()), a);
     }
     /// A thread's output files, newest first.
-    pub fn of_thread(&self, captain_id: &str, thread_id: &str) -> Vec<&OutputFile> {
-        self.outputs.get(captain_id).map_or_else(Vec::new, |all| all.iter().filter(|f| f.thread_id == thread_id).collect())
+    pub fn of_thread(&self, agent_id: &str, thread_id: &str) -> Vec<&OutputFile> {
+        self.outputs.get(agent_id).map_or_else(Vec::new, |all| all.iter().filter(|f| f.thread_id == thread_id).collect())
     }
 }
 
@@ -336,11 +336,11 @@ impl App {
     }
 
     /// A click on an output file (see the module notes).
-    pub fn open_output(&mut self, captain_id: &str, file: &OutputFile) {
+    pub fn open_output(&mut self, agent_id: &str, file: &OutputFile) {
         if file.kind == "artifact"
             && let Some(id) = &file.artifact_id
         {
-            return self.open_artifact(Target { captain_id: captain_id.to_string(), id: id.clone(), version: None });
+            return self.open_artifact(Target { agent_id: agent_id.to_string(), id: id.clone(), version: None });
         }
         let kind = file_kind(&file.path);
         let mut panel = Panel { file: Some(file.clone()), ..Default::default() };
@@ -375,13 +375,13 @@ impl App {
         }
     }
 
-    /// A captain's output files (`output.list`).
-    pub fn load_outputs(&mut self, captain_id: &str) {
-        if !self.artifacts.loading.insert(captain_id.to_string()) {
+    /// An agent's output files (`output.list`).
+    pub fn load_outputs(&mut self, agent_id: &str) {
+        if !self.artifacts.loading.insert(agent_id.to_string()) {
             return;
         }
-        let id = captain_id.to_string();
-        self.call_public("output.list", json!({ "captainId": id }), move |s, _, reply| {
+        let id = agent_id.to_string();
+        self.call_public("output.list", json!({ "agentId": id }), move |s, _, reply| {
             s.artifacts.loading.remove(&id);
             if let Ok(v) = reply {
                 let got: OutputListResult = serde_json::from_value(v).unwrap_or_default();
@@ -390,9 +390,9 @@ impl App {
         });
     }
 
-    /// A captain's artifacts (`artifact.list`), for the cards.
-    pub fn load_artifacts(&mut self, captain_id: &str) {
-        self.call_public("artifact.list", json!({ "captainId": captain_id }), |s, _, reply| {
+    /// An agent's artifacts (`artifact.list`), for the cards.
+    pub fn load_artifacts(&mut self, agent_id: &str) {
+        self.call_public("artifact.list", json!({ "agentId": agent_id }), |s, _, reply| {
             if let Ok(v) = reply {
                 let got: ArtifactListResult = serde_json::from_value(v).unwrap_or_default();
                 for a in got.artifacts {
@@ -402,19 +402,19 @@ impl App {
         });
     }
 
-    /// `artifact.published` and `output.added`: lists of that captain read again, the panel
+    /// `artifact.published` and `output.added`: lists of that agent read again, the panel
     /// follows a new version of the artifact it shows at its latest.
-    pub fn on_artifact_event(&mut self, kind: &str, captain_id: &str, artifact: Option<&Artifact>) {
+    pub fn on_artifact_event(&mut self, kind: &str, agent_id: &str, artifact: Option<&Artifact>) {
         if let Some(a) = artifact {
             self.artifacts.remember(a.clone());
         }
-        if self.artifacts.outputs.contains_key(captain_id) || self.view == crate::state::View::Captain(captain_id.to_string()) {
-            self.load_outputs(captain_id);
+        if self.artifacts.outputs.contains_key(agent_id) || self.view == crate::state::View::Agent(agent_id.to_string()) {
+            self.load_outputs(agent_id);
         }
         if kind == "artifact.published"
             && let Some(a) = artifact
             && let Some(t) = self.artifacts.panel.as_ref().and_then(|p| p.target.clone())
-            && t.captain_id == captain_id
+            && t.agent_id == agent_id
             && t.id == a.id
             && t.version.is_none()
         {
@@ -424,8 +424,8 @@ impl App {
 
     /// `artifact.preview`: helmd rendered (or failed to render) a page's preview.
     pub fn on_artifact_preview(&mut self, event: &HelmEvent) {
-        let (Some(captain), Some(id), Some(version)) =
-            (&event.captain_id, &event.artifact_id, event.version.as_ref().and_then(|v| v.as_u64()).map(|v| v as u32))
+        let (Some(agent), Some(id), Some(version)) =
+            (&event.agent_id, &event.artifact_id, event.version.as_ref().and_then(|v| v.as_u64()).map(|v| v as u32))
         else {
             return;
         };
@@ -435,11 +435,10 @@ impl App {
                 v.preview_failed = event.failed || event.preview.is_none();
             }
         };
-        if let Some(a) = self.artifacts.known.get_mut(&(captain.clone(), id.clone())) {
+        if let Some(a) = self.artifacts.known.get_mut(&(agent.clone(), id.clone())) {
             a.versions.iter_mut().for_each(set);
         }
-        if let Some(g) =
-            self.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()).filter(|g| &g.artifact.captain_id == captain && &g.artifact.id == id)
+        if let Some(g) = self.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()).filter(|g| &g.artifact.agent_id == agent && &g.artifact.id == id)
         {
             set(&mut g.version);
             g.artifact.versions.iter_mut().for_each(set);
@@ -448,7 +447,7 @@ impl App {
 }
 
 fn get_params(t: &Target) -> serde_json::Value {
-    let mut params = json!({ "captainId": t.captain_id, "id": t.id });
+    let mut params = json!({ "agentId": t.agent_id, "id": t.id });
     if let Some(v) = t.version {
         params["version"] = json!(v);
     }
@@ -530,7 +529,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         let v = &g.version;
         let mut line = vec![format!("v{} of {}", v.version, g.artifact.version)];
         if !v.thread_id.is_empty() {
-            line.push(s.thread_name(&g.artifact.captain_id, &v.thread_id));
+            line.push(s.thread_name(&g.artifact.agent_id, &v.thread_id));
         }
         let day = crate::recent::short_day(&v.created_at);
         if !day.is_empty() {
@@ -781,7 +780,7 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         (None, Some(latest)) => sub.push(format!("v{latest}")),
         (None, None) => {}
     }
-    let open = s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).is_some_and(|o| o.captain_id == t.captain_id && o.id == t.id);
+    let open = s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).is_some_and(|o| o.agent_id == t.agent_id && o.id == t.id);
     let mut info = col().gap(2.0).grow(1.0).shrink().child(ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if !sub.is_empty() {
         info = info.child(ui::line(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
@@ -805,11 +804,11 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         .on_press(move |s: &mut App| s.open_artifact(t.clone()))
         .child(kind_mark(k))
         .child(info)
-        // The thread that published it (a crew thread's id; a captain's own thread shows none).
+        // The thread that published it (a crew thread's id; an agent's own thread shows none).
         .children(
             known
                 .map(|a| a.thread_id.as_str())
-                .filter(|id| crate::feed::is_crew_thread(id))
+                .filter(|id| crate::feed::is_work_thread(id))
                 .map(|id| crate::feed::thread_chip(k, format!("{key}-thread"), id)),
         )
         .child(text("Open").font(k.ty.small_medium).color(k.c.text_accent))
@@ -825,7 +824,7 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         Some(n) if n < a.version => sub.push(format!("v{n} of {}", a.version)),
         _ => sub.push(format!("v{}", t.version.unwrap_or(a.version))),
     }
-    if crate::feed::is_crew_thread(&a.thread_id) {
+    if crate::feed::is_work_thread(&a.thread_id) {
         sub.push(a.thread_id.clone());
     }
     let info = col()
@@ -867,11 +866,11 @@ fn kind_mark(k: &Kit) -> El {
 }
 
 /// One output file: title (or name), kind and day; a click opens it (see the module notes).
-fn file_row(s: &App, k: &Kit, key: String, captain_id: &str, f: &OutputFile, with_thread: bool) -> El {
+fn file_row(s: &App, k: &Kit, key: String, agent_id: &str, f: &OutputFile, with_thread: bool) -> El {
     let name = f.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| file_name(&f.path));
     let mut sub = vec![kind_label(&f.kind).to_string()];
     if with_thread {
-        sub.push(s.thread_name(captain_id, &f.thread_id));
+        sub.push(s.thread_name(agent_id, &f.thread_id));
     }
     let day = crate::recent::short_day(&f.time);
     if !day.is_empty() {
@@ -881,7 +880,7 @@ fn file_row(s: &App, k: &Kit, key: String, captain_id: &str, f: &OutputFile, wit
         sub.push("gone".into());
     }
     let reveals = f.kind != "artifact" && file_kind(&f.path) == FileKind::Other;
-    let (cid, file) = (captain_id.to_string(), f.clone());
+    let (cid, file) = (agent_id.to_string(), f.clone());
     row()
         .key(key)
         .role("button")
@@ -902,8 +901,8 @@ fn file_row(s: &App, k: &Kit, key: String, captain_id: &str, f: &OutputFile, wit
 }
 
 /// The inspector's "Files (n)" row for the open thread, opening to its list; None without files.
-pub fn thread_files(s: &App, k: &Kit, captain_id: &str, thread_id: &str) -> Option<El> {
-    let files = s.artifacts.of_thread(captain_id, thread_id);
+pub fn thread_files(s: &App, k: &Kit, agent_id: &str, thread_id: &str) -> Option<El> {
+    let files = s.artifacts.of_thread(agent_id, thread_id);
     if files.is_empty() {
         return None;
     }
@@ -926,25 +925,25 @@ pub fn thread_files(s: &App, k: &Kit, captain_id: &str, thread_id: &str) -> Opti
     );
     if open {
         for (i, f) in files.into_iter().enumerate() {
-            c = c.child(file_row(s, k, format!("thread-file-{i}"), captain_id, f, false));
+            c = c.child(file_row(s, k, format!("thread-file-{i}"), agent_id, f, false));
         }
     }
     Some(c)
 }
 
-/// The captain pane's "Files" section: its threads' output files, newest first.
-pub fn captain_files(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
-    let files = s.artifacts.outputs.get(captain_id).filter(|f| !f.is_empty())?;
-    let all = s.artifacts.show_all.contains(captain_id);
+/// The agent pane's "Files" section: its threads' output files, newest first.
+pub fn agent_files(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
+    let files = s.artifacts.outputs.get(agent_id).filter(|f| !f.is_empty())?;
+    let all = s.artifacts.show_all.contains(agent_id);
     let mut c =
-        col().key("captain-files").w_full().gap(6.0).child(text(format!("Files ({})", files.len())).font(k.ty.small_medium).color(k.c.text_faint));
-    for (i, f) in files.iter().take(if all { usize::MAX } else { CAPTAIN_FILES }).enumerate() {
-        c = c.child(file_row(s, k, format!("captain-file-{i}"), captain_id, f, true));
+        col().key("agent-files").w_full().gap(6.0).child(text(format!("Files ({})", files.len())).font(k.ty.small_medium).color(k.c.text_faint));
+    for (i, f) in files.iter().take(if all { usize::MAX } else { AGENT_FILES }).enumerate() {
+        c = c.child(file_row(s, k, format!("agent-file-{i}"), agent_id, f, true));
     }
-    if files.len() > CAPTAIN_FILES {
-        let id = captain_id.to_string();
+    if files.len() > AGENT_FILES {
+        let id = agent_id.to_string();
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", files.len()) };
-        c = c.child(small_button(k, &label, "captain-files-all", move |s| {
+        c = c.child(small_button(k, &label, "agent-files-all", move |s| {
             if !s.artifacts.show_all.remove(&id) {
                 s.artifacts.show_all.insert(id.clone());
             }
@@ -961,7 +960,7 @@ mod tests {
     fn parses_artifact_links() {
         assert_eq!(
             parse_link("helm://artifact/helm/design-notes"),
-            Some(Target { captain_id: "helm".into(), id: "design-notes".into(), version: None })
+            Some(Target { agent_id: "helm".into(), id: "design-notes".into(), version: None })
         );
         assert_eq!(parse_link("helm://artifact/helm/plan?v=3").and_then(|t| t.version), Some(3));
         for bad in [
@@ -1040,11 +1039,11 @@ mod tests {
     #[test]
     fn a_new_version_refreshes_only_a_panel_on_the_latest() {
         let mut s = App::default();
-        s.open_artifact(Target { captain_id: "b".into(), id: "plan".into(), version: Some(1) });
-        let a = Artifact { id: "plan".into(), captain_id: "b".into(), version: 2, title: "Plan".into(), ..Default::default() };
+        s.open_artifact(Target { agent_id: "b".into(), id: "plan".into(), version: Some(1) });
+        let a = Artifact { id: "plan".into(), agent_id: "b".into(), version: 2, title: "Plan".into(), ..Default::default() };
         s.on_artifact_event("artifact.published", "b", Some(&a));
         assert_eq!(s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).and_then(|t| t.version), Some(1));
-        assert_eq!(s.artifacts.known(&Target { captain_id: "b".into(), id: "plan".into(), version: None }).map(|a| a.version), Some(2));
+        assert_eq!(s.artifacts.known(&Target { agent_id: "b".into(), id: "plan".into(), version: None }).map(|a| a.version), Some(2));
     }
 
     /// One link handler for every message: an artifact link opens the panel, other links never
@@ -1058,14 +1057,14 @@ mod tests {
         }
         s.open_link("helm://artifact/b/plan?v=2");
         let target = s.artifacts.panel.as_ref().and_then(|p| p.target.clone());
-        assert_eq!(target, Some(Target { captain_id: "b".into(), id: "plan".into(), version: Some(2) }));
+        assert_eq!(target, Some(Target { agent_id: "b".into(), id: "plan".into(), version: Some(2) }));
     }
 
     fn page(id: &str, versions: u32) -> Artifact {
         let versions = (1..=versions)
             .map(|v| ArtifactVersion { version: v, kind: "html".into(), title: "Pricing".into(), file: format!("v{v}.html"), ..Default::default() })
             .collect();
-        Artifact { id: id.into(), captain_id: "b".into(), kind: "html".into(), title: "Pricing".into(), version: 2, versions, ..Default::default() }
+        Artifact { id: id.into(), agent_id: "b".into(), kind: "html".into(), title: "Pricing".into(), version: 2, versions, ..Default::default() }
     }
 
     /// An HTML page never reaches the panel from a click: a known page goes straight to the
@@ -1090,8 +1089,7 @@ mod tests {
         assert_eq!(take_spawned(), ["/d/landing/v2.html"]);
         assert!(s.artifacts.panel.is_none() && !s.inspector.is_open());
         // Following a new latest version: the panel keeps the page, without its source.
-        s.artifacts.panel =
-            Some(Panel { target: Some(Target { captain_id: "b".into(), id: "landing".into(), version: None }), ..Default::default() });
+        s.artifacts.panel = Some(Panel { target: Some(Target { agent_id: "b".into(), id: "landing".into(), version: None }), ..Default::default() });
         s.on_artifact_got(got, true);
         assert!(take_spawned().is_empty());
         let p = s.artifacts.panel.as_ref().unwrap();
@@ -1106,7 +1104,7 @@ mod tests {
         s.artifacts.remember(page("pricing", 2));
         s.artifacts.remember(Artifact {
             id: "plan".into(),
-            captain_id: "b".into(),
+            agent_id: "b".into(),
             kind: "markdown".into(),
             title: "Plan".into(),
             version: 1,
@@ -1170,14 +1168,14 @@ mod tests {
     fn a_preview_event_updates_the_known_version() {
         let mut s = App::default();
         s.artifacts.remember(page("pricing", 2));
-        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "captainId": "b", "artifactId": "pricing",
+        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "agentId": "b", "artifactId": "pricing",
             "version": 2, "preview": "/d/pricing/v2.preview.png" }))
         .unwrap();
         s.on_artifact_preview(&event);
         let a = &s.artifacts.known[&("b".into(), "pricing".into())];
         assert_eq!(a.versions[1].preview.as_deref(), Some("/d/pricing/v2.preview.png"));
         assert!(a.versions[0].preview.is_none());
-        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "captainId": "b", "artifactId": "pricing",
+        let event: HelmEvent = serde_json::from_value(json!({ "type": "artifact.preview", "agentId": "b", "artifactId": "pricing",
             "version": 1, "failed": true }))
         .unwrap();
         s.on_artifact_preview(&event);

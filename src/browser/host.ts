@@ -10,9 +10,9 @@ import type { HelmClient, Subscription } from "../client/index.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
 import { decodeJson } from "../protocol/schema.ts";
-import { cachedMentionSource, type MentionSource, toMentionCaptain } from "../extension/dispatch/mentions.ts";
+import { cachedMentionSource, type MentionSource, toMentionAgent } from "../extension/dispatch/mentions.ts";
 import { compose } from "./compose.ts";
-import { type CaptainHint, MAX_HINTS } from "./context-block.ts";
+import { type AgentHint, MAX_HINTS } from "./context-block.ts";
 import { browserConversation, DEFAULT_CONVERSATION } from "./conversation.ts";
 import { encodeFrame, FrameDecoder, FrameTooLargeError, MAX_HOST_MESSAGE_BYTES } from "./framing.ts";
 import { type LocalServer, localPort, matchTab } from "./match.ts";
@@ -48,10 +48,10 @@ export class NativeHost {
 	private connecting: Promise<HelmClient> | undefined;
 	private subscription: Subscription | undefined;
 	private closed = false;
-	/** Captains for `@` completion, cached a few seconds while the user types. */
-	private readonly captains: MentionSource = cachedMentionSource(async () => {
-		const { captains } = await (await this.helm()).request("captain.list", { includeArchived: true });
-		return captains.map(toMentionCaptain);
+	/** Agents for `@` completion, cached a few seconds while the user types. */
+	private readonly agents: MentionSource = cachedMentionSource(async () => {
+		const { agents } = await (await this.helm()).request("agent.list", { includeArchived: true });
+		return agents.map(toMentionAgent);
 	});
 
 	constructor(options: NativeHostOptions) {
@@ -148,8 +148,8 @@ export class NativeHost {
 			}
 			case "mentions": {
 				const p = decode(MentionsParams, params);
-				const captains = (await this.captains(new AbortController().signal)) ?? [];
-				return compose(p.text, p.cursor ?? p.text.length, captains);
+				const agents = (await this.agents(new AbortController().signal)) ?? [];
+				return compose(p.text, p.cursor ?? p.text.length, agents);
 			}
 			case "subscribe": {
 				if (!this.subscription) {
@@ -166,27 +166,27 @@ export class NativeHost {
 	}
 
 	private async match(url: string): Promise<unknown> {
-		const { captains } = await (await this.helm()).request("captain.list", {});
+		const { agents } = await (await this.helm()).request("agent.list", {});
 		const port = localPort(url);
 		const server = port !== undefined ? await this.options.findServer(port) : undefined;
 		const result = matchTab({
 			url,
-			captains: captains.map((c) => ({
-				id: c.captain.id,
-				name: c.captain.name,
-				...(c.captain.projectDir ? { projectDir: c.captain.projectDir } : {}),
+			agents: agents.map((c) => ({
+				id: c.agent.id,
+				name: c.agent.name,
+				...(c.agent.projectDir ? { projectDir: c.agent.projectDir } : {}),
 				...(c.digest.deployments ? { deployments: c.digest.deployments } : {}),
 			})),
 			...(server ? { server } : {}),
 			worktreesDir: this.options.worktreesDir,
 			...(this.options.homeDir ? { homeDir: this.options.homeDir } : {}),
 		});
-		const byId = new Map(captains.map((c) => [c.captain.id, c.captain]));
-		const hints: CaptainHint[] = result.candidates.slice(0, MAX_HINTS).flatMap((c) => {
-			const captain = byId.get(c.captainId);
-			if (!captain) return [];
-			const hint: CaptainHint = { captainId: c.captainId, name: captain.name, why: c.why };
-			if (captain.projectDir) hint.projectDir = captain.projectDir;
+		const byId = new Map(agents.map((c) => [c.agent.id, c.agent]));
+		const hints: AgentHint[] = result.candidates.slice(0, MAX_HINTS).flatMap((c) => {
+			const agent = byId.get(c.agentId);
+			if (!agent) return [];
+			const hint: AgentHint = { agentId: c.agentId, name: agent.name, why: c.why };
+			if (agent.projectDir) hint.projectDir = agent.projectDir;
 			return [hint];
 		});
 		return {

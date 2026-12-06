@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { type Captain, NEEDS_YOU_HISTORY_MAX, type NeedsYouRecord, type Thread } from "../../src/protocol/index.ts";
+import { type Agent, NEEDS_YOU_HISTORY_MAX, type NeedsYouRecord, type Thread } from "../../src/protocol/index.ts";
 import {
-	captainThreadId,
+	agentThreadId,
 	EventLog,
 	emptyUsage,
 	HelmStore,
@@ -14,7 +14,7 @@ import {
 	RoutingLog,
 	readJson,
 	recentOutcomes,
-	renderCaptainDigest,
+	renderAgentDigest,
 	renderGlobalDigest,
 	resolveHelmHome,
 	slugify,
@@ -24,15 +24,15 @@ import { tempHome, testEnv } from "../helpers.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 
-function makeCaptain(id: string, extra: Partial<Captain> = {}): Captain {
+function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
 	const m = { provider: "anthropic", id: "claude-haiku-4-5" };
 	return {
 		id,
 		name: id[0]!.toUpperCase() + id.slice(1),
 		purpose: `Work on ${id}`,
 		model: m,
-		crewModels: { coding: m, simple: m, trivial: m },
-		threadId: captainThreadId(id),
+		threadModels: { coding: m, simple: m, trivial: m },
+		threadId: agentThreadId(id),
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
@@ -40,16 +40,16 @@ function makeCaptain(id: string, extra: Partial<Captain> = {}): Captain {
 	};
 }
 
-function makeThread(store: HelmStore, captainId: string, id: string, extra: Partial<Thread> = {}): Thread {
+function makeThread(store: HelmStore, agentId: string, id: string, extra: Partial<Thread> = {}): Thread {
 	return {
 		id,
-		captainId,
-		role: "crew",
+		agentId,
+		role: "thread",
 		name: id,
 		cwd: "/tmp",
 		model: { provider: "anthropic", id: "claude-haiku-4-5" },
 		thinking: "low",
-		sessionFile: store.sessionFileFor(captainId, id),
+		sessionFile: store.sessionFileFor(agentId, id),
 		state: "idle",
 		usage: emptyUsage(),
 		createdAt: now,
@@ -79,37 +79,37 @@ describe("HelmStore", () => {
 	it("creates a captain with its Drive and template files, and reloads from disk", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
 		assert.equal(statSync(home).mode & 0o777, 0o700);
-		const captain = store.createCaptain(makeCaptain("board", { alias: "b" }));
-		const cp = store.captainPaths("board");
-		for (const file of [cp.agentsMd, cp.crewMd, cp.notesMd, cp.digestJson, cp.digestMd, cp.captainJson]) {
+		const agent = store.createAgent(makeAgent("board", { alias: "b" }));
+		const cp = store.agentPaths("board");
+		for (const file of [cp.agentsMd, cp.threadsMd, cp.notesMd, cp.digestJson, cp.digestMd, cp.agentJson]) {
 			assert.ok(existsSync(file), file);
 		}
 		for (const dir of [cp.skills, cp.reports, cp.handoffs, cp.threadsDir, cp.sessionsDir])
 			assert.ok(existsSync(dir), dir);
 		assert.match(readFileSync(cp.agentsMd, "utf8"), /Purpose: Work on board/);
-		// Models are settings (captain.json), not a table in AGENTS.md that would go stale.
+		// Models are settings (agent.json), not a table in AGENTS.md that would go stale.
 		assert.doesNotMatch(readFileSync(cp.agentsMd, "utf8"), /anthropic\/claude-haiku-4-5/);
 
 		// Existing Drive files are not overwritten.
 		writeFileSync(cp.notesMd, "mine");
-		store.createCaptain(captain);
+		store.createAgent(agent);
 		assert.equal(readFileSync(cp.notesMd, "utf8"), "mine");
 
 		store.saveThread(makeThread(store, "board", "board-1"));
 		store.saveThread(makeThread(store, "board", "board-2", { state: "running" }));
 		const reloaded = new HelmStore(helmPaths(home, testEnv(home)));
-		assert.equal(reloaded.getCaptain("board")?.alias, "b");
-		assert.equal(reloaded.findCaptain("B")?.id, "board");
-		assert.equal(reloaded.listThreads({ captainId: "board" }).length, 2);
+		assert.equal(reloaded.getAgent("board")?.alias, "b");
+		assert.equal(reloaded.findAgent("B")?.id, "board");
+		assert.equal(reloaded.listThreads({ agentId: "board" }).length, 2);
 		assert.equal(reloaded.allocateThreadId("board"), "board-3");
-		assert.equal(reloaded.allocateCaptainId("Board"), "board-2");
+		assert.equal(reloaded.allocateAgentId("Board"), "board-2");
 		assert.equal(reloaded.getThread("board-1")?.sessionFile, join(cp.sessionsDir, "board-1.jsonl"));
 	});
 
 	it("drops resolved needs-you items from an older digest.json's done list on load", () => {
 		const paths = helmPaths(home, testEnv(home));
 		const store = new HelmStore(paths);
-		store.createCaptain(makeCaptain("board"));
+		store.createAgent(makeAgent("board"));
 		const digest = {
 			headline: "h",
 			needsYou: [],
@@ -120,7 +120,7 @@ describe("HelmStore", () => {
 			],
 			updatedAt: "t",
 		};
-		writeJsonAtomic(store.captainPaths("board").digestJson, digest);
+		writeJsonAtomic(store.agentPaths("board").digestJson, digest);
 		const again = new HelmStore(paths);
 		assert.deepEqual(
 			again.getDigest("board").done.map((i) => i.id),
@@ -130,7 +130,7 @@ describe("HelmStore", () => {
 
 	it("marks running threads interrupted", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
-		store.createCaptain(makeCaptain("a"));
+		store.createAgent(makeAgent("a"));
 		store.saveThread(makeThread(store, "a", "a-1", { state: "running" }));
 		store.saveThread(makeThread(store, "a", "a-2", { state: "idle" }));
 		const changed = store.markInterrupted();
@@ -138,12 +138,12 @@ describe("HelmStore", () => {
 			changed.map((t) => t.id),
 			["a-1"],
 		);
-		assert.equal(readJson<Thread>(join(store.captainPaths("a").threadsDir, "a-1.json"))?.state, "interrupted");
+		assert.equal(readJson<Thread>(join(store.agentPaths("a").threadsDir, "a-1.json"))?.state, "interrupted");
 	});
 
 	it("filters archived threads unless asked", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
-		store.createCaptain(makeCaptain("a"));
+		store.createAgent(makeAgent("a"));
 		store.saveThread(makeThread(store, "a", "a-1", { state: "archived" }));
 		store.saveThread(makeThread(store, "a", "a-2"));
 		assert.equal(store.listThreads().length, 1);
@@ -153,8 +153,8 @@ describe("HelmStore", () => {
 
 	it("writes digests and the global roll-up, needs-you first", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
-		store.createCaptain(makeCaptain("alpha"));
-		store.createCaptain(makeCaptain("zed"));
+		store.createAgent(makeAgent("alpha"));
+		store.createAgent(makeAgent("zed"));
 		store.setDigest("zed", { headline: "Waiting on you", needsYou: [{ text: "merge #41?" }] });
 		const digest = store.setDigest("alpha", {
 			headline: "x".repeat(150),
@@ -164,7 +164,7 @@ describe("HelmStore", () => {
 		assert.equal(digest.done.length, 10);
 		assert.equal(digest.done[0]?.text, "d0", "done is newest first: the first 10 are kept");
 		assert.equal(digest.done.at(-1)?.text, "d9");
-		assert.match(readFileSync(store.captainPaths("zed").digestMd, "utf8"), /## Needs you\n\n- merge #41\?/);
+		assert.match(readFileSync(store.agentPaths("zed").digestMd, "utf8"), /## Needs you\n\n- merge #41\?/);
 		const md = store.writeGlobalDigest();
 		assert.ok(md.indexOf("## Zed") < md.indexOf("## Alpha"), md);
 		assert.match(md, /2 captains · 0 running · 1 needs you/);
@@ -173,10 +173,10 @@ describe("HelmStore", () => {
 
 	it("records how needs-you items ended, bounded, replacing a re-recorded id, and reloads them", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
-		store.createCaptain(makeCaptain("board"));
-		store.createCaptain(makeCaptain("docs"));
+		store.createAgent(makeAgent("board"));
+		store.createAgent(makeAgent("docs"));
 		const rec = (itemId: string, outcome: "resolved" | "dropped" = "resolved"): NeedsYouRecord => ({
-			captainId: "board",
+			agentId: "board",
 			itemId,
 			text: `item ${itemId}`,
 			outcome,
@@ -195,7 +195,7 @@ describe("HelmStore", () => {
 			"a re-recorded id moves to the end with its new outcome",
 		);
 		assert.deepEqual(store.needsYouHistory("docs"), [], "per captain");
-		assert.ok(existsSync(store.captainPaths("board").needsYouHistory));
+		assert.ok(existsSync(store.agentPaths("board").needsYouHistory));
 
 		// Bounded: the newest NEEDS_YOU_HISTORY_MAX stay.
 		store.recordNeedsYou(
@@ -211,13 +211,13 @@ describe("HelmStore", () => {
 		const reloaded = new HelmStore(helmPaths(home, testEnv(home)));
 		assert.equal(reloaded.needsYouHistory("board").length, NEEDS_YOU_HISTORY_MAX);
 		assert.equal(reloaded.needsYouHistory("board").at(-1)?.itemId, `n${NEEDS_YOU_HISTORY_MAX + 4}`);
-		reloaded.deleteCaptain("board");
+		reloaded.deleteAgent("board");
 		assert.deepEqual(reloaded.needsYouHistory("board"), []);
 	});
 
 	it("writes reports and schedules", () => {
 		const store = new HelmStore(helmPaths(home, testEnv(home)));
-		store.createCaptain(makeCaptain("a"));
+		store.createAgent(makeAgent("a"));
 		const path = store.writeReport("a", "a-1", "Fixed the flake!", "Details.", new Date(now));
 		assert.match(path, /reports\/2026-01-01T00-00-00-000Z-a-1-fixed-the-flake\.md$/);
 		assert.match(readFileSync(path, "utf8"), /^# Fixed the flake!/);
@@ -225,7 +225,7 @@ describe("HelmStore", () => {
 		store.saveSchedules("a", [
 			{
 				id: "s1",
-				captainId: "a",
+				agentId: "a",
 				task: "t",
 				spec: { kind: "interval", everyMinutes: 5 },
 				enabled: true,
@@ -239,11 +239,11 @@ describe("HelmStore", () => {
 	it("records unreadable files as load issues instead of failing", () => {
 		const paths = helmPaths(home, testEnv(home));
 		const store = new HelmStore(paths);
-		store.createCaptain(makeCaptain("a"));
-		writeFileSync(join(store.captainPaths("a").threadsDir, "a-9.json"), "{not json");
+		store.createAgent(makeAgent("a"));
+		writeFileSync(join(store.agentPaths("a").threadsDir, "a-9.json"), "{not json");
 		const reloaded = new HelmStore(paths);
 		assert.equal(reloaded.loadIssues.length, 1);
-		assert.equal(reloaded.getCaptain("a")?.id, "a");
+		assert.equal(reloaded.getAgent("a")?.id, "a");
 	});
 });
 
@@ -297,7 +297,7 @@ describe("RoutingLog and config", () => {
 		try {
 			const log = new RoutingLog(join(home, "routing.jsonl"));
 			log.append({ kind: "decision", time: now, messageId: "m1", text: "hi", step: "classifier", target: "board" });
-			log.append({ kind: "correction", time: now, messageId: "m1", text: "hi", toCaptainId: "warp" });
+			log.append({ kind: "correction", time: now, messageId: "m1", text: "hi", toAgentId: "warp" });
 			log.append({ kind: "decision", time: now, messageId: "m2", text: "yo", step: "escalation" });
 			assert.equal(log.recent().length, 3);
 			assert.deepEqual(
@@ -374,7 +374,7 @@ describe("digest helpers", () => {
 			["Tb-2: New", "Tb-1: Old", "Deployed docs"],
 		);
 		assert.equal(recentOutcomes(tasks, done, 1).length, 1);
-		const md = renderCaptainDigest("Board", normalizeDigest({ headline: "h", done }), tasks);
+		const md = renderAgentDigest("Board", normalizeDigest({ headline: "h", done }), tasks);
 		assert.match(md, /## Recently done\n\n- Tb-2: New \(`b-2`\)\n- Tb-1: Old \(`b-1`\)\n- Deployed docs\n/);
 		assert.doesNotMatch(md, /## Done/);
 	});

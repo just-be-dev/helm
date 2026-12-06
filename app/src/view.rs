@@ -1,7 +1,7 @@
 //! The window: rune-kit's shell (sidebar, main pane, inspector) in the OpenCode theme.
 //!
-//! - Sidebar: Dispatch, then each captain (state, headline, needs-you count); helmd's state below.
-//! - Main: the Dispatch transcript and composer, or a captain's digest and threads.
+//! - Sidebar: Dispatch, then each agent (state, headline, needs-you count); helmd's state below.
+//! - Main: the Dispatch transcript and composer, or an agent's digest and threads.
 //! - Inspector: a thread's transcript.
 
 use rune::{Align, Color, Cx, El, Icon, ScrollPos, ScrollSpec, Side, Tx, col, el, row, text};
@@ -19,8 +19,8 @@ use crate::links;
 use crate::mention::{Address, RowKind};
 use crate::needs::{self, ItemState};
 use crate::protocol::{
-    AnswerDetails, CaptainDigest, DispatchDialog, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails,
-    RoutedDetails, Thread, details,
+    AgentDigest, AnswerDetails, DispatchDialog, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails,
+    Thread, details,
 };
 use crate::state::{App, DigestTarget, Entry, View};
 use crate::thread;
@@ -72,15 +72,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let main = match &s.view {
         View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
         View::Dispatch => crate::feed::pane(s, k),
-        View::Captain(id) => captain_pane(s, k, id),
-        View::CaptainSettings(id) => crate::captain_settings::pane(s, k, id, &mut layer),
+        View::Agent(id) => agent_pane(s, k, id),
+        View::AgentSettings(id) => crate::agent_settings::pane(s, k, id, &mut layer),
         View::Settings => crate::settings::settings_pane(s, k),
         View::Costs => crate::costs::costs_pane(s, k),
     };
     let title = match &s.view {
         View::Dispatch => "Dispatch".to_string(),
-        View::Captain(id) => captain_name(s, id),
-        View::CaptainSettings(id) => captain_name(s, id),
+        View::Agent(id) => agent_name(s, id),
+        View::AgentSettings(id) => agent_name(s, id),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
     };
@@ -138,7 +138,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.dispatch.dialogs.is_empty() {
         crate::decide::cancel_sheet(s, k, &mut layer);
     }
-    // "Archive captain?" (`archive.rs`).
+    // "Archive agent?" (`archive.rs`).
     if s.dispatch.dialogs.is_empty() {
         crate::archive::sheet(s, k, &mut layer);
     }
@@ -184,12 +184,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// Below this window width an open thread replaces the other panes.
 const NARROW: f32 = 760.0;
 
-fn captain_name(s: &App, id: &str) -> String {
+fn agent_name(s: &App, id: &str) -> String {
     s.status
         .as_ref()
-        .and_then(|st| st.captains.iter().find(|c| c.captain_id == id))
+        .and_then(|st| st.agents.iter().find(|c| c.agent_id == id))
         .map(|c| c.name.clone())
-        .or_else(|| s.captains.get(id).map(|c| c.captain.name.clone()))
+        .or_else(|| s.agents.get(id).map(|c| c.agent.name.clone()))
         .unwrap_or_else(|| id.to_string())
 }
 
@@ -243,7 +243,7 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .height(44.0)
         .selected(s.view == View::Dispatch)
         .on_select(|s: &mut App, _| s.select(View::Dispatch));
-    let open_needs = needs::open_count(s.captain_digests());
+    let open_needs = needs::open_count(s.agent_digests());
     if open_needs > 0 {
         dispatch = dispatch.badge(format!("⚑ {open_needs}"));
     }
@@ -252,17 +252,16 @@ fn sidebar(s: &App, k: &Kit) -> El {
     } else if !s.dispatch.dialogs.is_empty() || open_needs > 0 {
         dispatch = dispatch.status(RowStatus::Attention);
     }
-    let captains: Vec<&CaptainDigest> =
-        s.status.as_ref().map(|st| st.captains.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
-    let rows = captains.iter().map(|c| captain_row(s, k, c));
-    let section = SidebarSection::new("Captains")
-        .key("captains")
-        .count(captains.len())
-        .collapsed(s.captains_collapsed)
-        .on_toggle(|s: &mut App, _| s.captains_collapsed = !s.captains_collapsed)
+    let agents: Vec<&AgentDigest> = s.status.as_ref().map(|st| st.agents.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
+    let rows = agents.iter().map(|c| agent_row(s, k, c));
+    let section = SidebarSection::new("Agents")
+        .key("agents")
+        .count(agents.len())
+        .collapsed(s.agents_collapsed)
+        .on_toggle(|s: &mut App, _| s.agents_collapsed = !s.agents_collapsed)
         .rows(rows);
-    // Right-click the section (its header) to restore archived captains.
-    let section = crate::menus::with_menu(section.build(k), crate::menus::Target::Captains);
+    // Right-click the section (its header) to restore archived agents.
+    let section = crate::menus::with_menu(section.build(k), crate::menus::Target::Agents);
     Sidebar::new()
         .label("Helm")
         .inset(0.0)
@@ -275,8 +274,8 @@ fn sidebar(s: &App, k: &Kit) -> El {
         .build(k)
 }
 
-fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
-    let id = c.captain_id.clone();
+fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
+    let id = c.agent_id.clone();
     let headline = if c.digest.headline.is_empty() { "no digest yet".to_string() } else { c.digest.headline.clone() };
     // Open tasks first ("2 running · 3 ready"), then the headline.
     let headline = match crate::tasks::counts_line(&c.task_counts) {
@@ -288,20 +287,20 @@ fn captain_row(s: &App, k: &Kit, c: &CaptainDigest) -> El {
         .avatar(avatar(&c.name, k))
         .subtitle(headline)
         .height(46.0)
-        .selected(s.view == View::Captain(id.clone()))
-        .on_select(move |s: &mut App, _| s.select(View::Captain(id.clone())));
+        .selected(s.view == View::Agent(id.clone()))
+        .on_select(move |s: &mut App, _| s.select(View::Agent(id.clone())));
     let open = c.digest.needs_you.iter().filter(|i| i.answer.is_none()).count();
     if open > 0 {
         r = r.badge(open.to_string()).status(RowStatus::Attention);
     } else if c.running > 0 {
         r = r.status(RowStatus::Busy);
-    } else if c.captain_thread_state == "error" {
+    } else if c.agent_thread_state == "error" {
         r = r.status(RowStatus::Unread);
     }
-    if let Some(live) = crate::deployments::sidebar_icon(k, &c.captain_id, &c.digest.deployments) {
+    if let Some(live) = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments) {
         r = r.trailing(live);
     }
-    crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.captain_id)), crate::menus::Target::Captain(c.captain_id.clone()))
+    crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.agent_id)), crate::menus::Target::Agent(c.agent_id.clone()))
 }
 
 pub(crate) fn avatar(name: &str, k: &Kit) -> El {
@@ -511,10 +510,10 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
 }
 
-/// What captains need from the user, above the composer: one row per item (⚑ open, ✓ answered
-/// and waiting for its captain); a row opens the answer panel. Absent when nothing is asked.
+/// What agents need from the user, above the composer: one row per item (⚑ open, ✓ answered
+/// and waiting for its agent); a row opens the answer panel. Absent when nothing is asked.
 fn needs_strip(s: &App, k: &Kit) -> Option<El> {
-    let list = needs::entries(s.captain_digests());
+    let list = needs::entries(s.agent_digests());
     // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
     if list.is_empty() {
         return None;
@@ -539,8 +538,8 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0).child(head);
     const MAX_ROWS: usize = 4;
     for n in list.iter().take(MAX_ROWS) {
-        let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
-        let selected = s.need.as_ref().is_some_and(|p| p.captain_id == n.captain_id && p.item_id == n.item.id);
+        let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+        let selected = s.need.as_ref().is_some_and(|p| p.agent_id == n.agent_id && p.item_id == n.item.id);
         let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };
         let right = match n.item.command.as_ref().map(crate::command::phase) {
             Some(crate::command::Phase::Running) => "running".to_string(),
@@ -548,12 +547,12 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
             _ => n.state_label(now),
         };
         let verb = if n.item.command.is_some() { "Review the command from" } else { "Answer" };
-        let key = format!("need-{}-{}", n.captain_id, n.item.id);
+        let key = format!("need-{}-{}", n.agent_id, n.item.id);
         let link = crate::feed::link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
         let r = row()
             .key(key.clone())
             .role("button")
-            .label(format!("{verb} {}: {}", n.captain_name, n.item.text))
+            .label(format!("{verb} {}: {}", n.agent_name, n.item.text))
             .hover_group()
             .focusable(true)
             .w_full()
@@ -566,7 +565,7 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
             .hover_fill(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
             .child(text(mark).font(k.ty.small_medium).color(ink))
-            .child(text(n.captain_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
+            .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
             .child(
                 text(n.item.text.clone())
                     .font(k.ty.small)
@@ -595,13 +594,13 @@ fn needs_strip(s: &App, k: &Kit) -> Option<El> {
 }
 
 /// The answer panel (opened by clicking an item): the item in context, its options, a reply
-/// field, Send, and links to the captain and the thread. Esc or Close leaves it.
+/// field, Send, and links to the agent and the thread. Esc or Close leaves it.
 fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(panel) = &s.need else { return };
     if panel.quiet {
         return;
     }
-    let kept = s.command_item(&panel.captain_id, &panel.item_id);
+    let kept = s.command_item(&panel.agent_id, &panel.item_id);
     let Some(item) = kept.as_ref() else {
         // Resolved while open: say so instead of a stale question.
         Dialog::new("need-panel", "Resolved")
@@ -613,7 +612,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .build(k, layer);
         return;
     };
-    let name = captain_name(s, &panel.captain_id);
+    let name = agent_name(s, &panel.agent_id);
     let now = needs::now();
     let asked = match activity::elapsed(item.asked_at.as_deref(), now).as_str() {
         "" => String::new(),
@@ -623,8 +622,8 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0).shrink();
     if let Some(cmd) = &item.command {
         // A proposed command: its card (Run, Copy, Decline) instead of options and a reply.
-        body = body.child(crate::command::card(s, k, "need-command", &panel.captain_id, &name, &item.id, &item.text, cmd));
-        let cid = panel.captain_id.clone();
+        body = body.child(crate::command::card(s, k, "need-command", &panel.agent_id, &name, &item.id, &item.text, cmd));
+        let cid = panel.agent_id.clone();
         body = body.child(
             row().w_full().gap(8.0).center_y().child(
                 Button::new(format!("Go to {name}"))
@@ -632,7 +631,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                     .control_size(ControlSize::Small)
                     .on_press(move |s: &mut App| s.go_to_need(&cid, None))
                     .build(k)
-                    .key("need-go-captain"),
+                    .key("need-go-agent"),
             ),
         );
         Dialog::new("need-panel", format!("⚑ {name} proposes a command"))
@@ -729,7 +728,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if let Some(err) = &panel.error {
         body = body.child(text(err.clone()).key("need-error").font(k.ty.small).color(k.c.danger.icon).wrap_anywhere());
     }
-    let (cid, tid) = (panel.captain_id.clone(), item.thread_id.clone());
+    let (cid, tid) = (panel.agent_id.clone(), item.thread_id.clone());
     let (cid2, tid2) = (cid.clone(), tid.clone());
     let mut actions = row().w_full().gap(8.0).center_y().child(
         Button::new(format!("Go to {name}"))
@@ -737,11 +736,11 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut App| s.go_to_need(&cid, None))
             .build(k)
-            .key("need-go-captain"),
+            .key("need-go-agent"),
     );
     actions = actions.children(crate::feed::link_action(s, k, "need-link", item.link.as_deref()));
     if let Some(source) = item.source.clone() {
-        let cid3 = panel.captain_id.clone();
+        let cid3 = panel.agent_id.clone();
         actions = actions.child(
             Button::new("Open conversation")
                 .variant(ButtonVariant::GhostMuted)
@@ -784,7 +783,7 @@ fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
 }
 
 pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
-    let lead = if s.status.as_ref().is_some_and(|st| !st.captains.is_empty()) {
+    let lead = if s.status.as_ref().is_some_and(|st| !st.agents.is_empty()) {
         "Say what you need. Helm sends it to the captain it belongs to, or asks."
     } else {
         "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"."
@@ -872,7 +871,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
         "router" if d.guessed => "guessed".into(),
         other => other.to_string(),
     };
-    let mut parts = vec![format!("→ {}", d.captain_name)];
+    let mut parts = vec![format!("→ {}", d.agent_name)];
     if let Some(split) = &d.split {
         parts.push(format!("part {} of {}", split.index, split.count));
     }
@@ -889,7 +888,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
     parts.join(" · ")
 }
 
-/// The tag next to a reply's captain: which part it answers and how many have answered, or catch-up.
+/// The tag next to a reply's agent: which part it answers and how many have answered, or catch-up.
 pub(crate) fn reply_tag(d: &ReplyDetails) -> Option<String> {
     let mut tags = Vec::new();
     if let Some(split) = &d.split {
@@ -1061,10 +1060,8 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .radius(12.0)
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
-                .child(reply_header(k, &d.captain_name, tag))
-                .child(
-                    links::markdown(body).selectable(true).code_frame(command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name)).build(k),
-                );
+                .child(reply_header(k, &d.agent_name, tag))
+                .child(links::markdown(body).selectable(true).code_frame(command_frame(k, s.project_dir_of(&d.agent_id), &d.agent_name)).build(k));
             if let Some(cards) = artifacts {
                 card = card.child(cards);
             }
@@ -1142,7 +1139,7 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
     };
     // A card of proposed commands only: "Ops proposes a command" while one waits.
     let commands_only = card.items.iter().all(|i| d.items.iter().any(|x| x.id == i.id && x.command.is_some()));
-    let title = if open && commands_only { format!("{} proposes a command", d.captain_name) } else { card.title.clone() };
+    let title = if open && commands_only { format!("{} proposes a command", d.agent_name) } else { card.title.clone() };
     let ink = if open { k.c.text_base } else { k.c.text_muted };
     let mut icons = needs_links(s, k, &key, d, card);
     icons.extend(acts);
@@ -1155,9 +1152,9 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
         // A proposed command draws as its command card, with its state now (`command.rs`).
         let snapshot = d.items.iter().find(|i| i.id == item.id).and_then(|i| i.command.as_ref());
         if let Some(cmd) =
-            snapshot.and_then(|snap| crate::command::current(s.captain_digests(), s.needs_history.as_ref(), &d.captain_id, &item.id, Some(snap)))
+            snapshot.and_then(|snap| crate::command::current(s.agent_digests(), s.needs_history.as_ref(), &d.agent_id, &item.id, Some(snap)))
         {
-            c = c.child(crate::command::card(s, k, &format!("{key}-{}", item.id), &d.captain_id, &d.captain_name, &item.id, &item.text, &cmd));
+            c = c.child(crate::command::card(s, k, &format!("{key}-{}", item.id), &d.agent_id, &d.agent_name, &item.id, &item.text, &cmd));
             continue;
         }
         let (mark, ink) = state_mark(k, item.state);
@@ -1177,7 +1174,7 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
             );
         // Open and answered items open the answer panel (to answer, or to change the answer).
         if waiting {
-            let (cid, iid) = (d.captain_id.clone(), item.id.clone());
+            let (cid, iid) = (d.agent_id.clone(), item.id.clone());
             line = line
                 .role("button")
                 .label(format!("Answer: {}", item.text))
@@ -1241,9 +1238,9 @@ pub(crate) fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: O
         _ => "",
     };
     let label = if said.is_empty() {
-        format!("You answered {}{}", d.captain_name, r#where)
+        format!("You answered {}{}", d.agent_name, r#where)
     } else {
-        format!("You answered {}{}: {said}", d.captain_name, r#where)
+        format!("You answered {}{}: {said}", d.agent_name, r#where)
     };
     let mut line = row()
         .key(key)
@@ -1269,7 +1266,7 @@ fn answer_entry(k: &Kit, timeline: &[Entry<'_>], index: usize, item: &DispatchIt
     let holds = |e: &Entry<'_>| match e {
         Entry::Item(i) if i.custom_type.as_deref() == Some("helm-needs-you") => {
             let c: NeedsYouDetails = details(i).unwrap_or_default();
-            c.captain_id == d.captain_id && c.items.iter().any(|n| n.id == d.item_id)
+            c.agent_id == d.agent_id && c.items.iter().any(|n| n.id == d.item_id)
         }
         _ => false,
     };
@@ -1382,7 +1379,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
         actions = actions.child(el().grow(1.0));
     } else if let Some(address) = s.mention_address() {
-        // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates a captain.
+        // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates an agent.
         let (hint, color) = match address {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
             Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
@@ -1397,9 +1394,9 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         actions = actions.child(el().grow(1.0));
     } else {
         let hint = match &s.view {
-            View::Captain(id) => format!("sends /to {id}"),
+            View::Agent(id) => format!("sends /to {id}"),
             View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
-            View::CaptainSettings(id) => format!("sends /to {id}"),
+            View::AgentSettings(id) => format!("sends /to {id}"),
             View::Settings | View::Costs => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
@@ -1519,7 +1516,7 @@ fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .map(|(i, r)| {
             let item = PopupItem::new(i.to_string(), r.label.clone()).description(r.description.clone());
             match r.kind {
-                RowKind::Captain { .. } => item,
+                RowKind::Agent { .. } => item,
                 RowKind::Create { .. } => item.leading(rune::icon(&PLUS, 14.0).color(k.c.warning.icon)),
                 RowKind::Archived { .. } => item.leading(dot(k.c.danger.icon)),
             }
@@ -1530,20 +1527,20 @@ fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .width(460.0)
         .items(items)
         .active(Some(active))
-        .label("Captains")
+        .label("Agents")
         .on_active(|s: &mut App, i| s.hover_mention(i))
         .on_choose(|s: &mut App, id, _| s.choose_mention(id.parse().unwrap_or(0)))
         .build(k, layer);
 }
 
-// ---------------------------------------------------------------- captain pane
+// ---------------------------------------------------------------- agent pane
 
-fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
-    let digest = s.status.as_ref().and_then(|st| st.captains.iter().find(|c| c.captain_id == id));
-    let detail = s.captains.get(id);
-    let mut body = col().key("captain-body").w_full().max_w(820.0).shrink().gap(20.0).px(28.0).py(20.0);
+fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
+    let digest = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id));
+    let detail = s.agents.get(id);
+    let mut body = col().key("agent-body").w_full().max_w(820.0).shrink().gap(20.0).px(28.0).py(20.0);
 
-    let name = captain_name(s, id);
+    let name = agent_name(s, id);
     let settings_id = id.to_string();
     let mut head = col().gap(6.0).child(
         row()
@@ -1553,7 +1550,7 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
             .flex_wrap()
             .child(avatar(&name, k))
             .child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
-            .child(match detail.and_then(|d| d.captain.alias.clone()) {
+            .child(match detail.and_then(|d| d.agent.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
                 None => el(),
             })
@@ -1562,21 +1559,21 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
                 Button::new("Settings")
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
-                    .on_press(move |s: &mut App| s.select(View::CaptainSettings(settings_id.clone())))
+                    .on_press(move |s: &mut App| s.select(View::AgentSettings(settings_id.clone())))
                     .build(k)
-                    .key("captain-settings-open"),
+                    .key("agent-settings-open"),
             ),
     );
     if let Some(d) = detail {
-        if !d.captain.purpose.is_empty() {
-            head = head.child(text(d.captain.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
+        if !d.agent.purpose.is_empty() {
+            head = head.child(text(d.agent.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
         }
-        let mut meta = vec![d.captain.model.short()];
+        let mut meta = vec![d.agent.model.short()];
         // Which account it runs on, once there is more than one (the picker is in its settings).
-        if s.profiles.all().len() > 1 || d.captain.profile.is_some() {
-            meta.push(crate::profiles::captain_profile_name(&s.profiles, &d.captain));
+        if s.profiles.all().len() > 1 || d.agent.profile.is_some() {
+            meta.push(crate::profiles::agent_profile_name(&s.profiles, &d.agent));
         }
-        if let Some(dir) = &d.captain.project_dir {
+        if let Some(dir) = &d.agent.project_dir {
             meta.push(dir.clone());
         }
         meta.push(format!("captain {}", d.thread.state_label()));
@@ -1586,10 +1583,10 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
         head = head.child(live);
     }
     body = body.child(head);
-    // The captain's own thread (state, cost, last reply) right under the header: the first thing
+    // The agent's own thread (state, cost, last reply) right under the header: the first thing
     // to read. Crew threads keep their list at the bottom.
     if let Some(d) = detail {
-        body = body.child(col().key("captain-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
+        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
     }
     if let Some(c) = digest {
         let dg = &c.digest;
@@ -1613,15 +1610,15 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     } else if !s.connected() {
         body = body.child(text("Not connected to helmd.").font(k.ty.ui).color(k.c.text_muted));
     }
-    if let Some(files) = crate::artifacts::captain_files(s, k, id) {
+    if let Some(files) = crate::artifacts::agent_files(s, k, id) {
         body = body.child(files);
     }
 
     // With tasks, crew threads are reached through their task rows: the list keeps any crew
     // thread without a task.
-    let tasks = s.tasks.by_captain.get(id);
+    let tasks = s.tasks.by_agent.get(id);
     let threads: Vec<&Thread> =
-        detail.map(|d| d.crew_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))).collect()).unwrap_or_default();
+        detail.map(|d| d.work_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))).collect()).unwrap_or_default();
     if !threads.is_empty() {
         let title = format!("Crew threads ({})", threads.len());
         let mut list = col().key("threads").gap(6.0).child(label(k, &title));
@@ -1632,33 +1629,33 @@ fn captain_pane(s: &App, k: &Kit, id: &str) -> El {
     }
 
     let scroll = col()
-        .key("captain-scroll")
+        .key("agent-scroll")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(body));
-    col().key("captain-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
+    col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
 }
 
-/// A captain's needs-you items; each opens the answer panel, and the thread chip of an item about
+/// An agent's needs-you items; each opens the answer panel, and the thread chip of an item about
 /// a crew thread opens that thread.
-fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::DigestItem]) -> El {
+fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> El {
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
         if let Some(cmd) = &item.command {
-            let name = captain_name(s, captain_id);
-            c = c.child(crate::command::card(s, k, &format!("captain-need-{}", item.id), captain_id, &name, &item.id, &item.text, cmd));
+            let name = agent_name(s, agent_id);
+            c = c.child(crate::command::card(s, k, &format!("agent-need-{}", item.id), agent_id, &name, &item.id, &item.text, cmd));
             continue;
         }
-        let (cid, iid) = (captain_id.to_string(), item.id.clone());
+        let (cid, iid) = (agent_id.to_string(), item.id.clone());
         let answered = item.answer.is_some();
         let mut line = row()
-            .key(format!("captain-need-{}", item.id))
+            .key(format!("agent-need-{}", item.id))
             .role("button")
             .label(format!("Answer: {}", item.text))
             .focusable(true)
@@ -1673,11 +1670,11 @@ fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::Dige
             .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
         // The thread's chip even when a link wins the item's own click (`DigestTarget::of`).
         if let Some(tid) = item.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string) {
-            let name = s.thread_name(captain_id, &tid);
+            let name = s.thread_name(agent_id, &tid);
             let target = DigestTarget::Thread(tid.clone());
             line = line.child(
                 row()
-                    .key(format!("captain-need-thread-{}", item.id))
+                    .key(format!("agent-need-thread-{}", item.id))
                     .role("button")
                     .label(format!("Open thread {name}"))
                     .help(format!("Open thread {tid}"))
@@ -1692,8 +1689,8 @@ fn needs_list(s: &App, k: &Kit, captain_id: &str, items: &[crate::protocol::Dige
                     .child(text(name).font(k.ty.small).color(k.c.text_muted).truncate().shrink()),
             );
         }
-        if let Some(l) = crate::feed::link_action(s, k, format!("captain-need-link-{}", item.id), item.link.as_deref()) {
-            line = line.hover_group().child(crate::feed::header_actions(format!("captain-need-icons-{}", item.id)).child(l));
+        if let Some(l) = crate::feed::link_action(s, k, format!("agent-need-link-{}", item.id), item.link.as_deref()) {
+            line = line.hover_group().child(crate::feed::header_actions(format!("agent-need-icons-{}", item.id)).child(l));
         }
         if answered {
             line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
@@ -1711,14 +1708,14 @@ fn label(k: &Kit, t: &str) -> El {
 
 /// In progress (before tasks). An item about a crew thread opens it on a click; one with only a web link
 /// opens that in the browser; the rest are plain lines.
-fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
+fn digest_list(s: &App, k: &Kit, agent_id: &str, title: &str, items: &[crate::protocol::DigestItem], color: Color, empty: &str) -> El {
     let mut c = col().gap(6.0).child(label(k, title));
     if items.is_empty() && !empty.is_empty() {
         c = c.child(text(empty.to_string()).font(k.ty.ui).color(k.c.text_faint));
     }
     for item in items {
         let mut line = row()
-            .key(format!("captain-digest-{}", item.id))
+            .key(format!("agent-digest-{}", item.id))
             .w_full()
             .gap(8.0)
             .px(6.0)
@@ -1732,7 +1729,7 @@ fn digest_list(s: &App, k: &Kit, captain_id: &str, title: &str, items: &[crate::
         };
         let (what, hint) = match &target {
             DigestTarget::Thread(tid) => {
-                let name = s.thread_name(captain_id, tid);
+                let name = s.thread_name(agent_id, tid);
                 (format!("Open thread {name}"), name)
             }
             DigestTarget::Link(url) => (format!("Open {url}"), format!("{} ↗", link_host(url))),
@@ -1772,8 +1769,8 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
             state_color(k, &t.state)
         }))
         .child(ui::line(text(t.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
-    if t.role == "captain" {
-        title = title.child(Badge::new("captain").variant(BadgeVariant::Subtle).build(k));
+    if t.role == "agent" {
+        title = title.child(Badge::new("agent").variant(BadgeVariant::Subtle).build(k));
     }
     title = title
         .child(el().grow(1.0))
@@ -1865,7 +1862,7 @@ fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
         }
-        if let Some(files) = crate::artifacts::thread_files(s, k, &t.captain_id, &t.id) {
+        if let Some(files) = crate::artifacts::thread_files(s, k, &t.agent_id, &t.id) {
             meta = meta.child(files.mt(4.0));
         }
     }
@@ -2034,7 +2031,7 @@ mod tests {
         let item: DispatchItem = serde_json::from_value(serde_json::json!({
             "entryId": "e1", "timestamp": "2026-11-24T17:34:01Z", "role": "helm", "customType": "helm-needs-you",
             "text": "Board needs nothing from you now",
-            "details": { "captainId": "c1", "captainName": "Board", "items": [], "added": [], "changed": [] }
+            "details": { "agentId": "c1", "agentName": "Board", "items": [], "added": [], "changed": [] }
         }))
         .unwrap();
         assert!(item_view(&s, k, &item).is_none());
@@ -2072,13 +2069,13 @@ mod tests {
             "c",
             "2026-11-24T17:30:00Z",
             "helm-needs-you",
-            serde_json::json!({ "captainId": "helm", "captainName": "Helm", "items": [{ "id": "m", "text": "Merge?" }] }),
+            serde_json::json!({ "agentId": "helm", "agentName": "Helm", "items": [{ "id": "m", "text": "Merge?" }] }),
         );
         let answer = helm(
             "a",
             "2026-11-24T17:31:00Z",
             "helm-answer",
-            serde_json::json!({ "captainId": "helm", "captainName": "Helm", "itemId": "m", "itemText": "Merge?", "option": "Merge" }),
+            serde_json::json!({ "agentId": "helm", "agentName": "Helm", "itemId": "m", "itemText": "Merge?", "option": "Merge" }),
         );
         let between: DispatchItem =
             serde_json::from_value(serde_json::json!({ "entryId": "u", "timestamp": "2026-11-24T17:30:30Z", "role": "user", "text": "hi" })).unwrap();
@@ -2093,21 +2090,21 @@ mod tests {
     #[test]
     fn split_parts_label_their_lines_and_replies() {
         let routed = |details: serde_json::Value| -> RoutedDetails { serde_json::from_value(details).unwrap() };
-        let first = routed(serde_json::json!({ "text": "fix the wrap.", "captainName": "Board", "step": "address", "delivery": "queue",
+        let first = routed(serde_json::json!({ "text": "fix the wrap.", "agentName": "Board", "step": "address", "delivery": "queue",
             "split": { "index": 1, "count": 2, "message": "@board fix the wrap. @docs note it." } }));
         assert_eq!(route_label(&first), "→ Board · part 1 of 2 · addressed");
-        let moved = routed(serde_json::json!({ "text": "note it.", "captainName": "Ops", "step": "command", "delivery": "steer",
+        let moved = routed(serde_json::json!({ "text": "note it.", "agentName": "Ops", "step": "command", "delivery": "steer",
             "rerouted": true, "reroutedFrom": "Docs", "split": { "index": 2, "count": 2 } }));
         assert_eq!(route_label(&moved), "→ Ops · part 2 of 2 · /to · steer · moved from Docs");
-        let single = routed(serde_json::json!({ "text": "x", "captainName": "Board", "step": "address", "delivery": "queue" }));
+        let single = routed(serde_json::json!({ "text": "x", "agentName": "Board", "step": "address", "delivery": "queue" }));
         assert_eq!(route_label(&single), "→ Board · addressed");
 
         let reply = |details: serde_json::Value| -> ReplyDetails { serde_json::from_value(details).unwrap() };
         assert_eq!(
-            reply_tag(&reply(serde_json::json!({ "captainName": "Docs", "split": { "index": 2, "count": 2, "replied": 1 } }))).as_deref(),
+            reply_tag(&reply(serde_json::json!({ "agentName": "Docs", "split": { "index": 2, "count": 2, "replied": 1 } }))).as_deref(),
             Some("part 2 of 2 · 1 of 2 replied")
         );
-        assert_eq!(reply_tag(&reply(serde_json::json!({ "captainName": "Docs", "catchUp": true }))).as_deref(), Some("while you were away"));
-        assert_eq!(reply_tag(&reply(serde_json::json!({ "captainName": "Docs" }))), None);
+        assert_eq!(reply_tag(&reply(serde_json::json!({ "agentName": "Docs", "catchUp": true }))).as_deref(), Some("while you were away"));
+        assert_eq!(reply_tag(&reply(serde_json::json!({ "agentName": "Docs" }))), None);
     }
 }

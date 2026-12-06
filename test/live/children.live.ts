@@ -5,7 +5,7 @@
  *
  * 1. Git variables: helmd is started with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE pointing at a
  *    decoy repository (as when `helm` runs from a git hook or an editor's terminal). The crew
- *    worktree is still made in the captain's project, and a crew thread's own `git` commands see
+ *    worktree is still made in the agent's project, and a crew thread's own `git` commands see
  *    its worktree, not the decoy, which stays untouched.
  * 2. `helm open` under a terminal: SIGTERM and then SIGHUP sent to `helm open` reach the
  *    interactive Pi, which exits, and the thread goes back to helmd (no hold left, no Pi left).
@@ -59,7 +59,7 @@ describe("children against the real pi, helmd as its own process", () => {
 	let cleanup: () => void;
 	let env: NodeJS.ProcessEnv;
 	let client: HelmClient | undefined;
-	let crew: Thread;
+	let workThread: Thread;
 
 	before(() => {
 		({ home, cleanup } = tempHome("helm-live-ch-"));
@@ -81,7 +81,7 @@ describe("children against the real pi, helmd as its own process", () => {
 		makeRepo(decoy, "decoy.txt");
 		const decoyHead = git(decoy, "rev-parse", "HEAD");
 		const config: HelmConfigFile = {
-			models: { captain: HAIKU, crew: { coding: HAIKU, simple: HAIKU, trivial: HAIKU } },
+			models: { agent: HAIKU, thread: { coding: HAIKU, simple: HAIKU, trivial: HAIKU } },
 			pi: { command: findPi(process.env).path, extraArgs: LEAN },
 			limits: { idleStopSeconds: 600 },
 		};
@@ -94,24 +94,24 @@ describe("children against the real pi, helmd as its own process", () => {
 		};
 		helm(env, "daemon", "start");
 		client = await HelmClient.connect({ socketPath: helmPaths(home, env).socket, hello: { role: "cli" } });
-		const { captain } = await client.request("captain.create", {
+		const { agent } = await client.request("agent.create", {
 			name: "Probe",
 			purpose: "A test captain. Do nothing unless asked.",
 			projectDir: project,
 			thinking: "off",
 		});
 		const started = await client.request("thread.start", {
-			captainId: captain.id,
+			agentId: agent.id,
 			name: "Git probe",
 			kind: "trivial",
 			thinking: "off",
 			task: "Run exactly this one bash command and then reply with its output verbatim, nothing else: git rev-parse --show-toplevel; git branch --show-current; echo GIT_DIR=[$GIT_DIR]",
 		});
-		crew = started.thread;
-		assert.equal(crew.worktree?.repo, realpathSync(project), "helmd's git made the worktree in the project");
+		workThread = started.thread;
+		assert.equal(workThread.worktree?.repo, realpathSync(project), "helmd's git made the worktree in the project");
 		const thread = await waitFor(
 			async () => {
-				const t = (await client!.request("thread.get", { threadId: crew.id })).thread;
+				const t = (await client!.request("thread.get", { threadId: workThread.id })).thread;
 				return t.state !== "running" && t.lastReply ? t : undefined;
 			},
 			120_000,
@@ -119,16 +119,17 @@ describe("children against the real pi, helmd as its own process", () => {
 		);
 		console.log("crew reply:", JSON.stringify(thread.lastReply));
 		assert.ok(
-			thread.lastReply?.includes(realpathSync(crew.worktree!.path)) || thread.lastReply?.includes(crew.worktree!.path),
+			thread.lastReply?.includes(realpathSync(workThread.worktree!.path)) ||
+				thread.lastReply?.includes(workThread.worktree!.path),
 		);
-		assert.ok(thread.lastReply?.includes(crew.worktree!.branch));
+		assert.ok(thread.lastReply?.includes(workThread.worktree!.branch));
 		assert.match(thread.lastReply ?? "", /GIT_DIR=\[\]/u);
 		assert.equal(git(decoy, "rev-parse", "HEAD"), decoyHead);
 		assert.equal(git(decoy, "branch", "--list", "helm/*"), "", "no branch in the decoy");
 		assert.equal(git(decoy, "status", "--porcelain"), "");
-		// Let the captain's report turn finish before the next test holds the thread.
+		// Let the agent's report turn finish before the next test holds the thread.
 		await waitFor(
-			async () => (await client!.request("thread.get", { threadId: captain.threadId })).thread.state !== "running",
+			async () => (await client!.request("thread.get", { threadId: agent.threadId })).thread.state !== "running",
 			120_000,
 			500,
 		);
@@ -136,10 +137,10 @@ describe("children against the real pi, helmd as its own process", () => {
 
 	for (const signal of ["SIGTERM", "SIGHUP"] as const) {
 		it(`helm open passes ${signal} to Pi and gives the thread back`, async () => {
-			assert.ok(client && crew, "the first test ran");
-			// The captain's own thread: idle once its report turn is over (the crew thread may have been
-			// archived or messaged by the captain meanwhile).
-			const target = (await client.request("thread.get", { threadId: `${crew.captainId}-agent` })).thread;
+			assert.ok(client && workThread, "the first test ran");
+			// The agent's own thread: idle once its report turn is over (the crew thread may have been
+			// archived or messaged by the agent meanwhile).
+			const target = (await client.request("thread.get", { threadId: `${workThread.agentId}-agent` })).thread;
 			await waitFor(
 				async () => (await client!.request("thread.get", { threadId: target.id })).thread.state === "idle",
 				60_000,

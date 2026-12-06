@@ -1,16 +1,16 @@
 /**
- * Tasks (docs/design/tasks.md): a captain's units of crew work, with dependencies. A task's thread
+ * Tasks (docs/design/tasks.md): an agent's units of crew work, with dependencies. A task's thread
  * has the task's id; helmd stores four statuses and derives the phase (`taskPhase`).
  *
- * This module holds the rules (validation, cycle check, readiness, the captain's notes) and the
+ * This module holds the rules (validation, cycle check, readiness, the agent's notes) and the
  * `task.*` handlers. `thread.start { taskId }` and `thread.archive` call into it (handlers.ts).
  */
 
 import { mustParseModelRef } from "../../protocol/config.ts";
-import { type AllowedCrewModel, checkCrewChoice, crewChoicesFor } from "../../protocol/crew-models.ts";
+import { type AllowedThreadModel, checkThreadChoice, threadChoicesFor } from "../../protocol/thread-models.ts";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
-import type { Captain, CrewKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "../../protocol/model.ts";
-import { CREW_KINDS, THINKING_LEVELS } from "../../protocol/model.ts";
+import type { Agent, ThreadKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "../../protocol/model.ts";
+import { THREAD_KINDS, THINKING_LEVELS } from "../../protocol/model.ts";
 import {
 	TASK_OUTCOME_MAX,
 	TASK_PLAN_MAX,
@@ -34,8 +34,8 @@ import type { Supervisor } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 import { branchMerged } from "./worktrees.ts";
 
-/** Who changed a task: the captain (its tool results say what became ready) or the user. */
-export type TaskActor = "captain" | "user";
+/** Who changed a task: the agent (its tool results say what became ready) or the user. */
+export type TaskActor = "agent" | "user";
 
 export interface TasksOptions {
 	/** Archive a crew thread, keeping its worktree (the `thread.archive` path). */
@@ -54,10 +54,10 @@ function checkBrief(value: unknown, name: string): string {
 	return value.trim();
 }
 
-function checkKind(value: unknown, name: string): CrewKind {
-	if (typeof value !== "string" || !CREW_KINDS.includes(value as CrewKind))
-		throw invalidParams(`${name} must be one of ${CREW_KINDS.join(", ")}`);
-	return value as CrewKind;
+function checkKind(value: unknown, name: string): ThreadKind {
+	if (typeof value !== "string" || !THREAD_KINDS.includes(value as ThreadKind))
+		throw invalidParams(`${name} must be one of ${THREAD_KINDS.join(", ")}`);
+	return value as ThreadKind;
 }
 
 function checkTaskModel(value: unknown, name: string): ModelRef {
@@ -81,19 +81,19 @@ function checkTaskThinking(value: unknown, name: string): ThinkingLevel {
 }
 
 /**
- * Check a task's model and thinking against the captain's allowlist. The thinking cap applies to
+ * Check a task's model and thinking against the agent's allowlist. The thinking cap applies to
  * the task's model, else to the model of its kind (coding by default).
  */
 function checkTaskEffort(
-	choices: readonly AllowedCrewModel[],
-	captain: Captain,
+	choices: readonly AllowedThreadModel[],
+	agent: Agent,
 	task: Pick<Task, "kind" | "model" | "thinking">,
 	where: string,
 ): void {
 	if (task.model === undefined && task.thinking === undefined) return;
-	const model = task.model ?? captain.crewModels[task.kind ?? "coding"];
+	const model = task.model ?? agent.threadModels[task.kind ?? "coding"];
 	try {
-		checkCrewChoice(choices, model, task.thinking, `${where}model`);
+		checkThreadChoice(choices, model, task.thinking, `${where}model`);
 	} catch (error) {
 		throw invalidParams((error as Error).message);
 	}
@@ -162,7 +162,7 @@ export class Tasks {
 			waitingOn: task.status === "pending" ? waitingOn(task, this.lookup) : [],
 			dependents: this.dependents(task).map((t) => t.id),
 		};
-		if (thread && thread.role === "crew") {
+		if (thread && thread.role === "thread") {
 			info.thread = { state: thread.state };
 			if (thread.worktree) info.thread.branch = thread.worktree.branch;
 			if (thread.needs) info.thread.needs = thread.needs;
@@ -174,50 +174,50 @@ export class Tasks {
 
 	/** Tasks that list `task` in their `blockedBy`. */
 	dependents(task: Task): Task[] {
-		return this.store.listTasks({ captainId: task.captainId }).filter((t) => t.blockedBy.includes(task.id));
+		return this.store.listTasks({ agentId: task.agentId }).filter((t) => t.blockedBy.includes(task.id));
 	}
 
-	list(captainId: string | undefined, includeDone: boolean): TaskInfo[] {
-		const captains = captainId ? [captainId] : this.store.listCaptains().map((c) => c.id);
-		return captains.flatMap((id) =>
+	list(agentId: string | undefined, includeDone: boolean): TaskInfo[] {
+		const agents = agentId ? [agentId] : this.store.listAgents().map((c) => c.id);
+		return agents.flatMap((id) =>
 			this.store
-				.listTasks({ captainId: id })
+				.listTasks({ agentId: id })
 				.filter((t) => includeDone || (t.status !== "done" && t.status !== "cancelled"))
 				.map((t) => this.info(t)),
 		);
 	}
 
-	/** Ids of a captain's pending tasks with nothing to wait on. */
-	private readyIds(captainId: string): Set<string> {
+	/** Ids of an agent's pending tasks with nothing to wait on. */
+	private readyIds(agentId: string): Set<string> {
 		return new Set(
 			this.store
-				.listTasks({ captainId })
+				.listTasks({ agentId })
 				.filter((t) => t.status === "pending" && waitingOn(t, this.lookup).length === 0)
 				.map((t) => t.id),
 		);
 	}
 
 	/** Run `change`, then return the tasks it made ready (in creation order). */
-	private async readyAfter<T>(captainId: string, change: () => Promise<T> | T): Promise<{ value: T; ready: string[] }> {
-		const before = this.readyIds(captainId);
+	private async readyAfter<T>(agentId: string, change: () => Promise<T> | T): Promise<{ value: T; ready: string[] }> {
+		const before = this.readyIds(agentId);
 		const value = await change();
-		const ready = [...this.readyIds(captainId)].filter((id) => !before.has(id));
+		const ready = [...this.readyIds(agentId)].filter((id) => !before.has(id));
 		return { value, ready };
 	}
 
 	// ------------------------------------------------------------ validation
 
-	private ownTask(captain: Captain, id: string, where: string): Task {
+	private ownTask(agent: Agent, id: string, where: string): Task {
 		const task = this.store.getTask(id);
 		if (!task) throw notFound(`task ${id} (${where})`);
-		if (task.captainId !== captain.id) throw invalidParams(`${where}: task ${id} belongs to another captain`);
+		if (task.agentId !== agent.id) throw invalidParams(`${where}: task ${id} belongs to another captain`);
 		return task;
 	}
 
-	/** Throw when the captain's tasks plus `extra` edges (task → blockers) have a cycle. */
-	private checkAcyclic(captainId: string, extra: ReadonlyMap<string, readonly string[]>): void {
+	/** Throw when the agent's tasks plus `extra` edges (task → blockers) have a cycle. */
+	private checkAcyclic(agentId: string, extra: ReadonlyMap<string, readonly string[]>): void {
 		const edges = new Map<string, readonly string[]>();
-		for (const t of this.store.listTasks({ captainId })) edges.set(t.id, t.blockedBy);
+		for (const t of this.store.listTasks({ agentId })) edges.set(t.id, t.blockedBy);
 		for (const [id, deps] of extra) edges.set(id, deps);
 		const cycle = findCycle(edges);
 		if (cycle) throw invalidParams(`dependency cycle: ${cycle.join(" → ")}`);
@@ -225,18 +225,18 @@ export class Tasks {
 
 	// ------------------------------------------------------------ changes
 
-	private publish(captainId: string, tasks: Task[], ready: string[]): void {
+	private publish(agentId: string, tasks: Task[], ready: string[]): void {
 		if (tasks.length === 0) return;
-		this.ctx.publish({ type: "task.changed", captainId, tasks, ...(ready.length > 0 ? { ready } : {}) });
+		this.ctx.publish({ type: "task.changed", agentId, tasks, ...(ready.length > 0 ? { ready } : {}) });
 	}
 
-	/** Tell the captain (as a batched `[helm] Tasks` report) about a change it did not make. */
-	private tellCaptain(captainId: string, lines: string[]): void {
-		const captain = this.store.getCaptain(captainId);
-		if (!captain || captain.state === "archived" || lines.length === 0) return;
-		this.sup.addReport(captainId, {
+	/** Tell the agent (as a batched `[helm] Tasks` report) about a change it did not make. */
+	private tellAgent(agentId: string, lines: string[]): void {
+		const agent = this.store.getAgent(agentId);
+		if (!agent || agent.state === "archived" || lines.length === 0) return;
+		this.sup.addReport(agentId, {
 			kind: "tasks",
-			threadId: captain.threadId,
+			threadId: agent.threadId,
 			name: "tasks",
 			state: "idle",
 			text: lines.join("\n"),
@@ -250,40 +250,40 @@ export class Tasks {
 		return [`Now ready: ${list}. Start them with crew_start taskId when you choose.`];
 	}
 
-	/** After a change by `by`: publish it, and tell the captain what became ready unless it made the change. */
-	private changed(captainId: string, tasks: Task[], ready: string[], by: TaskActor, note?: string): void {
-		this.publish(captainId, tasks, ready);
-		if (by === "captain") return;
-		this.tellCaptain(captainId, [...(note ? [note] : []), ...this.readyLines(ready)]);
+	/** After a change by `by`: publish it, and tell the agent what became ready unless it made the change. */
+	private changed(agentId: string, tasks: Task[], ready: string[], by: TaskActor, note?: string): void {
+		this.publish(agentId, tasks, ready);
+		if (by === "agent") return;
+		this.tellAgent(agentId, [...(note ? [note] : []), ...this.readyLines(ready)]);
 	}
 
 	/** `task.plan`: validate the whole plan (ids, keys, cycles), then write every task. */
-	async plan(captain: Captain, items: TaskPlanItem[], by: TaskActor): Promise<TaskPlanResult> {
-		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
+	async plan(agent: Agent, items: TaskPlanItem[], by: TaskActor): Promise<TaskPlanResult> {
+		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
 		if (!Array.isArray(items) || items.length === 0) throw invalidParams("tasks must be a non-empty list");
 		if (items.length > TASK_PLAN_MAX) throw invalidParams(`at most ${TASK_PLAN_MAX} tasks per plan`);
 		// Ids first, so keys resolve. allocateTaskId looks at stored tasks, so count on from it.
-		const first = Number(this.store.allocateTaskId(captain.id).slice(captain.id.length + 1));
+		const first = Number(this.store.allocateTaskId(agent.id).slice(agent.id.length + 1));
 		const keys: Record<string, string> = {};
 		items.forEach((item, i) => {
 			if (typeof item !== "object" || item === null) throw invalidParams(`tasks[${i}] must be an object`);
 			if (item.key === undefined) return;
 			if (typeof item.key !== "string" || !item.key.trim()) throw invalidParams(`tasks[${i}].key must be a string`);
 			if (keys[item.key] !== undefined) throw invalidParams(`tasks[${i}].key "${item.key}" is used twice`);
-			keys[item.key] = `${captain.id}-${first + i}`;
+			keys[item.key] = `${agent.id}-${first + i}`;
 		});
 		const resolve = (ref: string, where: string): string => {
 			const id = keys[ref] ?? ref;
-			if (keys[ref] === undefined) this.ownTask(captain, id, where);
+			if (keys[ref] === undefined) this.ownTask(agent, id, where);
 			return id;
 		};
 		const now = new Date().toISOString();
-		const choices = crewChoicesFor(captain, this.ctx.config());
+		const choices = threadChoicesFor(agent, this.ctx.config());
 		const tasks: Task[] = items.map((item, i) => {
-			const id = `${captain.id}-${first + i}`;
+			const id = `${agent.id}-${first + i}`;
 			const task: Task = {
 				id,
-				captainId: captain.id,
+				agentId: agent.id,
 				title: oneLine(item.title, `tasks[${i}].title`, TASK_TITLE_MAX),
 				brief: checkBrief(item.brief, `tasks[${i}].brief`),
 				status: "pending",
@@ -298,7 +298,7 @@ export class Tasks {
 			if (item.kind !== undefined) task.kind = checkKind(item.kind, `tasks[${i}].kind`);
 			if (item.model !== undefined) task.model = checkTaskModel(item.model, `tasks[${i}].model`);
 			if (item.thinking !== undefined) task.thinking = checkTaskThinking(item.thinking, `tasks[${i}].thinking`);
-			checkTaskEffort(choices, captain, task, `tasks[${i}]: `);
+			checkTaskEffort(choices, agent, task, `tasks[${i}]: `);
 			if (item.parent !== undefined) {
 				if (typeof item.parent !== "string") throw invalidParams(`tasks[${i}].parent must be a task id or key`);
 				task.parent = resolve(item.parent, `tasks[${i}].parent`);
@@ -306,17 +306,17 @@ export class Tasks {
 			}
 			return task;
 		});
-		this.checkAcyclic(captain.id, new Map(tasks.map((t) => [t.id, t.blockedBy])));
-		const { ready } = await this.readyAfter(captain.id, () => {
+		this.checkAcyclic(agent.id, new Map(tasks.map((t) => [t.id, t.blockedBy])));
+		const { ready } = await this.readyAfter(agent.id, () => {
 			for (const task of tasks) this.store.saveTask(task);
 		});
-		this.changed(captain.id, tasks, ready, by === "captain" ? "captain" : "user");
+		this.changed(agent.id, tasks, ready, by === "agent" ? "agent" : "user");
 		return { tasks, ready, keys };
 	}
 
 	/** `task.update`: edit fields and dependencies, or set the status (done, cancelled, pending). */
-	async update(captain: Captain, params: TaskUpdateParams, by: TaskActor): Promise<TaskUpdateResult> {
-		const task = this.ownTask(captain, String(params.taskId ?? ""), "taskId");
+	async update(agent: Agent, params: TaskUpdateParams, by: TaskActor): Promise<TaskUpdateResult> {
+		const task = this.ownTask(agent, String(params.taskId ?? ""), "taskId");
 		const patch: Partial<Task> = {};
 		if (params.title !== undefined) patch.title = oneLine(params.title, "title", TASK_TITLE_MAX);
 		if (params.brief !== undefined) patch.brief = checkBrief(params.brief, "brief");
@@ -327,11 +327,11 @@ export class Tasks {
 		else if (params.thinking !== undefined) patch.thinking = checkTaskThinking(params.thinking, "thinking");
 		// Only a new choice is checked (clearing one is always fine).
 		if (params.model || params.thinking)
-			checkTaskEffort(crewChoicesFor(captain, this.ctx.config()), captain, { ...task, ...patch }, "");
+			checkTaskEffort(threadChoicesFor(agent, this.ctx.config()), agent, { ...task, ...patch }, "");
 		if (params.parent !== undefined) {
 			if (params.parent === null) patch.parent = undefined;
 			else {
-				const parent = this.ownTask(captain, String(params.parent), "parent");
+				const parent = this.ownTask(agent, String(params.parent), "parent");
 				if (parent.id === task.id) throw invalidParams("a task cannot be its own parent");
 				patch.parent = parent.id;
 			}
@@ -340,11 +340,11 @@ export class Tasks {
 		const add = checkIdList(params.addBlockedBy, "addBlockedBy");
 		const remove = new Set(checkIdList(params.removeBlockedBy, "removeBlockedBy"));
 		if (add.length > 0 || remove.size > 0) {
-			for (const id of add) this.ownTask(captain, id, "addBlockedBy");
+			for (const id of add) this.ownTask(agent, id, "addBlockedBy");
 			if (add.includes(task.id)) throw invalidParams("a task cannot depend on itself");
 			const blockedBy = [...task.blockedBy.filter((id) => !remove.has(id)), ...add.filter((id) => !remove.has(id))];
 			patch.blockedBy = [...new Set(blockedBy)];
-			this.checkAcyclic(captain.id, new Map([[task.id, patch.blockedBy]]));
+			this.checkAcyclic(agent.id, new Map([[task.id, patch.blockedBy]]));
 		}
 		let note: string | undefined;
 		if (params.status !== undefined) {
@@ -354,7 +354,7 @@ export class Tasks {
 		}
 		const thread = this.store.getThread(task.id);
 		const archive = (patch.status === "done" || patch.status === "cancelled") && thread && thread.state !== "archived";
-		const { value: updated, ready } = await this.readyAfter(captain.id, async () => {
+		const { value: updated, ready } = await this.readyAfter(agent.id, async () => {
 			const next = this.store.updateTask(task.id, patch);
 			if (archive) {
 				try {
@@ -366,11 +366,11 @@ export class Tasks {
 			}
 			return next;
 		});
-		this.changed(captain.id, [updated], ready, by, note);
+		this.changed(agent.id, [updated], ready, by, note);
 		return { task: updated, ready };
 	}
 
-	/** Fill `patch` for a status change; returns a note for the captain when the user made it. */
+	/** Fill `patch` for a status change; returns a note for the agent when the user made it. */
 	private statusPatch(task: Task, status: TaskStatus, patch: Partial<Task>, by: TaskActor): string | undefined {
 		const now = new Date().toISOString();
 		const thread = this.store.getThread(task.id);
@@ -388,7 +388,7 @@ export class Tasks {
 		if (task.status === status) return undefined;
 		patch.status = status;
 		patch.endedAt = now;
-		if (thread?.role === "crew" && status !== "active") patch.run = taskRunOf(thread, status, now);
+		if (thread?.role === "thread" && status !== "active") patch.run = taskRunOf(thread, status, now);
 		if (by !== "user") return undefined;
 		if (status === "done") return `The user marked ${task.id} "${task.title}" done.`;
 		const waiting = this.dependents(task).filter((t) => t.status === "pending");
@@ -403,12 +403,12 @@ export class Tasks {
 
 	/**
 	 * Check that `taskId` may start now (thread.start { taskId }). Returns the task. Refused: another
-	 * captain's, not pending, already has a thread, or blocked without `force`.
+	 * agent's, not pending, already has a thread, or blocked without `force`.
 	 */
-	checkStart(captain: Captain, taskId: string, force: boolean): Task {
+	checkStart(agent: Agent, taskId: string, force: boolean): Task {
 		const task = this.store.getTask(taskId);
 		if (!task) throw notFound(`task ${taskId}`);
-		if (task.captainId !== captain.id) throw forbidden(`task ${taskId} belongs to another captain`);
+		if (task.agentId !== agent.id) throw forbidden(`task ${taskId} belongs to another captain`);
 		if (this.store.getThread(taskId) || task.status === "active")
 			throw invalidState(`task ${taskId} already has a thread; talk to it with crew_send`);
 		if (task.status !== "pending")
@@ -454,7 +454,7 @@ export class Tasks {
 		} else {
 			task = {
 				id: thread.id,
-				captainId: thread.captainId,
+				agentId: thread.agentId,
 				title: oneLine(thread.name, "name", TASK_TITLE_MAX),
 				brief: thread.task ?? "",
 				status: "active",
@@ -467,21 +467,21 @@ export class Tasks {
 			if (thread.kind) task.kind = thread.kind;
 			this.store.saveTask(task);
 		}
-		this.publish(thread.captainId, [task], []);
-		if (by === "user" && existing) this.tellCaptain(thread.captainId, [`The user started ${task.id} "${task.title}".`]);
+		this.publish(thread.agentId, [task], []);
+		if (by === "user" && existing) this.tellAgent(thread.agentId, [`The user started ${task.id} "${task.title}".`]);
 		return task;
 	}
 
-	/** A crew thread was archived: its active task is done (crew_archive is how a captain accepts work). */
+	/** A crew thread was archived: its active task is done (crew_archive is how an agent accepts work). */
 	async archived(thread: Thread, by: TaskActor): Promise<void> {
 		const task = this.store.getTask(thread.id);
 		if (task?.status !== "active") return;
 		const endedAt = new Date().toISOString();
-		const { value: updated, ready } = await this.readyAfter(thread.captainId, () =>
+		const { value: updated, ready } = await this.readyAfter(thread.agentId, () =>
 			this.store.updateTask(task.id, { status: "done", endedAt, run: taskRunOf(thread, "done", endedAt) }),
 		);
 		this.changed(
-			thread.captainId,
+			thread.agentId,
 			[updated],
 			ready,
 			by,
@@ -507,41 +507,41 @@ export function registerTaskHandlers(ctx: DaemonContext, tasks: Tasks): void {
 	const reg = ctx.handlers;
 	const store = ctx.store;
 
-	const actor = (h: HandlerContext): TaskActor => (h.conn.role === "captain" ? "captain" : "user");
+	const actor = (h: HandlerContext): TaskActor => (h.conn.role === "agent" ? "agent" : "user");
 
-	const captainFor = (h: HandlerContext, captainId: string | undefined): Captain => {
-		if (h.conn.role === "captain") {
-			if (captainId !== undefined && captainId !== h.conn.captainId)
+	const agentFor = (h: HandlerContext, agentId: string | undefined): Agent => {
+		if (h.conn.role === "agent") {
+			if (agentId !== undefined && agentId !== h.conn.agentId)
 				throw forbidden("a captain may only touch its own tasks");
-			captainId = h.conn.captainId;
+			agentId = h.conn.agentId;
 		}
-		if (h.conn.role === "crew") throw forbidden("crew threads may not touch tasks");
-		if (!captainId) throw invalidParams("captainId is required");
-		const captain = store.getCaptain(captainId);
-		if (!captain) throw notFound(`captain ${captainId}`);
-		return captain;
+		if (h.conn.role === "thread") throw forbidden("crew threads may not touch tasks");
+		if (!agentId) throw invalidParams("agentId is required");
+		const agent = store.getAgent(agentId);
+		if (!agent) throw notFound(`captain ${agentId}`);
+		return agent;
 	};
 
 	const scopedTask = (h: HandlerContext, taskId: unknown): Task => {
 		if (typeof taskId !== "string" || !taskId) throw invalidParams("taskId is required");
 		const task = store.getTask(taskId);
 		if (!task) throw notFound(`task ${taskId}`);
-		if (h.conn.role === "captain" && task.captainId !== h.conn.captainId)
+		if (h.conn.role === "agent" && task.agentId !== h.conn.agentId)
 			throw forbidden("a captain may only touch its own tasks");
 		return task;
 	};
 
-	reg.register("task.plan", (params, h) => tasks.plan(captainFor(h, params.captainId), params.tasks, actor(h)));
+	reg.register("task.plan", (params, h) => tasks.plan(agentFor(h, params.agentId), params.tasks, actor(h)));
 
 	reg.register("task.update", (params, h) => {
 		const task = scopedTask(h, params.taskId);
-		return tasks.update(captainFor(h, task.captainId), params, actor(h));
+		return tasks.update(agentFor(h, task.agentId), params, actor(h));
 	});
 
 	reg.register("task.list", (params, h) => {
-		const captainId =
-			h.conn.role === "captain" || params.captainId !== undefined ? captainFor(h, params.captainId).id : undefined;
-		return { tasks: tasks.list(captainId, params.includeDone === true) };
+		const agentId =
+			h.conn.role === "agent" || params.agentId !== undefined ? agentFor(h, params.agentId).id : undefined;
+		return { tasks: tasks.list(agentId, params.includeDone === true) };
 	});
 
 	reg.register("task.get", (params, h) => ({ task: tasks.info(scopedTask(h, params.taskId)) }));

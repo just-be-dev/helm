@@ -47,7 +47,7 @@ fn type_text(rt: &mut Runtime<App>, t: &str) {
 }
 
 fn ids() -> (Vec<String>, Vec<String>) {
-    (vec!["board".into(), "docs".into()], vec!["board-captain".into(), "board-3".into()])
+    (vec!["board".into(), "docs".into()], vec!["board-agent".into(), "board-3".into()])
 }
 
 fn target(kind: &str) -> Target {
@@ -58,7 +58,7 @@ fn target(kind: &str) -> Target {
 fn shortcut_toggles_and_is_not_select_all() {
     assert!(is_toggle(&toggle()));
     assert!(!is_toggle(&KeyEvent { key: Key::Command('a'), mods: Mods { cmd: true, ..Default::default() } }), "⌘A stays select-all");
-    let mut rt = app(crate::sample::captain);
+    let mut rt = app(crate::sample::agent);
     rt.key(toggle());
     settle(&mut rt);
     assert!(rt.state.markup.on && rt.find("markup-bar").is_some(), "⇧⌘A enters, with the bar");
@@ -69,7 +69,7 @@ fn shortcut_toggles_and_is_not_select_all() {
 
 #[test]
 fn meaningful_keys() {
-    for k in ["composer-send", "nav-board", "feed-e1", "captain-digest-0"] {
+    for k in ["composer-send", "nav-board", "feed-e1", "agent-digest-0"] {
         assert!(meaningful(k), "{k}");
     }
     for k in ["", "#3", "label", "kit-root", "markup-pin-1", "d12", "icon"] {
@@ -78,11 +78,11 @@ fn meaningful_keys() {
 }
 
 #[test]
-fn ids_name_threads_before_their_captain() {
+fn ids_name_threads_before_their_agent() {
     let (c, t) = ids();
     let chain = vec!["main-pane".to_string(), "thread-board-3".to_string()];
-    assert_eq!(ids_in(&chain, &c, &t), vec!["thread board-3".to_string(), "captain board".to_string()]);
-    assert_eq!(ids_in(&["nav-docs".to_string()], &c, &t), vec!["captain docs".to_string()]);
+    assert_eq!(ids_in(&chain, &c, &t), vec!["thread board-3".to_string(), "agent board".to_string()]);
+    assert_eq!(ids_in(&["nav-docs".to_string()], &c, &t), vec!["agent docs".to_string()]);
     assert!(ids_in(&["composer-send".to_string()], &c, &t).is_empty(), "no false hit on unrelated keys");
     assert!(ids_in(&["boardwalk".to_string()], &c, &t).is_empty(), "a prefix is not a mention");
 }
@@ -118,7 +118,7 @@ fn message_numbers_each_annotation_with_its_context() {
 
 #[test]
 fn pick_climbs_to_the_part_of_the_ui() {
-    let rt = app(crate::sample::captain);
+    let rt = app(crate::sample::agent);
     let (c, t) = ids();
     let elements = rt.elements();
     let (x, y) = rt.find("composer-send").expect("the send button");
@@ -129,14 +129,14 @@ fn pick_climbs_to_the_part_of_the_ui() {
     let (x, y) = rt.find("nav-board").expect("the sidebar row");
     let p = pick(&elements, x, y, &c, &t).expect("the row");
     assert_eq!(p.area, "sidebar", "{p:?}");
-    assert!(p.ids.contains(&"captain board".to_string()), "{p:?}");
+    assert!(p.ids.contains(&"agent board".to_string()), "{p:?}");
     assert!(p.text.contains("Board"), "{p:?}");
     assert_eq!(p.text.matches("Board").count(), 1, "the row's label and its lines are not repeated: {p:?}");
 }
 
 #[test]
 fn two_annotations_then_send_without_helmd() {
-    let mut rt = app(crate::sample::captain);
+    let mut rt = app(crate::sample::agent);
     rt.key(toggle());
     settle(&mut rt);
 
@@ -152,7 +152,7 @@ fn two_annotations_then_send_without_helmd() {
     settle(&mut rt);
     assert_eq!(rt.state.markup.marks.len(), 1);
     assert_eq!(rt.state.markup.marks[0].note, "Send button is too faint");
-    assert!(rt.state.markup.marks[0].view.starts_with("captain"), "{:?}", rt.state.markup.marks[0].view);
+    assert!(rt.state.markup.marks[0].view.starts_with("agent"), "{:?}", rt.state.markup.marks[0].view);
     // One note and picking stops: no catcher, no hover; the bar stays with Send and Add another.
     let m = &rt.state.markup;
     assert!(m.on && !m.picking && m.editing.is_none() && m.hover.is_none(), "picking stops after a note");
@@ -217,7 +217,7 @@ fn two_annotations_then_send_without_helmd() {
 
 #[test]
 fn one_note_sends_with_cmd_enter_without_picking() {
-    let mut rt = app(crate::sample::captain);
+    let mut rt = app(crate::sample::agent);
     rt.key(toggle());
     settle(&mut rt);
     let (x, y) = rt.find("composer-send").expect("send button");
@@ -235,7 +235,7 @@ fn one_note_sends_with_cmd_enter_without_picking() {
 
 #[test]
 fn discard_asks_first() {
-    let mut rt = app(crate::sample::captain);
+    let mut rt = app(crate::sample::agent);
     rt.key(toggle());
     settle(&mut rt);
     let (x, y) = rt.find("composer-send").expect("send button");
@@ -254,7 +254,7 @@ fn discard_asks_first() {
 
 #[test]
 fn the_app_is_used_between_annotations() {
-    let mut rt = app(crate::sample::long_captain);
+    let mut rt = app(crate::sample::long_agent);
     rt.key(toggle());
     settle(&mut rt);
     assert!(rt.state.markup.picking && rt.find("markup-catcher").is_some());
@@ -399,7 +399,7 @@ fn window_pixels_become_straight_rgba() {
 
 #[test]
 fn toolbar_pen_toggles_the_mode() {
-    for scene in [crate::sample::captain as fn(&mut App), crate::sample::dispatch, crate::sample::settings] {
+    for scene in [crate::sample::agent as fn(&mut App), crate::sample::dispatch, crate::sample::settings] {
         let mut rt = app(scene);
         assert!(rt.find("toolbar-annotate").is_some(), "every view has the pen");
         press_key(&mut rt, "toolbar-annotate");
@@ -407,8 +407,8 @@ fn toolbar_pen_toggles_the_mode() {
     }
 }
 
-fn captain_of(id: &str, alias: Option<&str>, dir: Option<&str>, state: &str) -> crate::protocol::Captain {
-    crate::protocol::Captain {
+fn agent_of(id: &str, alias: Option<&str>, dir: Option<&str>, state: &str) -> crate::protocol::Agent {
+    crate::protocol::Agent {
         id: id.into(),
         name: id.into(),
         alias: alias.map(Into::into),
@@ -419,35 +419,35 @@ fn captain_of(id: &str, alias: Option<&str>, dir: Option<&str>, state: &str) -> 
 }
 
 #[test]
-fn the_helm_captain_is_found_by_handle_or_checkout() {
+fn the_helm_agent_is_found_by_handle_or_checkout() {
     let checkout = |d: &str| d == "~/Code/helm";
-    let list = [captain_of("ops", None, Some("~/Code/helm"), "active"), captain_of("tools", Some("Helm"), None, "active")];
-    assert_eq!(captain::find(&list, checkout).map(|c| c.id.as_str()), Some("tools"), "id or alias first");
-    assert_eq!(captain::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a captain in a Helm checkout");
-    let archived = [captain_of("helm", None, None, "archived"), captain_of("docs", None, Some("~/Code/docs"), "active")];
-    assert!(captain::find(&archived, checkout).is_none(), "archived ones and other projects do not count");
-    let named = [captain_of("helm-2", None, None, "active")];
-    let named = [crate::protocol::Captain { name: "helm".into(), ..named[0].clone() }];
-    assert_eq!(captain::find(&named, checkout).map(|c| c.id.as_str()), Some("helm-2"), "else one named Helm");
-    // helmd refuses a name another captain (archived too) has as its name, alias or id.
-    assert_eq!(captain::free_name(&[]), "Helm");
-    assert_eq!(captain::free_name(&archived), "Helm 2");
-    let both = [captain_of("helm", None, None, "archived"), captain_of("x", Some("helm-2"), None, "active")];
-    assert_eq!(captain::free_name(&both), "Helm 3");
+    let list = [agent_of("ops", None, Some("~/Code/helm"), "active"), agent_of("tools", Some("Helm"), None, "active")];
+    assert_eq!(agent::find(&list, checkout).map(|c| c.id.as_str()), Some("tools"), "id or alias first");
+    assert_eq!(agent::find(&list[..1], checkout).map(|c| c.id.as_str()), Some("ops"), "else a captain in a Helm checkout");
+    let archived = [agent_of("helm", None, None, "archived"), agent_of("docs", None, Some("~/Code/docs"), "active")];
+    assert!(agent::find(&archived, checkout).is_none(), "archived ones and other projects do not count");
+    let named = [agent_of("helm-2", None, None, "active")];
+    let named = [crate::protocol::Agent { name: "helm".into(), ..named[0].clone() }];
+    assert_eq!(agent::find(&named, checkout).map(|c| c.id.as_str()), Some("helm-2"), "else one named Helm");
+    // helmd refuses a name another agent (archived too) has as its name, alias or id.
+    assert_eq!(agent::free_name(&[]), "Helm");
+    assert_eq!(agent::free_name(&archived), "Helm 2");
+    let both = [agent_of("helm", None, None, "archived"), agent_of("x", Some("helm-2"), None, "active")];
+    assert_eq!(agent::free_name(&both), "Helm 3");
 
     for url in ["https://github.com/just-be-dev/helm.git", "git@github.com:just-be-dev/helm.git", "https://github.com/Just-Be-Dev/helm/"] {
-        assert!(captain::is_helm_remote(&format!("[remote \"origin\"]\n\turl = {url}\n")), "{url}");
+        assert!(agent::is_helm_remote(&format!("[remote \"origin\"]\n\turl = {url}\n")), "{url}");
     }
-    assert!(!captain::is_helm_remote("[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helmet\n"));
+    assert!(!agent::is_helm_remote("[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helmet\n"));
 
-    let params = captain::create_params("Helm", Some("/Users/me/Code/helm"));
+    let params = agent::create_params("Helm", Some("/Users/me/Code/helm"));
     assert_eq!(params["name"], "Helm");
     assert_eq!(params["projectDir"], "/Users/me/Code/helm");
     let purpose = params["purpose"].as_str().unwrap();
     for part in ["https://github.com/just-be-dev/helm", "clone it", "~/Code/helm", "pull request upstream", "never push"] {
         assert!(purpose.contains(part), "{part}: {purpose}");
     }
-    assert!(captain::create_params("Helm", None).get("projectDir").is_none(), "no checkout: the captain clones it");
+    assert!(agent::create_params("Helm", None).get("projectDir").is_none(), "no checkout: the captain clones it");
 }
 
 /// Two annotations with their screenshot, ready to send.
@@ -469,15 +469,15 @@ fn reply(rt: &mut Runtime<App>, result: serde_json::Value) -> (String, serde_jso
 }
 
 #[test]
-fn a_user_without_a_helm_captain_gets_one() {
+fn a_user_without_a_helm_agent_gets_one() {
     let mut rt = app(crate::sample::dispatch);
     rt.state.calls.borrow_mut().clear();
     ready(&mut rt);
-    let others = json!({ "captains": [{ "captain": { "id": "docs", "name": "Docs", "state": "active" }, "digest": {} }] });
-    assert_eq!(reply(&mut rt, others).0, "captain.list");
-    let (method, params) = reply(&mut rt, json!({ "captain": { "id": "helm", "name": "Helm" } }));
-    assert_eq!((method.as_str(), params["name"].as_str()), ("captain.create", Some("Helm")));
-    assert_eq!(params["purpose"].as_str(), Some(captain::purpose().as_str()));
+    let others = json!({ "agents": [{ "agent": { "id": "docs", "name": "Docs", "state": "active" }, "digest": {} }] });
+    assert_eq!(reply(&mut rt, others).0, "agent.list");
+    let (method, params) = reply(&mut rt, json!({ "agent": { "id": "helm", "name": "Helm" } }));
+    assert_eq!((method.as_str(), params["name"].as_str()), ("agent.create", Some("Helm")));
+    assert_eq!(params["purpose"].as_str(), Some(agent::purpose().as_str()));
     // Creating refreshes the roster, then sends.
     let calls: Vec<String> = rt.state.calls.borrow().iter().map(|c| c.0.clone()).collect();
     let at = calls.iter().position(|m| m == "dispatch.send").expect("sent after creating");
@@ -490,14 +490,14 @@ fn a_user_without_a_helm_captain_gets_one() {
 }
 
 #[test]
-fn an_existing_helm_captain_only_gets_the_message() {
+fn an_existing_helm_agent_only_gets_the_message() {
     let mut rt = app(crate::sample::dispatch);
     rt.state.calls.borrow_mut().clear();
     ready(&mut rt);
-    let list = json!({ "captains": [{ "captain": { "id": "tools", "name": "Tools", "alias": "helm", "state": "active" }, "digest": {} }] });
+    let list = json!({ "agents": [{ "agent": { "id": "tools", "name": "Tools", "alias": "helm", "state": "active" }, "digest": {} }] });
     reply(&mut rt, list);
     let (method, params) = reply(&mut rt, json!({}));
-    assert_eq!(method, "dispatch.send", "no captain.create");
+    assert_eq!(method, "dispatch.send", "no agent.create");
     assert!(params["text"].as_str().unwrap().starts_with("/to tools "), "{params}");
     assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Sent 2 annotations to Helm"));
 }

@@ -1,17 +1,13 @@
 /**
- * Tools of the Dispatch model, used only on escalation: route a message, manage captains, read
+ * Tools of the Dispatch model, used only on escalation: route a message, manage agents, read
  * status, digests, and threads. All of them call helmd; none touches the project.
  */
 
 import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-	type CaptainSettingsInput,
-	captainSettingsPatch,
-	describeCaptainSettings,
-} from "../../protocol/captain-settings.ts";
+import { type AgentSettingsInput, agentSettingsPatch, describeAgentSettings } from "../../protocol/agent-settings.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
-import type { CaptainCreateParams, CaptainCreateResult, CaptainUpdateParams } from "../../protocol/methods.ts";
+import type { AgentCreateParams, AgentCreateResult, AgentUpdateParams } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
 import type { Dispatch, SplitPartRequest } from "./dispatch.ts";
 import type { UserMessageRecord } from "./state.ts";
@@ -87,7 +83,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			"Use helm_route only when one captain clearly fits; otherwise ask the user which captain they mean.",
 		],
 		parameters: Type.Object({
-			captain: Type.String({ description: "Captain id, alias, or name" }),
+			agent: Type.String({ description: "Captain id, alias, or name" }),
 			message: Type.Optional(Type.String({ description: "Text to send. Default: the escalated user message." })),
 			messageId: Type.Optional(
 				Type.String({
@@ -102,14 +98,14 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		}),
 		async execute(_id, params) {
 			try {
-				const target = await dispatch.resolveCaptain(params.captain);
+				const target = await dispatch.resolveAgent(params.agent);
 				if (!target.ok) return fail(target.error);
 				const picked = pickEscalation(dispatch, params.messageId);
 				if (!picked.ok) return fail(picked.error);
 				const escalation = picked.escalation;
 				if (escalation?.routedTo) {
 					return fail(
-						`message ${escalation.messageId} was already sent to ${dispatch.state.captainName(escalation.routedTo)}; not sending it twice`,
+						`message ${escalation.messageId} was already sent to ${dispatch.state.agentName(escalation.routedTo)}; not sending it twice`,
 					);
 				}
 				// `message` may rephrase the request; it still answers (and closes) the same escalation.
@@ -118,8 +114,8 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				if (!text && !escalation?.images?.length) return fail("no message to send: pass `message`");
 				const messageId = escalation?.messageId ?? `m-${crypto.randomUUID()}`;
 				const mode: DeliveryMode = params.mode ?? escalation?.mode ?? "queue";
-				const result = await dispatch.sendToCaptain({
-					captainId: target.captain.captain.id,
+				const result = await dispatch.sendToAgent({
+					agentId: target.agent.agent.id,
 					text,
 					mode,
 					messageId,
@@ -129,7 +125,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					// The user's images go with their message, reworded or not.
 					...(escalation?.images?.length ? { images: escalation.images } : {}),
 				});
-				const name = target.captain.captain.name;
+				const name = target.agent.agent.name;
 				const how = result.kept
 					? `helmd keeps it for ${name}'s next run (Pi did not take it right away); do not send it again`
 					: result.duplicate
@@ -138,7 +134,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				return ok(
 					`Sent to ${name} (${how}). Its reply will appear in this thread; you do not need to add anything.`,
 					{
-						captainId: result.captainId,
+						agentId: result.agentId,
 						messageId: result.messageId,
 						delivery: result.delivery,
 						...(result.duplicate ? { duplicate: true } : {}),
@@ -168,7 +164,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		parameters: Type.Object({
 			parts: Type.Array(
 				Type.Object({
-					captain: Type.String({ description: "Captain id, alias, or name" }),
+					agent: Type.String({ description: "Captain id, alias, or name" }),
 					text: Type.String({ description: "This captain's part, in the user's words" }),
 					mode: Type.Optional(
 						Type.Union([Type.Literal("queue"), Type.Literal("steer"), Type.Literal("interrupt")], {
@@ -192,33 +188,33 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				if (!escalation) return fail("no escalated message to split; use helm_route or ask the user");
 				if (escalation.routedTo) {
 					return fail(
-						`message ${escalation.messageId} was already sent to ${dispatch.state.captainName(escalation.routedTo)}; not sending it twice`,
+						`message ${escalation.messageId} was already sent to ${dispatch.state.agentName(escalation.routedTo)}; not sending it twice`,
 					);
 				}
-				// Resolve every captain first: a part that names no captain sends nothing.
-				const byCaptain = new Map<string, SplitPartRequest>();
+				// Resolve every agent first: a part that names no agent sends nothing.
+				const byAgent = new Map<string, SplitPartRequest>();
 				for (const p of params.parts) {
 					const text = p.text.trim();
-					if (!text) return fail(`the part for ${p.captain} is empty`);
-					const target = await dispatch.resolveCaptain(p.captain);
+					if (!text) return fail(`the part for ${p.agent} is empty`);
+					const target = await dispatch.resolveAgent(p.agent);
 					if (!target.ok) return fail(`${target.error}; nothing was sent`);
-					const id = target.captain.captain.id;
-					const same = byCaptain.get(id);
+					const id = target.agent.agent.id;
+					const same = byAgent.get(id);
 					if (same) {
 						same.part = `${same.part}\n\n${text}`;
 						same.segment = same.part;
 					} else {
-						byCaptain.set(id, {
-							target: { captainId: id },
+						byAgent.set(id, {
+							target: { agentId: id },
 							part: text,
 							segment: text,
 							mode: p.mode ?? escalation.mode ?? "queue",
 						});
 					}
 				}
-				if (byCaptain.size < 2)
+				if (byAgent.size < 2)
 					return fail("all parts name the same captain: use helm_route to send the message to it; nothing was sent");
-				const parts = [...byCaptain.values()];
+				const parts = [...byAgent.values()];
 				const result = await dispatch.sendSplit(parts, {
 					messageId: escalation.messageId,
 					step: "escalation",
@@ -231,7 +227,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				if (result.sent.length === 0) return fail(`no part could be sent: ${failed}. Tell the user.`);
 				return ok(
 					`Sent ${result.sent.length} of ${parts.length} parts: ${sent}.${failed ? ` Not sent: ${failed}; tell the user.` : " Their replies will appear in this thread; you do not need to add anything."}`,
-					{ messageId: escalation.messageId, sent: result.sent.map((s) => s.captainId) },
+					{ messageId: escalation.messageId, sent: result.sent.map((s) => s.agentId) },
 					result.failed.length === 0,
 				);
 			} catch (error) {
@@ -277,7 +273,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		}),
 		async execute(_id, params) {
 			try {
-				const create: CaptainCreateParams & { messageId?: string } = { name: params.name, purpose: params.purpose };
+				const create: AgentCreateParams & { messageId?: string } = { name: params.name, purpose: params.purpose };
 				if (params.alias) create.alias = params.alias;
 				if (params.projectDir) create.projectDir = params.projectDir;
 				Object.assign(
@@ -296,26 +292,26 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					if (picked.escalation && !picked.escalation.routedTo) {
 						escalation = picked.escalation;
 						// helmd (WP7 protocol additions) delivers firstMessage as a user message with this id,
-						// so the captain's answer comes back as a reply to it and shows in this thread.
+						// so the agent's answer comes back as a reply to it and shows in this thread.
 						create.messageId = escalation.messageId;
 						if (escalation.images?.length) create.images = escalation.images.map((i) => i.input);
 						dispatch.state.markOwn(escalation.messageId);
 					}
 				}
 				const client = await dispatch.client();
-				const created: CaptainCreateResult & { messageId?: string } = await client.request("captain.create", create);
-				const { captain } = created;
-				dispatch.state.upsertCaptain({
-					id: captain.id,
-					name: captain.name,
+				const created: AgentCreateResult & { messageId?: string } = await client.request("agent.create", create);
+				const { agent } = created;
+				dispatch.state.upsertAgent({
+					id: agent.id,
+					name: agent.name,
 					needsYou: [],
-					...(captain.alias ? { alias: captain.alias } : {}),
+					...(agent.alias ? { alias: agent.alias } : {}),
 				});
-				// The user's request went to the new captain: that escalation is routed.
+				// The user's request went to the new agent: that escalation is routed.
 				if (firstMessage && escalation) {
 					dispatch.recordRouted(
 						{
-							captainId: captain.id,
+							agentId: agent.id,
 							text: firstMessage,
 							mode: "queue",
 							messageId: escalation.messageId,
@@ -325,19 +321,19 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 							...(escalation.images?.length ? { images: escalation.images } : {}),
 						},
 						{
-							captainId: captain.id,
+							agentId: agent.id,
 							messageId: created.messageId ?? escalation.messageId,
 							...(created.images?.length ? { images: created.images } : {}),
 						},
 					);
 				}
-				const profile = captain.profile
-					? ` It uses the ${captain.profile} profile (${captain.profileChoice?.reason ?? "chosen"}).`
+				const profile = agent.profile
+					? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}).`
 					: "";
-				const madeDir = created.projectDirCreated ? ` Created the project directory ${captain.projectDir}.` : "";
+				const madeDir = created.projectDirCreated ? ` Created the project directory ${agent.projectDir}.` : "";
 				return ok(
-					`Created captain ${captain.name} (id ${captain.id}${captain.alias ? `, @${captain.alias}` : ""}).${madeDir}${profile}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
-					{ captainId: captain.id },
+					`Created captain ${agent.name} (id ${agent.id}${agent.alias ? `, @${agent.alias}` : ""}).${madeDir}${profile}${firstMessage ? " It received the request as its first task; its answer will appear in this thread." : " It has no task yet."}`,
+					{ agentId: agent.id },
 				);
 			} catch (error) {
 				return fail(`could not create the captain: ${errorText(error)}`);
@@ -351,7 +347,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		description:
 			"Change a captain's name, alias, purpose, project directory, or its settings: its own model and thinking level, the model behind each crew kind (coding, simple, trivial), and its crew limit. Change settings only when the user asked for it. A changed model or thinking applies from the captain's next run; crew models apply to crew threads started afterwards.",
 		parameters: Type.Object({
-			captain: Type.String({ description: "Captain id, alias, or name" }),
+			agent: Type.String({ description: "Captain id, alias, or name" }),
 			name: Type.Optional(Type.String()),
 			alias: Type.Optional(Type.String({ description: "New alias; empty string clears it" })),
 			purpose: Type.Optional(Type.String()),
@@ -360,41 +356,41 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 			thinking: Type.Optional(
 				Type.String({ description: "The captain's thinking level: off, minimal, low, medium, high, xhigh, max" }),
 			),
-			crewCoding: Type.Optional(Type.String({ description: "Model for coding crew threads, provider/id" })),
-			crewSimple: Type.Optional(Type.String({ description: "Model for simple crew threads, provider/id" })),
-			crewTrivial: Type.Optional(Type.String({ description: "Model for trivial crew threads, provider/id" })),
-			maxCrew: Type.Optional(
+			threadCoding: Type.Optional(Type.String({ description: "Model for coding crew threads, provider/id" })),
+			threadSimple: Type.Optional(Type.String({ description: "Model for simple crew threads, provider/id" })),
+			threadTrivial: Type.Optional(Type.String({ description: "Model for trivial crew threads, provider/id" })),
+			maxThreads: Type.Optional(
 				Type.String({ description: 'Most crew threads it may have (not archived): a number, or "default"' }),
 			),
 		}),
 		async execute(_id, params) {
 			try {
-				const target = await dispatch.resolveCaptain(params.captain, { includeArchived: true });
+				const target = await dispatch.resolveAgent(params.agent, { includeArchived: true });
 				if (!target.ok) return fail(target.error);
-				let patch: CaptainUpdateParams["patch"] = {};
-				const settings: CaptainSettingsInput = {
+				let patch: AgentUpdateParams["patch"] = {};
+				const settings: AgentSettingsInput = {
 					model: params.model,
 					thinking: params.thinking,
-					coding: params.crewCoding,
-					simple: params.crewSimple,
-					trivial: params.crewTrivial,
-					maxCrew: params.maxCrew,
+					coding: params.threadCoding,
+					simple: params.threadSimple,
+					trivial: params.threadTrivial,
+					maxThreads: params.maxThreads,
 				};
-				if (Object.values(settings).some((v) => v !== undefined)) patch = captainSettingsPatch(settings).patch;
+				if (Object.values(settings).some((v) => v !== undefined)) patch = agentSettingsPatch(settings).patch;
 				if (params.name) patch.name = params.name;
 				if (params.alias !== undefined) patch.alias = params.alias === "" ? null : params.alias;
 				if (params.purpose) patch.purpose = params.purpose;
 				if (params.projectDir !== undefined) patch.projectDir = params.projectDir === "" ? null : params.projectDir;
 				if (Object.keys(patch).length === 0) return fail("nothing to change");
 				const client = await dispatch.client();
-				const { captain, projectDirCreated } = await client.request("captain.update", {
-					captainId: target.captain.captain.id,
+				const { agent, projectDirCreated } = await client.request("agent.update", {
+					agentId: target.agent.agent.id,
 					patch,
 				});
-				const lines = describeCaptainSettings(captain, dispatch.helmConfig().limits.maxCrewPerCaptain);
+				const lines = describeAgentSettings(agent, dispatch.helmConfig().limits.maxThreadsPerAgent);
 				return ok(
-					`Updated ${captain.name}.${projectDirCreated ? ` Created ${captain.projectDir}.` : ""}\n${lines.join("\n")}`,
-					{ captainId: captain.id },
+					`Updated ${agent.name}.${projectDirCreated ? ` Created ${agent.projectDir}.` : ""}\n${lines.join("\n")}`,
+					{ agentId: agent.id },
 				);
 			} catch (error) {
 				return fail(`could not update the captain: ${errorText(error)}`);
@@ -406,14 +402,14 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		name: "helm_captain_archive",
 		label: "Archive captain",
 		description: "Archive a captain whose work is finished. It can be unarchived later with /captain unarchive.",
-		parameters: Type.Object({ captain: Type.String({ description: "Captain id, alias, or name" }) }),
+		parameters: Type.Object({ agent: Type.String({ description: "Captain id, alias, or name" }) }),
 		async execute(_id, params) {
 			try {
-				const target = await dispatch.resolveCaptain(params.captain);
+				const target = await dispatch.resolveAgent(params.agent);
 				if (!target.ok) return fail(target.error);
 				const client = await dispatch.client();
-				const { captain } = await client.request("captain.archive", { captainId: target.captain.captain.id });
-				return ok(`Archived ${captain.name}.`, { captainId: captain.id });
+				const { agent } = await client.request("agent.archive", { agentId: target.agent.agent.id });
+				return ok(`Archived ${agent.name}.`, { agentId: agent.id });
 			} catch (error) {
 				return fail(`could not archive the captain: ${errorText(error)}`);
 			}
@@ -429,19 +425,19 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		async execute() {
 			try {
 				const client = await dispatch.client();
-				const [status, list] = await Promise.all([client.request("status", {}), client.request("captain.list", {})]);
+				const [status, list] = await Promise.all([client.request("status", {}), client.request("agent.list", {})]);
 				const lines = [
-					`${status.counts.captains} captains, ${status.counts.running} running, ${status.counts.needsInput} waiting for input, ${status.counts.waiting} queued.`,
+					`${status.counts.agents} captains, ${status.counts.running} running, ${status.counts.needsInput} waiting for input, ${status.counts.waiting} queued.`,
 				];
-				for (const info of list.captains) {
-					const c = info.captain;
+				for (const info of list.agents) {
+					const c = info.agent;
 					lines.push(
 						`- ${c.name} (id ${c.id}${c.alias ? `, @${c.alias}` : ""}): ${c.purpose}`,
-						`  headline: ${info.digest.headline || "(none)"}; captain ${info.thread.state}; crew ${info.crew.running}/${info.crew.total} running`,
+						`  headline: ${info.digest.headline || "(none)"}; captain ${info.thread.state}; crew ${info.threadCounts.running}/${info.threadCounts.total} running`,
 					);
 					for (const item of info.digest.needsYou) lines.push(`  needs you: ${item.text}`);
 				}
-				if (list.captains.length === 0) lines.push("No captains yet.");
+				if (list.agents.length === 0) lines.push("No captains yet.");
 				return ok(lines.join("\n"), { counts: status.counts });
 			} catch (error) {
 				return fail(`could not read status: ${errorText(error)}`);
@@ -454,18 +450,18 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		label: "Helm digest",
 		description: "The digest (headline, needs you, in progress, done) of one captain, or of all captains.",
 		parameters: Type.Object({
-			captain: Type.Optional(Type.String({ description: "Captain id, alias, or name. Omit for all." })),
+			agent: Type.Optional(Type.String({ description: "Captain id, alias, or name. Omit for all." })),
 		}),
 		async execute(_id, params) {
 			try {
 				const client = await dispatch.client();
-				let captainId: string | undefined;
-				if (params.captain) {
-					const target = await dispatch.resolveCaptain(params.captain);
+				let agentId: string | undefined;
+				if (params.agent) {
+					const target = await dispatch.resolveAgent(params.agent);
 					if (!target.ok) return fail(target.error);
-					captainId = target.captain.captain.id;
+					agentId = target.agent.agent.id;
 				}
-				const { markdown } = await client.request("digest.get", captainId ? { captainId } : {});
+				const { markdown } = await client.request("digest.get", agentId ? { agentId } : {});
 				return ok(markdown || "(empty digest)");
 			} catch (error) {
 				return fail(`could not read the digest: ${errorText(error)}`);
@@ -488,8 +484,8 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				const client = await dispatch.client();
 				let threadId = params.thread.trim();
 				if (!/-(?:captain|\d+)$/u.test(threadId)) {
-					const target = await dispatch.resolveCaptain(threadId);
-					if (target.ok) threadId = target.captain.thread.id;
+					const target = await dispatch.resolveAgent(threadId);
+					if (target.ok) threadId = target.agent.thread.id;
 				}
 				const read = await client.request("thread.read", {
 					threadId,

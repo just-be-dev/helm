@@ -1,7 +1,7 @@
 /**
  * The helmd socket server: newline-delimited JSON-RPC 2.0 over a Unix socket.
  *
- * Per connection: the first request must be `hello` (role, protocol version, and for captain
+ * Per connection: the first request must be `hello` (role, protocol version, and for agent
  * and crew children the thread id and token). Every later request is checked against
  * METHOD_ROLES and dispatched through the HandlerRegistry. Requests on one connection run
  * concurrently; responses carry the request id.
@@ -30,6 +30,14 @@ import {
 	paramsSchema,
 	resolveMethodAlias,
 } from "../protocol/methods.ts";
+import {
+	type AgentIds,
+	downgradeToV1,
+	upgradeMethod,
+	upgradeRole,
+	upgradeV1,
+	V1_PROTOCOL_VERSION,
+} from "../protocol/legacy.ts";
 import { resolveRole } from "../protocol/model.ts";
 import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
 import type { ConnectionInfo, DaemonContext } from "./context.ts";
@@ -48,6 +56,8 @@ interface Connection {
 	info: ConnectionInfo | undefined;
 	cleanups: Array<() => void>;
 	closed: boolean;
+	/** The client speaks protocol v1 (names from before the captains → agents rename). */
+	v1: boolean;
 }
 
 export class HelmServer {
@@ -121,7 +131,7 @@ export class HelmServer {
 			socket.destroy();
 			return;
 		}
-		const conn: Connection = { socket, info: undefined, cleanups: [], closed: false };
+		const conn: Connection = { socket, info: undefined, cleanups: [], closed: false, v1: false };
 		this.connections.add(conn);
 		const reader = new LineReader((line) => this.handleLine(conn, line), { maxLineBytes: MAX_REQUEST_LINE_BYTES });
 		socket.on("data", (chunk) => {
@@ -153,9 +163,12 @@ export class HelmServer {
 		}
 	}
 
+	/** Own-thread ids are told apart from other strings by the agents that exist. */
+	private readonly agentIds: AgentIds = { has: (id) => this.ctx.store.getAgent(id) !== undefined };
+
 	private send(conn: Connection, message: unknown): void {
 		if (conn.closed || conn.socket.destroyed) return;
-		conn.socket.write(encodeLine(message));
+		conn.socket.write(encodeLine(conn.v1 ? downgradeToV1(message, this.agentIds) : message));
 	}
 
 	private sendError(conn: Connection, id: JsonRpcId | null, error: HelmError): void {
@@ -184,11 +197,19 @@ export class HelmServer {
 		try {
 			let result: unknown;
 			if (method === "hello") {
+				if (isV1Hello(params) && !conn.info) {
+					conn.v1 = true;
+					params = upgradeV1({ ...params, role: upgradeRole(String(params.role)) }, this.agentIds);
+				}
 				result = this.hello(conn, checkParams(HelloParamsSchema, method, params));
 			} else {
 				const info = conn.info;
 				if (!info) throw new HelmError(ErrorCode.Unauthorized, "send hello first");
 				const calledAs = method;
+				if (conn.v1) {
+					method = upgradeMethod(method);
+					params = upgradeV1(params, this.agentIds);
+				}
 				method = resolveMethodAlias(method);
 				if (!isHelmMethod(method)) throw new HelmError(ErrorCode.MethodNotFound, `unknown method ${calledAs}`);
 				if (!METHOD_ROLES[method].includes(info.role)) {
@@ -219,7 +240,7 @@ export class HelmServer {
 
 	private hello(conn: Connection, params: HelloParams): HelloResult {
 		if (conn.info) throw new HelmError(ErrorCode.InvalidRequest, "hello already done on this connection");
-		if (params.protocolVersion !== PROTOCOL_VERSION) {
+		if (params.protocolVersion !== PROTOCOL_VERSION && !conn.v1) {
 			throw new HelmError(
 				ErrorCode.VersionMismatch,
 				`protocol version ${params.protocolVersion} not supported (helmd speaks ${PROTOCOL_VERSION})`,
@@ -234,30 +255,39 @@ export class HelmServer {
 		if (typeof params.client?.pid === "number") info.pid = params.client.pid;
 		if (typeof params.client?.name === "string") info.clientName = params.client.name;
 		const result: HelloResult = {
-			protocolVersion: PROTOCOL_VERSION,
+			protocolVersion: conn.v1 ? V1_PROTOCOL_VERSION : PROTOCOL_VERSION,
 			daemon: this.ctx.info,
 			connectionId: info.id,
 			role,
 		};
-		if (role === "captain" || role === "crew") {
+		if (role === "agent" || role === "thread") {
 			const { threadId, token } = params;
 			if (!threadId || !token || !this.ctx.tokens.verify(threadId, token)) {
 				throw new HelmError(ErrorCode.Unauthorized, "invalid thread id or token");
 			}
 			const thread = this.ctx.store.getThread(threadId);
-			const captain = thread ? this.ctx.store.getCaptain(thread.captainId) : undefined;
-			if (!thread || !captain) throw new HelmError(ErrorCode.Unauthorized, `unknown thread ${threadId}`);
+			const agent = thread ? this.ctx.store.getAgent(thread.agentId) : undefined;
+			if (!thread || !agent) throw new HelmError(ErrorCode.Unauthorized, `unknown thread ${threadId}`);
 			if (thread.role !== role) {
-				throw new HelmError(ErrorCode.Unauthorized, `thread ${threadId} is a ${thread.role} thread, not ${role}`);
+				throw new HelmError(ErrorCode.Unauthorized, `thread ${threadId} has role ${thread.role}, not ${role}`);
 			}
 			info.threadId = thread.id;
-			info.captainId = captain.id;
-			result.self = { thread, captain, drivePath: this.ctx.store.captainPaths(captain.id).drive };
+			info.agentId = agent.id;
+			result.self = { thread, agent, drivePath: this.ctx.store.agentPaths(agent.id).drive };
 		}
 		conn.info = info;
 		this.ctx.log.debug(`hello ${info.role}${info.threadId ? ` ${info.threadId}` : ""}`, params.client);
 		return result;
 	}
+}
+
+/** A `hello` from a client built before the rename (protocol v1, served through the adapter). */
+function isV1Hello(params: unknown): params is { role?: unknown; protocolVersion: number } {
+	return (
+		params !== null &&
+		typeof params === "object" &&
+		(params as { protocolVersion?: unknown }).protocolVersion === V1_PROTOCOL_VERSION
+	);
 }
 
 /** A request's params checked against the method's schema; omitted params are `{}`. */

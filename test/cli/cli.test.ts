@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { resolveCaptain } from "../../src/cli/commands.ts";
+import { resolveAgent } from "../../src/cli/commands.ts";
 import { classifierProviders, parseModelList } from "../../src/cli/doctor.ts";
 import type { CliIO } from "../../src/cli/io.ts";
 import { parseSendArgs, runCli } from "../../src/cli/main.ts";
@@ -10,9 +10,9 @@ import { findPi, PiNotFoundError } from "../../src/cli/pi.ts";
 import { connectHelm, extensionEntryPath } from "../../src/client/index.ts";
 import { socketAlive } from "../../src/daemon/lock.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import type { CaptainInfo } from "../../src/protocol/methods.ts";
+import type { AgentInfo } from "../../src/protocol/methods.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { startTestHelm, type TestHelm } from "../captain/harness.ts";
+import { startTestHelm, type TestHelm } from "../agent/harness.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 
@@ -42,7 +42,7 @@ const pick = (k) => process.env[k] ?? null;
 fs.writeFileSync(process.env.FAKE_PI_OUT, JSON.stringify({
 	argv: process.argv.slice(2),
 	cwd: process.cwd(),
-	env: { HELM_ROLE: pick("HELM_ROLE"), HELM_HOME: pick("HELM_HOME"), HELM_TOKEN: pick("HELM_TOKEN"), HELM_PI_BIN: pick("HELM_PI_BIN"), HELM_THREAD_ID: pick("HELM_THREAD_ID"), HELM_CAPTAIN_ID: pick("HELM_CAPTAIN_ID") },
+	env: { HELM_ROLE: pick("HELM_ROLE"), HELM_HOME: pick("HELM_HOME"), HELM_TOKEN: pick("HELM_TOKEN"), HELM_PI_BIN: pick("HELM_PI_BIN"), HELM_THREAD_ID: pick("HELM_THREAD_ID"), HELM_AGENT_ID: pick("HELM_AGENT_ID") },
 }));
 process.exit(Number(process.env.FAKE_PI_EXIT ?? 0));
 `,
@@ -87,19 +87,19 @@ describe("findPi", () => {
 });
 
 describe("CLI helpers", () => {
-	const info = (id: string, name: string, alias?: string): CaptainInfo =>
-		// SAFETY: resolveCaptain reads only captain.id, name, and alias.
-		({ captain: { id, name, ...(alias ? { alias } : {}) } }) as unknown as CaptainInfo;
-	const captains = [info("board", "Board"), info("warp-agent", "Warp agent", "warp"), info("warp-ui", "Warp UI")];
+	const info = (id: string, name: string, alias?: string): AgentInfo =>
+		// SAFETY: resolveAgent reads only agent.id, name, and alias.
+		({ agent: { id, name, ...(alias ? { alias } : {}) } }) as unknown as AgentInfo;
+	const agents = [info("board", "Board"), info("warp-agent", "Warp agent", "warp"), info("warp-ui", "Warp UI")];
 
-	it("resolveCaptain matches id, alias, name, prefix, then a word, and refuses ambiguity", () => {
-		assert.equal(resolveCaptain(captains, "board").captain.id, "board");
-		assert.equal(resolveCaptain(captains, "@warp").captain.id, "warp-agent");
-		assert.equal(resolveCaptain(captains, "Warp UI").captain.id, "warp-ui");
-		assert.equal(resolveCaptain(captains, "boa").captain.id, "board");
-		assert.equal(resolveCaptain(captains, "agent").captain.id, "warp-agent");
-		assert.throws(() => resolveCaptain(captains, "war"), /matches several captains/);
-		assert.throws(() => resolveCaptain(captains, "gate"), /no captain matches/);
+	it("resolveAgent matches id, alias, name, prefix, then a word, and refuses ambiguity", () => {
+		assert.equal(resolveAgent(agents, "board").agent.id, "board");
+		assert.equal(resolveAgent(agents, "@warp").agent.id, "warp-agent");
+		assert.equal(resolveAgent(agents, "Warp UI").agent.id, "warp-ui");
+		assert.equal(resolveAgent(agents, "boa").agent.id, "board");
+		assert.equal(resolveAgent(agents, "agent").agent.id, "warp-agent");
+		assert.throws(() => resolveAgent(agents, "war"), /matches several captains/);
+		assert.throws(() => resolveAgent(agents, "gate"), /no captain matches/);
 	});
 
 	it("parses pi --list-models and classifier providers", () => {
@@ -151,7 +151,7 @@ describe("CLI against helmd", () => {
 			method: "network.retry",
 			params: {},
 			role: "cli",
-			captainId: undefined,
+			agentId: undefined,
 			threadId: undefined,
 		});
 
@@ -180,21 +180,21 @@ describe("CLI against helmd", () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["status"], io), 0);
 		const status = io.out.join("");
-		assert.match(status, /1 captain · 2 threads/);
+		assert.match(status, /1 agent · 2 threads/);
 		assert.match(status, /○ Board/);
 
 		io = captureIO(env);
 		await runCli(["status", "--json"], io);
-		assert.equal(JSON.parse(io.out.join("")).counts.captains, 1);
+		assert.equal(JSON.parse(io.out.join("")).counts.agents, 1);
 
 		io = captureIO(env);
-		await runCli(["captains"], io);
+		await runCli(["agents"], io);
 		assert.match(io.out.join(""), /Board \(board @bd\)\n {2}purpose: {2}Ship the inspector restyle/);
 
 		io = captureIO(env);
 		await runCli(["threads", "bd"], io);
 		assert.match(io.out.join(""), /board-1 +idle +Fix flaky e2e +Found the race/);
-		assert.deepEqual(helm.calls.at(-1)?.params, { captainId: "board", includeArchived: false });
+		assert.deepEqual(helm.calls.at(-1)?.params, { agentId: "board", includeArchived: false });
 
 		io = captureIO(env);
 		await runCli(["threads", "--state", "running,needs_input", "--json"], io);
@@ -208,35 +208,35 @@ describe("CLI against helmd", () => {
 
 	it("captain links lists, adds (replacing by label) and removes deployment links", async () => {
 		let io = captureIO(env);
-		assert.equal(await runCli(["captain", "links", "bd"], io), 0);
+		assert.equal(await runCli(["agent", "links", "bd"], io), 0);
 		assert.match(io.out.join(""), /Board has no deployment links/);
 
 		io = captureIO(env);
-		await runCli(["captain", "links", "bd", "add", "https://old.workers.dev", "--label", "prod"], io);
+		await runCli(["agent", "links", "bd", "add", "https://old.workers.dev", "--label", "prod"], io);
 		await runCli(
-			["captain", "links", "bd", "add", "https://board.workers.dev", "--label", "prod", "--env", "Cloudflare Workers"],
+			["agent", "links", "bd", "add", "https://board.workers.dev", "--label", "prod", "--env", "Cloudflare Workers"],
 			captureIO(env),
 		);
 		assert.deepEqual(helm.calls.at(-1)?.params, {
-			captainId: "board",
+			agentId: "board",
 			set: { url: "https://board.workers.dev", label: "prod", env: "Cloudflare Workers" },
 		});
 		io = captureIO(env);
-		await runCli(["captain", "links", "board"], io);
+		await runCli(["agent", "links", "board"], io);
 		assert.match(
 			io.out.join(""),
 			/Board is live at:\n {2}prod: https:\/\/board\.workers\.dev \(Cloudflare Workers\)\n$/,
 		);
 
 		io = captureIO(env);
-		await runCli(["captain", "links", "board", "--json"], io);
+		await runCli(["agent", "links", "board", "--json"], io);
 		assert.equal(JSON.parse(io.out.join("")).deployments.length, 1);
 
-		await assert.rejects(runCli(["captain", "links", "board", "add", "ftp://x"], captureIO(env)), /http\(s\)/);
-		await assert.rejects(runCli(["captain", "links", "board", "add"], captureIO(env)), /url/);
+		await assert.rejects(runCli(["agent", "links", "board", "add", "ftp://x"], captureIO(env)), /http\(s\)/);
+		await assert.rejects(runCli(["agent", "links", "board", "add"], captureIO(env)), /url/);
 
 		io = captureIO(env);
-		await runCli(["captain", "links", "board", "remove", "prod"], io);
+		await runCli(["agent", "links", "board", "remove", "prod"], io);
 		assert.match(io.out.join(""), /Removed prod\.\n\nBoard has no deployment links/);
 	});
 
@@ -265,14 +265,14 @@ describe("CLI against helmd", () => {
 			text,
 			/^Costs, last 7 days \(since [0-9-]+\): \$2\.25 · 3 model calls · cache reads 95% of prompt tokens/,
 		);
-		assert.match(text, /By role\n {2}crew +\$2\.00 +89% +2 calls\n {2}captain +\$0\.25/);
+		assert.match(text, /By role\n {2}thread +\$2\.00 +89% +2 calls\n {2}agent +\$0\.25/);
 		assert.match(text, /Top threads \(2 of 2\)\n +\$2\.00 +board-1 +Fix flaky e2e +coding · claude-haiku-4-5 · idle/);
 		assert.deepEqual(helm.calls.at(-1)?.params, { range: "7d", topThreads: 10 });
 
 		io = captureIO(env);
 		await runCli(["costs", "bd", "--range", "all", "--json"], io);
 		assert.equal(JSON.parse(io.out.join("")).total.costUsd, 2.25);
-		assert.deepEqual(helm.calls.at(-1)?.params, { range: "all", topThreads: 10, captainId: "board" });
+		assert.deepEqual(helm.calls.at(-1)?.params, { range: "all", topThreads: 10, agentId: "board" });
 		await assert.rejects(
 			runCli(["costs", "--range", "1y"], captureIO(env)),
 			/--range must be one of today, 7d, 30d, all/,
@@ -283,7 +283,7 @@ describe("CLI against helmd", () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["send", "board", "fix", "the", "flake"], io), 0);
 		assert.deepEqual(helm.calls.at(-1)?.params, {
-			captainId: "board",
+			agentId: "board",
 			text: "fix the flake",
 			mode: "queue",
 			fromUser: true,
@@ -299,7 +299,7 @@ describe("CLI against helmd", () => {
 
 		await assert.rejects(runCli(["send", "board", "x", "--mode", "shout"], captureIO(env)), /--mode must be one of/);
 		assert.equal(
-			helm.calls.some((c) => c.method === "captain.create"),
+			helm.calls.some((c) => c.method === "agent.create"),
 			false,
 			"an existing captain is sent to",
 		);
@@ -310,7 +310,7 @@ describe("CLI against helmd", () => {
 		await assert.rejects(runCli(["threads", "nobody"], captureIO(env)), /no captain matches "nobody"/);
 		await assert.rejects(runCli(["worktrees", "nobody"], captureIO(env)), /no captain matches "nobody"/);
 		assert.equal(
-			helm.calls.some((c) => c.method === "captain.create"),
+			helm.calls.some((c) => c.method === "agent.create"),
 			false,
 		);
 	});
@@ -356,10 +356,10 @@ describe("CLI against helmd", () => {
 		let io = captureIO(setEnv);
 		assert.equal(
 			await runCli(
-				["captain", "set", "bd", "--model", "anthropic/claude-sonnet-5-5", "--thinking", "low"].concat([
+				["agent", "set", "bd", "--model", "anthropic/claude-sonnet-5-5", "--thinking", "low"].concat([
 					"--coding",
 					"anthropic/claude-sonnet-5-5",
-					"--max-crew",
+					"--max-thread",
 					"3",
 				]),
 				io,
@@ -367,27 +367,27 @@ describe("CLI against helmd", () => {
 			0,
 		);
 		assert.deepEqual(helm.calls.at(-1)?.params, {
-			captainId: "board",
+			agentId: "board",
 			patch: {
 				model: { provider: "anthropic", id: "claude-sonnet-5-5" },
 				thinking: "low",
-				crewModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
-				limits: { maxCrew: 3 },
+				threadModels: { coding: { provider: "anthropic", id: "claude-sonnet-5-5" } },
+				limits: { maxThreads: 3 },
 			},
 		});
 		assert.match(io.out.join(""), /model: +anthropic\/claude-sonnet-5-5 · thinking low/u);
 		assert.match(io.out.join(""), /max crew: 3/u);
 		io = captureIO(setEnv);
-		await runCli(["captains"], io);
+		await runCli(["agents"], io);
 		assert.match(io.out.join(""), /crew: +coding anthropic\/claude-sonnet-5-5 · simple/u);
 		const calls = helm.calls.length;
 		await assert.rejects(
-			runCli(["captain", "set", "bd", "--model", "anthropic/claude-nope"], captureIO(setEnv)),
+			runCli(["agent", "set", "bd", "--model", "anthropic/claude-nope"], captureIO(setEnv)),
 			/not in `pi --list-models`/u,
 		);
-		await assert.rejects(runCli(["captain", "set", "bd", "--thinking", "huge"], captureIO(setEnv)), /--thinking must/u);
-		await assert.rejects(runCli(["captain", "set", "bd", "--max-crew", "0"], captureIO(setEnv)), /at least 1/u);
-		await assert.rejects(runCli(["captain", "set", "bd"], captureIO(setEnv)), /nothing to change/u);
+		await assert.rejects(runCli(["agent", "set", "bd", "--thinking", "huge"], captureIO(setEnv)), /--thinking must/u);
+		await assert.rejects(runCli(["agent", "set", "bd", "--max-thread", "0"], captureIO(setEnv)), /at least 1/u);
+		await assert.rejects(runCli(["agent", "set", "bd"], captureIO(setEnv)), /nothing to change/u);
 		await assert.rejects(runCli(["status", "--model", "x/y"], captureIO(setEnv)), /does not take --model/u);
 		assert.equal(helm.calls.length, calls, "nothing reached helmd");
 	});
@@ -419,7 +419,7 @@ describe("CLI against helmd", () => {
 			...env,
 			PATH: `${join(fakeDir, "bin")}:${env.PATH}`,
 			HELM_TOKEN: "stale",
-			HELM_ROLE: "crew",
+			HELM_ROLE: "thread",
 		});
 		assert.equal(await runCli(["--", "--thinking", "high"], io), 0);
 		const got = JSON.parse(readFileSync(env.FAKE_PI_OUT as string, "utf8"));
@@ -442,7 +442,7 @@ describe("CLI against helmd", () => {
 			HELM_TOKEN: null,
 			HELM_PI_BIN: pi,
 			HELM_THREAD_ID: null,
-			HELM_CAPTAIN_ID: null,
+			HELM_AGENT_ID: null,
 		});
 	});
 
@@ -487,7 +487,7 @@ describe("CLI against helmd", () => {
 
 	it("open releases the thread, runs pi on its session file in the thread's Helm role, and reclaims it", async () => {
 		writeFakePi(join(fakeDir, "bin"));
-		const io = captureIO({ ...env, PATH: `${join(fakeDir, "bin")}:${env.PATH}`, HELM_ROLE: "captain" });
+		const io = captureIO({ ...env, PATH: `${join(fakeDir, "bin")}:${env.PATH}`, HELM_ROLE: "agent" });
 		assert.equal(await runCli(["open", "board-1"], io), 0);
 		const methods = helm.calls.map((c) => c.method);
 		assert.deepEqual(methods, ["thread.get", "thread.release", "thread.reclaim"]);
@@ -496,11 +496,11 @@ describe("CLI against helmd", () => {
 		assert.match((release.params as { heldBy: string }).heldBy, /^helm open \(pid \d+\)$/);
 		const got = JSON.parse(readFileSync(env.FAKE_PI_OUT as string, "utf8"));
 		assert.equal((release.params as { withToken?: boolean }).withToken, true);
-		assert.deepEqual(got.argv.slice(0, 3), ["--session", helm.crewThread.sessionFile, "-e"]);
+		assert.deepEqual(got.argv.slice(0, 3), ["--session", helm.workThread.sessionFile, "-e"]);
 		assert.match(got.argv[3], /extension[/\\]index\.(ts|js)$/);
-		assert.equal(got.env.HELM_ROLE, "crew", "the caller's stale HELM_ROLE is replaced by the thread's");
-		assert.equal(got.env.HELM_THREAD_ID, helm.crewThread.id);
-		assert.equal(got.env.HELM_CAPTAIN_ID, helm.crewThread.captainId);
+		assert.equal(got.env.HELM_ROLE, "thread", "the caller's stale HELM_ROLE is replaced by the thread's");
+		assert.equal(got.env.HELM_THREAD_ID, helm.workThread.id);
+		assert.equal(got.env.HELM_AGENT_ID, helm.workThread.agentId);
 		assert.equal(got.env.HELM_TOKEN, "tok-open");
 		assert.match(io.err.join(""), /delivering 2 waiting message/);
 	});
@@ -553,7 +553,7 @@ describe("helm daemon", () => {
 		const { home, cleanup } = tempHome("helm-r-");
 		try {
 			const env = testEnv(home);
-			for (const args of [["status"], ["captains"], ["digest"], ["threads"]]) {
+			for (const args of [["status"], ["agents"], ["digest"], ["threads"]]) {
 				await assert.rejects(runCli(args, captureIO(env)), (error: Error & { exitCode?: number }) => {
 					assert.match(error.message, /helmd is not running/u);
 					assert.equal(error.exitCode, 3);
@@ -568,7 +568,7 @@ describe("helm daemon", () => {
 
 	it("stays stopped after helm daemon stop: an open Dispatch and helm status do not start it again", async () => {
 		// WP8 (reproduced live): with a Dispatch open, `helm daemon stop` was undone within 300 ms by the
-		// Dispatch's reconnect (ensureDaemon), and the new helmd woke every interrupted captain.
+		// Dispatch's reconnect (ensureDaemon), and the new helmd woke every interrupted agent.
 		const { home, cleanup } = tempHome("helm-d-");
 		const env = testEnv(home);
 		const paths = helmPaths(home, env);
@@ -614,7 +614,7 @@ describe("helm send to a captain that does not exist", () => {
 			respond: ({ text }) => (text.endsWith("write the notes for 0.4") ? "Notes drafted." : "ok"),
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "The board app" });
+		await h.client.request("agent.create", { name: "Board", purpose: "The board app" });
 		const env = testEnv(home);
 		const io = captureIO(env);
 		assert.equal(
@@ -626,27 +626,27 @@ describe("helm send to a captain that does not exist", () => {
 			io.err.join(""),
 			/no captain matched "Release Notes", so helm created Release Notes \(release-notes\)/u,
 		);
-		const created = h.ctx.store.getCaptain("release-notes");
+		const created = h.ctx.store.getAgent("release-notes");
 		assert.ok(created, "a real captain with its Drive and thread");
 		assert.equal(created.name, "Release Notes");
 		assert.match(created.purpose, /^Created on demand/u);
 		assert.ok(h.ctx.store.getThread("release-notes-agent"));
-		const message = await h.event("captain.message", (e) => e.captainId === "release-notes");
+		const message = await h.event("agent.message", (e) => e.agentId === "release-notes");
 		assert.equal(message.source, "user");
 		assert.equal(message.text, "write the notes for 0.4");
 
-		// The next send goes to it; the existing captain is untouched.
+		// The next send goes to it; the existing agent is untouched.
 		const again = captureIO(env);
 		assert.equal(await runCli(["send", "release", "and 0.3", "--json"], again), 0);
-		assert.equal(JSON.parse(again.out.join("")).captainId, "release-notes");
-		assert.equal(h.ctx.store.listCaptains().length, 2);
+		assert.equal(JSON.parse(again.out.join("")).agentId, "release-notes");
+		assert.equal(h.ctx.store.listAgents().length, 2);
 
-		// Changing a captain that does not exist still fails.
+		// Changing an agent that does not exist still fails.
 		await assert.rejects(
-			runCli(["captain", "set", "nobody", "--thinking", "low"], captureIO(env)),
+			runCli(["agent", "set", "nobody", "--thinking", "low"], captureIO(env)),
 			/no captain matches/u,
 		);
-		assert.equal(h.ctx.store.getCaptain("nobody"), undefined);
+		assert.equal(h.ctx.store.getAgent("nobody"), undefined);
 	});
 });
 
@@ -666,9 +666,9 @@ describe("helm needs and helm answer", () => {
 	it("lists open items with options and answers one, which the captain receives", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await h.client.request("digest.needsYou", {
-			captainId: "board",
+			agentId: "board",
 			add: { id: "db", text: "Which migration?", options: [{ label: "Blue/green", description: "no downtime" }] },
 		});
 		const env = testEnv(home);

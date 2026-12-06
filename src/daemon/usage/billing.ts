@@ -1,7 +1,7 @@
 /**
  * Billing mode of a model call: whether its provider ran on a subscription login, an API key, or
  * neither, read from the `auth.json` of the profile the call ran under (Pi's own for Dispatch, the
- * router and captains of `main`). helmd tags each ledger row when it records it; rows written
+ * router and agents of `main`). helmd tags each ledger row when it records it; rows written
  * before the tag existed are resolved the same way when a summary reads them.
  */
 
@@ -53,13 +53,13 @@ function readAuthTypes(path: string): Record<string, unknown> | undefined {
 export class BillingResolver {
 	private readonly paths: HelmPaths;
 	private readonly env: NodeJS.ProcessEnv;
-	private readonly profileOf: (captainId: string) => string | undefined;
+	private readonly profileOf: (agentId: string) => string | undefined;
 	private readonly cache = new Map<
 		string,
 		{ mtimeMs: number; size: number; auth: Record<string, unknown> | undefined }
 	>();
 
-	constructor(paths: HelmPaths, env: NodeJS.ProcessEnv, profileOf: (captainId: string) => string | undefined) {
+	constructor(paths: HelmPaths, env: NodeJS.ProcessEnv, profileOf: (agentId: string) => string | undefined) {
 		this.paths = paths;
 		this.env = env;
 		this.profileOf = profileOf;
@@ -84,13 +84,13 @@ export class BillingResolver {
 		return auth;
 	}
 
-	/** The profile a source's calls run under: its captain's, `main` for Dispatch and the router. */
-	profile(captainId: string | undefined): string {
-		return (captainId !== undefined ? this.profileOf(captainId) : undefined) ?? MAIN_PROFILE_ID;
+	/** The profile a source's calls run under: its agent's, `main` for Dispatch and the router. */
+	profile(agentId: string | undefined): string {
+		return (agentId !== undefined ? this.profileOf(agentId) : undefined) ?? MAIN_PROFILE_ID;
 	}
 
-	/** Billing mode of a call of `model` by a source of `captainId` (none: Dispatch, the router). */
-	billing(captainId: string | undefined, model: string): UsageBilling {
-		return billingOf(this.auth(this.profile(captainId)), providerOf(model));
+	/** Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router). */
+	billing(agentId: string | undefined, model: string): UsageBilling {
+		return billingOf(this.auth(this.profile(agentId)), providerOf(model));
 	}
 }

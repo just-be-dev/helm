@@ -3,7 +3,7 @@
  *
  * - The digest widget above the editor and the footer status (`UI_KEYS`), kept current from
  *   helmd events by `UiSync`.
- * - `/digest [captain]`, `/helm` (dashboard overlay; a text dashboard under an RPC host),
+ * - `/digest [agent]`, `/helm` (dashboard overlay; a text dashboard under an RPC host),
  *   `/thread <id>` (`UI_COMMANDS`).
  * - Message and entry renderers for the Dispatch module's items (`HELM_MESSAGE`) and our own views.
  *
@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ThreadReadResult } from "../../protocol/methods.ts";
-import type { CaptainDigest, Thread } from "../../protocol/model.ts";
+import type { AgentDigest, Thread } from "../../protocol/model.ts";
 import { indexRecords, type NeedsYouRecordIndex } from "../../protocol/needs-you.ts";
 import type { HelmExtension } from "../context.ts";
 import { HELM_MESSAGE, type HelmRoutedDetails, UI_COMMANDS, UI_KEYS } from "../shared/messages.ts";
@@ -32,7 +32,7 @@ import {
 	dashboardText,
 	threadText,
 } from "./dashboard-model.ts";
-import { captainCompletions, matchCaptains, matchThreads, threadCompletions } from "./match.ts";
+import { agentCompletions, matchAgents, matchThreads, threadCompletions } from "./match.ts";
 import { setNeedsLookup } from "./needs-card.ts";
 import { NEEDS_SHORTCUT, type NeedEntry, needEntries, needsText } from "./needs-model.ts";
 import { type NeedsActions, NeedsView } from "./needs-view.ts";
@@ -111,7 +111,7 @@ class DispatchUi {
 	private recordIndex: { from: unknown; index: NeedsYouRecordIndex } | undefined;
 
 	/** What the needs-you cards look their items up in, once there is a picture. */
-	private needsLookup(): { captains: CaptainDigest[]; records: NeedsYouRecordIndex } | undefined {
+	private needsLookup(): { agents: AgentDigest[]; records: NeedsYouRecordIndex } | undefined {
 		const snap = this.sync.snapshot;
 		if (snap.syncedAt === undefined) return undefined;
 		let cached = this.recordIndex;
@@ -119,7 +119,7 @@ class DispatchUi {
 			cached = { from: snap.needsHistory, index: indexRecords(snap.needsHistory) };
 			this.recordIndex = cached;
 		}
-		return { captains: snap.captains, records: cached.index };
+		return { agents: snap.agents, records: cached.index };
 	}
 
 	async stop(): Promise<void> {
@@ -182,8 +182,8 @@ class DispatchUi {
 		return (await this.sync.refreshThreads()) ?? this.sync.snapshot.threads ?? [];
 	}
 
-	captains(): CaptainDigest[] {
-		return this.sync.snapshot.captains;
+	agents(): AgentDigest[] {
+		return this.sync.snapshot.agents;
 	}
 }
 
@@ -232,9 +232,9 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	pi.registerCommand(needsCmd, {
 		description: `Answer what captains need from you (/needs [item] [answer]; also ${NEEDS_SHORTCUT})`,
 		getArgumentCompletions: (prefix) => {
-			const items = needEntries(ui?.captains() ?? [])
+			const items = needEntries(ui?.agents() ?? [])
 				.filter((e) => e.item.id.startsWith(prefix.trim()))
-				.map((e) => ({ value: e.item.id, label: e.item.id, description: `${e.captainName}: ${e.item.text}` }));
+				.map((e) => ({ value: e.item.id, label: e.item.id, description: `${e.agentName}: ${e.item.text}` }));
 			return items.length ? items : null;
 		},
 		handler: async (args, ctx) => {
@@ -261,7 +261,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	pi.registerCommand(digestCmd, {
 		description: "Show the Helm digest: all captains, or one (/digest <captain>)",
 		getArgumentCompletions: (prefix) => {
-			const items = captainCompletions(ui?.captains() ?? [], prefix);
+			const items = agentCompletions(ui?.agents() ?? [], prefix);
 			return items.length ? items : null;
 		},
 		handler: async (args, ctx) => {
@@ -325,7 +325,7 @@ async function activityCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg
 		throw new Error("This helmd has no activity yet; restart it (helm daemon stop, then start).");
 	let threadId: string | undefined;
 	if (arg) {
-		const matches = matchThreads(await ui.threads(), ui.captains(), arg);
+		const matches = matchThreads(await ui.threads(), ui.agents(), arg);
 		threadId = matches.length === 1 ? matches[0]?.id : matches.length === 0 ? arg : undefined;
 		if (!threadId) {
 			const chosen = await pick(ctx, "Which thread?", matches, (t) => `${t.id} · ${t.name} · ${t.state}`);
@@ -350,8 +350,8 @@ async function answerNeed(
 	entry: NeedEntry,
 	answer: { option?: string; text?: string },
 ): Promise<string> {
-	const params: { captainId: string; itemId: string; option?: string; text?: string } = {
-		captainId: entry.captainId,
+	const params: { agentId: string; itemId: string; option?: string; text?: string } = {
+		agentId: entry.agentId,
 		itemId: entry.item.id,
 	};
 	if (answer.option) params.option = answer.option;
@@ -359,7 +359,7 @@ async function answerNeed(
 	const result = await ui.client().request("needsYou.answer", params);
 	// The overlay and the widget update from the digest.changed event that follows.
 	const kept = result.send.delivery === "waiting" ? " (kept for its next run)" : "";
-	return `Sent to ${entry.captainName}${kept}.`;
+	return `Sent to ${entry.agentName}${kept}.`;
 }
 
 /**
@@ -369,7 +369,7 @@ async function answerNeed(
  */
 async function needsCommand(ui: DispatchUi, ctx: ExtensionContext, arg: string, show: Show): Promise<void> {
 	const [ref = "", ...words] = arg.split(/\s+/).filter(Boolean);
-	const entries = needEntries(ui.captains());
+	const entries = needEntries(ui.agents());
 	const entry = ref ? entries.find((e) => e.item.id === ref) : undefined;
 	if (ref && !entry) throw new Error(`No open needs-you item "${ref}". /needs lists them.`);
 	if (entry && words.length > 0) {
@@ -414,28 +414,28 @@ async function pick<T>(ctx: ExtensionCommandContext, title: string, options: T[]
 }
 
 async function digestCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: string, show: Show): Promise<void> {
-	let captainId: string | undefined;
+	let agentId: string | undefined;
 	if (arg) {
-		const matches = matchCaptains(ui.captains(), arg);
+		const matches = matchAgents(ui.agents(), arg);
 		if (matches.length === 0) throw new Error(`No captain matches "${arg}".`);
-		const chosen = await pick(ctx, `Which captain?`, matches, (c) => `${c.name} (${c.captainId})`);
+		const chosen = await pick(ctx, `Which captain?`, matches, (c) => `${c.name} (${c.agentId})`);
 		if (!chosen) return;
-		captainId = chosen.captainId;
+		agentId = chosen.agentId;
 	}
 	let markdown: string;
 	try {
 		const client = ui.client();
-		markdown = (await client.request("digest.get", captainId ? { captainId } : {})).markdown;
+		markdown = (await client.request("digest.get", agentId ? { agentId } : {})).markdown;
 	} catch (error) {
 		if (!(error instanceof OfflineError)) throw error;
 		// Offline: show the last picture we have, marked as such.
 		const snap = ui.sync.snapshot;
-		const captains = snap.captains.filter((c) => !captainId || c.captainId === captainId);
-		const rows = buildDashboardRows(captains, [], Date.now());
+		const agents = snap.agents.filter((c) => !agentId || c.agentId === agentId);
+		const rows = buildDashboardRows(agents, [], Date.now());
 		markdown = [`_${ui.offlineText()}_`, "", ...dashboardText(rows).map((line) => `- ${line}`)].join("\n");
 	}
-	const data: DigestViewData = { title: captainId ?? "all", markdown, fetchedAt: new Date().toISOString() };
-	if (captainId) data.captainId = captainId;
+	const data: DigestViewData = { title: agentId ?? "all", markdown, fetchedAt: new Date().toISOString() };
+	if (agentId) data.agentId = agentId;
 	show(ctx, UI_ENTRY.digest, data, markdown);
 }
 
@@ -457,7 +457,7 @@ async function threadCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: 
 	const threads = await ui.threads();
 	let chosen: Thread | undefined;
 	if (arg) {
-		const matches = matchThreads(threads, ui.captains(), arg);
+		const matches = matchThreads(threads, ui.agents(), arg);
 		// An id we do not list (archived, or just created) may still be readable.
 		if (matches.length === 0) return printThread(ui, ctx, arg, show);
 		chosen = await pick(ctx, "Which thread?", matches, (t) => `${t.id} · ${t.name} · ${t.state}`);
@@ -469,9 +469,9 @@ async function threadCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: 
 }
 
 /**
- * The user messages a captain from the dashboard. Through Dispatch's router when Dispatch
+ * The user messages an agent from the dashboard. Through Dispatch's router when Dispatch
  * module runs in this process (it always does in a Dispatch): one routed item in the thread (so the
- * captain's reply there has its context), a `routing.log` decision (step "command"), and `/reroute`
+ * agent's reply there has its context), a `routing.log` decision (step "command"), and `/reroute`
  * can move it. Without it, send and show the item here. Returns the dashboard's status text.
  */
 export async function sendFromDashboard(
@@ -479,22 +479,22 @@ export async function sendFromDashboard(
 	helm: WeakKey,
 	client: Pick<SyncClient, "request">,
 	ctx: ExtensionContext,
-	captainId: string,
+	agentId: string,
 	name: string,
 	text: string,
 ): Promise<string> {
 	const link = routerLink(helm);
 	if (link) {
-		const result = await link.sendUserMessage(ctx, { captainId, text, note: "/helm dashboard" });
+		const result = await link.sendUserMessage(ctx, { agentId, text, note: "/helm dashboard" });
 		return `sent to ${name} (${result.kept ? "kept for its next run" : result.delivery})`;
 	}
 	const messageId = `m-${randomUUID()}`;
-	const result = await client.request("captain.send", { captainId, text, fromUser: true, messageId });
+	const result = await client.request("agent.send", { agentId, text, fromUser: true, messageId });
 	const details: HelmRoutedDetails = {
 		messageId: result.messageId,
 		text,
-		captainId,
-		captainName: name,
+		agentId,
+		agentName: name,
 		step: "command",
 		delivery: "queue",
 	};
@@ -516,9 +516,9 @@ function dashboardActions(
 		readThread: (threadId) => readThreadView(ui, threadId, DASHBOARD_READ_LIMIT),
 		send: async (row: DashboardRow, text: string) => {
 			const client = ui.client();
-			if (row.kind === "captain") {
-				const captain = ui.captains().find((c) => c.captainId === row.captainId);
-				return sendFromDashboard(pi, helm, client, ctx, row.captainId, captain?.name ?? row.captainId, text);
+			if (row.kind === "agent") {
+				const agent = ui.agents().find((c) => c.agentId === row.agentId);
+				return sendFromDashboard(pi, helm, client, ctx, row.agentId, agent?.name ?? row.agentId, text);
 			}
 			const result = await client.request("thread.send", { threadId: row.threadId, text });
 			return `sent to ${row.threadId} (${result.delivery})`;
@@ -568,7 +568,7 @@ async function helmCommand(
 	const lines = [
 		...(header ? [header] : []),
 		...widgetLines(snap, RPC_WIDTH).slice(0, 1),
-		...dashboardText(buildDashboardRows(snap.captains, snap.threads ?? [], Date.now())),
+		...dashboardText(buildDashboardRows(snap.agents, snap.threads ?? [], Date.now())),
 		"",
 		"/thread <id> shows a transcript; /to <captain> <message> sends one.",
 	];

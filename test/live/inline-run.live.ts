@@ -1,9 +1,9 @@
 /**
  * The inline command runner end to end (DESIGN.md "Proposed commands", "Inline runs"): a helmd
- * with fake Pi children, a captain proposing a command that prints colours and reads a password,
+ * with fake Pi children, an agent proposing a command that prints colours and reads a password,
  * and the real Helm app (`app/target/release/helm-app`, headless, connected with
  * `HELM_APP_CONNECT=1`) clicking Run, typing the password into the card's terminal and pressing
- * Enter. The captain must get the "[helm] The user ran …" note with the output cleaned of escape
+ * Enter. The agent must get the "[helm] The user ran …" note with the output cleaned of escape
  * codes, and never the password. No model calls; skipped when the app is not built
  * (`mise run app:build`).
  */
@@ -25,9 +25,9 @@ describe("inline command runner", { skip: existsSync(APP) ? false : "app not bui
 		const world = new FakePiWorld();
 		const h = await boot(home, { world, clientRole: "cli", plugin: { commandPollMs: 50 } });
 		try {
-			await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+			await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 			await waitFor(() => h.supervisor.thread("board-agent").state === "idle");
-			const captain = await h.child("captain", "board-agent");
+			const agent = await h.child("agent", "board-agent");
 			const project = join(home, "project");
 			mkdirSync(project);
 			const command = [
@@ -37,7 +37,7 @@ describe("inline command runner", { skip: existsSync(APP) ? false : "app not bui
 				'echo "got ${#pw} chars"',
 				"exit 3",
 			].join("\n");
-			const { item } = await captain.request("command.propose", {
+			const { item } = await agent.request("command.propose", {
 				command,
 				why: "Check the inline runner",
 				cwd: project,

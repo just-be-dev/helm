@@ -6,7 +6,7 @@
  * Regression for helm-24: a run is aborted (here as by helmd shutting down for a restart) while
  * the model is still streaming a tool call. Pi records the assistant message `aborted` with the
  * tool call in it and runs no tool, so the session holds a tool call without a result. The next
- * child on the same session file gets a new message (helmd's resume note or the captain's
+ * child on the same session file gets a new message (helmd's resume note or the agent's
  * "continue"): without Helm's repair, the provider gets the orphan tool call (Anthropic answers
  * 400 "tool_use ids were found without tool_result blocks"); with it, every call has its result.
  *
@@ -76,7 +76,7 @@ describe("tool calls cut short by an abort (real pi, fake provider)", () => {
 			extensions: withHelm ? [PROVIDER, extensionEntryPath()] : [PROVIDER],
 			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
 			// A crew child without helmd: the crew module falls back to the files and defaults.
-			env: { HELM_ROLE: withHelm ? "crew" : "", HELM_HOME: home, HELM_TEST_PROVIDER_LOG: log },
+			env: { HELM_ROLE: withHelm ? "thread" : "", HELM_HOME: home, HELM_TEST_PROVIDER_LOG: log },
 		});
 	}
 

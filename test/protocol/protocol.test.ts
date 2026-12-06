@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	crewModelPolicy,
+	threadModelPolicy,
 	DEFAULT_CONFIG,
 	formatModelRef,
 	HELM_METHODS,
@@ -23,20 +23,20 @@ describe("config", () => {
 
 	it("applies overrides and ignores wrong types with warnings", () => {
 		const { config, warnings } = resolveConfig({
-			models: { captain: "anthropic/claude-haiku-4-5", crew: { trivial: 42 } },
+			models: { agent: "anthropic/claude-haiku-4-5", thread: { trivial: 42 } },
 			router: { minConfidence: 0.9, classifiers: ["a/b"] },
 			limits: { maxRunningThreads: "many" },
-			pi: { command: "/opt/pi", extraArgs: ["--offline"], captainArgs: ["--no-mcp"], crewArgs: "nope" },
+			pi: { command: "/opt/pi", extraArgs: ["--offline"], agentArgs: ["--no-mcp"], threadArgs: "nope" },
 		});
-		assert.equal(config.models.captain, "anthropic/claude-haiku-4-5");
-		assert.equal(config.models.crew.trivial, DEFAULT_CONFIG.models.crew.trivial);
+		assert.equal(config.models.agent, "anthropic/claude-haiku-4-5");
+		assert.equal(config.models.thread.trivial, DEFAULT_CONFIG.models.thread.trivial);
 		assert.equal(config.router.minConfidence, 0.9);
 		assert.deepEqual(config.router.classifiers, ["a/b"]);
 		assert.equal(config.limits.maxRunningThreads, 6);
 		assert.equal(config.pi.command, "/opt/pi");
 		assert.deepEqual(config.pi.extraArgs, ["--offline"]);
-		assert.deepEqual(config.pi.captainArgs, ["--no-mcp"]);
-		assert.deepEqual(config.pi.crewArgs, [], "a wrong type is ignored");
+		assert.deepEqual(config.pi.agentArgs, ["--no-mcp"]);
+		assert.deepEqual(config.pi.threadArgs, [], "a wrong type is ignored");
 		assert.equal(warnings.length, 3);
 	});
 
@@ -60,18 +60,18 @@ describe("config", () => {
 		assert.deepEqual(ok.warnings, []);
 		const bad = resolveConfig({
 			models: { dispatchThinking: "lots" },
-			limits: { maxRunningThreads: 0, maxCrewPerCaptain: 0, maxCrew: 3 },
+			limits: { maxRunningThreads: 0, maxThreadsPerAgent: 0, maxThreads: 3 },
 			router: { minConfidnce: 0.5 },
 			digests: {},
 		});
 		assert.equal(bad.config.models.dispatchThinking, undefined);
 		assert.equal(bad.config.limits.maxRunningThreads, 6);
-		assert.equal(bad.config.limits.maxCrewPerCaptain, 12);
+		assert.equal(bad.config.limits.maxThreadsPerAgent, 12);
 		const text = bad.warnings.join("\n");
 		assert.match(text, /ignoring models\.dispatchThinking/u);
 		assert.match(text, /ignoring limits\.maxRunningThreads/u);
-		assert.match(text, /ignoring limits\.maxCrewPerCaptain/u);
-		assert.match(text, /unknown key limits\.maxCrew \(ignored\)/u);
+		assert.match(text, /ignoring limits\.maxThreadsPerAgent/u);
+		assert.match(text, /unknown key limits\.maxThreads \(ignored\)/u);
 		assert.match(text, /unknown key router\.minConfidnce/u);
 		assert.match(text, /unknown key digests/u);
 	});
@@ -84,23 +84,23 @@ describe("config", () => {
 		assert.equal(parseModelRef("noslash"), undefined);
 		assert.equal(parseModelRef("/x"), undefined);
 		assert.equal(formatModelRef({ provider: "anthropic", id: "claude-haiku-4-5" }), "anthropic/claude-haiku-4-5");
-		assert.equal(crewModelPolicy(DEFAULT_CONFIG).trivial.id, "claude-haiku-5-5");
+		assert.equal(threadModelPolicy(DEFAULT_CONFIG).trivial.id, "claude-haiku-5-5");
 	});
 });
 
 describe("methods", () => {
 	it("has a role entry for every method and hello is open to all", () => {
 		assert.ok(HELM_METHODS.length >= 30);
-		assert.deepEqual([...METHOD_ROLES.hello].sort(), ["captain", "cli", "crew", "dispatch"]);
-		assert.deepEqual(METHOD_ROLES["crew.report"], ["crew"]);
-		assert.ok(!METHOD_ROLES["captain.create"].includes("captain"));
+		assert.deepEqual([...METHOD_ROLES.hello].sort(), ["agent", "cli", "dispatch", "thread"]);
+		assert.deepEqual(METHOD_ROLES["thread.report"], ["thread"]);
+		assert.ok(!METHOD_ROLES["agent.create"].includes("agent"));
 	});
 });
 
 describe("env", () => {
 	it("reads Helm variables and ignores unknown roles", () => {
-		assert.deepEqual(readHelmEnv({ HELM_ROLE: "crew", HELM_THREAD_ID: "a-1", HELM_TOKEN: "t", HELM_HOME: "" }), {
-			role: "crew",
+		assert.deepEqual(readHelmEnv({ HELM_ROLE: "thread", HELM_THREAD_ID: "a-1", HELM_TOKEN: "t", HELM_HOME: "" }), {
+			role: "thread",
 			threadId: "a-1",
 			token: "t",
 		});

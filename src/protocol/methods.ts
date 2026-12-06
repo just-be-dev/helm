@@ -2,17 +2,17 @@
  * Every helmd method with its params, result, and the roles allowed to call it.
  *
  * Conventions:
- * - For a `captain` or `crew` connection, an omitted `captainId` / `threadId` means "my own"
+ * - For a `agent` or `crew` connection, an omitted `agentId` / `threadId` means "my own"
  *   (taken from `hello`). `dispatch` and `cli` connections must pass them.
- * - A `captain` connection may only change its own captain and act on its own crew threads; a
+ * - A `agent` connection may only change its own agent and act on its own crew threads; a
  *   `crew` connection only on its own thread. Handlers enforce this scoping; the server enforces
- *   the role table in `METHOD_ROLES`. Exception: captains may READ every captain through
- *   `captain.list`, `captain.get`, and `digest.get` (the `captain_list`/`captain_digest` tools);
- *   crew may read its own captain with `captain.get` and `digest.get`.
- * - `events.subscribe` from a captain or crew connection is limited to its own captain's events
- *   (plus events without a captainId).
+ *   the role table in `METHOD_ROLES`. Exception: agents may READ every agent through
+ *   `agent.list`, `agent.get`, and `digest.get` (the `captain_list`/`captain_digest` tools);
+ *   crew may read its own agent with `agent.get` and `digest.get`.
+ * - `events.subscribe` from an agent or crew connection is limited to its own agent's events
+ *   (plus events without a agentId).
  * - Routing log ownership: Dispatch (WP3) writes every routing decision with `routing.log`;
- *   `captain.send` never writes routing.jsonl (its `route` is only echoed for display). An
+ *   `agent.send` never writes routing.jsonl (its `route` is only echoed for display). An
  *   escalation that later routes appends a second decision with the same `messageId`.
  *   `routing.log` and `routing.recent` are implemented by the helmd skeleton; `routing.correct`
  *   (which also resends) by the supervisor (WP2).
@@ -65,7 +65,7 @@ import {
 } from "./artifacts.ts";
 import { ImageAttachment, ImageRef } from "./attachments.ts";
 import { HelmConfig, PendingRestart } from "./config.ts";
-import { AllowedCrewModel, CrewModelChoice } from "./crew-models.ts";
+import { AllowedThreadModel, ThreadModelChoice } from "./thread-models.ts";
 import {
 	DispatchAbortParams,
 	DispatchAbortResult,
@@ -100,13 +100,13 @@ import {
 	HistoryStatsResult,
 } from "./history.ts";
 import {
-	Captain,
-	CaptainDigest,
-	CaptainLimits,
+	Agent,
+	AgentDigest,
+	AgentLimits,
 	CommandProposal,
 	CommandShell,
-	CrewKind,
-	CrewModelPolicy,
+	ThreadKind,
+	ThreadModelPolicy,
 	DeliveryMode,
 	DeliveryOutcome,
 	Deployment,
@@ -174,7 +174,11 @@ import { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeR
 export { PendingRestart };
 
 /** Bump when a change would break an older client. `hello` rejects a mismatch. */
-export const PROTOCOL_VERSION = 1;
+/**
+ * 2 since the captains → agents rename; helmd still serves v1 clients through the adapter in
+ * src/protocol/legacy.ts (until stage 7 of docs/design/agents-rename.md).
+ */
+export const PROTOCOL_VERSION = 2;
 
 // ---------------------------------------------------------------- hello / status / config
 
@@ -182,9 +186,9 @@ export const HelloParams = MutableStruct({
 	/** Also accepted: a legacy name from `LEGACY_ROLE_ALIASES` (`bridge`), as the role it stands for. */
 	role: Schema.Union([HelmRole, LegacyHelmRole]),
 	protocolVersion: Schema.Finite,
-	/** Required for `captain` and `crew`: the thread the child runs. */
+	/** Required for `agent` and `crew`: the thread the child runs. */
 	threadId: Schema.optionalKey(Schema.String),
-	/** Required for `captain` and `crew`: `HELM_TOKEN` from the child's environment. */
+	/** Required for `agent` and `crew`: `HELM_TOKEN` from the child's environment. */
 	token: Schema.optionalKey(Schema.String),
 	/** Free-form client description for logs, e.g. { name: "helm-extension", version, pid }. */
 	client: Schema.optionalKey(
@@ -223,11 +227,11 @@ export const HelloResult = MutableStruct({
 	daemon: DaemonInfo,
 	connectionId: Schema.String,
 	role: HelmRole,
-	/** For `captain` and `crew` connections: who this child is. */
+	/** For `agent` and `crew` connections: who this child is. */
 	self: Schema.optionalKey(
 		MutableStruct({
 			thread: Thread,
-			captain: Captain,
+			agent: Agent,
 			drivePath: Schema.String,
 		}),
 	),
@@ -263,7 +267,7 @@ export const DaemonRestartResult = MutableStruct({
 export interface DaemonRestartResult extends Schema.Schema.Type<typeof DaemonRestartResult> {}
 
 export const StatusParams = MutableStruct({
-	/** Include archived captains in `captains`. Default false. */
+	/** Include archived agents in `agents`. Default false. */
 	includeArchived: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "StatusParams" });
 export interface StatusParams extends Schema.Schema.Type<typeof StatusParams> {}
@@ -278,7 +282,7 @@ export const StatusResult = MutableStruct({
 	/** Seq of the oldest event still in the log (see `EventsSubscribeResult.oldestSeq`). */
 	oldestSeq: Schema.optionalKey(Schema.Finite),
 	counts: MutableStruct({
-		captains: Schema.Finite,
+		agents: Schema.Finite,
 		threads: Schema.Finite,
 		running: Schema.Finite,
 		needsInput: Schema.Finite,
@@ -289,8 +293,8 @@ export const StatusResult = MutableStruct({
 	}),
 	/** Usage summed over all threads (archived included), for cost guardrails and `helm status`. */
 	usage: ThreadUsage,
-	/** Per captain roll-up, needs-you first (same order as the global DIGEST.md). */
-	captains: Schema.mutable(Schema.Array(CaptainDigest)),
+	/** Per agent roll-up, needs-you first (same order as the global DIGEST.md). */
+	agents: Schema.mutable(Schema.Array(AgentDigest)),
 }).annotate({ identifier: "StatusResult" });
 export interface StatusResult extends Schema.Schema.Type<typeof StatusResult> {}
 
@@ -352,9 +356,9 @@ export const ShutdownResult = MutableStruct({
 }).annotate({ identifier: "ShutdownResult" });
 export interface ShutdownResult extends Schema.Schema.Type<typeof ShutdownResult> {}
 
-// ---------------------------------------------------------------- captains
+// ---------------------------------------------------------------- agents
 
-export const CaptainCreateParams = MutableStruct({
+export const AgentCreateParams = MutableStruct({
 	name: Schema.String,
 	purpose: Schema.String,
 	/** Slug; derived from `name` when omitted. */
@@ -363,11 +367,11 @@ export const CaptainCreateParams = MutableStruct({
 	projectDir: Schema.optionalKey(Schema.String),
 	model: Schema.optionalKey(ModelRef),
 	thinking: Schema.optionalKey(ThinkingLevel),
-	crewModels: Schema.optionalKey(MutableStruct(Struct.map(CrewModelPolicy.fields, Schema.optionalKey))),
-	limits: Schema.optionalKey(CaptainLimits),
+	threadModels: Schema.optionalKey(MutableStruct(Struct.map(ThreadModelPolicy.fields, Schema.optionalKey))),
+	limits: Schema.optionalKey(AgentLimits),
 	/**
 	 * Profile id (`profile.list`). Default: the default profile. `profileChoice` says how the
-	 * caller chose it (Dispatch's classifier); helmd records it on the captain.
+	 * caller chose it (Dispatch's classifier); helmd records it on the agent.
 	 */
 	profile: Schema.optionalKey(Schema.String),
 	profileChoice: Schema.optionalKey(
@@ -377,70 +381,71 @@ export const CaptainCreateParams = MutableStruct({
 		}),
 	),
 	/**
-	 * First user message to the captain. It is delivered as the user's message (source "user",
-	 * so the captain's answer is a `captain.reply` with `inReplyToUser`), after a `[helm]` setup
+	 * First user message to the agent. It is delivered as the user's message (source "user",
+	 * so the agent's answer is a `agent.reply` with `inReplyToUser`), after a `[helm]` setup
 	 * note built from `purpose`. Default: only the setup note, as a system message.
 	 */
 	firstMessage: Schema.optionalKey(Schema.String),
 	/** Correlation id of `firstMessage`; generated when omitted. Ignored without `firstMessage`. */
 	messageId: Schema.optionalKey(Schema.String),
-	/** Images that go with `firstMessage` (as in `captain.send`). Refused without `firstMessage`. */
+	/** Images that go with `firstMessage` (as in `agent.send`). Refused without `firstMessage`. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
-}).annotate({ identifier: "CaptainCreateParams" });
-export interface CaptainCreateParams extends Schema.Schema.Type<typeof CaptainCreateParams> {}
-export const CaptainCreateResult = MutableStruct({
-	captain: Captain,
-	/** Set when helmd created the missing project directory (`captain.projectDir` is the absolute path). */
+}).annotate({ identifier: "AgentCreateParams" });
+export interface AgentCreateParams extends Schema.Schema.Type<typeof AgentCreateParams> {}
+export const AgentCreateResult = MutableStruct({
+	agent: Agent,
+	/** Set when helmd created the missing project directory (`agent.projectDir` is the absolute path). */
 	projectDirCreated: Schema.optionalKey(Schema.Boolean),
 	thread: Thread,
-	/** Set when `firstMessage` was given: its id (echoed in `captain.message` and `captain.reply`). */
+	/** Set when `firstMessage` was given: its id (echoed in `agent.message` and `agent.reply`). */
 	messageId: Schema.optionalKey(Schema.String),
 	/** What happened to the first message (absent when it could not be delivered; helmd logs why). */
 	delivery: Schema.optionalKey(DeliveryOutcome),
 	/** The stored images of the first message, when it had any. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
-}).annotate({ identifier: "CaptainCreateResult" });
-export interface CaptainCreateResult extends Schema.Schema.Type<typeof CaptainCreateResult> {}
+}).annotate({ identifier: "AgentCreateResult" });
+export interface AgentCreateResult extends Schema.Schema.Type<typeof AgentCreateResult> {}
 
-export const CaptainListParams = MutableStruct({
+export const AgentListParams = MutableStruct({
 	includeArchived: Schema.optionalKey(Schema.Boolean),
-}).annotate({ identifier: "CaptainListParams" });
-export interface CaptainListParams extends Schema.Schema.Type<typeof CaptainListParams> {}
+}).annotate({ identifier: "AgentListParams" });
+export interface AgentListParams extends Schema.Schema.Type<typeof AgentListParams> {}
 
-/** A captain with what Dispatch and router need about it. */
-export const CaptainInfo = MutableStruct({
-	captain: Captain,
-	/** The captain's own thread. */
+/** An agent with what Dispatch and router need about it. */
+export const AgentInfo = MutableStruct({
+	agent: Agent,
+	/** The agent's own thread. */
 	thread: Thread,
 	digest: Digest,
-	crew: MutableStruct({
+	/** Counts of the agent's crew threads. */
+	threadCounts: MutableStruct({
 		total: Schema.Finite,
 		running: Schema.Finite,
 		needsInput: Schema.Finite,
 	}),
-}).annotate({ identifier: "CaptainInfo" });
-export interface CaptainInfo extends Schema.Schema.Type<typeof CaptainInfo> {}
-export const CaptainListResult = MutableStruct({
-	captains: Schema.mutable(Schema.Array(CaptainInfo)),
-}).annotate({ identifier: "CaptainListResult" });
-export interface CaptainListResult extends Schema.Schema.Type<typeof CaptainListResult> {}
+}).annotate({ identifier: "AgentInfo" });
+export interface AgentInfo extends Schema.Schema.Type<typeof AgentInfo> {}
+export const AgentListResult = MutableStruct({
+	agents: Schema.mutable(Schema.Array(AgentInfo)),
+}).annotate({ identifier: "AgentListResult" });
+export interface AgentListResult extends Schema.Schema.Type<typeof AgentListResult> {}
 
-export const CaptainGetParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
-}).annotate({ identifier: "CaptainGetParams" });
-export interface CaptainGetParams extends Schema.Schema.Type<typeof CaptainGetParams> {}
-export const CaptainGetResult = MutableStruct({
-	...CaptainInfo.fields,
+export const AgentGetParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "AgentGetParams" });
+export interface AgentGetParams extends Schema.Schema.Type<typeof AgentGetParams> {}
+export const AgentGetResult = MutableStruct({
+	...AgentInfo.fields,
 	/** Crew threads, archived excluded. */
-	crewThreads: Schema.mutable(Schema.Array(Thread)),
+	workThreads: Schema.mutable(Schema.Array(Thread)),
 	drivePath: Schema.String,
 	/** The models its crew may run on: its allowlist with the kind models (absent from older helmd). */
-	crewChoices: Schema.optionalKey(Schema.mutable(Schema.Array(AllowedCrewModel))),
-}).annotate({ identifier: "CaptainGetResult" });
-export interface CaptainGetResult extends Schema.Schema.Type<typeof CaptainGetResult> {}
+	threadChoices: Schema.optionalKey(Schema.mutable(Schema.Array(AllowedThreadModel))),
+}).annotate({ identifier: "AgentGetResult" });
+export interface AgentGetResult extends Schema.Schema.Type<typeof AgentGetResult> {}
 
-export const CaptainUpdateParams = MutableStruct({
-	captainId: Schema.String,
+export const AgentUpdateParams = MutableStruct({
+	agentId: Schema.String,
 	/** `null` clears an optional field. */
 	patch: MutableStruct({
 		name: Schema.optionalKey(Schema.String),
@@ -449,80 +454,80 @@ export const CaptainUpdateParams = MutableStruct({
 		projectDir: Schema.optionalKey(Schema.NullOr(Schema.String)),
 		model: Schema.optionalKey(ModelRef),
 		thinking: Schema.optionalKey(ThinkingLevel),
-		crewModels: Schema.optionalKey(MutableStruct(Struct.map(CrewModelPolicy.fields, Schema.optionalKey))),
-		/** Replace the captain's crew model allowlist; `null` returns to config's `models.crewAllowed`. */
-		crewAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(CrewModelChoice)))),
-		/** Add (or replace, by model) entries of the allowlist (the captain's own, else a copy of the global one). */
-		crewAllowedAdd: Schema.optionalKey(Schema.mutable(Schema.Array(CrewModelChoice))),
+		threadModels: Schema.optionalKey(MutableStruct(Struct.map(ThreadModelPolicy.fields, Schema.optionalKey))),
+		/** Replace the agent's crew model allowlist; `null` returns to config's `models.threadAllowed`. */
+		threadAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ThreadModelChoice)))),
+		/** Add (or replace, by model) entries of the allowlist (the agent's own, else a copy of the global one). */
+		threadAllowedAdd: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadModelChoice))),
 		/** Remove these models from the allowlist (the kind models stay allowed). */
-		crewAllowedRemove: Schema.optionalKey(Schema.mutable(Schema.Array(ModelRef))),
-		limits: Schema.optionalKey(Schema.NullOr(CaptainLimits)),
+		threadAllowedRemove: Schema.optionalKey(Schema.mutable(Schema.Array(ModelRef))),
+		limits: Schema.optionalKey(Schema.NullOr(AgentLimits)),
 		/** Profile id. Its threads restart on it before their next run. */
 		profile: Schema.optionalKey(Schema.String),
 	}),
-}).annotate({ identifier: "CaptainUpdateParams" });
-export interface CaptainUpdateParams extends Schema.Schema.Type<typeof CaptainUpdateParams> {}
-export const CaptainUpdateResult = MutableStruct({
-	captain: Captain,
+}).annotate({ identifier: "AgentUpdateParams" });
+export interface AgentUpdateParams extends Schema.Schema.Type<typeof AgentUpdateParams> {}
+export const AgentUpdateResult = MutableStruct({
+	agent: Agent,
 	/** Set when helmd created the missing project directory. */
 	projectDirCreated: Schema.optionalKey(Schema.Boolean),
-}).annotate({ identifier: "CaptainUpdateResult" });
-export interface CaptainUpdateResult extends Schema.Schema.Type<typeof CaptainUpdateResult> {}
+}).annotate({ identifier: "AgentUpdateResult" });
+export interface AgentUpdateResult extends Schema.Schema.Type<typeof AgentUpdateResult> {}
 
 /**
- * Rename a captain (user only): a new display name, and optionally a new alias. The id stays, so
+ * Rename an agent (user only): a new display name, and optionally a new alias. The id stays, so
  * its Drive, threads, worktrees, branches and logs are untouched; the old name and alias stay
- * as hidden handles (`Captain.formerAliases`). Publishes `captain.changed` (`updated`, with
+ * as hidden handles (`Agent.formerAliases`). Publishes `agent.changed` (`updated`, with
  * `renamedFrom`).
  */
-export const CaptainRenameParams = MutableStruct({
-	captainId: Schema.String,
-	/** The new display name (unique among captains, case-insensitive). */
+export const AgentRenameParams = MutableStruct({
+	agentId: Schema.String,
+	/** The new display name (unique among agents, case-insensitive). */
 	name: Schema.String,
 	/** The new alias; `null` or `""` removes it; omitted keeps the current one. */
 	alias: Schema.optionalKey(Schema.NullOr(Schema.String)),
-}).annotate({ identifier: "CaptainRenameParams" });
-export interface CaptainRenameParams extends Schema.Schema.Type<typeof CaptainRenameParams> {}
-export const CaptainRenameResult = MutableStruct({
-	captain: Captain,
+}).annotate({ identifier: "AgentRenameParams" });
+export interface AgentRenameParams extends Schema.Schema.Type<typeof AgentRenameParams> {}
+export const AgentRenameResult = MutableStruct({
+	agent: Agent,
 	/** False when the name and alias were already these (nothing changed, no event). */
 	changed: Schema.Boolean,
-}).annotate({ identifier: "CaptainRenameResult" });
-export interface CaptainRenameResult extends Schema.Schema.Type<typeof CaptainRenameResult> {}
+}).annotate({ identifier: "AgentRenameResult" });
+export interface AgentRenameResult extends Schema.Schema.Type<typeof AgentRenameResult> {}
 
-export const CaptainArchiveParams = MutableStruct({
-	captainId: Schema.String,
-}).annotate({ identifier: "CaptainArchiveParams" });
-export interface CaptainArchiveParams extends Schema.Schema.Type<typeof CaptainArchiveParams> {}
-export const CaptainArchiveResult = MutableStruct({
-	captain: Captain,
-}).annotate({ identifier: "CaptainArchiveResult" });
-export interface CaptainArchiveResult extends Schema.Schema.Type<typeof CaptainArchiveResult> {}
+export const AgentArchiveParams = MutableStruct({
+	agentId: Schema.String,
+}).annotate({ identifier: "AgentArchiveParams" });
+export interface AgentArchiveParams extends Schema.Schema.Type<typeof AgentArchiveParams> {}
+export const AgentArchiveResult = MutableStruct({
+	agent: Agent,
+}).annotate({ identifier: "AgentArchiveResult" });
+export interface AgentArchiveResult extends Schema.Schema.Type<typeof AgentArchiveResult> {}
 
-export const CaptainUnarchiveParams = MutableStruct({
-	captainId: Schema.String,
-}).annotate({ identifier: "CaptainUnarchiveParams" });
-export interface CaptainUnarchiveParams extends Schema.Schema.Type<typeof CaptainUnarchiveParams> {}
-export const CaptainUnarchiveResult = MutableStruct({
-	captain: Captain,
-}).annotate({ identifier: "CaptainUnarchiveResult" });
-export interface CaptainUnarchiveResult extends Schema.Schema.Type<typeof CaptainUnarchiveResult> {}
+export const AgentUnarchiveParams = MutableStruct({
+	agentId: Schema.String,
+}).annotate({ identifier: "AgentUnarchiveParams" });
+export interface AgentUnarchiveParams extends Schema.Schema.Type<typeof AgentUnarchiveParams> {}
+export const AgentUnarchiveResult = MutableStruct({
+	agent: Agent,
+}).annotate({ identifier: "AgentUnarchiveResult" });
+export interface AgentUnarchiveResult extends Schema.Schema.Type<typeof AgentUnarchiveResult> {}
 
-export const CaptainDeleteParams = MutableStruct({
-	captainId: Schema.String,
+export const AgentDeleteParams = MutableStruct({
+	agentId: Schema.String,
 	/** Also remove the crew worktrees. Default false. */
 	removeWorktrees: Schema.optionalKey(Schema.Boolean),
-}).annotate({ identifier: "CaptainDeleteParams" });
-export interface CaptainDeleteParams extends Schema.Schema.Type<typeof CaptainDeleteParams> {}
-export const CaptainDeleteResult = MutableStruct({
+}).annotate({ identifier: "AgentDeleteParams" });
+export interface AgentDeleteParams extends Schema.Schema.Type<typeof AgentDeleteParams> {}
+export const AgentDeleteResult = MutableStruct({
 	deleted: Schema.Literal(true),
 	/**
 	 * With `removeWorktrees`: worktrees that were kept because git refused to remove them
 	 * (uncommitted or untracked work; removal never uses --force). Omitted when none.
 	 */
 	keptWorktrees: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-}).annotate({ identifier: "CaptainDeleteResult" });
-export interface CaptainDeleteResult extends Schema.Schema.Type<typeof CaptainDeleteResult> {}
+}).annotate({ identifier: "AgentDeleteResult" });
+export interface AgentDeleteResult extends Schema.Schema.Type<typeof AgentDeleteResult> {}
 
 /** Routing metadata Dispatch attaches to a routed user message. */
 export const RouteInfo = MutableStruct({
@@ -533,64 +538,64 @@ export const RouteInfo = MutableStruct({
 }).annotate({ identifier: "RouteInfo" });
 export interface RouteInfo extends Schema.Schema.Type<typeof RouteInfo> {}
 
-export const CaptainSendParams = MutableStruct({
-	captainId: Schema.String,
+export const AgentSendParams = MutableStruct({
+	agentId: Schema.String,
 	text: Schema.String,
 	/** Default `queue`. */
 	mode: Schema.optionalKey(DeliveryMode),
 	/**
 	 * True when the text is the user's message (the reply then appears in Dispatch as an answer,
-	 * `captain.reply.inReplyToUser`). Default true for `dispatch` and `cli`.
+	 * `agent.reply.inReplyToUser`). Default true for `dispatch` and `cli`.
 	 */
 	fromUser: Schema.optionalKey(Schema.Boolean),
 	/**
-	 * Correlation id; generated when omitted. Echoed in `captain.message` and `captain.reply`.
-	 * helmd delivers a given id at most once per captain (see `CaptainSendResult.duplicate`).
+	 * Correlation id; generated when omitted. Echoed in `agent.message` and `agent.reply`.
+	 * helmd delivers a given id at most once per agent (see `AgentSendResult.duplicate`).
 	 */
 	messageId: Schema.optionalKey(Schema.String),
 	route: Schema.optionalKey(RouteInfo),
 	/**
 	 * Images that go with the text (DESIGN.md "Images"): inline (`{ mimeType, data }`, base64) or
 	 * stored before (`{ id, mimeType }`). helmd checks them against `attachments` in config.json,
-	 * stores them once under `<HELM_HOME>/attachments/`, and delivers them to the captain's Pi as
+	 * stores them once under `<HELM_HOME>/attachments/`, and delivers them to the agent's Pi as
 	 * image content of the user message. With images, `text` may be empty.
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
-}).annotate({ identifier: "CaptainSendParams" });
-export interface CaptainSendParams extends Schema.Schema.Type<typeof CaptainSendParams> {}
-export const CaptainSendResult = MutableStruct({
-	captainId: Schema.String,
+}).annotate({ identifier: "AgentSendParams" });
+export interface AgentSendParams extends Schema.Schema.Type<typeof AgentSendParams> {}
+export const AgentSendResult = MutableStruct({
+	agentId: Schema.String,
 	threadId: Schema.String,
 	messageId: Schema.String,
 	delivery: DeliveryOutcome,
 	/**
-	 * True when helmd had already accepted this `messageId` for this captain (a retry, or the same
+	 * True when helmd had already accepted this `messageId` for this agent (a retry, or the same
 	 * request twice at once): nothing was delivered again, and `delivery` is the original outcome
 	 * (`waiting` when the original send failed in Pi but the message was kept). Remembered across
 	 * helmd restarts for the most recent 2000 ids.
 	 */
 	duplicate: Schema.optionalKey(Schema.Boolean),
-	/** The stored images of the message, when it had any (also in `captain.message`). */
+	/** The stored images of the message, when it had any (also in `agent.message`). */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
-}).annotate({ identifier: "CaptainSendResult" });
-export interface CaptainSendResult extends Schema.Schema.Type<typeof CaptainSendResult> {}
+}).annotate({ identifier: "AgentSendResult" });
+export interface AgentSendResult extends Schema.Schema.Type<typeof AgentSendResult> {}
 
 // ---------------------------------------------------------------- threads
 
 export const ThreadStartParams = MutableStruct({
-	/** Implied for a captain connection. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Implied for an agent connection. */
+	agentId: Schema.optionalKey(Schema.String),
 	/** Required unless `taskId` is given (then the task's title). */
 	name: Schema.optionalKey(Schema.String),
 	/** The brief. Required unless `taskId` is given (then the task's brief). */
 	task: Schema.optionalKey(Schema.String),
-	/** Picks the model from the captain's crew policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
-	kind: Schema.optionalKey(CrewKind),
+	/** Picks the model from the agent's crew policy. Default `coding` (or the task's kind). Ignored when `model` is set. */
+	kind: Schema.optionalKey(ThreadKind),
 	model: Schema.optionalKey(ModelRef),
 	thinking: Schema.optionalKey(ThinkingLevel),
 	/**
 	 * Work in a new git worktree on its own branch. Default true when the working directory (`cwd`,
-	 * else the captain's projectDir) is inside a git repository, any repository. `false` uses the
+	 * else the agent's projectDir) is inside a git repository, any repository. `false` uses the
 	 * directory itself (the user's checkout).
 	 */
 	worktree: Schema.optionalKey(Schema.Boolean),
@@ -598,8 +603,8 @@ export const ThreadStartParams = MutableStruct({
 	baseBranch: Schema.optionalKey(Schema.String),
 	/**
 	 * Working directory. Inside a git repository (with a worktree): the same place in the
-	 * thread's worktree of that repository. Otherwise used as given. Default: the captain's
-	 * projectDir (or its place in the worktree; a scratch directory when the captain has no project).
+	 * thread's worktree of that repository. Otherwise used as given. Default: the agent's
+	 * projectDir (or its place in the worktree; a scratch directory when the agent has no project).
 	 */
 	cwd: Schema.optionalKey(Schema.String),
 	/**
@@ -620,8 +625,8 @@ export const ThreadStartResult = MutableStruct({
 export interface ThreadStartResult extends Schema.Schema.Type<typeof ThreadStartResult> {}
 
 export const ThreadListParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
-	role: Schema.optionalKey(Schema.Literals(["captain", "crew"])),
+	agentId: Schema.optionalKey(Schema.String),
+	role: Schema.optionalKey(Schema.Literals(["agent", "thread"])),
 	states: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadState))),
 	/** Default false. */
 	includeArchived: Schema.optionalKey(Schema.Boolean),
@@ -675,7 +680,7 @@ export const ThreadSendParams = MutableStruct({
 	text: Schema.String,
 	/**
 	 * Crew only: run on this model (and/or `thinking`) from the next run on, e.g. to retry a task a
-	 * cheaper model got stuck on. Checked against the captain's crew model allowlist.
+	 * cheaper model got stuck on. Checked against the agent's crew model allowlist.
 	 */
 	model: Schema.optionalKey(Schema.Union([ModelRef, Schema.String])),
 	thinking: Schema.optionalKey(ThinkingLevel),
@@ -718,14 +723,14 @@ export interface ThreadArchiveResult extends Schema.Schema.Type<typeof ThreadArc
  * into the thread's base branch.
  */
 export const WorktreeListParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	/** Also list worktrees whose directory no longer exists. Default false. */
 	includeRemoved: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "WorktreeListParams" });
 export interface WorktreeListParams extends Schema.Schema.Type<typeof WorktreeListParams> {}
-export const CrewWorktree = MutableStruct({
+export const ThreadWorktree = MutableStruct({
 	threadId: Schema.String,
-	captainId: Schema.String,
+	agentId: Schema.String,
 	threadName: Schema.String,
 	threadState: ThreadState,
 	path: Schema.String,
@@ -744,10 +749,10 @@ export const CrewWorktree = MutableStruct({
 	removable: Schema.Boolean,
 	/** Why not, or what removal will also do. */
 	note: Schema.optionalKey(Schema.String),
-}).annotate({ identifier: "CrewWorktree" });
-export interface CrewWorktree extends Schema.Schema.Type<typeof CrewWorktree> {}
+}).annotate({ identifier: "ThreadWorktree" });
+export interface ThreadWorktree extends Schema.Schema.Type<typeof ThreadWorktree> {}
 export const WorktreeListResult = MutableStruct({
-	worktrees: Schema.mutable(Schema.Array(CrewWorktree)),
+	worktrees: Schema.mutable(Schema.Array(ThreadWorktree)),
 }).annotate({ identifier: "WorktreeListResult" });
 export interface WorktreeListResult extends Schema.Schema.Type<typeof WorktreeListResult> {}
 export const WorktreeRemoveParams = MutableStruct({
@@ -757,7 +762,7 @@ export const WorktreeRemoveParams = MutableStruct({
 }).annotate({ identifier: "WorktreeRemoveParams" });
 export interface WorktreeRemoveParams extends Schema.Schema.Type<typeof WorktreeRemoveParams> {}
 export const WorktreeRemoveResult = MutableStruct({
-	worktree: CrewWorktree,
+	worktree: ThreadWorktree,
 	removed: Schema.Boolean,
 	branchDeleted: Schema.Boolean,
 	/** The thread was archived by this call (it was finished but not archived). */
@@ -779,7 +784,7 @@ export const ThreadReleaseParams = MutableStruct({
 	waitForTurn: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Return the thread's token (WP7), so the process that opens the session can load the Helm
-	 * extension in the thread's role (captain or crew tools). Only the CLI may ask.
+	 * extension in the thread's role (agent or crew tools). Only the CLI may ask.
 	 */
 	withToken: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ThreadReleaseParams" });
@@ -791,7 +796,7 @@ export const ThreadReleaseResult = MutableStruct({
 	/** With `withToken`: the thread's `HELM_TOKEN`, valid while the thread exists. */
 	token: Schema.optionalKey(Schema.String),
 	/**
-	 * Environment the interactive Pi needs for the captain's profile (`PI_CODING_AGENT_DIR`; cli
+	 * Environment the interactive Pi needs for the agent's profile (`PI_CODING_AGENT_DIR`; cli
 	 * only, absent for `main`), so it runs on the same credentials as helmd's process did.
 	 */
 	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
@@ -812,34 +817,34 @@ export interface ThreadReclaimResult extends Schema.Schema.Type<typeof ThreadRec
 
 // ---------------------------------------------------------------- crew-only
 
-export const CrewReportParams = MutableStruct({
+export const ThreadReportParams = MutableStruct({
 	/** Implied for a crew connection. */
 	threadId: Schema.optionalKey(Schema.String),
 	title: Schema.String,
 	/** Markdown body. */
 	body: Schema.String,
-}).annotate({ identifier: "CrewReportParams" });
-export interface CrewReportParams extends Schema.Schema.Type<typeof CrewReportParams> {}
-export const CrewReportResult = MutableStruct({
+}).annotate({ identifier: "ThreadReportParams" });
+export interface ThreadReportParams extends Schema.Schema.Type<typeof ThreadReportParams> {}
+export const ThreadReportResult = MutableStruct({
 	/** Absolute path of the file written under the Drive's reports/. */
 	path: Schema.String,
-}).annotate({ identifier: "CrewReportResult" });
-export interface CrewReportResult extends Schema.Schema.Type<typeof CrewReportResult> {}
+}).annotate({ identifier: "ThreadReportResult" });
+export interface ThreadReportResult extends Schema.Schema.Type<typeof ThreadReportResult> {}
 
-export const CrewAskParams = MutableStruct({
+export const ThreadAskParams = MutableStruct({
 	threadId: Schema.optionalKey(Schema.String),
 	question: Schema.String,
-}).annotate({ identifier: "CrewAskParams" });
-export interface CrewAskParams extends Schema.Schema.Type<typeof CrewAskParams> {}
-export const CrewAskResult = MutableStruct({
+}).annotate({ identifier: "ThreadAskParams" });
+export interface ThreadAskParams extends Schema.Schema.Type<typeof ThreadAskParams> {}
+export const ThreadAskResult = MutableStruct({
 	thread: Thread,
-}).annotate({ identifier: "CrewAskResult" });
-export interface CrewAskResult extends Schema.Schema.Type<typeof CrewAskResult> {}
+}).annotate({ identifier: "ThreadAskResult" });
+export interface ThreadAskResult extends Schema.Schema.Type<typeof ThreadAskResult> {}
 
 // ---------------------------------------------------------------- digests
 
 export const DigestSetParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	digest: DigestInput,
 }).annotate({ identifier: "DigestSetParams" });
 export interface DigestSetParams extends Schema.Schema.Type<typeof DigestSetParams> {}
@@ -849,44 +854,44 @@ export const DigestSetResult = MutableStruct({
 export interface DigestSetResult extends Schema.Schema.Type<typeof DigestSetResult> {}
 
 export const DigestGetParams = MutableStruct({
-	/** Omit for the global roll-up of all active captains. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Omit for the global roll-up of all active agents. */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DigestGetParams" });
 export interface DigestGetParams extends Schema.Schema.Type<typeof DigestGetParams> {}
 export const DigestGetResult = MutableStruct({
-	captains: Schema.mutable(Schema.Array(CaptainDigest)),
-	/** Rendered Markdown: the captain's DIGEST.md, or the global DIGEST.md. */
+	agents: Schema.mutable(Schema.Array(AgentDigest)),
+	/** Rendered Markdown: the agent's DIGEST.md, or the global DIGEST.md. */
 	markdown: Schema.String,
 }).annotate({ identifier: "DigestGetResult" });
 export interface DigestGetResult extends Schema.Schema.Type<typeof DigestGetResult> {}
 
 /**
- * Deliver the answer to an open question (DESIGN.md "Open questions"; the captain's `answer_user`
- * tool): publishes `captain.reply` with `question.status` "answered", which Dispatch shows under the
+ * Deliver the answer to an open question (DESIGN.md "Open questions"; the agent's `answer_user`
+ * tool): publishes `agent.reply` with `question.status` "answered", which Dispatch shows under the
  * user's question, and closes it. `messageId` picks the question; omitted, the only open one.
  */
-export const CaptainAnswerParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+export const AgentAnswerParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
 	messageId: Schema.optionalKey(Schema.String),
 	text: Schema.String,
-}).annotate({ identifier: "CaptainAnswerParams" });
-export interface CaptainAnswerParams extends Schema.Schema.Type<typeof CaptainAnswerParams> {}
-export const CaptainAnswerResult = MutableStruct({
+}).annotate({ identifier: "AgentAnswerParams" });
+export interface AgentAnswerParams extends Schema.Schema.Type<typeof AgentAnswerParams> {}
+export const AgentAnswerResult = MutableStruct({
 	/** The question it answered. */
 	messageId: Schema.String,
 	/** The user's question, truncated. */
 	question: Schema.String,
-}).annotate({ identifier: "CaptainAnswerResult" });
-export interface CaptainAnswerResult extends Schema.Schema.Type<typeof CaptainAnswerResult> {}
+}).annotate({ identifier: "AgentAnswerResult" });
+export interface AgentAnswerResult extends Schema.Schema.Type<typeof AgentAnswerResult> {}
 
 /**
- * Add one item on top of a captain's `done` list without resending the list (the captain's
+ * Add one item on top of an agent's `done` list without resending the list (the agent's
  * `digest_done` tool: outcomes without a task). An item with the same id or
  * text moves to the top instead of showing twice; the list keeps the newest `DIGEST_DONE_MAX`.
  * `headline`, when given, replaces the headline in the same write. Publishes `digest.changed`.
  */
 export const DigestDoneParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	add: DigestItemInput,
 	headline: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DigestDoneParams" });
@@ -899,7 +904,7 @@ export const DigestDoneResult = MutableStruct({
 export interface DigestDoneResult extends Schema.Schema.Type<typeof DigestDoneResult> {}
 
 export const DigestNeedsYouParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	/** Add an item. */
 	add: Schema.optionalKey(DigestItemInput),
 	/**
@@ -911,13 +916,13 @@ export const DigestNeedsYouParams = MutableStruct({
 }).annotate({ identifier: "DigestNeedsYouParams" });
 export interface DigestNeedsYouParams extends Schema.Schema.Type<typeof DigestNeedsYouParams> {}
 /**
- * Set or remove one of a captain's deployments (`Digest.deployments`): the captain's
- * `deployment` tool, `helm captain links`, the app's captain view. `set` replaces the entry with
+ * Set or remove one of an agent's deployments (`Digest.deployments`): the agent's
+ * `deployment` tool, `helm agent links`, the app's agent view. `set` replaces the entry with
  * the same label (or, without a label, the same URL); `remove` takes a label or a URL. Publishes
  * `digest.changed`.
  */
 export const DigestDeploymentParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	set: Schema.optionalKey(DeploymentInput),
 	remove: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DigestDeploymentParams" });
@@ -939,34 +944,34 @@ export const DigestNeedsYouResult = MutableStruct({
 export interface DigestNeedsYouResult extends Schema.Schema.Type<typeof DigestNeedsYouResult> {}
 
 /**
- * The user answers one of a captain's needs-you items (Dispatch's `/needs`, the app's answer
- * panel, `helm answer`). helmd delivers a `[helm]` message to the captain quoting the answer and
+ * The user answers one of an agent's needs-you items (Dispatch's `/needs`, the app's answer
+ * panel, `helm answer`). helmd delivers a `[helm]` message to the agent quoting the answer and
  * the item id (as the user's message, so the reply reaches Dispatch), then records the answer
  * on the item (`DigestItem.answer`) and publishes `digest.changed`. The item stays open until the
- * captain resolves it. Answering again replaces the answer and delivers again.
+ * agent resolves it. Answering again replaces the answer and delivers again.
  */
 export const NeedsYouAnswerParams = MutableStruct({
-	/** The captain the item belongs to. Optional: helmd finds the item among active captains. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** The agent the item belongs to. Optional: helmd finds the item among active agents. */
+	agentId: Schema.optionalKey(Schema.String),
 	itemId: Schema.String,
 	/** Label of one of the item's `options` (matched case-insensitively). */
 	option: Schema.optionalKey(Schema.String),
 	/** The user's own words; required unless `option` is given. Refused when the item has `allowText: false`. */
 	text: Schema.optionalKey(Schema.String),
-	/** Correlation id of the delivery (as in `captain.send`); generated when omitted. */
+	/** Correlation id of the delivery (as in `agent.send`); generated when omitted. */
 	messageId: Schema.optionalKey(Schema.String),
 	/** Default `queue`. */
 	mode: Schema.optionalKey(DeliveryMode),
-	/** Images that go with the answer (as in `captain.send`). They do not count as an answer by themselves. */
+	/** Images that go with the answer (as in `agent.send`). They do not count as an answer by themselves. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
 }).annotate({ identifier: "NeedsYouAnswerParams" });
 export interface NeedsYouAnswerParams extends Schema.Schema.Type<typeof NeedsYouAnswerParams> {}
 export const NeedsYouAnswerResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** The item with its `answer`. */
 	item: DigestItem,
 	digest: Digest,
-	send: CaptainSendResult,
+	send: AgentSendResult,
 }).annotate({ identifier: "NeedsYouAnswerResult" });
 export interface NeedsYouAnswerResult extends Schema.Schema.Type<typeof NeedsYouAnswerResult> {}
 
@@ -976,8 +981,8 @@ export interface NeedsYouAnswerResult extends Schema.Schema.Type<typeof NeedsYou
  * the open list. Oldest first.
  */
 export const NeedsYouHistoryParams = MutableStruct({
-	/** One captain. Omit for every captain (dispatch and CLI roles; a captain gets its own). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** One agent. Omit for every agent (dispatch and CLI roles; an agent gets its own). */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "NeedsYouHistoryParams" });
 export interface NeedsYouHistoryParams extends Schema.Schema.Type<typeof NeedsYouHistoryParams> {}
 export const NeedsYouHistoryResult = MutableStruct({
@@ -989,7 +994,7 @@ export interface NeedsYouHistoryResult extends Schema.Schema.Type<typeof NeedsYo
 
 /**
  * Propose a shell command for the user to run (DESIGN.md "Proposed commands"). helmd adds a
- * needs-you item with `command` to the captain's digest (the proposing thread's captain). Nothing
+ * needs-you item with `command` to the agent's digest (the proposing thread's agent). Nothing
  * runs until the user clicks Run (`command.run`). The result (exit status, and the output's last
  * lines when `shareOutput`) or the user's decline goes back to the proposing thread as a `[helm]`
  * note, and the item resolves by itself.
@@ -1010,12 +1015,12 @@ export const CommandProposeParams = MutableStruct({
 	shareOutput: Schema.optionalKey(Schema.Boolean),
 	/** The interpreter. Default `zsh`. */
 	shell: Schema.optionalKey(CommandShell),
-	/** cli only: the thread that proposes (captains and crew always propose as themselves). */
+	/** cli only: the thread that proposes (agents and crew always propose as themselves). */
 	threadId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "CommandProposeParams" });
 export interface CommandProposeParams extends Schema.Schema.Type<typeof CommandProposeParams> {}
 export const CommandProposeResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	item: DigestItem,
 	digest: Digest,
 }).annotate({ identifier: "CommandProposeResult" });
@@ -1030,7 +1035,7 @@ export interface CommandProposeResult extends Schema.Schema.Type<typeof CommandP
  * which helmd watches. A run already started is refused.
  */
 export const CommandRunParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	itemId: Schema.String,
 	/** The text the user saw and accepted; refused unless it is the proposal's. */
 	command: Schema.String,
@@ -1044,7 +1049,7 @@ export const CommandRunParams = MutableStruct({
 }).annotate({ identifier: "CommandRunParams" });
 export interface CommandRunParams extends Schema.Schema.Type<typeof CommandRunParams> {}
 export const CommandRunResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	item: DigestItem,
 	command: CommandProposal,
 }).annotate({ identifier: "CommandRunResult" });
@@ -1055,27 +1060,27 @@ export interface CommandRunResult extends Schema.Schema.Type<typeof CommandRunRe
  * again, and the proposer is not told. `error` is logged with the event.
  */
 export const CommandCancelParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	itemId: Schema.String,
 	error: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "CommandCancelParams" });
 export interface CommandCancelParams extends Schema.Schema.Type<typeof CommandCancelParams> {}
 export const CommandCancelResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	item: DigestItem,
 }).annotate({ identifier: "CommandCancelResult" });
 export interface CommandCancelResult extends Schema.Schema.Type<typeof CommandCancelResult> {}
 
 /** The user declined a proposed command: the proposer gets a `[helm]` note, the item is dropped. */
 export const CommandDeclineParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	itemId: Schema.String,
 	/** The user's reason, passed on. */
 	text: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "CommandDeclineParams" });
 export interface CommandDeclineParams extends Schema.Schema.Type<typeof CommandDeclineParams> {}
 export const CommandDeclineResult = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	command: CommandProposal,
 	digest: Digest,
 }).annotate({ identifier: "CommandDeclineResult" });
@@ -1084,7 +1089,7 @@ export interface CommandDeclineResult extends Schema.Schema.Type<typeof CommandD
 // ---------------------------------------------------------------- schedules
 
 export const ScheduleSetParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	/** Update this schedule; create a new one when omitted. */
 	scheduleId: Schema.optionalKey(Schema.String),
 	task: Schema.String,
@@ -1098,7 +1103,7 @@ export const ScheduleSetResult = MutableStruct({
 export interface ScheduleSetResult extends Schema.Schema.Type<typeof ScheduleSetResult> {}
 
 export const ScheduleListParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ScheduleListParams" });
 export interface ScheduleListParams extends Schema.Schema.Type<typeof ScheduleListParams> {}
 export const ScheduleListResult = MutableStruct({
@@ -1122,8 +1127,8 @@ export const EventsSubscribeParams = MutableStruct({
 	sinceSeq: Schema.optionalKey(Schema.Finite),
 	/** Only these event types. Default all. */
 	types: Schema.optionalKey(Schema.mutable(Schema.Array(HelmEventType))),
-	/** Only events about this captain (events without a captainId still pass). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Only events about this agent (events without a agentId still pass). */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "EventsSubscribeParams" });
 export interface EventsSubscribeParams extends Schema.Schema.Type<typeof EventsSubscribeParams> {}
 export const EventsSubscribeResult = MutableStruct({
@@ -1172,14 +1177,14 @@ export const RoutingLogResult = MutableStruct({
 export interface RoutingLogResult extends Schema.Schema.Type<typeof RoutingLogResult> {}
 
 export const RoutingCorrectParams = MutableStruct({
-	/** The routed message being corrected. Default: the newest decision with a captain target. */
+	/** The routed message being corrected. Default: the newest decision with an agent target. */
 	messageId: Schema.optionalKey(Schema.String),
-	toCaptainId: Schema.String,
-	/** Also deliver the message to `toCaptainId`. Default true. */
+	toAgentId: Schema.String,
+	/** Also deliver the message to `toAgentId`. Default true. */
 	resend: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * Which part of a split message moves (1-based, `RoutingDecisionRecord.part`). Omitted: the
-	 * newest decision of the message, as before. The part is framed again for its new captain.
+	 * newest decision of the message, as before. The part is framed again for its new agent.
 	 */
 	part: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "RoutingCorrectParams" });
@@ -1187,11 +1192,11 @@ export interface RoutingCorrectParams extends Schema.Schema.Type<typeof RoutingC
 export const RoutingCorrectResult = MutableStruct({
 	record: RoutingCorrectionRecord,
 	/** Set when the message was resent. */
-	send: Schema.optionalKey(CaptainSendResult),
+	send: Schema.optionalKey(AgentSendResult),
 	/** The delivery mode of the resend: the original decision's mode (default `queue`). Set with `send`. */
 	mode: Schema.optionalKey(DeliveryMode),
 	/**
-	 * Set when the captain the message was taken from (`record.fromCaptainId`) was told, with a
+	 * Set when the agent the message was taken from (`record.fromAgentId`) was told, with a
 	 * `[helm]` steer, that the message was not for it. False when that could not be delivered.
 	 */
 	fromNotified: Schema.optionalKey(Schema.Boolean),
@@ -1200,12 +1205,12 @@ export interface RoutingCorrectResult extends Schema.Schema.Type<typeof RoutingC
 
 /**
  * helmd's one-call router (docs/proposals/dispatch-routing.md, phase 1): one model call with no
- * tools and no session picks the captain for a message that names none; `unclear`, an error or a
- * timeout fall back to the captain the user last wrote to within `router.stickyMinutes`. helmd
+ * tools and no session picks the agent for a message that names none; `unclear`, an error or a
+ * timeout fall back to the agent the user last wrote to within `router.stickyMinutes`. helmd
  * appends a `RoutingSuggestionRecord` for every call. It never sends the message: the caller does.
  */
 export const RoutingSuggestParams = MutableStruct({
-	/** The router's id of the user message (as later passed to `captain.send`). */
+	/** The router's id of the user message (as later passed to `agent.send`). */
 	messageId: Schema.String,
 	/** The message without directives. */
 	text: Schema.String,
@@ -1250,41 +1255,41 @@ export const HelmMethods = Schema.Struct({
 		params: ShutdownParams,
 		result: ShutdownResult,
 	}),
-	"captain.create": Schema.Struct({
-		params: CaptainCreateParams,
-		result: CaptainCreateResult,
+	"agent.create": Schema.Struct({
+		params: AgentCreateParams,
+		result: AgentCreateResult,
 	}),
-	"captain.list": Schema.Struct({
-		params: CaptainListParams,
-		result: CaptainListResult,
+	"agent.list": Schema.Struct({
+		params: AgentListParams,
+		result: AgentListResult,
 	}),
-	"captain.get": Schema.Struct({
-		params: CaptainGetParams,
-		result: CaptainGetResult,
+	"agent.get": Schema.Struct({
+		params: AgentGetParams,
+		result: AgentGetResult,
 	}),
-	"captain.update": Schema.Struct({
-		params: CaptainUpdateParams,
-		result: CaptainUpdateResult,
+	"agent.update": Schema.Struct({
+		params: AgentUpdateParams,
+		result: AgentUpdateResult,
 	}),
-	"captain.rename": Schema.Struct({
-		params: CaptainRenameParams,
-		result: CaptainRenameResult,
+	"agent.rename": Schema.Struct({
+		params: AgentRenameParams,
+		result: AgentRenameResult,
 	}),
-	"captain.archive": Schema.Struct({
-		params: CaptainArchiveParams,
-		result: CaptainArchiveResult,
+	"agent.archive": Schema.Struct({
+		params: AgentArchiveParams,
+		result: AgentArchiveResult,
 	}),
-	"captain.unarchive": Schema.Struct({
-		params: CaptainUnarchiveParams,
-		result: CaptainUnarchiveResult,
+	"agent.unarchive": Schema.Struct({
+		params: AgentUnarchiveParams,
+		result: AgentUnarchiveResult,
 	}),
-	"captain.delete": Schema.Struct({
-		params: CaptainDeleteParams,
-		result: CaptainDeleteResult,
+	"agent.delete": Schema.Struct({
+		params: AgentDeleteParams,
+		result: AgentDeleteResult,
 	}),
-	"captain.send": Schema.Struct({
-		params: CaptainSendParams,
-		result: CaptainSendResult,
+	"agent.send": Schema.Struct({
+		params: AgentSendParams,
+		result: AgentSendResult,
 	}),
 	"thread.start": Schema.Struct({
 		params: ThreadStartParams,
@@ -1330,13 +1335,13 @@ export const HelmMethods = Schema.Struct({
 		params: WorktreeRemoveParams,
 		result: WorktreeRemoveResult,
 	}),
-	"crew.report": Schema.Struct({
-		params: CrewReportParams,
-		result: CrewReportResult,
+	"thread.report": Schema.Struct({
+		params: ThreadReportParams,
+		result: ThreadReportResult,
 	}),
-	"crew.ask": Schema.Struct({
-		params: CrewAskParams,
-		result: CrewAskResult,
+	"thread.ask": Schema.Struct({
+		params: ThreadAskParams,
+		result: ThreadAskResult,
 	}),
 	"digest.set": Schema.Struct({
 		params: DigestSetParams,
@@ -1350,9 +1355,9 @@ export const HelmMethods = Schema.Struct({
 		params: DigestNeedsYouParams,
 		result: DigestNeedsYouResult,
 	}),
-	"captain.answer": Schema.Struct({
-		params: CaptainAnswerParams,
-		result: CaptainAnswerResult,
+	"agent.answer": Schema.Struct({
+		params: AgentAnswerParams,
+		result: AgentAnswerResult,
 	}),
 	"digest.done": Schema.Struct({
 		params: DigestDoneParams,
@@ -1655,8 +1660,8 @@ export function paramsSchema(method: HelmMethod): DecodableSchema {
 }
 
 const USER: readonly HelmRole[] = ["dispatch", "cli"];
-const USER_CAPTAIN: readonly HelmRole[] = ["dispatch", "cli", "captain"];
-const ALL: readonly HelmRole[] = ["dispatch", "cli", "captain", "crew"];
+const USER_AGENT: readonly HelmRole[] = ["dispatch", "cli", "agent"];
+const ALL: readonly HelmRole[] = ["dispatch", "cli", "agent", "thread"];
 
 /**
  * Which roles may call each method. The server rejects other roles with `Forbidden` before the
@@ -1668,53 +1673,53 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"config.get": ALL,
 	shutdown: USER,
 
-	"captain.create": USER,
-	"captain.list": USER_CAPTAIN,
-	// Crew may read only its own captain (the handler scopes it); the crew module reads it each run.
-	"captain.get": ALL,
-	"captain.update": USER,
-	"captain.rename": USER,
-	"captain.archive": USER,
-	"captain.unarchive": USER,
-	"captain.delete": USER,
-	"captain.send": USER,
+	"agent.create": USER,
+	"agent.list": USER_AGENT,
+	// Crew may read only its own agent (the handler scopes it); the crew module reads it each run.
+	"agent.get": ALL,
+	"agent.update": USER,
+	"agent.rename": USER,
+	"agent.archive": USER,
+	"agent.unarchive": USER,
+	"agent.delete": USER,
+	"agent.send": USER,
 
-	"thread.start": USER_CAPTAIN,
-	"thread.list": USER_CAPTAIN,
+	"thread.start": USER_AGENT,
+	"thread.list": USER_AGENT,
 	"thread.get": ALL,
-	"thread.read": USER_CAPTAIN,
-	"thread.send": USER_CAPTAIN,
-	"thread.stop": USER_CAPTAIN,
-	"thread.archive": USER_CAPTAIN,
+	"thread.read": USER_AGENT,
+	"thread.send": USER_AGENT,
+	"thread.stop": USER_AGENT,
+	"thread.archive": USER_AGENT,
 	"thread.release": USER,
 	"thread.reclaim": USER,
 	"worktree.list": USER,
 	"worktree.remove": USER,
 
-	"crew.report": ["crew"],
-	"crew.ask": ["crew"],
+	"thread.report": ["thread"],
+	"thread.ask": ["thread"],
 
-	"digest.set": USER_CAPTAIN,
+	"digest.set": USER_AGENT,
 	"digest.get": ALL,
-	"digest.needsYou": USER_CAPTAIN,
-	"digest.done": USER_CAPTAIN,
-	// Only a captain answers its own open questions.
-	"captain.answer": ["captain"],
-	"digest.deployment": USER_CAPTAIN,
-	// Only the user answers what a captain asked the user.
+	"digest.needsYou": USER_AGENT,
+	"digest.done": USER_AGENT,
+	// Only an agent answers its own open questions.
+	"agent.answer": ["agent"],
+	"digest.deployment": USER_AGENT,
+	// Only the user answers what an agent asked the user.
 	"needsYou.answer": USER,
-	"needsYou.history": USER_CAPTAIN,
+	"needsYou.history": USER_AGENT,
 	// Proposed commands (DESIGN.md "Proposed commands"): agents propose; only the user's own
 	// clients run or decline. Run is the app's (it opens the terminal), never Dispatch's: Dispatch
 	// hosts a model, and nothing may run without the user's click.
-	"command.propose": ["cli", "captain", "crew"],
+	"command.propose": ["cli", "agent", "thread"],
 	"command.run": ["cli"],
 	"command.cancel": ["cli"],
 	"command.decline": USER,
 
-	"schedule.set": USER_CAPTAIN,
-	"schedule.list": USER_CAPTAIN,
-	"schedule.cancel": USER_CAPTAIN,
+	"schedule.set": USER_AGENT,
+	"schedule.list": USER_AGENT,
+	"schedule.cancel": USER_AGENT,
 
 	"events.subscribe": ALL,
 	"events.unsubscribe": ALL,
@@ -1737,15 +1742,15 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"dispatch.subscribe": ["cli"],
 	"dispatch.unsubscribe": ["cli"],
 
-	// Classifier credentials (the Helm app's Settings). Never captains or crew: agents must not
+	// Classifier credentials (the Helm app's Settings). Never agents or crew: agents must not
 	// read or change the user's provider credentials. Dispatch may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
 	"settings.setProjectsRoot": ["cli"],
 
-	// Profiles (whose credentials a captain uses). Never captains or crew: agents must not read or
+	// Profiles (whose credentials an agent uses). Never agents or crew: agents must not read or
 	// change the user's credentials, or move themselves to another account. Dispatch reads the
-	// list (names and descriptions, no secrets) to choose a new captain's profile. Changes come
+	// list (names and descriptions, no secrets) to choose a new agent's profile. Changes come
 	// from the user's own tools only: the CLI and the Helm app.
 	"profile.list": USER,
 	"profile.create": ["cli"],
@@ -1758,7 +1763,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
 	// Live activity of running threads (Dispatch's activity widget, the app's strip). The user's
-	// views only: captains read their crew with crew_read.
+	// views only: agents read their crew with crew_read.
 	"activity.get": USER,
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
@@ -1766,33 +1771,33 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
-	// The models a captain's profile can use (Pi's registry), for the app's model dropdowns.
+	// The models an agent's profile can use (Pi's registry), for the app's model dropdowns.
 	"models.list": USER,
-	// Searchable history (docs/design/history.md). Handlers scope it: crew to their own captain,
-	// captains to their own by default and others read-only, the user's views to every captain.
+	// Searchable history (docs/design/history.md). Handlers scope it: crew to their own agent,
+	// agents to their own by default and others read-only, the user's views to every agent.
 	"history.search": ALL,
 	"history.read": ALL,
 	"history.stats": USER,
 	"history.rebuild": USER,
-	// A captain's rolling summary of recent work (the app's captain pane, `helm captain recent`,
-	// Dispatch's /recent). The user's views, and the captain itself (its own only: memory after a
+	// An agent's rolling summary of recent work (the app's agent pane, `helm agent recent`,
+	// Dispatch's /recent). The user's views, and the agent itself (its own only: memory after a
 	// compaction). Never crew.
-	"work.recent": USER_CAPTAIN,
-	"work.summarize": USER_CAPTAIN,
-	// Tasks (docs/design/tasks.md): a captain plans and updates its own; the user reads all and may
+	"work.recent": USER_AGENT,
+	"work.summarize": USER_AGENT,
+	// Tasks (docs/design/tasks.md): an agent plans and updates its own; the user reads all and may
 	// cancel or edit. Never crew.
-	"task.plan": USER_CAPTAIN,
-	"task.update": USER_CAPTAIN,
-	"task.list": USER_CAPTAIN,
-	"task.get": USER_CAPTAIN,
+	"task.plan": USER_AGENT,
+	"task.update": USER_AGENT,
+	"task.list": USER_AGENT,
+	"task.get": USER_AGENT,
 	// Any Pi process whose model call failed on the network (Dispatch first of all).
 	"network.report": ALL,
 	// The user's retry button (the app, the CLI, Dispatch).
 	"network.retry": USER,
 
 	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
-	// their own captain (handlers scope it); everyone reads within their own captain.
-	"artifact.publish": ["cli", "captain", "crew"],
+	// their own agent (handlers scope it); everyone reads within their own agent.
+	"artifact.publish": ["cli", "agent", "thread"],
 	"artifact.list": ALL,
 	"artifact.get": ALL,
 	// The user's comments on an artifact, sent to the thread that published it. The user's views only.
@@ -1800,18 +1805,18 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.saveComment": USER,
 	"artifact.deleteComment": USER,
 	"artifact.sendComments": USER,
-	// Decision blocks: everyone reads the answers within their own captain; the user answers.
+	// Decision blocks: everyone reads the answers within their own agent; the user answers.
 	"artifact.decisions": ALL,
 	"artifact.decide": USER,
 	// The user cancels a plan's open decisions (the publisher is told), or reopens them.
 	"artifact.cancelDecisions": USER,
 	"artifact.reopenDecisions": USER,
-	// The user's follow-up on a question; an agent's answer to one (its own captain's artifacts).
+	// The user's follow-up on a question; an agent's answer to one (its own agent's artifacts).
 	"artifact.followUp": USER,
-	"artifact.reply": ["cli", "captain", "crew"],
+	"artifact.reply": ["cli", "agent", "thread"],
 	// The user accepts (a draft comment) or dismisses the change an answer proposes.
 	"artifact.resolveProposal": USER,
-	"output.add": ["cli", "captain", "crew"],
+	"output.add": ["cli", "agent", "thread"],
 	"output.list": ALL,
 };
 

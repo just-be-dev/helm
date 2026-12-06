@@ -1,8 +1,8 @@
-//! Archiving and restoring captains from the app: "Archive captain…" (the sidebar row's context
-//! menu, the captain's Settings) asks first, then `captain.archive`; archived captains are
-//! restored with `captain.unarchive`, from the Captains header's context menu or Settings.
+//! Archiving and restoring agents from the app: "Archive agent…" (the sidebar row's context
+//! menu, the agent's Settings) asks first, then `agent.archive`; archived agents are
+//! restored with `agent.unarchive`, from the Agents header's context menu or Settings.
 //!
-//! Archiving stops the captain's running threads and hides it from the sidebar; helmd keeps its
+//! Archiving stops the agent's running threads and hides it from the sidebar; helmd keeps its
 //! Drive, threads and worktrees, and restoring brings it back as it was.
 
 use rune::{El, col, row, text};
@@ -10,16 +10,16 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
 use serde_json::json;
 
 use crate::notice::Notice;
-use crate::protocol::Captain;
+use crate::protocol::Agent;
 use crate::state::{App, View};
 use crate::ui;
 
-/// The "Archive captain?" confirmation, while open.
+/// The "Archive agent?" confirmation, while open.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArchiveConfirm {
-    pub captain_id: String,
+    pub agent_id: String,
     pub name: String,
-    /// `captain.archive` is in flight.
+    /// `agent.archive` is in flight.
     pub sending: bool,
     pub error: Option<String>,
 }
@@ -32,9 +32,9 @@ pub fn consequences(name: &str) -> String {
     )
 }
 
-/// Archived captains, by name (from `captain.list`, which the app keeps with archived ones).
-pub fn archived(s: &App) -> Vec<&Captain> {
-    let mut v: Vec<&Captain> = s.roster.iter().map(|c| &c.captain).filter(|c| c.state == "archived").collect();
+/// Archived agents, by name (from `agent.list`, which the app keeps with archived ones).
+pub fn archived(s: &App) -> Vec<&Agent> {
+    let mut v: Vec<&Agent> = s.roster.iter().map(|c| &c.agent).filter(|c| c.state == "archived").collect();
     v.sort_by_key(|c| c.name.to_lowercase());
     v
 }
@@ -42,34 +42,34 @@ pub fn archived(s: &App) -> Vec<&Captain> {
 fn name_of(s: &App, id: &str) -> String {
     s.status
         .as_ref()
-        .and_then(|st| st.captains.iter().find(|c| c.captain_id == id))
+        .and_then(|st| st.agents.iter().find(|c| c.agent_id == id))
         .map(|c| c.name.clone())
-        .or_else(|| s.captains.get(id).map(|d| d.captain.name.clone()))
-        .or_else(|| s.roster.iter().find(|c| c.captain.id == id).map(|c| c.captain.name.clone()))
+        .or_else(|| s.agents.get(id).map(|d| d.agent.name.clone()))
+        .or_else(|| s.roster.iter().find(|c| c.agent.id == id).map(|c| c.agent.name.clone()))
         .unwrap_or_else(|| id.to_string())
 }
 
-/// Mark the captain's state in what the app holds, so the sidebar and lists follow at once
-/// (helmd's `captain.changed` refreshes them properly).
+/// Mark the agent's state in what the app holds, so the sidebar and lists follow at once
+/// (helmd's `agent.changed` refreshes them properly).
 fn set_state(s: &mut App, id: &str, state: &str) {
     if let Some(st) = s.status.as_mut() {
-        for c in st.captains.iter_mut().filter(|c| c.captain_id == id) {
+        for c in st.agents.iter_mut().filter(|c| c.agent_id == id) {
             c.state = state.into();
         }
     }
-    for c in s.roster.iter_mut().filter(|c| c.captain.id == id) {
-        c.captain.state = state.into();
+    for c in s.roster.iter_mut().filter(|c| c.agent.id == id) {
+        c.agent.state = state.into();
     }
-    if let Some(d) = s.captains.get_mut(id) {
-        d.captain.state = state.into();
+    if let Some(d) = s.agents.get_mut(id) {
+        d.agent.state = state.into();
     }
 }
 
 impl App {
-    /// "Archive captain…": ask first.
+    /// "Archive agent…": ask first.
     pub fn ask_archive(&mut self, id: &str) {
         self.acted();
-        self.archive = Some(ArchiveConfirm { captain_id: id.to_string(), name: name_of(self, id), ..Default::default() });
+        self.archive = Some(ArchiveConfirm { agent_id: id.to_string(), name: name_of(self, id), ..Default::default() });
     }
 
     pub fn archive_close(&mut self) {
@@ -78,16 +78,16 @@ impl App {
         }
     }
 
-    /// The confirmation's "Archive": `captain.archive`, then the sidebar drops it and its views close.
+    /// The confirmation's "Archive": `agent.archive`, then the sidebar drops it and its views close.
     pub fn archive_confirm(&mut self) {
         let Some(a) = self.archive.as_mut().filter(|a| !a.sending) else { return };
         a.sending = true;
         a.error = None;
-        let (id, name) = (a.captain_id.clone(), a.name.clone());
-        self.call("captain.archive", json!({ "captainId": id }), move |s, _, reply| match reply {
+        let (id, name) = (a.agent_id.clone(), a.name.clone());
+        self.call("agent.archive", json!({ "agentId": id }), move |s, _, reply| match reply {
             Ok(_) => {
                 s.archive = None;
-                s.captain_archived(&id);
+                s.agent_archived(&id);
                 s.set_notice(Notice::success(format!("Archived {name}. Restore it from the Captains header's menu or Settings.")));
                 s.refresh_status();
                 s.refresh_roster();
@@ -101,27 +101,27 @@ impl App {
         });
     }
 
-    /// A captain was archived (here or elsewhere): out of the sidebar, and a view of it goes
+    /// An agent was archived (here or elsewhere): out of the sidebar, and a view of it goes
     /// back to Dispatch.
-    pub fn captain_archived(&mut self, id: &str) {
+    pub fn agent_archived(&mut self, id: &str) {
         set_state(self, id, "archived");
         let showing = match &self.view {
-            View::Captain(c) | View::CaptainSettings(c) => c == id,
+            View::Agent(c) | View::AgentSettings(c) => c == id,
             _ => false,
         };
-        let thread_of_it = self.thread.as_ref().and_then(|t| t.read.as_ref()).is_some_and(|r| r.thread.captain_id == id);
+        let thread_of_it = self.thread.as_ref().and_then(|t| t.read.as_ref()).is_some_and(|r| r.thread.agent_id == id);
         if showing || thread_of_it {
             self.select(View::Dispatch);
             self.close_thread();
         }
     }
 
-    /// Restore an archived captain (`captain.unarchive`).
-    pub fn restore_captain(&mut self, id: &str) {
+    /// Restore an archived agent (`agent.unarchive`).
+    pub fn restore_agent(&mut self, id: &str) {
         self.acted();
         let (id, name) = (id.to_string(), name_of(self, id));
         self.restoring.insert(id.clone());
-        self.call("captain.unarchive", json!({ "captainId": id }), move |s, _, reply| {
+        self.call("agent.unarchive", json!({ "agentId": id }), move |s, _, reply| {
             s.restoring.remove(&id);
             match reply {
                 Ok(_) => {
@@ -136,13 +136,13 @@ impl App {
     }
 }
 
-/// The "Archive captain?" dialog: what happens, Keep / Archive.
+/// The "Archive agent?" dialog: what happens, Keep / Archive.
 pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(a) = &s.archive else { return };
-    let mut body = col().key("archive-captain").gap(10.0).w_full().px(16.0).pb(16.0).shrink();
+    let mut body = col().key("archive-agent").gap(10.0).w_full().px(16.0).pb(16.0).shrink();
     body = body.child(ui::para(text(consequences(&a.name)).font(k.ty.small).color(k.c.text_muted)));
     if let Some(e) = &a.error {
-        body = body.child(ui::para(text(e.clone()).key("archive-captain-error").font(k.ty.small).color(k.c.danger.icon)));
+        body = body.child(ui::para(text(e.clone()).key("archive-agent-error").font(k.ty.small).color(k.c.danger.icon)));
     }
     let actions = row()
         .w_full()
@@ -156,7 +156,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .disabled(a.sending)
                 .on_press(|s: &mut App| s.archive_close())
                 .build(k)
-                .key("archive-captain-cancel"),
+                .key("archive-agent-cancel"),
         )
         .child(
             Button::new(if a.sending { "Archiving…" } else { "Archive" })
@@ -166,10 +166,10 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .disabled(a.sending || !s.connected())
                 .on_press(|s: &mut App| s.archive_confirm())
                 .build(k)
-                .key("archive-captain-confirm"),
+                .key("archive-agent-confirm"),
         );
     body = body.child(actions);
-    Dialog::new("archive-captain-sheet", crate::view::one_line(&format!("Archive {}?", a.name), 60))
+    Dialog::new("archive-agent-sheet", crate::view::one_line(&format!("Archive {}?", a.name), 60))
         .open(true)
         .fit()
         .width(440.0)
@@ -178,11 +178,11 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-/// The captain Settings' "Archive captain…" button.
+/// The agent Settings' "Archive agent…" button.
 pub fn settings_button(s: &App, k: &Kit, id: &str) -> El {
     let id = id.to_string();
     col()
-        .key("captain-archive")
+        .key("agent-archive")
         .w_full()
         .gap(6.0)
         .child(ui::line(text("Archive").font(k.ty.small_medium).color(k.c.text_faint)))
@@ -199,19 +199,19 @@ pub fn settings_button(s: &App, k: &Kit, id: &str) -> El {
                     .disabled(!s.connected())
                     .on_press(move |s: &mut App| s.ask_archive(&id))
                     .build(k)
-                    .key("captain-archive-button"),
+                    .key("agent-archive-button"),
             ),
         )
 }
 
-/// Settings → Archived captains: each with Restore. Nothing when none is archived.
+/// Settings → Archived agents: each with Restore. Nothing when none is archived.
 pub fn settings_list(s: &App, k: &Kit) -> Option<El> {
     let archived = archived(s);
     if archived.is_empty() {
         return None;
     }
     let mut b =
-        col().key("archived-captains").w_full().gap(6.0).child(ui::line(text("Archived captains").font(k.ty.body_medium).color(k.c.text_strong)));
+        col().key("archived-agents").w_full().gap(6.0).child(ui::line(text("Archived captains").font(k.ty.body_medium).color(k.c.text_strong)));
     for c in archived {
         let id = c.id.clone();
         let busy = s.restoring.contains(&c.id);
@@ -225,7 +225,7 @@ pub fn settings_list(s: &App, k: &Kit) -> Option<El> {
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
                     .disabled(busy || !s.connected())
-                    .on_press(move |s: &mut App| s.restore_captain(&id))
+                    .on_press(move |s: &mut App| s.restore_agent(&id))
                     .build(k)
                     .key(format!("archived-restore-{}", c.id)),
             ),
@@ -240,7 +240,7 @@ mod tests {
     use serde_json::json;
 
     use crate::menus::item;
-    use crate::protocol::CaptainInfo;
+    use crate::protocol::AgentInfo;
     use crate::state::{App, View};
 
     fn app(scene: fn(&mut App)) -> Runtime<App> {
@@ -317,16 +317,16 @@ mod tests {
     }
 
     #[test]
-    fn right_click_on_a_captain_row_opens_its_menu() {
+    fn right_click_on_a_agent_row_opens_its_menu() {
         let mut rt = app(crate::sample::dispatch);
         right_click(&mut rt, "nav-board");
         let ids = item_ids(&rt);
         assert_eq!(ids, [item::OPEN, item::MESSAGE, item::SETTINGS, item::DRIVE, item::COPY_ID, item::ARCHIVE]);
         assert!(!ids.iter().any(|i| i.contains("delete")), "never delete from a menu");
-        // Settings opens the captain's settings view.
+        // Settings opens the agent's settings view.
         rt.resolve_popup(Some(item::SETTINGS)).expect("resolves");
         settle(&mut rt);
-        assert_eq!(rt.state.view, View::CaptainSettings("board".into()));
+        assert_eq!(rt.state.view, View::AgentSettings("board".into()));
 
         // The Dispatch row has its own small menu.
         right_click(&mut rt, "nav-dispatch");
@@ -338,26 +338,26 @@ mod tests {
 
     #[test]
     fn archive_asks_then_archives_and_the_row_goes() {
-        let mut rt = app(crate::sample::captain);
-        assert_eq!(rt.state.view, View::Captain("board".into()));
+        let mut rt = app(crate::sample::agent);
+        assert_eq!(rt.state.view, View::Agent("board".into()));
         rt.state.calls.borrow_mut().clear();
         right_click(&mut rt, "nav-board");
         rt.resolve_popup(Some(item::ARCHIVE)).expect("resolves");
         settle(&mut rt);
         // Asks first: nothing is sent yet.
-        assert!(rt.find("archive-captain-confirm").is_some(), "the confirmation shows");
-        assert!(!rt.state.calls.borrow().iter().any(|(m, ..)| m == "captain.archive"));
+        assert!(rt.find("archive-agent-confirm").is_some(), "the confirmation shows");
+        assert!(!rt.state.calls.borrow().iter().any(|(m, ..)| m == "agent.archive"));
         // Cancel keeps it.
-        press(&mut rt, "archive-captain-cancel");
+        press(&mut rt, "archive-agent-cancel");
         assert!(rt.state.archive.is_none() && sidebar_has(&rt, "board"));
 
         right_click(&mut rt, "nav-board");
         rt.resolve_popup(Some(item::ARCHIVE)).expect("resolves");
         settle(&mut rt);
-        press(&mut rt, "archive-captain-confirm");
-        let params = answer(&mut rt, "captain.archive", json!({ "captain": { "id": "board", "state": "archived" } }));
-        assert_eq!(params, json!({ "captainId": "board" }));
-        assert!(rt.state.archive.is_none() && rt.find("archive-captain-confirm").is_none());
+        press(&mut rt, "archive-agent-confirm");
+        let params = answer(&mut rt, "agent.archive", json!({ "agent": { "id": "board", "state": "archived" } }));
+        assert_eq!(params, json!({ "agentId": "board" }));
+        assert!(rt.state.archive.is_none() && rt.find("archive-agent-confirm").is_none());
         assert!(!sidebar_has(&rt, "board"), "the row is gone");
         assert_eq!(rt.state.view, View::Dispatch, "its open view went back to Dispatch");
     }
@@ -373,58 +373,58 @@ mod tests {
     }
 
     #[test]
-    fn archive_from_the_captain_settings_button() {
-        let mut rt = app_sized(crate::sample::captain_settings, 1600.0);
-        press(&mut rt, "captain-archive-button");
-        assert_eq!(rt.state.archive.as_ref().map(|a| a.captain_id.as_str()), Some("board"));
-        assert!(rt.find("archive-captain-confirm").is_some());
+    fn archive_from_the_agent_settings_button() {
+        let mut rt = app_sized(crate::sample::agent_settings, 1600.0);
+        press(&mut rt, "agent-archive-button");
+        assert_eq!(rt.state.archive.as_ref().map(|a| a.agent_id.as_str()), Some("board"));
+        assert!(rt.find("archive-agent-confirm").is_some());
     }
 
     #[test]
-    fn restore_from_the_captains_menu_and_settings() {
+    fn restore_from_the_agents_menu_and_settings() {
         let mut rt = app(crate::sample::settings);
-        let mut docs = rt.state.status.as_ref().unwrap().captains.iter().find(|c| c.captain_id == "docs").cloned().unwrap();
+        let mut docs = rt.state.status.as_ref().unwrap().agents.iter().find(|c| c.agent_id == "docs").cloned().unwrap();
         docs.state = "archived".into();
         rt.update(move |s, _| {
-            for c in s.status.as_mut().unwrap().captains.iter_mut().filter(|c| c.captain_id == "docs") {
+            for c in s.status.as_mut().unwrap().agents.iter_mut().filter(|c| c.agent_id == "docs") {
                 c.state = "archived".into();
             }
-            let mut info = CaptainInfo::default();
-            info.captain.id = "docs".into();
-            info.captain.name = "Docs".into();
-            info.captain.state = "archived".into();
+            let mut info = AgentInfo::default();
+            info.agent.id = "docs".into();
+            info.agent.name = "Docs".into();
+            info.agent.state = "archived".into();
             s.roster = vec![info];
         });
         settle(&mut rt);
         assert!(!sidebar_has(&rt, "docs"));
 
-        // The Captains header's menu lists it.
-        right_click_header(&mut rt, "captains");
+        // The Agents header's menu lists it.
+        right_click_header(&mut rt, "agents");
         assert_eq!(item_ids(&rt), ["restore:docs"]);
         rt.resolve_popup(None).expect("dismissed");
         settle(&mut rt);
 
-        // Settings → Archived captains → Restore.
+        // Settings → Archived agents → Restore.
         press(&mut rt, "archived-restore-docs");
-        let params = answer(&mut rt, "captain.unarchive", json!({ "captain": { "id": "docs", "state": "active" } }));
-        assert_eq!(params, json!({ "captainId": "docs" }));
+        let params = answer(&mut rt, "agent.unarchive", json!({ "agent": { "id": "docs", "state": "active" } }));
+        assert_eq!(params, json!({ "agentId": "docs" }));
         assert!(sidebar_has(&rt, "docs"), "back in the sidebar");
-        assert!(rt.find("archived-captains").is_none(), "none archived now");
-        right_click_header(&mut rt, "captains");
+        assert!(rt.find("archived-agents").is_none(), "none archived now");
+        right_click_header(&mut rt, "agents");
         assert_eq!(item_ids(&rt), [item::NONE_ARCHIVED]);
     }
 
     #[test]
     fn archived_elsewhere_closes_its_view() {
         let mut s = App::default();
-        crate::sample::captain(&mut s);
+        crate::sample::agent(&mut s);
         let ev: crate::protocol::HelmEvent =
-            serde_json::from_value(json!({ "type": "captain.changed", "seq": 9, "captainId": "board", "change": "archived" })).unwrap();
+            serde_json::from_value(json!({ "type": "agent.changed", "seq": 9, "agentId": "board", "change": "archived" })).unwrap();
         App::on_notification(&mut s, &mut rune::Tx::default(), "event", json!({ "event": ev_json(&ev) }));
         assert_eq!(s.view, View::Dispatch);
     }
 
     fn ev_json(ev: &crate::protocol::HelmEvent) -> serde_json::Value {
-        json!({ "type": ev.kind, "seq": ev.seq, "captainId": ev.captain_id, "change": ev.change })
+        json!({ "type": ev.kind, "seq": ev.seq, "agentId": ev.agent_id, "change": ev.change })
     }
 }

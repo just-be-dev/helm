@@ -20,9 +20,9 @@ export const ROOTS: readonly string[] = [
 	// status, daemon
 	"StatusResult",
 	"DaemonInfo",
-	// captains and threads
-	"CaptainListResult",
-	"CaptainGetResult",
+	// agents and threads
+	"AgentListResult",
+	"AgentGetResult",
 	"ThreadReadResult",
 	"ReplyQuestion",
 	// digests, needs-you items, commands
@@ -62,8 +62,8 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 	"DaemonStatus.liveReload": "LiveReloadInfo",
 	"StatusResult.counts": "Counts",
 	"DaemonInfo.liveReload": "LiveReloadInfo",
-	"CaptainGetResult.crew": "CrewCounts",
-	"CaptainInfo.crew": "CrewCounts",
+	"AgentGetResult.threadCounts": "ThreadCounts",
+	"AgentInfo.threadCounts": "ThreadCounts",
 	"ThreadReadResult.transcript": "Transcript",
 	"CommandProposal.declined": "CommandDeclined",
 	"SubscriptionLimits.extraUsage": "ExtraUsage",
@@ -74,13 +74,13 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">>
 	// counts
 	running: "u32",
 	needsInput: "u32",
-	captains: "u32",
+	agents: "u32",
 	threads: "u32",
 	waiting: "u32",
 	processes: "u32",
 	subscribers: "u32",
 	pending: "u32",
-	"CrewCounts.total": "u32",
+	"ThreadCounts.total": "u32",
 	pid: "u32",
 	version: "u32",
 	line: "u32",
@@ -124,7 +124,7 @@ export const FIELD_TYPES: Readonly<Record<string, string>> = {
 	// Absent on items that are not assistant messages.
 	"DispatchItem.toolCalls": "Option<Vec<String>>",
 	// The app shows open tasks by phase name; the schema lists the phases as fields.
-	"CaptainDigest.taskCounts": "BTreeMap<String, u32>",
+	"AgentDigest.taskCounts": "BTreeMap<String, u32>",
 };
 
 /** Structs that embed another struct's fields (`#[serde(flatten)]`): struct → field → type. */
@@ -132,7 +132,7 @@ export const FLATTEN: Readonly<Record<string, Readonly<Record<string, string>>>>
 	UsageByBilling: { totals: "UsageTotals" },
 	UsageByRole: { totals: "UsageTotals" },
 	UsageByModel: { totals: "UsageTotals" },
-	UsageByCaptain: { totals: "UsageTotals" },
+	UsageByAgent: { totals: "UsageTotals" },
 	UsageByProfile: { totals: "UsageTotals" },
 	UsageByThread: { totals: "UsageTotals" },
 };

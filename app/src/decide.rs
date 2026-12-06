@@ -36,7 +36,7 @@ pub const CANCEL_REASON_KEY: &str = "cancel-plan-reason";
 
 /// The "Cancel plan" confirmation: which document, and the user's reason.
 pub struct CancelPlan {
-    pub captain_id: String,
+    pub agent_id: String,
     pub id: String,
     pub title: String,
     /// The version shown in the panel; None from the needs-you item (helmd takes the latest).
@@ -270,25 +270,25 @@ pub fn open_text(open: usize, total: usize) -> String {
 
 // ---------------------------------------------------------------- actions
 
-/// The artifact a panel shows with its blocks: captain, id, version shown, whether it is the latest.
+/// The artifact a panel shows with its blocks: agent, id, version shown, whether it is the latest.
 fn decidable(p: &Panel) -> Option<(String, String, u32, bool)> {
     let g = p.got.as_ref()?;
     (p.kind == "markdown" && !g.version.decisions.is_empty())
-        .then(|| (g.artifact.captain_id.clone(), g.artifact.id.clone(), g.version.version, g.version.version == g.artifact.version))
+        .then(|| (g.artifact.agent_id.clone(), g.artifact.id.clone(), g.version.version, g.version.version == g.artifact.version))
 }
 
 impl App {
-    fn decisions_of(&mut self, captain_id: &str, id: &str) -> Option<&mut Decisions> {
+    fn decisions_of(&mut self, agent_id: &str, id: &str) -> Option<&mut Decisions> {
         let p = self.artifacts.panel.as_mut()?;
         let g = p.got.as_ref()?;
-        (g.artifact.captain_id == captain_id && g.artifact.id == id).then_some(&mut p.decisions)
+        (g.artifact.agent_id == agent_id && g.artifact.id == id).then_some(&mut p.decisions)
     }
 
     /// The answers (`artifact.decisions`), once a version with blocks is in the panel.
     pub fn load_decisions(&mut self) {
-        let Some((captain_id, id, ..)) = self.artifacts.panel.as_ref().and_then(decidable) else { return };
-        self.call_public("artifact.decisions", json!({ "captainId": captain_id, "id": id }), move |s, _, reply| {
-            let Some(d) = s.decisions_of(&captain_id, &id) else { return };
+        let Some((agent_id, id, ..)) = self.artifacts.panel.as_ref().and_then(decidable) else { return };
+        self.call_public("artifact.decisions", json!({ "agentId": agent_id, "id": id }), move |s, _, reply| {
+            let Some(d) = s.decisions_of(&agent_id, &id) else { return };
             match reply {
                 Ok(v) => {
                     let r = serde_json::from_value::<ArtifactDecisionsResult>(v).unwrap_or_default();
@@ -308,8 +308,8 @@ impl App {
 
     /// `artifact.decision`: an answer changed (here or in another window): read them again.
     pub fn on_artifact_decision(&mut self, event: &crate::protocol::HelmEvent) {
-        let (Some(captain), Some(id)) = (&event.captain_id, &event.artifact_id) else { return };
-        if self.decisions_of(captain, id).is_some() {
+        let (Some(agent), Some(id)) = (&event.agent_id, &event.artifact_id) else { return };
+        if self.decisions_of(agent, id).is_some() {
             self.load_decisions();
         }
     }
@@ -318,7 +318,7 @@ impl App {
     /// `clear` to take the draft back. The card shows it at once; a refusal reads them again.
     pub fn decide(&mut self, block_id: &str, picks: Vec<String>, text: Option<String>, clear: bool) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, id, version, true)) = decidable(p) else { return };
+        let Some((agent_id, id, version, true)) = decidable(p) else { return };
         let now = crate::activity::format_iso_ms(crate::activity::now_ms());
         if !clear {
             let old = p.decisions.answer(block_id).cloned();
@@ -339,7 +339,7 @@ impl App {
             });
         }
         p.decisions.error = None;
-        let mut params = json!({ "captainId": captain_id, "id": id, "version": version, "blockId": block_id, "picks": picks });
+        let mut params = json!({ "agentId": agent_id, "id": id, "version": version, "blockId": block_id, "picks": picks });
         if let Some(t) = text {
             params["text"] = json!(t);
         }
@@ -348,7 +348,7 @@ impl App {
         }
         let block = block_id.to_string();
         self.call_public("artifact.decide", params, move |s, _, reply| {
-            let Some(d) = s.decisions_of(&captain_id, &id) else { return };
+            let Some(d) = s.decisions_of(&agent_id, &id) else { return };
             match reply {
                 Ok(v) => match serde_json::from_value::<ArtifactDecideResult>(v).unwrap_or_default().answer {
                     Some(a) => d.upsert(a),
@@ -405,8 +405,8 @@ impl App {
     }
 
     /// helmd sent drafts with the comments: they show as sent.
-    pub fn on_decisions_sent(&mut self, captain_id: &str, id: &str, sent: Vec<DecisionAnswer>) {
-        let Some(d) = self.decisions_of(captain_id, id) else { return };
+    pub fn on_decisions_sent(&mut self, agent_id: &str, id: &str, sent: Vec<DecisionAnswer>) {
+        let Some(d) = self.decisions_of(agent_id, id) else { return };
         if sent.is_empty() {
             return;
         }
@@ -419,11 +419,11 @@ impl App {
 
 impl App {
     /// "Cancel plan" pressed: ask first (`cancel_sheet`).
-    pub fn cancel_plan_start(&mut self, captain_id: &str, id: &str, title: &str, version: Option<u32>) {
+    pub fn cancel_plan_start(&mut self, agent_id: &str, id: &str, title: &str, version: Option<u32>) {
         let mut reason = TextEdit::new("");
         reason.focused = true;
         self.cancel_plan = Some(CancelPlan {
-            captain_id: captain_id.to_string(),
+            agent_id: agent_id.to_string(),
             id: id.to_string(),
             title: title.to_string(),
             version,
@@ -436,11 +436,11 @@ impl App {
     /// The panel's "Cancel plan": the document shown, at its version.
     pub fn cancel_plan_from_panel(&mut self) {
         let Some(p) = self.artifacts.panel.as_ref() else { return };
-        let Some((captain_id, id, version, true)) = decidable(p) else { return };
+        let Some((agent_id, id, version, true)) = decidable(p) else { return };
         // The title the panel shows: the version's, else the artifact's.
         let title =
             p.got.as_ref().map(|g| if g.version.title.is_empty() { g.artifact.title.clone() } else { g.version.title.clone() }).unwrap_or_default();
-        self.cancel_plan_start(&captain_id, &id, &title, Some(version));
+        self.cancel_plan_start(&agent_id, &id, &title, Some(version));
     }
 
     pub fn cancel_plan_close(&mut self) {
@@ -455,8 +455,8 @@ impl App {
         let Some(c) = self.cancel_plan.as_mut().filter(|c| !c.sending) else { return };
         c.sending = true;
         c.error = None;
-        let (captain_id, id) = (c.captain_id.clone(), c.id.clone());
-        let mut params = json!({ "captainId": captain_id, "id": id });
+        let (agent_id, id) = (c.agent_id.clone(), c.id.clone());
+        let mut params = json!({ "agentId": agent_id, "id": id });
         if let Some(v) = c.version {
             params["version"] = json!(v);
         }
@@ -468,7 +468,7 @@ impl App {
             Ok(v) => {
                 s.cancel_plan = None;
                 let r = serde_json::from_value::<ArtifactCancelDecisionsResult>(v).unwrap_or_default();
-                if let Some(d) = s.decisions_of(&captain_id, &id) {
+                if let Some(d) = s.decisions_of(&agent_id, &id) {
                     d.cancelled = Some(r.cancelled);
                     d.editing = None;
                     d.answers.retain(|a| !(a.state == "draft" && a.previous.is_none()));
@@ -488,14 +488,14 @@ impl App {
     /// "Reopen plan": undo the cancel (`artifact.reopenDecisions`).
     pub fn reopen_plan(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, id, _, true)) = decidable(p) else { return };
+        let Some((agent_id, id, _, true)) = decidable(p) else { return };
         if p.decisions.reopening {
             return;
         }
         p.decisions.reopening = true;
         p.decisions.error = None;
-        self.call_public("artifact.reopenDecisions", json!({ "captainId": captain_id, "id": id }), move |s, _, reply| {
-            let Some(d) = s.decisions_of(&captain_id, &id) else { return };
+        self.call_public("artifact.reopenDecisions", json!({ "agentId": agent_id, "id": id }), move |s, _, reply| {
+            let Some(d) = s.decisions_of(&agent_id, &id) else { return };
             d.reopening = false;
             match reply {
                 Ok(_) => d.cancelled = None,

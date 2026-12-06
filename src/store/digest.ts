@@ -1,11 +1,11 @@
 /**
- * Digest normalization and Markdown rendering (per captain and global). Pure functions; the
+ * Digest normalization and Markdown rendering (per agent and global). Pure functions; the
  * store writes the results.
  */
 
 import { randomUUID } from "node:crypto";
 import {
-	type CaptainDigest,
+	type AgentDigest,
 	type CommandProposal,
 	DEPLOYMENTS_MAX,
 	type Deployment,
@@ -32,7 +32,7 @@ export function newDigestItemId(): string {
 
 /**
  * Item fields helmd owns (`askedAt`, `answer`, `command`, `source`): only taken from a stored
- * digest, never from a captain's input.
+ * digest, never from an agent's input.
  */
 type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source">>;
 
@@ -95,7 +95,7 @@ function carryNeedsYou(
 		if (out.allowText === undefined && prev.allowText === false && out.options) out.allowText = false;
 		if (prev.answer && prev.text === item.text) out.answer = { ...prev.answer };
 		else delete out.answer;
-		// A proposed command stays what it is, whatever the captain's digest says (keyed by id).
+		// A proposed command stays what it is, whatever the agent's digest says (keyed by id).
 		if (prev.command) out.command = copyCommand(prev.command);
 		return out;
 	});
@@ -113,10 +113,10 @@ export function outcomesOnly(items: DigestItem[]): DigestItem[] {
 
 /**
  * Apply the digest rules: one-line headline of at most 100 chars, ids assigned, at most 10 done.
- * `done` holds outcomes without a task (see `outcomesOnly`), newest first (captains write it that
+ * `done` holds outcomes without a task (see `outcomesOnly`), newest first (agents write it that
  * way, and `digest.done` puts new items on top), so a longer list keeps its first 10. (Before the order was written down
- * this kept the last 10, which dropped the newest items of a captain's newest-first list.)
- * With `previous` (the stored digest), the input is a captain's and helmd-owned needs-you fields
+ * this kept the last 10, which dropped the newest items of an agent's newest-first list.)
+ * With `previous` (the stored digest), the input is an agent's and helmd-owned needs-you fields
  * come from `previous` (see `carryNeedsYou`); without it, the input is a stored digest and is
  * kept as it is.
  */
@@ -137,7 +137,7 @@ export function normalizeDigest(
 		done: outcomesOnly(normalizeItems(input.done, true)).slice(0, DIGEST_DONE_MAX),
 		updatedAt: now,
 	};
-	// Deployments are helmd's: a captain's digest never sets them, so they come from `previous`.
+	// Deployments are helmd's: an agent's digest never sets them, so they come from `previous`.
 	const deployments = fromStore ? (input as Partial<Digest>).deployments : previous.deployments;
 	if (Array.isArray(deployments) && deployments.length > 0) digest.deployments = deployments.map((d) => ({ ...d }));
 	return digest;
@@ -229,12 +229,12 @@ export function needsYouChanged(a: Digest, b: Digest): boolean {
 
 /**
  * Records of the needs-you items that `before` had open and `after` does not (see
- * `NeedsYouRecord`). `via: "needsYou"`: the captain resolved one item, dropped when `dropped`
+ * `NeedsYouRecord`). `via: "needsYou"`: the agent resolved one item, dropped when `dropped`
  * names it. `via: "digest"`: a whole-digest replacement; an item it lists as done (by id or text)
  * or that the user had answered counts as resolved, any other as dropped.
  */
 export function leftNeedsYou(
-	captainId: string,
+	agentId: string,
 	before: Digest,
 	after: Digest,
 	options: { via: NeedsYouRecord["via"]; dropped?: ReadonlySet<string>; now?: string },
@@ -251,7 +251,7 @@ export function leftNeedsYou(
 					? !options.dropped?.has(item.id)
 					: doneIds.has(item.id) || doneTexts.has(item.text) || item.answer !== undefined;
 			const record: NeedsYouRecord = {
-				captainId,
+				agentId,
 				itemId: item.id,
 				text: item.text,
 				outcome: resolved ? "resolved" : "dropped",
@@ -287,7 +287,7 @@ function renderItem(item: DigestItem): string {
 }
 
 /**
- * A captain's recent outcomes, newest first, at most `max`: its done tasks' outcomes (by
+ * An agent's recent outcomes, newest first, at most `max`: its done tasks' outcomes (by
  * `endedAt`), then the digest's `done` items (outcomes without a task, `digest_done`). A `done`
  * item about a task already listed (an older `task_update digest: true`) is left out. This is the
  * "recently done" of DIGEST.md and the router; the app shows outcomes on the task rows.
@@ -312,8 +312,8 @@ function renderSection(title: string, items: DigestItem[]): string[] {
 	return [`## ${title}`, "", ...items.map(renderItem), ""];
 }
 
-/** `captains/<slug>/drive/DIGEST.md`. */
-export function renderCaptainDigest(name: string, digest: Digest, tasks: readonly Task[] = []): string {
+/** `agents/<slug>/drive/DIGEST.md`. */
+export function renderAgentDigest(name: string, digest: Digest, tasks: readonly Task[] = []): string {
 	const lines = [`# ${name}`, "", digest.headline || "_No headline yet._", ""];
 	lines.push(...renderSection("Needs you", digest.needsYou));
 	lines.push(...renderSection("In progress", digest.inProgress));
@@ -323,8 +323,8 @@ export function renderCaptainDigest(name: string, digest: Digest, tasks: readonl
 	return lines.join("\n");
 }
 
-/** Sort for the roll-up: captains with needs-you items first, then running, then by name. */
-export function sortCaptainDigests(entries: CaptainDigest[]): CaptainDigest[] {
+/** Sort for the roll-up: agents with needs-you items first, then running, then by name. */
+export function sortAgentDigests(entries: AgentDigest[]): AgentDigest[] {
 	return [...entries].sort((a, b) => {
 		const needs = Number(b.digest.needsYou.length > 0) - Number(a.digest.needsYou.length > 0);
 		if (needs !== 0) return needs;
@@ -334,9 +334,9 @@ export function sortCaptainDigests(entries: CaptainDigest[]): CaptainDigest[] {
 	});
 }
 
-/** `~/.helm/DIGEST.md`: one block per captain, needs-you first. No model call. */
-export function renderGlobalDigest(entries: CaptainDigest[], now = new Date().toISOString()): string {
-	const sorted = sortCaptainDigests(entries);
+/** `~/.helm/DIGEST.md`: one block per agent, needs-you first. No model call. */
+export function renderGlobalDigest(entries: AgentDigest[], now = new Date().toISOString()): string {
+	const sorted = sortAgentDigests(entries);
 	const running = sorted.reduce((n, e) => n + e.running, 0);
 	const needs = sorted.reduce((n, e) => n + e.digest.needsYou.length, 0);
 	const lines = [

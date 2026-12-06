@@ -1,5 +1,5 @@
 /**
- * `helm profile list|new|edit|rm|login|default`: profiles, whose credentials a captain uses (see
+ * `helm profile list|new|edit|rm|login|default`: profiles, whose credentials an agent uses (see
  * `src/protocol/profiles.ts`). helmd keeps them; this only asks it.
  *
  * API keys are never taken on the command line (they would land in shell history and `ps`):
@@ -63,7 +63,7 @@ export function formatProfile(c: ProfileInfo): string {
 		`${c.name} (${c.id})${flags ? ` [${flags}]` : ""}`,
 		`  description: ${c.description ?? "(none)"}`,
 		`  credentials: ${describeProfileCredentials(c)}`,
-		`  captains:    ${c.captains.length ? c.captains.join(", ") : "(none)"}`,
+		`  captains:    ${c.agents.length ? c.agents.join(", ") : "(none)"}`,
 		`  agent dir:   ${c.agentDir}`,
 	].join("\n");
 }

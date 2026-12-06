@@ -1,6 +1,6 @@
 /**
  * Images through Dispatch (DESIGN.md "Images"): image content (RPC, the Helm app) and image file
- * paths in the text (Pi's terminal paste and dragged files) go with the message to the captain the
+ * paths in the text (Pi's terminal paste and dragged files) go with the message to the agent the
  * router picks, the transcript says so, and the Dispatch model sees them when it takes the message.
  */
 
@@ -22,7 +22,7 @@ import { ENV } from "../../src/protocol/env.ts";
 import { imageId, type RoutingDecisionRecord } from "../../src/protocol/index.ts";
 import { b64, jpeg, png } from "../fixtures/images.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
-import { FakeCaptains, FakePi, testHelm } from "./helpers.ts";
+import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
 class ScriptedClassifier implements RouteClassifier {
 	readonly label = "clef";
@@ -103,7 +103,7 @@ describe("dispatch: routing messages with images", () => {
 	let home: string;
 	let cleanup: () => void;
 	let daemon: RunningDaemon | undefined;
-	let world: FakeCaptains;
+	let world: FakeAgents;
 	let pi: FakePi;
 	let helm: ReturnType<typeof testHelm>;
 	let classifier: ScriptedClassifier;
@@ -115,7 +115,7 @@ describe("dispatch: routing messages with images", () => {
 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-brimg-"));
-		world = new FakeCaptains();
+		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
 		daemon = await startDaemon({
@@ -165,7 +165,7 @@ describe("dispatch: routing messages with images", () => {
 		assert.equal((await pi.input(`the header overlaps ${file}`)).action, "handled");
 		assert.equal(classifier.inputs[0]?.message, "the header overlaps [image: shot.png]");
 		const send = world.sends[0]!;
-		assert.equal(send.captainId, "board");
+		assert.equal(send.agentId, "board");
 		assert.equal(send.text, "the header overlaps [image: shot.png]");
 		assert.equal(send.images?.[0]?.name, "shot.png");
 		assert.equal((send.images?.[0] as { data?: string } | undefined)?.data, b64(png(4, 4, "t")));
@@ -204,7 +204,7 @@ describe("dispatch: routing messages with images", () => {
 			"continue",
 			"image content reaches the Dispatch model as it is",
 		);
-		await pi.tools.get("helm_route")!.execute("t1", { captain: "docs", message: "Which layout is better?" });
+		await pi.tools.get("helm_route")!.execute("t1", { agent: "docs", message: "Which layout is better?" });
 		assert.deepEqual(world.sends[0]?.images, [{ mimeType: "image/png", data: b64(img) }]);
 		assert.equal(routedDetails()?.images?.length, 1);
 
@@ -223,7 +223,7 @@ describe("dispatch: routing messages with images", () => {
 		writeFileSync(file, jpeg(9, 9, "to"));
 		await pi.commands.get("to")!.handler(`docs ${file} put this in the guide`, pi.ctx());
 		const send = world.sends[0]!;
-		assert.equal(send.captainId, "docs");
+		assert.equal(send.agentId, "docs");
 		assert.equal(send.text, "[image: to.jpg] put this in the guide");
 		assert.equal(send.images?.[0]?.mimeType, "image/jpeg");
 		assert.equal(routedDetails()?.images?.[0]?.name, "to.jpg");
@@ -240,7 +240,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 	let home: string;
 	let cleanup: () => void;
 	let daemon: RunningDaemon | undefined;
-	let world: FakeCaptains;
+	let world: FakeAgents;
 	let pi: FakePi;
 	let helm: ReturnType<typeof testHelm>;
 	let classifier: ScriptedClassifier;
@@ -254,7 +254,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-brone-"));
 		process.env[ENV.dispatchHosted] = "1";
-		world = new FakeCaptains();
+		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, e2e tests, inspector", "b");
 		world.add("helm", "Helm", "The Helm codebase");
 		daemon = await startDaemon({
@@ -294,7 +294,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 		const text = "When a historical card is resolved, it should collapse in the transcript";
 		assert.equal((await pi.input(text, { images, source: "rpc" })).action, "continue");
 		pi.streaming = true; // the Dispatch model's turn: helm_route runs inside it
-		await pi.tools.get("helm_route")!.execute("t1", { captain: "helm", message: `${text}, keeping its answer.` });
+		await pi.tools.get("helm_route")!.execute("t1", { agent: "helm", message: `${text}, keeping its answer.` });
 		assert.equal(world.sends[0]?.images?.length, 2);
 		pi.streaming = false; // Pi now appends the hidden copy for the model's context
 		const items = routedItems();

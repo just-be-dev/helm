@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { decideRoute, needsClassifier, type RouteCaptain, readMentions } from "../../src/extension/dispatch/router.ts";
+import { decideRoute, needsClassifier, type RouteAgent, readMentions } from "../../src/extension/dispatch/router.ts";
 import { findMentions } from "../../src/extension/dispatch/split.ts";
 
-const ops: RouteCaptain = { id: "ops", name: "Ops", alias: "o", purpose: "Servers", needsYou: [] };
-const board: RouteCaptain = { id: "board", name: "Board", alias: "brd", purpose: "The board app", needsYou: [] };
-const warp: RouteCaptain = { id: "warp-agent", name: "Warp agent", purpose: "Codemode in Warp", needsYou: [] };
-const warpUi: RouteCaptain = { id: "warp-ui", name: "Warp UI", purpose: "Warp's UI", needsYou: [] };
-const captains = [ops, board, warp, warpUi];
+const ops: RouteAgent = { id: "ops", name: "Ops", alias: "o", purpose: "Servers", needsYou: [] };
+const board: RouteAgent = { id: "board", name: "Board", alias: "brd", purpose: "The board app", needsYou: [] };
+const warp: RouteAgent = { id: "warp-agent", name: "Warp agent", purpose: "Codemode in Warp", needsYou: [] };
+const warpUi: RouteAgent = { id: "warp-ui", name: "Warp UI", purpose: "Warp's UI", needsYou: [] };
+const agents = [ops, board, warp, warpUi];
 const config = { minConfidence: 0.7, minMargin: 0.2 };
 
-/** The captain ids each found mention fits. */
-const found = (text: string): string[][] => findMentions(text, captains).map((m) => m.captains.map((c) => c.id));
-const route = (text: string) => decideRoute({ text, captains, scores: undefined, config });
+/** The agent ids each found mention fits. */
+const found = (text: string): string[][] => findMentions(text, agents).map((m) => m.agents.map((c) => c.id));
+const route = (text: string) => decideRoute({ text, agents, scores: undefined, config });
 
 describe("findMentions: where a mention is one", () => {
 	it("at the start, in the middle and at the end", () => {
@@ -49,22 +49,22 @@ describe("findMentions: where a mention is one", () => {
 
 describe("readMentions", () => {
 	it("one captain, mentioned once or twice", () => {
-		assert.equal(readMentions("ask @ops", captains).kind, "one");
-		const twice = readMentions("ask @ops, or @o", captains);
-		assert.equal(twice.kind === "one" && twice.captain.id, "ops");
+		assert.equal(readMentions("ask @ops", agents).kind, "one");
+		const twice = readMentions("ask @ops, or @o", agents);
+		assert.equal(twice.kind === "one" && twice.agent.id, "ops");
 	});
 	it("several captains, or one name that fits several", () => {
-		const several = readMentions("tell @ops that @brd is done", captains);
+		const several = readMentions("tell @ops that @brd is done", agents);
 		assert.equal(several.kind, "several");
 		assert.deepEqual(several.kind === "several" && several.candidates.map((c) => c.id), ["ops", "board"]);
 		assert.deepEqual(several.kind === "several" && several.refs, ["ops", "brd"]);
-		const ambiguous = readMentions("ask @warp", captains);
+		const ambiguous = readMentions("ask @warp", agents);
 		assert.equal(ambiguous.kind, "ambiguous");
-		assert.equal(readMentions("ask @warp and @ops", captains).kind, "several");
+		assert.equal(readMentions("ask @warp and @ops", agents).kind, "several");
 	});
 	it("none: no @, or only unknown names", () => {
-		assert.equal(readMentions("rotate the keys", captains).kind, "none");
-		assert.equal(readMentions("ask @nobody", captains).kind, "none");
+		assert.equal(readMentions("rotate the keys", agents).kind, "none");
+		assert.equal(readMentions("ask @nobody", agents).kind, "none");
 	});
 });
 
@@ -73,22 +73,22 @@ describe("decideRoute: mentions anywhere", () => {
 		const d = route("can you ask @ops to rotate the keys");
 		assert.equal(d.action, "route");
 		assert.equal(d.action === "route" && d.step, "address");
-		assert.equal(d.action === "route" && d.captainId, "ops");
+		assert.equal(d.action === "route" && d.agentId, "ops");
 		assert.equal(d.action === "route" && d.text, "can you ask @ops to rotate the keys");
 		assert.equal(d.action === "route" && d.mode, "queue");
-		assert.equal(needsClassifier("can you ask @ops to rotate the keys", captains), false);
+		assert.equal(needsClassifier("can you ask @ops to rotate the keys", agents), false);
 	});
 	it("at the end, and with a leading delivery directive", () => {
 		const end = route("the keys expire tomorrow @brd");
-		assert.equal(end.action === "route" && end.captainId, "board");
+		assert.equal(end.action === "route" && end.agentId, "board");
 		const steer = route("!steer stop, @ops, wrong key");
-		assert.equal(steer.action === "route" && steer.captainId, "ops");
+		assert.equal(steer.action === "route" && steer.agentId, "ops");
 		assert.equal(steer.action === "route" && steer.mode, "steer");
 		assert.equal(steer.action === "route" && steer.text, "stop, @ops, wrong key");
 	});
 	it("a leading address still wins and is stripped; later mentions stay references", () => {
 		const d = route("@brd ask @ops about the keys");
-		assert.equal(d.action === "route" && d.captainId, "board");
+		assert.equal(d.action === "route" && d.agentId, "board");
 		assert.equal(d.action === "route" && d.text, "ask @ops about the keys");
 	});
 	it("several captains mid-text escalate to the Dispatch model with them as candidates", () => {
@@ -98,7 +98,7 @@ describe("decideRoute: mentions anywhere", () => {
 		assert.deepEqual(d.action === "escalate" && d.candidates, ["ops", "board"]);
 		assert.equal(d.action === "escalate" && d.text, "tell @ops that @brd is done");
 		assert.equal(d.action === "escalate" && d.note, "mentions @ops, @brd");
-		assert.equal(needsClassifier("tell @ops that @brd is done", captains), false);
+		assert.equal(needsClassifier("tell @ops that @brd is done", agents), false);
 	});
 	it("a mid-text name that fits several captains asks which", () => {
 		const d = route("ask @warp about it");
@@ -107,7 +107,7 @@ describe("decideRoute: mentions anywhere", () => {
 	});
 	it("an unknown, email, URL or code mention leaves the message to the classifier", () => {
 		for (const text of ["ping @nobody about it", "mail me@ops.com", "see https://x.dev/@ops", "run `deploy @ops`"]) {
-			assert.equal(needsClassifier(text, captains), true, text);
+			assert.equal(needsClassifier(text, agents), true, text);
 			assert.equal(route(text).action, "escalate", text);
 			assert.equal((route(text) as { reason: string }).reason, "classifier-unavailable", text);
 		}
@@ -116,7 +116,7 @@ describe("decideRoute: mentions anywhere", () => {
 		assert.equal(route("@ops rotate the keys. @brd ship the board.").action, "split");
 	});
 	it("mid-text mentions take priority over Dispatch's open question, like an address", () => {
-		const d = decideRoute({ text: "yes, and ask @ops", captains, scores: undefined, config, pendingQuestion: true });
-		assert.equal(d.action === "route" && d.captainId, "ops");
+		const d = decideRoute({ text: "yes, and ask @ops", agents, scores: undefined, config, pendingQuestion: true });
+		assert.equal(d.action === "route" && d.agentId, "ops");
 	});
 });

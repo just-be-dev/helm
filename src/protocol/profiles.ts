@@ -1,6 +1,6 @@
 /**
- * Profiles: which credentials a captain uses. A profile is a named set of Pi credentials
- * (API keys per provider, and subscription logins such as Claude Pro/Max) that a captain, its crew
+ * Profiles: which credentials an agent uses. A profile is a named set of Pi credentials
+ * (API keys per provider, and subscription logins such as Claude Pro/Max) that an agent, its crew
  * threads, their compaction summaries and every side call they make use. "Cantrip uses the
  * Personal profile."
  *
@@ -14,7 +14,7 @@
  *   `PI_CODING_AGENT_DIR` pointing there; Pi refreshes subscription tokens and writes them back to
  *   that `auth.json` itself, under its own lock.
  * - The built-in `main` profile is Pi's own agent directory (`$PI_CODING_AGENT_DIR`, default
- *   `~/.pi/agent`): today's behaviour. It cannot be removed. A captain without a profile uses
+ *   `~/.pi/agent`): today's behaviour. It cannot be removed. An agent without a profile uses
  *   `main`; Dispatch and its router always do.
  *
  * Secret values never leave helmd: results say which providers hold a credential and of what kind.
@@ -53,7 +53,7 @@ export const PROFILE_PROVIDERS = [
 export const ProfileRecord = MutableStruct({
 	id: Schema.String,
 	name: Schema.String,
-	/** What it is for ("personal projects", "work at Acme"): what picks it for a new captain. */
+	/** What it is for ("personal projects", "work at Acme"): what picks it for a new agent. */
 	description: Schema.optionalKey(Schema.String),
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
@@ -75,7 +75,7 @@ export interface ProfileCredentialStatus extends Schema.Schema.Type<typeof Profi
 /** A profile as clients see it. */
 export const ProfileInfo = MutableStruct({
 	...ProfileRecord.fields,
-	/** New captains get it when nothing else picks one. Exactly one profile is the default. */
+	/** New agents get it when nothing else picks one. Exactly one profile is the default. */
 	default: Schema.Boolean,
 	/** `main`: Pi's own agent directory. */
 	builtin: Schema.Boolean,
@@ -83,8 +83,8 @@ export const ProfileInfo = MutableStruct({
 	agentDir: Schema.String,
 	/** Credentials stored in its auth.json, without values. */
 	credentials: Schema.mutable(Schema.Array(ProfileCredentialStatus)),
-	/** Captains (archived included) that use it. */
-	captains: Schema.mutable(Schema.Array(Schema.String)),
+	/** Agents (archived included) that use it. */
+	agents: Schema.mutable(Schema.Array(Schema.String)),
 }).annotate({ identifier: "ProfileInfo" });
 export interface ProfileInfo extends Schema.Schema.Type<typeof ProfileInfo> {}
 
@@ -206,16 +206,16 @@ export function findProfile<T extends { id: string; name: string }>(
 	);
 }
 
-/** The providers a captain's models need (its own model and its crew models), without duplicates. */
-export function captainProviders(captain: { model: ModelRef; crewModels: Record<string, ModelRef> }): string[] {
+/** The providers an agent's models need (its own model and its crew models), without duplicates. */
+export function agentProviders(agent: { model: ModelRef; threadModels: Record<string, ModelRef> }): string[] {
 	const out: string[] = [];
-	for (const ref of [captain.model, ...Object.values(captain.crewModels)])
+	for (const ref of [agent.model, ...Object.values(agent.threadModels)])
 		if (!out.includes(ref.provider)) out.push(ref.provider);
 	return out;
 }
 
 /**
- * The first step of choosing a profile for a new captain, without a model call. Pure.
+ * The first step of choosing a profile for a new agent, without a model call. Pure.
  *
  * 1. An explicit choice wins (it must exist).
  * 2. With more than one profile that has a description, a classifier decides (`classify`).

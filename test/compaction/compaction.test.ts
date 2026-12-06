@@ -38,8 +38,8 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 
 describe("compaction config", () => {
 	it("has absolute per-role defaults: captain 120k/160k (25k kept), crew 110k/140k (15k kept), 40k growth, haiku", () => {
-		const captain = compactionSettings(DEFAULT_CONFIG, "captain");
-		assert.deepEqual(captain, {
+		const agent = compactionSettings(DEFAULT_CONFIG, "agent");
+		assert.deepEqual(agent, {
 			enabled: true,
 			model: "anthropic/claude-haiku-5-5",
 			startTokens: 120_000,
@@ -51,15 +51,15 @@ describe("compaction config", () => {
 			idleCompactMinutes: 50,
 			idleCompactMinTokens: 60_000,
 		});
-		const crew = compactionSettings(DEFAULT_CONFIG, "crew");
-		assert.equal(crew.startTokens, 110_000);
-		assert.equal(crew.swapTokens, 140_000);
-		assert.equal(crew.keepRecentTokens, 15_000);
-		assert.equal(crew.minGrowthTokens, 40_000);
+		const workThread = compactionSettings(DEFAULT_CONFIG, "thread");
+		assert.equal(workThread.startTokens, 110_000);
+		assert.equal(workThread.swapTokens, 140_000);
+		assert.equal(workThread.keepRecentTokens, 15_000);
+		assert.equal(workThread.minGrowthTokens, 40_000);
 		// Post-compaction ~23k fixed prompt + ~4k summary + 15k kept leaves ~95k of headroom, well
 		// under Pi's own threshold on a 200k window.
-		assert.ok(crew.swapTokens - (23_000 + 4_000 + crew.keepRecentTokens) >= 2 * crew.minGrowthTokens);
-		assert.equal(crew.idleCompactMinutes, 0, "only captains compact when idle");
+		assert.ok(workThread.swapTokens - (23_000 + 4_000 + workThread.keepRecentTokens) >= 2 * workThread.minGrowthTokens);
+		assert.equal(workThread.idleCompactMinutes, 0, "only captains compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
 	});
 
@@ -71,31 +71,31 @@ describe("compaction config", () => {
 				waitSeconds: 10,
 				maxFailures: 3,
 				minGrowthTokens: 30_000,
-				captain: { startTokens: 80_000, swapTokens: 100_000, model: "anthropic/claude-sonnet-5-5" },
-				crew: { enabled: false, keepRecentTokens: 40_000, minGrowthTokens: 0 },
+				agent: { startTokens: 80_000, swapTokens: 100_000, model: "anthropic/claude-sonnet-5-5" },
+				thread: { enabled: false, keepRecentTokens: 40_000, minGrowthTokens: 0 },
 			},
 		});
 		assert.deepEqual(warnings, []);
-		const captain = compactionSettings(config, "captain");
-		assert.equal(captain.startTokens, 80_000);
-		assert.equal(captain.swapTokens, 100_000);
-		assert.equal(captain.model, "anthropic/claude-sonnet-5-5");
-		assert.equal(captain.keepRecentTokens, 30_000);
-		assert.equal(captain.waitMs, 10_000);
-		assert.equal(captain.maxFailures, 3);
-		assert.equal(captain.minGrowthTokens, 30_000);
-		const crew = compactionSettings(config, "crew");
-		assert.equal(crew.enabled, false);
-		assert.equal(crew.keepRecentTokens, 40_000);
-		assert.equal(crew.model, "openai/gpt-mini");
-		assert.equal(crew.minGrowthTokens, 0);
-		assert.equal(crew.swapTokens, 140_000, "unset role values keep their defaults");
+		const agent = compactionSettings(config, "agent");
+		assert.equal(agent.startTokens, 80_000);
+		assert.equal(agent.swapTokens, 100_000);
+		assert.equal(agent.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(agent.keepRecentTokens, 30_000);
+		assert.equal(agent.waitMs, 10_000);
+		assert.equal(agent.maxFailures, 3);
+		assert.equal(agent.minGrowthTokens, 30_000);
+		const workThread = compactionSettings(config, "thread");
+		assert.equal(workThread.enabled, false);
+		assert.equal(workThread.keepRecentTokens, 40_000);
+		assert.equal(workThread.model, "openai/gpt-mini");
+		assert.equal(workThread.minGrowthTokens, 0);
+		assert.equal(workThread.swapTokens, 140_000, "unset role values keep their defaults");
 	});
 
 	it("a role may turn itself on when compaction is off globally", () => {
-		const { config } = resolveConfig({ compaction: { enabled: false, captain: { enabled: true } } });
-		assert.equal(compactionSettings(config, "captain").enabled, true);
-		assert.equal(compactionSettings(config, "crew").enabled, false);
+		const { config } = resolveConfig({ compaction: { enabled: false, agent: { enabled: true } } });
+		assert.equal(compactionSettings(config, "agent").enabled, true);
+		assert.equal(compactionSettings(config, "thread").enabled, false);
 	});
 
 	it("warns about wrong values and unknown keys, and keeps start at or below swap", () => {
@@ -104,18 +104,18 @@ describe("compaction config", () => {
 				enabled: "yes",
 				model: "no-slash",
 				swapTokens: 5,
-				captain: { startTokens: 200_000, swapTokens: 150_000, keep: 1 },
-				crew: "big",
+				agent: { startTokens: 200_000, swapTokens: 150_000, keep: 1 },
+				thread: "big",
 			},
 		});
 		assert.ok(warnings.some((w) => w.includes("ignoring compaction.enabled")));
 		assert.ok(warnings.some((w) => w.includes("ignoring compaction.model")));
 		assert.ok(warnings.some((w) => w.includes("unknown key compaction.swapTokens")));
-		assert.ok(warnings.some((w) => w.includes("unknown key compaction.captain.keep")));
-		assert.ok(warnings.some((w) => w.includes("ignoring compaction.crew (expected an object)")));
+		assert.ok(warnings.some((w) => w.includes("unknown key compaction.agent.keep")));
+		assert.ok(warnings.some((w) => w.includes("ignoring compaction.thread (expected an object)")));
 		assert.ok(warnings.some((w) => w.includes("startTokens (200000) is above swapTokens (150000)")));
 		assert.equal(config.compaction.enabled, true);
-		assert.equal(compactionSettings(config, "captain").startTokens, 150_000);
+		assert.equal(compactionSettings(config, "agent").startTokens, 150_000);
 	});
 });
 
@@ -271,7 +271,7 @@ function rig(patch: Partial<CompactionSettings> = {}, stateBlock?: () => Promise
 	const appended: Array<{ type: string; data: unknown }> = [];
 	const settings = { ...SETTINGS, ...patch };
 	const c = new CompactionController({
-		role: "captain",
+		role: "agent",
 		settings: async () => settings,
 		summarize: sum.summarize,
 		appendEntry: (type, data) => {
@@ -301,7 +301,7 @@ describe("compaction controller: the background summary", () => {
 		assert.equal(sum.calls.length, 1, "one at a time");
 		const request = sum.last().request;
 		assert.equal(request.model, "anthropic/claude-haiku-5-5");
-		assert.equal(request.role, "captain");
+		assert.equal(request.role, "agent");
 		sum.last().resolve();
 		await c.idle();
 		assert.deepEqual(s.statuses.at(-1), ["helm-compaction", undefined]);
@@ -674,7 +674,7 @@ describe("compaction controller: persistence", () => {
 		assert.equal(appended[0]!.type, HELD_ENTRY_TYPE);
 
 		const next = new CompactionController({
-			role: "captain",
+			role: "agent",
 			settings: async () => SETTINGS,
 			summarize: new FakeSummarizer().summarize,
 			appendEntry: () => undefined,
@@ -688,7 +688,7 @@ describe("compaction controller: persistence", () => {
 
 		// A summary made before another compaction is ignored.
 		const stale = new CompactionController({
-			role: "captain",
+			role: "agent",
 			settings: async () => SETTINGS,
 			summarize: new FakeSummarizer().summarize,
 			appendEntry: () => undefined,
@@ -708,7 +708,7 @@ describe("compaction controller: persistence", () => {
 		await c.idle();
 		await tick();
 		const fresh = new CompactionController({
-			role: "captain",
+			role: "agent",
 			settings: async () => SETTINGS,
 			summarize: async () => {
 				throw new Error("must not summarise again");
@@ -726,7 +726,7 @@ describe("compaction controller: persistence", () => {
 
 describe("compaction prompt", () => {
 	it("has the opencode-style sections and an update mode that merges the previous summary", () => {
-		const fresh = buildSummaryPrompt({ role: "crew", conversation: "[User]: fix it" });
+		const fresh = buildSummaryPrompt({ role: "thread", conversation: "[User]: fix it" });
 		for (const h of [
 			"Objective",
 			"Requirements",
@@ -740,7 +740,7 @@ describe("compaction prompt", () => {
 		assert.match(fresh, /<conversation>\n\[User\]: fix it\n<\/conversation>/);
 		assert.doesNotMatch(fresh, /previous-checkpoint/);
 		const update = buildSummaryPrompt({
-			role: "captain",
+			role: "agent",
 			conversation: "[User]: next",
 			previousSummary: withStateBlock("## Objective\n- old", "## Helm state\n- x"),
 		});
@@ -788,7 +788,7 @@ describe("compaction summariser", () => {
 		};
 	}
 	const request = () => ({
-		role: "crew" as const,
+		role: "thread" as const,
 		model: "anthropic/claude-haiku-5-5",
 		messages: [
 			{ role: "user", content: "fix the flake", timestamp: 1 },

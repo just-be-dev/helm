@@ -69,7 +69,7 @@ const SAMPLE = [
 		customType: "helm-routed",
 		content: "→ Board (Dispatch model)",
 		display: true,
-		details: { messageId: "m1", text: "hello", captainId: "board", captainName: "Board", step: "escalation" },
+		details: { messageId: "m1", text: "hello", agentId: "board", agentName: "Board", step: "escalation" },
 	},
 	{ type: "custom", id: "e6", timestamp: "t6", customType: "helm-dispatch-cursor", data: { seq: 4 } },
 	{
@@ -77,7 +77,7 @@ const SAMPLE = [
 		id: "e7",
 		timestamp: "t7",
 		customType: "helm-reply",
-		data: { captainId: "board", captainName: "Board", threadId: "board-agent", text: "On it.", seq: 5 },
+		data: { agentId: "board", agentName: "Board", threadId: "board-agent", text: "On it.", seq: 5 },
 	},
 	{
 		type: "message",
@@ -117,8 +117,8 @@ describe("Dispatch host: transcript", () => {
 			],
 		);
 		assert.deepEqual(result.items[1]?.toolCalls, ["helm_route"]);
-		const reply = result.items[4]?.details as { captainName?: string } | undefined;
-		assert.equal(reply?.captainName, "Board");
+		const reply = result.items[4]?.details as { agentName?: string } | undefined;
+		assert.equal(reply?.agentName, "Board");
 		assert.equal(result.items[5]?.stopReason, "error");
 		assert.equal(result.items[5]?.errorMessage, "overloaded");
 		assert.equal(result.lastEntryId, "e9");

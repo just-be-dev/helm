@@ -1,15 +1,15 @@
 /**
- * `usage.summary`: ledger rows aggregated over a range, by role, model, captain, thread and time.
+ * `usage.summary`: ledger rows aggregated over a range, by role, model, agent, thread and time.
  */
 
-import type { Captain, Thread } from "../../protocol/model.ts";
+import type { Agent, Thread } from "../../protocol/model.ts";
 import {
 	cacheReadShare,
 	emptyUsageTotals,
 	USAGE_BILLING,
 	USAGE_ROLES,
 	type UsageBilling,
-	type UsageByCaptain,
+	type UsageByAgent,
 	type UsageByProfile,
 	type UsageByModel,
 	type UsageByThread,
@@ -25,10 +25,10 @@ import type { OwnedRow } from "./ledger.ts";
 export const DEFAULT_TOP_THREADS = 20;
 export const MAX_TOP_THREADS = 200;
 
-/** What a summary looks threads and captains up in (the store). */
+/** What a summary looks threads and agents up in (the store). */
 export interface SummaryLookup {
 	getThread(threadId: string): Thread | undefined;
-	getCaptain(captainId: string): Captain | undefined;
+	getAgent(agentId: string): Agent | undefined;
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -125,7 +125,7 @@ export function summarize(
 	const roles = new Map<UsageRole, UsageTotals>(USAGE_ROLES.map((r) => [r, emptyUsageTotals()]));
 	const billings = new Map<UsageBilling, UsageTotals>(USAGE_BILLING.map((b) => [b, emptyUsageTotals()]));
 	const models = new Map<string, UsageByModel>();
-	const captains = new Map<string, UsageByCaptain>();
+	const agents = new Map<string, UsageByAgent>();
 	const profiles = new Map<string, UsageByProfile>();
 	const threads = new Map<string, UsageByThread>();
 	const trend = new Map<string, UsageTrendPoint>();
@@ -135,7 +135,7 @@ export function summarize(
 
 	const inRange: OwnedRow[] = [];
 	for (const row of rows) {
-		if (params.captainId !== undefined && row.captainId !== params.captainId) continue;
+		if (params.agentId !== undefined && row.agentId !== params.agentId) continue;
 		const at = hourStart(row.hour);
 		if (Number.isNaN(at)) continue;
 		if (first === undefined || at < first) first = at;
@@ -158,41 +158,41 @@ export function summarize(
 			models.set(row.model, m);
 		}
 		add(m, row);
-		const profileId = (row.captainId !== undefined ? lookup.getCaptain(row.captainId)?.profile : undefined) ?? "main";
+		const profileId = (row.agentId !== undefined ? lookup.getAgent(row.agentId)?.profile : undefined) ?? "main";
 		let ch = profiles.get(profileId);
 		if (!ch) {
 			ch = { profileId, ...emptyUsageTotals() };
 			profiles.set(profileId, ch);
 		}
 		add(ch, row);
-		if (row.captainId !== undefined) {
-			let c = captains.get(row.captainId);
+		if (row.agentId !== undefined) {
+			let c = agents.get(row.agentId);
 			if (!c) {
-				c = { captainId: row.captainId, ...emptyUsageTotals() };
-				const captain = lookup.getCaptain(row.captainId);
-				if (captain) {
-					c.name = captain.name;
-					c.archived = captain.state === "archived";
+				c = { agentId: row.agentId, ...emptyUsageTotals() };
+				const agent = lookup.getAgent(row.agentId);
+				if (agent) {
+					c.name = agent.name;
+					c.archived = agent.state === "archived";
 				}
-				captains.set(row.captainId, c);
+				agents.set(row.agentId, c);
 			}
 			add(c, row);
 		}
-		if (row.threadId !== undefined && row.captainId !== undefined) {
+		if (row.threadId !== undefined && row.agentId !== undefined) {
 			let t = threads.get(row.threadId);
 			if (!t) {
 				const thread = lookup.getThread(row.threadId);
-				const role = thread?.role ?? (row.role === "captain" ? "captain" : "crew");
+				const role = thread?.role ?? (row.role === "agent" ? "agent" : "thread");
 				t = {
 					threadId: row.threadId,
-					captainId: row.captainId,
+					agentId: row.agentId,
 					role,
 					archived: thread ? thread.archivedAt !== undefined || thread.state === "archived" : false,
 					compactionUsd: 0,
 					...emptyUsageTotals(),
 				};
 				if (thread) {
-					t.name = role === "captain" ? (lookup.getCaptain(row.captainId)?.name ?? thread.name) : thread.name;
+					t.name = role === "agent" ? (lookup.getAgent(row.agentId)?.name ?? thread.name) : thread.name;
 					if (thread.kind) t.kind = thread.kind;
 					t.model = `${thread.model.provider}/${thread.model.id}`;
 					t.state = thread.state;
@@ -236,7 +236,7 @@ export function summarize(
 		byBilling: USAGE_BILLING.map((billing) => round({ billing, ...billings.get(billing)! })),
 		byRole: USAGE_ROLES.map((role) => round({ role, ...roles.get(role)! })),
 		byModel: [...models.values()].map(round).sort(byCost),
-		byCaptain: [...captains.values()].map(round).sort(byCost),
+		byAgent: [...agents.values()].map(round).sort(byCost),
 		byProfile: [...profiles.values()].map(round).sort(byCost),
 		byThread: [...threads.values()]
 			.map((t) => {

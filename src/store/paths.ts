@@ -35,26 +35,26 @@ export interface HelmPaths {
 	dispatchDir: string;
 	/** Session directory of Dispatch (`pi --session-dir`). */
 	dispatchSessions: string;
-	/** `agents/` (`captains/` before the agents rename, `migrate-agents.ts`). */
-	captainsDir: string;
+	/** `agents/` (`agents/` before the agents rename, `migrate-agents.ts`). */
+	agentsDir: string;
 	worktreesDir: string;
 	/** Images of user messages, stored once by content (`<sha256>.<ext>`, DESIGN.md "Images"). */
 	attachments: string;
 }
 
-export interface CaptainPaths {
+export interface AgentPaths {
 	dir: string;
-	captainJson: string;
+	agentJson: string;
 	schedules: string;
 	/** Needs-you items that left the open list (`NeedsYouRecord`), newest last. */
 	needsYouHistory: string;
 	drive: string;
 	agentsMd: string;
-	crewMd: string;
+	threadsMd: string;
 	notesMd: string;
 	digestMd: string;
 	digestJson: string;
-	/** The captain's recent-work summary as Markdown, for the captain to read (written by helmd). */
+	/** The agent's recent-work summary as Markdown, for the agent to read (written by helmd). */
 	recentMd: string;
 	/** helmd's work log and recent-work summary (`src/daemon/work/`). */
 	workDir: string;
@@ -67,7 +67,7 @@ export interface CaptainPaths {
 	handoffs: string;
 	/** Published artifacts: `<id>/artifact.json` and `v<n>.<ext>` (DESIGN.md "Artifacts"). */
 	artifacts: string;
-	/** The captain's output-file index (`OutputFile[]`, newest last), written by helmd. */
+	/** The agent's output-file index (`OutputFile[]`, newest last), written by helmd. */
 	outputsJson: string;
 	threadsDir: string;
 	/** One `<task-id>.json` per task (docs/design/tasks.md). */
@@ -122,23 +122,23 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		restartSchedule: join(runDir, "restart.json"),
 		dispatchDir,
 		dispatchSessions: join(dispatchDir, "sessions"),
-		captainsDir: join(home, AGENTS_DIR),
+		agentsDir: join(home, AGENTS_DIR),
 		worktreesDir: join(home, "worktrees"),
 		attachments: join(home, "attachments"),
 	};
 }
 
-export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths {
-	const dir = join(paths.captainsDir, captainId);
+export function agentPaths(paths: HelmPaths, agentId: string): AgentPaths {
+	const dir = join(paths.agentsDir, agentId);
 	const drive = join(dir, "drive");
 	return {
 		dir,
-		captainJson: join(dir, AGENT_JSON),
+		agentJson: join(dir, AGENT_JSON),
 		schedules: join(dir, "schedules.json"),
 		needsYouHistory: join(dir, "needs-you-history.json"),
 		drive,
 		agentsMd: join(drive, "AGENTS.md"),
-		crewMd: join(drive, THREADS_MD),
+		threadsMd: join(drive, THREADS_MD),
 		notesMd: join(drive, "NOTES.md"),
 		digestMd: join(drive, "DIGEST.md"),
 		digestJson: join(drive, "digest.json"),
@@ -155,23 +155,23 @@ export function captainPaths(paths: HelmPaths, captainId: string): CaptainPaths 
 		threadsDir: join(dir, "threads"),
 		tasksDir: join(dir, "tasks"),
 		sessionsDir: join(dir, "sessions"),
-		worktreesDir: join(paths.worktreesDir, captainId),
+		worktreesDir: join(paths.worktreesDir, agentId),
 	};
 }
 
-export function threadJsonPath(paths: HelmPaths, captainId: string, threadId: string): string {
-	return join(captainPaths(paths, captainId).threadsDir, `${threadId}.json`);
+export function threadJsonPath(paths: HelmPaths, agentId: string, threadId: string): string {
+	return join(agentPaths(paths, agentId).threadsDir, `${threadId}.json`);
 }
 
-export function taskJsonPath(paths: HelmPaths, captainId: string, taskId: string): string {
-	return join(captainPaths(paths, captainId).tasksDir, `${taskId}.json`);
+export function taskJsonPath(paths: HelmPaths, agentId: string, taskId: string): string {
+	return join(agentPaths(paths, agentId).tasksDir, `${taskId}.json`);
 }
 
 /** Session file of a thread: `agents/<slug>/sessions/<thread-id>.jsonl`. */
-export function threadSessionPath(paths: HelmPaths, captainId: string, threadId: string): string {
-	return join(captainPaths(paths, captainId).sessionsDir, `${threadId}.jsonl`);
+export function threadSessionPath(paths: HelmPaths, agentId: string, threadId: string): string {
+	return join(agentPaths(paths, agentId).sessionsDir, `${threadId}.jsonl`);
 }
 
-export function worktreePath(paths: HelmPaths, captainId: string, threadSlug: string): string {
-	return join(paths.worktreesDir, captainId, threadSlug);
+export function worktreePath(paths: HelmPaths, agentId: string, threadSlug: string): string {
+	return join(paths.worktreesDir, agentId, threadSlug);
 }

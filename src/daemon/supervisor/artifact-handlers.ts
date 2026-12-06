@@ -1,7 +1,7 @@
 /**
  * `artifact.*` and `output.*` (docs/DESIGN.md "Artifacts"): published artifacts and the files a
- * captain's threads produced. Part of the supervisor plugin because a crew thread's artifacts are
- * listed in its next report to the captain.
+ * agent's threads produced. Part of the supervisor plugin because a crew thread's artifacts are
+ * listed in its next report to the agent.
  */
 
 import { randomUUID } from "node:crypto";
@@ -19,7 +19,7 @@ import {
 	type OutputFile,
 } from "../../protocol/artifacts.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, notFound } from "../../protocol/errors.ts";
-import type { Captain, Thread } from "../../protocol/model.ts";
+import type { Agent, Thread } from "../../protocol/model.ts";
 import {
 	addReply,
 	checkReplyText,
@@ -87,9 +87,9 @@ export function registerArtifactHandlers(
 	const previews = renderPreview ? new HtmlPreviews(renderPreview) : undefined;
 
 	/** Render an HTML version's preview unless it exists or failed; `artifact.preview` follows. */
-	const wantPreview = (captainId: string, artifact: Artifact, version: ArtifactVersion | undefined): void => {
+	const wantPreview = (agentId: string, artifact: Artifact, version: ArtifactVersion | undefined): void => {
 		if (!previews || version?.kind !== "html") return;
-		const htmlPath = artifactVersionPath(store.captainPaths(captainId), artifact, version);
+		const htmlPath = artifactVersionPath(store.agentPaths(agentId), artifact, version);
 		const { png, failed } = artifactPreviewPaths(htmlPath);
 		previews.request({
 			htmlPath,
@@ -99,7 +99,7 @@ export function registerArtifactHandlers(
 				if (!ok) ctx.log.warn(`no preview for artifact ${artifact.id} v${version.version}`);
 				ctx.publish({
 					type: "artifact.preview",
-					captainId,
+					agentId,
 					artifactId: artifact.id,
 					version: version.version,
 					...(ok ? { preview: png } : { failed: true }),
@@ -108,29 +108,29 @@ export function registerArtifactHandlers(
 		});
 	};
 
-	const captainOrThrow = (id: string): Captain => {
-		const captain = store.getCaptain(id);
-		if (!captain) throw notFound(`captain ${id}`);
-		return captain;
+	const agentOrThrow = (id: string): Agent => {
+		const agent = store.getAgent(id);
+		if (!agent) throw notFound(`captain ${id}`);
+		return agent;
 	};
 
-	/** The caller's own captain (captain, crew), or the named one (cli, dispatch). */
-	const readable = (h: HandlerContext, captainId: string | undefined): Captain => {
+	/** The caller's own agent (agent, crew), or the named one (cli, dispatch). */
+	const readable = (h: HandlerContext, agentId: string | undefined): Agent => {
 		const { role } = h.conn;
-		if (role === "captain" || role === "crew") {
-			if (captainId !== undefined && captainId !== h.conn.captainId)
+		if (role === "agent" || role === "thread") {
+			if (agentId !== undefined && agentId !== h.conn.agentId)
 				throw forbidden(`a ${role} may only read its own captain`);
-			return captainOrThrow(h.conn.captainId as string);
+			return agentOrThrow(h.conn.agentId as string);
 		}
-		if (typeof captainId !== "string" || !captainId) throw invalidParams("captainId is required");
-		return captainOrThrow(captainId);
+		if (typeof agentId !== "string" || !agentId) throw invalidParams("agentId is required");
+		return agentOrThrow(agentId);
 	};
 
 	/** The thread a publish or declaration is made by: an agent's own, or (cli) the named one. */
-	const actingThread = (h: HandlerContext, captainId: string | undefined, threadId: string | undefined): Thread => {
+	const actingThread = (h: HandlerContext, agentId: string | undefined, threadId: string | undefined): Thread => {
 		const { role } = h.conn;
-		if (role === "captain" || role === "crew") {
-			if (captainId !== undefined && captainId !== h.conn.captainId)
+		if (role === "agent" || role === "thread") {
+			if (agentId !== undefined && agentId !== h.conn.agentId)
 				throw forbidden(`a ${role} may only publish for its own captain`);
 			if (threadId !== undefined && threadId !== h.conn.threadId)
 				throw forbidden(`a ${role} may only act as its own thread`);
@@ -141,13 +141,12 @@ export function registerArtifactHandlers(
 		if (threadId) {
 			const thread = store.getThread(threadId);
 			if (!thread) throw notFound(`thread ${threadId}`);
-			if (captainId && thread.captainId !== captainId)
-				throw invalidParams(`thread ${threadId} is not captain ${captainId}'s`);
+			if (agentId && thread.agentId !== agentId) throw invalidParams(`thread ${threadId} is not captain ${agentId}'s`);
 			return thread;
 		}
-		const captain = readable(h, captainId);
-		const thread = store.getThread(captain.threadId);
-		if (!thread) throw notFound(`thread ${captain.threadId}`);
+		const agent = readable(h, agentId);
+		const thread = store.getThread(agent.threadId);
+		if (!thread) throw notFound(`thread ${agent.threadId}`);
 		return thread;
 	};
 
@@ -172,7 +171,7 @@ export function registerArtifactHandlers(
 	const syncDecisions = (artifact: Artifact, opts: { by?: string; messageId?: string } = {}): void => {
 		if (!digests) return;
 		try {
-			const cp = store.captainPaths(artifact.captainId);
+			const cp = store.agentPaths(artifact.agentId);
 			const cancelled = cancelledNow(cp, artifact);
 			syncDecisionItem(digests, artifact, openNow(cp, artifact), { ...opts, ...(cancelled ? { cancelled } : {}) });
 		} catch (error) {
@@ -180,11 +179,11 @@ export function registerArtifactHandlers(
 		}
 	};
 
-	const outputOfArtifact = (captain: Captain, artifact: Artifact, threadId: string): OutputFile => {
+	const outputOfArtifact = (agent: Agent, artifact: Artifact, threadId: string): OutputFile => {
 		const latest = artifact.versions[artifact.versions.length - 1];
 		if (!latest) throw new Error(`artifact ${artifact.id} has no versions`);
 		return {
-			path: artifactVersionPath(store.captainPaths(captain.id), artifact, latest),
+			path: artifactVersionPath(store.agentPaths(agent.id), artifact, latest),
 			threadId,
 			kind: "artifact",
 			title: artifact.title,
@@ -195,9 +194,9 @@ export function registerArtifactHandlers(
 	};
 
 	reg.register("artifact.publish", (params, h) => {
-		const thread = actingThread(h, params.captainId, params.threadId);
-		const captain = captainOrThrow(thread.captainId);
-		const cp = store.captainPaths(captain.id);
+		const thread = actingThread(h, params.agentId, params.threadId);
+		const agent = agentOrThrow(thread.agentId);
+		const cp = store.agentPaths(agent.id);
 		if (params.body !== undefined && params.path !== undefined) throw invalidParams("give body or path, not both");
 		let bytes: Uint8Array | undefined;
 		if (params.path !== undefined) {
@@ -209,7 +208,7 @@ export function registerArtifactHandlers(
 		if (params.kind === "image" && bytes === undefined)
 			throw invalidParams("an image artifact needs path (the image file)");
 		const published = publishArtifact(cp, {
-			captainId: captain.id,
+			agentId: agent.id,
 			threadId: thread.id,
 			...(params.id !== undefined ? { id: params.id } : {}),
 			title: params.title,
@@ -219,14 +218,15 @@ export function registerArtifactHandlers(
 			...(params.note !== undefined ? { note: params.note } : {}),
 			...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
 		});
-		const link = artifactLink(captain.id, published.artifact.id);
-		addOutput(cp, outputOfArtifact(captain, published.artifact, thread.id));
-		if (thread.role === "crew") sup.noteArtifact(thread.id, published.artifact.title, link, published.version.version);
+		const link = artifactLink(agent.id, published.artifact.id);
+		addOutput(cp, outputOfArtifact(agent, published.artifact, thread.id));
+		if (thread.role === "thread")
+			sup.noteArtifact(thread.id, published.artifact.title, link, published.version.version);
 		const canRender = previews !== undefined;
 		const artifact = withPreviews(cp, published.artifact, canRender);
 		const version = withPreview(cp, published.artifact, published.version, canRender);
-		ctx.publish({ type: "artifact.published", captainId: captain.id, threadId: thread.id, artifact, version, link });
-		wantPreview(captain.id, published.artifact, published.version);
+		ctx.publish({ type: "artifact.published", agentId: agent.id, threadId: thread.id, artifact, version, link });
+		wantPreview(agent.id, published.artifact, published.version);
 		const blocks = published.version.decisions ?? [];
 		const answers = readAnswers(cp, published.artifact.id);
 		syncDecisions(published.artifact);
@@ -235,19 +235,19 @@ export function registerArtifactHandlers(
 	});
 
 	reg.register("artifact.list", (params, h) => {
-		const captain = readable(h, params.captainId);
-		let artifacts = listArtifacts(store.captainPaths(captain.id));
+		const agent = readable(h, params.agentId);
+		let artifacts = listArtifacts(store.agentPaths(agent.id));
 		if (params.threadId) artifacts = artifacts.filter((a) => a.versions.some((v) => v.threadId === params.threadId));
 		// Pages published before previews existed get theirs now (in the background, one at a time).
-		for (const a of artifacts) for (const v of a.versions) wantPreview(captain.id, a, v);
-		const cp = store.captainPaths(captain.id);
+		for (const a of artifacts) for (const v of a.versions) wantPreview(agent.id, a, v);
+		const cp = store.agentPaths(agent.id);
 		return { artifacts: artifacts.map((a) => withPreviews(cp, a, previews !== undefined)) };
 	});
 
 	reg.register("artifact.get", (params, h) => {
-		const captain = readable(h, params.captainId);
+		const agent = readable(h, params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
-		const cp = store.captainPaths(captain.id);
+		const cp = store.agentPaths(agent.id);
 		const artifact = readArtifact(cp, params.id);
 		if (!artifact) throw notFound(`artifact ${params.id}`);
 		const version =
@@ -256,7 +256,7 @@ export function registerArtifactHandlers(
 				: artifact.versions.find((v) => v.version === params.version);
 		if (!version) throw notFound(`version ${params.version} of artifact ${params.id}`);
 		const text = readArtifactText(cp, artifact, version);
-		wantPreview(captain.id, artifact, version);
+		wantPreview(agent.id, artifact, version);
 		return {
 			artifact: withPreviews(cp, artifact, previews !== undefined),
 			version: withPreview(cp, artifact, version, previews !== undefined),
@@ -270,27 +270,24 @@ export function registerArtifactHandlers(
 	/** One lock for every artifact's comments: a send and an edit never interleave. */
 	const commentsLock = new Mutex();
 
-	const commentedArtifact = (params: {
-		captainId?: unknown;
-		id?: unknown;
-	}): { captain: Captain; artifact: Artifact } => {
-		if (typeof params.captainId !== "string" || !params.captainId) throw invalidParams("captainId is required");
-		const captain = captainOrThrow(params.captainId);
+	const commentedArtifact = (params: { agentId?: unknown; id?: unknown }): { agent: Agent; artifact: Artifact } => {
+		if (typeof params.agentId !== "string" || !params.agentId) throw invalidParams("agentId is required");
+		const agent = agentOrThrow(params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
-		const artifact = readArtifact(store.captainPaths(captain.id), params.id);
+		const artifact = readArtifact(store.agentPaths(agent.id), params.id);
 		if (!artifact) throw notFound(`artifact ${params.id}`);
-		return { captain, artifact };
+		return { agent, artifact };
 	};
 
 	reg.register("artifact.comments", (params) => {
-		const { captain, artifact } = commentedArtifact(params);
-		return { comments: readComments(store.captainPaths(captain.id), artifact.id) };
+		const { agent, artifact } = commentedArtifact(params);
+		return { comments: readComments(store.agentPaths(agent.id), artifact.id) };
 	});
 
 	reg.register("artifact.saveComment", (params) =>
 		commentsLock.run(() => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			const textOf = (n: number): string | undefined => {
 				const version = artifact.versions.find((v) => v.version === n);
 				return version && version.kind === "markdown" ? readArtifactText(cp, artifact, version) : undefined;
@@ -301,36 +298,36 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.deleteComment", (params) =>
 		commentsLock.run(() => {
-			const { captain, artifact } = commentedArtifact(params);
+			const { agent, artifact } = commentedArtifact(params);
 			if (typeof params.commentId !== "string") throw invalidParams("commentId is required");
-			return { deleted: deleteComment(store.captainPaths(captain.id), artifact.id, params.commentId) };
+			return { deleted: deleteComment(store.agentPaths(agent.id), artifact.id, params.commentId) };
 		}),
 	);
 
 	/**
-	 * Where comments on the artifact go: the thread that published the latest version; its captain
+	 * Where comments on the artifact go: the thread that published the latest version; its agent
 	 * when that thread is archived or gone.
 	 */
 	const commentRoute = (
-		captain: Captain,
+		agent: Agent,
 		artifact: Artifact,
 	): { target: Thread; to: ArtifactCommentTarget; fallbackFrom?: Pick<Thread, "id" | "name"> } => {
 		const publisherId = artifact.versions[artifact.versions.length - 1]?.threadId ?? artifact.threadId;
 		const publisher = store.getThread(publisherId);
-		const live = publisher && publisher.state !== "archived" && publisher.captainId === captain.id;
-		const target = live ? publisher : store.getThread(captain.threadId);
-		if (!target) throw notFound(`thread ${captain.threadId}`);
-		const to: ArtifactCommentTarget = { threadId: target.id, captainId: captain.id };
+		const live = publisher && publisher.state !== "archived" && publisher.agentId === agent.id;
+		const target = live ? publisher : store.getThread(agent.threadId);
+		if (!target) throw notFound(`thread ${agent.threadId}`);
+		const to: ArtifactCommentTarget = { threadId: target.id, agentId: agent.id };
 		if (publisherId === target.id) return { target, to };
 		to.fallbackFrom = publisherId;
 		return { target, to, fallbackFrom: { id: publisherId, name: publisher?.name ?? publisherId } };
 	};
 
 	/** A question changed (answered or followed up): the app shows it at once. */
-	const publishComment = (captainId: string, artifactId: string, comment: ArtifactComment, threadId?: string): void => {
+	const publishComment = (agentId: string, artifactId: string, comment: ArtifactComment, threadId?: string): void => {
 		ctx.publish({
 			type: "artifact.comment",
-			captainId,
+			agentId,
 			artifactId,
 			comment,
 			...(threadId ? { threadId } : {}),
@@ -338,9 +335,9 @@ export function registerArtifactHandlers(
 	};
 
 	reg.register("artifact.decisions", (params, h) => {
-		const captain = readable(h, params.captainId);
+		const agent = readable(h, params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
-		const cp = store.captainPaths(captain.id);
+		const cp = store.agentPaths(agent.id);
 		const artifact = readArtifact(cp, params.id);
 		if (!artifact) throw notFound(`artifact ${params.id}`);
 		const { blocks } = latestBlocks(artifact);
@@ -357,13 +354,13 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.decide", (params) =>
 		commentsLock.run(() => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			const answer = decide(cp, artifact, params);
 			const open = openNow(cp, artifact);
 			ctx.publish({
 				type: "artifact.decision",
-				captainId: captain.id,
+				agentId: agent.id,
 				artifactId: artifact.id,
 				blockId: params.blockId,
 				...(answer ? { answer } : {}),
@@ -375,14 +372,14 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.sendComments", (params, h) =>
 		commentsLock.run(async () => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			const drafts = draftsToSend(cp, artifact.id, params.commentIds);
 			const withDecisions = params.includeDecisions ?? params.commentIds === undefined;
 			const answers = withDecisions ? draftAnswers(cp, artifact) : [];
 			if (drafts.length === 0 && answers.length === 0)
 				throw invalidParams(withDecisions ? "no draft comments or decisions to send" : "no draft comments to send");
-			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const { target, to, fallbackFrom } = commentRoute(agent, artifact);
 			const { blocks } = latestBlocks(artifact);
 			let text: string;
 			if (answers.length > 0) {
@@ -402,7 +399,7 @@ export function registerArtifactHandlers(
 			} else {
 				text = artifactCommentsMessage({ artifact, comments: drafts, ...(fallbackFrom ? { fallbackFrom } : {}) });
 			}
-			// One id per set of comments: a retry of the same send is recognized by the captain's dedup.
+			// One id per set of comments: a retry of the same send is recognized by the agent's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
 			const delivery = await send.sendAsUser(target, text, messageId);
 			const sent =
@@ -425,7 +422,7 @@ export function registerArtifactHandlers(
 			for (const answer of decided)
 				ctx.publish({
 					type: "artifact.decision",
-					captainId: captain.id,
+					agentId: agent.id,
 					artifactId: artifact.id,
 					blockId: answer.blockId,
 					answer,
@@ -438,10 +435,10 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.cancelDecisions", (params, h) =>
 		commentsLock.run(async () => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			const { cancelled, discarded } = cancelDecisions(cp, artifact, params);
-			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const { target, to, fallbackFrom } = commentRoute(agent, artifact);
 			const text = artifactPlanCancelledMessage({
 				artifact,
 				blocks: latestBlocks(artifact).blocks,
@@ -452,7 +449,7 @@ export function registerArtifactHandlers(
 			const messageId = `artifact-plan-cancelled-${artifact.id}-${randomUUID()}`;
 			// Cancelled before the message goes: a failed delivery leaves the plan cancelled, and the
 			// error says so (the user can reopen and cancel again to resend).
-			ctx.publish({ type: "artifact.plan", captainId: captain.id, artifactId: artifact.id, cancelled, open: 0 });
+			ctx.publish({ type: "artifact.plan", agentId: agent.id, artifactId: artifact.id, cancelled, open: 0 });
 			syncDecisions(artifact, { by: h.conn.clientName ?? "", messageId });
 			const delivery = await send.sendAsUser(target, text, messageId);
 			return { cancelled, discarded, to, delivery, messageId };
@@ -461,13 +458,13 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.reopenDecisions", (params) =>
 		commentsLock.run(async () => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			reopenDecisions(cp, artifact);
 			const open = openNow(cp, artifact).map((b) => b.id);
-			ctx.publish({ type: "artifact.plan", captainId: captain.id, artifactId: artifact.id, open: open.length });
+			ctx.publish({ type: "artifact.plan", agentId: agent.id, artifactId: artifact.id, open: open.length });
 			syncDecisions(artifact);
-			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const { target, to, fallbackFrom } = commentRoute(agent, artifact);
 			const text = artifactPlanReopenedMessage({ artifact, open, ...(fallbackFrom ? { fallbackFrom } : {}) });
 			const messageId = `artifact-plan-reopened-${artifact.id}-${randomUUID()}`;
 			const delivery = await send.sendAsUser(target, text, messageId);
@@ -477,11 +474,11 @@ export function registerArtifactHandlers(
 
 	reg.register("artifact.followUp", (params) =>
 		commentsLock.run(async () => {
-			const { captain, artifact } = commentedArtifact(params);
-			const cp = store.captainPaths(captain.id);
+			const { agent, artifact } = commentedArtifact(params);
+			const cp = store.agentPaths(agent.id);
 			const question = openQuestion(cp, artifact.id, params.commentId);
 			const text = checkReplyText(params.text);
-			const { target, to, fallbackFrom } = commentRoute(captain, artifact);
+			const { target, to, fallbackFrom } = commentRoute(agent, artifact);
 			const replies = [...(question.replies ?? []), { id: "", author: ARTIFACT_REPLY_USER, text, at: "" }];
 			const message = artifactFollowUpMessage({
 				artifact,
@@ -496,17 +493,17 @@ export function registerArtifactHandlers(
 				text,
 				sentTo: to,
 			});
-			publishComment(captain.id, artifact.id, comment);
+			publishComment(agent.id, artifact.id, comment);
 			return { comment, reply, to, delivery, messageId };
 		}),
 	);
 
 	reg.register("artifact.reply", (params, h) =>
 		commentsLock.run(() => {
-			const thread = actingThread(h, params.captainId, undefined);
-			const captain = captainOrThrow(thread.captainId);
+			const thread = actingThread(h, params.agentId, undefined);
+			const agent = agentOrThrow(thread.agentId);
 			if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
-			const cp = store.captainPaths(captain.id);
+			const cp = store.agentPaths(agent.id);
 			const artifact = readArtifact(cp, params.id);
 			if (!artifact) throw notFound(`artifact ${params.id}`);
 			const { comment, reply } = addReply(cp, artifact.id, String(params.commentId ?? ""), {
@@ -514,41 +511,41 @@ export function registerArtifactHandlers(
 				text: params.text,
 				...(params.proposal !== undefined ? { proposal: params.proposal } : {}),
 			});
-			publishComment(captain.id, artifact.id, comment, thread.id);
+			publishComment(agent.id, artifact.id, comment, thread.id);
 			return { comment, reply };
 		}),
 	);
 
 	reg.register("artifact.resolveProposal", (params) =>
 		commentsLock.run(() => {
-			const { captain, artifact } = commentedArtifact(params);
-			const result = resolveProposal(store.captainPaths(captain.id), artifact, params);
-			publishComment(captain.id, artifact.id, result.comment);
+			const { agent, artifact } = commentedArtifact(params);
+			const result = resolveProposal(store.agentPaths(agent.id), artifact, params);
+			publishComment(agent.id, artifact.id, result.comment);
 			return result;
 		}),
 	);
 
 	reg.register("output.add", (params, h) => {
-		const fromChild = h.conn.role === "captain" || h.conn.role === "crew";
+		const fromChild = h.conn.role === "agent" || h.conn.role === "thread";
 		if (!fromChild && !params.threadId) throw invalidParams("threadId is required");
 		const thread = actingThread(h, undefined, params.threadId);
 		const { path } = regularFile(params.path);
 		const title =
 			typeof params.title === "string" && params.title.trim() ? params.title.trim().slice(0, 200) : undefined;
-		const file = addOutput(store.captainPaths(thread.captainId), {
+		const file = addOutput(store.agentPaths(thread.agentId), {
 			path,
 			threadId: thread.id,
 			kind: "file",
 			...(title ? { title } : {}),
 			time: new Date().toISOString(),
 		});
-		ctx.publish({ type: "output.added", captainId: thread.captainId, threadId: thread.id, file });
+		ctx.publish({ type: "output.added", agentId: thread.agentId, threadId: thread.id, file });
 		return { file };
 	});
 
 	reg.register("output.list", (params, h) => {
-		const captain = readable(h, params.captainId);
-		const cp = store.captainPaths(captain.id);
+		const agent = readable(h, params.agentId);
+		const cp = store.agentPaths(agent.id);
 		const indexed = readOutputs(cp);
 		const all = [...indexed, ...legacyReports(cp, new Set(indexed.map((f) => f.path)))];
 		const files = params.threadId ? all.filter((f) => f.threadId === params.threadId) : all;
@@ -559,14 +556,14 @@ export function registerArtifactHandlers(
 	return () => previews?.dispose();
 }
 
-/** crew.report wrote a report: index it as the thread's output. */
+/** thread.report wrote a report: index it as the thread's output. */
 export function indexReport(ctx: DaemonContext, thread: Thread, title: string, path: string): void {
-	const file = addOutput(ctx.store.captainPaths(thread.captainId), {
+	const file = addOutput(ctx.store.agentPaths(thread.agentId), {
 		path,
 		threadId: thread.id,
 		kind: "report",
 		title,
 		time: new Date().toISOString(),
 	});
-	ctx.publish({ type: "output.added", captainId: thread.captainId, threadId: thread.id, file });
+	ctx.publish({ type: "output.added", agentId: thread.agentId, threadId: thread.id, file });
 }

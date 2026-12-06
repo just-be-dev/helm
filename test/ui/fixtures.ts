@@ -1,9 +1,9 @@
 /**
- * Fixture captains, digests and threads for the ui tests and the manual TUI check.
+ * Fixture agents, digests and threads for the ui tests and the manual TUI check.
  */
 
 import type { StatusResult } from "../../src/protocol/methods.ts";
-import type { CaptainDigest, Digest, Thread, ThreadState } from "../../src/protocol/model.ts";
+import type { AgentDigest, Digest, Thread, ThreadState } from "../../src/protocol/model.ts";
 
 const T0 = "2025-01-01T12:00:00.000Z";
 
@@ -23,31 +23,31 @@ export function digest(
 	};
 }
 
-export function captain(
+export function agent(
 	id: string,
 	name: string,
 	d: Digest,
 	running = 0,
 	needsInput = 0,
-	captainThreadState: ThreadState = running > 0 ? "running" : "idle",
+	agentThreadState: ThreadState = running > 0 ? "running" : "idle",
 	alias?: string,
-): CaptainDigest {
-	const c: CaptainDigest = { captainId: id, name, state: "active", digest: d, running, needsInput, captainThreadState };
+): AgentDigest {
+	const c: AgentDigest = { agentId: id, name, state: "active", digest: d, running, needsInput, agentThreadState };
 	if (alias) c.alias = alias;
 	return c;
 }
 
 export function thread(
 	id: string,
-	captainId: string,
+	agentId: string,
 	name: string,
 	state: ThreadState,
 	extra: Partial<Thread> = {},
 ): Thread {
 	return {
 		id,
-		captainId,
-		role: id.endsWith("-agent") ? "captain" : "crew",
+		agentId,
+		role: id.endsWith("-agent") ? "agent" : "thread",
 		name,
 		cwd: "/tmp",
 		model: { provider: "anthropic", id: "claude-opus-5-5" },
@@ -61,10 +61,10 @@ export function thread(
 	};
 }
 
-/** The three captains of the DESIGN.md example. */
-export function designCaptains(): CaptainDigest[] {
+/** The three agents of the DESIGN.md example. */
+export function designAgents(): AgentDigest[] {
 	return [
-		captain(
+		agent(
 			"board",
 			"Board",
 			digest("Inspector restyle merged; fixing e2e flake", ["merge #41?"]),
@@ -73,13 +73,13 @@ export function designCaptains(): CaptainDigest[] {
 			"idle",
 			"board",
 		),
-		captain("warp", "Warp agent", digest("Codemode behind a flag; tests green"), 3),
-		captain("gatekeeper", "Gatekeeper", digest("Design doc done")),
+		agent("warp", "Warp agent", digest("Codemode behind a flag; tests green"), 3),
+		agent("gatekeeper", "Gatekeeper", digest("Design doc done")),
 	];
 }
 
-/** Fifteen captains: a few need you, several running, the rest idle. */
-export function manyCaptains(): CaptainDigest[] {
+/** Fifteen agents: a few need you, several running, the rest idle. */
+export function manyAgents(): AgentDigest[] {
 	const names = [
 		"Board",
 		"Warp agent",
@@ -109,7 +109,7 @@ export function manyCaptains(): CaptainDigest[] {
 						: [];
 		const running = [0, 1, 3, 5, 7, 9, 12].includes(i) ? (i % 3) + 1 : 0;
 		const state: ThreadState = i === 11 ? "error" : running > 0 ? "running" : "idle";
-		return captain(
+		return agent(
 			id,
 			name,
 			digest(`${name}: headline number ${i + 1} with some detail about the work`, needs),
@@ -120,14 +120,14 @@ export function manyCaptains(): CaptainDigest[] {
 	});
 }
 
-export function status(captains: CaptainDigest[], headSeq = 10, waiting = 0): StatusResult {
-	const running = captains.reduce((n, c) => n + c.running, 0);
-	const needsInput = captains.reduce((n, c) => n + c.needsInput, 0);
+export function status(agents: AgentDigest[], headSeq = 10, waiting = 0): StatusResult {
+	const running = agents.reduce((n, c) => n + c.running, 0);
+	const needsInput = agents.reduce((n, c) => n + c.needsInput, 0);
 	return {
 		daemon: { pid: 1, version: "test", startedAt: T0, home: "/tmp/h", socket: "/tmp/h/s", uptimeSeconds: 5 },
 		headSeq,
-		counts: { captains: captains.length, threads: running, running, needsInput, waiting, processes: running },
+		counts: { agents: agents.length, threads: running, running, needsInput, waiting, processes: running },
 		usage: { turns: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
-		captains,
+		agents,
 	};
 }

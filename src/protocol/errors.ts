@@ -18,15 +18,15 @@ export const ErrorCode = {
 	NotImplemented: -32000,
 	/** No `hello` yet, a bad token, or an unknown thread. */
 	Unauthorized: -32001,
-	/** The connection's role may not call this method, or may not act on this captain/thread. */
+	/** The connection's role may not call this method, or may not act on this agent/thread. */
 	Forbidden: -32002,
-	/** Captain, thread, schedule, or digest item not found. */
+	/** Agent, thread, schedule, or digest item not found. */
 	NotFound: -32004,
-	/** Already exists (e.g. a captain slug or alias). */
+	/** Already exists (e.g. an agent slug or alias). */
 	Conflict: -32009,
 	/** The object is in the wrong state for this call (e.g. sending to an archived thread). */
 	InvalidState: -32010,
-	/** A configured limit was reached (e.g. `limits.maxCrewPerCaptain`). */
+	/** A configured limit was reached (e.g. `limits.maxThreadsPerAgent`). */
 	LimitReached: -32011,
 	/** A Pi child failed to start or answer. */
 	PiError: -32020,

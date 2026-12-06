@@ -2,11 +2,11 @@
  * The side panel's composer, made to work like Dispatch's (the Helm app's composer and the terminal
  * Dispatch editor):
  *
- * - `@` at the start of a word opens a list of captains (handle, name, headline or purpose), filtered
+ * - `@` at the start of a word opens a list of agents (handle, name, headline or purpose), filtered
  *   as you type; ↑/↓ move, Tab or Enter insert `@handle `, Esc closes, a click inserts. The rows and
  *   their order come from the native host, which runs Dispatch's own `mentionRows`; the last row says
- *   when sending creates a captain or names an archived one.
- * - Under the box, where the text goes: `→ Docs`, `creates captain “X”`, `mentions A, B: Dispatch
+ *   when sending creates an agent or names an archived one.
+ * - Under the box, where the text goes: `→ Docs`, `creates agent “X”`, `mentions A, B: Dispatch
  *   decides` (the app's address hint), from the router's own `parseAddress`/`readMentions`.
  * - Enter sends, ⇧Enter (or ⌥Enter) adds a line, ⌘/Ctrl+Enter sends too; nothing happens mid-IME.
  * - ↑ on the first line walks back through sent messages, ↓ on the last line forward.
@@ -287,7 +287,7 @@ export class Composer {
 				tone = "err";
 				break;
 			case "ambiguous":
-				text = `matches ${address.captainIds.join(", ")}: Helm will ask which`;
+				text = `matches ${address.agentIds.join(", ")}: Helm will ask which`;
 				tone = "warn";
 				break;
 			case "several":

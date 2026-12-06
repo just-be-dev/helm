@@ -3,14 +3,14 @@
  * what to show; `summarizeCatchUp` folds what happened while Dispatch was closed into a short
  * summary when there is a lot. Both are pure apart from the state they are handed.
  *
- * Shown (DESIGN.md "The router"): a captain reply when it answers a user message or the
- * captain's needs-you list changed; needs-you changes; failures of a captain's own thread; helmd
- * restarts that interrupted or resumed threads, and a pending restart's phases. Other captain turns stay out of the thread and only move the
+ * Shown (DESIGN.md "The router"): an agent reply when it answers a user message or the
+ * agent's needs-you list changed; needs-you changes; failures of an agent's own thread; helmd
+ * restarts that interrupted or resumed threads, and a pending restart's phases. Other agent turns stay out of the thread and only move the
  * digest (the ui module's widget).
  */
 
 import type { HelmEvent } from "../../protocol/events.ts";
-import { isCaptainThreadId } from "../../store/store.ts";
+import { isAgentThreadId } from "../../store/store.ts";
 import type {
 	HelmAnswerDetails,
 	HelmNeedsYouDetails,
@@ -20,7 +20,7 @@ import type {
 import { restartStatusText } from "./restart.ts";
 import type { DispatchState } from "./state.ts";
 
-/** Shown for a captain reply without text (the turn ended after tool calls only). */
+/** Shown for an agent reply without text (the turn ended after tool calls only). */
 export const EMPTY_REPLY_TEXT = "(no reply text; the digest shows what it is doing)";
 
 export type Display =
@@ -41,9 +41,9 @@ function eventTime(event: HelmEvent): number {
 }
 
 /**
- * Whether a captain's reply asks the user something: a sentence of it ends with a question mark.
+ * Whether an agent's reply asks the user something: a sentence of it ends with a question mark.
  * Such a reply is shown even when it answers no user message and the needs-you list did not
- * change (WP8, live: after a crew crash a captain asked "Want me to start a fresh thread to
+ * change (WP8, live: after a crew crash an agent asked "Want me to start a fresh thread to
  * retry?" in prose only, and the user never saw it). Showing one reply too many is cheap; a
  * question nobody sees stalls the work.
  */
@@ -55,13 +55,13 @@ export function asksQuestion(text: string): boolean {
 export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp = false): Display[] {
 	if (event.seq > state.cursor) state.cursor = event.seq;
 	switch (event.type) {
-		case "captain.changed": {
-			const c = event.captain;
+		case "agent.changed": {
+			const c = event.agent;
 			if (event.change === "deleted") {
-				state.captains.delete(c.id);
+				state.agents.delete(c.id);
 			} else {
-				const known = { id: c.id, name: c.name, needsYou: state.captains.get(c.id)?.needsYou ?? [] };
-				state.upsertCaptain(
+				const known = { id: c.id, name: c.name, needsYou: state.agents.get(c.id)?.needsYou ?? [] };
+				state.upsertAgent(
 					c.alias
 						? { ...known, alias: c.alias, archived: c.state === "archived" }
 						: { ...known, archived: c.state === "archived" },
@@ -70,23 +70,23 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			return [];
 		}
 		case "digest.changed": {
-			const prev = state.captains.get(event.captainId);
-			const before = state.needsYouSeen.get(event.captainId) ?? new Map<string, string>();
+			const prev = state.agents.get(event.agentId);
+			const before = state.needsYouSeen.get(event.agentId) ?? new Map<string, string>();
 			const items = event.digest.needsYou;
-			state.upsertCaptain({ id: event.captainId, name: prev?.name ?? event.captainId, needsYou: items });
-			state.needsYouSeen.set(event.captainId, new Map(items.map((i) => [i.id, i.text])));
+			state.upsertAgent({ id: event.agentId, name: prev?.name ?? event.agentId, needsYou: items });
+			state.needsYouSeen.set(event.agentId, new Map(items.map((i) => [i.id, i.text])));
 			const answers = newAnswers(event, state);
 			if (!event.needsYouChanged) return answers;
-			// New ids, and open items whose text changed (a captain may reword a question under the same id).
+			// New ids, and open items whose text changed (an agent may reword a question under the same id).
 			const added = items.filter((i) => !before.has(i.id)).map((i) => i.id);
 			const changed = items.filter((i) => before.has(i.id) && before.get(i.id) !== i.text).map((i) => i.id);
 			const removed = [...before.keys()].some((id) => !items.some((i) => i.id === id));
 			if (added.length === 0 && changed.length === 0 && !removed) return answers;
-			// Only new or reworded items mean the captain is asking something (not an item it resolved).
-			if (added.length > 0 || changed.length > 0) state.askedSinceReply.add(event.captainId);
+			// Only new or reworded items mean the agent is asking something (not an item it resolved).
+			if (added.length > 0 || changed.length > 0) state.askedSinceReply.add(event.agentId);
 			const details: HelmNeedsYouDetails = {
-				captainId: event.captainId,
-				captainName: state.captainName(event.captainId),
+				agentId: event.agentId,
+				agentName: state.agentName(event.agentId),
 				items: items.map((i) => ({ ...i })),
 				added,
 				seq: event.seq,
@@ -94,14 +94,14 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			if (changed.length > 0) details.changed = changed;
 			return [...answers, { type: "needsYou", details }];
 		}
-		case "captain.message": {
+		case "agent.message": {
 			// Messages the user sent from elsewhere (`helm send`) still belong to the conversation.
 			if (event.source === "user" && !state.isOwnMessage(event.messageId)) {
-				state.addTurn({ from: "user", to: event.captainId, text: event.text, at: eventTime(event) });
+				state.addTurn({ from: "user", to: event.agentId, text: event.text, at: eventTime(event) });
 			}
 			return [];
 		}
-		case "captain.reply": {
+		case "agent.reply": {
 			const question = asksQuestion(event.text);
 			// A later turn that answers an open question (DESIGN.md "Open questions") shows too: it is
 			// the answer the user waits for, though no user message started that turn.
@@ -110,23 +110,23 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			const at = eventTime(event);
 			// Asked: the turn added (or reworded) a needs-you item, or the text asks a question.
 			// A turn that only resolved items did not ask anything.
-			const addedItems = event.needsYouChanged && state.askedSinceReply.has(event.captainId);
-			state.askedSinceReply.delete(event.captainId);
+			const addedItems = event.needsYouChanged && state.askedSinceReply.has(event.agentId);
+			state.askedSinceReply.delete(event.agentId);
 			const asked = addedItems || question;
-			state.lastSpeaker = { captainId: event.captainId, at, text: event.text, asked };
-			state.addTurn({ from: event.captainId, text: event.text, at, asked });
+			state.lastSpeaker = { agentId: event.agentId, at, text: event.text, asked };
+			state.addTurn({ from: event.agentId, text: event.text, at, asked });
 			const details: HelmReplyDetails = {
-				captainId: event.captainId,
-				captainName: state.captainName(event.captainId),
+				agentId: event.agentId,
+				agentName: state.agentName(event.agentId),
 				threadId: event.threadId,
-				// Live (Haiku): a captain can end a turn with tool calls only. Say so instead of
+				// Live (Haiku): an agent can end a turn with tool calls only. Say so instead of
 				// showing an empty reply under its name.
 				text: event.text.trim() ? event.text : EMPTY_REPLY_TEXT,
 				seq: event.seq,
 			};
 			if (event.inReplyTo) {
 				details.inReplyTo = event.inReplyTo;
-				const split = state.noteSplitReply(event.inReplyTo, event.captainId);
+				const split = state.noteSplitReply(event.inReplyTo, event.agentId);
 				if (split) details.split = split;
 			}
 			if (event.question) details.question = { ...event.question, threadIds: [...event.question.threadIds] };
@@ -138,18 +138,18 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 		}
 		case "thread.created":
 		case "thread.reply":
-			return crewLifecycle(event, state, catchUp);
+			return threadLifecycle(event, state, catchUp);
 		case "thread.state": {
-			const isCaptainThread = isCaptainThreadId(event.threadId, event.captainId);
-			if (!isCaptainThread) return crewLifecycle(event, state, catchUp);
+			const isAgentThread = isAgentThreadId(event.threadId, event.agentId);
+			if (!isAgentThread) return threadLifecycle(event, state, catchUp);
 			if (event.state !== "error") return [];
 			return [
 				{
 					type: "notice",
 					details: {
 						level: "warning",
-						text: `${state.captainName(event.captainId)} stopped with an error${event.error ? `: ${event.error}` : ""}. Send it a message to retry.`,
-						captainId: event.captainId,
+						text: `${state.agentName(event.agentId)} stopped with an error${event.error ? `: ${event.error}` : ""}. Send it a message to retry.`,
+						agentId: event.agentId,
 						threadId: event.threadId,
 						threadState: event.state,
 						seq: event.seq,
@@ -216,8 +216,8 @@ function newAnswers(event: Extract<HelmEvent, { type: "digest.changed" }>, state
 		if (!a?.messageId || state.answersSeen.has(a.messageId)) continue;
 		state.answersSeen.add(a.messageId);
 		const details: HelmAnswerDetails = {
-			captainId: event.captainId,
-			captainName: state.captainName(event.captainId),
+			agentId: event.agentId,
+			agentName: state.agentName(event.agentId),
 			itemId: item.id,
 			itemText: item.text,
 			answeredAt: a.answeredAt,
@@ -245,16 +245,16 @@ function money(usd: number): string {
 	return usd >= 10 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
 }
 
-type CrewEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
+type ThreadEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" | "thread.state" }>;
 
 /**
  * A crew thread's lifecycle as short notices (entries, never model context): started, finished,
- * failed, asking its captain. Catch-up replays only update what Dispatch knows: after a restart
+ * failed, asking its agent. Catch-up replays only update what Dispatch knows: after a restart
  * the activity of the time it was closed is not worth a line each.
  */
-export function crewLifecycle(event: CrewEvent, state: DispatchState, catchUp = false): Display[] {
-	const known = state.crew.get(event.threadId) ?? {};
-	state.crew.set(event.threadId, known);
+export function threadLifecycle(event: ThreadEvent, state: DispatchState, catchUp = false): Display[] {
+	const known = state.workThreads.get(event.threadId) ?? {};
+	state.workThreads.set(event.threadId, known);
 	const label = (): string => (known.name ? `${event.threadId} "${known.name}"` : event.threadId);
 	const notice = (
 		level: HelmNoticeDetails["level"],
@@ -265,7 +265,7 @@ export function crewLifecycle(event: CrewEvent, state: DispatchState, catchUp = 
 		const details: HelmNoticeDetails = {
 			level,
 			text,
-			captainId: event.captainId,
+			agentId: event.agentId,
 			threadId: event.threadId,
 			seq: event.seq,
 			lifecycle,
@@ -275,12 +275,12 @@ export function crewLifecycle(event: CrewEvent, state: DispatchState, catchUp = 
 	};
 	switch (event.type) {
 		case "thread.created": {
-			if (event.thread.role !== "crew") return [];
+			if (event.thread.role !== "thread") return [];
 			known.name = event.thread.name;
-			return notice("info", "started", `${state.captainName(event.captainId)} started ${label()}`);
+			return notice("info", "started", `${state.agentName(event.agentId)} started ${label()}`);
 		}
 		case "thread.reply": {
-			if (event.role !== "crew") return [];
+			if (event.role !== "thread") return [];
 			known.lastCostUsd = event.usage.costUsd;
 			known.lastReply = event.aborted ? undefined : event.text;
 			return [];
@@ -301,12 +301,12 @@ export function crewLifecycle(event: CrewEvent, state: DispatchState, catchUp = 
 				return notice("info", "finished", `${label()} finished${how}${reply}`);
 			}
 			if (event.state === "error") {
-				// Its captain is told and handles it: a quiet line, not a warning (no ui.notify).
+				// Its agent is told and handles it: a quiet line, not a warning (no ui.notify).
 				return notice("info", "failed", `${label()} failed${event.error ? `: ${excerpt(event.error, 200)}` : ""}`);
 			}
 			if (event.state === "needs_input") {
 				const what = event.needs ? `: ${excerpt(event.needs, 140)}` : "";
-				return notice("info", "asking", `${label()} is asking ${state.captainName(event.captainId)}${what}`);
+				return notice("info", "asking", `${label()} is asking ${state.agentName(event.agentId)}${what}`);
 			}
 			return [];
 		}
@@ -320,7 +320,7 @@ function excerpt(text: string, max: number): string {
 
 /**
  * What to show for the events of a catch-up. A few items are shown as they are; more become one
- * summary: per captain the number of replies and the latest one, the needs-you items that are
+ * summary: per agent the number of replies and the latest one, the needs-you items that are
  * still open, and warnings.
  */
 export function summarizeCatchUp(items: Display[], state: DispatchState): Display[] {
@@ -330,11 +330,11 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 	const warnings: string[] = [];
 	for (const item of items) {
 		if (item.type === "reply") {
-			const list = replies.get(item.details.captainId) ?? [];
+			const list = replies.get(item.details.agentId) ?? [];
 			list.push(item.details);
-			replies.set(item.details.captainId, list);
+			replies.set(item.details.agentId, list);
 		} else if (item.type === "needsYou") {
-			needs.set(item.details.captainId, item.details); // the latest list wins
+			needs.set(item.details.agentId, item.details); // the latest list wins
 		} else if (item.type === "answer") {
 			// The needs-you lines below say what is still open; answers need no line of their own.
 		} else if (item.details.level !== "info") {
@@ -342,9 +342,9 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 		}
 	}
 	const lines: string[] = [];
-	const captainIds = new Set([...replies.keys(), ...needs.keys()]);
-	for (const id of captainIds) {
-		const name = state.captainName(id);
+	const agentIds = new Set([...replies.keys(), ...needs.keys()]);
+	for (const id of agentIds) {
+		const name = state.agentName(id);
 		const list = replies.get(id);
 		if (list && list.length > 0) {
 			const latest = list[list.length - 1]!;

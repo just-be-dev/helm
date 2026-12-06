@@ -2,8 +2,8 @@
  * Live checks of WP5 against the real `pi` (not part of `mise run check`; run with
  * `mise run test:live`). About five short anthropic/claude-haiku-4-5 calls:
  *
- * 1. A captain child (HELM_ROLE=captain, the environment helmd gives children) against a helmd
- *    with test handlers: the captain prompt is in the session's system prompt and a tool call
+ * 1. An agent child (HELM_ROLE=agent, the environment helmd gives children) against a helmd
+ *    with test handlers: the agent prompt is in the session's system prompt and a tool call
  *    reaches helmd.
  * 2. A crew child: CREW.md is injected and ask_captain reaches helmd.
  * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one Dispatch session.
@@ -20,7 +20,7 @@ import { extensionEntryPath } from "../../src/client/index.ts";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { SettledRun } from "../../src/pi-child/types.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { startTestHelm, type TestHelm } from "../captain/harness.ts";
+import { startTestHelm, type TestHelm } from "../agent/harness.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const PI = findPi(process.env).path;
@@ -28,8 +28,8 @@ const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
 const HERMETIC = ["--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"];
 const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
 
-function child(helm: TestHelm, role: "captain" | "crew"): RpcPiChild {
-	const thread = role === "captain" ? helm.captain.threadId : helm.crewThread.id;
+function child(helm: TestHelm, role: "agent" | "thread"): RpcPiChild {
+	const thread = role === "agent" ? helm.agent.threadId : helm.workThread.id;
 	const sessionFile = join(helm.home, "agents", "board", "sessions", `${thread}.jsonl`);
 	return new RpcPiChild({
 		command: PI,
@@ -45,8 +45,8 @@ function child(helm: TestHelm, role: "captain" | "crew"): RpcPiChild {
 			HELM_HOME: helm.home,
 			HELM_SOCKET: "",
 			HELM_THREAD_ID: thread,
-			HELM_CAPTAIN_ID: "board",
-			HELM_TOKEN: role === "captain" ? helm.captainToken : helm.crewToken,
+			HELM_AGENT_ID: "board",
+			HELM_TOKEN: role === "agent" ? helm.agentToken : helm.threadToken,
 		},
 	});
 }
@@ -65,7 +65,7 @@ async function ask(c: RpcPiChild, text: string): Promise<SettledRun> {
 describe("WP5 roles against the real pi", () => {
 	it("captain: the prompt is injected and a tool call reaches helmd", async () => {
 		const helm = await startTestHelm({ projectDir: "/work/board" });
-		const c = child(helm, "captain");
+		const c = child(helm, "agent");
 		try {
 			await c.start();
 			const run = await ask(
@@ -76,7 +76,7 @@ describe("WP5 roles against the real pi", () => {
 			assert.equal(run.errorMessage, undefined);
 			const call = helm.calls.find((x) => x.method === "thread.list");
 			assert.ok(call, "crew_list reached helmd as thread.list");
-			assert.equal(call.role, "captain");
+			assert.equal(call.role, "agent");
 			assert.match(run.text, /inspector/i);
 			const session = readFileSync(c.options.sessionFile, "utf8");
 			assert.match(session, /<helm_captain>/);
@@ -93,7 +93,7 @@ describe("WP5 roles against the real pi", () => {
 			join(helm.home, "agents", "board", "drive", "THREADS.md"),
 			"# Crew rules\n\n- The secret word for this captain is HERON. Put it in every report.\n",
 		);
-		const c = child(helm, "crew");
+		const c = child(helm, "thread");
 		try {
 			await c.start();
 			const run = await ask(
@@ -101,8 +101,8 @@ describe("WP5 roles against the real pi", () => {
 				"Do not use any tool except ask_captain. Call ask_captain once with the question 'Which branch should I use?'. Then end your turn with one short sentence.",
 			);
 			console.log("crew reply:", run.text);
-			const call = helm.calls.find((x) => x.method === "crew.ask");
-			assert.ok(call, "ask_captain reached helmd as crew.ask");
+			const call = helm.calls.find((x) => x.method === "thread.ask");
+			assert.ok(call, "ask_captain reached helmd as thread.ask");
 			assert.equal(call.threadId, "board-1");
 			const session = readFileSync(c.options.sessionFile, "utf8");
 			assert.match(session, /<helm_crew>/);

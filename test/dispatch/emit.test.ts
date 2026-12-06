@@ -9,7 +9,7 @@ describe("ThreadEmitter.needsYou", () => {
 		// SAFETY: only sendMessage and appendEntry are used, and the fakes record their calls.
 		const sink = { sendMessage: (m: unknown) => sent.push(m), appendEntry: (...a: unknown[]) => entries.push(a) };
 		const emitter = new ThreadEmitter(sink as unknown as ConstructorParameters<typeof ThreadEmitter>[0]);
-		emitter.needsYou({ captainId: "board", captainName: "Board", items: [], added: [], seq: 1 });
+		emitter.needsYou({ agentId: "board", agentName: "Board", items: [], added: [], seq: 1 });
 		assert.equal(sent.length, 0);
 		assert.ok(!/nothing needs you/i.test(JSON.stringify(sent)));
 		assert.equal(entries.length, 1, "only a silent entry");
@@ -17,8 +17,8 @@ describe("ThreadEmitter.needsYou", () => {
 
 	it("still describes a non-empty list", () => {
 		const text = needsYouContent({
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			items: [{ id: "a", text: "merge?" }],
 			added: ["a"],
 			seq: 2,

@@ -1,4 +1,4 @@
-/** Tab → captain matching: deployments, crew worktrees, project dirs, monorepo parents. */
+/** Tab → agent matching: deployments, crew worktrees, project dirs, monorepo parents. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -7,12 +7,12 @@ import {
 	isLocalHost,
 	isWithin,
 	localPort,
-	type MatchCaptain,
+	type MatchAgent,
 	matchTab,
 } from "../../src/browser/match.ts";
 import { parseLsofFields } from "../../src/browser/ports.ts";
 
-const captains: MatchCaptain[] = [
+const agents: MatchAgent[] = [
 	{
 		id: "site",
 		name: "Site",
@@ -65,31 +65,31 @@ describe("helpers", () => {
 
 describe("matchTab", () => {
 	it("matches a deployment, www and subpaths included", () => {
-		const r = matchTab({ url: "https://www.site.dev/pricing", captains });
-		assert.equal(r.captainId, "site");
+		const r = matchTab({ url: "https://www.site.dev/pricing", agents });
+		assert.equal(r.agentId, "site");
 		assert.equal(r.reason, "deployment");
 		assert.equal(r.detail, "prod: https://site.dev");
 		assert.equal(r.local, false);
 	});
 
 	it("keeps path-scoped deployments on one origin apart", () => {
-		assert.equal(matchTab({ url: "https://user.github.io/docs/intro", captains }).captainId, "docs");
-		assert.equal(matchTab({ url: "https://user.github.io/blog/1", captains }).captainId, "blog");
-		assert.equal(matchTab({ url: "https://user.github.io/", captains }).captainId, "blog");
+		assert.equal(matchTab({ url: "https://user.github.io/docs/intro", agents }).agentId, "docs");
+		assert.equal(matchTab({ url: "https://user.github.io/blog/1", agents }).agentId, "blog");
+		assert.equal(matchTab({ url: "https://user.github.io/", agents }).agentId, "blog");
 	});
 
 	it("matches a dev server by its directory: deepest project dir wins over the monorepo", () => {
 		const r = matchTab({
 			url: "http://localhost:3000/",
-			captains,
+			agents,
 			server: { port: 3000, cwd: "/u/code/mono/apps/site/web" },
 			homeDir: "/u",
 		});
-		assert.equal(r.captainId, "site");
+		assert.equal(r.agentId, "site");
 		assert.equal(r.reason, "projectDir");
 		assert.equal(r.detail, "dev server on :3000 in ~/code/mono/apps/site/web");
 		assert.deepEqual(
-			r.candidates.map((c) => c.captainId),
+			r.candidates.map((c) => c.agentId),
 			["site", "mono"],
 		);
 		assert.equal(r.localPort, 3000);
@@ -98,35 +98,35 @@ describe("matchTab", () => {
 	it("a dev server at a monorepo root above the project matches as projectParent", () => {
 		const r = matchTab({
 			url: "http://127.0.0.1:8080/",
-			captains: captains.filter((c) => c.id !== "mono"),
+			agents: agents.filter((c) => c.id !== "mono"),
 			server: { port: 8080, cwd: "/u/code/mono" },
 		});
-		assert.equal(r.captainId, "site");
+		assert.equal(r.agentId, "site");
 		assert.equal(r.reason, "projectParent");
 	});
 
 	it("a dev server in a crew worktree belongs to that captain", () => {
 		const r = matchTab({
 			url: "http://localhost:5173/",
-			captains,
+			agents,
 			server: { port: 5173, cwd: "/h/worktrees/docs/fix-nav" },
 			worktreesDir: "/h/worktrees",
 		});
-		assert.equal(r.captainId, "docs");
+		assert.equal(r.agentId, "docs");
 		assert.equal(r.reason, "worktree");
 	});
 
 	it("matches file:// pages inside a project dir", () => {
-		const r = matchTab({ url: "file:///u/code/mono/apps/site/index.html", captains });
-		assert.equal(r.captainId, "site");
+		const r = matchTab({ url: "file:///u/code/mono/apps/site/index.html", agents });
+		assert.equal(r.agentId, "site");
 	});
 
 	it("reports no match, and a local page with no server found", () => {
-		const r = matchTab({ url: "https://example.com/", captains });
-		assert.equal(r.captainId, undefined);
+		const r = matchTab({ url: "https://example.com/", agents });
+		assert.equal(r.agentId, undefined);
 		assert.deepEqual(r.candidates, []);
-		const local = matchTab({ url: "http://localhost:9999/", captains });
-		assert.equal(local.captainId, undefined);
+		const local = matchTab({ url: "http://localhost:9999/", agents });
+		assert.equal(local.agentId, undefined);
 		assert.equal(local.local, true);
 		assert.equal(local.localPort, 9999);
 	});

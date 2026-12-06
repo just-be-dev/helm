@@ -11,7 +11,7 @@
  * "Idle" means no busy check names anything (the supervisor names threads with a run in progress
  * or a turn waiting for a slot; the Dispatch host names the hosted Dispatch while it runs or shows a
  * dialog) for `quietMs` in a row. The quiet period covers the gap between a crew thread's last
- * turn and the captain turn its report wakes.
+ * turn and the agent turn its report wakes.
  */
 
 import { rmSync } from "node:fs";

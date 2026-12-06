@@ -1,13 +1,13 @@
 /**
  * End-to-end smoke test of the browser extension, with no paid model calls and nothing outside a
- * temp dir: a test helmd on a FakePiWorld (captain "Site" owning a temp project dir), a dev server
+ * temp dir: a test helmd on a FakePiWorld (agent "Site" owning a temp project dir), a dev server
  * started from that dir, Chrome for Testing (headless) with the unpacked extension and the native
  * host registered in its temp profile, and helmd's hosted Dispatch played by a stand-in for the
- * Dispatch extension (test/browser/fake-dispatch.ts) that routes to the matched captain. It opens
- * the page and the side panel (as a tab), checks the panel shows the dev server's captain as a hint
+ * Dispatch extension (test/browser/fake-dispatch.ts) that routes to the matched agent. It opens
+ * the page and the side panel (as a tab), checks the panel shows the dev server's agent as a hint
  * ("Looks like: Acme site"), picks an element with the mouse, sends a message, checks that it reached
  * Dispatch as the user's message with the `[browser]` block and the hint, and waits for the
- * routing label and the captain's reply in the panel. Then it types `@d`, picks Docs from the
+ * routing label and the agent's reply in the panel. Then it types `@d`, picks Docs from the
  * completion list with the keyboard and sends: Dispatch routes it to Docs by the mention. Last, it
  * rebuilds the extension in place (a new build id) and checks both update paths: "Reload now" in the
  * open panel (the draft survives, the "updated" note shows), and a reload on its own once the panel
@@ -219,17 +219,17 @@ async function main(): Promise<void> {
 	// "cli": helmd's hosted Dispatch does not start beside a terminal Dispatch.
 	const h = await boot(home, { world, clientRole: "cli", plugins: [dispatchHostPlugin({ extensionPath: null })] });
 	const dispatch = fakeDispatch(h.client, {
-		captainReply: () => "Done: the Save button is now the brand violet (#6d5dfc) and bold, in src/Form.tsx.",
+		agentReply: () => "Done: the Save button is now the brand violet (#6d5dfc) and bold, in src/Form.tsx.",
 	});
 	world.respond = (input) => dispatch.respond(input);
 	try {
 		const projectDir = join(home, "acme-site");
 		mkdirSync(projectDir);
 		writeFileSync(join(projectDir, "index.html"), TEST_PAGE);
-		await h.client.request("captain.create", { name: "Acme site", purpose: "the Acme web app", projectDir });
-		await h.client.request("captain.create", { name: "Docs", purpose: "the docs site" });
-		const site = (await h.client.request("captain.list", {})).captains
-			.map((c) => c.captain)
+		await h.client.request("agent.create", { name: "Acme site", purpose: "the Acme web app", projectDir });
+		await h.client.request("agent.create", { name: "Docs", purpose: "the docs site" });
+		const site = (await h.client.request("agent.list", {})).agents
+			.map((c) => c.agent)
 			.find((c) => c.name === "Acme site");
 		assert.ok(site, "captain created");
 
@@ -331,10 +331,10 @@ async function main(): Promise<void> {
 		await panel.screenshot(join(out, "panel-before-send.png"));
 		await panel.eval("document.getElementById('send').click()");
 
-		// Dispatch got it as the user's message, and its router sent it to the hinted captain.
+		// Dispatch got it as the user's message, and its router sent it to the hinted agent.
 		await waitFor(() => dispatch.routed.length > 0, 10_000);
 		const text = dispatch.routed[0]?.text ?? "";
-		assert.equal(dispatch.routed[0]?.captainId, site.id, "routed by the hint");
+		assert.equal(dispatch.routed[0]?.agentId, site.id, "routed by the hint");
 		assert.ok(text.startsWith("The save button looks disabled. Make it the brand violet and bold.\n\n"), text);
 		assert.ok(text.includes("\n[browser] Sent from the Helm browser extension, about this page:\n"), text);
 		assert.ok(text.includes(`- URL: ${pageUrl}`), text);
@@ -346,10 +346,7 @@ async function main(): Promise<void> {
 		assert.ok(text.includes("1. `#save`"), text);
 		assert.ok(text.includes('text: "Save changes"'), text);
 		assert.ok(text.includes("Failed to load /api/plan: 500"), text);
-		const message = await h.event(
-			"captain.message",
-			(e) => e.captainId === site.id && /save button/.test(e.text ?? ""),
-		);
+		const message = await h.event("agent.message", (e) => e.agentId === site.id && /save button/.test(e.text ?? ""));
 		assert.equal(message.text, text, "the captain gets the whole message");
 		console.log(`Dispatch received:\n${text}\n`);
 
@@ -400,7 +397,7 @@ async function key(tab: Tab, key: string, code = key, keyCode = 0): Promise<void
 
 /** Type `@`, pick Docs from the list with the keyboard, send: Dispatch routes it to Docs by the mention. */
 async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>, h: Harness, out: string) {
-	const docs = (await h.client.request("captain.list", {})).captains.find((c) => c.captain.name === "Docs")?.captain;
+	const docs = (await h.client.request("agent.list", {})).agents.find((c) => c.agent.name === "Docs")?.agent;
 	assert.ok(docs);
 	await panel.send("Page.bringToFront");
 	await panel.eval("document.getElementById('input').focus()");
@@ -430,7 +427,7 @@ async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>
 	await waitFor(() => dispatch.routed.length > before, 10_000);
 	const sent = dispatch.routed[before];
 	assert.ok(sent?.text.startsWith("@docs add the new pricing page to the docs\n\n[browser]"), sent?.text);
-	assert.equal(sent?.captainId, docs.id, "routed by the mention, not the page's captain");
+	assert.equal(sent?.agentId, docs.id, "routed by the mention, not the page's captain");
 	await panel.until(
 		"[...document.querySelectorAll('.msg.user')].at(-1)?.querySelector('.route')?.textContent === '→ Docs'",
 		"→ Docs",

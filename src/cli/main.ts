@@ -5,21 +5,21 @@
  *   helm                         open Dispatch (start helmd if needed, run pi as Dispatch)
  *   helm -- <pi args>            open Dispatch with extra pi arguments
  *   helm status [--all] [--json]
- *   helm digest [captain] [--json]
+ *   helm digest [agent] [--json]
  *   helm needs [--json]
  *   helm answer <item> [--option label] [text…|-] [--json]
- *   helm send <captain> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
- *   helm captains [--all] [--json]
- *   helm captain set <captain> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
+ *   helm send <agent> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
+ *   helm agents [--all] [--json]
+ *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-crew n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
- *   helm captain set <captain> --profile <id>
- *   helm captain rename <captain> <new name…> [--alias a] [--json]
- *   helm captain recent <captain> [--context] [--update] [--json]
- *   helm captain links <captain> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
+ *   helm agent set <agent> --profile <id>
+ *   helm agent rename <agent> <new name…> [--alias a] [--json]
+ *   helm agent recent <agent> [--context] [--update] [--json]
+ *   helm agent links <agent> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
  *   helm profile list|new|edit|rm|login|default …
- *   helm worktrees [captain] [--remove] [--json]
- *   helm threads [captain] [--state s,…] [--all] [--json]
- *   helm tasks [captain] [--all] [--json]
+ *   helm worktrees [agent] [--remove] [--json]
+ *   helm threads [agent] [--state s,…] [--all] [--json]
+ *   helm tasks [agent] [--all] [--json]
  *   helm task <id> [--json]
  *   helm open <thread>
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--drain] [--when-idle] [--at T] [--cancel] [--json]
@@ -32,7 +32,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CAPTAIN_SETTINGS_USAGE } from "../protocol/captain-settings.ts";
+import { AGENT_SETTINGS_USAGE } from "../protocol/agent-settings.ts";
 import { HelmError } from "../protocol/errors.ts";
 import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
@@ -42,11 +42,11 @@ import { profileCommand } from "./profiles.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
 	answerCommand,
-	captainLinksCommand,
-	captainRecentCommand,
-	captainRenameCommand,
-	captainSetCommand,
-	captainsCommand,
+	agentLinksCommand,
+	agentRecentCommand,
+	agentRenameCommand,
+	agentSetCommand,
+	agentsCommand,
 	costsCommand,
 	digestCommand,
 	dispatchCommand,
@@ -163,7 +163,7 @@ const OPTIONS = {
 	coding: { type: "string" },
 	simple: { type: "string" },
 	trivial: { type: "string" },
-	"max-crew": { type: "string" },
+	"max-thread": { type: "string" },
 	allow: { type: "string" },
 	disallow: { type: "string" },
 	allowed: { type: "string" },
@@ -188,7 +188,7 @@ const OPTIONS = {
 	label: { type: "string" },
 	env: { type: "string" },
 	note: { type: "string" },
-	captain: { type: "string" },
+	agent: { type: "string" },
 	thread: { type: "string" },
 	kind: { type: "string" },
 	since: { type: "string" },
@@ -205,18 +205,18 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
 	costs: ["range"],
-	history: ["captain", "thread", "kind", "since", "until", "limit", "before", "after"],
+	history: ["agent", "thread", "kind", "since", "until", "limit", "before", "after"],
 	needs: [],
 	answer: ["option"],
-	captains: ["all"],
-	captain: [
+	agents: ["all"],
+	agent: [
 		"alias",
 		"model",
 		"thinking",
 		"coding",
 		"simple",
 		"trivial",
-		"max-crew",
+		"max-thread",
 		"profile",
 		"charter",
 		"context",
@@ -386,8 +386,8 @@ function daemonCommand(
 const LINKS_USAGE =
 	'usage: helm captain links <captain> [add <url> [--label l] [--env e] [--note "…"] | remove <label|url>] [--json]';
 
-/** `helm captain links <captain> [add <url> | remove <label|url>]`. */
-function captainLinks(
+/** `helm agent links <agent> [add <url> | remove <label|url>]`. */
+function agentLinks(
 	io: CliIO,
 	ref: string | undefined,
 	args: string[],
@@ -396,14 +396,14 @@ function captainLinks(
 ): Promise<number> {
 	const [sub, target, ...more] = args;
 	if (!ref || more.length > 0) throw new CliError(LINKS_USAGE);
-	if (sub === undefined) return captainLinksCommand(io, ref, { json });
-	if (sub === "remove" && target) return captainLinksCommand(io, ref, { json, remove: target });
+	if (sub === undefined) return agentLinksCommand(io, ref, { json });
+	if (sub === "remove" && target) return agentLinksCommand(io, ref, { json, remove: target });
 	if (sub !== "add" || !target) throw new CliError(LINKS_USAGE);
 	const set: DeploymentInput = { url: target };
 	if (values.label !== undefined) set.label = values.label;
 	if (values.env !== undefined) set.env = values.env;
 	if (values.note !== undefined) set.note = values.note;
-	return captainLinksCommand(io, ref, { json, set });
+	return agentLinksCommand(io, ref, { json, set });
 }
 
 export async function runCli(argv: string[], io: CliIO): Promise<number> {
@@ -448,7 +448,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "history":
 			return historyCommand(io, rest, {
 				json,
-				captain: values.captain,
+				agent: values.agent,
 				thread: values.thread,
 				kind: values.kind,
 				since: values.since,
@@ -467,9 +467,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
 			return answerCommand(io, itemId, text, { json, option: values.option });
 		}
-		case "captains":
+		case "agents":
 			expectArgs(rest, 0, "helm captains [--all] [--json]");
-			return captainsCommand(io, { json, all });
+			return agentsCommand(io, { json, all });
 		case "threads":
 			expectArgs(rest, 1, "helm threads [captain] [--state s,…] [--all] [--json]");
 			return threadsCommand(io, rest[0], { json, all, states: values.state });
@@ -482,26 +482,26 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			if (!taskId) throw new CliError("usage: helm task <id> [--json]");
 			return taskCommand(io, taskId, { json });
 		}
-		case "captain": {
+		case "agent": {
 			const [action, ref, ...extra] = rest;
 			if (action === "recent") {
 				if (!ref || extra.length > 0)
 					throw new CliError("usage: helm captain recent <captain> [--context] [--update] [--json]");
-				return captainRecentCommand(io, ref, {
+				return agentRecentCommand(io, ref, {
 					json,
 					context: values.context === true,
 					update: values.update === true,
 				});
 			}
-			if (action === "links") return captainLinks(io, ref, extra, values, json);
+			if (action === "links") return agentLinks(io, ref, extra, values, json);
 			if (action === "rename") {
 				if (!ref || extra.length === 0) throw new CliError(`usage: ${RENAME_USAGE}`);
-				return captainRenameCommand(io, ref, extra.join(" "), { json, alias: values.alias });
+				return agentRenameCommand(io, ref, extra.join(" "), { json, alias: values.alias });
 			}
 			if (values.alias !== undefined) throw new CliError(`--alias is for helm captain rename\nusage: ${RENAME_USAGE}`);
-			const usage = `helm captain set <captain> ${CAPTAIN_SETTINGS_USAGE}\n       ${RENAME_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]\n       helm captain links <captain> [add <url> | remove <label|url>]`;
+			const usage = `helm captain set <captain> ${AGENT_SETTINGS_USAGE}\n       ${RENAME_USAGE}\n       helm captain recent <captain> [--context] [--update] [--json]\n       helm captain links <captain> [add <url> | remove <label|url>]`;
 			if (action !== "set" || !ref || extra.length > 0) throw new CliError(`usage: ${usage}`);
-			return captainSetCommand(io, ref, {
+			return agentSetCommand(io, ref, {
 				json,
 				input: {
 					model: values.model,
@@ -509,7 +509,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 					coding: values.coding,
 					simple: values.simple,
 					trivial: values.trivial,
-					maxCrew: values["max-crew"],
+					maxThreads: values["max-thread"],
 					profile: values.profile ?? values.charter,
 					allow: values.allow,
 					disallow: values.disallow,

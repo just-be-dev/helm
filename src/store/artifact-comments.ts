@@ -24,18 +24,18 @@ import {
 import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
 import { artifactDir } from "./artifacts.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
-import type { CaptainPaths } from "./paths.ts";
+import type { AgentPaths } from "./paths.ts";
 
 interface CommentsFile {
 	comments: ArtifactComment[];
 }
 
-function commentsJson(cp: CaptainPaths, id: string): string {
+function commentsJson(cp: AgentPaths, id: string): string {
 	return join(artifactDir(cp, id), "comments.json");
 }
 
 /** Every comment on the artifact, oldest first (none when the file is missing or unreadable). */
-export function readComments(cp: CaptainPaths, id: string): ArtifactComment[] {
+export function readComments(cp: AgentPaths, id: string): ArtifactComment[] {
 	try {
 		const file = readJson<CommentsFile>(commentsJson(cp, id));
 		return Array.isArray(file?.comments) ? file.comments : [];
@@ -44,7 +44,7 @@ export function readComments(cp: CaptainPaths, id: string): ArtifactComment[] {
 	}
 }
 
-function writeComments(cp: CaptainPaths, id: string, comments: ArtifactComment[]): void {
+function writeComments(cp: AgentPaths, id: string, comments: ArtifactComment[]): void {
 	writeJsonAtomic(commentsJson(cp, id), { comments } satisfies CommentsFile);
 }
 
@@ -126,7 +126,7 @@ export function isQuestion(c: Pick<ArtifactComment, "kind">): boolean {
  * the comment is on (undefined for non-text kinds, which take whole-document notes only).
  */
 export function saveComment(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	input: unknown,
 	versionText: (version: number) => string | undefined,
@@ -170,7 +170,7 @@ export function saveComment(
 }
 
 /** Delete a draft; false when there is none with that id. A sent comment stays. */
-export function deleteComment(cp: CaptainPaths, artifactId: string, commentId: string): boolean {
+export function deleteComment(cp: AgentPaths, artifactId: string, commentId: string): boolean {
 	const comments = readComments(cp, artifactId);
 	const at = comments.findIndex((x) => x.id === commentId);
 	if (at < 0) return false;
@@ -193,7 +193,7 @@ export function deleteComment(cp: CaptainPaths, artifactId: string, commentId: s
 }
 
 /** The drafts to send: those named (all must be drafts), or every draft. */
-export function draftsToSend(cp: CaptainPaths, artifactId: string, ids: unknown): ArtifactComment[] {
+export function draftsToSend(cp: AgentPaths, artifactId: string, ids: unknown): ArtifactComment[] {
 	const drafts = readComments(cp, artifactId).filter((c) => !c.sentAt);
 	if (ids === undefined) return drafts;
 	if (!Array.isArray(ids) || ids.some((i) => typeof i !== "string")) throw invalidParams("commentIds must be strings");
@@ -206,7 +206,7 @@ export function draftsToSend(cp: CaptainPaths, artifactId: string, ids: unknown)
 
 /** Mark these comments sent to `to` at `now`. */
 export function markSent(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifactId: string,
 	ids: readonly string[],
 	to: ArtifactCommentTarget,
@@ -229,7 +229,7 @@ export function markSent(
  * A sent question, which takes replies: the comment must exist, be a question and have been
  * sent, and have room for another reply.
  */
-export function openQuestion(cp: CaptainPaths, artifactId: string, commentId: unknown): ArtifactComment {
+export function openQuestion(cp: AgentPaths, artifactId: string, commentId: unknown): ArtifactComment {
 	if (typeof commentId !== "string" || !commentId) throw invalidParams("commentId is required");
 	const c = readComments(cp, artifactId).find((x) => x.id === commentId);
 	if (!c) throw notFound(`comment ${commentId} on artifact ${artifactId}`);
@@ -261,7 +261,7 @@ function checkProposalText(value: unknown, name: string): string | undefined {
  * where it was sent).
  */
 export function addReply(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifactId: string,
 	commentId: string,
 	input: { author: string; text: string; sentTo?: ArtifactCommentTarget; proposal?: unknown },
@@ -294,7 +294,7 @@ export function addReply(
  * (or `text`, the user's edit of it), then `note`. Only an open proposal on a question resolves.
  */
 export function resolveProposal(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	input: { commentId: unknown; replyId: unknown; action: unknown; text?: unknown; note?: unknown },
 	now = new Date(),

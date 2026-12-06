@@ -12,33 +12,29 @@ import {
 } from "../../src/extension/dispatch/events.ts";
 import { DispatchState } from "../../src/extension/dispatch/state.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
-import { makeCaptain } from "./helpers.ts";
+import { makeAgent } from "./helpers.ts";
 
 let seq = 0;
 const time = "2026-03-01T12:00:00.000Z";
-function reply(
-	captainId: string,
-	text: string,
-	opts: { inReplyTo?: string; needsYouChanged?: boolean } = {},
-): HelmEvent {
+function reply(agentId: string, text: string, opts: { inReplyTo?: string; needsYouChanged?: boolean } = {}): HelmEvent {
 	return {
-		type: "captain.reply",
+		type: "agent.reply",
 		seq: ++seq,
 		time,
-		captainId,
-		threadId: `${captainId}-agent`,
+		agentId,
+		threadId: `${agentId}-agent`,
 		text,
 		inReplyToUser: opts.inReplyTo !== undefined,
 		needsYouChanged: opts.needsYouChanged === true,
 		...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
 	};
 }
-function digest(captainId: string, needs: Array<[string, string]>, changed = true): HelmEvent {
+function digest(agentId: string, needs: Array<[string, string]>, changed = true): HelmEvent {
 	return {
 		type: "digest.changed",
 		seq: ++seq,
 		time,
-		captainId,
+		agentId,
 		digest: {
 			headline: "",
 			needsYou: needs.map(([id, text]) => ({ id, text })),
@@ -52,8 +48,8 @@ function digest(captainId: string, needs: Array<[string, string]>, changed = tru
 
 function stateWithBoard(): DispatchState {
 	const s = new DispatchState();
-	s.upsertCaptain({ id: "board", name: "Board", needsYou: [] });
-	s.upsertCaptain({ id: "docs", name: "Docs", needsYou: [] });
+	s.upsertAgent({ id: "board", name: "Board", needsYou: [] });
+	s.upsertAgent({ id: "docs", name: "Docs", needsYou: [] });
 	return s;
 }
 
@@ -64,9 +60,9 @@ describe("dispatch events", () => {
 		const shown = interpretEvent(reply("board", "Done. Merge PR #41?", { inReplyTo: "m-1" }), s);
 		assert.equal(shown.length, 1);
 		assert.equal(shown[0]?.type, "reply");
-		assert.equal(shown[0]?.type === "reply" && shown[0].details.captainName, "Board");
+		assert.equal(shown[0]?.type === "reply" && shown[0].details.agentName, "Board");
 		assert.equal(shown[0]?.type === "reply" && shown[0].details.inReplyTo, "m-1");
-		assert.equal(s.lastSpeaker?.captainId, "board");
+		assert.equal(s.lastSpeaker?.agentId, "board");
 		assert.equal(s.lastSpeaker?.asked, true, "a reply ending in a question counts as asking");
 		assert.equal(s.cursor, seq);
 	});
@@ -78,13 +74,13 @@ describe("dispatch events", () => {
 		assert.deepEqual(interpretEvent(digest("board", [["n1", "Merge PR #41?"]], false), s), []);
 		const removed = interpretEvent(digest("board", []), s);
 		assert.equal(removed[0]?.type === "needsYou" && removed[0].details.added.length, 0);
-		assert.deepEqual(s.captains.get("board")?.needsYou, []);
+		assert.deepEqual(s.agents.get("board")?.needsYou, []);
 	});
 
-	it("needs-you: a captain.list that already saw the change does not swallow the event", () => {
+	it("needs-you: a agent.list that already saw the change does not swallow the event", () => {
 		const s = stateWithBoard();
-		// route() refreshed the captains from helmd after the change but before its event arrived
-		s.upsertCaptain({ id: "board", name: "Board", needsYou: [{ id: "n1", text: "Merge PR #41?" }] });
+		// route() refreshed the agents from helmd after the change but before its event arrived
+		s.upsertAgent({ id: "board", name: "Board", needsYou: [{ id: "n1", text: "Merge PR #41?" }] });
 		const shown = interpretEvent(digest("board", [["n1", "Merge PR #41?"]]), s);
 		assert.deepEqual(shown[0]?.type === "needsYou" && shown[0].details.added, ["n1"]);
 	});
@@ -148,7 +144,7 @@ describe("dispatch events", () => {
 				type: "thread.state",
 				seq: ++seq,
 				time,
-				captainId: "board",
+				agentId: "board",
 				threadId: "board-agent",
 				state: "error",
 				prev: "running",
@@ -157,22 +153,22 @@ describe("dispatch events", () => {
 			s,
 		);
 		assert.match(err[0]?.type === "notice" ? err[0].details.text : "", /Board stopped with an error: overloaded/u);
-		const crewErr = interpretEvent(
+		const threadErr = interpretEvent(
 			{
 				type: "thread.state",
 				seq: ++seq,
 				time,
-				captainId: "board",
+				agentId: "board",
 				threadId: "board-3",
 				state: "error",
 				prev: "running",
 			},
 			s,
 		);
-		// Crew errors go to the captain; the user sees only a quiet lifecycle line, never a warning.
-		assert.equal(crewErr.length, 1);
-		assert.equal(crewErr[0]?.type === "notice" && crewErr[0].details.lifecycle, "failed");
-		assert.equal(crewErr[0]?.type === "notice" && crewErr[0].details.level, "info");
+		// Crew errors go to the agent; the user sees only a quiet lifecycle line, never a warning.
+		assert.equal(threadErr.length, 1);
+		assert.equal(threadErr[0]?.type === "notice" && threadErr[0].details.lifecycle, "failed");
+		assert.equal(threadErr[0]?.type === "notice" && threadErr[0].details.level, "info");
 		const restart = interpretEvent(
 			{ type: "daemon.started", seq: ++seq, time, pid: 1, version: "x", interrupted: ["board-3"] },
 			s,
@@ -222,15 +218,15 @@ describe("dispatch events", () => {
 
 	it("tracks captain renames and user messages sent from elsewhere", () => {
 		const s = stateWithBoard();
-		const captain = makeCaptain("board", "Board v2", "p");
-		interpretEvent({ type: "captain.changed", seq: ++seq, time, captainId: "board", change: "updated", captain }, s);
-		assert.equal(s.captainName("board"), "Board v2");
+		const agent = makeAgent("board", "Board v2", "p");
+		interpretEvent({ type: "agent.changed", seq: ++seq, time, agentId: "board", change: "updated", agent }, s);
+		assert.equal(s.agentName("board"), "Board v2");
 		interpretEvent(
 			{
-				type: "captain.message",
+				type: "agent.message",
 				seq: ++seq,
 				time,
-				captainId: "board",
+				agentId: "board",
 				threadId: "board-agent",
 				messageId: "cli-1",
 				text: "from the CLI",
@@ -264,33 +260,33 @@ describe("dispatch events", () => {
 
 describe("dispatch events: crew lifecycle notices", () => {
 	const at = (sec: number) => new Date(Date.parse(time) + sec * 1000).toISOString();
-	const crewThread = { id: "board-3", captainId: "board", role: "crew", name: "Fix login" } as never;
+	const workThread = { id: "board-3", agentId: "board", role: "thread", name: "Fix login" } as never;
 	const created = (): HelmEvent => ({
 		type: "thread.created",
 		seq: ++seq,
 		time,
-		captainId: "board",
+		agentId: "board",
 		threadId: "board-3",
-		thread: crewThread,
+		thread: workThread,
 	});
 	const st = (state: string, prev: string, sec: number, extra: object = {}): HelmEvent =>
 		({
 			type: "thread.state",
 			seq: ++seq,
 			time: at(sec),
-			captainId: "board",
+			agentId: "board",
 			threadId: "board-3",
 			state,
 			prev,
 			...extra,
 		}) as never;
-	const crewReply = (text: string, costUsd: number): HelmEvent => ({
+	const threadReply = (text: string, costUsd: number): HelmEvent => ({
 		type: "thread.reply",
 		seq: ++seq,
 		time,
-		captainId: "board",
+		agentId: "board",
 		threadId: "board-3",
-		role: "crew",
+		role: "thread",
 		text,
 		aborted: false,
 		usage: { turns: 1, inputTokens: 1, outputTokens: 1, costUsd },
@@ -302,7 +298,7 @@ describe("dispatch events: crew lifecycle notices", () => {
 		const s = stateWithBoard();
 		assert.deepEqual(texts(interpretEvent(created(), s)), ['started|Board started board-3 "Fix login"']);
 		assert.deepEqual(interpretEvent(st("running", "idle", 0), s), []);
-		assert.deepEqual(interpretEvent(crewReply("Done: login redirect fixed.\nDetails…", 0.314), s), []);
+		assert.deepEqual(interpretEvent(threadReply("Done: login redirect fixed.\nDetails…", 0.314), s), []);
 		const finished = interpretEvent(st("idle", "running", 250), s);
 		assert.deepEqual(texts(finished), [
 			'finished|board-3 "Fix login" finished (4m, $0.31): Done: login redirect fixed. Details…',
@@ -322,18 +318,18 @@ describe("dispatch events: crew lifecycle notices", () => {
 	it("stays quiet for captain threads, archiving, and during catch-up", () => {
 		const s = stateWithBoard();
 		assert.deepEqual(interpretEvent(created(), s, true), [], "catch-up remembers but does not show");
-		assert.equal(s.crew.get("board-3")?.name, "Fix login");
+		assert.equal(s.workThreads.get("board-3")?.name, "Fix login");
 		assert.deepEqual(interpretEvent(st("archived", "idle", 0), s), []);
-		const captainIdle: HelmEvent = {
+		const agentIdle: HelmEvent = {
 			type: "thread.state",
 			seq: ++seq,
 			time,
-			captainId: "board",
+			agentId: "board",
 			threadId: "board-agent",
 			state: "idle",
 			prev: "running",
 		};
-		assert.deepEqual(interpretEvent(captainIdle, s), []);
+		assert.deepEqual(interpretEvent(agentIdle, s), []);
 		// Unknown thread (created before Dispatch started): named by id.
 		interpretEvent({ ...(st("running", "idle", 0) as object), threadId: "board-9" } as HelmEvent, s);
 		const done = interpretEvent({ ...(st("idle", "running", 5) as object), threadId: "board-9" } as HelmEvent, s);
@@ -362,8 +358,8 @@ describe("dispatch restore", () => {
 				details: {
 					messageId: "m1",
 					text: "fix it",
-					captainId: "board",
-					captainName: "Board",
+					agentId: "board",
+					agentName: "Board",
 					step: "address",
 					delivery: "queue",
 				},
@@ -373,7 +369,7 @@ describe("dispatch restore", () => {
 				customType: "helm-reply",
 				content: "",
 				display: true,
-				details: { captainId: "board", captainName: "Board", threadId: "board-agent", text: "ok", seq: 9 },
+				details: { agentId: "board", agentName: "Board", threadId: "board-agent", text: "ok", seq: 9 },
 			}),
 			e({
 				type: "custom_message",
@@ -410,12 +406,12 @@ describe("dispatch restore", () => {
 	it("reads items shown as entries while the model streamed, and their hidden copies once", () => {
 		const e = (x: Partial<SessionEntry> & Record<string, unknown>): SessionEntry =>
 			({ id: "x", parentId: null, timestamp: time, ...x }) as SessionEntry;
-		const reply = { captainId: "board", captainName: "Board", threadId: "board-agent", text: "ok", seq: 12 };
+		const reply = { agentId: "board", agentName: "Board", threadId: "board-agent", text: "ok", seq: 12 };
 		const routed = {
 			messageId: "m3",
 			text: "fix it",
-			captainId: "board",
-			captainName: "Board",
+			agentId: "board",
+			agentName: "Board",
 			step: "address",
 			delivery: "steer",
 		};

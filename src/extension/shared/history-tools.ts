@@ -1,20 +1,20 @@
 /**
- * `history_search` and `history_read`, shared by captains and crew (docs/design/history.md):
- * full-text search over the captain's sessions and its crew threads, then the conversation
- * around a hit. helmd scopes both (crew: their own captain only).
+ * `history_search` and `history_read`, shared by agents and crew (docs/design/history.md):
+ * full-text search over the agent's sessions and its crew threads, then the conversation
+ * around a hit. helmd scopes both (crew: their own agent only).
  */
 
 import { Type } from "typebox";
 import { formatRead, formatSearch } from "../../client/history-format.ts";
 import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams } from "../../protocol/history.ts";
-import { type ClientSource, callHelm, defineHelmTool, stringEnum, textResult } from "../captain/tool-kit.ts";
+import { type ClientSource, callHelm, defineHelmTool, stringEnum, textResult } from "../agent/tool-kit.ts";
 
 export const HISTORY_SEARCH_TOOL_NAME = "history_search";
 export const HISTORY_READ_TOOL_NAME = "history_read";
 
-export function historySearch(ctx: { client: ClientSource }, role: "captain" | "crew") {
+export function historySearch(ctx: { client: ClientSource }, role: "agent" | "thread") {
 	const scope =
-		role === "captain"
+		role === "agent"
 			? 'your own conversation (including what was compacted away) and every crew thread you ran, archived ones included. Pass captain to search another captain (read-only) or "all".'
 			: "your captain's whole history: its conversation with the user and every crew thread it ran, archived ones included (yours too).";
 	return defineHelmTool({
@@ -28,8 +28,8 @@ Query syntax (SQLite FTS5): words all must match; "a phrase"; prefix*; a OR b; a
 		promptSnippet: "Search past conversations (yours before compaction, crew threads, the user's requests)",
 		parameters: Type.Object({
 			query: Type.String({ description: 'Words to find, e.g. oauth "client id" or compact*. Empty: newest entries.' }),
-			...(role === "captain"
-				? { captain: Type.Optional(Type.String({ description: 'Another captain\'s id, or "all". Default: yours.' })) }
+			...(role === "agent"
+				? { agent: Type.Optional(Type.String({ description: 'Another captain\'s id, or "all". Default: yours.' })) }
 				: {}),
 			thread: Type.Optional(
 				Type.String({ description: "Only this thread (a crew thread id such as helm-34, or a captain's thread)." }),
@@ -47,15 +47,15 @@ Query syntax (SQLite FTS5): words all must match; "a phrase"; prefix*; a OR b; a
 		}),
 		async execute(_id, params) {
 			const request: HistorySearchParams = { query: params.query };
-			const captain = (params as { captain?: string }).captain;
-			if (captain) request.captainId = captain;
+			const agent = (params as { agent?: string }).agent;
+			if (agent) request.agentId = agent;
 			if (params.thread) request.threadId = params.thread;
 			if (params.kind && params.kind.length > 0) request.kinds = params.kind;
 			if (params.since) request.since = params.since;
 			if (params.until) request.until = params.until;
 			if (params.limit) request.limit = params.limit;
 			const result = await callHelm(ctx.client, "history.search", request);
-			return textResult(formatSearch(result, { showCaptain: captain !== undefined }), result);
+			return textResult(formatSearch(result, { showAgent: agent !== undefined }), result);
 		},
 	});
 }

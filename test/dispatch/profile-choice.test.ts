@@ -1,5 +1,5 @@
 /**
- * Dispatch choosing a new captain's profile: explicit first, the classifier among described
+ * Dispatch choosing a new agent's profile: explicit first, the classifier among described
  * profiles, the default otherwise; and `PiRegistryClassifier.choose` with a fake registry.
  */
 
@@ -29,7 +29,7 @@ function profile(id: string, description?: string): ProfileInfo {
 		builtin: id === "main",
 		agentDir: `/x/${id}`,
 		credentials: [],
-		captains: [],
+		agents: [],
 	};
 }
 
@@ -83,7 +83,7 @@ describe("profile choice in Dispatch", () => {
 		assert.equal(asked[0]?.questionId, PROFILE_QUESTION_ID);
 		assert.deepEqual(asked[0]?.labels, ["personal", "work"]);
 		assert.deepEqual(asked[0]?.state, {
-			captain_name: "Cantrip",
+			agent_name: "Cantrip",
 			purpose: "a toy spell engine",
 			first_message: "set up the repo",
 			profiles: [

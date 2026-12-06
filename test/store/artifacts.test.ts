@@ -26,7 +26,7 @@ import {
 	withArtifactCsp,
 	withFileState,
 } from "../../src/store/artifacts.ts";
-import { type CaptainPaths, captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { type AgentPaths, agentPaths, helmPaths } from "../../src/store/paths.ts";
 import { png } from "../fixtures/images.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
@@ -35,9 +35,9 @@ const code = (error: unknown): number => (error as HelmError).code;
 describe("artifacts: links", () => {
 	it("round-trips helm://artifact links, with and without a version", () => {
 		assert.equal(artifactLink("board", "design"), "helm://artifact/board/design");
-		assert.deepEqual(parseArtifactLink("helm://artifact/board/design"), { captainId: "board", id: "design" });
+		assert.deepEqual(parseArtifactLink("helm://artifact/board/design"), { agentId: "board", id: "design" });
 		assert.deepEqual(parseArtifactLink(artifactLink("board", "design", 3)), {
-			captainId: "board",
+			agentId: "board",
 			id: "design",
 			version: 3,
 		});
@@ -52,12 +52,12 @@ describe("artifacts: links", () => {
 });
 
 describe("artifacts: storage", () => {
-	let cp: CaptainPaths;
+	let cp: AgentPaths;
 	let cleanup: () => void;
 	beforeEach(() => {
 		const t = tempHome("helm-artifacts-");
 		cleanup = t.cleanup;
-		cp = captainPaths(helmPaths(t.home, testEnv(t.home)), "board");
+		cp = agentPaths(helmPaths(t.home, testEnv(t.home)), "board");
 	});
 	afterEach(() => cleanup());
 
@@ -65,7 +65,7 @@ describe("artifacts: storage", () => {
 		const now = new Date("2025-01-02T03:04:05.000Z");
 		const p = publishArtifact(
 			cp,
-			{ captainId: "board", threadId: "board-1", title: "Design notes", kind: "markdown", text: "# Hi\n" },
+			{ agentId: "board", threadId: "board-1", title: "Design notes", kind: "markdown", text: "# Hi\n" },
 			now,
 		);
 		assert.equal(p.artifact.id, "design-notes");
@@ -83,13 +83,13 @@ describe("artifacts: storage", () => {
 		const t2 = new Date("2025-01-02T00:00:00.000Z");
 		const first = publishArtifact(
 			cp,
-			{ captainId: "board", threadId: "board-1", title: "Plan", kind: "markdown", text: "one" },
+			{ agentId: "board", threadId: "board-1", title: "Plan", kind: "markdown", text: "one" },
 			t1,
 		);
 		const second = publishArtifact(
 			cp,
 			{
-				captainId: "board",
+				agentId: "board",
 				threadId: "board-2",
 				id: first.artifact.id,
 				title: "Plan v2",
@@ -118,9 +118,9 @@ describe("artifacts: storage", () => {
 	});
 
 	it("a new artifact with a taken title gets a numbered id", () => {
-		publishArtifact(cp, { captainId: "board", threadId: "t", title: "Plan", kind: "markdown", text: "a" });
+		publishArtifact(cp, { agentId: "board", threadId: "t", title: "Plan", kind: "markdown", text: "a" });
 		assert.equal(allocateArtifactId(cp, "Plan"), "plan-2");
-		const p = publishArtifact(cp, { captainId: "board", threadId: "t", title: "Plan", kind: "markdown", text: "b" });
+		const p = publishArtifact(cp, { agentId: "board", threadId: "t", title: "Plan", kind: "markdown", text: "b" });
 		assert.equal(p.artifact.id, "plan-2");
 		assert.deepEqual(
 			listArtifacts(cp)
@@ -132,7 +132,7 @@ describe("artifacts: storage", () => {
 
 	it("stores images by their sniffed type and refuses non-images", () => {
 		const p = publishArtifact(cp, {
-			captainId: "board",
+			agentId: "board",
 			threadId: "t",
 			title: "Shot",
 			kind: "image",
@@ -143,7 +143,7 @@ describe("artifacts: storage", () => {
 		assert.throws(
 			() =>
 				publishArtifact(cp, {
-					captainId: "board",
+					agentId: "board",
 					threadId: "t",
 					title: "Bad",
 					kind: "image",
@@ -155,7 +155,7 @@ describe("artifacts: storage", () => {
 
 	it("puts the CSP first in HTML, after a doctype", () => {
 		const p = publishArtifact(cp, {
-			captainId: "board",
+			agentId: "board",
 			threadId: "t",
 			title: "Page",
 			kind: "html",
@@ -168,7 +168,7 @@ describe("artifacts: storage", () => {
 	});
 
 	it("validates kind, id, svg body and sizes", () => {
-		const base = { captainId: "board", threadId: "t", title: "X" } as const;
+		const base = { agentId: "board", threadId: "t", title: "X" } as const;
 		const invalid = (e: unknown) => code(e) === ErrorCode.InvalidParams;
 		assert.throws(() => publishArtifact(cp, { ...base, kind: "pdf" as never, text: "x" }), invalid);
 		assert.throws(() => publishArtifact(cp, { ...base, kind: "markdown", id: "../up", text: "x" }), invalid);
@@ -182,11 +182,11 @@ describe("artifacts: storage", () => {
 	});
 
 	it("an artifact of another captain cannot get a version", () => {
-		publishArtifact(cp, { captainId: "other", threadId: "t", id: "shared", title: "X", kind: "markdown", text: "a" });
+		publishArtifact(cp, { agentId: "other", threadId: "t", id: "shared", title: "X", kind: "markdown", text: "a" });
 		assert.throws(
 			() =>
 				publishArtifact(cp, {
-					captainId: "board",
+					agentId: "board",
 					threadId: "t",
 					id: "shared",
 					title: "X",
@@ -199,12 +199,12 @@ describe("artifacts: storage", () => {
 });
 
 describe("artifacts: output files", () => {
-	let cp: CaptainPaths;
+	let cp: AgentPaths;
 	let cleanup: () => void;
 	beforeEach(() => {
 		const t = tempHome("helm-outputs-");
 		cleanup = t.cleanup;
-		cp = captainPaths(helmPaths(t.home, testEnv(t.home)), "board");
+		cp = agentPaths(helmPaths(t.home, testEnv(t.home)), "board");
 	});
 	afterEach(() => cleanup());
 

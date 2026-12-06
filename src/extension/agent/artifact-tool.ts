@@ -1,5 +1,5 @@
 /**
- * `artifact_publish`, shared by captains and crew (docs/DESIGN.md "Artifacts"): publish a
+ * `artifact_publish`, shared by agents and crew (docs/DESIGN.md "Artifacts"): publish a
  * document, page, diagram or image for the user; the Helm app shows it in a panel.
  */
 
@@ -79,7 +79,7 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 export const ARTIFACT_REPLY_TOOL_NAME = "artifact_reply";
 
 /**
- * `artifact_reply` (captain and crew): answer a question the user asked on an artifact
+ * `artifact_reply` (agent and crew): answer a question the user asked on an artifact
  * (`artifact.reply`); the answer shows under the question in the Helm app.
  */
 export function artifactReply(ctx: { client: ClientSource }) {
@@ -118,7 +118,7 @@ A question asks for an answer, not a change: never revise the artifact or publis
 
 export const SHARE_FILE_TOOL_NAME = "share_file";
 
-/** `share_file` (captain and crew): list a file the thread made among its output files (`output.add`). */
+/** `share_file` (agent and crew): list a file the thread made among its output files (`output.add`). */
 export function shareFile(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: SHARE_FILE_TOOL_NAME,

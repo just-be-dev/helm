@@ -40,14 +40,14 @@ in id order. *State*: after each step every task's status and `blockedBy` match 
 phase is `ready`/`blocked`/`done`/`cancelled` as the model derives it, and an active task's phase is
 one of the thread phases. Authority: docs/design/tasks.md "1. Model" (the phase table, the state
 diagram, "Only done unblocks"), the `task.update` row of "Tools" ("`addBlockedBy`/`removeBlockedBy`
-(cycle-checked)"), and the doc comments of `Tasks.checkStart` ("Refused: another captain's, not
+(cycle-checked)"), and the doc comments of `Tasks.checkStart` ("Refused: another agent's, not
 pending, already has a thread, or blocked without force") and `statusPatch`.
 
-Histories are 1–7 requests on one captain: plans of 1–3 items whose blockers name ids `board-1`…
+Histories are 1–7 requests on one agent: plans of 1–3 items whose blockers name ids `board-1`…
 `board-6` (some not yet created) or keys of the same plan (forward and self references), updates
 with a status and add/remove lists, starts (forced or not) and archives.
 
-Limits: one captain, the user's connection for plans and updates and the captain's for starts and
+Limits: one agent, the user's connection for plans and updates and the agent's for starts and
 archives (so who is told what is not checked); no titles, briefs, hints, parents or outcomes; the
 active phases are not told apart (they depend on the fake child's timing).
 */
@@ -59,9 +59,9 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { tempHome } from "../helpers.ts";
 import { boot } from "../supervisor/harness.ts";
 
-const CAPTAIN = "board";
+const AGENT = "board";
 const MAX_ID = 6;
-const tid = (n: number): string => `${CAPTAIN}-${n}`;
+const tid = (n: number): string => `${AGENT}-${n}`;
 
 type Ref = { id: number } | { key: number };
 type Op =
@@ -293,10 +293,10 @@ interface Seen {
 	tasks: Array<{ id: string; status: string; blockedBy: string[]; phase: string }>;
 }
 
-async function run(op: Op, user: HelmClient, captain: HelmClient): Promise<string[] | undefined> {
+async function run(op: Op, user: HelmClient, agent: HelmClient): Promise<string[] | undefined> {
 	if (op.kind === "plan") {
 		const result = await user.request("task.plan", {
-			captainId: CAPTAIN,
+			agentId: AGENT,
 			tasks: op.items.map((refs, i) => ({
 				key: `k${i}`,
 				title: `Task ${i}`,
@@ -316,10 +316,10 @@ async function run(op: Op, user: HelmClient, captain: HelmClient): Promise<strin
 		return result.ready;
 	}
 	if (op.kind === "start") {
-		await captain.request("thread.start", { taskId: tid(op.n), ...(op.force ? { force: true } : {}) });
+		await agent.request("thread.start", { taskId: tid(op.n), ...(op.force ? { force: true } : {}) });
 		return undefined;
 	}
-	await captain.request("thread.archive", { threadId: tid(op.n) });
+	await agent.request("thread.archive", { threadId: tid(op.n) });
 	return undefined;
 }
 
@@ -327,17 +327,17 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 	const { home, cleanup } = tempHome("helm-oracle-tasks-");
 	const h = await boot(home, { world: new FakePiWorld({ respond: () => "ok" }) });
 	try {
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		const captain = await h.child("captain", `${CAPTAIN}-agent`);
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		const agent = await h.child("agent", `${AGENT}-agent`);
 		for (const op of history) {
 			const seen: Seen = { outcome: "accepted", tasks: [] };
 			try {
-				const ready = await run(op, h.client, captain);
+				const ready = await run(op, h.client, agent);
 				if (ready) seen.ready = ready;
 			} catch (error) {
 				seen.outcome = `refused: ${(error as Error).message}`;
 			}
-			const list = await h.client.request("task.list", { captainId: CAPTAIN, includeDone: true });
+			const list = await h.client.request("task.list", { agentId: AGENT, includeDone: true });
 			seen.tasks = list.tasks.map((i) => ({
 				id: i.task.id,
 				status: i.task.status,

@@ -38,31 +38,31 @@ import type {
 import type { FreshToken } from "../../daemon/settings/cloudflare-oauth.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR } from "../../protocol/model.ts";
-import { classifierLabels, type RouteCaptain, type RouteScores } from "./router.ts";
+import { classifierLabels, type RouteAgent, type RouteScores } from "./router.ts";
 
-/** A captain as the classifier sees it: the router's view plus when it last spoke to the user. */
-export interface ClassifierCaptain extends RouteCaptain {
+/** An agent as the classifier sees it: the router's view plus when it last spoke to the user. */
+export interface ClassifierAgent extends RouteAgent {
 	/** Epoch ms of its last reply shown to the user. */
 	lastSpokeAt?: number;
 }
 
 /** One line of the recent Dispatch conversation. */
 export interface ConversationTurn {
-	/** `user` for a message the user sent (with `to`), or a captain id for its reply. */
+	/** `user` for a message the user sent (with `to`), or an agent id for its reply. */
 	from: "user" | string;
-	/** For user messages: the captain id it went to, if it was routed. */
+	/** For user messages: the agent id it went to, if it was routed. */
 	to?: string;
 	text: string;
 	/** Epoch ms. */
 	at: number;
-	/** For captain replies: the reply changed the captain's needs-you list or ended in a question. */
+	/** For agent replies: the reply changed the agent's needs-you list or ended in a question. */
 	asked?: boolean;
 }
 
 export interface CorrectionExample {
 	text: string;
-	fromCaptainId?: string;
-	toCaptainId: string;
+	fromAgentId?: string;
+	toAgentId: string;
 }
 
 /** Everything the classifier is asked about one message. */
@@ -70,18 +70,18 @@ export interface RouteInput {
 	message: string;
 	/** Epoch ms (Dispatch's clock; tests pass a fixed value). */
 	now: number;
-	captains: ClassifierCaptain[];
-	/** The captain that spoke to the user last, and what it said. */
-	lastSpeaker?: { captainId: string; at: number; text: string; asked?: boolean };
-	/** The last few user messages and captain replies, oldest first. */
+	agents: ClassifierAgent[];
+	/** The agent that spoke to the user last, and what it said. */
+	lastSpeaker?: { agentId: string; at: number; text: string; asked?: boolean };
+	/** The last few user messages and agent replies, oldest first. */
 	recent: ConversationTurn[];
 	/** Recent `/reroute` corrections, oldest first. */
 	corrections: CorrectionExample[];
 	/**
-	 * Sent from the browser extension (`src/browser/context-block.ts`): the page, and the captains
+	 * Sent from the browser extension (`src/browser/context-block.ts`): the page, and the agents
 	 * Helm matched to it (by deployment URL, crew worktree or dev-server directory), best first.
 	 */
-	browserPage?: { url?: string; matched: Array<{ captainId: string; name: string; why: string }> };
+	browserPage?: { url?: string; matched: Array<{ agentId: string; name: string; why: string }> };
 }
 
 export interface RouteClassifier {
@@ -94,7 +94,7 @@ export interface RouteClassifier {
 	/** For `/helm-doctor`: which model would answer and through which endpoint. */
 	describe?(): Promise<ClassifierDescription>;
 	/**
-	 * Any other single-choice question through the same model (choosing a new captain's profile).
+	 * Any other single-choice question through the same model (choosing a new agent's profile).
 	 * Probabilities by label, or `undefined` when unavailable (`lastError` says why).
 	 */
 	choose?(context: ClassifierContext, questionId: string, signal: AbortSignal): Promise<ChoiceResult | undefined>;
@@ -138,14 +138,14 @@ export const ROUTE_QUESTION_ID = "route";
 
 /**
  * The classifier request for one message: a JSON state and one `choice` question whose options
- * are the captains (by label), `helm`, and `unclear`. Pure.
+ * are the agents (by label), `helm`, and `unclear`. Pure.
  */
 export function buildClassifierContext(input: RouteInput): ClassifierContext {
-	const labels = classifierLabels(input.captains);
+	const labels = classifierLabels(input.agents);
 	const labelOf = new Map<string, string>([...labels].map(([label, id]) => [id, label]));
-	const label = (captainId: string): string => labelOf.get(captainId) ?? captainId;
+	const label = (agentId: string): string => labelOf.get(agentId) ?? agentId;
 
-	const captains = input.captains.map((c) => {
+	const agents = input.agents.map((c) => {
 		const entry: JsonObject = { label: label(c.id), name: c.name, purpose: excerpt(c.purpose, 600) };
 		if (c.alias) entry.alias = c.alias;
 		if (c.headline) entry.headline = excerpt(c.headline, 200);
@@ -156,22 +156,22 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 
 	const state: JsonObject = {
 		message: excerpt(input.message, MAX_MESSAGE),
-		captains,
+		agents,
 	};
 
 	const last = input.lastSpeaker;
-	if (last && labelOf.has(last.captainId)) {
-		const captain = input.captains.find((c) => c.id === last.captainId);
-		state.last_captain_to_speak = {
-			label: label(last.captainId),
-			name: captain?.name ?? last.captainId,
+	if (last && labelOf.has(last.agentId)) {
+		const agent = input.agents.find((c) => c.id === last.agentId);
+		state.last_agent_to_speak = {
+			label: label(last.agentId),
+			name: agent?.name ?? last.agentId,
 			minutes_ago: minutesAgo(input.now, last.at),
 			said: excerpt(last.text),
-			asked_user_something: last.asked === true || (captain?.needsYou.length ?? 0) > 0,
-			open_needs_you: (captain?.needsYou ?? []).slice(0, 8).map((t) => excerpt(t, 200)),
+			asked_user_something: last.asked === true || (agent?.needsYou.length ?? 0) > 0,
+			open_needs_you: (agent?.needsYou ?? []).slice(0, 8).map((t) => excerpt(t, 200)),
 		};
 	} else {
-		state.last_captain_to_speak = null;
+		state.last_agent_to_speak = null;
 	}
 
 	state.recent_conversation = input.recent.slice(-MAX_RECENT).map((turn) => {
@@ -186,20 +186,20 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 
 	if (input.browserPage) {
 		const page: JsonObject = {
-			matched_captains: input.browserPage.matched.map((m) => ({ label: label(m.captainId), why: excerpt(m.why, 200) })),
+			matched_agents: input.browserPage.matched.map((m) => ({ label: label(m.agentId), why: excerpt(m.why, 200) })),
 		};
 		if (input.browserPage.url) page.url = excerpt(input.browserPage.url, 300);
 		state.browser_page = page;
 	}
 
 	state.past_corrections = input.corrections.map((c) => {
-		const entry: JsonObject = { message: excerpt(c.text, 300), correct_label: label(c.toCaptainId) };
-		if (c.fromCaptainId) entry.wrongly_sent_to = label(c.fromCaptainId);
+		const entry: JsonObject = { message: excerpt(c.text, 300), correct_label: label(c.toAgentId) };
+		if (c.fromAgentId) entry.wrongly_sent_to = label(c.fromAgentId);
 		return entry;
 	});
 
 	const criteria: Record<string, string> = {};
-	for (const c of input.captains) {
+	for (const c of input.agents) {
 		const headline = c.headline ? ` Now: ${excerpt(c.headline, 120)}` : "";
 		criteria[label(c.id)] = `Captain ${c.name}: ${excerpt(c.purpose, 300)}${headline}`;
 	}
@@ -215,12 +215,12 @@ export function buildClassifierContext(input: RouteInput): ClassifierContext {
 				type: "choice",
 				instructions: [
 					"Which captain should receive `message`? Each captain owns one area of work, described by its purpose, headline and open needs_you items in `captains`.",
-					"A short reply or answer such as 'yes', 'no', 'merge it', 'go ahead', 'option 2' or 'do that' almost always answers `last_captain_to_speak`, above all when it asked the user something or has open needs_you items, and it spoke recently.",
+					"A short reply or answer such as 'yes', 'no', 'merge it', 'go ahead', 'option 2' or 'do that' almost always answers `last_agent_to_speak`, above all when it asked the user something or has open needs_you items, and it spoke recently.",
 					"`recent_conversation` shows where the user's last messages went; a follow-up usually goes to the same captain.",
 					"`past_corrections` are messages the user moved to another captain: route similar messages the corrected way.",
 					...(input.browserPage
 						? [
-								"The user sent this from a web page (`browser_page`). `matched_captains` are the captains whose deployment URL or dev-server directory is that page: strong evidence that the message is for the first of them, unless it clearly concerns another captain's area.",
+								"The user sent this from a web page (`browser_page`). `matched_agents` are the captains whose deployment URL or dev-server directory is that page: strong evidence that the message is for the first of them, unless it clearly concerns another captain's area.",
 							]
 						: []),
 				].join(" "),

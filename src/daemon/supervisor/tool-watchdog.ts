@@ -1,7 +1,7 @@
 /**
  * Long tool-call watchdog: a crew thread's tool call that runs longer than
- * `limits.toolCallAlertMinutes` is reported to its captain, once per call. Nothing is killed;
- * the captain decides (crew_send steer/interrupt, crew_stop).
+ * `limits.toolCallAlertMinutes` is reported to its agent, once per call. Nothing is killed;
+ * the agent decides (crew_send steer/interrupt, crew_stop).
  *
  * The watchdog follows the supervisor's child events (`tool_execution_start`/`_end`, a run's
  * end, the child's exit) and is checked on a timer; `check(now)` is pure bookkeeping, so tests
@@ -94,7 +94,7 @@ export function callSummary(toolName: string, args: unknown, max = 200): string 
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/** The note of the captain's report about a long call. */
+/** The note of the agent's report about a long call. */
 export function longCallNote(call: OpenCall, nowMs: number, cpu?: { percent: number; processes: number }): string {
 	const what = call.toolName === "bash" ? "a shell command" : `a ${call.toolName} tool call`;
 	const timeout =

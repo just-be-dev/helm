@@ -29,30 +29,30 @@ describe("supervisor: captains, threads, reports", () => {
 
 	it("creates a captain with a Drive and its own thread, and sends the first message", async () => {
 		h = await boot(home);
-		const { captain, thread } = await h.client.request("captain.create", {
+		const { agent, thread } = await h.client.request("agent.create", {
 			name: "Board",
 			purpose: "Run the board app.",
 			alias: "bd",
 		});
-		assert.equal(captain.id, "board");
+		assert.equal(agent.id, "board");
 		assert.equal(thread.id, "board-agent");
-		assert.equal(thread.role, "captain");
+		assert.equal(thread.role, "agent");
 		const drive = join(home, "agents", "board", "drive");
 		for (const file of ["AGENTS.md", "THREADS.md", "NOTES.md", "digest.json", "DIGEST.md"]) {
 			assert.ok(existsSync(join(drive, file)), file);
 		}
 		assert.equal(thread.cwd, drive);
-		const msg = await h.event("captain.message", (e) => e.captainId === "board");
+		const msg = await h.event("agent.message", (e) => e.agentId === "board");
 		assert.equal(msg.source, "system");
 		assert.equal(msg.delivery, "started");
-		const reply = await h.event("captain.reply");
+		const reply = await h.event("agent.reply");
 		assert.equal(reply.inReplyToUser, false);
 		assert.match(reply.text, /^ok: \[helm\] You are the new captain "Board"/);
 		const child = h.world.children[0];
 		assert.ok(child);
-		assert.equal(child.options.env?.HELM_ROLE, "captain");
+		assert.equal(child.options.env?.HELM_ROLE, "agent");
 		assert.equal(child.options.env?.HELM_THREAD_ID, "board-agent");
-		assert.equal(child.options.env?.HELM_CAPTAIN_ID, "board");
+		assert.equal(child.options.env?.HELM_AGENT_ID, "board");
 		assert.equal(child.options.env?.HELM_HOME, home);
 		assert.ok(child.options.env?.HELM_TOKEN);
 		assert.equal(child.options.sessionFile, join(home, "agents", "board", "sessions", "board-agent.jsonl"));
@@ -61,21 +61,21 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(got.thread.usage.turns, 1);
 		assert.ok(got.thread.lastReply?.startsWith("ok:"));
 
-		await rejects(h.client.request("captain.create", { name: "Other", purpose: "x", alias: "bd" }), ErrorCode.Conflict);
-		await rejects(h.client.request("captain.create", { name: "Board", purpose: "x", id: "board" }), ErrorCode.Conflict);
-		// A name that is another captain's name, alias or id (any case) would make `@board` ambiguous.
+		await rejects(h.client.request("agent.create", { name: "Other", purpose: "x", alias: "bd" }), ErrorCode.Conflict);
+		await rejects(h.client.request("agent.create", { name: "Board", purpose: "x", id: "board" }), ErrorCode.Conflict);
+		// A name that is another agent's name, alias or id (any case) would make `@board` ambiguous.
 		for (const name of ["Board", "board", "BD"])
-			await rejects(h.client.request("captain.create", { name, purpose: "x" }), ErrorCode.Conflict);
+			await rejects(h.client.request("agent.create", { name, purpose: "x" }), ErrorCode.Conflict);
 		// A new name whose slug is taken gets the next free id.
-		const second = await h.client.request("captain.create", { name: "Board!", purpose: "Another." });
-		assert.equal(second.captain.id, "board-2");
+		const second = await h.client.request("agent.create", { name: "Board!", purpose: "Another." });
+		assert.equal(second.agent.id, "board-2");
 		// Names are stored as rename stores them: trimmed, single-spaced, at most 64 characters.
-		const spaced = await h.client.request("captain.create", { name: "  Pin   board ", purpose: "p" });
-		assert.equal(spaced.captain.name, "Pin board");
-		await rejects(h.client.request("captain.create", { name: "x".repeat(65), purpose: "p" }), ErrorCode.InvalidParams);
+		const spaced = await h.client.request("agent.create", { name: "  Pin   board ", purpose: "p" });
+		assert.equal(spaced.agent.name, "Pin board");
+		await rejects(h.client.request("agent.create", { name: "x".repeat(65), purpose: "p" }), ErrorCode.InvalidParams);
 	});
 
-	it("answers user messages with captain.reply, batching queued ones into one run", async () => {
+	it("answers user messages with agent.reply, batching queued ones into one run", async () => {
 		// "one" is held until "two" is queued behind it, so the batching does not depend on timing.
 		const hold = deferred();
 		const world = new FakePiWorld({
@@ -85,19 +85,19 @@ describe("supervisor: captains, threads, reports", () => {
 			},
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply");
-		const first = await h.client.request("captain.send", { captainId: "board", text: "one", messageId: "m1" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply");
+		const first = await h.client.request("agent.send", { agentId: "board", text: "one", messageId: "m1" });
 		assert.equal(first.delivery, "started");
-		const second = await h.client.request("captain.send", { captainId: "board", text: "two", messageId: "m2" });
+		const second = await h.client.request("agent.send", { agentId: "board", text: "two", messageId: "m2" });
 		assert.equal(second.delivery, "queued");
 		hold.resolve();
-		const reply = await h.event("captain.reply", (e) => e.inReplyTo === "m2");
+		const reply = await h.event("agent.reply", (e) => e.inReplyTo === "m2");
 		assert.deepEqual(reply.inReplyToAll, ["m1", "m2"]);
 		assert.equal(reply.text, "ok: two");
 		// One reply to the first message ("hello", a user message) and one to m1 + m2.
-		assert.equal(h.eventsOf("captain.reply").filter((e) => e.inReplyToUser).length, 2);
-		const messages = h.eventsOf("captain.message").filter((e) => e.source === "user" && e.text !== "hello");
+		assert.equal(h.eventsOf("agent.reply").filter((e) => e.inReplyToUser).length, 2);
+		const messages = h.eventsOf("agent.message").filter((e) => e.source === "user" && e.text !== "hello");
 		assert.deepEqual(
 			messages.map((m) => [m.messageId, m.delivery]),
 			[
@@ -110,30 +110,30 @@ describe("supervisor: captains, threads, reports", () => {
 	it("starts crew threads, and a crew turn's end reaches its captain as a report", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" ? `crew did: ${text}` : `captain read: ${text.slice(0, 40)}`,
+				roleOf(child) === "thread" ? `crew did: ${text}` : `captain read: ${text.slice(0, 40)}`,
 		});
 		h = await boot(home);
 		h.world.respond = world.respond;
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.event("captain.reply");
-		const captain = await h.child("captain", "board-agent");
-		const self = captain.hello.self;
-		assert.equal(self?.captain.id, "board");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.event("agent.reply");
+		const agent = await h.child("agent", "board-agent");
+		const self = agent.hello.self;
+		assert.equal(self?.agent.id, "board");
 
-		const started = await captain.request("thread.start", {
+		const started = await agent.request("thread.start", {
 			name: "Fix e2e",
 			task: "fix the flaky test",
 			kind: "trivial",
 		});
 		assert.equal(started.thread.id, "board-1");
-		assert.equal(started.thread.role, "crew");
+		assert.equal(started.thread.role, "thread");
 		assert.equal(started.thread.thinking, "off");
 		assert.equal(started.thread.model.id, "claude-haiku-5-5");
 		assert.equal(started.delivery, "started");
-		const crewChild = h.world.children.find((c) => c.options.env?.HELM_THREAD_ID === "board-1");
-		assert.equal(crewChild?.options.env?.HELM_ROLE, "crew");
+		const threadChild = h.world.children.find((c) => c.options.env?.HELM_THREAD_ID === "board-1");
+		assert.equal(threadChild?.options.env?.HELM_ROLE, "thread");
 
-		const report = await h.event("captain.message", (e) => e.source === "report");
+		const report = await h.event("agent.message", (e) => e.source === "report");
 		assert.match(report.text, /Fix e2e \(`board-1`\) finished its turn/);
 		assert.match(report.text, /crew did: fix the flaky test/);
 		await waitFor(() =>
@@ -145,67 +145,67 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(replies.length, 1);
 		assert.equal(h.supervisor.thread("board-1").state, "idle");
 
-		// Captains may read other captains but not touch their crew.
-		await h.client.request("captain.create", { name: "Warp", purpose: "q", firstMessage: "hi" });
-		const warpThread = await h.client.request("thread.start", { captainId: "warp", name: "w", task: "t" });
-		await rejects(captain.request("thread.send", { threadId: warpThread.thread.id, text: "x" }), ErrorCode.Forbidden);
-		await rejects(captain.request("thread.read", { threadId: warpThread.thread.id }), ErrorCode.Forbidden);
-		await rejects(captain.request("thread.start", { captainId: "warp", name: "n", task: "t" }), ErrorCode.Forbidden);
-		await rejects(captain.request("digest.set", { captainId: "warp", digest: { headline: "x" } }), ErrorCode.Forbidden);
-		await rejects(captain.request("thread.stop", { threadId: "board-agent" }), ErrorCode.Forbidden);
-		const warp = await captain.request("captain.get", { captainId: "warp" });
-		assert.equal(warp.captain.id, "warp");
+		// Agents may read other agents but not touch their crew.
+		await h.client.request("agent.create", { name: "Warp", purpose: "q", firstMessage: "hi" });
+		const warpThread = await h.client.request("thread.start", { agentId: "warp", name: "w", task: "t" });
+		await rejects(agent.request("thread.send", { threadId: warpThread.thread.id, text: "x" }), ErrorCode.Forbidden);
+		await rejects(agent.request("thread.read", { threadId: warpThread.thread.id }), ErrorCode.Forbidden);
+		await rejects(agent.request("thread.start", { agentId: "warp", name: "n", task: "t" }), ErrorCode.Forbidden);
+		await rejects(agent.request("digest.set", { agentId: "warp", digest: { headline: "x" } }), ErrorCode.Forbidden);
+		await rejects(agent.request("thread.stop", { threadId: "board-agent" }), ErrorCode.Forbidden);
+		const warp = await agent.request("agent.get", { agentId: "warp" });
+		assert.equal(warp.agent.id, "warp");
 		assert.equal(
-			(await captain.request("thread.list", {})).threads.every((t) => t.captainId === "board"),
+			(await agent.request("thread.list", {})).threads.every((t) => t.agentId === "board"),
 			true,
 		);
 
 		// A crew connection only sees its own thread.
-		const crew = await h.child("crew", "board-1");
-		assert.equal((await crew.request("thread.get", {})).thread.id, "board-1");
-		await rejects(crew.request("thread.get", { threadId: "board-agent" }), ErrorCode.Forbidden);
-		await rejects(crew.request("crew.ask", { threadId: warpThread.thread.id, question: "?" }), ErrorCode.Forbidden);
-		await rejects(crew.request("digest.get", { captainId: "warp" }), ErrorCode.Forbidden);
+		const workThread = await h.child("thread", "board-1");
+		assert.equal((await workThread.request("thread.get", {})).thread.id, "board-1");
+		await rejects(workThread.request("thread.get", { threadId: "board-agent" }), ErrorCode.Forbidden);
+		await rejects(
+			workThread.request("thread.ask", { threadId: warpThread.thread.id, question: "?" }),
+			ErrorCode.Forbidden,
+		);
+		await rejects(workThread.request("digest.get", { agentId: "warp" }), ErrorCode.Forbidden);
 	});
 
 	it("batches reports that arrive while the captain is busy into one message", async () => {
-		let releaseCaptain: (() => void) | undefined;
+		let releaseAgent: (() => void) | undefined;
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
-				if (roleOf(child) === "crew") return { text: `done ${text}`, delayMs: 5 };
-				if (text.startsWith("hold")) await new Promise<void>((r) => (releaseCaptain = r));
+				if (roleOf(child) === "thread") return { text: `done ${text}`, delayMs: 5 };
+				if (text.startsWith("hold")) await new Promise<void>((r) => (releaseAgent = r));
 				return `captain: ${text.slice(0, 30)}`;
 			},
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.event("captain.reply");
-		await h.client.request("captain.send", { captainId: "board", text: "hold on" });
-		await waitFor(() => releaseCaptain);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "task a" });
-		await h.client.request("thread.start", { captainId: "board", name: "B", task: "task b" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.event("agent.reply");
+		await h.client.request("agent.send", { agentId: "board", text: "hold on" });
+		await waitFor(() => releaseAgent);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "task a" });
+		await h.client.request("thread.start", { agentId: "board", name: "B", task: "task b" });
 		await waitFor(() => h?.supervisor.pendingFor("board-agent").reports.length === 2);
-		assert.equal(h.eventsOf("captain.message").filter((e) => e.source === "report").length, 0);
-		releaseCaptain?.();
-		const report = await h.event("captain.message", (e) => e.source === "report");
+		assert.equal(h.eventsOf("agent.message").filter((e) => e.source === "report").length, 0);
+		releaseAgent?.();
+		const report = await h.event("agent.message", (e) => e.source === "report");
 		assert.match(report.text, /Crew reports \(2, batched/);
 		assert.match(report.text, /done task a/);
 		assert.match(report.text, /done task b/);
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		assert.equal(h.eventsOf("captain.message").filter((e) => e.source === "report").length, 1);
+		assert.equal(h.eventsOf("agent.message").filter((e) => e.source === "report").length, 1);
 	});
 
-	it("enforces maxCrewPerCaptain and records usage in status", async () => {
+	it("enforces maxThreadsPerAgent and records usage in status", async () => {
 		const world = new FakePiWorld({
 			respond: () => ({ text: "x", usage: { costUsd: 0.5, inputTokens: 10, outputTokens: 2 } }),
 		});
-		h = await boot(home, { world, config: { limits: { maxCrewPerCaptain: 1 } } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
-		await rejects(
-			h.client.request("thread.start", { captainId: "board", name: "B", task: "b" }),
-			ErrorCode.LimitReached,
-		);
+		h = await boot(home, { world, config: { limits: { maxThreadsPerAgent: 1 } } });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
+		await rejects(h.client.request("thread.start", { agentId: "board", name: "B", task: "b" }), ErrorCode.LimitReached);
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
 		await waitFor(
 			() => h?.supervisor.thread("board-agent").state === "idle" && h.supervisor.thread("board-agent").usage.turns >= 2,
@@ -214,7 +214,7 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.ok(status.usage.costUsd >= 1.5, `cost ${status.usage.costUsd}`);
 		assert.equal(status.usage.inputTokens, status.usage.turns * 10);
 		await h.client.request("thread.archive", { threadId: "board-1" });
-		const again = await h.client.request("thread.start", { captainId: "board", name: "B", task: "b" });
+		const again = await h.client.request("thread.start", { agentId: "board", name: "B", task: "b" });
 		assert.equal(again.thread.id, "board-2");
 	});
 
@@ -222,10 +222,10 @@ describe("supervisor: captains, threads, reports", () => {
 		const world = new FakePiWorld({ respond: () => ({ text: "x", usage: { costUsd: 0.5 } }) });
 		h = await boot(home, {
 			world,
-			plugin: { billing: (t) => (t.role === "crew" ? "subscription" : "api") },
+			plugin: { billing: (t) => (t.role === "thread" ? "subscription" : "api") },
 		});
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		assert.equal(h.supervisor.thread("board-1").usage.subscriptionUsd, 0.5);
@@ -235,28 +235,28 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.ok(status.usage.costUsd >= 1);
 	});
 
-	it("crew.ask sets needs_input and the captain gets the question", async () => {
+	it("thread.ask sets needs_input and the captain gets the question", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		let crew: Awaited<ReturnType<Harness["child"]>> | undefined;
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		let workThread: Awaited<ReturnType<Harness["child"]>> | undefined;
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew" && text === "ask") {
-				await crew?.request("crew.ask", { question: "Which DB?" });
+			if (roleOf(child) === "thread" && text === "ask") {
+				await workThread?.request("thread.ask", { question: "Which DB?" });
 				return "I asked my captain.";
 			}
 			return `ok: ${text.slice(0, 20)}`;
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "warm up" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "warm up" });
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
-		crew = await h.child("crew", "board-1");
-		const report = await crew.request("crew.report", { title: "Findings", body: "All good." });
+		workThread = await h.child("thread", "board-1");
+		const report = await workThread.request("thread.report", { title: "Findings", body: "All good." });
 		assert.ok(existsSync(report.path));
 		assert.ok(readdirSync(join(home, "agents", "board", "drive", "reports")).length === 1);
 		await h.client.request("thread.send", { threadId: "board-1", text: "ask" });
 		const state = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "needs_input");
 		assert.equal(state.needs, "Which DB?");
-		const msg = await h.event("captain.message", (e) => e.source === "report" && e.text.includes("Which DB?"));
+		const msg = await h.event("agent.message", (e) => e.source === "report" && e.text.includes("Which DB?"));
 		assert.match(msg.text, /needs input/);
 		// An answer starts a run and clears the question.
 		await h.client.request("thread.send", { threadId: "board-1", text: "Postgres" });
@@ -266,20 +266,20 @@ describe("supervisor: captains, threads, reports", () => {
 
 	it("archives, unarchives, and deletes captains without deleting thread files", async () => {
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h?.supervisor.thread("board-1").state === "idle");
-		const archived = await h.client.request("captain.archive", { captainId: "board" });
-		assert.equal(archived.captain.state, "archived");
-		await rejects(h.client.request("captain.send", { captainId: "board", text: "x" }), ErrorCode.InvalidState);
-		assert.equal((await h.client.request("captain.list", {})).captains.length, 0);
-		assert.equal((await h.client.request("captain.list", { includeArchived: true })).captains.length, 1);
-		await h.client.request("captain.unarchive", { captainId: "board" });
-		const sent = await h.client.request("captain.send", { captainId: "board", text: "back" });
+		const archived = await h.client.request("agent.archive", { agentId: "board" });
+		assert.equal(archived.agent.state, "archived");
+		await rejects(h.client.request("agent.send", { agentId: "board", text: "x" }), ErrorCode.InvalidState);
+		assert.equal((await h.client.request("agent.list", {})).agents.length, 0);
+		assert.equal((await h.client.request("agent.list", { includeArchived: true })).agents.length, 1);
+		await h.client.request("agent.unarchive", { agentId: "board" });
+		const sent = await h.client.request("agent.send", { agentId: "board", text: "back" });
 		assert.equal(sent.delivery, "started");
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 
-		await h.client.request("captain.delete", { captainId: "board" });
+		await h.client.request("agent.delete", { agentId: "board" });
 		assert.equal(existsSync(join(home, "agents", "board")), false);
 		const deleted = readdirSync(join(home, "deleted"));
 		assert.equal(deleted.length, 1);
@@ -289,9 +289,9 @@ describe("supervisor: captains, threads, reports", () => {
 		assert.equal(threadJson.state, "archived");
 		assert.ok(h.eventsOf("thread.archived").some((e) => e.threadId === "board-1"));
 		assert.equal(h.supervisor.stats().processes, 0);
-		const created = await h.client.request("captain.create", { name: "Board", purpose: "again", firstMessage: "hi" });
-		// The deleted captain's crew directory (worktrees/board/a-1) remains, so its id is not
+		const created = await h.client.request("agent.create", { name: "Board", purpose: "again", firstMessage: "hi" });
+		// The deleted agent's crew directory (worktrees/board/a-1) remains, so its id is not
 		// reused: a new "board" would share worktree paths and helm/board/* branch names with it.
-		assert.equal(created.captain.id, "board-2");
+		assert.equal(created.agent.id, "board-2");
 	});
 });

@@ -1,6 +1,6 @@
 /**
  * helmd plugin: searchable history (docs/design/history.md). Keeps `$HELM_HOME/history.db`, a
- * full-text index of every captain's and crew thread's session file, and answers
+ * full-text index of every agent's and crew thread's session file, and answers
  * `history.search`, `history.read`, `history.stats` and `history.rebuild`.
  *
  * Indexing runs a few seconds after a turn settles, every few minutes, and as a backfill at
@@ -70,18 +70,18 @@ function intParam(value: unknown, name: string, fallback: number, min: number, m
 	return Math.min(value, max);
 }
 
-/** The captains a connection searches: undefined is every captain. */
-function searchScope(ctx: DaemonContext, conn: ConnectionInfo, captainId: unknown): string[] | undefined {
-	if (captainId !== undefined && typeof captainId !== "string") throw invalidParams("captainId must be a string");
-	if (conn.role === "crew") {
-		if (captainId !== undefined && captainId !== conn.captainId)
+/** The agents a connection searches: undefined is every agent. */
+function searchScope(ctx: DaemonContext, conn: ConnectionInfo, agentId: unknown): string[] | undefined {
+	if (agentId !== undefined && typeof agentId !== "string") throw invalidParams("agentId must be a string");
+	if (conn.role === "thread") {
+		if (agentId !== undefined && agentId !== conn.agentId)
 			throw forbidden("a crew thread searches only its own captain's history");
-		return [conn.captainId ?? ""];
+		return [conn.agentId ?? ""];
 	}
-	if (conn.role === "captain" && captainId === undefined) return [conn.captainId ?? ""];
-	if (captainId === undefined || captainId === "all") return undefined;
-	if (!ctx.store.getCaptain(captainId)) throw notFound(`captain ${captainId}`);
-	return [captainId];
+	if (conn.role === "agent" && agentId === undefined) return [conn.agentId ?? ""];
+	if (agentId === undefined || agentId === "all") return undefined;
+	if (!ctx.store.getAgent(agentId)) throw notFound(`captain ${agentId}`);
+	return [agentId];
 }
 
 export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin {
@@ -97,7 +97,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 		try {
 			index = new HistoryIndex(sqlite, {
 				path: ctx.paths.history,
-				captainsDir: ctx.paths.captainsDir,
+				agentsDir: ctx.paths.agentsDir,
 				...(options.sliceBytes === undefined ? {} : { sliceBytes: options.sliceBytes }),
 			});
 		} catch (error) {
@@ -168,7 +168,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 
 		const logCall = (conn: ConnectionInfo, entry: Record<string, unknown>): void => {
 			const line: Record<string, unknown> = { ts: new Date().toISOString(), role: conn.role, ...entry };
-			if (conn.captainId) line.captainId = conn.captainId;
+			if (conn.agentId) line.agentId = conn.agentId;
 			if (conn.threadId) line.threadId = conn.threadId;
 			try {
 				appendFileSync(ctx.paths.historyLog, `${JSON.stringify(line)}\n`);
@@ -184,7 +184,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 			if (p.threadId !== undefined && typeof p.threadId !== "string") throw invalidParams("threadId must be a string");
 			if (p.kinds !== undefined && (!Array.isArray(p.kinds) || !p.kinds.every(isHistoryKind)))
 				throw invalidParams(`kinds must be a list of ${HISTORY_KINDS.join(", ")}`);
-			const captainIds = searchScope(ctx, h.conn, p.captainId);
+			const agentIds = searchScope(ctx, h.conn, p.agentId);
 			const limit = intParam(p.limit, "limit", 10, 1, 50);
 			const perThread = intParam(p.perThread, "perThread", 3, 0, 50);
 			const started = Date.now();
@@ -194,7 +194,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 				limit,
 				perThread: p.threadId ? 0 : perThread,
 			};
-			if (captainIds) query.captainIds = captainIds;
+			if (agentIds) query.agentIds = agentIds;
 			if (p.threadId) query.threadId = p.threadId;
 			if (p.since !== undefined) query.since = parseTime(String(p.since));
 			if (p.until !== undefined) query.until = parseTime(String(p.until));
@@ -207,7 +207,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 			const hits: HistoryHit[] = found.hits.map((hit) => {
 				const out: HistoryHit = {
 					ref: `${hit.threadId}:${hit.entryId}`,
-					captainId: hit.captainId,
+					agentId: hit.agentId,
 					threadId: hit.threadId,
 					kind: hit.kind,
 					time: hit.ts,
@@ -226,7 +226,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 				method: "search",
 				query: p.query,
 				...(p.threadId ? { thread: p.threadId } : {}),
-				scope: captainIds ?? "all",
+				scope: agentIds ?? "all",
 				hits: hits.length,
 				total: found.total,
 				ms: Date.now() - started,
@@ -241,9 +241,9 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 			const after = intParam(p.after, "after", 8, 0, 50);
 			const maxChars = intParam(p.maxChars, "maxChars", 2000, 100, 50_000);
 			const thread = ctx.store.getThread(threadId);
-			const source = thread ? { captainId: thread.captainId, path: thread.sessionFile } : index.sourceOf(threadId);
+			const source = thread ? { agentId: thread.agentId, path: thread.sessionFile } : index.sourceOf(threadId);
 			if (!source) throw notFound(`thread ${threadId}`);
-			if (h.conn.role === "crew" && source.captainId !== h.conn.captainId)
+			if (h.conn.role === "thread" && source.agentId !== h.conn.agentId)
 				throw forbidden("a crew thread reads only its own captain's history");
 			const read = readTranscript(source.path, { around: { entryId, before, after }, maxItemChars: maxChars });
 			if (read.items.length === 0) throw notFound(`entry ${entryId} in ${threadId}`);
@@ -254,7 +254,7 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 				return out;
 			});
 			const result: HistoryReadResult = {
-				captainId: source.captainId,
+				agentId: source.agentId,
 				threadId,
 				items,
 				moreBefore: read.moreBefore === true,

@@ -1,6 +1,6 @@
 /**
  * Recent work: the work log (extraction from events, bounds, torn lines), the summary reply
- * (sources derived by helmd, caps, order), the trigger (after a captain's turn, at most once per
+ * (sources derived by helmd, caps, order), the trigger (after an agent's turn, at most once per
  * interval, on demand), `work.recent` / `work.summarize` roles and ownership, RECENT.md, and the
  * backfill from events.jsonl.
  */
@@ -39,7 +39,7 @@ import {
 	type WorkLogEntry,
 	type WorkSummary,
 } from "../../src/protocol/index.ts";
-import { captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { agentPaths, helmPaths } from "../../src/store/paths.ts";
 import { emptyUsage } from "../../src/store/store.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
@@ -47,11 +47,11 @@ import { boot, type Harness } from "../supervisor/harness.ts";
 const isCode = (code: number) => (e: HelmError) => e.code === code;
 const T = "2026-11-25T10:00:00.000Z";
 
-function crewThread(id: string, task: string): Thread {
+function workThread(id: string, task: string): Thread {
 	return {
 		id,
-		captainId: "board",
-		role: "crew",
+		agentId: "board",
+		role: "thread",
 		name: `Thread ${id}`,
 		task,
 		cwd: "/tmp",
@@ -84,45 +84,45 @@ describe("work log: extraction", () => {
 	});
 
 	it("turns user messages, replies, crew starts, reports, errors and digest changes into entries", () => {
-		const threads = new Map([["board-3", crewThread("board-3", "Goal: fix the flaky checkout test.")]]);
+		const threads = new Map([["board-3", workThread("board-3", "Goal: fix the flaky checkout test.")]]);
 		const x = new WorkLogExtractor((id) => threads.get(id));
 		const all: WorkLogEntry[] = [];
 		const feed = (seq: number, event: Record<string, unknown>) => {
 			const got = x.extract(ev(seq, event));
 			if (got) {
-				assert.equal(got.captainId, "board");
+				assert.equal(got.agentId, "board");
 				all.push(...got.entries);
 			}
 		};
 		feed(1, {
-			type: "captain.message",
-			captainId: "board",
+			type: "agent.message",
+			agentId: "board",
 			messageId: "m1",
 			source: "user",
 			text: "the e2e test fails",
 		});
-		feed(2, { type: "thread.created", captainId: "board", threadId: "board-3", thread: threads.get("board-3") });
+		feed(2, { type: "thread.created", agentId: "board", threadId: "board-3", thread: threads.get("board-3") });
 		feed(3, {
 			type: "thread.reply",
-			captainId: "board",
+			agentId: "board",
 			threadId: "board-3",
-			role: "crew",
+			role: "thread",
 			text: "Fixed, committed 5be21f0.",
 			aborted: false,
 			usage: { ...emptyUsage(), costUsd: 0.9 },
 		});
 		feed(4, {
 			type: "thread.reply",
-			captainId: "board",
+			agentId: "board",
 			threadId: "board-agent",
-			role: "captain",
-			text: "not logged: the captain's reply comes as captain.reply",
+			role: "agent",
+			text: "not logged: the captain's reply comes as agent.reply",
 			aborted: false,
 			usage: emptyUsage(),
 		});
 		feed(5, {
 			type: "digest.changed",
-			captainId: "board",
+			agentId: "board",
 			digest: {
 				headline: "h",
 				needsYou: [{ id: "n1", text: "Merge 5be21f0?", threadId: "board-3" }],
@@ -132,15 +132,15 @@ describe("work log: extraction", () => {
 			},
 		});
 		feed(6, {
-			type: "captain.message",
-			captainId: "board",
+			type: "agent.message",
+			agentId: "board",
 			messageId: "a-1",
 			source: "user",
 			text: 'Answer to ⚑ n1 "Merge 5be21f0?": yes',
 		});
 		feed(7, {
 			type: "digest.changed",
-			captainId: "board",
+			agentId: "board",
 			digest: {
 				headline: "h",
 				needsYou: [],
@@ -151,14 +151,14 @@ describe("work log: extraction", () => {
 			resolved: [{ itemId: "n1", text: "Merge 5be21f0?", outcome: "resolved", answer: { text: "yes" } }],
 		});
 		feed(8, {
-			type: "captain.reply",
-			captainId: "board",
+			type: "agent.reply",
+			agentId: "board",
 			threadId: "board-agent",
 			text: "Merged as 77aa001.",
 			inReplyTo: "a-1",
 		});
-		feed(9, { type: "thread.state", captainId: "board", threadId: "board-3", state: "error", prev: "running" });
-		feed(10, { type: "thread.archived", captainId: "board", threadId: "board-3", thread: threads.get("board-3") });
+		feed(9, { type: "thread.state", agentId: "board", threadId: "board-3", state: "error", prev: "running" });
+		feed(10, { type: "thread.archived", agentId: "board", threadId: "board-3", thread: threads.get("board-3") });
 		feed(11, { type: "dev.reload", phase: "done" });
 
 		assert.deepEqual(
@@ -199,19 +199,19 @@ describe("work log: extraction", () => {
 			updatedAt: T,
 		});
 		x.seedDigest("board", digest("1"));
-		assert.equal(x.extract(ev(1, { type: "digest.changed", captainId: "board", digest: digest("2") })), undefined);
+		assert.equal(x.extract(ev(1, { type: "digest.changed", agentId: "board", digest: digest("2") })), undefined);
 	});
 
 	it("logs a done task's outcome once, as a done entry; not seeded ones or unfinished tasks", () => {
 		const x = new WorkLogExtractor(() => undefined);
 		const task = (id: string, status: string, outcome?: string) => ({
 			id,
-			captainId: "board",
+			agentId: "board",
 			title: `Task ${id}`,
 			brief: "b",
 			status,
 			blockedBy: [],
-			createdBy: "captain",
+			createdBy: "agent",
 			createdAt: T,
 			updatedAt: T,
 			startedAt: T,
@@ -219,7 +219,7 @@ describe("work log: extraction", () => {
 		});
 		// SAFETY: the extractor reads id, status, title, outcome and startedAt.
 		x.seedTasks([task("board-1", "done", "Old outcome")] as never);
-		const changed = (seq: number, tasks: unknown[]) => ev(seq, { type: "task.changed", captainId: "board", tasks });
+		const changed = (seq: number, tasks: unknown[]) => ev(seq, { type: "task.changed", agentId: "board", tasks });
 		assert.equal(x.extract(changed(1, [task("board-1", "done", "Old outcome")])), undefined, "seeded");
 		assert.equal(x.extract(changed(2, [task("board-2", "active")])), undefined, "not done");
 		assert.equal(x.extract(changed(3, [task("board-2", "done")])), undefined, "no outcome yet");
@@ -256,7 +256,7 @@ describe("work log: storage and bounds", () => {
 			log.all().map((e) => e.seq),
 			[1, 2],
 		);
-		appendFileSync(captainPaths(paths, "board").workLog, '{"id":"e3","seq":3,"ti');
+		appendFileSync(agentPaths(paths, "board").workLog, '{"id":"e3","seq":3,"ti');
 		const reread = new WorkLog(paths, "board", { max: 5 });
 		assert.deepEqual(
 			reread.all().map((e) => e.seq),
@@ -377,7 +377,7 @@ describe("work summary: the model's reply", () => {
 			entry(5, "ask", "how does rounding work?", { messageId: "m2" }),
 		].map((e) => [e.id, e]),
 	);
-	const options = { captainId: "board", maxEntries: 12, log, throughSeq: 5, now: "2026-11-26T00:00:00.000Z" };
+	const options = { agentId: "board", maxEntries: 12, log, throughSeq: 5, now: "2026-11-26T00:00:00.000Z" };
 
 	it("derives every source from the cited log ids, ignores unknown ids, caps text and orders newest first", () => {
 		const reply = JSON.stringify({
@@ -567,8 +567,8 @@ describe("work.recent / work.summarize in helmd", () => {
 				}),
 			],
 		});
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
-		await h.event("captain.reply");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
+		await h.event("agent.reply");
 		return h;
 	}
 
@@ -577,42 +577,42 @@ describe("work.recent / work.summarize in helmd", () => {
 		await waitFor(() => calls.length === 1);
 		await work!.idle("board");
 		const changed = await h.event("work.changed");
-		assert.equal(changed.captainId, "board");
+		assert.equal(changed.agentId, "board");
 		assert.equal(calls[0]?.model, "anthropic/claude-haiku-5-5", "recentWork.model defaults to compaction.model");
 		assert.match(calls[0]?.prompt ?? "", /ask: fix the e2e test/);
 		assert.ok(
-			calls[0]?.sessionFile?.startsWith(captainPaths(h.ctx.paths, "board").workSessions),
+			calls[0]?.sessionFile?.startsWith(agentPaths(h.ctx.paths, "board").workSessions),
 			"the call's session is kept where the usage ledger reads it",
 		);
 
-		const recent = await h.client.request("work.recent", { captainId: "board", context: true });
+		const recent = await h.client.request("work.recent", { agentId: "board", context: true });
 		assert.equal(recent.pending, 0);
 		assert.equal(recent.summary?.entries[0]?.title, "Work 1");
 		assert.equal(recent.summary?.lastCostUsd, 0.004);
 		assert.equal(recent.summary?.entries[0]?.context?.asks[0]?.text, "fix the e2e test");
 		assert.ok(recent.summary?.entries[0]?.sources.messageIds.length);
-		const md = readFileSync(captainPaths(h.daemon.paths, "board").recentMd, "utf8");
+		const md = readFileSync(agentPaths(h.daemon.paths, "board").recentMd, "utf8");
 		assert.match(md, /^# Recent work: Board/);
 		assert.match(md, /Shipped work 1\./);
 		assert.match(md, /### Work 1/);
 
 		// A second turn inside the interval: logged, not summarised yet.
-		await h.client.request("captain.send", { captainId: "board", text: "and the cart test" });
-		await waitFor(() => h.eventsOf("captain.reply").length === 2);
-		const waiting = await h.client.request("work.recent", { captainId: "board" });
+		await h.client.request("agent.send", { agentId: "board", text: "and the cart test" });
+		await waitFor(() => h.eventsOf("agent.reply").length === 2);
+		const waiting = await h.client.request("work.recent", { agentId: "board" });
 		assert.ok(waiting.pending > 0);
 		assert.equal(calls.length, 1);
 		await assert.rejects(h.client.request("work.summarize", {}), isCode(ErrorCode.InvalidParams));
 		// On demand runs now.
-		const forced = await h.client.request("work.summarize", { captainId: "board" });
+		const forced = await h.client.request("work.summarize", { agentId: "board" });
 		assert.equal(forced.started, true);
 		await waitFor(() => calls.length === 2);
 		await work!.idle("board");
 		assert.match(calls[1]?.prompt ?? "", /"title": "Work 1"/, "the model sees the current summary");
 		assert.doesNotMatch(calls[1]?.prompt ?? "", /ask: fix the e2e test/, "and only the new log entries");
-		const nothing = await h.client.request("work.summarize", { captainId: "board" });
+		const nothing = await h.client.request("work.summarize", { agentId: "board" });
 		assert.deepEqual(nothing, { started: false, reason: "nothing new since the last summary" });
-		assert.ok(existsSync(captainPaths(h.daemon.paths, "board").workSummary));
+		assert.ok(existsSync(agentPaths(h.daemon.paths, "board").workSummary));
 	});
 
 	it("offline: a summary that fails on the network leaves no error and runs again when the network is back", async () => {
@@ -632,53 +632,53 @@ describe("work.recent / work.summarize in helmd", () => {
 			},
 		});
 		const board = h;
-		await board.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
+		await board.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "fix the e2e test" });
 		await board.event("network.changed", (e) => e.network.state === "offline");
 		await work!.idle("board");
-		const failed = await board.client.request("work.recent", { captainId: "board" });
+		const failed = await board.client.request("work.recent", { agentId: "board" });
 		assert.equal(failed.lastError, undefined, "no error for the app");
 		assert.equal(calls.length, 0);
 		up = true;
 		await waitFor(() => calls.length === 1, 2000);
 		await board.event("work.changed");
-		const ok = await board.client.request("work.recent", { captainId: "board" });
+		const ok = await board.client.request("work.recent", { agentId: "board" });
 		assert.equal(ok.summary?.entries[0]?.title, "Work 1");
 	});
 
 	it("lets the user's clients and the captain itself read, not other captains or crew", async () => {
-		assert.deepEqual([...METHOD_ROLES["work.recent"]].sort(), ["captain", "cli", "dispatch"]);
-		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["captain", "cli", "dispatch"]);
+		assert.deepEqual([...METHOD_ROLES["work.recent"]].sort(), ["agent", "cli", "dispatch"]);
+		assert.deepEqual([...METHOD_ROLES["work.summarize"]].sort(), ["agent", "cli", "dispatch"]);
 		const h = await bootBoard();
-		await h.client.request("captain.create", { name: "Docs", purpose: "p" });
-		const board = await h.child("captain", "board-agent");
+		await h.client.request("agent.create", { name: "Docs", purpose: "p" });
+		const board = await h.child("agent", "board-agent");
 		const mine = await board.request("work.recent", {});
 		assert.equal(typeof mine.pending, "number");
-		await assert.rejects(board.request("work.recent", { captainId: "docs" }), isCode(ErrorCode.Forbidden));
-		await assert.rejects(board.request("work.summarize", { captainId: "docs" }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(board.request("work.recent", { agentId: "docs" }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(board.request("work.summarize", { agentId: "docs" }), isCode(ErrorCode.Forbidden));
 		const { thread } = await h.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Dig",
 			task: "dig",
 			worktree: false,
 		});
-		const crew = await h.child("crew", thread.id);
-		await assert.rejects(crew.request("work.recent", { captainId: "board" }), isCode(ErrorCode.Forbidden));
-		await assert.rejects(h.client.request("work.recent", { captainId: "nope" }), isCode(ErrorCode.NotFound));
+		const workThread = await h.child("thread", thread.id);
+		await assert.rejects(workThread.request("work.recent", { agentId: "board" }), isCode(ErrorCode.Forbidden));
+		await assert.rejects(h.client.request("work.recent", { agentId: "nope" }), isCode(ErrorCode.NotFound));
 		await assert.rejects(h.client.request("work.recent", {}), isCode(ErrorCode.InvalidParams));
 	});
 
 	it("backfills a captain without a log from events.jsonl on start", async () => {
 		let first = await bootBoard();
 		await first.client.request("thread.start", {
-			captainId: "board",
+			agentId: "board",
 			name: "Dig",
 			task: "Goal: dig into it",
 			worktree: false,
 		});
-		await waitFor(() => first.eventsOf("thread.reply").some((e) => e.role === "crew"));
+		await waitFor(() => first.eventsOf("thread.reply").some((e) => e.role === "thread"));
 		await first.close();
 		h = undefined;
-		const paths = captainPaths(helmPaths(home), "board");
+		const paths = agentPaths(helmPaths(home), "board");
 		writeFileSync(paths.workLog, "");
 		const { rmSync } = await import("node:fs");
 		rmSync(paths.workLog);
@@ -692,13 +692,13 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.deepEqual([...new Set(log.map((e) => e.kind))].sort(), ["ask", "crew_report", "crew_start", "reply"].sort());
 		assert.equal(log.find((e) => e.kind === "crew_start")?.text, "Goal: dig into it");
 		// Reading a backlog that was never summarised starts the first summary (unless a turn of the
-		// restarted captain already did).
+		// restarted agent already did).
 		const before = calls.length;
-		const recent = await first.client.request("work.recent", { captainId: "board" });
+		const recent = await first.client.request("work.recent", { agentId: "board" });
 		assert.ok(recent.running || recent.summary || recent.pending > 0, JSON.stringify(recent));
 		await waitFor(() => calls.length > before || recent.summary);
 		await work!.idle("board");
-		const after = await first.client.request("work.recent", { captainId: "board" });
+		const after = await first.client.request("work.recent", { agentId: "board" });
 		assert.ok(after.summary);
 		assert.match(calls.at(-1)?.prompt ?? "", /crew_start \(board-\d+ "Dig"\): Goal: dig into it/);
 	});
@@ -709,7 +709,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		await work!.idle("board");
 		await first.close();
 		h = undefined;
-		const paths = captainPaths(helmPaths(home), "board");
+		const paths = agentPaths(helmPaths(home), "board");
 		const old = JSON.parse(readFileSync(paths.workSummary, "utf8")) as WorkSummary;
 		delete old.recap;
 		writeFileSync(paths.workSummary, JSON.stringify(old));
@@ -719,15 +719,15 @@ describe("work.recent / work.summarize in helmd", () => {
 			plugins: [workPlugin({ runner: fakeRunner, now: () => clock, onReady: (w) => (work = w) })],
 		});
 		// Reading it starts the run (outside the interval), with no new log entries.
-		const read = await h.client.request("work.recent", { captainId: "board" });
+		const read = await h.client.request("work.recent", { agentId: "board" });
 		assert.equal(read.pending, 0);
 		await waitFor(() => calls.length === 2);
 		await work!.idle("board");
 		assert.match(calls[1]?.prompt ?? "", /\(none: keep the entries and write the recap\)/);
-		const after = await h.client.request("work.recent", { captainId: "board" });
+		const after = await h.client.request("work.recent", { agentId: "board" });
 		assert.equal(after.summary?.recap, "Shipped work 2.");
 		assert.equal(after.summary?.throughSeq, old.throughSeq);
-		const again = await h.client.request("work.summarize", { captainId: "board" });
+		const again = await h.client.request("work.summarize", { agentId: "board" });
 		assert.deepEqual(again, { started: false, reason: "nothing new since the last summary" });
 	});
 
@@ -742,16 +742,16 @@ describe("work.recent / work.summarize in helmd", () => {
 			stderr: () => undefined,
 			readStdin: async () => "",
 		};
-		assert.equal(await runCli(["captain", "recent", "board", "--context"], io), 0);
+		assert.equal(await runCli(["agent", "recent", "board", "--context"], io), 0);
 		const text = out.join("");
 		assert.match(text, /^# Recent work: Board\n/);
 		assert.match(text, /Shipped work 1\./);
 		assert.match(text, /### Work 1 \(done, /);
 		assert.match(text, /> Asked \([0-9-]+\): fix the e2e test/);
 		out.length = 0;
-		assert.equal(await runCli(["captain", "recent", "board", "--update", "--json"], io), 0);
+		assert.equal(await runCli(["agent", "recent", "board", "--update", "--json"], io), 0);
 		assert.equal(JSON.parse(out.join("")).summary.entries[0].title, "Work 1");
-		await assert.rejects(runCli(["captain", "recent"], io), /usage: helm captain recent/);
+		await assert.rejects(runCli(["agent", "recent"], io), /usage: helm captain recent/);
 		void h;
 	});
 
@@ -760,12 +760,12 @@ describe("work.recent / work.summarize in helmd", () => {
 			config: { recentWork: { enabled: false } },
 			plugins: [workPlugin({ runner: fakeRunner, onReady: (w) => (work = w) })],
 		});
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		await h.event("captain.reply");
-		const r = await h.client.request("work.summarize", { captainId: "board" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.event("agent.reply");
+		const r = await h.client.request("work.summarize", { agentId: "board" });
 		assert.deepEqual(r, { started: false, reason: "recentWork.enabled is false" });
 		assert.equal(calls.length, 0);
-		const summary: WorkSummary | undefined = (await h.client.request("work.recent", { captainId: "board" })).summary;
+		const summary: WorkSummary | undefined = (await h.client.request("work.recent", { agentId: "board" })).summary;
 		assert.equal(summary, undefined);
 	});
 });

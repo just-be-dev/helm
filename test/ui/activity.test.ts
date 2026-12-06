@@ -21,12 +21,12 @@ const NOW = Date.parse("2026-03-01T12:00:00.000Z");
 const ago = (sec: number) => new Date(NOW - sec * 1000).toISOString();
 
 function act(threadId: string, patch: Partial<ThreadActivity> = {}): ThreadActivity {
-	const captain = threadId.endsWith("-agent");
+	const agent = threadId.endsWith("-agent");
 	return {
 		threadId,
-		captainId: threadId.split("-")[0]!,
-		role: captain ? "captain" : "crew",
-		name: captain ? "Board" : "Fix login",
+		agentId: threadId.split("-")[0]!,
+		role: agent ? "agent" : "thread",
+		name: agent ? "Board" : "Fix login",
 		state: "running",
 		runStartedAt: ago(130),
 		doing: "thinking",

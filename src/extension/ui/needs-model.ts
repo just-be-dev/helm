@@ -1,25 +1,25 @@
 /**
  * Needs-you items as Dispatch shows them: the list `/needs` opens (open items first, then the
- * ones the user answered and the captain has not resolved yet), and the lines of one item in
- * context. Pure functions of the captains' digests, so the overlay and the text fallback (RPC
+ * ones the user answered and the agent has not resolved yet), and the lines of one item in
+ * context. Pure functions of the agents' digests, so the overlay and the text fallback (RPC
  * hosts) share them and tests drive them without a terminal.
  */
 
-import type { CaptainDigest, DigestItem } from "../../protocol/model.ts";
-import { captainThreadId } from "../../store/store.ts";
+import type { AgentDigest, DigestItem } from "../../protocol/model.ts";
+import { agentThreadId } from "../../store/store.ts";
 import { agoIso, oneLine } from "./text.ts";
 
 /** Shortcut that opens `/needs` in the TUI. Shown in hints; registered by the ui module. */
 export const NEEDS_SHORTCUT = "alt+n";
 
 export interface NeedEntry {
-	captainId: string;
-	captainName: string;
+	agentId: string;
+	agentName: string;
 	alias?: string;
 	item: DigestItem;
 }
 
-/** Whether the user answered the item (it waits for its captain to resolve it). */
+/** Whether the user answered the item (it waits for its agent to resolve it). */
 export function isAnswered(item: DigestItem): boolean {
 	return item.answer !== undefined;
 }
@@ -30,14 +30,14 @@ function askedMs(item: DigestItem): number {
 }
 
 /**
- * Every needs-you item across captains: unanswered first (oldest question first: it has waited
+ * Every needs-you item across agents: unanswered first (oldest question first: it has waited
  * longest), then answered ones (newest answer first).
  */
-export function needEntries(captains: CaptainDigest[]): NeedEntry[] {
+export function needEntries(agents: AgentDigest[]): NeedEntry[] {
 	const out: NeedEntry[] = [];
-	for (const c of captains) {
+	for (const c of agents) {
 		for (const item of c.digest?.needsYou ?? []) {
-			const entry: NeedEntry = { captainId: c.captainId, captainName: oneLine(c.name) || c.captainId, item };
+			const entry: NeedEntry = { agentId: c.agentId, agentName: oneLine(c.name) || c.agentId, item };
 			if (c.alias) entry.alias = c.alias;
 			out.push(entry);
 		}
@@ -59,7 +59,7 @@ export function answerText(item: DigestItem): string {
 	return a.option ?? text;
 }
 
-/** Short state of an item: its age when open, "answered" when it waits for the captain. */
+/** Short state of an item: its age when open, "answered" when it waits for the agent. */
 export function needState(item: DigestItem, nowMs: number): { text: string; tone: "warning" | "success" | "muted" } {
 	if (item.answer) return { text: "answered", tone: "success" };
 	const age = agoIso(item.askedAt, nowMs);
@@ -67,16 +67,16 @@ export function needState(item: DigestItem, nowMs: number): { text: string; tone
 }
 
 export interface NeedChoice {
-	kind: "option" | "write" | "thread" | "captain";
+	kind: "option" | "write" | "thread" | "agent";
 	label: string;
 	description?: string;
-	/** For options: the label sent to helmd. For thread/captain: the thread id to show. */
+	/** For options: the label sent to helmd. For thread/agent: the thread id to show. */
 	value?: string;
 }
 
 /**
  * What the user can do with one item, in order: pick an option, write an answer (unless the
- * captain allows only its options), show the linked thread, show the captain's thread.
+ * agent allows only its options), show the linked thread, show the agent's thread.
  */
 export function needChoices(entry: NeedEntry): NeedChoice[] {
 	const item = entry.item;
@@ -93,7 +93,7 @@ export function needChoices(entry: NeedEntry): NeedChoice[] {
 		});
 	}
 	if (item.threadId) out.push({ kind: "thread", label: `Show thread ${item.threadId}`, value: item.threadId });
-	out.push({ kind: "captain", label: `Show ${entry.captainName}'s thread`, value: captainThreadId(entry.captainId) });
+	out.push({ kind: "agent", label: `Show ${entry.agentName}'s thread`, value: agentThreadId(entry.agentId) });
 	return out;
 }
 
@@ -102,7 +102,7 @@ export function needContextLines(entry: NeedEntry, nowMs: number): string[] {
 	const item = entry.item;
 	const asked = agoIso(item.askedAt, nowMs);
 	const lines = [
-		`⚑ ${entry.captainName}${entry.alias ? ` (@${entry.alias})` : ""} needs you${asked ? ` · asked ${asked === "now" ? "just now" : `${asked} ago`}` : ""} · ${item.id}`,
+		`⚑ ${entry.agentName}${entry.alias ? ` (@${entry.alias})` : ""} needs you${asked ? ` · asked ${asked === "now" ? "just now" : `${asked} ago`}` : ""} · ${item.id}`,
 		item.text,
 	];
 	const refs = [item.threadId ? `thread ${item.threadId}` : "", item.link ?? ""].filter(Boolean);
@@ -110,7 +110,7 @@ export function needContextLines(entry: NeedEntry, nowMs: number): string[] {
 	if (item.answer) {
 		const when = agoIso(item.answer.answeredAt, nowMs);
 		lines.push(
-			`✓ You answered${when ? ` ${when === "now" ? "just now" : `${when} ago`}` : ""}: ${answerText(item)} · waiting for ${entry.captainName} to resolve it`,
+			`✓ You answered${when ? ` ${when === "now" ? "just now" : `${when} ago`}` : ""}: ${answerText(item)} · waiting for ${entry.agentName} to resolve it`,
 		);
 	}
 	return lines;

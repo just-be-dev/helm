@@ -1,30 +1,30 @@
 /**
- * A captain's settings as the user changes them (`/captain set` in Dispatch, `helm captain set`
+ * An agent's settings as the user changes them (`/agent set` in Dispatch, `helm agent set`
  * in a shell): its own model and thinking level, the model behind each crew kind, its crew
- * limit, and its profile. Both turn the same options into a `captain.update` patch and print the same summary.
+ * limit, and its profile. Both turn the same options into a `agent.update` patch and print the same summary.
  */
 
 import * as Schema from "effect/Schema";
 import { PROFILE_ID_PATTERN } from "./profiles.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
-import { type CrewModelChoice, parseAllowSpec } from "./crew-models.ts";
-import type { CaptainUpdateParams } from "./methods.ts";
-import { type Captain, CREW_KINDS, type CrewKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
+import { type ThreadModelChoice, parseAllowSpec } from "./thread-models.ts";
+import type { AgentUpdateParams } from "./methods.ts";
+import { type Agent, THREAD_KINDS, type ThreadKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
-/** The thinking level a captain without its own runs at (helmd's default). */
-export const DEFAULT_CAPTAIN_THINKING: ThinkingLevel = "medium";
+/** The thinking level an agent without its own runs at (helmd's default). */
+export const DEFAULT_AGENT_THINKING: ThinkingLevel = "medium";
 
-export const CaptainSettingsInput = MutableStruct({
-	/** The captain's own model, "provider/id". */
+export const AgentSettingsInput = MutableStruct({
+	/** The agent's own model, "provider/id". */
 	model: Schema.optionalKey(Schema.String),
 	thinking: Schema.optionalKey(Schema.String),
 	/** Crew models by kind, "provider/id". */
 	coding: Schema.optionalKey(Schema.String),
 	simple: Schema.optionalKey(Schema.String),
 	trivial: Schema.optionalKey(Schema.String),
-	/** A whole number ≥ 1, or "default" to follow `limits.maxCrewPerCaptain`. */
-	maxCrew: Schema.optionalKey(Schema.String),
+	/** A whole number ≥ 1, or "default" to follow `limits.maxThreadsPerAgent`. */
+	maxThreads: Schema.optionalKey(Schema.String),
 	/** Profile id (`helm profile list`); callers resolve a name to the id first. */
 	profile: Schema.optionalKey(Schema.String),
 	/** Add to the crew model allowlist: "provider/id[:maxThinking]", comma-separated. */
@@ -33,18 +33,18 @@ export const CaptainSettingsInput = MutableStruct({
 	disallow: Schema.optionalKey(Schema.String),
 	/** Replace the allowlist ("provider/id[:maxThinking]", comma-separated), or "default" for config's list. */
 	allowed: Schema.optionalKey(Schema.String),
-}).annotate({ identifier: "CaptainSettingsInput" });
-export interface CaptainSettingsInput extends Schema.Schema.Type<typeof CaptainSettingsInput> {}
+}).annotate({ identifier: "AgentSettingsInput" });
+export interface AgentSettingsInput extends Schema.Schema.Type<typeof AgentSettingsInput> {}
 
-export const CAPTAIN_SETTINGS_USAGE =
+export const AGENT_SETTINGS_USAGE =
 	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
-/** The patch for `captain.update`, and every model it names (to check before sending). Throws on bad input. */
-export function captainSettingsPatch(input: CaptainSettingsInput): {
-	patch: CaptainUpdateParams["patch"];
+/** The patch for `agent.update`, and every model it names (to check before sending). Throws on bad input. */
+export function agentSettingsPatch(input: AgentSettingsInput): {
+	patch: AgentUpdateParams["patch"];
 	models: string[];
 } {
-	const patch: CaptainUpdateParams["patch"] = {};
+	const patch: AgentUpdateParams["patch"] = {};
 	const models: string[] = [];
 	const model = (value: string, what: string) => {
 		const ref = parseModelRef(value.trim());
@@ -58,20 +58,20 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 		if (!THINKING_LEVELS.includes(level)) throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		patch.thinking = level;
 	}
-	const crew: Partial<Record<CrewKind, ReturnType<typeof model>>> = {};
-	for (const kind of CREW_KINDS) {
+	const workThread: Partial<Record<ThreadKind, ReturnType<typeof model>>> = {};
+	for (const kind of THREAD_KINDS) {
 		const value = input[kind];
-		if (value !== undefined) crew[kind] = model(value, `--${kind}`);
+		if (value !== undefined) workThread[kind] = model(value, `--${kind}`);
 	}
-	if (Object.keys(crew).length > 0) patch.crewModels = crew;
-	if (input.maxCrew !== undefined) {
-		const value = input.maxCrew.trim().toLowerCase();
+	if (Object.keys(workThread).length > 0) patch.threadModels = workThread;
+	if (input.maxThreads !== undefined) {
+		const value = input.maxThreads.trim().toLowerCase();
 		if (value === "default") patch.limits = null;
 		else {
 			const n = Number(value);
 			if (!Number.isInteger(n) || n < 1)
 				throw new Error('--max-crew must be a whole number of at least 1, or "default"');
-			patch.limits = { maxCrew: n };
+			patch.limits = { maxThreads: n };
 		}
 	}
 	if (input.profile !== undefined) {
@@ -79,7 +79,7 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 		if (!PROFILE_ID_PATTERN.test(profile)) throw new Error("--profile must be a profile id (helm profile list)");
 		patch.profile = profile;
 	}
-	const specs = (value: string, flag: string): CrewModelChoice[] =>
+	const specs = (value: string, flag: string): ThreadModelChoice[] =>
 		value
 			.split(",")
 			.map((v) => v.trim())
@@ -94,15 +94,15 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 		if (input.allowed.trim().toLowerCase() === "default") {
 			if (input.allow !== undefined || input.disallow !== undefined)
 				throw new Error("--allowed default cannot be combined with --allow or --disallow");
-			patch.crewAllowed = null;
+			patch.threadAllowed = null;
 		} else {
-			patch.crewAllowed = specs(input.allowed, "--allowed");
-			if (patch.crewAllowed.length === 0) throw new Error('--allowed needs at least one model, or "default"');
+			patch.threadAllowed = specs(input.allowed, "--allowed");
+			if (patch.threadAllowed.length === 0) throw new Error('--allowed needs at least one model, or "default"');
 		}
 	}
-	if (input.allow !== undefined) patch.crewAllowedAdd = specs(input.allow, "--allow");
+	if (input.allow !== undefined) patch.threadAllowedAdd = specs(input.allow, "--allow");
 	if (input.disallow !== undefined) {
-		patch.crewAllowedRemove = input.disallow
+		patch.threadAllowedRemove = input.disallow
 			.split(",")
 			.map((v) => v.trim())
 			.filter(Boolean)
@@ -112,22 +112,22 @@ export function captainSettingsPatch(input: CaptainSettingsInput): {
 				return ref;
 			});
 	}
-	if (Object.keys(patch).length === 0) throw new Error(`nothing to change; give one of ${CAPTAIN_SETTINGS_USAGE}`);
+	if (Object.keys(patch).length === 0) throw new Error(`nothing to change; give one of ${AGENT_SETTINGS_USAGE}`);
 	return { patch, models };
 }
 
-/** One line per setting, for `/captain show`, `/captain set` and `helm captain set`. */
-export function describeCaptainSettings(captain: Captain, defaultMaxCrew?: number): string[] {
-	const max = captain.limits?.maxCrew;
-	let maxText = defaultMaxCrew !== undefined ? `${defaultMaxCrew} (default)` : "default";
+/** One line per setting, for `/agent show`, `/agent set` and `helm agent set`. */
+export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number): string[] {
+	const max = agent.limits?.maxThreads;
+	let maxText = defaultMaxThreads !== undefined ? `${defaultMaxThreads} (default)` : "default";
 	if (max !== undefined) maxText = String(max);
 	return [
-		`model:    ${formatModelRef(captain.model)} · thinking ${captain.thinking ?? DEFAULT_CAPTAIN_THINKING}`,
-		`crew:     coding ${formatModelRef(captain.crewModels.coding)} · simple ${formatModelRef(captain.crewModels.simple)} · trivial ${formatModelRef(captain.crewModels.trivial)}`,
-		`allowed:  ${captain.crewAllowed ? captain.crewAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the crew models)" : "config's models.crewAllowed (default)"}, plus the crew models`,
+		`model:    ${formatModelRef(agent.model)} · thinking ${agent.thinking ?? DEFAULT_AGENT_THINKING}`,
+		`crew:     coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
+		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the crew models)" : "config's models.threadAllowed (default)"}, plus the crew models`,
 		`max crew: ${maxText}`,
-		...(captain.profile !== undefined
-			? [`profile:  ${captain.profile}${captain.profileChoice ? ` (${captain.profileChoice.reason})` : ""}`]
+		...(agent.profile !== undefined
+			? [`profile:  ${agent.profile}${agent.profileChoice ? ` (${agent.profileChoice.reason})` : ""}`]
 			: []),
 	];
 }

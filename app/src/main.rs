@@ -1,7 +1,7 @@
 //! The Helm app: a native window for Helm, built with Rune (docs/DESIGN.md "The Helm app").
 //!
 //! It talks to helmd over its socket: the Dispatch chat through the Dispatch host (`dispatch.*`), and
-//! captains, threads and digests through the ordinary methods. Routing stays in helmd.
+//! agents, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):
 //! `helm-app --scene dispatch --snap dispatch.png`; `helm-app --list-scenes` lists the scenes.
@@ -10,12 +10,12 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod agent_settings;
 mod allowance;
 mod annotate;
 mod archive;
 mod artifacts;
 mod attach;
-mod captain_settings;
 mod client;
 mod command;
 mod costs;
@@ -118,7 +118,7 @@ fn comment_menu_item() -> Option<MenuItem<App>> {
     Some(MenuItem::new("Comment", |s: &mut App, tx| s.comment_start(tx)).id("comment").menu("Edit").key_equivalent(key))
 }
 
-/// View › Annotate UI (⇧⌘A): mark parts of Helm's UI and send them to the Helm captain
+/// View › Annotate UI (⇧⌘A): mark parts of Helm's UI and send them to the Helm agent
 /// (`markup.rs`). `keys_first`, as Reload, so `on_key` sees the chord first.
 fn markup_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+shift+a".parse().ok()?;
@@ -201,19 +201,19 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("needs", sample::needs),
     scene("needs-plan", sample::needs_plan),
     scene("needs-context", sample::needs_context),
-    scene("needs-context-captain", sample::needs_context_captain),
+    scene("needs-context-agent", sample::needs_context_agent),
     scene("needs-conversation", sample::needs_conversation),
     scene("sent", sample::sent),
     scene("cards", sample::cards).size(1180, 1000),
     scene("commands", sample::commands),
     scene("proposed", sample::proposed).size(1180, 1000),
     scene("proposed-panel", sample::proposed_panel),
-    scene("proposed-captain", sample::proposed_captain),
+    scene("proposed-agent", sample::proposed_agent),
     scene("inline-running", sample::inline_running),
     scene("inline-password", sample::inline_password),
     scene("inline-fullscreen", sample::inline_fullscreen),
     scene("inline-ended", sample::inline_ended),
-    scene("captain", sample::captain),
+    scene("agent", sample::agent),
     scene("restart", sample::restart),
     scene("recent", sample::recent),
     scene("tasks", sample::tasks),
@@ -222,15 +222,15 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("dialog", sample::dialog),
     scene("offline", sample::offline),
     scene("no-network", sample::no_network),
-    scene("no-network-captain", sample::no_network_captain),
+    scene("no-network-agent", sample::no_network_agent),
     scene("no-network-checking", sample::no_network_checking),
     scene("no-network-retried", sample::no_network_retried),
     scene("settings", sample::settings),
     scene("profiles", sample::profiles),
-    scene("captain-settings", sample::captain_settings),
-    scene("captain-model-picker", sample::captain_model_picker),
-    scene("captain-rename", sample::captain_rename),
-    scene("captain-archive", sample::captain_archive),
+    scene("agent-settings", sample::agent_settings),
+    scene("agent-model-picker", sample::agent_model_picker),
+    scene("agent-rename", sample::agent_rename),
+    scene("agent-archive", sample::agent_archive),
     scene("settings-archived", sample::settings_archived),
     scene("profiles-sub", sample::profiles_sub),
     scene("profiles-key", sample::profiles_key),
@@ -241,10 +241,10 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("split", sample::split),
     scene("viewer", sample::viewer),
     scene("thread", sample::thread),
-    scene("thread-captain", sample::thread_captain),
+    scene("thread-agent", sample::thread_agent),
     scene("long", sample::long),
     scene("long-modals", sample::long_modals),
-    scene("long-captain", sample::long_captain),
+    scene("long-agent", sample::long_agent),
     scene("long-recent", sample::long_recent),
     scene("long-profiles", sample::long_profiles),
     scene("long-costs", sample::long_costs).size(1180, 1500),

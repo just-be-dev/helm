@@ -1,5 +1,5 @@
 /**
- * The Helm state block a captain's compaction summary ends with: its open crew threads, open
+ * The Helm state block an agent's compaction summary ends with: its open crew threads, open
  * needs-you items and in-progress digest lines, read from helmd when the summary is applied. It is
  * deterministic (not written by the summary model), so a compaction cannot lose a thread or a
  * question to the user.
@@ -25,10 +25,10 @@ export interface StateBlockInput {
 
 export function formatStateBlock(input: StateBlockInput): string {
 	const lines = [`## Helm state (read from helmd at ${input.at}; current, unlike the summary above)`, ""];
-	const crew = input.threads.filter((t) => t.role === "crew" && t.state !== "archived");
+	const workThread = input.threads.filter((t) => t.role === "thread" && t.state !== "archived");
 	lines.push("### Crew threads (not archived)");
-	if (crew.length === 0) lines.push("- none");
-	for (const t of crew) {
+	if (workThread.length === 0) lines.push("- none");
+	for (const t of workThread) {
 		let line = `- ${t.id} "${clip(t.name)}": ${t.state}`;
 		if (t.state === "needs_input" && t.needs) line += `, asks: ${clip(t.needs)}`;
 		if (t.state === "error" && t.error) line += `, error: ${clip(t.error)}`;
@@ -58,12 +58,12 @@ export function formatStateBlock(input: StateBlockInput): string {
 }
 
 /** Read the state from helmd and format it. */
-export async function fetchStateBlock(client: HelmClient, captainId: string, now = new Date()): Promise<string> {
+export async function fetchStateBlock(client: HelmClient, agentId: string, now = new Date()): Promise<string> {
 	const [threads, digest] = await Promise.all([
-		client.request("thread.list", { captainId, role: "crew" }),
-		client.request("digest.get", { captainId }),
+		client.request("thread.list", { agentId, role: "thread" }),
+		client.request("digest.get", { agentId }),
 	]);
-	const mine = digest.captains.find((c) => c.captainId === captainId)?.digest;
+	const mine = digest.agents.find((c) => c.agentId === agentId)?.digest;
 	return formatStateBlock({
 		threads: threads.threads,
 		needsYou: mine?.needsYou ?? [],

@@ -1,6 +1,6 @@
 /**
- * Test harness for the captain and crew modules: a helmd started with recording test handlers
- * for the supervisor methods (WP2 builds the real ones), a seeded captain with one crew thread,
+ * Test harness for the agent and crew modules: a helmd started with recording test handlers
+ * for the supervisor methods (WP2 builds the real ones), a seeded agent with one crew thread,
  * a fake ExtensionAPI that keeps registered tools and handlers, and a HelmExtension stand-in.
  */
 
@@ -16,9 +16,9 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEnv } from "../../src/protocol/env.ts";
 import { notFound, notImplemented } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
-import type { Captain, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
+import type { Agent, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
 import { removeDeployment, setDeployment } from "../../src/store/digest.ts";
-import { captainThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
+import { agentThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 export const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
@@ -32,7 +32,7 @@ export interface Call {
 	method: string;
 	params: unknown;
 	role: string;
-	captainId: string | undefined;
+	agentId: string | undefined;
 	threadId: string | undefined;
 }
 
@@ -40,11 +40,11 @@ export interface TestHelm {
 	home: string;
 	daemon: RunningDaemon;
 	calls: Call[];
-	captain: Captain;
-	crewThread: Thread;
-	captainToken: string;
-	crewToken: string;
-	connect(role: "captain" | "crew"): Promise<HelmClient>;
+	agent: Agent;
+	workThread: Thread;
+	agentToken: string;
+	threadToken: string;
+	connect(role: "agent" | "thread"): Promise<HelmClient>;
 	stop(): Promise<void>;
 }
 
@@ -52,36 +52,36 @@ type Handlers = {
 	[M in HelmMethod]?: (params: ParamsOf<M>, ctx: HandlerContext) => ResultOf<M> | Promise<ResultOf<M>>;
 };
 
-/** helmd with test handlers standing in for the supervisor, a captain "board" and crew thread "board-1". */
+/** helmd with test handlers standing in for the supervisor, an agent "board" and crew thread "board-1". */
 export async function startTestHelm(options: { projectDir?: string; overrides?: Handlers } = {}): Promise<TestHelm> {
 	const { home, cleanup } = tempHome("helm-wp5-");
 	const calls: Call[] = [];
 	const now = new Date().toISOString();
-	const captain: Captain = {
+	const agent: Agent = {
 		id: "board",
 		name: "Board",
 		alias: "bd",
 		purpose: "Ship the inspector restyle for the board app.",
 		model: MODEL,
-		crewModels: POLICY,
-		threadId: captainThreadId("board"),
+		threadModels: POLICY,
+		threadId: agentThreadId("board"),
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
 	};
-	if (options.projectDir) captain.projectDir = options.projectDir;
-	let crewThread!: Thread;
+	if (options.projectDir) agent.projectDir = options.projectDir;
+	let workThread!: Thread;
 	const schedules: Schedule[] = [];
 
 	const plugin: DaemonPlugin = (ctx) => {
-		ctx.store.createCaptain(captain);
-		const thread = (id: string, role: "captain" | "crew", extra: Partial<Thread> = {}): Thread =>
+		ctx.store.createAgent(agent);
+		const thread = (id: string, role: "agent" | "thread", extra: Partial<Thread> = {}): Thread =>
 			ctx.store.saveThread({
 				id,
-				captainId: "board",
+				agentId: "board",
 				role,
-				name: role === "captain" ? "Board" : "Fix flaky e2e",
-				cwd: ctx.store.captainPaths("board").drive,
+				name: role === "agent" ? "Board" : "Fix flaky e2e",
+				cwd: ctx.store.agentPaths("board").drive,
 				model: MODEL,
 				thinking: "off",
 				sessionFile: ctx.store.sessionFileFor("board", id),
@@ -91,8 +91,8 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				updatedAt: now,
 				...extra,
 			});
-		thread(captain.threadId, "captain");
-		crewThread = thread("board-1", "crew", {
+		thread(agent.threadId, "agent");
+		workThread = thread("board-1", "thread", {
 			task: "Find why the e2e login test flakes and fix it.",
 			kind: "coding",
 			lastReply: "Found the race in the login fixture.\nDetails follow.",
@@ -105,7 +105,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 					method,
 					params,
 					role: hctx.conn.role,
-					captainId: hctx.conn.captainId,
+					agentId: hctx.conn.agentId,
 					threadId: hctx.conn.threadId,
 				});
 				const override = options.overrides?.[method];
@@ -116,33 +116,33 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			if (!t) throw notFound(`thread ${id}`);
 			return t;
 		};
-		const info = (c: Captain) => ({
-			captain: c,
+		const info = (c: Agent) => ({
+			agent: c,
 			thread: getThread(c.threadId),
 			digest: ctx.store.getDigest(c.id),
-			crew: { total: 1, running: 0, needsInput: 0 },
+			threadCounts: { total: 1, running: 0, needsInput: 0 },
 		});
 
 		const h = ctx.handlers;
 		h.register(
-			"captain.get",
-			record("captain.get", (p, hctx) => {
-				const c = ctx.store.getCaptain(p.captainId ?? hctx.conn.captainId ?? "");
-				if (!c) throw notFound("captain");
+			"agent.get",
+			record("agent.get", (p, hctx) => {
+				const c = ctx.store.getAgent(p.agentId ?? hctx.conn.agentId ?? "");
+				if (!c) throw notFound("agent");
 				return {
 					...info(c),
-					crewThreads: ctx.store.listThreads({ captainId: c.id, role: "crew" }),
-					drivePath: ctx.store.captainPaths(c.id).drive,
+					workThreads: ctx.store.listThreads({ agentId: c.id, role: "thread" }),
+					drivePath: ctx.store.agentPaths(c.id).drive,
 				};
 			}),
 		);
 		h.register(
-			"captain.list",
-			record("captain.list", () => ({ captains: ctx.store.listCaptains().map(info) })),
+			"agent.list",
+			record("agent.list", () => ({ agents: ctx.store.listAgents().map(info) })),
 		);
 		const worktree = (threadId: string, removable: boolean) => ({
 			threadId,
-			captainId: "board",
+			agentId: "board",
 			threadName: threadId,
 			threadState: "archived" as const,
 			path: `/wt/board/${threadId}`,
@@ -170,17 +170,17 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			})),
 		);
 		h.register(
-			"captain.update",
-			record("captain.update", (p) => {
-				const c = ctx.store.getCaptain(p.captainId);
-				if (!c) throw notFound("captain");
-				const next: Captain = { ...c };
+			"agent.update",
+			record("agent.update", (p) => {
+				const c = ctx.store.getAgent(p.agentId);
+				if (!c) throw notFound("agent");
+				const next: Agent = { ...c };
 				if (p.patch.model) next.model = p.patch.model;
 				if (p.patch.thinking) next.thinking = p.patch.thinking;
-				if (p.patch.crewModels) next.crewModels = { ...c.crewModels, ...p.patch.crewModels };
+				if (p.patch.threadModels) next.threadModels = { ...c.threadModels, ...p.patch.threadModels };
 				if (p.patch.limits === null) delete next.limits;
 				else if (p.patch.limits) next.limits = p.patch.limits;
-				return { captain: ctx.store.saveCaptain(next) };
+				return { agent: ctx.store.saveAgent(next) };
 			}),
 		);
 		h.register(
@@ -191,7 +191,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			"thread.start",
 			record("thread.start", (p) => {
 				const id = ctx.store.allocateThreadId("board");
-				const t = thread(id, "crew", {
+				const t = thread(id, "thread", {
 					name: p.name,
 					task: p.task,
 					model: p.model ?? POLICY[p.kind ?? "coding"],
@@ -213,7 +213,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			"thread.list",
 			record("thread.list", (p) => ({
 				threads: ctx.store.listThreads({
-					captainId: p.captainId ?? "board",
+					agentId: p.agentId ?? "board",
 					...(p.role ? { role: p.role } : {}),
 					includeArchived: p.includeArchived === true,
 				}),
@@ -257,8 +257,8 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			}),
 		);
 		h.register(
-			"captain.send",
-			record("captain.send", (p) => {
+			"agent.send",
+			record("agent.send", (p) => {
 				const messageId = p.messageId ?? `m${calls.length}`;
 				// A reply from another turn first, then the answer, as a supervisor would publish them.
 				setTimeout(() => {
@@ -267,9 +267,9 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 						[`Board heard: ${p.text}`, messageId],
 					] as const) {
 						ctx.publish({
-							type: "captain.reply",
-							captainId: p.captainId,
-							threadId: captain.threadId,
+							type: "agent.reply",
+							agentId: p.agentId,
+							threadId: agent.threadId,
 							text,
 							inReplyToUser: inReplyTo !== undefined,
 							...(inReplyTo ? { inReplyTo } : {}),
@@ -277,7 +277,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 						});
 					}
 				}, 20);
-				return { captainId: p.captainId, threadId: captain.threadId, messageId, delivery: "started" };
+				return { agentId: p.agentId, threadId: agent.threadId, messageId, delivery: "started" };
 			}),
 		);
 		h.register(
@@ -290,23 +290,23 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 		);
 		h.register(
 			"digest.set",
-			record("digest.set", (p) => ({ digest: ctx.store.setDigest(p.captainId ?? "board", p.digest) })),
+			record("digest.set", (p) => ({ digest: ctx.store.setDigest(p.agentId ?? "board", p.digest) })),
 		);
 		h.register(
 			"digest.get",
 			record("digest.get", (p) => {
-				if (p.captainId) {
-					const c = ctx.store.getCaptain(p.captainId);
-					if (!c) throw notFound("captain");
-					return { captains: [ctx.store.captainDigest(c)], markdown: ctx.store.readCaptainDigestMarkdown(c.id) };
+				if (p.agentId) {
+					const c = ctx.store.getAgent(p.agentId);
+					if (!c) throw notFound("agent");
+					return { agents: [ctx.store.agentDigest(c)], markdown: ctx.store.readAgentDigestMarkdown(c.id) };
 				}
-				return { captains: ctx.store.captainDigests(), markdown: ctx.store.writeGlobalDigest() };
+				return { agents: ctx.store.agentDigests(), markdown: ctx.store.writeGlobalDigest() };
 			}),
 		);
 		h.register(
 			"digest.needsYou",
 			record("digest.needsYou", (p) => {
-				const id = p.captainId ?? "board";
+				const id = p.agentId ?? "board";
 				const d = ctx.store.getDigest(id);
 				let itemId: string | undefined;
 				let needsYou = d.needsYou;
@@ -329,7 +329,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 		h.register(
 			"digest.done",
 			record("digest.done", (p) => {
-				const id = p.captainId ?? "board";
+				const id = p.agentId ?? "board";
 				const d = ctx.store.getDigest(id);
 				const item = { ...p.add, id: `d${d.done.length + 1}` };
 				const next = { ...d, done: [item, ...d.done].slice(0, 10) };
@@ -340,7 +340,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 		h.register(
 			"digest.deployment",
 			record("digest.deployment", (p) => {
-				const id = p.captainId ?? "board";
+				const id = p.agentId ?? "board";
 				const d = ctx.store.getDigest(id);
 				if (p.set) {
 					const { deployments, deployment } = setDeployment(d.deployments, validateDeploymentInput(p.set));
@@ -367,7 +367,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 					},
 				};
 				const d = ctx.store.getDigest("board");
-				return { captainId: "board", item, digest: d };
+				return { agentId: "board", item, digest: d };
 			}),
 		);
 		h.register(
@@ -375,7 +375,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			record("schedule.set", (p) => {
 				const s: Schedule = {
 					id: p.scheduleId ?? `s${schedules.length + 1}`,
-					captainId: "board",
+					agentId: "board",
 					task: p.task,
 					spec: p.spec,
 					enabled: p.enabled ?? true,
@@ -395,14 +395,14 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			record("schedule.cancel", (p) => ({ cancelled: schedules.some((s) => s.id === p.scheduleId) })),
 		);
 		h.register(
-			"crew.report",
-			record("crew.report", (p, hctx) => ({
+			"thread.report",
+			record("thread.report", (p, hctx) => ({
 				path: ctx.store.writeReport("board", p.threadId ?? hctx.conn.threadId ?? "", p.title, p.body),
 			})),
 		);
 		h.register(
-			"crew.ask",
-			record("crew.ask", (p, hctx) => ({
+			"thread.ask",
+			record("thread.ask", (p, hctx) => ({
 				thread: ctx.store.updateThread(p.threadId ?? hctx.conn.threadId ?? "", {
 					state: "needs_input",
 					needs: p.question,
@@ -423,24 +423,24 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 		logger: createMemoryLogger(),
 		piChildFactory: new FakePiWorld().factory,
 	});
-	const captainToken = daemon.ctx.tokens.issue(captain.threadId);
-	const crewToken = daemon.ctx.tokens.issue("board-1");
+	const agentToken = daemon.ctx.tokens.issue(agent.threadId);
+	const threadToken = daemon.ctx.tokens.issue("board-1");
 	const clients: HelmClient[] = [];
 	return {
 		home,
 		daemon,
 		calls,
-		captain,
-		crewThread,
-		captainToken,
-		crewToken,
+		agent,
+		workThread,
+		agentToken,
+		threadToken,
 		async connect(role) {
 			const client = await HelmClient.connect({
 				socketPath: daemon.paths.socket,
 				hello:
-					role === "captain"
-						? { role, threadId: captain.threadId, token: captainToken }
-						: { role, threadId: "board-1", token: crewToken },
+					role === "agent"
+						? { role, threadId: agent.threadId, token: agentToken }
+						: { role, threadId: "board-1", token: threadToken },
 				reconnect: false,
 			});
 			clients.push(client);
@@ -499,7 +499,7 @@ export function fakePi(): {
 		},
 	};
 	return {
-		// SAFETY: the captain and crew modules only call registerTool, on and appendEntry.
+		// SAFETY: the agent and crew modules only call registerTool, on and appendEntry.
 		pi: api as unknown as ExtensionAPI,
 		tools,
 		async fire(event, payload = {}, ctx = {}) {

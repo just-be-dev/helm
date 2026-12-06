@@ -83,7 +83,7 @@ export function wrapperScript(options: { node: string; entry: string; env: Recor
 	return `#!/bin/sh
 # Helm browser extension native messaging host (written by \`helm browser install\`).
 # A browser started from a Helm session inherits that session's identity: drop it.
-unset ${[ENV.role, ENV.token, ENV.threadId, ENV.captainId, ENV.socket].join(" ")}
+unset ${[ENV.role, ENV.token, ENV.threadId, ENV.agentId, ENV.socket].join(" ")}
 ${exports.join("")}NODE=${shellQuote(options.node)}
 [ -x "$NODE" ] || NODE=$(PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v node)
 exec "$NODE" ${shellQuote(options.entry)} "$@"

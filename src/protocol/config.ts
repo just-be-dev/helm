@@ -5,9 +5,9 @@
 
 import * as Schema from "effect/Schema";
 import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
-import { parseCrewModelChoice } from "./crew-models.ts";
+import { parseThreadModelChoice } from "./thread-models.ts";
 import { ENV } from "./env.ts";
-import { CrewModelChoice, type CrewModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
+import { ThreadModelChoice, type ThreadModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
@@ -24,9 +24,9 @@ export const CompactionRoleFile = MutableStruct({
 	swapTokens: Schema.optionalKey(Schema.Finite),
 	keepRecentTokens: Schema.optionalKey(Schema.Finite),
 	minGrowthTokens: Schema.optionalKey(Schema.Finite),
-	/** Captain only: compact after this many idle minutes (0 off). Under the cache TTL. */
+	/** Agent only: compact after this many idle minutes (0 off). Under the cache TTL. */
 	idleCompactMinutes: Schema.optionalKey(Schema.Finite),
-	/** Captain only: the idle compaction needs a context of at least this many tokens. */
+	/** Agent only: the idle compaction needs a context of at least this many tokens. */
 	idleCompactMinTokens: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "CompactionRoleFile" });
 export interface CompactionRoleFile extends Schema.Schema.Type<typeof CompactionRoleFile> {}
@@ -47,8 +47,8 @@ export const CompactionConfigFile = MutableStruct({
 	maxFailures: Schema.optionalKey(Schema.Finite),
 	/** How long a compaction Pi starts itself waits for a summary still being written. */
 	waitSeconds: Schema.optionalKey(Schema.Finite),
-	captain: Schema.optionalKey(CompactionRoleFile),
-	crew: Schema.optionalKey(CompactionRoleFile),
+	agent: Schema.optionalKey(CompactionRoleFile),
+	thread: Schema.optionalKey(CompactionRoleFile),
 	dispatch: Schema.optionalKey(CompactionRoleFile),
 }).annotate({ identifier: "CompactionConfigFile" });
 export interface CompactionConfigFile extends Schema.Schema.Type<typeof CompactionConfigFile> {}
@@ -63,8 +63,8 @@ export const HelmConfigFile = MutableStruct({
 	models: Schema.optionalKey(
 		MutableStruct({
 			dispatch: Schema.optionalKey(Schema.String),
-			captain: Schema.optionalKey(Schema.String),
-			crew: Schema.optionalKey(
+			agent: Schema.optionalKey(Schema.String),
+			thread: Schema.optionalKey(
 				MutableStruct({
 					coding: Schema.optionalKey(Schema.String),
 					simple: Schema.optionalKey(Schema.String),
@@ -72,13 +72,13 @@ export const HelmConfigFile = MutableStruct({
 				}),
 			),
 			/**
-			 * The models captains may pick for crew threads (`src/protocol/crew-models.ts`), each
+			 * The models agents may pick for crew threads (`src/protocol/crew-models.ts`), each
 			 * `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { input,
 			 * output, cacheRead?, cacheWrite? } }` (USD per MTok; used when Pi's model registry has no price),
-			 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. A captain's own
-			 * list (`helm captain set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
+			 * or just "provider/id[:maxThinking]". The `crew` kind models are always allowed. An agent's own
+			 * list (`helm agent set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
 			 */
-			crewAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
+			threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
 			/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
 			dispatchThinking: Schema.optionalKey(Schema.String),
 		}),
@@ -92,9 +92,9 @@ export const HelmConfigFile = MutableStruct({
 			/** How many recent corrections are passed to the classifier as examples. */
 			maxCorrections: Schema.optionalKey(Schema.Finite),
 			/**
-			 * Auto-split: when two or more captains each score at least this, the Dispatch model is asked
+			 * Auto-split: when two or more agents each score at least this, the Dispatch model is asked
 			 * whether the message holds separate requests for them. Only checked for a message that
-			 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up captain in real
+			 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up agent in real
 			 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
 			 */
 			splitMinScore: Schema.optionalKey(Schema.Finite),
@@ -103,7 +103,7 @@ export const HelmConfigFile = MutableStruct({
 			 * - `current` (default): the classifier, escalating to the Dispatch model;
 			 * - `shadow`: as `current`, and helmd's one-call router (`routing.suggest`) also runs and logs
 			 *   what it would have done (`helm routing report` compares);
-			 * - `direct`: the one-call router decides; `unclear` goes to the captain you last wrote to
+			 * - `direct`: the one-call router decides; `unclear` goes to the agent you last wrote to
 			 *   (within `stickyMinutes`, marked guessed), else you pick.
 			 */
 			mode: Schema.optionalKey(Schema.String),
@@ -111,20 +111,20 @@ export const HelmConfigFile = MutableStruct({
 			model: Schema.optionalKey(Schema.String),
 			/** How long the one-call router may take (Pi start included) before it counts as failed. Default 8000. */
 			suggestTimeoutMs: Schema.optionalKey(Schema.Finite),
-			/** An `unclear` message goes to the captain you last wrote to within this many minutes. Default 30. */
+			/** An `unclear` message goes to the agent you last wrote to within this many minutes. Default 30. */
 			stickyMinutes: Schema.optionalKey(Schema.Finite),
 		}),
 	),
 	limits: Schema.optionalKey(
 		MutableStruct({
 			maxRunningThreads: Schema.optionalKey(Schema.Finite),
-			maxCrewPerCaptain: Schema.optionalKey(Schema.Finite),
+			maxThreadsPerAgent: Schema.optionalKey(Schema.Finite),
 			idleStopSeconds: Schema.optionalKey(Schema.Finite),
 			/** A run longer than this is aborted and the thread set to `error`. Default 180. */
 			turnTimeoutMinutes: Schema.optionalKey(Schema.Finite),
 			/** Silence from a running child after which helmd checks that it still answers. Default 10. */
 			stallMinutes: Schema.optionalKey(Schema.Finite),
-			/** A crew tool call running this long is reported to its captain (once). 0: never. Default 20. */
+			/** A crew tool call running this long is reported to its agent (once). 0: never. Default 20. */
 			toolCallAlertMinutes: Schema.optionalKey(Schema.Finite),
 			/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
 			reapLeftovers: Schema.optionalKey(Schema.Boolean),
@@ -135,7 +135,7 @@ export const HelmConfigFile = MutableStruct({
 			widgetLines: Schema.optionalKey(Schema.Finite),
 		}),
 	),
-	/** Images a user message may carry to a captain (DESIGN.md "Images"). */
+	/** Images a user message may carry to an agent (DESIGN.md "Images"). */
 	attachments: Schema.optionalKey(
 		MutableStruct({
 			/** Images per message. Default 8. */
@@ -152,44 +152,44 @@ export const HelmConfigFile = MutableStruct({
 			command: Schema.optionalKey(Schema.String),
 			/** Extra arguments appended to the command line of every Pi helm starts (dispatch and children). */
 			extraArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
-			/** Arguments for captain children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
-			captainArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/** Arguments for agent children only, after `extraArgs` (e.g. `["--no-mcp"]`). */
+			agentArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/** Arguments for crew children only, after `extraArgs`. */
-			crewArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			threadArgs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Tools crew children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`), to
-			 * keep their fixed prompt small. Default {@link DEFAULT_CREW_EXCLUDE_TOOLS}; `[]` keeps every tool.
+			 * keep their fixed prompt small. Default {@link DEFAULT_THREAD_EXCLUDE_TOOLS}; `[]` keeps every tool.
 			 */
-			crewExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			threadExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Skills crew children leave out of their prompt (names or `*` patterns). Default
-			 * {@link DEFAULT_CREW_EXCLUDE_SKILLS}; `[]` keeps every skill.
+			 * {@link DEFAULT_THREAD_EXCLUDE_SKILLS}; `[]` keeps every skill.
 			 */
-			crewExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
 			 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
-			 * "default" leaves the variable alone. Defaults: captain and dispatch "long", crew "default".
+			 * "default" leaves the variable alone. Defaults: agent and dispatch "long", crew "default".
 			 */
 			cacheRetention: Schema.optionalKey(
 				MutableStruct({
-					captain: Schema.optionalKey(CacheRetention),
-					crew: Schema.optionalKey(CacheRetention),
+					agent: Schema.optionalKey(CacheRetention),
+					thread: Schema.optionalKey(CacheRetention),
 					dispatch: Schema.optionalKey(CacheRetention),
 				}),
 			),
 		}),
 	),
-	/** Helm's background compaction of captain, crew and Dispatch sessions (docs/guide.md "Compaction"). */
+	/** Helm's background compaction of agent, crew and Dispatch sessions (docs/guide.md "Compaction"). */
 	compaction: Schema.optionalKey(CompactionConfigFile),
-	/** Each captain's rolling "Recent work" summary (docs/guide.md "Recent work"). */
+	/** Each agent's rolling "Recent work" summary (docs/guide.md "Recent work"). */
 	recentWork: Schema.optionalKey(
 		MutableStruct({
 			/** Off: helmd still keeps the work log, but writes no summaries. Default true. */
 			enabled: Schema.optionalKey(Schema.Boolean),
 			/** Model of the summary, "provider/id". Default: `compaction.model`. */
 			model: Schema.optionalKey(Schema.String),
-			/** At most one automatic summary per captain this often. Default 30. */
+			/** At most one automatic summary per agent this often. Default 30. */
 			minIntervalMinutes: Schema.optionalKey(Schema.Finite),
 			/** Pieces of work kept in the summary; older ones fold into "earlier". Default 12. */
 			maxEntries: Schema.optionalKey(Schema.Finite),
@@ -199,7 +199,7 @@ export const HelmConfigFile = MutableStruct({
 	projects: Schema.optionalKey(
 		MutableStruct({
 			/**
-			 * Projects root: a bare or relative `projectDir` ("shell", "work/shell") of a new captain
+			 * Projects root: a bare or relative `projectDir` ("shell", "work/shell") of a new agent
 			 * resolves under it. Default: unset, which means `~/Code` when that directory exists.
 			 */
 			root: Schema.optionalKey(Schema.String),
@@ -281,8 +281,8 @@ export const CompactionConfig = MutableStruct({
 	minGrowthTokens: Schema.Finite,
 	maxFailures: Schema.Finite,
 	waitSeconds: Schema.Finite,
-	captain: CompactionRoleConfig,
-	crew: CompactionRoleConfig,
+	agent: CompactionRoleConfig,
+	thread: CompactionRoleConfig,
 	dispatch: CompactionRoleConfig,
 }).annotate({ identifier: "CompactionConfig" });
 export interface CompactionConfig extends Schema.Schema.Type<typeof CompactionConfig> {}
@@ -298,7 +298,7 @@ export const CompactionSettings = MutableStruct({
 	minGrowthTokens: Schema.Finite,
 	maxFailures: Schema.Finite,
 	waitMs: Schema.Finite,
-	/** Idle minutes before helmd compacts the thread's session (0: never). Captains only. */
+	/** Idle minutes before helmd compacts the thread's session (0: never). Agents only. */
 	idleCompactMinutes: Schema.Finite,
 	/** Context floor for the idle compaction. */
 	idleCompactMinTokens: Schema.Finite,
@@ -310,7 +310,7 @@ export const ROUTER_MODES = ["current", "shadow", "direct"] as const;
 export const RouterMode = Schema.Literals(ROUTER_MODES).annotate({ identifier: "RouterMode" });
 export type RouterMode = typeof RouterMode.Type;
 
-export const COMPACTION_ROLES = ["captain", "crew", "dispatch"] as const;
+export const COMPACTION_ROLES = ["agent", "thread", "dispatch"] as const;
 export const CompactionRole = Schema.Literals(COMPACTION_ROLES).annotate({ identifier: "CompactionRole" });
 export type CompactionRole = typeof CompactionRole.Type;
 
@@ -318,14 +318,14 @@ export type CompactionRole = typeof CompactionRole.Type;
 export const HelmConfig = MutableStruct({
 	models: MutableStruct({
 		dispatch: Schema.String,
-		captain: Schema.String,
-		crew: MutableStruct({
+		agent: Schema.String,
+		thread: MutableStruct({
 			coding: Schema.String,
 			simple: Schema.String,
 			trivial: Schema.String,
 		}),
-		/** The global crew model allowlist (see `HelmConfigFile.models.crewAllowed`). */
-		crewAllowed: Schema.mutable(Schema.Array(CrewModelChoice)),
+		/** The global crew model allowlist (see `HelmConfigFile.models.threadAllowed`). */
+		threadAllowed: Schema.mutable(Schema.Array(ThreadModelChoice)),
 		dispatchThinking: Schema.optionalKey(ThinkingLevel),
 	}),
 	router: MutableStruct({
@@ -343,7 +343,7 @@ export const HelmConfig = MutableStruct({
 	}),
 	limits: MutableStruct({
 		maxRunningThreads: Schema.Finite,
-		maxCrewPerCaptain: Schema.Finite,
+		maxThreadsPerAgent: Schema.Finite,
 		idleStopSeconds: Schema.Finite,
 		turnTimeoutMinutes: Schema.Finite,
 		stallMinutes: Schema.Finite,
@@ -355,17 +355,17 @@ export const HelmConfig = MutableStruct({
 	}),
 	attachments: AttachmentLimits,
 	/**
-	 * `extraArgs` go to every Pi helm starts (dispatch and children); `captainArgs` and `crewArgs`
-	 * (WP7) only to captain or crew children, after `extraArgs`.
+	 * `extraArgs` go to every Pi helm starts (dispatch and children); `agentArgs` and `threadArgs`
+	 * (WP7) only to agent or crew children, after `extraArgs`.
 	 */
 	pi: MutableStruct({
 		command: Schema.String,
 		extraArgs: Schema.mutable(Schema.Array(Schema.String)),
-		captainArgs: Schema.mutable(Schema.Array(Schema.String)),
-		crewArgs: Schema.mutable(Schema.Array(Schema.String)),
-		crewExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
-		crewExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
-		cacheRetention: Schema.Record(Schema.Literals(["captain", "crew", "dispatch"]), Schema.mutableKey(CacheRetention)),
+		agentArgs: Schema.mutable(Schema.Array(Schema.String)),
+		threadArgs: Schema.mutable(Schema.Array(Schema.String)),
+		threadExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
+		threadExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
+		cacheRetention: Schema.Record(Schema.Literals(["agent", "thread", "dispatch"]), Schema.mutableKey(CacheRetention)),
 	}),
 	compaction: CompactionConfig,
 	/** `model` empty: `compaction.model`. */
@@ -409,7 +409,7 @@ export interface HelmConfig extends Schema.Schema.Type<typeof HelmConfig> {}
  * maintenance tools never (they are for the user asking about context-mode itself). Names that no
  * loaded extension registers match nothing.
  */
-export const DEFAULT_CREW_EXCLUDE_TOOLS: readonly string[] = [
+export const DEFAULT_THREAD_EXCLUDE_TOOLS: readonly string[] = [
 	"todo",
 	"lens_diagnostics",
 	"ctx_stats",
@@ -422,18 +422,18 @@ export const DEFAULT_CREW_EXCLUDE_TOOLS: readonly string[] = [
  * Skills crew leave out by default: pi-lens's skills lean on its tools, which crew leave out or
  * have inactive (`lens_diagnostics`, `lsp_navigation`, `ast_grep_*`), and no crew read them.
  */
-export const DEFAULT_CREW_EXCLUDE_SKILLS: readonly string[] = ["pi-lens-*"];
+export const DEFAULT_THREAD_EXCLUDE_SKILLS: readonly string[] = ["pi-lens-*"];
 
 export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
 		dispatch: "anthropic/claude-sonnet-5-5",
-		captain: "anthropic/claude-opus-5-5",
-		crew: {
+		agent: "anthropic/claude-opus-5-5",
+		thread: {
 			coding: "anthropic/claude-opus-5-5",
 			simple: "anthropic/claude-sonnet-5-5",
 			trivial: "anthropic/claude-haiku-5-5",
 		},
-		crewAllowed: [
+		threadAllowed: [
 			{
 				model: { provider: "anthropic", id: "claude-opus-5-5" },
 				goodFor: "hard debugging, design with real tradeoffs, large or risky changes",
@@ -467,7 +467,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	limits: {
 		maxRunningThreads: 6,
-		maxCrewPerCaptain: 12,
+		maxThreadsPerAgent: 12,
 		idleStopSeconds: 300,
 		turnTimeoutMinutes: 180,
 		stallMinutes: 10,
@@ -479,11 +479,11 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	pi: {
 		command: "pi",
 		extraArgs: [],
-		captainArgs: [],
-		crewArgs: [],
-		crewExcludeTools: [...DEFAULT_CREW_EXCLUDE_TOOLS],
-		crewExcludeSkills: [...DEFAULT_CREW_EXCLUDE_SKILLS],
-		cacheRetention: { captain: "long", crew: "default", dispatch: "long" },
+		agentArgs: [],
+		threadArgs: [],
+		threadExcludeTools: [...DEFAULT_THREAD_EXCLUDE_TOOLS],
+		threadExcludeSkills: [...DEFAULT_THREAD_EXCLUDE_SKILLS],
+		cacheRetention: { agent: "long", thread: "default", dispatch: "long" },
 	},
 	compaction: {
 		enabled: true,
@@ -492,8 +492,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		minGrowthTokens: 40_000,
 		maxFailures: 2,
 		waitSeconds: 60,
-		captain: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 50, idleCompactMinTokens: 60_000 },
-		crew: {
+		agent: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 50, idleCompactMinTokens: 60_000 },
+		thread: {
 			startTokens: 110_000,
 			swapTokens: 140_000,
 			keepRecentTokens: 15_000,
@@ -535,6 +535,19 @@ export const LEGACY_CONFIG_KEYS: ReadonlyArray<readonly [section: readonly strin
 		[["models"], "bridgeThinking", "dispatchThinking"],
 		[["pi", "cacheRetention"], "bridge", "dispatch"],
 		[["compaction"], "bridge", "dispatch"],
+		// captains became agents and crew threads became threads (docs/design/agents-rename.md)
+		[["models"], "captain", "agent"],
+		[["models"], "crew", "thread"],
+		[["models"], "crewAllowed", "threadAllowed"],
+		[["limits"], "maxCrewPerCaptain", "maxThreadsPerAgent"],
+		[["pi"], "captainArgs", "agentArgs"],
+		[["pi"], "crewArgs", "threadArgs"],
+		[["pi"], "crewExcludeTools", "threadExcludeTools"],
+		[["pi"], "crewExcludeSkills", "threadExcludeSkills"],
+		[["pi", "cacheRetention"], "captain", "agent"],
+		[["pi", "cacheRetention"], "crew", "thread"],
+		[["compaction"], "captain", "agent"],
+		[["compaction"], "crew", "thread"],
 	];
 
 /**
@@ -608,8 +621,8 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("models.dispatch", models.dispatch, isModel, (v) => {
 			config.models.dispatch = v;
 		});
-		take("models.captain", models.captain, isModel, (v) => {
-			config.models.captain = v;
+		take("models.agent", models.agent, isModel, (v) => {
+			config.models.agent = v;
 		});
 		if (models.dispatchThinking !== undefined) {
 			if (isThinking(models.dispatchThinking)) config.models.dispatchThinking = models.dispatchThinking;
@@ -618,29 +631,29 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 					`config.json: ignoring models.dispatchThinking (one of ${THINKING_LEVELS.join(", ")}; got ${JSON.stringify(models.dispatchThinking)})`,
 				);
 		}
-		if (isRecord(models.crew)) {
-			const crew = models.crew;
-			unknownKeys("models.crew", crew, ["coding", "simple", "trivial"]);
-			take("models.crew.coding", crew.coding, isModel, (v) => {
-				config.models.crew.coding = v;
+		if (isRecord(models.thread)) {
+			const workThread = models.thread;
+			unknownKeys("models.thread", workThread, ["coding", "simple", "trivial"]);
+			take("models.thread.coding", workThread.coding, isModel, (v) => {
+				config.models.thread.coding = v;
 			});
-			take("models.crew.simple", crew.simple, isModel, (v) => {
-				config.models.crew.simple = v;
+			take("models.thread.simple", workThread.simple, isModel, (v) => {
+				config.models.thread.simple = v;
 			});
-			take("models.crew.trivial", crew.trivial, isModel, (v) => {
-				config.models.crew.trivial = v;
+			take("models.thread.trivial", workThread.trivial, isModel, (v) => {
+				config.models.thread.trivial = v;
 			});
-		} else if (models.crew !== undefined) warnings.push("config.json: ignoring models.crew (expected an object)");
-		if (Array.isArray(models.crewAllowed)) {
-			const list: CrewModelChoice[] = [];
-			models.crewAllowed.forEach((value, i) => {
-				const entry = parseCrewModelChoice(value);
-				if (typeof entry === "string") warnings.push(`config.json: ignoring models.crewAllowed[${i}] (${entry})`);
+		} else if (models.thread !== undefined) warnings.push("config.json: ignoring models.crew (expected an object)");
+		if (Array.isArray(models.threadAllowed)) {
+			const list: ThreadModelChoice[] = [];
+			models.threadAllowed.forEach((value, i) => {
+				const entry = parseThreadModelChoice(value);
+				if (typeof entry === "string") warnings.push(`config.json: ignoring models.threadAllowed[${i}] (${entry})`);
 				else list.push(entry);
 			});
-			config.models.crewAllowed = list;
-		} else if (models.crewAllowed !== undefined)
-			warnings.push("config.json: ignoring models.crewAllowed (expected a list)");
+			config.models.threadAllowed = list;
+		} else if (models.threadAllowed !== undefined)
+			warnings.push("config.json: ignoring models.threadAllowed (expected a list)");
 	}
 
 	const router = section("router");
@@ -688,8 +701,8 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("limits.maxRunningThreads", limits.maxRunningThreads, isAtLeastOne, (v) => {
 			config.limits.maxRunningThreads = v;
 		});
-		take("limits.maxCrewPerCaptain", limits.maxCrewPerCaptain, isAtLeastOne, (v) => {
-			config.limits.maxCrewPerCaptain = v;
+		take("limits.maxThreadsPerAgent", limits.maxThreadsPerAgent, isAtLeastOne, (v) => {
+			config.limits.maxThreadsPerAgent = v;
 		});
 		take("limits.idleStopSeconds", limits.idleStopSeconds, isNumber, (v) => {
 			config.limits.idleStopSeconds = v;
@@ -741,22 +754,22 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("pi.extraArgs", pi.extraArgs, isStringArray, (v) => {
 			config.pi.extraArgs = v;
 		});
-		take("pi.captainArgs", pi.captainArgs, isStringArray, (v) => {
-			config.pi.captainArgs = v;
+		take("pi.agentArgs", pi.agentArgs, isStringArray, (v) => {
+			config.pi.agentArgs = v;
 		});
-		take("pi.crewArgs", pi.crewArgs, isStringArray, (v) => {
-			config.pi.crewArgs = v;
+		take("pi.threadArgs", pi.threadArgs, isStringArray, (v) => {
+			config.pi.threadArgs = v;
 		});
-		take("pi.crewExcludeTools", pi.crewExcludeTools, isStringArray, (v) => {
-			config.pi.crewExcludeTools = v;
+		take("pi.threadExcludeTools", pi.threadExcludeTools, isStringArray, (v) => {
+			config.pi.threadExcludeTools = v;
 		});
-		take("pi.crewExcludeSkills", pi.crewExcludeSkills, isStringArray, (v) => {
-			config.pi.crewExcludeSkills = v;
+		take("pi.threadExcludeSkills", pi.threadExcludeSkills, isStringArray, (v) => {
+			config.pi.threadExcludeSkills = v;
 		});
 		const retention = pi.cacheRetention;
 		if (isRecord(retention)) {
-			unknownKeys("pi.cacheRetention", retention, ["captain", "crew", "dispatch"]);
-			for (const role of ["captain", "crew", "dispatch"] as const) {
+			unknownKeys("pi.cacheRetention", retention, ["agent", "thread", "dispatch"]);
+			for (const role of ["agent", "thread", "dispatch"] as const) {
 				take(
 					`pi.cacheRetention.${role}`,
 					retention[role],
@@ -980,14 +993,14 @@ export function compactionSettings(config: HelmConfig, role: CompactionRole): Co
 }
 
 /** `PI_CACHE_RETENTION` for a role's Pi process (empty for "default": Pi's own choice stands). */
-export function cacheRetentionEnv(config: HelmConfig, role: "captain" | "crew" | "dispatch"): Record<string, string> {
+export function cacheRetentionEnv(config: HelmConfig, role: "agent" | "thread" | "dispatch"): Record<string, string> {
 	const value = config.pi.cacheRetention?.[role] ?? DEFAULT_CONFIG.pi.cacheRetention[role] ?? "default";
 	return value === "default" ? {} : { [ENV.cacheRetention]: value };
 }
 
-/** Pi arguments that leave `pi.crewExcludeTools` out of a crew child (none when the list is empty). */
-export function crewExcludeToolArgs(config: HelmConfig): string[] {
-	const names = (config.pi.crewExcludeTools ?? DEFAULT_CREW_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
+/** Pi arguments that leave `pi.threadExcludeTools` out of a crew child (none when the list is empty). */
+export function threadExcludeToolArgs(config: HelmConfig): string[] {
+	const names = (config.pi.threadExcludeTools ?? DEFAULT_THREAD_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
 	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
 }
 
@@ -1001,11 +1014,11 @@ export function matchesNamePattern(name: string, patterns: readonly string[]): b
 }
 
 /** The crew model policy from config. */
-export function crewModelPolicy(config: HelmConfig): CrewModelPolicy {
+export function threadModelPolicy(config: HelmConfig): ThreadModelPolicy {
 	return {
-		coding: mustParseModelRef(config.models.crew.coding),
-		simple: mustParseModelRef(config.models.crew.simple),
-		trivial: mustParseModelRef(config.models.crew.trivial),
+		coding: mustParseModelRef(config.models.thread.coding),
+		simple: mustParseModelRef(config.models.thread.simple),
+		trivial: mustParseModelRef(config.models.thread.trivial),
 	};
 }
 

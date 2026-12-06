@@ -1,6 +1,6 @@
 /**
  * The browser extension's native host: Chrome's framing, and the bridge to a real (test) helmd
- * on a FakePiWorld: matching captains (the routing hint), sending to Dispatch as the user, reading
+ * on a FakePiWorld: matching agents (the routing hint), sending to Dispatch as the user, reading
  * the browser's exchanges from the Dispatch transcript, and pushing replies.
  */
 
@@ -65,19 +65,19 @@ describe("browserConversation", () => {
 			// Routed by the classifier: the helm-routed item is the message.
 			item("3", "helm", "→ Site", {
 				customType: "helm-routed",
-				details: { messageId: "m1", text: `fix it\n\n${block}`, captainId: "site", captainName: "Site" },
+				details: { messageId: "m1", text: `fix it\n\n${block}`, agentId: "site", agentName: "Site" },
 			}),
 			item("4", "helm", "Other: no", { customType: "helm-reply", details: { text: "no", inReplyTo: "mX" } }),
 			item("5", "helm", "Site: done", {
 				customType: "helm-reply",
-				details: { captainId: "site", captainName: "Site", text: "done", inReplyTo: "m1" },
+				details: { agentId: "site", agentName: "Site", text: "done", inReplyTo: "m1" },
 			}),
 			// Escalated: the user's message, Dispatch's reply, then the model routes it.
 			item("6", "user", `where is this?\n\n${block}`),
 			item("7", "assistant", "Looks like the docs."),
 			item("8", "helm", "→ Docs", {
 				customType: "helm-routed",
-				details: { messageId: "m2", captainId: "docs", captainName: "Docs", step: "escalation" },
+				details: { messageId: "m2", agentId: "docs", agentName: "Docs", step: "escalation" },
 			}),
 			item("9", "user", "back to unrelated"),
 			item("10", "assistant", "sure"),
@@ -85,7 +85,7 @@ describe("browserConversation", () => {
 		const out = browserConversation(items);
 		assert.deepEqual(shape(out), [
 			["3", "user", ["Site"]],
-			["5", "captain", "Site"],
+			["5", "agent", "Site"],
 			["6", "user", ["Docs"]],
 			["7", "dispatch", ""],
 		]);
@@ -164,10 +164,10 @@ describe("native host bridge to helmd", () => {
 		h = await boot(home, { world, clientRole: "cli", plugins: [dispatchHostPlugin({ extensionPath: null })] });
 		dispatch = fakeDispatch(h.client);
 		world.respond = (input) => dispatch.respond(input);
-		await h.client.request("captain.create", { name: "Site", purpose: "the marketing site", projectDir });
-		await h.client.request("captain.create", { name: "Other", purpose: "something else" });
+		await h.client.request("agent.create", { name: "Site", purpose: "the marketing site", projectDir });
+		await h.client.request("agent.create", { name: "Other", purpose: "something else" });
 		await h.client.request("digest.deployment", {
-			captainId: "site",
+			agentId: "site",
 			set: { url: "https://site.example.com", label: "prod" },
 		});
 	});
@@ -182,31 +182,31 @@ describe("native host bridge to helmd", () => {
 			const hello = await host.call("hello");
 			assert.deepEqual(hello.result, { version: "test", helmHome: home, connected: true });
 
-			type Match = { captainId?: string; reason?: string; localPort?: number; serverCwd?: string; hints: unknown[] };
+			type Match = { agentId?: string; reason?: string; localPort?: number; serverCwd?: string; hints: unknown[] };
 			const deployed = (await host.call("match", { url: "https://www.site.example.com/pricing" })).result as Match;
-			assert.equal(deployed.captainId, "site");
+			assert.equal(deployed.agentId, "site");
 			assert.equal(deployed.reason, "deployment");
 			assert.deepEqual(deployed.hints, [
-				{ captainId: "site", name: "Site", why: "deployment URL https://site.example.com (prod)", projectDir },
+				{ agentId: "site", name: "Site", why: "deployment URL https://site.example.com (prod)", projectDir },
 			]);
 
 			const local = (await host.call("match", { url: "http://localhost:5173/" })).result as Match;
-			assert.equal(local.captainId, "site");
+			assert.equal(local.agentId, "site");
 			assert.equal(local.reason, "projectDir");
 			assert.equal(local.localPort, 5173);
 			assert.equal(local.serverCwd, join(projectDir, "web"));
 			assert.deepEqual(local.hints, [
-				{ captainId: "site", name: "Site", why: `dev server cwd ${join(projectDir, "web")} (port 5173)`, projectDir },
+				{ agentId: "site", name: "Site", why: `dev server cwd ${join(projectDir, "web")} (port 5173)`, projectDir },
 			]);
 
 			const unknown = (await host.call("match", { url: "https://elsewhere.dev/" })).result as Match;
-			assert.equal(unknown.captainId, undefined);
+			assert.equal(unknown.agentId, undefined);
 			assert.deepEqual(unknown.hints, []);
 
 			type Mentions = {
 				query?: string;
 				rows: Array<{ handle: string }>;
-				address?: { kind: string; captainId?: string };
+				address?: { kind: string; agentId?: string };
 			};
 			const all = (await host.call("mentions", { text: "@" })).result as Mentions;
 			assert.equal(all.query, "");
@@ -215,7 +215,7 @@ describe("native host bridge to helmd", () => {
 			assert.equal(typed.rows[0]?.handle, "site");
 			const addressed = (await host.call("mentions", { text: "@site fix" })).result as Mentions;
 			assert.equal(addressed.query, undefined);
-			assert.deepEqual(addressed.address, { kind: "match", captainId: "site", name: "Site" });
+			assert.deepEqual(addressed.address, { kind: "match", agentId: "site", name: "Site" });
 
 			assert.deepEqual((await host.call("subscribe")).result, { subscribed: true });
 			const text = [
@@ -233,14 +233,14 @@ describe("native host bridge to helmd", () => {
 			// Dispatch got it word for word, as the user's message, and its router sent it to the hint.
 			await waitFor(() => dispatch.routed.length === 1);
 			assert.equal(dispatch.routed[0]?.text, text);
-			assert.equal(dispatch.routed[0]?.captainId, "site");
+			assert.equal(dispatch.routed[0]?.agentId, "site");
 			const messageId = dispatch.routed[0]?.messageId;
 
 			const reply = await waitFor(() =>
 				host.received.find(
 					(m) =>
 						m.push === "event" &&
-						(m.event as { type: string }).type === "captain.reply" &&
+						(m.event as { type: string }).type === "agent.reply" &&
 						(m.event as { inReplyTo?: string }).inReplyTo === messageId,
 				),
 			);
@@ -250,7 +250,7 @@ describe("native host bridge to helmd", () => {
 			assert.equal(conversation[0]?.role, "user");
 			assert.equal(conversation[0]?.text, text);
 			assert.deepEqual(conversation[0]?.to, ["Site"]);
-			assert.equal(conversation[1]?.role, "captain");
+			assert.equal(conversation[1]?.role, "agent");
 			assert.equal(conversation[1]?.from, "Site");
 			assert.match(conversation[1]?.text ?? "", /^ok: make the button blue/);
 
@@ -274,7 +274,7 @@ describe("native host bridge to helmd", () => {
 	it("answers errors by id and ignores malformed requests", async () => {
 		const host = startHost(h, async (port) => ({ port }));
 		try {
-			const bad = await host.call("send", { captainId: "site" });
+			const bad = await host.call("send", { agentId: "site" });
 			assert.equal((bad.error as { code: number }).code, -32602);
 			const empty = await host.call("send", { text: "  " });
 			assert.ok(empty.error);

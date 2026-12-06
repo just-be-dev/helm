@@ -6,8 +6,8 @@
  * the thread goes back to helmd (`thread.reclaim`), which delivers what waited.
  *
  * The interactive Pi loads the Helm extension in the thread's role (WP7): helmd hands the CLI the
- * thread's token with the release, so a captain opened this way keeps its crew_* and digest tools
- * and its captain prompt, and a crew thread its report and ask_captain tools. Without a token
+ * thread's token with the release, so an agent opened this way keeps its thread_* and digest tools
+ * and its agent prompt, and a crew thread its report and ask_captain tools. Without a token
  * (an older helmd) it runs plain Pi.
  */
 
@@ -39,7 +39,7 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 			withToken: true,
 		});
 		const args = ["--session", released.sessionFile];
-		// The captain's profile: the same credentials helmd's process used.
+		// The agent's profile: the same credentials helmd's process used.
 		const profileEnv = released.env ?? {};
 		let env = piEnv(io.env, profileEnv);
 		if (released.token) {
@@ -49,7 +49,7 @@ export async function openCommand(io: CliIO, threadId: string): Promise<number> 
 				[ENV.role]: thread.role,
 				[ENV.home]: paths.home,
 				[ENV.threadId]: thread.id,
-				[ENV.captainId]: thread.captainId,
+				[ENV.agentId]: thread.agentId,
 				[ENV.token]: released.token,
 			});
 		}

@@ -1,14 +1,14 @@
 /**
- * The /helm dashboard and the /thread view as pure functions: rows for captains and their crew,
+ * The /helm dashboard and the /thread view as pure functions: rows for agents and their crew,
  * the detail of one thread (state, last reply, transcript tail), and plain-text versions for
  * RPC hosts and for message `content`.
  */
 
-import type { CaptainDigest, Deployment, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
+import type { AgentDigest, Deployment, Thread, ThreadState, TranscriptItem } from "../../protocol/model.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
-import { captainThreadId } from "../../store/store.ts";
+import { agentThreadId } from "../../store/store.ts";
 import { agoIso, firstLine, oneLine, type Tone } from "./text.ts";
-import { captainStatus, NETWORK_MARKER, STATUS_MARKER } from "./widget-model.ts";
+import { agentStatus, NETWORK_MARKER, STATUS_MARKER } from "./widget-model.ts";
 
 export interface StateLook {
 	marker: string;
@@ -55,13 +55,13 @@ export function threadSummary(thread: Thread): { text: string; tone: Tone } {
 }
 
 export interface DashboardRow {
-	kind: "captain" | "crew";
-	captainId: string;
-	/** For a captain row: the captain's own thread. */
+	kind: "agent" | "thread";
+	agentId: string;
+	/** For an agent row: the agent's own thread. */
 	threadId: string;
 	marker: string;
 	markerTone: Tone;
-	/** Captain name (and alias) or the crew thread id. */
+	/** Agent name (and alias) or the crew thread id. */
 	label: string;
 	/** Crew thread name. */
 	name: string;
@@ -71,14 +71,14 @@ export interface DashboardRow {
 	summaryTone: Tone;
 	/** Time since the thread last changed ("" when unknown). */
 	age: string;
-	/** Crew counts for captain rows, e.g. "3 crew · 2 running". */
+	/** Crew counts for agent rows, e.g. "3 crew · 2 running". */
 	counts: string;
-	/** Captain rows: where the project is live, "live: prod https://… · docs https://…" ("" when nowhere). */
+	/** Agent rows: where the project is live, "live: prod https://… · docs https://…" ("" when nowhere). */
 	links?: string;
 }
 
 const STATUS_ORDER = { needs: 0, trouble: 1, running: 2, idle: 3 } as const;
-const CREW_ORDER: Record<ThreadState, number> = {
+const THREAD_ORDER: Record<ThreadState, number> = {
 	needs_input: 0,
 	error: 1,
 	interrupted: 2,
@@ -88,50 +88,50 @@ const CREW_ORDER: Record<ThreadState, number> = {
 	archived: 6,
 };
 
-function captainThreadOf(c: CaptainDigest, threads: Thread[]): Thread | undefined {
-	return threads.find((t) => t.captainId === c.captainId && t.role === "captain");
+function agentThreadOf(c: AgentDigest, threads: Thread[]): Thread | undefined {
+	return threads.find((t) => t.agentId === c.agentId && t.role === "agent");
 }
 
-/** Captains in the order the widget uses (needs you, failing, running, idle), each followed by its crew. */
-export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[], nowMs: number): DashboardRow[] {
+/** Agents in the order the widget uses (needs you, failing, running, idle), each followed by its crew. */
+export function buildDashboardRows(agents: AgentDigest[], threads: Thread[], nowMs: number): DashboardRow[] {
 	const live = threads.filter((t) => t.state !== "archived");
-	const sorted = [...captains].sort(
+	const sorted = [...agents].sort(
 		(a, b) =>
-			STATUS_ORDER[captainStatus(a)] - STATUS_ORDER[captainStatus(b)] ||
-			(oneLine(a.name) || a.captainId).localeCompare(oneLine(b.name) || b.captainId),
+			STATUS_ORDER[agentStatus(a)] - STATUS_ORDER[agentStatus(b)] ||
+			(oneLine(a.name) || a.agentId).localeCompare(oneLine(b.name) || b.agentId),
 	);
 	const rows: DashboardRow[] = [];
 	const seen = new Set<string>();
 	for (const c of sorted) {
-		seen.add(c.captainId);
-		const own = captainThreadOf(c, live);
-		const status = captainStatus(c);
-		const crew = live.filter((t) => t.captainId === c.captainId && t.role === "crew").sort(crewOrder);
+		seen.add(c.agentId);
+		const own = agentThreadOf(c, live);
+		const status = agentStatus(c);
+		const workThread = live.filter((t) => t.agentId === c.agentId && t.role === "thread").sort(threadOrder);
 		const look = own
 			? threadLook(own)
 			: threadLook({
-					state: c.captainThreadState,
-					...(c.captainWaitingForNetwork ? { waitingForNetwork: "yes" } : {}),
+					state: c.agentThreadState,
+					...(c.agentWaitingForNetwork ? { waitingForNetwork: "yes" } : {}),
 				});
 		const marker =
-			status === "trouble" && (c.captainWaitingForNetwork || own?.waitingForNetwork)
+			status === "trouble" && (c.agentWaitingForNetwork || own?.waitingForNetwork)
 				? NETWORK_MARKER
 				: STATUS_MARKER[status];
 		const needs = c.digest?.needsYou ?? [];
 		const headline = oneLine(c.digest?.headline);
 		const counts = [
-			crew.length ? `${crew.length} crew` : "",
+			workThread.length ? `${workThread.length} crew` : "",
 			c.running ? `${c.running} running` : "",
 			c.needsInput ? `${c.needsInput} waiting` : "",
 		].filter(Boolean);
 		rows.push({
-			kind: "captain",
-			captainId: c.captainId,
-			threadId: own?.id ?? captainThreadId(c.captainId),
+			kind: "agent",
+			agentId: c.agentId,
+			threadId: own?.id ?? agentThreadId(c.agentId),
 			marker: marker.marker,
 			markerTone: marker.tone,
-			label: `${oneLine(c.name) || c.captainId}${c.alias ? ` @${c.alias}` : ""}`,
-			name: "captain",
+			label: `${oneLine(c.name) || c.agentId}${c.alias ? ` @${c.alias}` : ""}`,
+			name: "agent",
 			state: look.label,
 			stateTone: look.tone,
 			summary:
@@ -143,11 +143,11 @@ export function buildDashboardRows(captains: CaptainDigest[], threads: Thread[],
 			counts: counts.join(" · "),
 			links: liveLine(c.digest?.deployments),
 		});
-		for (const t of crew) rows.push(crewRow(t, nowMs));
+		for (const t of workThread) rows.push(threadRow(t, nowMs));
 	}
-	// Threads of a captain we have no digest for (just created, or the picture is stale).
-	const orphans = live.filter((t) => !seen.has(t.captainId) && t.role === "crew").sort(crewOrder);
-	for (const t of orphans) rows.push(crewRow(t, nowMs));
+	// Threads of an agent we have no digest for (just created, or the picture is stale).
+	const orphans = live.filter((t) => !seen.has(t.agentId) && t.role === "thread").sort(threadOrder);
+	for (const t of orphans) rows.push(threadRow(t, nowMs));
 	return rows;
 }
 
@@ -157,20 +157,20 @@ export function liveLine(deployments: readonly Deployment[] | undefined): string
 	return `live: ${deployments.map((d) => (d.label ? `${oneLine(d.label)} ${d.url}` : d.url)).join(" · ")}`;
 }
 
-function crewOrder(a: Thread, b: Thread): number {
+function threadOrder(a: Thread, b: Thread): number {
 	return (
-		(CREW_ORDER[a.state] ?? 9) - (CREW_ORDER[b.state] ?? 9) ||
+		(THREAD_ORDER[a.state] ?? 9) - (THREAD_ORDER[b.state] ?? 9) ||
 		(Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
 		a.id.localeCompare(b.id)
 	);
 }
 
-function crewRow(t: Thread, nowMs: number): DashboardRow {
+function threadRow(t: Thread, nowMs: number): DashboardRow {
 	const look = threadLook(t);
 	const summary = threadSummary(t);
 	return {
-		kind: "crew",
-		captainId: t.captainId,
+		kind: "thread",
+		agentId: t.agentId,
 		threadId: t.id,
 		marker: look.marker,
 		markerTone: look.tone,
@@ -230,7 +230,7 @@ export function buildThreadDetail(thread: Thread, items: TranscriptItem[] | unde
 	const look = threadLook(thread);
 	const usage = thread.usage;
 	const meta = [
-		thread.role === "captain" ? "captain" : `crew of ${thread.captainId}`,
+		thread.role === "agent" ? "agent" : `crew of ${thread.agentId}`,
 		look.label,
 		formatModel(thread),
 		usage?.turns ? `${usage.turns} turn${usage.turns === 1 ? "" : "s"}` : "",
@@ -260,7 +260,7 @@ export function dashboardText(rows: DashboardRow[]): string[] {
 	if (rows.length === 0) return ["No captains yet."];
 	const lines: string[] = [];
 	for (const row of rows) {
-		if (row.kind === "captain") {
+		if (row.kind === "agent") {
 			lines.push(
 				`${row.marker} ${row.label} — ${row.summary}${row.counts ? ` [${row.counts}]` : ""} (captain ${row.state})`,
 			);

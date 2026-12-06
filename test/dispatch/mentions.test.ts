@@ -4,13 +4,13 @@ import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-
 import {
 	cachedMentionSource,
 	createMentionProvider,
-	type MentionCaptain,
+	type MentionAgent,
 	mentionQuery,
 	mentionRows,
 } from "../../src/extension/dispatch/mentions.ts";
 import { parseAddress } from "../../src/extension/dispatch/router.ts";
 
-const cap = (id: string, name: string, extra: Partial<MentionCaptain> = {}): MentionCaptain => ({
+const cap = (id: string, name: string, extra: Partial<MentionAgent> = {}): MentionAgent => ({
 	id,
 	name,
 	purpose: `${name} purpose`,
@@ -18,7 +18,7 @@ const cap = (id: string, name: string, extra: Partial<MentionCaptain> = {}): Men
 	...extra,
 });
 
-const CAPTAINS: MentionCaptain[] = [
+const AGENTS: MentionAgent[] = [
 	cap("board", "Board", { alias: "brd", headline: "Shipping the v2 board" }),
 	cap("clef", "Clef music app", { needsYou: ["pick a font"] }),
 	cap("helm", "Helm"),
@@ -55,54 +55,54 @@ describe("mentionQuery", () => {
 
 describe("mentionRows", () => {
 	it("lists every active captain for a bare @, by name", () => {
-		const rows = mentionRows("", CAPTAINS);
+		const rows = mentionRows("", AGENTS);
 		assert.deepEqual(
 			rows.map((r) => r.label),
 			["@brd", "@clef", "@helm"],
 		);
-		assert.ok(rows.every((r) => r.kind === "captain"));
+		assert.ok(rows.every((r) => r.kind === "agent"));
 	});
 	it("describes a captain with name, headline or purpose, and needs-you count", () => {
-		const [board, clef] = mentionRows("", CAPTAINS);
+		const [board, clef] = mentionRows("", AGENTS);
 		assert.equal(board!.description, "Board · Shipping the v2 board");
 		assert.equal(clef!.description, "Clef music app · Clef music app purpose (1 needs you)");
 	});
 	it("ranks exact and prefix matches first and adds no create row when the router resolves", () => {
-		const rows = mentionRows("cl", CAPTAINS);
+		const rows = mentionRows("cl", AGENTS);
 		assert.deepEqual(
 			rows.map((r) => r.handle),
 			["clef"],
 		);
-		assert.equal(mentionRows("music", CAPTAINS)[0]!.handle, "clef");
-		assert.equal(mentionRows("brd", CAPTAINS).at(-1)!.kind, "captain");
+		assert.equal(mentionRows("music", AGENTS)[0]!.handle, "clef");
+		assert.equal(mentionRows("brd", AGENTS).at(-1)!.kind, "agent");
 	});
 	it("offers to create a captain when the router would create one", () => {
-		const rows = mentionRows("b", CAPTAINS); // one letter: listed, but "@b" itself names no captain
+		const rows = mentionRows("b", AGENTS); // one letter: listed, but "@b" itself names no agent
 		assert.equal(rows[0]!.handle, "brd");
 		const last = rows.at(-1)!;
 		assert.equal(last.kind, "create");
 		assert.equal(last.label, "Create captain “b”");
-		assert.equal(parseAddress("@b hi", CAPTAINS).kind, "unknown");
+		assert.equal(parseAddress("@b hi", AGENTS).kind, "unknown");
 
-		const fresh = mentionRows("garden", CAPTAINS);
+		const fresh = mentionRows("garden", AGENTS);
 		assert.deepEqual(
 			fresh.map((r) => r.kind),
 			["create"],
 		);
 	});
 	it("warns instead when the name belongs to an archived captain", () => {
-		const rows = mentionRows("oldie", CAPTAINS);
+		const rows = mentionRows("oldie", AGENTS);
 		assert.equal(rows.length, 1);
 		assert.equal(rows[0]!.kind, "archived");
 		assert.match(rows[0]!.description, /unarchive old/u);
 	});
 	it("every captain the router would reach is listed", () => {
 		for (const q of ["board", "brd", "bo", "clef", "music", "helm"]) {
-			const address = parseAddress(`@${q} x`, CAPTAINS);
+			const address = parseAddress(`@${q} x`, AGENTS);
 			assert.equal(address.kind, "match", q);
 			if (address.kind !== "match") continue;
 			assert.ok(
-				mentionRows(q, CAPTAINS).some((r) => r.kind === "captain" && r.captainId === address.captain.id),
+				mentionRows(q, AGENTS).some((r) => r.kind === "agent" && r.agentId === address.agent.id),
 				q,
 			);
 		}
@@ -123,7 +123,7 @@ describe("createMentionProvider", () => {
 			return { lines: [...lines, "delegated"], cursorLine, cursorCol };
 		},
 	};
-	const provider = createMentionProvider(current, async () => CAPTAINS);
+	const provider = createMentionProvider(current, async () => AGENTS);
 	const signal = new AbortController().signal;
 
 	it("lists captains first, then Pi's file matches", async () => {
@@ -193,17 +193,17 @@ describe("cachedMentionSource", () => {
 			async () => {
 				loads++;
 				if (fail) throw new Error("down");
-				return CAPTAINS;
+				return AGENTS;
 			},
 			{ ttlMs: 1000, now: () => t },
 		);
 		const signal = new AbortController().signal;
-		assert.equal(await source(signal), CAPTAINS);
-		assert.equal(await source(signal), CAPTAINS);
+		assert.equal(await source(signal), AGENTS);
+		assert.equal(await source(signal), AGENTS);
 		assert.equal(loads, 1);
 		t = 2000;
 		fail = true;
-		assert.equal(await source(signal), CAPTAINS);
+		assert.equal(await source(signal), AGENTS);
 		assert.equal(loads, 2);
 	});
 	it("does not wait longer than the timeout", async () => {

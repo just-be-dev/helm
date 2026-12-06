@@ -1,12 +1,12 @@
 /**
- * Which captain owns the page in a browser tab (DESIGN.md "Browser extension").
+ * Which agent owns the page in a browser tab (DESIGN.md "Browser extension").
  *
  * In order of strength:
- * 1. `deployment`: the page's origin is one of the captain's `digest.deployments` URLs (a longer
+ * 1. `deployment`: the page's origin is one of the agent's `digest.deployments` URLs (a longer
  *    matching path prefix wins, so `user.github.io/a/` and `user.github.io/b/` stay apart).
- * 2. `worktree`: a local dev server (localhost) runs from one of the captain's crew worktrees
- *    (`<HELM_HOME>/worktrees/<captain>/…`).
- * 3. `projectDir`: a local dev server runs from inside the captain's project directory (the
+ * 2. `worktree`: a local dev server (localhost) runs from one of the agent's crew worktrees
+ *    (`<HELM_HOME>/worktrees/<agent>/…`).
+ * 3. `projectDir`: a local dev server runs from inside the agent's project directory (the
  *    deepest project dir wins), or a `file://` page lives there.
  * 4. `projectParent`: a local dev server runs from a directory that contains the project dir
  *    (a monorepo root); weakest.
@@ -16,7 +16,7 @@
 
 import { isAbsolute, relative, sep } from "node:path";
 
-export interface MatchCaptain {
+export interface MatchAgent {
 	id: string;
 	name: string;
 	projectDir?: string;
@@ -40,12 +40,12 @@ export const MatchReason = {
 export type MatchReason = (typeof MatchReason)[keyof typeof MatchReason];
 
 export interface MatchCandidate {
-	captainId: string;
+	agentId: string;
 	reason: MatchReason;
 	/** One line for the panel, e.g. "prod: https://example.com" or "dev server in ~/Code/site". */
 	detail: string;
 	/**
-	 * Why it matched, for the `[browser]` block's captain hint (`context-block.ts`), with absolute
+	 * Why it matched, for the `[browser]` block's agent hint (`context-block.ts`), with absolute
 	 * paths: "deployment URL https://example.com", "dev server cwd /path (port 5173)", "crew
 	 * worktree: dev server cwd …", "monorepo parent: dev server cwd …", "file in /path".
 	 */
@@ -54,11 +54,11 @@ export interface MatchCandidate {
 }
 
 export interface MatchResult {
-	/** The best candidate's captain; absent when nothing matched. */
-	captainId?: string;
+	/** The best candidate's agent; absent when nothing matched. */
+	agentId?: string;
 	reason?: MatchReason;
 	detail?: string;
-	/** Every captain that matched, best first (one entry per captain). */
+	/** Every agent that matched, best first (one entry per agent). */
 	candidates: MatchCandidate[];
 	/** The page is a local dev server (its port is in `localPort`). */
 	local: boolean;
@@ -144,31 +144,31 @@ function tildify(path: string, home: string | undefined): string {
 
 export interface MatchInput {
 	url: string;
-	captains: readonly MatchCaptain[];
+	agents: readonly MatchAgent[];
 	/** The dev server behind a localhost URL, when found. */
 	server?: LocalServer;
-	/** `<HELM_HOME>/worktrees`: a dev server running in a crew worktree belongs to its captain. */
+	/** `<HELM_HOME>/worktrees`: a dev server running in a crew worktree belongs to its agent. */
 	worktreesDir?: string;
 	/** For shorter paths in `detail`. */
 	homeDir?: string;
 }
 
-/** Match a page to the captains (see the module comment for the rules). */
+/** Match a page to the agents (see the module comment for the rules). */
 export function matchTab(input: MatchInput): MatchResult {
-	const { url, captains, server, worktreesDir, homeDir } = input;
+	const { url, agents, server, worktreesDir, homeDir } = input;
 	const port = localPort(url);
 	const best = new Map<string, MatchCandidate>();
 	const offer = (c: MatchCandidate): void => {
-		const prev = best.get(c.captainId);
-		if (!prev || c.score > prev.score) best.set(c.captainId, c);
+		const prev = best.get(c.agentId);
+		if (!prev || c.score > prev.score) best.set(c.agentId, c);
 	};
 
-	for (const captain of captains) {
-		for (const dep of captain.deployments ?? []) {
+	for (const agent of agents) {
+		for (const dep of agent.deployments ?? []) {
 			const score = deploymentScore(url, dep.url);
 			if (score === undefined) continue;
 			offer({
-				captainId: captain.id,
+				agentId: agent.id,
 				reason: MatchReason.deployment,
 				detail: dep.label ? `${dep.label}: ${dep.url}` : dep.url,
 				why: `deployment URL ${dep.url}${dep.label ? ` (${dep.label})` : ""}`,
@@ -183,45 +183,45 @@ export function matchTab(input: MatchInput): MatchResult {
 		const where = server ? `dev server on :${server.port} in ${tildify(dir, homeDir)}` : tildify(dir, homeDir);
 		const at = server ? `dev server cwd ${dir} (port ${server.port})` : `file in ${dir}`;
 		if (worktreesDir && isWithin(dir, worktreesDir)) {
-			const [captainId] = relative(worktreesDir, dir).split(sep);
-			const captain = captains.find((c) => c.id === captainId);
-			if (captain)
+			const [agentId] = relative(worktreesDir, dir).split(sep);
+			const agent = agents.find((c) => c.id === agentId);
+			if (agent)
 				offer({
-					captainId: captain.id,
+					agentId: agent.id,
 					reason: MatchReason.worktree,
 					detail: where,
 					why: `crew worktree: ${at}`,
 					score: 900,
 				});
 		}
-		for (const captain of captains) {
-			if (!captain.projectDir) continue;
-			if (isWithin(dir, captain.projectDir)) {
+		for (const agent of agents) {
+			if (!agent.projectDir) continue;
+			if (isWithin(dir, agent.projectDir)) {
 				offer({
-					captainId: captain.id,
+					agentId: agent.id,
 					reason: MatchReason.projectDir,
 					detail: where,
 					why: at,
-					score: 500 + stripSlash(captain.projectDir).length,
+					score: 500 + stripSlash(agent.projectDir).length,
 				});
-			} else if (server && isWithin(captain.projectDir, dir)) {
+			} else if (server && isWithin(agent.projectDir, dir)) {
 				offer({
-					captainId: captain.id,
+					agentId: agent.id,
 					reason: MatchReason.projectParent,
 					detail: where,
 					why: `monorepo parent: ${at}`,
-					score: 100 - Math.min(99, relative(dir, captain.projectDir).split(sep).length),
+					score: 100 - Math.min(99, relative(dir, agent.projectDir).split(sep).length),
 				});
 			}
 		}
 	}
 
-	const candidates = [...best.values()].sort((a, b) => b.score - a.score || a.captainId.localeCompare(b.captainId));
+	const candidates = [...best.values()].sort((a, b) => b.score - a.score || a.agentId.localeCompare(b.agentId));
 	const top = candidates[0];
 	const result: MatchResult = { candidates, local: port !== undefined };
 	if (port !== undefined) result.localPort = port;
 	if (top) {
-		result.captainId = top.captainId;
+		result.agentId = top.agentId;
 		result.reason = top.reason;
 		result.detail = top.detail;
 	}

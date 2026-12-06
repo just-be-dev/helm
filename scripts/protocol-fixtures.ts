@@ -100,9 +100,9 @@ add("routing", ...readJsonl(join(home, "routing.jsonl")));
 const agentsDir = existsSync(join(home, "agents")) ? "agents" : "captains";
 for (const id of existsSync(join(home, agentsDir)) ? readdirSync(join(home, agentsDir)) : []) {
 	const at = (p: string) => join(home, agentsDir, id, p);
-	const captain = readJson(existsSync(at("agent.json")) ? at("agent.json") : at("captain.json"));
-	if (captain === undefined) continue;
-	add("captain", captain);
+	const agent = readJson(existsSync(at("agent.json")) ? at("agent.json") : at("captain.json"));
+	if (agent === undefined) continue;
+	add("agent", agent);
 	const digest = readJson(at("drive/digest.json"));
 	if (digest !== undefined) add("digest", digest);
 	const schedules = readJson(at("schedules.json"));

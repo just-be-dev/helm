@@ -1,7 +1,7 @@
-//! Recent work: a captain's rolling summary (`work.recent`), shown in its pane under the headline
+//! Recent work: an agent's rolling summary (`work.recent`), shown in its pane under the headline
 //! as one short paragraph of what shipped lately (the summary's `recap`). helmd keeps each
-//! captain's work log and a cheap model folds it into the recap and, behind it, a structured list
-//! the captain and `helm captain recent` read; the app shows only the paragraph. helmd pushes
+//! agent's work log and a cheap model folds it into the recap and, behind it, a structured list
+//! the agent and `helm agent recent` read; the app shows only the paragraph. helmd pushes
 //! `work.changed` when a new summary lands.
 
 use std::collections::{HashMap, HashSet};
@@ -16,27 +16,27 @@ use crate::ui;
 
 #[derive(Default)]
 pub struct Recent {
-    /// Per captain, the last answer of `work.recent`.
-    pub by_captain: HashMap<String, WorkRecentResult>,
+    /// Per agent, the last answer of `work.recent`.
+    pub by_agent: HashMap<String, WorkRecentResult>,
     loading: HashSet<String>,
 }
 
 impl App {
-    /// Ask helmd for a captain's summary.
-    pub fn load_recent(&mut self, captain_id: &str) {
-        if !self.recent.loading.insert(captain_id.to_string()) {
+    /// Ask helmd for an agent's summary.
+    pub fn load_recent(&mut self, agent_id: &str) {
+        if !self.recent.loading.insert(agent_id.to_string()) {
             return;
         }
-        let id = captain_id.to_string();
+        let id = agent_id.to_string();
         let Some(client) = &self.client else {
             self.recent.loading.remove(&id);
             return;
         };
-        client.call("work.recent", json!({ "captainId": id }), move |s: &mut App, _, reply| {
+        client.call("work.recent", json!({ "agentId": id }), move |s: &mut App, _, reply| {
             s.recent.loading.remove(&id);
             // An older helmd without the method: the section stays hidden.
             if let Ok(v) = reply {
-                s.recent.by_captain.insert(id, serde_json::from_value(v).unwrap_or_default());
+                s.recent.by_agent.insert(id, serde_json::from_value(v).unwrap_or_default());
             }
         });
     }
@@ -53,10 +53,10 @@ pub fn short_day(iso: &str) -> String {
     }
 }
 
-/// The "Recent work" section of a captain's pane; None while there is nothing to show (an older
-/// helmd, or a captain without any logged work).
-pub fn section(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
-    let recent = s.recent.by_captain.get(captain_id)?;
+/// The "Recent work" section of an agent's pane; None while there is nothing to show (an older
+/// helmd, or an agent without any logged work).
+pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
+    let recent = s.recent.by_agent.get(agent_id)?;
     let c = col().key("recent-work").w_full().gap(4.0).child(super_label(k, "Recent work"));
     let recap = recent.summary.as_ref().and_then(|s| s.recap.as_ref()).filter(|r| !r.trim().is_empty());
     let Some(recap) = recap else {
@@ -107,7 +107,7 @@ mod tests {
     fn work_recent_parses_the_recap_and_ignores_the_rest() {
         let r: WorkRecentResult = serde_json::from_value(json!({
             "pending": 2, "running": false,
-            "summary": { "captainId": "helm", "recap": "Shipped text wrapping.", "earlier": "", "updatedAt": "2026-11-27T02:46:00Z",
+            "summary": { "agentId": "helm", "recap": "Shipped text wrapping.", "earlier": "", "updatedAt": "2026-11-27T02:46:00Z",
                 "throughSeq": 9, "entries": [{ "id": "w-1", "title": "Text wrapping", "summary": "s", "status": "done" }] }
         }))
         .unwrap();
@@ -121,13 +121,13 @@ mod tests {
         let mut s = App::default();
         let k = rune_theme_opencode::kit(false);
         assert!(section(&s, k, "helm").is_none());
-        s.recent.by_captain.insert("helm".into(), WorkRecentResult::default());
+        s.recent.by_agent.insert("helm".into(), WorkRecentResult::default());
         assert!(section(&s, k, "helm").is_none());
         // A summary from before recaps, being rewritten: a note, not the old list.
         let old: WorkRecentResult = serde_json::from_value(json!({ "pending": 0, "running": true,
-            "summary": { "captainId": "helm", "updatedAt": "2026-11-27T02:46:00Z" } }))
+            "summary": { "agentId": "helm", "updatedAt": "2026-11-27T02:46:00Z" } }))
         .unwrap();
-        s.recent.by_captain.insert("helm".into(), old);
+        s.recent.by_agent.insert("helm".into(), old);
         assert!(section(&s, k, "helm").is_some());
         crate::sample::recent(&mut s);
         assert!(section(&s, k, "board").is_some());

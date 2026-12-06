@@ -187,7 +187,7 @@ describe("live reload: what a change touches", () => {
 			});
 			assert.deepEqual(c(["app/src/main.rs"]), { daemon: false, extension: false, app: true, deps: false });
 			assert.deepEqual(c(["package-lock.json"]), { daemon: true, extension: true, app: false, deps: true });
-			assert.deepEqual(c(["src/extension/captain/templates/AGENTS.md"]), {
+			assert.deepEqual(c(["src/extension/agent/templates/AGENTS.md"]), {
 				daemon: true,
 				extension: true,
 				app: false,
@@ -304,7 +304,7 @@ describe("live reload: applying changes in helmd", () => {
 
 	it("leaves the app alone when this helmd is not the one Helm.app connects to (a test's or a second HELM_HOME)", async () => {
 		// The installer relaunches the app with this helmd's environment: a helmd on another home
-		// would take the user's app over (Captains 0, a Dispatch that cannot start).
+		// would take the user's app over (Agents 0, a Dispatch that cannot start).
 		const d = await boot({}, join(root, "the-users-helm"));
 		// Hold the restart (a busy thread) so it cannot happen before the assertions below.
 		let busy = ["board-agent"];

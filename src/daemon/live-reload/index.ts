@@ -313,7 +313,7 @@ export class LiveReload {
 		const installed = (this.options.appInstalled ?? defaultAppInstalled)();
 		// The installer quits the running app and relaunches it with this helmd's environment, so
 		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
-		// would take the user's app over: Captains 0 and a Dispatch that cannot start.
+		// would take the user's app over: Agents 0 and a Dispatch that cannot start.
 		const appsHelmd = this.isAppsHelmd();
 		if (!config.dev.appInstall || !installed || !appsHelmd) {
 			const why = !config.dev.appInstall

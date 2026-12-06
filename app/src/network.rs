@@ -145,7 +145,7 @@ mod tests {
     use super::*;
 
     fn offline(s: &mut App) {
-        crate::sample::no_network_captain(s);
+        crate::sample::no_network_agent(s);
     }
 
     fn answer(s: &mut App, reply: crate::client::Reply) -> (String, Value) {

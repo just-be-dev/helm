@@ -16,7 +16,7 @@ import {
 } from "../../src/daemon/supervisor/activity.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
-import type { ActivityNotificationParams, Captain, Thread } from "../../src/protocol/index.ts";
+import type { ActivityNotificationParams, Agent, Thread } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 
@@ -60,8 +60,8 @@ describe("activity: plain-language tool summaries", () => {
 function thread(id: string, patch: Partial<Thread> = {}): Thread {
 	return {
 		id,
-		captainId: "board",
-		role: id.endsWith("-agent") ? "captain" : "crew",
+		agentId: "board",
+		role: id.endsWith("-agent") ? "agent" : "thread",
 		name: id,
 		cwd: "/repo",
 		model: { provider: "p", id: "m" },
@@ -79,8 +79,8 @@ function fakeStore(threads: Thread[]): ActivityStore & { threads: Thread[] } {
 	return {
 		threads,
 		getThread: (id) => threads.find((t) => t.id === id),
-		listThreads: (f = {}) => threads.filter((t) => !f.captainId || t.captainId === f.captainId),
-		getCaptain: (id) => ({ id, name: "Board" }) as Captain,
+		listThreads: (f = {}) => threads.filter((t) => !f.agentId || t.agentId === f.agentId),
+		getAgent: (id) => ({ id, name: "Board" }) as Agent,
 	};
 }
 
@@ -95,25 +95,25 @@ describe("activity: the tracker", () => {
 		tracker.onChange(() => changes++);
 
 		tracker.onChildEvent("board-3", { type: "run_start" });
-		let [, crew] = tracker.snapshot();
-		assert.equal(crew?.doing, "thinking");
-		assert.equal(crew?.runStartedAt, "2026-01-01T10:00:00.000Z");
+		let [, workThread] = tracker.snapshot();
+		assert.equal(workThread?.doing, "thinking");
+		assert.equal(workThread?.runStartedAt, "2026-01-01T10:00:00.000Z");
 
 		now += 1000;
 		tracker.onChildEvent(
 			"board-3",
 			pi({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "mise run check" } }),
 		);
-		crew = tracker.snapshot()[1];
-		assert.equal(crew?.doing, "running mise run check");
-		assert.equal(crew?.toolCalls, 1);
-		assert.equal(crew?.doingSince, "2026-01-01T10:00:01.000Z");
+		workThread = tracker.snapshot()[1];
+		assert.equal(workThread?.doing, "running mise run check");
+		assert.equal(workThread?.toolCalls, 1);
+		assert.equal(workThread?.doingSince, "2026-01-01T10:00:01.000Z");
 
 		now += 4000;
 		tracker.onChildEvent("board-3", pi({ type: "tool_execution_end", toolCallId: "c1", isError: true }));
-		crew = tracker.snapshot()[1];
-		assert.equal(crew?.doing, "thinking");
-		assert.deepEqual(crew?.recent, [
+		workThread = tracker.snapshot()[1];
+		assert.equal(workThread?.doing, "thinking");
+		assert.deepEqual(workThread?.recent, [
 			{ at: "2026-01-01T10:00:01.000Z", text: "running mise run check", tool: "bash", durationMs: 4000, error: true },
 		]);
 
@@ -307,41 +307,50 @@ describe("activity: helmd methods", () => {
 	it("pushes the running threads' activity to subscribers and answers activity.get", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" && text.includes("work") ? { text: "done", delayMs: 60_000 } : "ok",
+				roleOf(child) === "thread" && text.includes("work") ? { text: "done", delayMs: 60_000 } : "ok",
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const { thread: crew } = await h.client.request("thread.start", { captainId: "board", name: "Fix", task: "plan" });
-		await waitFor(() => h?.supervisor.thread(crew.id).state === "idle");
+		const { thread: workThread } = await h.client.request("thread.start", {
+			agentId: "board",
+			name: "Fix",
+			task: "plan",
+		});
+		await waitFor(() => h?.supervisor.thread(workThread.id).state === "idle");
 
 		const pushed: ActivityNotificationParams[] = [];
 		h.client.onNotification("activity", (p) => pushed.push(p as ActivityNotificationParams));
 		const sub = await h.client.request("activity.subscribe", {});
-		assert.ok(!sub.threads.some((t) => t.threadId === crew.id));
+		assert.ok(!sub.threads.some((t) => t.threadId === workThread.id));
 
-		await h.client.request("thread.send", { threadId: crew.id, text: "work" });
-		await waitFor(() => h?.supervisor.thread(crew.id).state === "running");
-		const child = world.children.find((c) => c.options.sessionFile === crew.sessionFile && c.status === "ready");
+		await h.client.request("thread.send", { threadId: workThread.id, text: "work" });
+		await waitFor(() => h?.supervisor.thread(workThread.id).state === "running");
+		const child = world.children.find((c) => c.options.sessionFile === workThread.sessionFile && c.status === "ready");
 		assert.ok(child);
 		child.inject(
-			pi({ type: "tool_execution_start", toolCallId: "t1", toolName: "edit", args: { path: `${crew.cwd}/a.ts` } }),
+			pi({
+				type: "tool_execution_start",
+				toolCallId: "t1",
+				toolName: "edit",
+				args: { path: `${workThread.cwd}/a.ts` },
+			}),
 		);
 		const seen = await waitFor(
-			() => pushed.find((p) => p.threads.some((t) => t.threadId === crew.id && t.doing === "editing a.ts")),
+			() => pushed.find((p) => p.threads.some((t) => t.threadId === workThread.id && t.doing === "editing a.ts")),
 			4000,
 		);
 		assert.equal(seen.subscriptionId, sub.subscriptionId);
 
-		const got = await h.client.request("activity.get", { threadId: crew.id });
+		const got = await h.client.request("activity.get", { threadId: workThread.id });
 		assert.equal(got.threads[0]?.doing, "editing a.ts");
 		assert.equal(got.threads[0]?.recent[0]?.tool, "edit");
 		const all = await h.client.request("activity.get", {});
-		assert.ok(all.threads.some((t) => t.threadId === crew.id));
+		assert.ok(all.threads.some((t) => t.threadId === workThread.id));
 
 		assert.deepEqual(await h.client.request("activity.unsubscribe", { subscriptionId: sub.subscriptionId }), {
 			unsubscribed: true,
 		});
-		await h.client.request("thread.stop", { threadId: crew.id });
+		await h.client.request("thread.stop", { threadId: workThread.id });
 	});
 });

@@ -8,7 +8,7 @@ import type { PiChildFactory } from "../pi-child/types.ts";
 import type { HelmConfig } from "../protocol/config.ts";
 import type { HelmEvent, HelmEventInput } from "../protocol/events.ts";
 import type { DaemonInfo } from "../protocol/methods.ts";
-import type { Captain, HelmRole, Thread } from "../protocol/model.ts";
+import type { Agent, HelmRole, Thread } from "../protocol/model.ts";
 import type { EventLog } from "../store/event-log.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import type { RoutingLog } from "../store/routing-log.ts";
@@ -23,9 +23,9 @@ import type { HandlerRegistry } from "./registry.ts";
 export interface ConnectionInfo {
 	id: string;
 	role: HelmRole;
-	/** For captain and crew connections. */
+	/** For agent and crew connections. */
 	threadId?: string;
-	captainId?: string;
+	agentId?: string;
 	/** Process id the client gave in `hello` (`client.pid`), if any. */
 	pid?: number;
 	/** Client name the client gave in `hello` (`client.name`), if any. */
@@ -108,6 +108,6 @@ export type Disposer = (options: ShutdownOptions) => void | Promise<void>;
 
 /** Scoping helpers shared by handlers. */
 export interface Scoped {
-	captain: Captain;
+	agent: Agent;
 	thread?: Thread;
 }

@@ -1,10 +1,10 @@
 //! ⌘R (View › Reload): reload the window, as a browser's refresh does, without restarting the app.
 //!
 //! The app drops its connection to helmd (`Client::reconnect`), and once the client is connected
-//! again it throws away everything it learned from helmd (captains, digests, the open thread's
+//! again it throws away everything it learned from helmd (agents, digests, the open thread's
 //! transcript, the Dispatch session and feed, needs-you history, costs, recent work, artifacts and
 //! output lists) and fetches it all anew through the ordinary (re)connect path (`App::on_link`).
-//! Kept, as a browser keeps the address and the form fields: the view (Dispatch, a captain, a
+//! Kept, as a browser keeps the address and the form fields: the view (Dispatch, an agent, a
 //! settings or costs page), the open thread or artifact panel, the panes, the feed/Transcript
 //! toggle, the tool-call toggle, and every draft (the composer's text, selection and images, the
 //! needs-you answer panel, the Settings fields). Images decoded from helmd's attachment store stay
@@ -109,7 +109,7 @@ impl App {
         s.inspector = old.inspector;
         s.win_w = old.win_w;
         s.show_tools = old.show_tools;
-        s.captains_collapsed = old.captains_collapsed;
+        s.agents_collapsed = old.agents_collapsed;
         s.icon_only = old.icon_only;
         s.feed.transcript = old.feed.transcript;
         // Drafts.
@@ -120,7 +120,7 @@ impl App {
         // Settings pages hold typed fields; their data is fetched again on connect (`refetch_panels`).
         s.settings = old.settings;
         s.profiles = old.profiles;
-        s.captain_settings = old.captain_settings;
+        s.agent_settings = old.agent_settings;
         s.costs.range = old.costs.range;
         // Content-addressed images, the image open larger, and the relaunch watcher's state.
         s.media = old.media;
@@ -160,7 +160,7 @@ mod tests {
         let mut s = App::default();
         let mut tx = Tx::default();
         App::on_link(&mut s, &mut tx, connected());
-        s.view = View::Captain("board".into());
+        s.view = View::Agent("board".into());
         s.open_thread("helm-7");
         s.feed.transcript = true;
         s.show_tools = true;
@@ -171,7 +171,7 @@ mod tests {
         png.extend([8, 6, 0, 0, 0]);
         s.attachments.add("shot.png", std::sync::Arc::from(png), Some((4, 3)), None).unwrap();
         // What came from helmd, to be dropped.
-        s.captains.insert("board".into(), Default::default());
+        s.agents.insert("board".into(), Default::default());
         s.notice = Some(crate::notice::Notice::success("Sent to Board."));
 
         assert!(crate::on_key(&mut s, &cmd_r(), &mut tx), "⌘R is taken");
@@ -182,14 +182,14 @@ mod tests {
 
         assert!(!s.refresh.pending);
         assert_eq!(crate::refresh::footer_note(&s), None);
-        assert_eq!(s.view, View::Captain("board".into()));
+        assert_eq!(s.view, View::Agent("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("helm-7"));
         assert!(s.feed.transcript && s.show_tools);
         assert_eq!(s.draft.text, "half a thought");
         assert_eq!((s.draft.anchor, s.draft.focus), (2, 6));
         assert_eq!(s.need.as_ref().map(|p| p.item_id.as_str()), Some("n1"));
         assert_eq!(s.attachments.len(), 1);
-        assert!(s.captains.is_empty(), "caches are dropped");
+        assert!(s.agents.is_empty(), "caches are dropped");
         assert!(s.notice.is_none());
     }
 

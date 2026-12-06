@@ -23,7 +23,7 @@ import {
 } from "../../src/daemon/usage/summary.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
-	type Captain,
+	type Agent,
 	ErrorCode,
 	type HelloParams,
 	type HelmError,
@@ -32,7 +32,7 @@ import {
 	type UsageSummaryResult,
 } from "../../src/protocol/index.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { captainThreadId, emptyUsage } from "../../src/store/store.ts";
+import { agentThreadId, emptyUsage } from "../../src/store/store.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const OPUS = "anthropic/claude-opus-5-5";
@@ -191,7 +191,7 @@ describe("usage: reading session entries", () => {
 				decision("m2", at(0, 9, 2)), // addressed: no classifier
 				decision("m3", at(0, 9, 3), { label: "clef", error: "timeout" }),
 				decision("m4", at(0, 9, 4), clef),
-				{ kind: "correction", time: at(0, 9, 5), text: "x", toCaptainId: "a" },
+				{ kind: "correction", time: at(0, 9, 5), text: "x", toAgentId: "a" },
 			],
 			fresh(),
 		).rows();
@@ -210,8 +210,7 @@ describe("usage: the ledger", () => {
 	});
 	afterEach(() => cleanup());
 
-	const session = (captain: string, thread: string): string =>
-		join(home, "agents", captain, "sessions", `${thread}.jsonl`);
+	const session = (agent: string, thread: string): string => join(home, "agents", agent, "sessions", `${thread}.jsonl`);
 	function write(path: string, entries: unknown[]): void {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, jsonl(entries));
@@ -251,8 +250,8 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 4);
 		const rows = [...ledger.rows()];
 		assert.equal(cost(ledger), 1.8);
-		assert.equal(rows.find((r) => r.threadId === "board-agent" && r.kind === "turn")?.role, "captain");
-		assert.equal(rows.find((r) => r.threadId === "board-3")?.role, "crew");
+		assert.equal(rows.find((r) => r.threadId === "board-agent" && r.kind === "turn")?.role, "agent");
+		assert.equal(rows.find((r) => r.threadId === "board-3")?.role, "thread");
 		assert.equal(rows.find((r) => r.role === "dispatch" && r.kind === "turn")?.costUsd, 0.2);
 		assert.equal(
 			rows.filter((r) => r.kind === "classifier").reduce((s, r) => s + r.calls, 0),
@@ -271,7 +270,7 @@ describe("usage: the ledger", () => {
 		assert.equal(ledger.scan(), 1);
 		const [row] = [...ledger.rows()];
 		assert.equal(row?.role, "summary");
-		assert.equal(row?.captainId, "board");
+		assert.equal(row?.agentId, "board");
 		assert.equal(row?.threadId, undefined);
 		assert.equal(row && roleOf(row), "summary");
 	});
@@ -280,7 +279,7 @@ describe("usage: the ledger", () => {
 		const paths = helmPaths(home, {});
 		const file = session("board", "board-3");
 		write(file, [assistant(at(0, 9), OPUS, 1)]);
-		let ledger = new UsageLedger(paths, { threadRole: () => "crew" });
+		let ledger = new UsageLedger(paths, { threadRole: () => "thread" });
 		ledger.scan();
 		// A torn line (Pi mid-write) waits for its newline.
 		const torn = JSON.stringify(assistant(at(0, 10), OPUS, 2));
@@ -335,21 +334,21 @@ describe("usage: the ledger", () => {
 describe("usage: summaries", () => {
 	const now = Date.parse(at(0, 15));
 	const m = (ref: string) => ({ provider: ref.split("/")[0]!, id: ref.split("/")[1]! });
-	const captain = (id: string, name: string, archived = false): Captain => ({
+	const agent = (id: string, name: string, archived = false): Agent => ({
 		id,
 		name,
 		purpose: "p",
 		model: m(OPUS),
-		crewModels: { coding: m(OPUS), simple: m(SONNET), trivial: m(HAIKU) },
-		threadId: captainThreadId(id),
+		threadModels: { coding: m(OPUS), simple: m(SONNET), trivial: m(HAIKU) },
+		threadId: agentThreadId(id),
 		state: archived ? "archived" : "active",
 		createdAt: at(-40, 9),
 		updatedAt: at(-40, 9),
 	});
-	const thread = (id: string, captainId: string, extra: Partial<Thread> = {}): Thread => ({
+	const thread = (id: string, agentId: string, extra: Partial<Thread> = {}): Thread => ({
 		id,
-		captainId,
-		role: id.endsWith("-agent") ? "captain" : "crew",
+		agentId,
+		role: id.endsWith("-agent") ? "agent" : "thread",
 		name: `name of ${id}`,
 		cwd: "/",
 		model: m(OPUS),
@@ -361,9 +360,9 @@ describe("usage: summaries", () => {
 		updatedAt: at(-40, 9),
 		...extra,
 	});
-	const captains = new Map([
-		["board", captain("board", "Board")],
-		["old", captain("old", "Old", true)],
+	const agents = new Map([
+		["board", agent("board", "Board")],
+		["old", agent("old", "Old", true)],
 	]);
 	const threads = new Map([
 		["board-agent", thread("board-agent", "board")],
@@ -373,7 +372,7 @@ describe("usage: summaries", () => {
 			thread("board-4", "board", { kind: "simple", model: m(SONNET), archivedAt: at(-1, 9), state: "archived" }),
 		],
 	]);
-	const lookup: SummaryLookup = { getThread: (id) => threads.get(id), getCaptain: (id) => captains.get(id) };
+	const lookup: SummaryLookup = { getThread: (id) => threads.get(id), getAgent: (id) => agents.get(id) };
 
 	function ledgerWith(home: string): UsageLedger {
 		const paths = helmPaths(home, {});
@@ -433,11 +432,11 @@ describe("usage: summaries", () => {
 		const role = Object.fromEntries(s.byRole.map((r) => [r.role, r]));
 		assert.deepEqual(
 			s.byRole.map((r) => r.role),
-			["dispatch", "captain", "crew", "compaction", "summary", "classifier"],
+			["dispatch", "agent", "thread", "compaction", "summary", "classifier"],
 		);
 		assert.equal(role.dispatch?.costUsd, 0.4);
-		assert.equal(role.captain?.costUsd, 2);
-		assert.equal(role.crew?.costUsd, 9);
+		assert.equal(role.agent?.costUsd, 2);
+		assert.equal(role.thread?.costUsd, 9);
 		assert.equal(role.compaction?.costUsd, 0.1);
 		assert.equal(role.classifier?.calls, 1);
 		assert.equal(role.classifier?.costUsd, 0);
@@ -453,7 +452,7 @@ describe("usage: summaries", () => {
 			],
 		);
 		assert.deepEqual(
-			s.byCaptain.map((c) => [c.captainId, c.name, c.costUsd]),
+			s.byAgent.map((c) => [c.agentId, c.name, c.costUsd]),
 			[["board", "Board", 11.1]],
 		);
 		// Without profiles everything is main's (Dispatch and classifier included).
@@ -463,8 +462,8 @@ describe("usage: summaries", () => {
 		);
 		const profileed: SummaryLookup = {
 			...lookup,
-			getCaptain: (id) => {
-				const c = captains.get(id);
+			getAgent: (id) => {
+				const c = agents.get(id);
 				return c && id === "board" ? { ...c, profile: "personal" } : c;
 			},
 		};
@@ -492,7 +491,7 @@ describe("usage: summaries", () => {
 		assert.equal(b3?.state, "running");
 		assert.equal(b3?.model, OPUS);
 		assert.equal(cap?.name, "Board", "a captain's own thread is named after the captain");
-		assert.equal(cap?.role, "captain");
+		assert.equal(cap?.role, "agent");
 		assert.equal(cap?.compactionUsd, 0.1);
 		assert.equal(b4?.archived, true, "archived threads still count");
 		assert.equal(b4?.model, SONNET);
@@ -502,7 +501,7 @@ describe("usage: summaries", () => {
 		assert.ok(s.cacheReadShare > 0.5 && s.cacheReadShare < 1);
 	});
 
-	it("trends by local day (zero-filled) or by hour for today; topThreads and captainId narrow it", () => {
+	it("trends by local day (zero-filled) or by hour for today; topThreads and agentId narrow it", () => {
 		const ledger = ledgerWith(home);
 		const week = summarize(ledger.rows(), lookup, { range: "7d" }, now);
 		assert.equal(week.trendUnit, "day");
@@ -520,10 +519,10 @@ describe("usage: summaries", () => {
 		const top = summarize(ledger.rows(), lookup, { range: "all", topThreads: 1 }, now);
 		assert.equal(top.byThread.length, 1);
 		assert.equal(top.threadCount, 4);
-		const old = summarize(ledger.rows(), lookup, { range: "all", captainId: "old" }, now);
+		const old = summarize(ledger.rows(), lookup, { range: "all", agentId: "old" }, now);
 		assert.equal(total(old), 7);
 		assert.deepEqual(
-			old.byCaptain.map((c) => [c.name, c.archived]),
+			old.byAgent.map((c) => [c.name, c.archived]),
 			[["Old", true]],
 		);
 		assert.equal(old.byRole.find((r) => r.role === "dispatch")?.costUsd, 0);
@@ -554,21 +553,21 @@ describe("usage: usage.summary in helmd", () => {
 		const setup: DaemonPlugin = (ctx) => {
 			const model = { provider: "anthropic", id: "claude-opus-5-5" };
 			const now = new Date().toISOString();
-			ctx.store.createCaptain({
+			ctx.store.createAgent({
 				id: "board",
 				name: "Board",
 				purpose: "p",
 				model,
-				crewModels: { coding: model, simple: model, trivial: model },
-				threadId: captainThreadId("board"),
+				threadModels: { coding: model, simple: model, trivial: model },
+				threadId: agentThreadId("board"),
 				state: "active",
 				createdAt: now,
 				updatedAt: now,
 			});
 			ctx.store.saveThread({
 				id: "board-1",
-				captainId: "board",
-				role: "crew",
+				agentId: "board",
+				role: "thread",
 				name: "Fix it",
 				cwd: "/",
 				model,
@@ -601,7 +600,7 @@ describe("usage: usage.summary in helmd", () => {
 		const result = await cli.request("usage.summary", { range: "today" });
 		assert.equal(result.total.costUsd, 1.25);
 		assert.equal(result.byThread[0]?.name, "Fix it");
-		assert.equal(result.byCaptain[0]?.name, "Board");
+		assert.equal(result.byAgent[0]?.name, "Board");
 		const dispatch = await connect({ role: "dispatch" });
 		assert.equal((await dispatch.request("usage.summary", {})).range, "7d");
 		await assert.rejects(
@@ -609,7 +608,7 @@ describe("usage: usage.summary in helmd", () => {
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 		const token = daemon.ctx.tokens.issue("board-1");
-		const crew = await connect({ role: "crew", threadId: "board-1", token });
-		await assert.rejects(crew.request("usage.summary", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
+		const workThread = await connect({ role: "thread", threadId: "board-1", token });
+		await assert.rejects(workThread.request("usage.summary", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 	});
 });

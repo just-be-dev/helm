@@ -17,8 +17,8 @@ import { boot, type Harness, roleOf } from "./harness.ts";
 
 const LOCK_ERROR = "Credential store modify failed for pi-sub-anthropic: Lock file is already being held";
 
-function sessionOf(home: string, captainId: string, threadId: string): string {
-	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
+function sessionOf(home: string, agentId: string, threadId: string): string {
+	return join(home, "agents", agentId, "sessions", `${threadId}.jsonl`);
 }
 
 describe("supervisor: held credential-store lock", () => {
@@ -39,7 +39,7 @@ describe("supervisor: held credential-store lock", () => {
 			world,
 			plugin: { commandTimeoutMs: 200, stopTimeoutMs: 100, killWaitMs: 200, lockRetryDelayMs: 5 },
 		});
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
@@ -54,7 +54,7 @@ describe("supervisor: held credential-store lock", () => {
 		let failures = 2;
 		const world = new FakePiWorld({
 			respond: ({ text, child }) => {
-				if (roleOf(child) === "crew" && failures > 0) {
+				if (roleOf(child) === "thread" && failures > 0) {
 					failures--;
 					return { text: "", error: LOCK_ERROR };
 				}
@@ -62,7 +62,7 @@ describe("supervisor: held credential-store lock", () => {
 			},
 		});
 		const h = await start(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "the task" });
 		await waitFor(() => failures === 0 && h.supervisor.thread("board-1").state === "idle", 3000);
 		assert.equal(
 			h.eventsOf("thread.state").some((e) => e.threadId === "board-1" && e.state === "error"),
@@ -71,7 +71,7 @@ describe("supervisor: held credential-store lock", () => {
 		const history = world.history(sessionOf(home, "board", "board-1"));
 		assert.ok(history.some((m) => m.role === "user" && m.text.includes(RESUME_AFTER_LOCK_NOTE)));
 		const reports = await waitFor(() => {
-			const r = h.eventsOf("captain.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
+			const r = h.eventsOf("agent.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
 			return r.length > 0 && r;
 		});
 		assert.equal(reports.length, 1);
@@ -80,17 +80,17 @@ describe("supervisor: held credential-store lock", () => {
 
 	it("gives up after MAX_LOCK_RETRIES and only then reports the error", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: "", error: LOCK_ERROR } : `ok: ${text}`),
+			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text: "", error: LOCK_ERROR } : `ok: ${text}`),
 		});
 		const h = await start(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "the task" });
 		const failed = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
 		assert.match(failed.error ?? "", /Lock file is already being held/);
 		assert.match(failed.error ?? "", new RegExp(`retried it ${MAX_LOCK_RETRIES} times`));
 		const runs = world.history(sessionOf(home, "board", "board-1")).filter((m) => m.role === "user").length;
 		assert.equal(runs, MAX_LOCK_RETRIES + 1, "the first run and one per retry");
 		const reports = await waitFor(() => {
-			const r = h.eventsOf("captain.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
+			const r = h.eventsOf("agent.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
 			return r.length > 0 && r;
 		});
 		assert.equal(reports.length, 1, "one report, at the end");
@@ -108,10 +108,10 @@ describe("supervisor: held credential-store lock", () => {
 			},
 		});
 		const h = await start(world);
-		const replies = h.eventsOf("captain.reply").length;
-		await h.client.request("captain.send", { captainId: "board", text: "status?" });
-		await waitFor(() => h.eventsOf("captain.reply").length > replies, 3000);
-		assert.equal(h.eventsOf("captain.reply").length, replies + 1);
+		const replies = h.eventsOf("agent.reply").length;
+		await h.client.request("agent.send", { agentId: "board", text: "status?" });
+		await waitFor(() => h.eventsOf("agent.reply").length > replies, 3000);
+		assert.equal(h.eventsOf("agent.reply").length, replies + 1);
 		assert.equal(
 			h.eventsOf("thread.state").some((e) => e.threadId === "board-agent" && e.state === "error"),
 			false,
@@ -123,10 +123,10 @@ describe("supervisor: held credential-store lock", () => {
 	it("other errors are unchanged: they end in error at once", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" ? { text: "", error: "400 invalid_request_error: bad input" } : `ok: ${text}`,
+				roleOf(child) === "thread" ? { text: "", error: "400 invalid_request_error: bad input" } : `ok: ${text}`,
 		});
 		const h = await start(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "the task" });
 		const failed = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error");
 		assert.doesNotMatch(failed.error ?? "", /retried/);
 		const runs = world.history(sessionOf(home, "board", "board-1")).filter((m) => m.role === "user").length;

@@ -1,20 +1,20 @@
-//! Sample data for the headless scenes (`--scene dispatch`, `captain`, `dialog`, `stream`, `cards`, …), so the
+//! Sample data for the headless scenes (`--scene dispatch`, `agent`, `dialog`, `stream`, `cards`, …), so the
 //! window's look can be checked without helmd: `mise run app:snap`.
 
 use serde_json::json;
 
 use crate::client::Link;
-use crate::protocol::{CaptainGetResult, DaemonInfo, DispatchHostState, DispatchItem, DispatchNotice, StatusResult, ThreadReadResult};
+use crate::protocol::{AgentGetResult, DaemonInfo, DispatchHostState, DispatchItem, DispatchNotice, StatusResult, ThreadReadResult};
 use crate::state::{App, OpenThread, Stream, View};
 
 fn status() -> StatusResult {
     serde_json::from_value(json!({
         "daemon": { "pid": 4242, "version": "0.1.0", "home": "/Users/you/.helm" },
         "headSeq": 120,
-        "counts": { "captains": 3, "threads": 7, "running": 2, "needsInput": 1, "waiting": 0, "processes": 3 },
+        "counts": { "agents": 3, "threads": 7, "running": 2, "needsInput": 1, "waiting": 0, "processes": 3 },
         "usage": { "turns": 41, "inputTokens": 912000, "outputTokens": 40100, "costUsd": 3.87, "subscriptionUsd": 3.67 },
-        "captains": [
-            { "captainId": "board", "name": "Board", "alias": "b", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "idle",
+        "agents": [
+            { "agentId": "board", "name": "Board", "alias": "b", "state": "active", "running": 1, "needsInput": 0, "agentThreadState": "idle",
               "digest": { "headline": "Flaky e2e test fixed on a branch; waiting on your merge call",
                           "needsYou": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }],
                           "inProgress": [{ "id": "p1", "text": "Upgrading the date picker", "threadId": "board-4" }],
@@ -24,9 +24,9 @@ fn status() -> StatusResult {
                               { "url": "https://shop-storefront-prod-qdsmizkik4otp4l5.acme.workers.dev", "label": "prod", "env": "Cloudflare Workers (acme)",
                                 "note": "main at 9d04e77", "updatedAt": "2026-11-24T16:10:00Z" },
                               { "url": "https://staging.shop.acme.dev/checkout", "label": "staging", "updatedAt": "2026-11-23T11:00:00Z" }] } },
-            { "captainId": "docs", "name": "Docs", "state": "active", "running": 1, "needsInput": 0, "captainThreadState": "running",
+            { "agentId": "docs", "name": "Docs", "state": "active", "running": 1, "needsInput": 0, "agentThreadState": "running",
               "digest": { "headline": "Rewriting the install guide for 0.2", "needsYou": [], "inProgress": [{ "id": "p2", "text": "Install guide" }], "done": [], "updatedAt": "2026-11-24T17:41:00Z" } },
-            { "captainId": "ops", "name": "Ops", "state": "active", "running": 0, "needsInput": 0, "captainThreadState": "idle",
+            { "agentId": "ops", "name": "Ops", "state": "active", "running": 0, "needsInput": 0, "agentThreadState": "idle",
               "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [], "updatedAt": "" } }
         ]
     }))
@@ -36,13 +36,13 @@ fn status() -> StatusResult {
 fn items() -> Vec<DispatchItem> {
     serde_json::from_value(json!([
         { "entryId": "e1", "timestamp": "2026-11-24T17:30:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board (clef 0.93)",
-          "details": { "messageId": "m1", "text": "the checkout e2e test keeps failing on CI, can you look?", "captainId": "board", "captainName": "Board",
+          "details": { "messageId": "m1", "text": "the checkout e2e test keeps failing on CI, can you look?", "agentId": "board", "agentName": "Board",
                        "step": "classifier", "classifier": "clef", "confidence": 0.93, "delivery": "queue" } },
         { "entryId": "e2", "timestamp": "2026-11-24T17:34:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 88,
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 88,
                        "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. Merge it?" } },
         { "entryId": "e3", "timestamp": "2026-11-24T17:34:01Z", "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
-          "details": { "captainId": "board", "captainName": "Board", "seq": 89, "added": ["n1"],
+          "details": { "agentId": "board", "agentName": "Board", "seq": 89, "added": ["n1"],
                        "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3" }] } },
         { "entryId": "e4", "timestamp": "2026-11-24T17:36:00Z", "role": "user", "text": "what's everyone working on?" },
         { "entryId": "e5", "timestamp": "2026-11-24T17:36:04Z", "role": "assistant", "text": "", "toolCalls": ["helm_status"] },
@@ -50,7 +50,7 @@ fn items() -> Vec<DispatchItem> {
         { "entryId": "e7", "timestamp": "2026-11-24T17:36:09Z", "role": "assistant",
           "text": "Two captains are busy:\n\n| Captain | Doing |\n| --- | --- |\n| Board | upgrading the date picker (board-4) |\n| Docs | rewriting the install guide |\n\nOps is idle. **Board** is waiting on you to merge the e2e fix." },
         { "entryId": "e8", "timestamp": "2026-11-24T17:38:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Docs",
-          "details": { "messageId": "m3", "text": "@docs mention the new mise tasks too", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } }
+          "details": { "messageId": "m3", "text": "@docs mention the new mise tasks too", "agentId": "docs", "agentName": "Docs", "step": "address", "delivery": "queue" } }
     ]))
     .unwrap()
 }
@@ -88,7 +88,7 @@ pub fn dispatch(s: &mut App) {
     });
 }
 
-/// The `@` popup: "@o" lists Ops and Docs, then offers to create a captain "o".
+/// The `@` popup: "@o" lists Ops and Docs, then offers to create an agent "o".
 pub fn mention(s: &mut App) {
     dispatch(s);
     s.draft = rune::TextEdit::new("@o");
@@ -103,7 +103,7 @@ pub fn stream(s: &mut App) {
     s.stream = Some(Stream { text: "I'll create a **Billing** captain for `~/code/billing`. It will".into(), thinking: String::new(), done: false });
 }
 
-/// The activity strip: a captain and two crew threads at work, one waiting for a slot, and crew
+/// The activity strip: an agent and two crew threads at work, one waiting for a slot, and crew
 /// lifecycle notices in the transcript; the inspector shows one thread's steps.
 pub fn activity(s: &mut App) {
     use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
@@ -111,9 +111,9 @@ pub fn activity(s: &mut App) {
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let picture = json!([
-        { "threadId": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "state": "running",
+        { "threadId": "board-agent", "agentId": "board", "role": "agent", "name": "Board", "state": "running",
           "runStartedAt": ago(95), "doing": "checking on board-4", "doingSince": ago(3), "toolCalls": 4, "costUsd": 0.21, "recent": [] },
-        { "threadId": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "state": "running",
+        { "threadId": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "state": "running",
           "runStartedAt": ago(734), "doing": "running npm test -- date-picker", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84,
           "recent": [
             { "at": ago(160), "text": "reading src/components/DatePicker.tsx", "tool": "read", "durationMs": 14 },
@@ -122,15 +122,15 @@ pub fn activity(s: &mut App) {
             { "at": ago(50), "text": "editing src/components/DatePicker.tsx", "tool": "edit", "durationMs": 22 },
             { "at": ago(21), "text": "running npm test -- date-picker", "tool": "bash" }
           ] },
-        { "threadId": "docs-captain", "captainId": "docs", "role": "captain", "name": "Docs", "state": "running",
+        { "threadId": "docs-agent", "agentId": "docs", "role": "agent", "name": "Docs", "state": "running",
           "runStartedAt": ago(41), "doing": "writing", "doingSince": ago(6), "toolCalls": 2, "costUsd": 0.07, "recent": [] },
-        { "threadId": "docs-2", "captainId": "docs", "role": "crew", "name": "Changelog for 0.2", "state": "idle",
+        { "threadId": "docs-2", "agentId": "docs", "role": "thread", "name": "Changelog for 0.2", "state": "idle",
           "doing": "waiting for a free slot", "doingSince": ago(70), "toolCalls": 0, "costUsd": 0, "recent": [] }
     ]);
     s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
     let notice = |id: &str, t: &str, lifecycle: &str, thread: &str, text: &str| -> DispatchItem {
         serde_json::from_value(json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-notice", "text": text,
-            "details": { "level": "info", "text": text, "captainId": "board", "threadId": thread, "lifecycle": lifecycle } }))
+            "details": { "level": "info", "text": text, "agentId": "board", "threadId": thread, "lifecycle": lifecycle } }))
         .unwrap()
     };
     s.items.push(notice(
@@ -142,7 +142,7 @@ pub fn activity(s: &mut App) {
     ));
     s.items.push(notice("l2", "2026-11-24T17:39:00Z", "started", "board-4", "Board started board-4 \"Upgrade the date picker\""));
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "running",
+        "thread": { "id": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "cwd": "", "state": "running",
                     "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" },
                     "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
         "transcript": { "items": [
@@ -162,34 +162,34 @@ pub fn dialog(s: &mut App) {
     );
 }
 
-pub fn captain(s: &mut App) {
+pub fn agent(s: &mut App) {
     connected(s);
     s.items = items();
-    let detail: CaptainGetResult = serde_json::from_value(json!({
-        "captain": { "id": "board", "name": "Board", "alias": "b", "purpose": "The shop's storefront: checkout, cart and the e2e suite.", "projectDir": "~/code/shop",
+    let detail: AgentGetResult = serde_json::from_value(json!({
+        "agent": { "id": "board", "name": "Board", "alias": "b", "purpose": "The shop's storefront: checkout, cart and the e2e suite.", "projectDir": "~/code/shop",
                      "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "thinking": "high",
-                     "crewModels": { "coding": { "provider": "anthropic", "id": "claude-opus-5-5" }, "simple": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "trivial": { "provider": "anthropic", "id": "claude-haiku-4-5" } },
-                     "threadId": "board-captain", "state": "active",
+                     "threadModels": { "coding": { "provider": "anthropic", "id": "claude-opus-5-5" }, "simple": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "trivial": { "provider": "anthropic", "id": "claude-haiku-4-5" } },
+                     "threadId": "board-agent", "state": "active",
                      "profile": "work", "profileChoice": { "by": "classifier", "reason": "classifier: Work 0.88" } },
-        "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
+        "thread": { "id": "board-agent", "agentId": "board", "role": "agent", "name": "Board", "cwd": "", "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
                     "state": "idle", "lastReply": "Found it: the test raced the payment iframe.", "usage": { "turns": 9, "costUsd": 1.12 } },
         "digest": { "headline": "", "needsYou": [], "inProgress": [], "done": [] },
-        "crewThreads": [
-            { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "kind": "coding", "cwd": "",
+        "workThreads": [
+            { "id": "board-3", "agentId": "board", "role": "thread", "name": "Fix flaky checkout test", "kind": "coding", "cwd": "",
               "worktree": { "path": "~/.helm/worktrees/board/board-3", "branch": "helm/board-3" }, "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
               "state": "idle", "lastReply": "Done: waits for the iframe's load event; CI green 3×.", "usage": { "turns": 6, "costUsd": 0.94 } },
-            { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "kind": "coding", "cwd": "",
+            { "id": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "kind": "coding", "cwd": "",
               "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" }, "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
               "state": "running", "task": "Upgrade react-day-picker to v9 and fix the breaking changes", "usage": { "turns": 3, "costUsd": 0.31 } }
         ],
-        "drivePath": "~/.helm/captains/board/drive"
+        "drivePath": "~/.helm/agents/board/drive"
     }))
     .unwrap();
-    s.captains.insert("board".into(), detail);
+    s.agents.insert("board".into(), detail);
     s.apply_profiles(sample_profiles());
-    s.view = View::Captain("board".into());
+    s.view = View::Agent("board".into());
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": "Fix flaky checkout test", "cwd": "", "state": "idle",
+        "thread": { "id": "board-3", "agentId": "board", "role": "thread", "name": "Fix flaky checkout test", "cwd": "", "state": "idle",
                     "worktree": { "path": "~/.helm/worktrees/board/board-3", "branch": "helm/board-3" },
                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 6, "costUsd": 0.94 } },
         "transcript": { "items": [
@@ -206,22 +206,22 @@ pub fn captain(s: &mut App) {
 /// A draining helmd restart: the sidebar footer counts down, one crew thread is paused for it and
 /// another runs as the resume after an earlier one.
 pub fn restart(s: &mut App) {
-    captain(s);
+    agent(s);
     let deadline = crate::activity::format_iso_ms(crate::activity::now_ms() + 3 * 60_000 + 20_000);
     let status = s.status.as_mut().expect("captain() sets status");
     status.daemon.pending_restart = Some(
         serde_json::from_value(json!({
-            "reason": "new code 3f2a1bc..9d04e77", "since": "2026-11-24T17:30:00Z", "waitingFor": ["board-captain", "board-4"],
+            "reason": "new code 3f2a1bc..9d04e77", "since": "2026-11-24T17:30:00Z", "waitingFor": ["board-agent", "board-4"],
             "mode": "drain", "phase": "draining", "deadline": deadline
         }))
         .unwrap(),
     );
-    let detail = s.captains.get_mut("board").expect("captain() adds board");
-    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-4") {
+    let detail = s.agents.get_mut("board").expect("captain() adds board");
+    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-4") {
         t.state = "interrupted".into();
         t.paused_for_restart = Some("2026-11-24T17:35:00Z".into());
     }
-    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-3") {
+    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-3") {
         t.state = "running".into();
         t.resumed_after_restart = Some("2026-11-24T17:20:00Z".into());
     }
@@ -252,17 +252,17 @@ pub fn no_network(s: &mut App) {
     s.dispatch.status_lines.insert("helm-router".into(), format!("{} (1 message held)", OFFLINE_LINE));
 }
 
-/// No network, a captain's page: one crew thread waits for the network (helmd resumes it).
-pub fn no_network_captain(s: &mut App) {
-    captain(s);
+/// No network, an agent's page: one crew thread waits for the network (helmd resumes it).
+pub fn no_network_agent(s: &mut App) {
+    agent(s);
     s.status.as_mut().expect("captain() sets status").daemon.network = Some(crate::protocol::NetworkStatus {
         state: "offline".into(),
         since: "2026-11-24T17:41:00Z".into(),
         error: Some("getaddrinfo ENOTFOUND api.anthropic.com".into()),
         next_check_at: None,
     });
-    let detail = s.captains.get_mut("board").expect("captain() adds board");
-    if let Some(t) = detail.crew_threads.iter_mut().find(|t| t.id == "board-4") {
+    let detail = s.agents.get_mut("board").expect("captain() adds board");
+    if let Some(t) = detail.work_threads.iter_mut().find(|t| t.id == "board-4") {
         t.state = "interrupted".into();
         t.waiting_for_network = Some("2026-11-24T17:41:00Z".into());
         t.network_error = Some("getaddrinfo ENOTFOUND api.anthropic.com".into());
@@ -271,14 +271,14 @@ pub fn no_network_captain(s: &mut App) {
 
 /// No network, the retry button pressed: "Checking…" in the footer while `network.retry` runs.
 pub fn no_network_checking(s: &mut App) {
-    no_network_captain(s);
+    no_network_agent(s);
     s.network_retry.checking = true;
 }
 
 /// No network, a retry that found it still down ("Checked: still offline"), and the inspector open
 /// on the crew thread that waits for the network (its Retry now button).
 pub fn no_network_retried(s: &mut App) {
-    no_network_captain(s);
+    no_network_agent(s);
     s.network_retry.note = Some(crate::network::Note {
         since: "2026-11-24T17:41:00Z".into(),
         text: "Checked: still offline".into(),
@@ -286,7 +286,7 @@ pub fn no_network_retried(s: &mut App) {
         error: false,
     });
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "interrupted",
+        "thread": { "id": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "cwd": "", "state": "interrupted",
                     "waitingForNetwork": "2026-11-24T17:41:00Z", "networkError": "getaddrinfo ENOTFOUND api.anthropic.com",
                     "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
         "transcript": { "items": [
@@ -322,7 +322,7 @@ pub fn feed(s: &mut App) {
     let day = 86_400;
     s.artifacts.remember(sample_artifact("install-guide", "Install guide 0.2 (draft)", "markdown", 3, "docs-2"));
     let status = s.status.as_mut().expect("proposed() sets status");
-    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
           "link": "helm://artifact/board/checkout-flake",
           "options": [
@@ -336,29 +336,29 @@ pub fn feed(s: &mut App) {
     .unwrap();
     let notice = |id: &str, t: String, lifecycle: &str, thread: &str, text: &str| {
         json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-notice", "text": text,
-                "details": { "level": "info", "text": text, "captainId": "board", "threadId": thread, "lifecycle": lifecycle } })
+                "details": { "level": "info", "text": text, "agentId": "board", "threadId": thread, "lifecycle": lifecycle } })
     };
     let older: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "y1", "timestamp": ago(day + 7200), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
-          "details": { "messageId": "my1", "text": "@docs where do the guide screenshots live?", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } },
+          "details": { "messageId": "my1", "text": "@docs where do the guide screenshots live?", "agentId": "docs", "agentName": "Docs", "step": "address", "delivery": "queue" } },
         { "entryId": "y2", "timestamp": ago(day + 7000), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
-          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "my1",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "my1",
                        "text": "In `site/assets/guide`, one folder per page. The build picks up any PNG there." } },
         notice("y3", ago(day + 5000), "finished", "board-2", "board-2 finished: checkout totals refactor merged"),
         // A done talk of today: its crew thread finished and nothing is open, so it is one row.
         { "entryId": "g1", "timestamp": ago(5400), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
           "details": { "messageId": "mg1", "text": "@docs write the changelog for 0.2, the release notes draft is in the screenshot",
-                       "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue",
+                       "agentId": "docs", "agentName": "Docs", "step": "address", "delivery": "queue",
                        "images": [ { "id": "img-g1", "mimeType": "image/png", "bytes": 48000, "name": "notes.png", "width": 1200, "height": 800 } ] } },
         { "entryId": "g2", "timestamp": ago(5300), "role": "helm", "customType": "helm-notice", "text": "docs-2 started: changelog for 0.2",
-          "details": { "level": "info", "text": "docs-2 started: changelog for 0.2", "captainId": "docs", "threadId": "docs-2", "lifecycle": "started" } },
+          "details": { "level": "info", "text": "docs-2 started: changelog for 0.2", "agentId": "docs", "threadId": "docs-2", "lifecycle": "started" } },
         { "entryId": "g3", "timestamp": ago(4300), "role": "helm", "customType": "helm-notice", "text": "docs-2 finished",
-          "details": { "level": "info", "text": "docs-2 finished: changelog written", "captainId": "docs", "threadId": "docs-2", "lifecycle": "finished" } },
+          "details": { "level": "info", "text": "docs-2 finished: changelog written", "agentId": "docs", "threadId": "docs-2", "lifecycle": "finished" } },
         { "entryId": "g4", "timestamp": ago(4250), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
-          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "mg1",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "mg1",
                        "text": "Written: docs-2 added the 0.2 changelog from your draft, grouped by feature, and linked it from the README." } },
         { "entryId": "f1", "timestamp": ago(3000), "role": "helm", "customType": "helm-routed", "text": "→ Board (clef 0.93)",
-          "details": { "messageId": "mf1", "text": "the checkout e2e test keeps failing on CI, can you look?", "captainId": "board", "captainName": "Board",
+          "details": { "messageId": "mf1", "text": "the checkout e2e test keeps failing on CI, can you look?", "agentId": "board", "agentName": "Board",
                        "step": "classifier", "classifier": "clef", "confidence": 0.93, "delivery": "queue" } },
         notice("f2", ago(2900), "started", "board-3", "board-3 started: fix the flaky checkout test"),
         notice("f3", ago(1500), "asking", "board-3", "board-3 asked Board: retry the submit, or wait longer?"),
@@ -366,10 +366,10 @@ pub fn feed(s: &mut App) {
         notice("f4a", ago(1290), "failed", "board-4", "board-4 failed: the date picker migration hit a type error in checkout.tsx"),
         notice("f4b", ago(1280), "failed", "board-5", "board-5 failed: pnpm install could not reach the registry"),
         { "entryId": "f5", "timestamp": ago(1270), "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "mf1",
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "inReplyTo": "mf1",
                        "text": "Found it: the test raced the **payment iframe**. Crew thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2)." } },
         { "entryId": "f6", "timestamp": ago(1260), "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
-          "details": { "captainId": "board", "captainName": "Board", "seq": 89, "added": ["n1"],
+          "details": { "agentId": "board", "agentName": "Board", "seq": 89, "added": ["n1"],
                        "items": [{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3",
                                    "link": "helm://artifact/board/checkout-flake" }] } },
         { "entryId": "f7", "timestamp": ago(900), "role": "user", "text": "what's everyone working on?" },
@@ -380,9 +380,9 @@ pub fn feed(s: &mut App) {
         { "entryId": "f10a", "timestamp": ago(600), "role": "helm", "customType": "helm-notice", "text": "The Helm app did not build",
           "details": { "level": "warning", "text": "The Helm app did not build (21afb9fd..9d47ca39); the installed app is unchanged. Details: ~/.helm/logs/app-build.log" } },
         { "entryId": "f11", "timestamp": ago(400), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
-          "details": { "messageId": "mf2", "text": "@docs mention the new mise tasks too", "captainId": "docs", "captainName": "Docs", "step": "address", "delivery": "queue" } },
+          "details": { "messageId": "mf2", "text": "@docs mention the new mise tasks too", "agentId": "docs", "agentName": "Docs", "step": "address", "delivery": "queue" } },
         { "entryId": "f12", "timestamp": ago(200), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
-          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "mf2",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "mf2",
                        "text": "Added a Tasks section after Install: `mise run check`, `test` and `app:run`, each with one line on when to use it. The draft is in [Install guide 0.2](helm://artifact/docs/install-guide)." } }
     ]))
     .unwrap();
@@ -408,9 +408,9 @@ pub fn feed_long(s: &mut App) {
             more.extend(serde_json::from_value::<Vec<DispatchItem>>(json!([
                 { "entryId": format!("{id}u"), "timestamp": ago(t), "role": "helm", "customType": "helm-routed", "text": "→ Board",
                   "details": { "messageId": format!("m{id}"), "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
-                               "captainId": "board", "captainName": "Board the extremely long captain name", "step": "address", "delivery": "queue" } },
+                               "agentId": "board", "agentName": "Board the extremely long captain name", "step": "address", "delivery": "queue" } },
                 { "entryId": format!("{id}r"), "timestamp": ago(t - 600), "role": "helm", "customType": "helm-reply", "text": "Board: …",
-                  "details": { "captainId": "board", "captainName": "Board the extremely long captain name", "threadId": "board-captain", "inReplyTo": format!("m{id}"),
+                  "details": { "agentId": "board", "agentName": "Board the extremely long captain name", "threadId": "board-agent", "inReplyTo": format!("m{id}"),
                                "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More." } }
             ])).unwrap());
         }
@@ -447,7 +447,7 @@ fn question_scene(s: &mut App, answered: bool) {
     use crate::activity::{format_iso_ms, now_ms};
     proposed(s);
     if let Some(st) = s.status.as_mut() {
-        for c in &mut st.captains {
+        for c in &mut st.agents {
             c.digest.needs_you.clear();
         }
     }
@@ -460,22 +460,22 @@ fn question_scene(s: &mut App, answered: bool) {
     };
     let mut items = json!([
         { "entryId": "q1", "timestamp": ago(900), "role": "helm", "customType": "helm-routed", "text": "→ Board",
-          "details": { "messageId": "mq1", "text": "which payment provider does checkout call in staging?", "captainId": "board",
-                       "captainName": "Board", "step": "classifier", "classifier": "clef", "confidence": 0.91, "delivery": "queue" } },
+          "details": { "messageId": "mq1", "text": "which payment provider does checkout call in staging?", "agentId": "board",
+                       "agentName": "Board", "step": "classifier", "classifier": "clef", "confidence": 0.91, "delivery": "queue" } },
         { "entryId": "q2", "timestamp": ago(880), "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "mq1",
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "inReplyTo": "mq1",
                        "text": "Checking with a crew thread: board-7 is reading the staging config.", "question": question("open") } },
         { "entryId": "q3", "timestamp": ago(600), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
-          "details": { "messageId": "mq3", "text": "@docs is the 0.2 changelog live?", "captainId": "docs", "captainName": "Docs",
+          "details": { "messageId": "mq3", "text": "@docs is the 0.2 changelog live?", "agentId": "docs", "agentName": "Docs",
                        "step": "address", "delivery": "queue" } },
         { "entryId": "q4", "timestamp": ago(560), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
-          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "mq3",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "mq3",
                        "text": "Yes, it went out with the docs deploy an hour ago." } }
     ]);
     if answered {
         items.as_array_mut().unwrap().push(json!(
             { "entryId": "q5", "timestamp": ago(120), "role": "helm", "customType": "helm-reply", "text": "Board: …",
-              "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain",
+              "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent",
                            "text": "Staging calls **Stripe** in test mode (`STRIPE_MODE=test` in `config/staging.toml`); Adyen is only wired up in production.",
                            "question": question("answered") } }
         ));
@@ -485,7 +485,7 @@ fn question_scene(s: &mut App, answered: bool) {
         Vec::new()
     } else {
         serde_json::from_value::<Vec<crate::activity::ThreadActivity>>(json!([
-            { "threadId": "board-7", "captainId": "board", "role": "crew", "name": "Staging payment provider", "state": "running",
+            { "threadId": "board-7", "agentId": "board", "role": "thread", "name": "Staging payment provider", "state": "running",
               "runStartedAt": ago(870), "doing": "reading config/staging.toml", "doingSince": ago(30), "toolCalls": 6, "costUsd": 0.04, "recent": [] }
         ]))
         .unwrap()
@@ -517,11 +517,11 @@ fn sample_profiles_with(personal: serde_json::Value) -> crate::protocol::Profile
     serde_json::from_value(json!({
         "profiles": [
             { "id": "main", "name": "Main", "default": false, "builtin": true, "agentDir": "/Users/you/.pi/agent",
-              "credentials": [{ "provider": "anthropic", "kind": "oauth" }, { "provider": "cloudflare-workers-ai", "kind": "api_key" }], "captains": ["docs"] },
+              "credentials": [{ "provider": "anthropic", "kind": "oauth" }, { "provider": "cloudflare-workers-ai", "kind": "api_key" }], "agents": ["docs"] },
             { "id": "personal", "name": "Personal", "description": "My own side projects: cantrip, the blog, home automation.", "default": false, "builtin": false,
-              "agentDir": "/Users/you/.helm/profiles/personal", "credentials": personal, "captains": ["cantrip"] },
+              "agentDir": "/Users/you/.helm/profiles/personal", "credentials": personal, "agents": ["cantrip"] },
             { "id": "work", "name": "Work", "description": "Acme: the shop, its storefront and backend.", "default": true, "builtin": false,
-              "agentDir": "/Users/you/.helm/profiles/work", "credentials": [{ "provider": "anthropic", "kind": "api_key", "keyHint": "9f3a" }], "captains": ["board", "ops"] }
+              "agentDir": "/Users/you/.helm/profiles/work", "credentials": [{ "provider": "anthropic", "kind": "api_key", "keyHint": "9f3a" }], "agents": ["board", "ops"] }
         ],
         "defaultId": "work"
     }))
@@ -622,7 +622,7 @@ pub fn settings(s: &mut App) {
 /// Just after answering a needs-you item: the confirmation above the composer, nothing else open.
 pub fn sent(s: &mut App) {
     dispatch(s);
-    for c in &mut s.status.as_mut().expect("dispatch() sets status").captains {
+    for c in &mut s.status.as_mut().expect("dispatch() sets status").agents {
         c.digest.needs_you.clear();
     }
     s.set_notice(crate::notice::Notice::success("Sent to podcast-studio."));
@@ -634,7 +634,7 @@ pub fn needs(s: &mut App) {
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let status = s.status.as_mut().expect("dispatch() sets status");
-    let board = &mut status.captains[0];
+    let board = &mut status.agents[0];
     board.digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(1260),
           "options": [
@@ -646,7 +646,7 @@ pub fn needs(s: &mut App) {
           "answer": { "text": "yes, but cap it at $40", "answeredAt": ago(240), "messageId": "a-1", "by": "helm-app" } }
     ]))
     .unwrap();
-    let docs = &mut status.captains[1];
+    let docs = &mut status.agents[1];
     docs.digest.needs_you = serde_json::from_value(json!([
         { "id": "n3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "askedAt": ago(420) }
     ]))
@@ -654,7 +654,7 @@ pub fn needs(s: &mut App) {
     s.items.push(
         serde_json::from_value(json!({ "entryId": "e10", "timestamp": "2026-11-24T17:39:30Z", "role": "helm", "customType": "helm-answer",
             "text": "yes, but cap it at $40",
-            "details": { "captainId": "board", "captainName": "Board", "itemId": "n2", "itemText": "Approve $40 of CI minutes for the e2e matrix this week?",
+            "details": { "agentId": "board", "agentName": "Board", "itemId": "n2", "itemText": "Approve $40 of CI minutes for the e2e matrix this week?",
                          "text": "yes, but cap it at $40", "answeredAt": "2026-11-24T17:39:30Z", "messageId": "a-1", "by": "helm-app" } }))
         .unwrap(),
     );
@@ -672,7 +672,7 @@ fn context_items(s: &mut App, expand: bool) {
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let status = s.status.as_mut().expect("dispatch() sets status");
-    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "n-3", "text": "Admin page: keep the old onSelect shim after the date picker upgrade?", "threadId": "board-4", "askedAt": ago(840),
           "context": "board-4 moved the booking flow to react-day-picker v9; `npm test -- date-picker` passes (34/34). The admin page still calls the picker through an `onSelect as any` shim that hides v9's `undefined` range.\n\nRemoving it means fixing two handlers in `AdminCalendar.tsx` (about 20 minutes for board-4). Keeping it ships today but leaves a type hole that the next upgrade will trip on. I recommend **Remove it**.",
           "options": [
@@ -680,14 +680,14 @@ fn context_items(s: &mut App, expand: bool) {
             { "label": "Keep it", "description": "Merge now; the shim stays and I file a task to remove it later." },
             { "label": "Ask design", "description": "Hold the merge until design says whether the admin calendar is going away anyway." }
           ],
-          "source": { "threadId": "board-captain", "entryId": "k6" } }
+          "source": { "threadId": "board-agent", "entryId": "k6" } }
     ]))
     .unwrap();
-    status.captains[1].digest.needs_you = serde_json::from_value(json!([
+    status.agents[1].digest.needs_you = serde_json::from_value(json!([
         { "id": "n4", "text": "CLI docs: call the section \"Commands\" or \"Reference\"?", "askedAt": ago(420),
           "context": "The new install guide links to it from six places; renaming later breaks those links.",
           "options": [ { "label": "Commands", "recommended": true }, { "label": "Reference" } ],
-          "source": { "threadId": "docs-captain", "entryId": "d3" } }
+          "source": { "threadId": "docs-agent", "entryId": "d3" } }
     ]))
     .unwrap();
     if expand {
@@ -702,16 +702,16 @@ pub fn needs_context(s: &mut App) {
     context_items(s, true);
 }
 
-/// The captain view's answer panel on the same item.
-pub fn needs_context_captain(s: &mut App) {
-    captain(s);
+/// The agent view's answer panel on the same item.
+pub fn needs_context_agent(s: &mut App) {
+    agent(s);
     context_items(s, false);
     s.open_need("board", "n-3");
 }
 
-/// "Open conversation": the captain's thread scrolled to the turn that asked, marked.
+/// "Open conversation": the agent's thread scrolled to the turn that asked, marked.
 pub fn needs_conversation(s: &mut App) {
-    thread_captain(s);
+    thread_agent(s);
     context_items(s, false);
     if let Some(open) = s.thread.as_mut() {
         let items = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map(|t| t.items.clone()).unwrap_or_default();
@@ -730,14 +730,14 @@ pub fn images(s: &mut App) {
     s.media.samples.insert(id('c'), sample_pixels(300, 180, [90, 60, 40], [60, 120, 200]));
     let more: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "i1", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
-          "details": { "messageId": "m9", "text": "the cart drawer overlaps the header on mobile, see both", "captainId": "board", "captainName": "Board",
+          "details": { "messageId": "m9", "text": "the cart drawer overlaps the header on mobile, see both", "agentId": "board", "agentName": "Board",
                        "step": "address", "delivery": "queue",
                        "images": [
                          { "id": id('a'), "mimeType": "image/png", "bytes": 182000, "name": "cart-drawer.png", "width": 1280, "height": 800 },
                          { "id": id('b'), "mimeType": "image/png", "bytes": 96000, "name": "header.png", "width": 900, "height": 900 }
                        ] } },
         { "entryId": "i2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 95,
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 95,
                        "text": "Got it: the drawer's `z-index` sits below the sticky header. Crew thread `board-5` is on it." } },
         { "entryId": "i3", "timestamp": "2026-11-24T17:43:00Z", "role": "user", "text": "which of these logos reads better small?",
           "images": [ { "id": id('c'), "mimeType": "image/jpeg", "bytes": 64000, "name": "logos.jpg", "width": 1500, "height": 900 } ] },
@@ -751,24 +751,24 @@ pub fn images(s: &mut App) {
     s.draft = rune::TextEdit::new("@b the checkout shows this after the last deploy");
 }
 
-/// A message split across two captains by @mentions: one user bubble, a routing line per part
+/// A message split across two agents by @mentions: one user bubble, a routing line per part
 /// (with its excerpt), and both replies tagged with how many of the two have answered.
 pub fn split(s: &mut App) {
     connected(s);
     let message = "Before the release:\n@board fix the modal wrap on narrow screens. @docs add the wrap fix to the changelog.";
     s.items = serde_json::from_value(json!([
         { "entryId": "s1", "timestamp": "2026-11-24T17:50:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Board (part 1 of 2)",
-          "details": { "messageId": "m20", "text": "fix the modal wrap on narrow screens.", "captainId": "board", "captainName": "Board",
+          "details": { "messageId": "m20", "text": "fix the modal wrap on narrow screens.", "agentId": "board", "agentName": "Board",
                        "step": "address", "delivery": "queue", "split": { "index": 1, "count": 2, "message": message } } },
         { "entryId": "s2", "timestamp": "2026-11-24T17:50:00Z", "role": "helm", "customType": "helm-routed", "text": "→ Docs (part 2 of 2)",
-          "details": { "messageId": "m20", "text": "add the wrap fix to the changelog.", "captainId": "docs", "captainName": "Docs",
+          "details": { "messageId": "m20", "text": "add the wrap fix to the changelog.", "agentId": "docs", "agentName": "Docs",
                        "step": "address", "delivery": "queue", "split": { "index": 2, "count": 2 } } },
         { "entryId": "s3", "timestamp": "2026-11-24T17:51:00Z", "role": "helm", "customType": "helm-reply", "text": "Docs: …",
-          "details": { "captainId": "docs", "captainName": "Docs", "threadId": "docs-captain", "inReplyTo": "m20",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "m20",
                        "text": "Added a line under **Fixed** in the 2.4 changelog; I will link Board's PR once it is up.",
                        "split": { "index": 2, "count": 2, "replied": 1 } } },
         { "entryId": "s4", "timestamp": "2026-11-24T17:53:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "inReplyTo": "m20",
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "inReplyTo": "m20",
                        "text": "The modal body had `white-space: nowrap`; crew thread `board-6` is fixing it with a test at 360 px.",
                        "split": { "index": 1, "count": 2, "replied": 2 } } }
     ]))
@@ -790,18 +790,18 @@ pub fn viewer(s: &mut App) {
 pub fn cards(s: &mut App) {
     connected(s);
     let status = s.status.as_mut().expect("connected() sets status");
-    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "c5", "text": "Ship the date picker behind a flag?", "askedAt": "2026-11-24T17:44:00Z",
           "options": [{ "label": "Behind a flag" }, { "label": "To everyone" }] }
     ]))
     .unwrap();
-    status.captains[1].digest.needs_you = serde_json::from_value(json!([
+    status.agents[1].digest.needs_you = serde_json::from_value(json!([
         { "id": "c3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "askedAt": "2026-11-24T17:36:00Z",
           "answer": { "option": "Reference", "text": "matches the API docs", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a-3", "by": "helm-app" } }
     ]))
     .unwrap();
-    let record = |captain: &str, item: &str, text: &str, outcome: &str, answer: serde_json::Value| -> crate::protocol::NeedsYouRecord {
-        serde_json::from_value(json!({ "captainId": captain, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
+    let record = |agent: &str, item: &str, text: &str, outcome: &str, answer: serde_json::Value| -> crate::protocol::NeedsYouRecord {
+        serde_json::from_value(json!({ "agentId": agent, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
             "answer": answer, "resolvedAt": "2026-11-24T17:40:00Z" }))
         .unwrap()
     };
@@ -820,24 +820,24 @@ pub fn cards(s: &mut App) {
             record("ops", "c4", "Rotate the staging keys now?", "dropped", serde_json::Value::Null),
         ],
     );
-    let card = |id: &str, t: &str, captain: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
+    let card = |id: &str, t: &str, agent: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
         json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-needs-you", "text": format!("{name} needs you"),
-            "details": { "captainId": captain, "captainName": name, "seq": 1, "added": added, "items": items } })
+            "details": { "agentId": agent, "agentName": name, "seq": 1, "added": added, "items": items } })
     };
     s.items = serde_json::from_value(json!([
         card("k1", "2026-11-24T17:30:00Z", "board", "Board",
             json!([{ "id": "c1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "options": [{ "label": "Merge it" }, { "label": "Wait" }] },
                    { "id": "c2", "text": "Rerun the nightly against staging?" }]), json!(["c1", "c2"])),
         { "entryId": "k1a", "timestamp": "2026-11-24T17:31:00Z", "role": "helm", "customType": "helm-answer", "text": "Merge it",
-          "details": { "captainId": "board", "captainName": "Board", "itemId": "c1", "itemText": "Merge board-3 (fix flaky checkout test)? CI is green.",
+          "details": { "agentId": "board", "agentName": "Board", "itemId": "c1", "itemText": "Merge board-3 (fix flaky checkout test)? CI is green.",
                        "option": "Merge it", "answeredAt": "2026-11-24T17:31:00Z", "messageId": "a-1", "by": "helm-app" } },
         { "entryId": "k1r", "timestamp": "2026-11-24T17:31:40Z", "role": "helm", "customType": "helm-reply", "text": "Board: merged",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 2, "text": "Merged board-3 into main and archived its worktree." } },
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 2, "text": "Merged board-3 into main and archived its worktree." } },
         card("k3", "2026-11-24T17:36:00Z", "docs", "Docs",
             json!([{ "id": "c3", "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?", "options": [{ "label": "Commands" }, { "label": "Reference" }] }]), json!(["c3"])),
         card("k4", "2026-11-24T17:37:00Z", "ops", "Ops", json!([{ "id": "c4", "text": "Rotate the staging keys now?" }]), json!(["c4"])),
         { "entryId": "k3a", "timestamp": "2026-11-24T17:39:00Z", "role": "helm", "customType": "helm-answer", "text": "Reference",
-          "details": { "captainId": "docs", "captainName": "Docs", "itemId": "c3", "itemText": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+          "details": { "agentId": "docs", "agentName": "Docs", "itemId": "c3", "itemText": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
                        "option": "Reference", "text": "matches the API docs", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a-3", "by": "helm-app" } },
         card("k5", "2026-11-24T17:44:00Z", "board", "Board",
             json!([{ "id": "c5", "text": "Ship the date picker behind a flag?", "options": [{ "label": "Behind a flag" }, { "label": "To everyone" }] }]), json!(["c5"]))
@@ -852,7 +852,7 @@ pub fn commands(s: &mut App) {
     s.items = serde_json::from_value(json!([
         { "entryId": "r1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": "how do I deploy the infra?" },
         { "entryId": "r2", "timestamp": "2026-11-24T17:31:00Z", "role": "helm", "customType": "helm-reply", "text": "Ops: …",
-          "details": { "captainId": "ops", "captainName": "Ops", "threadId": "ops-captain", "seq": 3,
+          "details": { "agentId": "ops", "agentName": "Ops", "threadId": "ops-agent", "seq": 3,
                        "text": "Run this from the repo; it reads the token from your keychain:\n\n```sh\nCI=true CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=$(security find-generic-password -s cf-deploy -w) mise run infra:deploy\n```\n\nThen reinstall the app with `mise run app:install`. The config it writes:\n\n```ts\nexport default { name: \"helm\", compatibility_date: \"2026-11-01\" };\n```" } },
         { "entryId": "r3", "timestamp": "2026-11-24T17:32:00Z", "role": "assistant",
           "text": "To check it worked:\n\n```console\n$ cd ~/code/infra\n$ mise run infra:status\nworker helm: deployed 2 minutes ago\n```\n\nA multi-line script runs as one:\n\n```bash\nset -e\nfor env in staging prod; do\n  mise run infra:deploy -- --env \"$env\"\ndone\n```\n\nAn untagged block gets no button:\n\n```\nworker helm: deployed\n```" }
@@ -869,19 +869,19 @@ pub fn proposed(s: &mut App) {
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let rotate = json!({ "command": "mise run cloudflare:profile", "why": "The podcast-studio Cloudflare OAuth tokens leaked into a crew session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
-        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": ago(120) });
+        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-agent", "proposedAt": ago(120) });
     let migrate = json!({ "command": "set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging", "why": "Apply the two pending migrations to staging so the e2e suite can run against them.",
         "shell": "bash", "cwd": "/Users/you/.helm/worktrees/ops/ops-1", "shareOutput": true, "proposedBy": "ops-1", "proposedAt": ago(600),
         "run": { "startedAt": ago(45), "by": "helm-app", "cwd": "/Users/you/.helm/worktrees/ops/ops-1", "resultDir": "/tmp/r1" } });
     let login = json!({ "command": "gh auth refresh -s workflow", "why": "The release job needs the workflow scope on your GitHub token.",
-        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-captain", "proposedAt": ago(3600),
+        "shell": "zsh", "cwd": "/Users/you/code/podcast-studio", "shareOutput": true, "proposedBy": "ops-agent", "proposedAt": ago(3600),
         "run": { "startedAt": ago(3300), "by": "helm-app", "cwd": "/Users/you/code/podcast-studio", "resultDir": "/tmp/r0", "exitCode": 0, "endedAt": ago(3240),
                  "outputTail": "! First copy your one-time code: 4F2A-91C3\nOpen this URL to continue in your web browser: https://github.com/login/device\n✓ Authentication complete." } });
     let wipe = json!({ "command": "rm -rf node_modules .turbo && pnpm install", "why": "A clean install might fix the stale build cache.", "shell": "zsh", "cwd": "/Users/you/code/site",
-        "cwdNote": "~/code/site-old does not exist; it runs in your home directory.", "shareOutput": false, "proposedBy": "docs-captain", "proposedAt": ago(5400),
+        "cwdNote": "~/code/site-old does not exist; it runs in your home directory.", "shareOutput": false, "proposedBy": "docs-agent", "proposedAt": ago(5400),
         "declined": { "at": ago(5000), "by": "helm-app" } });
     let status = s.status.as_mut().expect("connected() sets status");
-    if let Some(ops) = status.captains.iter_mut().find(|c| c.captain_id == "ops") {
+    if let Some(ops) = status.agents.iter_mut().find(|c| c.agent_id == "ops") {
         ops.needs_input = 1;
         ops.digest.needs_you = serde_json::from_value(json!([
             { "id": "n-7", "text": "Run `mise run cloudflare:profile`", "askedAt": ago(120), "command": rotate.clone() },
@@ -889,8 +889,8 @@ pub fn proposed(s: &mut App) {
         ]))
         .unwrap();
     }
-    let record = |captain: &str, item: &str, text: &str, outcome: &str, command: &serde_json::Value| -> crate::protocol::NeedsYouRecord {
-        serde_json::from_value(json!({ "captainId": captain, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
+    let record = |agent: &str, item: &str, text: &str, outcome: &str, command: &serde_json::Value| -> crate::protocol::NeedsYouRecord {
+        serde_json::from_value(json!({ "agentId": agent, "itemId": item, "text": text, "outcome": outcome, "via": "needsYou",
             "command": command, "resolvedAt": ago(3000) }))
         .unwrap()
     };
@@ -901,9 +901,9 @@ pub fn proposed(s: &mut App) {
             record("docs", "n-2", "Run `rm -rf node_modules .turbo && pnpm install`", "dropped", &wipe),
         ],
     );
-    let card = |id: &str, t: String, captain: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
+    let card = |id: &str, t: String, agent: &str, name: &str, items: serde_json::Value, added: serde_json::Value| -> serde_json::Value {
         json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": "helm-needs-you", "text": format!("{name} needs you"),
-            "details": { "captainId": captain, "captainName": name, "seq": 1, "added": added, "items": items } })
+            "details": { "agentId": agent, "agentName": name, "seq": 1, "added": added, "items": items } })
     };
     s.items = serde_json::from_value(json!([
         card("p1", ago(5400), "docs", "Docs", json!([{ "id": "n-2", "text": "Run `rm -rf node_modules .turbo && pnpm install`", "command": wipe }]), json!(["n-2"])),
@@ -926,7 +926,7 @@ pub fn proposed_panel(s: &mut App) {
 fn inline_run<'a>(s: &'a mut App, screen: &str, ended: Option<i32>) -> &'a mut crate::terminal_view::Terminal {
     proposed(s);
     let status = s.status.as_mut().expect("proposed() sets status");
-    if let Some(item) = status.captains.iter_mut().find(|c| c.captain_id == "ops").and_then(|c| c.digest.needs_you.iter_mut().find(|i| i.id == "n-6"))
+    if let Some(item) = status.agents.iter_mut().find(|c| c.agent_id == "ops").and_then(|c| c.digest.needs_you.iter_mut().find(|i| i.id == "n-6"))
         && let Some(run) = item.command.as_mut().and_then(|c| c.run.as_mut())
     {
         run.inline = true;
@@ -988,10 +988,10 @@ pub fn inline_ended(s: &mut App) {
     );
 }
 
-/// The proposed commands of `proposed` in Ops's captain pane.
-pub fn proposed_captain(s: &mut App) {
+/// The proposed commands of `proposed` in Ops's agent pane.
+pub fn proposed_agent(s: &mut App) {
     proposed(s);
-    s.view = View::Captain("ops".into());
+    s.view = View::Agent("ops".into());
 }
 
 /// Costs: the last 7 days (numbers shaped like a real week of Helm), sorted by cost.
@@ -1004,8 +1004,8 @@ pub fn costs(s: &mut App) {
         }
         row
     };
-    let thread = |id: &str, captain: &str, role: &str, name: &str, kind: Option<&str>, model: &str, state: &str, totals: serde_json::Value| {
-        let mut row = json!({ "threadId": id, "captainId": captain, "role": role, "name": name, "model": model, "state": state,
+    let thread = |id: &str, agent: &str, role: &str, name: &str, kind: Option<&str>, model: &str, state: &str, totals: serde_json::Value| {
+        let mut row = json!({ "threadId": id, "agentId": agent, "role": role, "name": name, "model": model, "state": state,
                               "archived": state == "archived", "compactionUsd": 0.0 });
         if let Some(k) = kind {
             row["kind"] = json!(k);
@@ -1026,8 +1026,8 @@ pub fn costs(s: &mut App) {
         ],
         "byRole": [
             with(json!({ "role": "dispatch" }), t(19, 72, 5365, 87_819, 245_202, 0.68)),
-            with(json!({ "role": "captain" }), t(178, 621_246, 88_569, 19_555_431, 2_210_443, 19.22)),
-            with(json!({ "role": "crew" }), t(1264, 2884, 980_395, 186_402_595, 3_642_533, 73.57)),
+            with(json!({ "role": "agent" }), t(178, 621_246, 88_569, 19_555_431, 2_210_443, 19.22)),
+            with(json!({ "role": "thread" }), t(1264, 2884, 980_395, 186_402_595, 3_642_533, 73.57)),
             with(json!({ "role": "compaction" }), t(2, 12, 17_127, 26_069, 156_285, 0.10)),
             with(json!({ "role": "classifier" }), t(17, 0, 0, 0, 0, 0.0))
         ],
@@ -1037,26 +1037,26 @@ pub fn costs(s: &mut App) {
             with(json!({ "model": haiku }), t(6, 22, 17_937, 93_580, 179_889, 0.10)),
             with(json!({ "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash" }), t(17, 0, 0, 0, 0, 0.0))
         ],
-        "byCaptain": [
-            with(json!({ "captainId": "board", "name": "Board", "archived": false }), t(1102, 610_000, 790_000, 150_000_000, 4_300_000, 66.12)),
-            with(json!({ "captainId": "docs", "name": "Docs", "archived": false }), t(262, 9000, 210_000, 47_000_000, 1_400_000, 22.41)),
-            with(json!({ "captainId": "ops", "name": "Ops", "archived": false }), t(90, 192, 62_776, 8_889_791, 297_428, 4.36))
+        "byAgent": [
+            with(json!({ "agentId": "board", "name": "Board", "archived": false }), t(1102, 610_000, 790_000, 150_000_000, 4_300_000, 66.12)),
+            with(json!({ "agentId": "docs", "name": "Docs", "archived": false }), t(262, 9000, 210_000, 47_000_000, 1_400_000, 22.41)),
+            with(json!({ "agentId": "ops", "name": "Ops", "archived": false }), t(90, 192, 62_776, 8_889_791, 297_428, 4.36))
         ],
         "byProfile": [
             with(json!({ "profileId": "work", "name": "Work" }), t(1192, 610_192, 852_776, 158_889_791, 4_597_428, 70.48)),
             with(json!({ "profileId": "main", "name": "Main" }), t(288, 9022, 238_680, 47_182_123, 1_657_035, 23.09))
         ],
         "byThread": [
-            thread("board-captain", "board", "captain", "Board", None, opus, "idle", t(168, 621_222, 86_110, 19_270_877, 2_275_436, 18.83)),
-            thread("board-12", "board", "crew", "Images in the checkout flow", Some("coding"), opus, "archived", t(176, 354, 139_028, 41_320_204, 300_000, 13.09)),
-            thread("docs-4", "docs", "crew", "Rewrite the install guide for 0.2", Some("coding"), opus, "running", t(150, 300, 120_000, 30_000_000, 280_000, 10.39)),
-            thread("board-8", "board", "crew", "Live progress on the inspector", Some("coding"), opus, "archived", t(130, 250, 98_000, 26_000_000, 240_000, 8.55)),
-            thread("board-17", "board", "crew", "Async date picker", Some("coding"), opus, "idle", t(110, 230, 90_000, 23_000_000, 220_000, 7.50)),
-            thread("docs-7", "docs", "crew", "Changelog for 0.2", Some("simple"), sonnet, "archived", t(60, 120, 21_000, 1_200_000, 300_000, 1.30)),
-            thread("ops-1", "ops", "crew", "Rotate the staging keys", Some("coding"), opus, "needs_input", t(70, 160, 50_000, 7_000_000, 200_000, 3.74)),
-            thread("board-3", "board", "crew", "Fix the flaky checkout test", Some("coding"), opus, "archived", t(80, 170, 60_000, 9_000_000, 180_000, 3.76)),
-            thread("docs-captain", "docs", "captain", "Docs", None, sonnet, "idle", t(24, 116, 18_238, 652_292, 296_629, 0.77)),
-            thread("ops-2", "ops", "crew", "Label the nightly alerts", Some("trivial"), haiku, "archived", t(6, 22, 3_937, 93_580, 29_889, 0.04))
+            thread("board-agent", "board", "agent", "Board", None, opus, "idle", t(168, 621_222, 86_110, 19_270_877, 2_275_436, 18.83)),
+            thread("board-12", "board", "thread", "Images in the checkout flow", Some("coding"), opus, "archived", t(176, 354, 139_028, 41_320_204, 300_000, 13.09)),
+            thread("docs-4", "docs", "thread", "Rewrite the install guide for 0.2", Some("coding"), opus, "running", t(150, 300, 120_000, 30_000_000, 280_000, 10.39)),
+            thread("board-8", "board", "thread", "Live progress on the inspector", Some("coding"), opus, "archived", t(130, 250, 98_000, 26_000_000, 240_000, 8.55)),
+            thread("board-17", "board", "thread", "Async date picker", Some("coding"), opus, "idle", t(110, 230, 90_000, 23_000_000, 220_000, 7.50)),
+            thread("docs-7", "docs", "thread", "Changelog for 0.2", Some("simple"), sonnet, "archived", t(60, 120, 21_000, 1_200_000, 300_000, 1.30)),
+            thread("ops-1", "ops", "thread", "Rotate the staging keys", Some("coding"), opus, "needs_input", t(70, 160, 50_000, 7_000_000, 200_000, 3.74)),
+            thread("board-3", "board", "thread", "Fix the flaky checkout test", Some("coding"), opus, "archived", t(80, 170, 60_000, 9_000_000, 180_000, 3.76)),
+            thread("docs-agent", "docs", "agent", "Docs", None, sonnet, "idle", t(24, 116, 18_238, 652_292, 296_629, 0.77)),
+            thread("ops-2", "ops", "thread", "Label the nightly alerts", Some("trivial"), haiku, "archived", t(6, 22, 3_937, 93_580, 29_889, 0.04))
         ],
         "threadCount": 22,
         "trendUnit": "day",
@@ -1110,16 +1110,16 @@ pub fn long(s: &mut App) {
     s.items = serde_json::from_value(json!([
         { "entryId": "l1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": prose },
         { "entryId": "l2", "timestamp": "2026-11-24T17:30:01Z", "role": "helm", "customType": "helm-routed", "text": "→ Helm",
-          "details": { "messageId": "m1", "text": prose, "captainId": "helm", "captainName": "Helm", "step": "escalation", "reworded": true, "delivery": "queue" } },
+          "details": { "messageId": "m1", "text": prose, "agentId": "helm", "agentName": "Helm", "step": "escalation", "reworded": true, "delivery": "queue" } },
         { "entryId": "l3", "timestamp": "2026-11-24T17:31:00Z", "role": "user", "text": format!("see {url}") },
         { "entryId": "l4", "timestamp": "2026-11-24T17:31:01Z", "role": "helm", "customType": "helm-routed", "text": "→ Board",
-          "details": { "messageId": "m2", "text": format!("look at {url} please"), "captainId": "board", "captainName": "Board", "step": "address", "delivery": "queue" } },
+          "details": { "messageId": "m2", "text": format!("look at {url} please"), "agentId": "board", "agentName": "Board", "step": "address", "delivery": "queue" } },
         { "entryId": "l5", "timestamp": "2026-11-24T17:32:00Z", "role": "helm", "customType": "helm-answer", "text": "x",
-          "details": { "captainId": "board", "captainName": "Board", "itemId": "n2", "itemText": prose,
+          "details": { "agentId": "board", "agentName": "Board", "itemId": "n2", "itemText": prose,
                        "text": prose, "answeredAt": "2026-11-24T17:32:00Z", "messageId": "a-1", "by": "helm-app" } },
         { "entryId": "l6", "timestamp": "2026-11-24T17:33:00Z", "role": "assistant", "text": "Short reply." },
         { "entryId": "l7", "timestamp": "2026-11-24T17:33:10Z", "role": "helm", "customType": "helm-notice", "text": "x",
-          "details": { "level": "info", "captainId": "helm", "threadId": "helm-25", "lifecycle": "finished",
+          "details": { "level": "info", "agentId": "helm", "threadId": "helm-25", "lifecycle": "finished",
                        "text": format!("helm-25 \"Fix wrapping in app modals\" finished (4m, $0.39): **Outcome: mostly done.** The needs-you modal now wraps; `{LONG_TOKEN}` and [the report](https://example.com/{LONG_TOKEN}) follow.\n\n- one\n- two") } },
         { "entryId": "l8", "timestamp": "2026-11-24T17:33:20Z", "role": "helm", "customType": "helm-notice", "text": "x",
           "details": { "level": "warning", "text": format!("**Heads up:** {prose}") } }
@@ -1129,14 +1129,14 @@ pub fn long(s: &mut App) {
 }
 
 const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Dispatch host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
-const LONG_TOKEN: &str = "helm/crew-thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
+const LONG_TOKEN: &str = "helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
 
 /// The needs-you answer modal on a ~250-character question, long option labels and descriptions,
 /// a long thread id, a long error, with long items in the needs strip behind it. Check at 520x800 and 1400x900.
 pub fn long_modals(s: &mut App) {
     needs(s);
     let status = s.status.as_mut().expect("dispatch() sets status");
-    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "n1", "text": LONG_Q, "threadId": LONG_TOKEN, "askedAt": "2026-11-24T17:00:00Z",
           "answer": { "text": LONG_Q, "answeredAt": "2026-11-24T17:10:00Z", "messageId": "a-1", "by": "helm-app" },
           "options": [
@@ -1154,15 +1154,15 @@ pub fn long_modals(s: &mut App) {
     }
 }
 
-/// The captain pane with long names, purpose, digest lines, branch names and errors.
-pub fn long_captain(s: &mut App) {
-    captain(s);
+/// The agent pane with long names, purpose, digest lines, branch names and errors.
+pub fn long_agent(s: &mut App) {
+    agent(s);
     let name = "Board of the shop's storefront, checkout, cart and the end to end suite";
-    if let Some(d) = s.captains.get_mut("board") {
-        d.captain.name = name.into();
-        d.captain.purpose = format!("{LONG_Q} {LONG_TOKEN}");
-        d.captain.project_dir = Some(format!("~/code/{LONG_TOKEN}"));
-        for t in d.crew_threads.iter_mut() {
+    if let Some(d) = s.agents.get_mut("board") {
+        d.agent.name = name.into();
+        d.agent.purpose = format!("{LONG_Q} {LONG_TOKEN}");
+        d.agent.project_dir = Some(format!("~/code/{LONG_TOKEN}"));
+        for t in d.work_threads.iter_mut() {
             t.name = format!("{name} {name}");
             t.error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
             if let Some(w) = t.worktree.as_mut() {
@@ -1171,9 +1171,9 @@ pub fn long_captain(s: &mut App) {
         }
     }
     if let Some(st) = s.status.as_mut() {
-        st.captains[0].name = name.into();
-        st.captains[0].digest.headline = format!("{LONG_Q} {LONG_TOKEN}");
-        st.captains[0].digest.in_progress =
+        st.agents[0].name = name.into();
+        st.agents[0].digest.headline = format!("{LONG_Q} {LONG_TOKEN}");
+        st.agents[0].digest.in_progress =
             serde_json::from_value(json!([{ "id": "p1", "text": LONG_TOKEN, "threadId": LONG_TOKEN }, { "id": "p2", "text": LONG_Q }])).unwrap();
     }
     s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
@@ -1186,12 +1186,12 @@ pub fn long_profiles(s: &mut App) {
     s.link = Link::Failed { command: format!("/Users/you/{LONG_TOKEN}/bin/helm daemon start"), error: LONG_Q.into() };
 }
 
-/// The Costs tables with very long captain and thread names (and an unbroken one).
+/// The Costs tables with very long agent and thread names (and an unbroken one).
 pub fn long_costs(s: &mut App) {
     costs(s);
     let long = format!("{LONG_Q} {LONG_TOKEN}");
     if let Some(r) = s.costs.result.as_mut() {
-        if let Some(c) = r.by_captain.get_mut(0) {
+        if let Some(c) = r.by_agent.get_mut(0) {
             c.name = Some(long.clone());
         }
         for (i, t) in r.by_thread.iter_mut().enumerate().take(3) {
@@ -1208,9 +1208,9 @@ pub fn long_costs(s: &mut App) {
 
 /// The thread inspector (right pane) with long messages, an unbroken URL, a long tool line and a long error.
 pub fn long_inspector(s: &mut App) {
-    captain(s);
+    agent(s);
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-3", "captainId": "board", "role": "crew", "name": format!("Fix flaky checkout test {LONG_Q}"), "cwd": "", "state": "idle",
+        "thread": { "id": "board-3", "agentId": "board", "role": "thread", "name": format!("Fix flaky checkout test {LONG_Q}"), "cwd": "", "state": "idle",
                     "worktree": { "path": format!("~/.helm/worktrees/board/{LONG_TOKEN}"), "branch": LONG_TOKEN },
                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 6, "costUsd": 0.94 } },
         "transcript": { "items": [
@@ -1233,7 +1233,7 @@ pub fn long_inspector(s: &mut App) {
 /// a running tool at the end.
 pub fn thread(s: &mut App) {
     use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
-    captain(s);
+    agent(s);
     let now = now_ms();
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let test_out: String = (1..=34)
@@ -1246,7 +1246,7 @@ pub fn thread(s: &mut App) {
     let patch = "--- a/src/components/DatePicker.tsx\n+++ b/src/components/DatePicker.tsx\n@@ -84,9 +84,12 @@\n   const [range, setRange] = useState<DateRange>();\n-  const onSelect = (r: DateRange) => {\n-    setRange(r);\n-    props.onChange(r.from, r.to);\n-  };\n+  const onSelect = (r: DateRange | undefined) => {\n+    setRange(r);\n+    if (r?.from) props.onChange(r.from, r.to ?? r.from);\n+  };\n   return (\n-    <DayPicker mode=\"range\" selected={range} onSelect={onSelect as any} />\n+    <DayPicker mode=\"range\" selected={range} onSelect={onSelect} />\n   );";
     let usage = |i: u64, o: u64, c: f64| json!({ "input": i, "output": o, "cacheRead": 0, "cacheWrite": 0, "costUsd": c });
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "cwd": "", "state": "running",
+        "thread": { "id": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "cwd": "", "state": "running",
                     "worktree": { "path": "~/.helm/worktrees/board/board-4", "branch": "helm/board-4" },
                     "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 3, "costUsd": 0.31 } },
         "transcript": { "truncated": true, "items": [
@@ -1283,7 +1283,7 @@ pub fn thread(s: &mut App) {
         ] }
     }))
     .unwrap();
-    let picture = json!([{ "threadId": "board-4", "captainId": "board", "role": "crew", "name": "Upgrade the date picker", "state": "running",
+    let picture = json!([{ "threadId": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "state": "running",
         "runStartedAt": ago(734), "doing": "running npm test -- date-picker booking --reporter=verbose", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84, "recent": [] }]);
     s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
     let mut open = OpenThread { id: "board-4".into(), read: Some(read), limit: 120, ..Default::default() };
@@ -1294,12 +1294,12 @@ pub fn thread(s: &mut App) {
     s.inspector.set_open(true);
 }
 
-/// The same inspector on a captain thread: the injected brief and crew reports as cards,
+/// The same inspector on an agent thread: the injected brief and crew reports as cards,
 /// `crew_start`, `needs_you` and `digest_set` calls.
-pub fn thread_captain(s: &mut App) {
-    captain(s);
+pub fn thread_agent(s: &mut App) {
+    agent(s);
     let read: ThreadReadResult = serde_json::from_value(json!({
-        "thread": { "id": "board-captain", "captainId": "board", "role": "captain", "name": "Board", "cwd": "", "state": "idle",
+        "thread": { "id": "board-agent", "agentId": "board", "role": "agent", "name": "Board", "cwd": "", "state": "idle",
                     "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "usage": { "turns": 9, "costUsd": 2.4 } },
         "transcript": { "items": [
             { "entryId": "k1", "timestamp": "", "role": "user", "text": "Move the booking flow to the new date picker and tell me when it's ready to merge." },
@@ -1310,7 +1310,7 @@ pub fn thread_captain(s: &mut App) {
             { "entryId": "k3", "timestamp": "", "role": "tool", "toolName": "crew_start", "toolCallId": "k-c1", "durationMs": 640, "text": "Started board-4 \"Upgrade the date picker\" in ~/.helm/worktrees/board/board-4." },
             { "entryId": "k4", "timestamp": "", "role": "assistant", "text": "board-4 is on it. I will report when it finishes.", "model": "claude-opus-5-5", "stopReason": "stop",
               "usage": { "input": 5800, "output": 60, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.04 } },
-            { "entryId": "k5", "timestamp": "", "role": "custom", "customType": "helm-crew-report",
+            { "entryId": "k5", "timestamp": "", "role": "custom", "customType": "helm-thread-report",
               "text": "[helm] Crew report\n\n## Upgrade the date picker (`board-4`) finished its turn\n\nMigrated `DatePicker.tsx` and `Booking.tsx` to react-day-picker v9; `npm test -- date-picker` passes (34/34).\n\n**Open question:** keep the old `onSelect as any` shim for the admin page?" },
             { "entryId": "k6", "timestamp": "", "role": "assistant", "text": "I need the user's call on the admin page shim.", "stopReason": "toolUse",
               "usage": { "input": 6900, "output": 150, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.06 }, "model": "claude-opus-5-5",
@@ -1331,7 +1331,7 @@ pub fn thread_captain(s: &mut App) {
         ] }
     }))
     .unwrap();
-    let mut open = OpenThread { id: "board-captain".into(), read: Some(read), limit: 120, ..Default::default() };
+    let mut open = OpenThread { id: "board-agent".into(), read: Some(read), limit: 120, ..Default::default() };
     for k in ["t-k5", "call-k-c2", "call-k-c1"] {
         open.toggled.insert(k.to_string());
     }
@@ -1343,18 +1343,18 @@ pub fn thread_captain(s: &mut App) {
 fn recent_work() -> crate::protocol::WorkRecentResult {
     serde_json::from_value(json!({
         "pending": 1, "running": false,
-        "summary": { "captainId": "board", "updatedAt": "2026-11-24T17:45:00Z",
+        "summary": { "agentId": "board", "updatedAt": "2026-11-24T17:45:00Z",
             "recap": "The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI passed three runs in a row. Before that the shop's e2e suite moved onto CI and the unused checkout feature flag was removed." }
     }))
     .unwrap()
 }
 
-/// A captain's pane with its "Recent work" paragraph (no inspector).
+/// An agent's pane with its "Recent work" paragraph (no inspector).
 pub fn recent(s: &mut App) {
-    captain(s);
+    agent(s);
     s.thread = None;
     s.inspector.set_open(false);
-    s.recent.by_captain.insert("board".into(), recent_work());
+    s.recent.by_agent.insert("board".into(), recent_work());
 }
 
 /// A recap with long words and a long error: everything must wrap or cut.
@@ -1366,26 +1366,26 @@ pub fn long_recent(s: &mut App) {
     }
     r.running = true;
     r.last_error = Some(format!("{LONG_Q} {LONG_TOKEN}"));
-    s.recent.by_captain.insert("board".into(), r);
+    s.recent.by_agent.insert("board".into(), r);
 }
 
-/// A captain's own settings page: profile (with its source), models, thinking, facts.
-pub fn captain_settings(s: &mut App) {
-    captain(s);
+/// An agent's own settings page: profile (with its source), models, thinking, facts.
+pub fn agent_settings(s: &mut App) {
+    agent(s);
     profiles(s);
     s.set_add_step("work", crate::profiles::AddStep::Closed);
     s.profiles.saved = None;
-    s.view = View::CaptainSettings("board".into());
+    s.view = View::AgentSettings("board".into());
     s.thread = None;
     s.inspector.set_open(false);
-    if let Some(d) = s.captains.get_mut("board") {
-        d.drive_path = "~/.helm/captains/board/drive".into();
+    if let Some(d) = s.agents.get_mut("board") {
+        d.drive_path = "~/.helm/agents/board/drive".into();
     }
-    let c = s.captains["board"].captain.clone();
-    s.captain_settings.fill(&c, true);
-    s.captain_settings.saved = Some("Saved. It applies from the next run.".into());
-    s.captain_settings.models_for = "board".into();
-    s.captain_settings.models = Some(models());
+    let c = s.agents["board"].agent.clone();
+    s.agent_settings.fill(&c, true);
+    s.agent_settings.saved = Some("Saved. It applies from the next run.".into());
+    s.agent_settings.models_for = "board".into();
+    s.agent_settings.models = Some(models());
 }
 
 /// `models.list` for the work profile: Claude by subscription and Workers AI. No Haiku, so the
@@ -1401,40 +1401,40 @@ pub fn models() -> crate::protocol::ModelsListResult {
     .unwrap()
 }
 
-/// The captain settings page with the Trivial crew model's dropdown open.
-pub fn captain_model_picker(s: &mut App) {
-    captain_settings(s);
-    s.captain_settings.saved = None;
-    s.captain_settings.open = Some("trivial");
+/// The agent settings page with the Trivial crew model's dropdown open.
+pub fn agent_model_picker(s: &mut App) {
+    agent_settings(s);
+    s.agent_settings.saved = None;
+    s.agent_settings.open = Some("trivial");
 }
 
 /// "Archive Board?": the confirmation from its context menu or Settings, over its pane.
-pub fn captain_archive(s: &mut App) {
-    captain(s);
+pub fn agent_archive(s: &mut App) {
+    agent(s);
     s.ask_archive("board");
 }
 
-/// Settings with an archived captain under "Archived captains" (Restore).
+/// Settings with an archived agent under "Archived agents" (Restore).
 pub fn settings_archived(s: &mut App) {
     settings(s);
-    let mut info = crate::protocol::CaptainInfo::default();
-    info.captain.id = "old-shop".into();
-    info.captain.name = "Old shop".into();
-    info.captain.purpose = "The retired storefront: the v1 checkout and its data exports.".into();
-    info.captain.state = "archived".into();
+    let mut info = crate::protocol::AgentInfo::default();
+    info.agent.id = "old-shop".into();
+    info.agent.name = "Old shop".into();
+    info.agent.purpose = "The retired storefront: the v1 checkout and its data exports.".into();
+    info.agent.state = "archived".into();
     s.roster = vec![info];
 }
 
 /// The settings page mid-rename: the name and alias edited (the Rename button shows), and a
-/// captain renamed before (its old names under About).
-pub fn captain_rename(s: &mut App) {
-    captain_settings(s);
-    if let Some(d) = s.captains.get_mut("board") {
-        d.captain.former_aliases = vec!["Board v1".into(), "brd".into()];
+/// agent renamed before (its old names under About).
+pub fn agent_rename(s: &mut App) {
+    agent_settings(s);
+    if let Some(d) = s.agents.get_mut("board") {
+        d.agent.former_aliases = vec!["Board v1".into(), "brd".into()];
     }
-    s.captain_settings.saved = None;
-    s.captain_settings.name = rune::TextEdit::new("Pinboard");
-    s.captain_settings.alias = rune::TextEdit::new("pin");
+    s.agent_settings.saved = None;
+    s.agent_settings.name = rune::TextEdit::new("Pinboard");
+    s.agent_settings.alias = rune::TextEdit::new("pin");
 }
 
 // ---------------------------------------------------------------- artifacts
@@ -1455,7 +1455,7 @@ fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &st
         })
         .collect();
     serde_json::from_value(json!({
-        "id": id, "captainId": "board", "threadId": thread, "title": title, "kind": kind, "version": versions.len(),
+        "id": id, "agentId": "board", "threadId": thread, "title": title, "kind": kind, "version": versions.len(),
         "createdAt": "2026-11-24T11:00:00Z", "updatedAt": "2026-11-24T13:00:00Z", "versions": versions
     }))
     .unwrap()
@@ -1463,13 +1463,13 @@ fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &st
 
 fn sample_outputs() -> Vec<crate::protocol::OutputFile> {
     serde_json::from_value(json!([
-        { "path": "~/.helm/captains/board/drive/artifacts/checkout-flake/v3.md", "threadId": "board-3", "kind": "artifact", "title": "Why checkout flakes",
+        { "path": "~/.helm/agents/board/drive/artifacts/checkout-flake/v3.md", "threadId": "board-3", "kind": "artifact", "title": "Why checkout flakes",
           "artifactId": "checkout-flake", "version": 3, "time": "2026-11-24T13:00:00Z" },
         { "path": "~/.helm/worktrees/board/board-3/test-results/checkout-retry.png", "threadId": "board-3", "kind": "file",
           "title": "Checkout after the retry", "time": "2026-11-24T12:40:00Z", "bytes": 182000 },
-        { "path": "~/.helm/captains/board/drive/reports/2026-11-24-board-3-ci-runs.md", "threadId": "board-3", "kind": "report",
+        { "path": "~/.helm/agents/board/drive/reports/2026-11-24-board-3-ci-runs.md", "threadId": "board-3", "kind": "report",
           "title": "CI runs, 20 repeats", "time": "2026-11-24T12:30:00Z" },
-        { "path": "~/.helm/captains/board/drive/artifacts/checkout-sequence/v1.mmd", "threadId": "board-3", "kind": "artifact",
+        { "path": "~/.helm/agents/board/drive/artifacts/checkout-sequence/v1.mmd", "threadId": "board-3", "kind": "artifact",
           "title": "Checkout sequence", "artifactId": "checkout-sequence", "version": 1, "time": "2026-11-24T12:10:00Z" },
         { "path": "~/.helm/worktrees/board/board-4/upgrade.log", "threadId": "board-4", "kind": "file", "title": "Upgrade log",
           "time": "2026-11-24T11:50:00Z", "missing": true }
@@ -1483,10 +1483,10 @@ const SAMPLE_DOC: &str = "## Summary\n\nThe submit click raced the payment ifram
                           before the click.\n- Retry the submit once when the token is missing.\n\nCI: 20 of 20 runs pass. See the \
                           [sequence diagram](helm://artifact/board/checkout-sequence).";
 
-/// A captain's artifact in the panel: its reply links it (a card), the document renders with
-/// its mermaid diagram, and the captain pane lists the output files.
+/// An agent's artifact in the panel: its reply links it (a card), the document renders with
+/// its mermaid diagram, and the agent pane lists the output files.
 pub fn artifact(s: &mut App) {
-    captain(s);
+    agent(s);
     s.thread = None;
     for a in [
         sample_artifact("checkout-flake", "Why checkout flakes", "markdown", 3, "board-3"),
@@ -1498,13 +1498,13 @@ pub fn artifact(s: &mut App) {
     let a = s.artifacts.known.get(&("board".into(), "checkout-flake".into())).cloned().unwrap();
     let version = a.versions.last().cloned().unwrap();
     s.artifacts.panel = Some(crate::artifacts::Panel {
-        target: Some(crate::artifacts::Target { captain_id: "board".into(), id: a.id.clone(), version: None }),
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
         kind: "markdown".into(),
         text: Some(SAMPLE_DOC.into()),
         got: Some(crate::protocol::ArtifactGetResult {
             artifact: a,
             version,
-            path: "~/.helm/captains/board/drive/artifacts/checkout-flake/v3.md".into(),
+            path: "~/.helm/agents/board/drive/artifacts/checkout-flake/v3.md".into(),
             text: Some(SAMPLE_DOC.into()),
         }),
         ..Default::default()
@@ -1532,7 +1532,7 @@ pub fn artifact_comments(s: &mut App) {
             sent_at: sent.map(str::to_string),
             sent_to: sent.map(|_| crate::protocol::ArtifactCommentTarget {
                 thread_id: "board-3".into(),
-                captain_id: "board".into(),
+                agent_id: "board".into(),
                 fallback_from: None,
             }),
             ..Default::default()
@@ -1691,7 +1691,7 @@ pub fn needs_plan(s: &mut App) {
     dispatch(s);
     let asked = format_iso_ms(now_ms() - 900 * 1000);
     let status = s.status.as_mut().expect("dispatch() sets status");
-    status.captains[0].digest.needs_you = serde_json::from_value(json!([
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
         { "id": "artifact:guest-booking", "text": "Guest booking plan: 2 of 3 decisions open", "threadId": "board-3", "askedAt": asked,
           "link": "helm://artifact/board/guest-booking" }
     ]))
@@ -1721,7 +1721,7 @@ pub fn artifact_question(s: &mut App) {
         proposal: None,
         ..Default::default()
     };
-    let to = Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None });
+    let to = Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), agent_id: "board".into(), fallback_from: None });
     let p = s.artifacts.panel.as_mut().unwrap();
     p.notes.composer = None;
     p.notes.comments.retain(|c| c.id != "c2");
@@ -1833,7 +1833,7 @@ pub fn artifact_cards(s: &mut App) {
     let more: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "a1", "timestamp": "2026-11-24T17:40:00Z", "role": "user", "text": "@b why did checkout flake?" },
         { "entryId": "a2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 96,
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 96,
                        "text": "The submit click raced the payment iframe. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence)." } }
     ]))
     .unwrap();
@@ -1913,7 +1913,7 @@ pub fn sample_page_pixels() -> rune::Pixels {
     p
 }
 
-const PAGE_PREVIEW: &str = "~/.helm/captains/board/drive/artifacts/pricing-table/v2.preview.png";
+const PAGE_PREVIEW: &str = "~/.helm/agents/board/drive/artifacts/pricing-table/v2.preview.png";
 
 /// The pricing-table page: two versions, the latest with its preview rendered.
 fn sample_page(s: &mut App) -> crate::protocol::Artifact {
@@ -1939,7 +1939,7 @@ pub fn artifact_page_cards(s: &mut App) {
     let more: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "p1", "timestamp": "2026-11-24T17:40:00Z", "role": "user", "text": "@b show me the pricing page" },
         { "entryId": "p2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
-          "details": { "captainId": "board", "captainName": "Board", "threadId": "board-captain", "seq": 97,
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 97,
                        "text": "Here is the [pricing page](helm://artifact/board/pricing-table), the [onboarding prototype](helm://artifact/board/onboarding-flow) and the [launch checklist](helm://artifact/board/launch-checklist)." } }
     ]))
     .unwrap();
@@ -1952,11 +1952,11 @@ pub fn artifact_html(s: &mut App) {
     artifact(s);
     let a = sample_page(s);
     s.artifacts.panel = Some(crate::artifacts::Panel {
-        target: Some(crate::artifacts::Target { captain_id: "board".into(), id: a.id.clone(), version: None }),
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
         kind: "html".into(),
         got: Some(crate::protocol::ArtifactGetResult {
             version: a.versions[1].clone(),
-            path: "~/.helm/captains/board/drive/artifacts/pricing-table/v2.html".into(),
+            path: "~/.helm/agents/board/drive/artifacts/pricing-table/v2.html".into(),
             text: None,
             artifact: a,
         }),
@@ -1966,7 +1966,7 @@ pub fn artifact_html(s: &mut App) {
 
 /// A crew thread in the inspector with its output files open.
 pub fn thread_files(s: &mut App) {
-    captain(s);
+    agent(s);
     s.artifacts.outputs.insert("board".into(), sample_outputs());
     s.artifacts.files_open.insert("board-3".into());
 }
@@ -1983,9 +1983,9 @@ fn board_tasks() -> Vec<crate::protocol::TaskInfo> {
              deps: &[&str],
              parent: Option<&str>,
              extra: serde_json::Value| {
-        let mut task = json!({ "id": id, "captainId": "board", "title": title, "status": status, "kind": kind,
+        let mut task = json!({ "id": id, "agentId": "board", "title": title, "status": status, "kind": kind,
             "brief": format!("{title}.\n\nWork on a branch, keep CI green, and report what changed and how you verified it."),
-            "blockedBy": blocked, "parent": parent, "createdBy": "captain", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z" });
+            "blockedBy": blocked, "parent": parent, "createdBy": "agent", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z" });
         let mut info = json!({ "phase": phase, "waitingOn": waiting, "dependents": deps });
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             if k == "thread" {
@@ -2101,14 +2101,14 @@ fn board_tasks() -> Vec<crate::protocol::TaskInfo> {
     ]
 }
 
-/// A captain's pane with its Tasks section: what runs, what is ready, what waits on what.
+/// An agent's pane with its Tasks section: what runs, what is ready, what waits on what.
 pub fn tasks(s: &mut App) {
-    captain(s);
+    agent(s);
     s.thread = None;
     s.inspector.set_open(false);
-    s.tasks.by_captain.insert("board".into(), board_tasks());
+    s.tasks.by_agent.insert("board".into(), board_tasks());
     if let Some(st) = s.status.as_mut() {
-        st.captains[0].task_counts =
+        st.agents[0].task_counts =
             [("running", 1), ("reported", 1), ("ready", 2), ("blocked", 3)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     }
 }
@@ -2122,7 +2122,7 @@ pub fn task_sheet(s: &mut App) {
 /// Long titles, briefs, branch names and errors in the Tasks section and the sheet.
 pub fn long_tasks(s: &mut App) {
     tasks(s);
-    if let Some(list) = s.tasks.by_captain.get_mut("board") {
+    if let Some(list) = s.tasks.by_agent.get_mut("board") {
         for t in list.iter_mut() {
             t.task.title = format!("{} {LONG_Q}", t.task.title);
             t.task.brief = format!("{LONG_Q}\n\n{LONG_TOKEN}\n\n{LONG_Q} {LONG_Q} {LONG_Q}");
@@ -2139,9 +2139,9 @@ pub fn long_tasks(s: &mut App) {
 }
 
 /// Annotate UI (`markup.rs`) with a draft of three annotations on two views: picking on the
-/// captain view, the first two pinned on it.
+/// agent view, the first two pinned on it.
 pub fn markup(s: &mut App) {
-    captain(s);
+    agent(s);
     use crate::markup::{Mark, Shot, Target, view_label};
     let view = view_label(s);
     let target = |kind: &str, rect: [f32; 4]| Target { kind: kind.into(), area: "main pane".into(), rect, ..Default::default() };

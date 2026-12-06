@@ -1,6 +1,6 @@
 /**
  * The Dispatch module against the real supervisor (helmd with `supervisorPlugin` on a FakePiWorld):
- * the order in which helmd publishes events around `captain.send` is the real one here.
+ * the order in which helmd publishes events around `agent.send` is the real one here.
  */
 
 import assert from "node:assert/strict";
@@ -23,8 +23,8 @@ describe("dispatch with the real supervisor", () => {
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-bs-"));
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "The board app", alias: "b" });
-		await h.event("captain.reply", (e) => e.captainId === "board");
+		await h.client.request("agent.create", { name: "Board", purpose: "The board app", alias: "b" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
 		pi = new FakePi();
 		helm = testHelm(home);
 		dispatch = registerDispatch(pi.api, helm, {
@@ -49,8 +49,8 @@ describe("dispatch with the real supervisor", () => {
 		const reply = pi.messagesOf(HELM_MESSAGE.reply)[0]?.details as { inReplyTo?: string; text: string };
 		assert.equal(reply.inReplyTo, messageId);
 		assert.equal(reply.text, "ok: fix the flaky test");
-		// helmd published captain.message before captain.send answered; it is Dispatch's own.
-		assert.ok(h.eventsOf("captain.message").some((e) => e.messageId === messageId));
+		// helmd published agent.message before agent.send answered; it is Dispatch's own.
+		assert.ok(h.eventsOf("agent.message").some((e) => e.messageId === messageId));
 		assert.deepEqual(
 			dispatch.state.recent.filter((t) => t.from === "user").map((t) => [t.text, t.to]),
 			[["fix the flaky test", "board"]],

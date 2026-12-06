@@ -13,7 +13,7 @@ import {
 	deploymentsLine,
 	normalizeDigest,
 	removeDeployment,
-	renderCaptainDigest,
+	renderAgentDigest,
 	renderGlobalDigest,
 	setDeployment,
 } from "../../src/store/digest.ts";
@@ -107,13 +107,13 @@ describe("deployments: pure parts", () => {
 			deployments: [{ url: PROD, label: "prod", env: "Cloudflare Workers", updatedAt: "t" }],
 		} as never);
 		assert.match(
-			renderCaptainDigest("Podcast", digest),
+			renderAgentDigest("Podcast", digest),
 			new RegExp(`## Live at\\n\\n- prod: <${PROD}> \\(Cloudflare Workers\\)`),
 		);
 		assert.equal(deploymentsLine(digest.deployments), `Live: prod <${PROD}>`);
-		const global = renderGlobalDigest([{ captainId: "p", name: "Podcast", digest } as never]);
+		const global = renderGlobalDigest([{ agentId: "p", name: "Podcast", digest } as never]);
 		assert.match(global, new RegExp(`Live: prod <${PROD}>`));
-		assert.doesNotMatch(renderCaptainDigest("x", normalizeDigest({ headline: "h" })), /Live at/);
+		assert.doesNotMatch(renderAgentDigest("x", normalizeDigest({ headline: "h" })), /Live at/);
 	});
 
 	it("a captain's digest replacement keeps the deployments; captain input cannot set them", () => {
@@ -146,44 +146,44 @@ describe("deployments: helmd", () => {
 	it("the captain sets, replaces and removes links; digest.set keeps them; the user can too", async () => {
 		const world = new FakePiWorld();
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const captain = await h.child("captain", "board-agent");
+		const agent = await h.child("agent", "board-agent");
 
-		const first = await captain.request("digest.deployment", {
+		const first = await agent.request("digest.deployment", {
 			set: { url: "https://old.workers.dev", label: "prod" },
 		});
 		assert.equal(first.deployment?.label, "prod");
 		const changed = h.event("digest.changed", (e) => e.digest.deployments?.[0]?.url === PROD);
-		const second = await captain.request("digest.deployment", { set: { url: PROD, label: "prod", note: "main" } });
+		const second = await agent.request("digest.deployment", { set: { url: PROD, label: "prod", note: "main" } });
 		assert.deepEqual(
 			second.digest.deployments?.map((d) => d.url),
 			[PROD],
 		);
 		await changed;
 
-		await captain.request("digest.set", { digest: { headline: "Deployed" } });
-		const md = readFileSync(h.ctx.store.captainPaths("board").digestMd, "utf8");
+		await agent.request("digest.set", { digest: { headline: "Deployed" } });
+		const md = readFileSync(h.ctx.store.agentPaths("board").digestMd, "utf8");
 		assert.match(md, new RegExp(`- prod: <${PROD}> — main`));
 
 		await assert.rejects(
-			captain.request("digest.deployment", { set: { url: "ftp://x.dev" } }),
+			agent.request("digest.deployment", { set: { url: "ftp://x.dev" } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
-		await assert.rejects(captain.request("digest.deployment", {}), /pass set or remove/);
+		await assert.rejects(agent.request("digest.deployment", {}), /pass set or remove/);
 
 		// The user (a cli connection) adds a docs link and removes prod.
 		await h.client.request("digest.deployment", {
-			captainId: "board",
+			agentId: "board",
 			set: { url: "https://docs.dev", label: "docs" },
 		});
-		const removed = await h.client.request("digest.deployment", { captainId: "board", remove: "PROD" });
+		const removed = await h.client.request("digest.deployment", { agentId: "board", remove: "PROD" });
 		assert.equal(removed.removed, true);
 		assert.deepEqual(
 			removed.digest.deployments?.map((d) => d.label),
 			["docs"],
 		);
-		const none = await h.client.request("digest.deployment", { captainId: "board", remove: "staging" });
+		const none = await h.client.request("digest.deployment", { agentId: "board", remove: "staging" });
 		assert.equal(none.removed, false);
 		const got = await h.client.request("digest.get", {});
 		assert.match(got.markdown, /Live: docs <https:\/\/docs.dev>/);

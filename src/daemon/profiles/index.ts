@@ -64,8 +64,8 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 				builtin: record.id === MAIN_PROFILE_ID,
 				agentDir: profileAgentDir(paths, record.id, env),
 				credentials,
-				captains: ctx.store
-					.listCaptains({ includeArchived: true })
+				agents: ctx.store
+					.listAgents({ includeArchived: true })
 					.filter((c) => (c.profile ?? MAIN_PROFILE_ID) === record.id)
 					.map((c) => c.id),
 			};
@@ -147,7 +147,7 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 					`${record.id} is the default profile; make another the default first`,
 				);
 			const users = ctx.store
-				.listCaptains({ includeArchived: true })
+				.listAgents({ includeArchived: true })
 				.filter((c) => c.profile === record.id)
 				.map((c) => c.id);
 			if (users.length > 0)

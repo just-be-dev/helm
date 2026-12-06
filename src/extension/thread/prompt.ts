@@ -1,25 +1,25 @@
 /**
  * The crew thread's system prompt addition: who it works for, that no human watches, and that
- * its final message of a turn is the report its captain reads. The captain's THREADS.md follows in
+ * its final message of a turn is the report its agent reads. The agent's THREADS.md follows in
  * its own section, re-read before every run so rule changes apply from the next turn.
  */
 
-import type { Captain, Thread } from "../../protocol/model.ts";
+import type { Agent, Thread } from "../../protocol/model.ts";
 
-export const CREW_SECTION = "helm_crew";
-export const CREW_RULES_SECTION = "crew_rules";
-export const CREW_TASK_SECTION = "crew_task";
+export const THREAD_SECTION = "helm_crew";
+export const THREAD_RULES_SECTION = "crew_rules";
+export const THREAD_TASK_SECTION = "crew_task";
 
 const MAX_RULES_CHARS = 24_000;
 const MAX_TASK_CHARS = 8_000;
 
-export interface CrewPromptInput {
+export interface ThreadPromptInput {
 	thread: Thread;
-	captain: Captain;
+	agent: Agent;
 	drivePath: string;
 }
 
-export function buildCrewPrompt({ thread, captain, drivePath }: CrewPromptInput): string {
+export function buildThreadPrompt({ thread, agent, drivePath }: ThreadPromptInput): string {
 	const wt = thread.worktree;
 	const where = wt
 		? `You work in your own git worktree at ${wt.path}, on branch \`${wt.branch}\` (created from \`${wt.baseBranch}\` of ${wt.repo})${thread.cwd !== wt.path ? `; your working directory is ${thread.cwd}` : ""}. Other threads work in their own worktrees, so your changes do not collide with theirs.
@@ -28,9 +28,9 @@ Work only inside ${wt.path}. The project's original checkout at ${wt.repo} belon
 
 A fresh worktree holds only the files git tracks: installed dependencies (\`node_modules\`, virtualenvs), build output, \`.env\` and other ignored files are not there. Set up what you need inside your worktree, following CREW.md when it says how. You may read files from ${wt.repo} (for example to copy a \`.env\`) but never change them; if something you need cannot be recreated, say so in your report.`
 		: `Your working directory is ${thread.cwd}.`;
-	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${captain.name}, whose purpose is: ${captain.purpose.trim()}
+	return `You are a crew thread in Helm: thread "${thread.name}" (${thread.id}), working for the captain ${agent.name}, whose purpose is: ${agent.purpose.trim()}
 
-The captain gave you a task (your first message; once a compaction drops that message, Helm keeps it in <${CREW_TASK_SECTION}>) and may send follow-ups. ${where}
+The captain gave you a task (your first message; once a compaction drops that message, Helm keeps it in <${THREAD_TASK_SECTION}>) and may send follow-ups. ${where}
 
 No human is watching this conversation, and nobody can answer dialogs or prompts. Work on your own until the task is done or you are blocked. Messages that start with \`[helm]\` come from Helm itself (for example, a notice that a dialog was cancelled); everything else comes from your captain, or now and then from the user directly.
 
@@ -42,14 +42,14 @@ When the user has to run a command themselves (a browser or 2FA login, a credent
 
 When you need a decision that is not yours to make, call ask_captain, then end your turn with a short message that restates the question; the answer comes as your next message. Do not ask what you can find out or reasonably decide yourself.
 
-You cannot start other Helm threads. The captain's standing rules for crew threads follow in <${CREW_RULES_SECTION}>; where they differ from this text, they win.`;
+You cannot start other Helm threads. The captain's standing rules for crew threads follow in <${THREAD_RULES_SECTION}>; where they differ from this text, they win.`;
 }
 
-export function buildCrewRulesSection(crewMd: string, path: string): string {
+export function buildThreadRulesSection(threadsMd: string, path: string): string {
 	const body =
-		crewMd.length > MAX_RULES_CHARS
-			? `${crewMd.slice(0, MAX_RULES_CHARS)}\n\n[THREADS.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
-			: crewMd;
+		threadsMd.length > MAX_RULES_CHARS
+			? `${threadsMd.slice(0, MAX_RULES_CHARS)}\n\n[THREADS.md is longer than ${MAX_RULES_CHARS} characters; read ${path} for the rest.]`
+			: threadsMd;
 	return `Rules from your captain, ${path} (re-read before every turn):\n\n${body.trim()}`;
 }
 
@@ -84,7 +84,7 @@ export function taskInContext(task: string, prompt: string | undefined, entries:
 	});
 }
 
-export function buildCrewTaskSection(task: string): string {
+export function buildThreadTaskSection(task: string): string {
 	const body =
 		task.length > MAX_TASK_CHARS
 			? `${task.slice(0, MAX_TASK_CHARS)}\n\n[task cut here; the full text is your first message]`

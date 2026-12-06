@@ -22,7 +22,7 @@ import {
 } from "../../src/store/artifact-decisions.ts";
 import { publishArtifact } from "../../src/store/artifacts.ts";
 import { parseDecisionBlocks } from "../../src/store/decision-blocks.ts";
-import { type CaptainPaths, captainPaths, helmPaths } from "../../src/store/paths.ts";
+import { type AgentPaths, agentPaths, helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const code = (error: unknown): number => (error as HelmError).code;
@@ -216,17 +216,17 @@ describe("decisions: the parser", () => {
 });
 
 describe("decisions: answers", () => {
-	let cp: CaptainPaths;
+	let cp: AgentPaths;
 	let cleanup: () => void;
 	let artifact: Artifact;
 	const doc = `# Plan\n\n${CHOOSE}\n${MULTI}`;
 	const publish = (text: string): Artifact =>
-		publishArtifact(cp, { captainId: "board", threadId: "t1", id: "plan", title: "Plan", kind: "markdown", text })
+		publishArtifact(cp, { agentId: "board", threadId: "t1", id: "plan", title: "Plan", kind: "markdown", text })
 			.artifact;
 	beforeEach(() => {
 		const t = tempHome("helm-decisions-");
 		cleanup = t.cleanup;
-		cp = captainPaths(helmPaths(t.home, testEnv(t.home)), "board");
+		cp = agentPaths(helmPaths(t.home, testEnv(t.home)), "board");
 		artifact = publish(doc);
 	});
 	afterEach(() => cleanup());
@@ -258,14 +258,14 @@ describe("decisions: answers", () => {
 			draftAnswers(cp, artifact).map((x) => x.blockId),
 			["link"],
 		);
-		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", captainId: "board" });
+		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", agentId: "board" });
 		assert.equal(openBlocks(blocks, readAnswers(cp, "plan")).length, 1);
 		assert.deepEqual(draftAnswers(cp, artifact), []);
 	});
 
 	it("a changed sent answer remembers what was sent, and clear goes back to it", () => {
 		decide(cp, artifact, { version: 1, blockId: "link", picks: ["a"] });
-		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", captainId: "board" });
+		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", agentId: "board" });
 		const changed = decide(cp, artifact, { version: 1, blockId: "link", picks: ["b"] });
 		assert.deepEqual(changed?.previous, { picks: ["a"] });
 		assert.equal(changed?.state, "draft");
@@ -275,14 +275,14 @@ describe("decisions: answers", () => {
 		assert.equal(back?.state, "sent");
 		assert.deepEqual(back?.picks, ["a"]);
 		decide(cp, artifact, { version: 1, blockId: "link", picks: ["b"] });
-		const [sent] = markAnswersSent(cp, "plan", ["link"], { threadId: "t1", captainId: "board" });
+		const [sent] = markAnswersSent(cp, "plan", ["link"], { threadId: "t1", agentId: "board" });
 		assert.equal(sent?.changed, true);
 	});
 
 	it("carries answers to a new version while the keys exist, else marks them stale", () => {
 		decide(cp, artifact, { version: 1, blockId: "link", picks: ["b"] });
 		decide(cp, artifact, { version: 1, blockId: "notify", picks: ["host", "guest"] });
-		markAnswersSent(cp, "plan", ["link", "notify"], { threadId: "t1", captainId: "board" });
+		markAnswersSent(cp, "plan", ["link", "notify"], { threadId: "t1", agentId: "board" });
 		// v2 rewords the question and a label of `link`, drops option `guest` from `notify`.
 		const v2 = publish(
 			`# Plan v2\n\n${CHOOSE.replace("Which **booking**", "Which").replace("One link: per guest", "Per guest")}\n${block(
@@ -313,7 +313,7 @@ describe("decisions: answers", () => {
 
 	it("counts settled blocks as decided and warns when they differ from the user's answer", () => {
 		decide(cp, artifact, { version: 1, blockId: "link", picks: ["b"] });
-		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", captainId: "board" });
+		markAnswersSent(cp, "plan", ["link"], { threadId: "t1", agentId: "board" });
 		const v2 = publish(
 			`${CHOOSE.replace("    recommended: true", "    recommended: true\n    #")}`.replace(
 				"options:",
@@ -337,7 +337,7 @@ describe("decisions: the message and the needs-you text", () => {
 	it("lists picks against the recommendation, changes, notes and what is open", () => {
 		const { blocks } = parseDecisionBlocks(`${CHOOSE}\n${MULTI}\n${block("days", "How long?", "type: text")}`);
 		const text = artifactDecisionsMessage({
-			artifact: { id: "plan", title: "Plan", version: 3, captainId: "board" },
+			artifact: { id: "plan", title: "Plan", version: 3, agentId: "board" },
 			blocks,
 			answers: [
 				{ blockId: "link", version: 3, picks: ["b"], text: "guests differ", state: "draft", answeredAt: "t" },

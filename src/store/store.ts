@@ -1,5 +1,5 @@
 /**
- * HelmStore: the on-disk registry of captains, threads, digests, schedules, and reports, with
+ * HelmStore: the on-disk registry of agents, threads, digests, schedules, and reports, with
  * an in-memory cache rebuilt from the files on construction. helmd is the only writer; every
  * write is atomic. Other processes may read the files (or use helmd's API) but must not write.
  */
@@ -7,10 +7,10 @@
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
-import { hasFormerAlias } from "../protocol/captain-names.ts";
+import { hasFormerAlias } from "../protocol/agent-names.ts";
 import type {
-	Captain,
-	CaptainDigest,
+	Agent,
+	AgentDigest,
 	Digest,
 	DigestInput,
 	DigestItem,
@@ -22,7 +22,7 @@ import type {
 	ThreadUsage,
 } from "../protocol/model.ts";
 import {
-	Captain as CaptainSchema,
+	Agent as AgentSchema,
 	Digest as DigestSchema,
 	LAST_REPLY_MAX_CHARS,
 	NEEDS_YOU_HISTORY_MAX,
@@ -35,15 +35,15 @@ import {
 	emptyDigest,
 	normalizeDigest,
 	outcomesOnly,
-	renderCaptainDigest,
+	renderAgentDigest,
 	renderGlobalDigest,
-	sortCaptainDigests,
+	sortAgentDigests,
 } from "./digest.ts";
 import { ensureDir, isNotFound, readJson, readText, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 import { LEGACY_OWN_THREAD_SUFFIX, OWN_THREAD_SUFFIX } from "./migrate-agents.ts";
 import {
-	type CaptainPaths,
-	captainPaths,
+	type AgentPaths,
+	agentPaths,
 	type HelmPaths,
 	taskJsonPath,
 	threadJsonPath,
@@ -76,14 +76,14 @@ export function truncateText(text: string, max = LAST_REPLY_MAX_CHARS): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-/** Id of a captain's own thread (`<id>-agent`; `<id>-captain` before the agents rename). */
-export function captainThreadId(captainId: string): string {
-	return `${captainId}${OWN_THREAD_SUFFIX}`;
+/** Id of an agent's own thread (`<id>-agent`; `<id>-agent` before the agents rename). */
+export function agentThreadId(agentId: string): string {
+	return `${agentId}${OWN_THREAD_SUFFIX}`;
 }
 
-/** Whether `threadId` is the captain's own thread, in either spelling (append-only logs keep the old one). */
-export function isCaptainThreadId(threadId: string, captainId: string): boolean {
-	return threadId === `${captainId}${OWN_THREAD_SUFFIX}` || threadId === `${captainId}${LEGACY_OWN_THREAD_SUFFIX}`;
+/** Whether `threadId` is the agent's own thread, in either spelling (append-only logs keep the old one). */
+export function isAgentThreadId(threadId: string, agentId: string): boolean {
+	return threadId === `${agentId}${OWN_THREAD_SUFFIX}` || threadId === `${agentId}${LEGACY_OWN_THREAD_SUFFIX}`;
 }
 
 /** The number after the last hyphen of an id (`helm-34` → 34), or 0. */
@@ -108,11 +108,11 @@ export interface StoreLoadIssue {
 
 export class HelmStore {
 	readonly paths: HelmPaths;
-	private readonly captains = new Map<string, Captain>();
+	private readonly agents = new Map<string, Agent>();
 	private readonly threads = new Map<string, Thread>();
 	private readonly tasks = new Map<string, Task>();
 	private readonly digests = new Map<string, Digest>();
-	/** Per captain, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
+	/** Per agent, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
 	private readonly needsHistory = new Map<string, NeedsYouRecord[]>();
 	/** Files that failed to parse during load (reported in the helmd log; never fatal). */
 	readonly loadIssues: StoreLoadIssue[] = [];
@@ -121,30 +121,30 @@ export class HelmStore {
 		this.paths = paths;
 		ensureDir(paths.home, 0o700);
 		ensureDir(paths.runDir, 0o700);
-		ensureDir(paths.captainsDir);
+		ensureDir(paths.agentsDir);
 		ensureDir(paths.dispatchSessions);
 		this.load();
 	}
 
 	/** Re-read everything from disk. */
 	load(): void {
-		this.captains.clear();
+		this.agents.clear();
 		this.threads.clear();
 		this.tasks.clear();
 		this.digests.clear();
 		this.needsHistory.clear();
 		this.loadIssues.length = 0;
-		for (const id of listDir(this.paths.captainsDir)) {
-			const cp = captainPaths(this.paths, id);
-			const captain = this.tryLoad(CaptainSchema, cp.captainJson, renameLegacyProfileFields);
-			if (!captain) continue;
-			this.captains.set(captain.id, captain);
-			const digest = this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(captain.createdAt);
+		for (const id of listDir(this.paths.agentsDir)) {
+			const cp = agentPaths(this.paths, id);
+			const agent = this.tryLoad(AgentSchema, cp.agentJson, renameLegacyProfileFields);
+			if (!agent) continue;
+			this.agents.set(agent.id, agent);
+			const digest = this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(agent.createdAt);
 			// Resolved needs-you items and command cards a helmd before 2026-12 moved to `done`.
 			digest.done = outcomesOnly(digest.done);
-			this.digests.set(captain.id, digest);
+			this.digests.set(agent.id, digest);
 			const history = this.loadNeedsYouHistory(cp.needsYouHistory);
-			if (history.length > 0) this.needsHistory.set(captain.id, history);
+			if (history.length > 0) this.needsHistory.set(agent.id, history);
 			for (const file of listDir(cp.threadsDir)) {
 				if (!file.endsWith(".json")) continue;
 				const thread = this.tryLoad(ThreadSchema, join(cp.threadsDir, file));
@@ -167,11 +167,11 @@ export class HelmStore {
 	 */
 	private backfillTasks(): void {
 		for (const thread of this.threads.values()) {
-			if (thread.role !== "crew" || this.tasks.has(thread.id) || !this.captains.has(thread.captainId)) continue;
+			if (thread.role !== "thread" || this.tasks.has(thread.id) || !this.agents.has(thread.agentId)) continue;
 			const archived = thread.state === "archived";
 			const task: Task = {
 				id: thread.id,
-				captainId: thread.captainId,
+				agentId: thread.agentId,
 				title: thread.name,
 				brief: thread.task ?? "",
 				status: archived ? "done" : "active",
@@ -187,7 +187,7 @@ export class HelmStore {
 				this.saveTask(task);
 			} catch (error) {
 				this.loadIssues.push({
-					path: taskJsonPath(this.paths, task.captainId, task.id),
+					path: taskJsonPath(this.paths, task.agentId, task.id),
 					error: (error as Error).message,
 				});
 			}
@@ -228,81 +228,81 @@ export class HelmStore {
 		});
 	}
 
-	captainPaths(captainId: string): CaptainPaths {
-		return captainPaths(this.paths, captainId);
+	agentPaths(agentId: string): AgentPaths {
+		return agentPaths(this.paths, agentId);
 	}
 
-	// ------------------------------------------------------------ captains
+	// ------------------------------------------------------------ agents
 
-	listCaptains(options: { includeArchived?: boolean } = {}): Captain[] {
-		return [...this.captains.values()]
+	listAgents(options: { includeArchived?: boolean } = {}): Agent[] {
+		return [...this.agents.values()]
 			.filter((c) => options.includeArchived || c.state === "active")
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	}
 
-	getCaptain(captainId: string): Captain | undefined {
-		return this.captains.get(captainId);
+	getAgent(agentId: string): Agent | undefined {
+		return this.agents.get(agentId);
 	}
 
 	/**
 	 * A free slug derived from `name` (suffixes -2, -3, … on collision). An id is taken while a
-	 * captain has it or its directory or worktrees directory exists: the worktrees of a deleted
-	 * captain stay until removed, and a new captain with the same id would reuse their paths.
+	 * agent has it or its directory or worktrees directory exists: the worktrees of a deleted
+	 * agent stay until removed, and a new agent with the same id would reuse their paths.
 	 */
-	allocateCaptainId(name: string): string {
+	allocateAgentId(name: string): string {
 		const base = slugify(name, 24);
-		if (!this.captainIdTaken(base)) return base;
+		if (!this.agentIdTaken(base)) return base;
 		for (let n = 2; ; n++) {
 			const candidate = `${base}-${n}`;
-			if (!this.captainIdTaken(candidate)) return candidate;
+			if (!this.agentIdTaken(candidate)) return candidate;
 		}
 	}
 
-	/** See `allocateCaptainId`. */
-	captainIdTaken(captainId: string): boolean {
-		const cp = this.captainPaths(captainId);
-		return this.captains.has(captainId) || existsSync(cp.dir) || existsSync(cp.worktreesDir);
+	/** See `allocateAgentId`. */
+	agentIdTaken(agentId: string): boolean {
+		const cp = this.agentPaths(agentId);
+		return this.agents.has(agentId) || existsSync(cp.dir) || existsSync(cp.worktreesDir);
 	}
 
 	/**
-	 * Create a captain's directory tree: captain.json, the Drive with its template files (only
+	 * Create an agent's directory tree: agent.json, the Drive with its template files (only
 	 * those that do not exist yet), an empty digest, threads/, sessions/.
 	 */
-	createCaptain(captain: Captain): Captain {
-		const cp = this.captainPaths(captain.id);
+	createAgent(agent: Agent): Agent {
+		const cp = this.agentPaths(agent.id);
 		for (const dir of [cp.drive, cp.skills, cp.reports, cp.handoffs, cp.threadsDir, cp.sessionsDir]) ensureDir(dir);
-		const templates = renderDriveTemplates(captain);
+		const templates = renderDriveTemplates(agent);
 		for (const file of DRIVE_TEMPLATE_FILES) {
 			const path = join(cp.drive, file);
 			if (readText(path) === undefined) writeFileAtomic(path, templates[file]);
 		}
-		this.saveCaptain(captain);
-		if (!this.digests.has(captain.id)) this.setDigest(captain.id, emptyDigest(captain.createdAt));
-		return captain;
+		this.saveAgent(agent);
+		if (!this.digests.has(agent.id)) this.setDigest(agent.id, emptyDigest(agent.createdAt));
+		return agent;
 	}
 
-	saveCaptain(captain: Captain): Captain {
-		writeJsonAtomic(this.captainPaths(captain.id).captainJson, captain);
-		this.captains.set(captain.id, captain);
-		return captain;
+	saveAgent(agent: Agent): Agent {
+		writeJsonAtomic(this.agentPaths(agent.id).agentJson, agent);
+		this.agents.set(agent.id, agent);
+		return agent;
 	}
 
-	/** Remove the captain's directory (Drive, threads, sessions). Worktrees are not touched. */
-	deleteCaptain(captainId: string): void {
-		rmSync(this.captainPaths(captainId).dir, { recursive: true, force: true });
-		this.captains.delete(captainId);
-		this.digests.delete(captainId);
-		this.needsHistory.delete(captainId);
-		for (const [id, thread] of this.threads) if (thread.captainId === captainId) this.threads.delete(id);
-		for (const [id, task] of this.tasks) if (task.captainId === captainId) this.tasks.delete(id);
+	/** Remove the agent's directory (Drive, threads, sessions). Worktrees are not touched. */
+	deleteAgent(agentId: string): void {
+		rmSync(this.agentPaths(agentId).dir, { recursive: true, force: true });
+		this.agents.delete(agentId);
+		this.digests.delete(agentId);
+		this.needsHistory.delete(agentId);
+		for (const [id, thread] of this.threads) if (thread.agentId === agentId) this.threads.delete(id);
+		for (const [id, task] of this.tasks) if (task.agentId === agentId) this.tasks.delete(id);
 	}
 
-	/** Find a captain by id, alias, or exact name (case-insensitive), then by a former name or alias. */
-	findCaptain(ref: string): Captain | undefined {
+	/** Find an agent by id, alias, or exact name (case-insensitive), then by a former name or alias. */
+	findAgent(ref: string): Agent | undefined {
 		const lower = ref.toLowerCase();
-		const all = [...this.captains.values()];
+		const all = [...this.agents.values()];
 		return (
-			this.captains.get(ref) ??
+			this.agents.get(ref) ??
 			all.find((c) => c.id === lower || c.alias?.toLowerCase() === lower || c.name.toLowerCase() === lower) ??
 			all.find((c) => hasFormerAlias(c, ref))
 		);
@@ -311,12 +311,12 @@ export class HelmStore {
 	// ------------------------------------------------------------ threads
 
 	listThreads(
-		filter: { captainId?: string; role?: Thread["role"]; states?: ThreadState[]; includeArchived?: boolean } = {},
+		filter: { agentId?: string; role?: Thread["role"]; states?: ThreadState[]; includeArchived?: boolean } = {},
 	): Thread[] {
 		return [...this.threads.values()]
 			.filter(
 				(t) =>
-					(!filter.captainId || t.captainId === filter.captainId) &&
+					(!filter.agentId || t.agentId === filter.agentId) &&
 					(!filter.role || t.role === filter.role) &&
 					(!filter.states || filter.states.includes(t.state)) &&
 					(filter.includeArchived || filter.states?.includes("archived") || t.state !== "archived"),
@@ -329,33 +329,33 @@ export class HelmStore {
 	}
 
 	/**
-	 * Next task (and crew thread) id for a captain: `<captainId>-<n>`, n one more than the highest
+	 * Next task (and crew thread) id for an agent: `<agentId>-<n>`, n one more than the highest
 	 * used by its threads and tasks. A task's thread gets the task's id, so they share one space.
 	 */
-	allocateThreadId(captainId: string): string {
-		const prefix = `${captainId}-`;
+	allocateThreadId(agentId: string): string {
+		const prefix = `${agentId}-`;
 		let max = 0;
 		const consider = (owner: string, id: string): void => {
-			if (owner !== captainId || !id.startsWith(prefix)) return;
+			if (owner !== agentId || !id.startsWith(prefix)) return;
 			const n = Number(id.slice(prefix.length));
 			if (Number.isInteger(n) && n > max) max = n;
 		};
-		for (const thread of this.threads.values()) consider(thread.captainId, thread.id);
-		for (const task of this.tasks.values()) consider(task.captainId, task.id);
+		for (const thread of this.threads.values()) consider(thread.agentId, thread.id);
+		for (const task of this.tasks.values()) consider(task.agentId, task.id);
 		return `${prefix}${max + 1}`;
 	}
 
 	/** Same as `allocateThreadId`: tasks and threads share the id space. */
-	allocateTaskId(captainId: string): string {
-		return this.allocateThreadId(captainId);
+	allocateTaskId(agentId: string): string {
+		return this.allocateThreadId(agentId);
 	}
 
 	// ------------------------------------------------------------ tasks
 
-	/** A captain's tasks (or every captain's), oldest first. */
-	listTasks(filter: { captainId?: string } = {}): Task[] {
+	/** An agent's tasks (or every agent's), oldest first. */
+	listTasks(filter: { agentId?: string } = {}): Task[] {
 		return [...this.tasks.values()]
-			.filter((t) => !filter.captainId || t.captainId === filter.captainId)
+			.filter((t) => !filter.agentId || t.agentId === filter.agentId)
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || idNumber(a.id) - idNumber(b.id));
 	}
 
@@ -364,13 +364,13 @@ export class HelmStore {
 	}
 
 	saveTask(task: Task): Task {
-		writeJsonAtomic(taskJsonPath(this.paths, task.captainId, task.id), task);
+		writeJsonAtomic(taskJsonPath(this.paths, task.agentId, task.id), task);
 		this.tasks.set(task.id, task);
 		return task;
 	}
 
 	/** Shallow-merge a patch into a task (an `undefined` value removes the field), bump `updatedAt`, save. */
-	updateTask(taskId: string, patch: Partial<Omit<Task, "id" | "captainId">>): Task {
+	updateTask(taskId: string, patch: Partial<Omit<Task, "id" | "agentId">>): Task {
 		const task = this.tasks.get(taskId);
 		if (!task) throw new Error(`task ${taskId} not found`);
 		const next: Task = { ...task, ...patch, updatedAt: new Date().toISOString() };
@@ -378,12 +378,12 @@ export class HelmStore {
 		return this.saveTask(next);
 	}
 
-	/** A captain's open tasks counted by phase (done and cancelled left out), or undefined when none. */
-	taskCounts(captainId: string): TaskCounts | undefined {
+	/** An agent's open tasks counted by phase (done and cancelled left out), or undefined when none. */
+	taskCounts(agentId: string): TaskCounts | undefined {
 		const counts: TaskCounts = {};
 		let any = false;
 		for (const task of this.tasks.values()) {
-			if (task.captainId !== captainId || task.status === "done" || task.status === "cancelled") continue;
+			if (task.agentId !== agentId || task.status === "done" || task.status === "cancelled") continue;
 			const phase = taskPhase(task, (id) => this.tasks.get(id), this.threads.get(task.id));
 			counts[phase] = (counts[phase] ?? 0) + 1;
 			any = true;
@@ -392,19 +392,19 @@ export class HelmStore {
 	}
 
 	/** Session file path for a thread (the directory is created; Pi creates the file). */
-	sessionFileFor(captainId: string, threadId: string): string {
-		ensureDir(this.captainPaths(captainId).sessionsDir);
-		return threadSessionPath(this.paths, captainId, threadId);
+	sessionFileFor(agentId: string, threadId: string): string {
+		ensureDir(this.agentPaths(agentId).sessionsDir);
+		return threadSessionPath(this.paths, agentId, threadId);
 	}
 
 	saveThread(thread: Thread): Thread {
-		writeJsonAtomic(threadJsonPath(this.paths, thread.captainId, thread.id), thread);
+		writeJsonAtomic(threadJsonPath(this.paths, thread.agentId, thread.id), thread);
 		this.threads.set(thread.id, thread);
 		return thread;
 	}
 
 	/** Shallow-merge a patch into a thread, bump `updatedAt`, save, and return it. */
-	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "captainId">>): Thread {
+	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "agentId">>): Thread {
 		const thread = this.threads.get(threadId);
 		if (!thread) throw new Error(`thread ${threadId} not found`);
 		return this.saveThread({ ...thread, ...patch, updatedAt: new Date().toISOString() });
@@ -412,7 +412,7 @@ export class HelmStore {
 
 	/**
 	 * On helmd start: threads that were `running` become `interrupted`. Returns them (after the
-	 * change) so the caller can publish events and tell their captains.
+	 * change) so the caller can publish events and tell their agents.
 	 */
 	markInterrupted(): Thread[] {
 		const changed: Thread[] = [];
@@ -424,40 +424,37 @@ export class HelmStore {
 
 	// ------------------------------------------------------------ digests
 
-	getDigest(captainId: string): Digest {
-		return this.digests.get(captainId) ?? emptyDigest();
+	getDigest(agentId: string): Digest {
+		return this.digests.get(agentId) ?? emptyDigest();
 	}
 
 	/**
-	 * Normalize and store a captain's digest; writes digest.json and DIGEST.md. `fromCaptain`: the
-	 * input is a captain's, so helmd-owned needs-you fields (`askedAt`, `answer`) come from the
+	 * Normalize and store an agent's digest; writes digest.json and DIGEST.md. `fromAgent`: the
+	 * input is an agent's, so helmd-owned needs-you fields (`askedAt`, `answer`) come from the
 	 * stored digest, not the input (see `normalizeDigest`); `source` is where the input was written,
 	 * stamped on its new and reworded needs-you items.
 	 */
 	setDigest(
-		captainId: string,
+		agentId: string,
 		input: DigestInput | Digest,
-		options: { fromCaptain?: boolean; source?: NeedsYouSource } = {},
+		options: { fromAgent?: boolean; source?: NeedsYouSource } = {},
 	): Digest {
-		const captain = this.captains.get(captainId);
-		const digest = options.fromCaptain
-			? normalizeDigest(input, new Date().toISOString(), this.getDigest(captainId), options.source)
+		const agent = this.agents.get(agentId);
+		const digest = options.fromAgent
+			? normalizeDigest(input, new Date().toISOString(), this.getDigest(agentId), options.source)
 			: normalizeDigest(input);
-		// In progress is helmd's: the captain's active tasks (docs/design/tasks.md §5).
-		digest.inProgress = this.derivedInProgress(captainId);
-		const cp = this.captainPaths(captainId);
+		// In progress is helmd's: the agent's active tasks (docs/design/tasks.md §5).
+		digest.inProgress = this.derivedInProgress(agentId);
+		const cp = this.agentPaths(agentId);
 		writeJsonAtomic(cp.digestJson, digest);
-		writeFileAtomic(
-			cp.digestMd,
-			renderCaptainDigest(captain?.name ?? captainId, digest, this.listTasks({ captainId })),
-		);
-		this.digests.set(captainId, digest);
+		writeFileAtomic(cp.digestMd, renderAgentDigest(agent?.name ?? agentId, digest, this.listTasks({ agentId })));
+		this.digests.set(agentId, digest);
 		return digest;
 	}
 
 	/** The digest's "In progress": one item per active task (title, phase unless running, task id). */
-	derivedInProgress(captainId: string): DigestItem[] {
-		return this.listTasks({ captainId })
+	derivedInProgress(agentId: string): DigestItem[] {
+		return this.listTasks({ agentId })
 			.filter((t) => t.status === "active")
 			.map((t) => {
 				const phase = taskPhase(t, (id) => this.tasks.get(id), this.threads.get(t.id));
@@ -469,93 +466,93 @@ export class HelmStore {
 			});
 	}
 
-	/** Re-render the captain's DIGEST.md (its heading is the name, so after a rename). */
-	rewriteCaptainDigestMd(captainId: string): void {
-		const captain = this.captains.get(captainId);
-		if (!captain) return;
+	/** Re-render the agent's DIGEST.md (its heading is the name, so after a rename). */
+	rewriteAgentDigestMd(agentId: string): void {
+		const agent = this.agents.get(agentId);
+		if (!agent) return;
 		writeFileAtomic(
-			this.captainPaths(captainId).digestMd,
-			renderCaptainDigest(captain.name, this.getDigest(captainId), this.listTasks({ captainId })),
+			this.agentPaths(agentId).digestMd,
+			renderAgentDigest(agent.name, this.getDigest(agentId), this.listTasks({ agentId })),
 		);
 	}
 
-	/** How a captain's needs-you items ended (`NeedsYouRecord`), oldest first. */
-	needsYouHistory(captainId: string): NeedsYouRecord[] {
-		return this.needsHistory.get(captainId) ?? [];
+	/** How an agent's needs-you items ended (`NeedsYouRecord`), oldest first. */
+	needsYouHistory(agentId: string): NeedsYouRecord[] {
+		return this.needsHistory.get(agentId) ?? [];
 	}
 
 	/**
-	 * Append records of items that left a captain's open list; a record for an item id already
+	 * Append records of items that left an agent's open list; a record for an item id already
 	 * there replaces it (an id re-asked and resolved again). Keeps the newest
 	 * `NEEDS_YOU_HISTORY_MAX`; writes `needs-you-history.json`.
 	 */
-	recordNeedsYou(captainId: string, records: NeedsYouRecord[]): NeedsYouRecord[] {
-		if (records.length === 0) return this.needsYouHistory(captainId);
+	recordNeedsYou(agentId: string, records: NeedsYouRecord[]): NeedsYouRecord[] {
+		if (records.length === 0) return this.needsYouHistory(agentId);
 		const ids = new Set(records.map((r) => r.itemId));
-		const next = [...this.needsYouHistory(captainId).filter((r) => !ids.has(r.itemId)), ...records].slice(
+		const next = [...this.needsYouHistory(agentId).filter((r) => !ids.has(r.itemId)), ...records].slice(
 			-NEEDS_YOU_HISTORY_MAX,
 		);
-		writeJsonAtomic(this.captainPaths(captainId).needsYouHistory, { records: next });
-		this.needsHistory.set(captainId, next);
+		writeJsonAtomic(this.agentPaths(agentId).needsYouHistory, { records: next });
+		this.needsHistory.set(agentId, next);
 		return next;
 	}
 
-	/** Roll-up entries for active captains (or all), needs-you first. */
-	captainDigests(options: { includeArchived?: boolean } = {}): CaptainDigest[] {
-		const entries = this.listCaptains(options).map((captain) => this.captainDigest(captain));
-		return sortCaptainDigests(entries);
+	/** Roll-up entries for active agents (or all), needs-you first. */
+	agentDigests(options: { includeArchived?: boolean } = {}): AgentDigest[] {
+		const entries = this.listAgents(options).map((agent) => this.agentDigest(agent));
+		return sortAgentDigests(entries);
 	}
 
-	captainDigest(captain: Captain): CaptainDigest {
-		const threads = this.listThreads({ captainId: captain.id });
-		const own = this.threads.get(captain.threadId);
-		const entry: CaptainDigest = {
-			captainId: captain.id,
-			name: captain.name,
-			state: captain.state,
-			digest: this.getDigest(captain.id),
+	agentDigest(agent: Agent): AgentDigest {
+		const threads = this.listThreads({ agentId: agent.id });
+		const own = this.threads.get(agent.threadId);
+		const entry: AgentDigest = {
+			agentId: agent.id,
+			name: agent.name,
+			state: agent.state,
+			digest: this.getDigest(agent.id),
 			running: threads.filter((t) => t.state === "running").length,
 			needsInput: threads.filter((t) => t.state === "needs_input").length,
-			captainThreadState: own?.state ?? "idle",
+			agentThreadState: own?.state ?? "idle",
 		};
-		if (captain.alias) entry.alias = captain.alias;
-		if (own?.state === "interrupted" && own.waitingForNetwork) entry.captainWaitingForNetwork = true;
-		const taskCounts = this.taskCounts(captain.id);
+		if (agent.alias) entry.alias = agent.alias;
+		if (own?.state === "interrupted" && own.waitingForNetwork) entry.agentWaitingForNetwork = true;
+		const taskCounts = this.taskCounts(agent.id);
 		if (taskCounts) entry.taskCounts = taskCounts;
 		return entry;
 	}
 
 	/** Render and write `~/.helm/DIGEST.md`; returns the Markdown. */
 	writeGlobalDigest(): string {
-		const markdown = renderGlobalDigest(this.captainDigests());
+		const markdown = renderGlobalDigest(this.agentDigests());
 		writeFileAtomic(this.paths.globalDigest, markdown);
 		return markdown;
 	}
 
-	readCaptainDigestMarkdown(captainId: string): string {
-		const captain = this.captains.get(captainId);
+	readAgentDigestMarkdown(agentId: string): string {
+		const agent = this.agents.get(agentId);
 		return (
-			readText(this.captainPaths(captainId).digestMd) ??
-			renderCaptainDigest(captain?.name ?? captainId, this.getDigest(captainId), this.listTasks({ captainId }))
+			readText(this.agentPaths(agentId).digestMd) ??
+			renderAgentDigest(agent?.name ?? agentId, this.getDigest(agentId), this.listTasks({ agentId }))
 		);
 	}
 
 	// ------------------------------------------------------------ schedules
 
-	getSchedules(captainId: string): Schedule[] {
-		return readJson<Schedule[]>(this.captainPaths(captainId).schedules) ?? [];
+	getSchedules(agentId: string): Schedule[] {
+		return readJson<Schedule[]>(this.agentPaths(agentId).schedules) ?? [];
 	}
 
-	saveSchedules(captainId: string, schedules: Schedule[]): void {
-		writeJsonAtomic(this.captainPaths(captainId).schedules, schedules);
+	saveSchedules(agentId: string, schedules: Schedule[]): void {
+		writeJsonAtomic(this.agentPaths(agentId).schedules, schedules);
 	}
 
 	// ------------------------------------------------------------ reports
 
 	/** Write a crew report into the Drive's reports/ as `<timestamp>-<thread>-<slug>.md`. */
-	writeReport(captainId: string, threadId: string, title: string, body: string, now = new Date()): string {
+	writeReport(agentId: string, threadId: string, title: string, body: string, now = new Date()): string {
 		const stamp = now.toISOString().replace(/[:.]/g, "-");
-		const path = join(this.captainPaths(captainId).reports, `${stamp}-${threadId}-${slugify(title, 40)}.md`);
+		const path = join(this.agentPaths(agentId).reports, `${stamp}-${threadId}-${slugify(title, 40)}.md`);
 		writeFileAtomic(path, `# ${title}\n\nThread: \`${threadId}\`  \nTime: ${now.toISOString()}\n\n${body.trimEnd()}\n`);
 		return path;
 	}

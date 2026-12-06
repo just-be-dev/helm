@@ -1,7 +1,7 @@
 /**
  * The side panel's conversation, read from the Dispatch transcript (`dispatch.read`): every message
  * sent from the browser (it carries a `[browser]` block, `context-block.ts`), where the router sent
- * it, and the replies to it: the captain's (`helm-reply` items naming the message id) and Dispatch's
+ * it, and the replies to it: the agent's (`helm-reply` items naming the message id) and Dispatch's
  * own (assistant text before the user's next message). Everything else in Dispatch stays out.
  * Pure.
  */
@@ -17,16 +17,16 @@ export const DEFAULT_CONVERSATION = 40;
 interface RoutedDetails {
 	messageId?: string;
 	text?: string;
-	captainName?: string;
-	captainId?: string;
+	agentName?: string;
+	agentId?: string;
 	step?: string;
 	rerouted?: boolean;
 	split?: { index?: number; message?: string };
 }
 
 interface ReplyDetails {
-	captainId?: string;
-	captainName?: string;
+	agentId?: string;
+	agentName?: string;
 	text?: string;
 	inReplyTo?: string;
 	/** A later answer to an open question: the message it answers is `question.messageId`. */
@@ -55,7 +55,7 @@ export function browserConversation(items: readonly DispatchItem[], limit = DEFA
 			msg.messageId ??= d.messageId;
 			byMessageId.set(d.messageId, msg);
 		}
-		const name = d.captainName ?? d.captainId;
+		const name = d.agentName ?? d.agentId;
 		if (!name) return;
 		if (d.rerouted) msg.to = [name];
 		else if (!msg.to?.includes(name)) msg.to = [...(msg.to ?? []), name];
@@ -100,11 +100,11 @@ export function browserConversation(items: readonly DispatchItem[], limit = DEFA
 			const reply: ConversationItem = {
 				entryId: item.entryId,
 				timestamp: item.timestamp,
-				role: "captain",
+				role: "agent",
 				text: cut(text),
 			};
-			if (d.captainId) reply.captainId = d.captainId;
-			if (d.captainName ?? d.captainId) reply.from = d.captainName ?? d.captainId;
+			if (d.agentId) reply.agentId = d.agentId;
+			if (d.agentName ?? d.agentId) reply.from = d.agentName ?? d.agentId;
 			out.push(reply);
 			continue;
 		}

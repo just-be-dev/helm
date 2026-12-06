@@ -24,7 +24,7 @@ import { extensionEntryPath } from "../../src/client/index.ts";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { SettledRun } from "../../src/pi-child/types.ts";
 import type { HelmConfigFile } from "../../src/protocol/index.ts";
-import { startTestHelm } from "../captain/harness.ts";
+import { startTestHelm } from "../agent/harness.ts";
 import { sleep, waitFor } from "../helpers.ts";
 
 const PI = findPi(process.env).path;
@@ -65,7 +65,7 @@ describe("background compaction against the real pi", () => {
 	it("applies a held summary through the hook while idle and as a boundary draft inside a run", async () => {
 		const helm = await startTestHelm();
 		const config: HelmConfigFile = {
-			compaction: { model: HAIKU, keepRecentTokens: 18_000, crew: { startTokens: 1, swapTokens: 1 } },
+			compaction: { model: HAIKU, keepRecentTokens: 18_000, thread: { startTokens: 1, swapTokens: 1 } },
 		};
 		writeFileSync(join(helm.home, "config.json"), JSON.stringify(config));
 		helm.daemon.ctx.reloadConfig();
@@ -79,12 +79,12 @@ describe("background compaction against the real pi", () => {
 			extensions: [extensionEntryPath()],
 			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
 			env: {
-				HELM_ROLE: "crew",
+				HELM_ROLE: "thread",
 				HELM_HOME: helm.home,
 				HELM_SOCKET: "",
 				HELM_THREAD_ID: "board-1",
-				HELM_CAPTAIN_ID: "board",
-				HELM_TOKEN: helm.crewToken,
+				HELM_AGENT_ID: "board",
+				HELM_TOKEN: helm.threadToken,
 			},
 		});
 		const statuses: string[] = [];

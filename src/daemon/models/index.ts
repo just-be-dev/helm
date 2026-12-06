@@ -1,5 +1,5 @@
 /**
- * helmd plugin: `models.list`, the models a captain's profile can use (the app's model dropdowns).
+ * helmd plugin: `models.list`, the models an agent's profile can use (the app's model dropdowns).
  *
  * Runs `pi --list-models` with the profile's agent directory (`profileChildEnv`), so the list is
  * Pi's registry, extension providers included, filtered to the providers that profile has
@@ -70,13 +70,12 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 		ctx.handlers.register("models.list", async (params) => {
 			const p = params ?? {};
 			if (p.refresh !== undefined && typeof p.refresh !== "boolean") throw invalidParams("refresh must be a boolean");
-			if (p.captainId !== undefined && typeof p.captainId !== "string")
-				throw invalidParams("captainId must be a string");
+			if (p.agentId !== undefined && typeof p.agentId !== "string") throw invalidParams("agentId must be a string");
 			let profileId = MAIN_PROFILE_ID;
-			if (p.captainId !== undefined) {
-				const captain = ctx.store.getCaptain(p.captainId);
-				if (!captain) throw notFound(`captain ${p.captainId}`);
-				profileId = captain.profile ?? MAIN_PROFILE_ID;
+			if (p.agentId !== undefined) {
+				const agent = ctx.store.getAgent(p.agentId);
+				if (!agent) throw notFound(`captain ${p.agentId}`);
+				profileId = agent.profile ?? MAIN_PROFILE_ID;
 			}
 			const hit = cache.get(profileId);
 			if (hit && p.refresh !== true && now() - hit.at < ttlMs) return hit.result;

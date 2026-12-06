@@ -11,7 +11,7 @@ import {
 import { type DashboardActions, HelmDashboard } from "../../src/extension/ui/dashboard.ts";
 import { fromStatus, initialSnapshot, type UiSnapshot, withConnection } from "../../src/extension/ui/state.ts";
 import type { ThreadReadResult } from "../../src/protocol/methods.ts";
-import { designCaptains, status, thread } from "./fixtures.ts";
+import { designAgents, status, thread } from "./fixtures.ts";
 
 const NOW = Date.parse("2025-01-01T12:05:00Z");
 const DOWN = "\x1b[B";
@@ -20,12 +20,12 @@ const ENTER = "\r";
 
 function setup(snapshot?: UiSnapshot) {
 	const threads = [
-		thread("board-agent", "board", "captain", "idle"),
+		thread("board-agent", "board", "agent", "idle"),
 		thread("board-1", "board", "e2e flake", "running", { lastReply: "Found the race." }),
 		thread("board-9", "board", "docs", "idle"),
-		thread("warp-agent", "warp", "captain", "running"),
+		thread("warp-agent", "warp", "agent", "running"),
 	];
-	let snap = snapshot ?? fromStatus(initialSnapshot(), status(designCaptains()), threads, NOW);
+	let snap = snapshot ?? fromStatus(initialSnapshot(), status(designAgents()), threads, NOW);
 	const listeners = new Set<() => void>();
 	const calls: string[] = [];
 	let closedWith: string | undefined | null = null;
@@ -98,7 +98,7 @@ describe("dashboard component", () => {
 		const { dash, screen, settle } = setup();
 		await settle();
 		const out = screen();
-		assert.match(out[0]!, /Helm {2}1 needs you · 5 running · 3 captains.* live/);
+		assert.match(out[0]!, /Helm {2}1 needs you · 5 running · 3 agents.* live/);
 		assert.ok(out.some((l) => /▶ ⚑ Board @board +needs you: merge #41\?/.test(l)));
 		assert.ok(out.some((l) => /● board-1 +e2e flake +running +Found the race\./.test(l)));
 		assert.ok(out.some((l) => /tail of board-agent/.test(l)));
@@ -161,7 +161,7 @@ describe("dashboard component", () => {
 	});
 
 	it("shows a stale picture when helmd is gone, and an empty state", async () => {
-		const base = fromStatus(initialSnapshot(), status(designCaptains()), [], NOW - 120_000);
+		const base = fromStatus(initialSnapshot(), status(designAgents()), [], NOW - 120_000);
 		const stale = setup(withConnection(base, "reconnecting"));
 		assert.match(stale.screen()[0]!, /reconnecting · as of 2m ago/);
 		assert.doesNotMatch(stale.screen()[0]!, / live /);

@@ -3,7 +3,7 @@
  * `mise run test:live`). One anthropic/claude-haiku-4-5 call.
  *
  * helmd starts the hosted Dispatch (the Helm extension in the Dispatch role), a slash command runs
- * without a model turn, a message escalates to the Dispatch model (no captains, no classifier), its
+ * without a model turn, a message escalates to the Dispatch model (no agents, no classifier), its
  * answer streams, and `dispatch.read` returns it from the session file.
  */
 

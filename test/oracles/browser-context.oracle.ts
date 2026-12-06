@@ -1,28 +1,28 @@
 /*
 This oracle owns the browser context block's round trip, checked on what Dispatch reads back
 (`splitBrowserContext`) from a message the side panel composed (`composeMessage`): the typed text,
-the page URL, and the matched captains. It owns `src/browser/context-block.ts` and
+the page URL, and the matched agents. It owns `src/browser/context-block.ts` and
 `browser/src/context.ts#composeMessage`.
 
 ```ts
-const sent = composeMessage({ url, title, elements: [], hints: [{ captainId: "acme", name: "Acme", why: "deployment URL https://acme.dev" }] }, "Make it violet.")
+const sent = composeMessage({ url, title, elements: [], hints: [{ agentId: "acme", name: "Acme", why: "deployment URL https://acme.dev" }] }, "Make it violet.")
 splitBrowserContext(sent)
-// → { body: "Make it violet.", url, hints: [{ captainId: "acme", name: "Acme", why: "deployment URL https://acme.dev" }], block }
+// → { body: "Make it violet.", url, hints: [{ agentId: "acme", name: "Acme", why: "deployment URL https://acme.dev" }], block }
 ```
 
-Why does it matter that the hint survives? Dispatch keeps only hints whose `captainId` is a known
-captain (dispatch.ts `browser.hints.filter(…known.has(h.captainId))`), and gives their names to the
+Why does it matter that the hint survives? Dispatch keeps only hints whose `agentId` is a known
+agent (dispatch.ts `browser.hints.filter(…known.has(h.agentId))`), and gives their names to the
 classifier as the page's match. A hint read back with the wrong id is silently dropped, or worse,
-names another captain.
+names another agent.
 
-The mechanism: the block is lines; each hint is one line `- Matched captain (hint): <name>
-[<captainId>], by <why>[; project dir <dir>]`, with name and why flattened to one line. The name's
+The mechanism: the block is lines; each hint is one line `- Matched agent (hint): <name>
+[<agentId>], by <why>[; project dir <dir>]`, with name and why flattened to one line. The name's
 `\` and `[` are escaped, and the parser ends the name at the first unescaped ` [<id>], by `. Before the
 escaping (oracles report, finding 4) a name that itself contained ` [x], by ` ended early.
 
-Law *round trip*: for every typed text, URL, and up to three hints (captain ids are slugs as
+Law *round trip*: for every typed text, URL, and up to three hints (agent ids are slugs as
 `slugify` makes them; names are non-empty and trimmed with whitespace collapsed, as
-`captain.create` stores them; whys are any one-line text without `; project dir `), the parts read
+`agent.create` stores them; whys are any one-line text without `; project dir `), the parts read
 back are the typed text trimmed, the URL, and the hints in order with id, name and why unchanged.
 Authority: the module's doc comment ("Dispatch's router splits the block off … gives the hint to the
 classifier") and DESIGN.md "Browser extension".
@@ -42,19 +42,14 @@ from it on purpose).
 import { differs, type Observation, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
 import { composeMessage, formatContextBlock } from "../../browser/src/context.ts";
-import {
-	BROWSER_HEADER,
-	type CaptainHint,
-	NO_HINT_LINE,
-	splitBrowserContext,
-} from "../../src/browser/context-block.ts";
+import { BROWSER_HEADER, type AgentHint, NO_HINT_LINE, splitBrowserContext } from "../../src/browser/context-block.ts";
 
 interface History {
 	/** The block before the text (as panels put it before Dispatch routing) instead of after. */
 	blockFirst: boolean;
 	body: string[];
 	url: string;
-	hints: Array<{ captainId: string[]; name: string[]; why: string[]; projectDir: string }>;
+	hints: Array<{ agentId: string[]; name: string[]; why: string[]; projectDir: string }>;
 }
 
 const NAME_WORDS = ["Acme", "site", "[beta]", "[v2],", "by", "Docs", "&", "(old)", "x", "[", "]", ",", "日本"];
@@ -81,7 +76,7 @@ const generated: fc.Arbitrary<History> = fc.record({
 	url: fc.webUrl(),
 	hints: fc.array(
 		fc.record({
-			captainId: fc.array(fc.constantFrom("acme", "site", "v2", "x"), { minLength: 1, maxLength: 2 }),
+			agentId: fc.array(fc.constantFrom("acme", "site", "v2", "x"), { minLength: 1, maxLength: 2 }),
 			name: fc.array(fc.constantFrom(...NAME_WORDS), { minLength: 1, maxLength: 4 }),
 			why: fc.array(fc.constantFrom(...WHY_WORDS), { minLength: 1, maxLength: 4 }),
 			projectDir: fc.constantFrom("", "/Users/me/Code/acme"),
@@ -95,7 +90,7 @@ interface Plan {
 	blockFirst: boolean;
 	body: string;
 	url: string;
-	hints: CaptainHint[];
+	hints: AgentHint[];
 }
 
 function resolve(h: History): Plan {
@@ -104,7 +99,7 @@ function resolve(h: History): Plan {
 		body: h.body.join(" "),
 		url: h.url,
 		hints: h.hints.map((x) => ({
-			captainId: x.captainId.join("-"),
+			agentId: x.agentId.join("-"),
 			name: x.name.join(" "),
 			why: x.why.join(" "),
 			...(x.projectDir ? { projectDir: x.projectDir } : {}),
@@ -115,14 +110,14 @@ function resolve(h: History): Plan {
 type Readback = {
 	body: string;
 	url: string | null;
-	hints: Array<{ captainId: string; name: string; why: string }>;
+	hints: Array<{ agentId: string; name: string; why: string }>;
 } | null;
 
 function model(plan: Plan): Readback {
 	return {
 		body: plan.body.trim(),
 		url: plan.url,
-		hints: plan.hints.map(({ captainId, name, why }) => ({ captainId, name, why })),
+		hints: plan.hints.map(({ agentId, name, why }) => ({ agentId, name, why })),
 	};
 }
 
@@ -174,8 +169,8 @@ function checkBlock(plan: Plan, obs: ReadonlyArray<Observation>) {
 	);
 }
 
-const hint = (captainId: string[], name: string[], why: string[], projectDir = "") => ({
-	captainId,
+const hint = (agentId: string[], name: string[], why: string[], projectDir = "") => ({
+	agentId,
 	name,
 	why,
 	projectDir,
@@ -188,11 +183,11 @@ oracleProperty({
 	id: "browser-context-round-trip",
 	law: {
 		statement:
-			"For every typed text, URL and up to three captain hints, splitBrowserContext(composeMessage(page, text)) reads back the trimmed text, the URL, and each hint's captainId, name and why unchanged, in order.",
+			"For every typed text, URL and up to three captain hints, splitBrowserContext(composeMessage(page, text)) reads back the trimmed text, the URL, and each hint's agentId, name and why unchanged, in order.",
 		authority:
 			'src/browser/context-block.ts module doc (the router splits the block off and gives the hint to the classifier); DESIGN.md "Browser extension"',
 		limits:
-			"No picked elements or console errors; why never contains '; project dir '; names are as captain.create stores them (non-empty, trimmed, one line).",
+			"No picked elements or console errors; why never contains '; project dir '; names are as agent.create stores them (non-empty, trimmed, one line).",
 	},
 	owns: ["src/browser/context-block.ts", "browser/src/context.ts#composeMessage"],
 	histories: {

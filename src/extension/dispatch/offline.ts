@@ -6,7 +6,7 @@
  * which checks the network and keeps checking with backoff), shows one footer line instead of an
  * error per attempt, and holds every message the user sends to the Dispatch model meanwhile: it
  * goes into the session as a visible `helm-held` message without starting a turn. Messages routed
- * to captains still go to helmd, which holds their runs until the network is back.
+ * to agents still go to helmd, which holds their runs until the network is back.
  *
  * When the network is back (`network.changed` from helmd, or helmd found it online when told),
  * Dispatch starts one turn with a hidden note that asks the model to answer the failed message

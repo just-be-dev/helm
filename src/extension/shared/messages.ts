@@ -15,11 +15,11 @@ import type { ReplyQuestion } from "../../protocol/events.ts";
 import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
-	/** A user message that the router sent to a captain without a Dispatch model turn. */
+	/** A user message that the router sent to an agent without a Dispatch model turn. */
 	routed: "helm-routed",
-	/** A captain's reply shown in Dispatch. */
+	/** An agent's reply shown in Dispatch. */
 	reply: "helm-reply",
-	/** A change to a captain's needs-you list shown in Dispatch. */
+	/** A change to an agent's needs-you list shown in Dispatch. */
 	needsYou: "helm-needs-you",
 	/** The user answered a needs-you item (from any client: /needs, the Helm app, `helm answer`). */
 	answer: "helm-answer",
@@ -30,18 +30,18 @@ export const HELM_MESSAGE = {
 export type HelmMessageType = (typeof HELM_MESSAGE)[keyof typeof HELM_MESSAGE];
 
 export interface HelmRoutedDetails {
-	/** Id of the user message, as passed to `captain.send` and written to the routing log. */
+	/** Id of the user message, as passed to `agent.send` and written to the routing log. */
 	messageId: string;
 	text: string;
-	captainId: string;
-	captainName: string;
+	agentId: string;
+	agentName: string;
 	step: RoutingStep;
 	/** Label of the classifier that decided, e.g. "clef". Set when `step` is "classifier". */
 	classifier?: string;
-	/** Probability of the chosen captain. Set when `step` is "classifier". */
+	/** Probability of the chosen agent. Set when `step` is "classifier". */
 	confidence?: number;
 	delivery: "queue" | "steer" | "interrupt";
-	/** Set when `/reroute` moved the message here from another captain. */
+	/** Set when `/reroute` moved the message here from another agent. */
 	reroutedFrom?: string;
 	/**
 	 * Set by `/reroute`: the message is already in the thread, so the item shows only the routing
@@ -55,7 +55,7 @@ export interface HelmRoutedDetails {
 	 */
 	reworded?: boolean;
 	/**
-	 * Step "router" only: the router did not know and sent it to the captain the user last wrote
+	 * Step "router" only: the router did not know and sent it to the agent the user last wrote
 	 * to. The feed marks it "guessed"; `/reroute` (or the app's Move) moves it.
 	 */
 	guessed?: boolean;
@@ -67,7 +67,7 @@ export interface HelmRoutedDetails {
 	/**
 	 * Set when this is one part of a split message (DESIGN.md "Split messages"): one item per part,
 	 * all with the same `messageId`. `text` is then the part's own segment (the routing line shows
-	 * it as an excerpt, "→ Helm: fix the modal wrap"), not what the captain received (the framed
+	 * it as an excerpt, "→ Helm: fix the modal wrap"), not what the agent received (the framed
 	 * part, see src/protocol/split.ts).
 	 */
 	split?: HelmSplitPart;
@@ -86,25 +86,25 @@ export interface HelmSplitPart {
 }
 
 export interface HelmReplyDetails {
-	captainId: string;
-	captainName: string;
+	agentId: string;
+	agentName: string;
 	threadId: string;
 	text: string;
 	/** Id of the user message this answers, if it answers one. */
 	inReplyTo?: string;
-	/** Event seq of the `captain.reply` event. */
+	/** Event seq of the `agent.reply` event. */
 	seq: number;
 	/** True when shown during catch-up after Dispatch was closed. */
 	catchUp?: boolean;
-	/** Set when the captain's run ended in an error: `text` is what it wrote before that (may be partial). */
+	/** Set when the agent's run ended in an error: `text` is what it wrote before that (may be partial). */
 	error?: string;
 	/**
 	 * The reply answers part `index` of a split message (`inReplyTo`); `replied` of its `count`
-	 * captains have replied so far, this one included ("1 of 2 replied").
+	 * agents have replied so far, this one included ("1 of 2 replied").
 	 */
 	split?: { index: number; count: number; replied: number };
 	/**
-	 * An open question (DESIGN.md "Open questions"), from `captain.reply.question`: `open` when this
+	 * An open question (DESIGN.md "Open questions"), from `agent.reply.question`: `open` when this
 	 * reply deferred the answer to crew work (the app shows the question as pending), `answered` when
 	 * this reply, from a later turn, is the answer to the user's message `messageId`.
 	 */
@@ -112,9 +112,9 @@ export interface HelmReplyDetails {
 }
 
 export interface HelmNeedsYouDetails {
-	captainId: string;
-	captainName: string;
-	/** The captain's whole needs-you list after the change (with options and answers, from helmd). */
+	agentId: string;
+	agentName: string;
+	/** The agent's whole needs-you list after the change (with options and answers, from helmd). */
 	items: DigestItem[];
 	/** Ids that are new in this change. */
 	added: string[];
@@ -124,8 +124,8 @@ export interface HelmNeedsYouDetails {
 }
 
 export interface HelmAnswerDetails {
-	captainId: string;
-	captainName: string;
+	agentId: string;
+	agentName: string;
 	itemId: string;
 	/** The item's text (the question). */
 	itemText: string;
@@ -144,19 +144,19 @@ export interface HelmAnswerDetails {
 export interface HelmNoticeDetails {
 	level: "info" | "warning" | "error";
 	text: string;
-	captainId?: string;
+	agentId?: string;
 	threadId?: string;
 	threadState?: ThreadState;
 	/** Event seq, when the notice reports a helmd event (so a restart does not show it again). */
 	seq?: number;
 	/** The escalated message this notice says was never handled (so a restart does not say it again). */
 	unhandledMessageId?: string;
-	/** Set on a crew thread's lifecycle notice (started, finished, failed, asking its captain). */
-	lifecycle?: CrewLifecycle;
+	/** Set on a crew thread's lifecycle notice (started, finished, failed, asking its agent). */
+	lifecycle?: ThreadLifecycle;
 }
 
 /** What happened to a crew thread, for its lifecycle notice in Dispatch. */
-export type CrewLifecycle = "started" | "finished" | "failed" | "asking";
+export type ThreadLifecycle = "started" | "finished" | "failed" | "asking";
 
 export interface HelmMessageDetails {
 	"helm-routed": HelmRoutedDetails;
@@ -170,14 +170,14 @@ export interface HelmMessageDetails {
  * Slash commands of the Dispatch role, split so two modules never register the same name.
  * The Dispatch module owns the first list, the ui module the second.
  */
-export const DISPATCH_COMMANDS = ["captain", "to", "reroute", "helm-doctor", "costs", "recent"] as const;
+export const DISPATCH_COMMANDS = ["agent", "to", "reroute", "helm-doctor", "costs", "recent"] as const;
 export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
 export const UI_KEYS = {
 	/** Footer: the router's last decision or state (Dispatch module). */
 	routerStatus: "helm-router",
-	/** Footer: counts across captains (ui module). */
+	/** Footer: counts across agents (ui module). */
 	digestStatus: "helm-digest",
 	/** Widget above the editor: the roll-up (ui module). */
 	digestWidget: "helm-digest",

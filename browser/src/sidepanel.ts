@@ -1,8 +1,8 @@
 /**
  * The side panel (DESIGN.md "Browser extension"): a composer that sends every message to Dispatch
- * as the user's message, with a `[browser]` block (the page, the picked elements, and the captain the
+ * as the user's message, with a `[browser]` block (the page, the picked elements, and the agent the
  * native host matched, as a routing hint), and the browser's exchanges from the Dispatch transcript:
- * each message, where the router sent it ("→ Helm"), and the reply (the captain's, or Dispatch's).
+ * each message, where the router sent it ("→ Helm"), and the reply (the agent's, or Dispatch's).
  */
 
 import { splitBrowserContext } from "../../src/browser/context-block.ts";
@@ -28,12 +28,12 @@ interface Tab {
 	title: string;
 }
 
-/** A message sent from the panel, or a captain's reply pushed by helmd, shown until the transcript has it. */
+/** A message sent from the panel, or an agent's reply pushed by helmd, shown until the transcript has it. */
 interface LiveItem {
-	role: "user" | "captain";
+	role: "user" | "agent";
 	text: string;
 	timestamp: string;
-	/** Captain replies: who sent it. */
+	/** Agent replies: who sent it. */
 	from?: string;
 	/** Sent messages: "sending" until Dispatch took it. */
 	status?: "sending" | "sent";
@@ -160,7 +160,7 @@ worker.onMessage.addListener((message: ToPanel) => {
 });
 document.documentElement.dataset.build = HELM_BUILD_ID;
 
-// Stored per-origin captain choices are from the panel's old captain picker: drop them.
+// Stored per-origin agent choices are from the panel's old agent picker: drop them.
 void chrome.storage.local.remove("overrides").catch(() => undefined);
 
 // --- loading ---
@@ -277,7 +277,7 @@ function onPush(push: BrowserPush): void {
 		return;
 	}
 	const event = push.event;
-	if (event.type !== "captain.reply" || !event.text.trim()) return;
+	if (event.type !== "agent.reply" || !event.text.trim()) return;
 	// A reply to a message sent from the browser: show it now, the transcript follows.
 	// A later answer to an open question names the message in `question.messageId`.
 	const ids = new Set(
@@ -289,8 +289,8 @@ function onPush(push: BrowserPush): void {
 	);
 	const mine = state.conversation.some((c) => c.role === "user" && c.messageId && ids.has(c.messageId));
 	if (mine) {
-		const from = state.conversation.find((c) => c.captainId === event.captainId)?.from;
-		const item: LiveItem = { role: "captain", text: event.text, timestamp: event.time, from: from ?? "Captain" };
+		const from = state.conversation.find((c) => c.agentId === event.agentId)?.from;
+		const item: LiveItem = { role: "agent", text: event.text, timestamp: event.time, from: from ?? "Agent" };
 		if (!inTranscript(item, state.conversation)) state.live.push(item);
 		renderConversation();
 	}
@@ -314,7 +314,7 @@ function renderMatch(): void {
 	}
 }
 
-function messageNode(role: "user" | "captain" | "dispatch", text: string, meta: string, extra = ""): HTMLElement {
+function messageNode(role: "user" | "agent" | "dispatch", text: string, meta: string, extra = ""): HTMLElement {
 	const div = document.createElement("div");
 	div.className = `msg ${role === "dispatch" ? "captain dispatch" : role} ${extra}`.trim();
 	const head = document.createElement("div");
@@ -355,14 +355,14 @@ function renderConversation(): void {
 	const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 	box.replaceChildren();
 	for (const item of state.conversation) {
-		const who = item.role === "user" ? "You" : item.role === "dispatch" ? "Dispatch" : (item.from ?? "Captain");
+		const who = item.role === "user" ? "You" : item.role === "dispatch" ? "Dispatch" : (item.from ?? "Agent");
 		const node = messageNode(item.role, item.text, `${who} · ${time(item.timestamp)}`);
 		if (item.role === "user" && item.to?.length) node.querySelector(".meta")?.append(" ", routeLabel(item.to));
 		box.append(node);
 	}
 	for (const item of state.live) {
-		if (item.role === "captain") {
-			box.append(messageNode("captain", item.text, `${item.from ?? "Captain"} · ${time(item.timestamp)}`));
+		if (item.role === "agent") {
+			box.append(messageNode("agent", item.text, `${item.from ?? "Agent"} · ${time(item.timestamp)}`));
 			continue;
 		}
 		const meta = item.failed
@@ -480,7 +480,7 @@ async function send(): Promise<void> {
 	let context: PageContext | undefined;
 	const images: Array<{ mimeType: string; data: string; name: string }> = [];
 	if (tab) {
-		// URL, origin, title and the matched captain always go: Dispatch routes by them.
+		// URL, origin, title and the matched agent always go: Dispatch routes by them.
 		context = { url: tab.url, title: tab.title, elements: [], hints: state.match?.hints ?? [] };
 		const extras = await pageExtras(tab.id);
 		if (els.optContext.checked) {

@@ -37,7 +37,7 @@ export function registerActivityHandlers(
 	const offEvents = ctx.onEvent((event) => {
 		if (event.type === "thread.state") tracker.onThreadState(event.threadId, event.state);
 		else if (event.type === "thread.archived") tracker.forget(event.threadId);
-		else if (event.type === "captain.changed" && event.change === "updated") tracker.refresh();
+		else if (event.type === "agent.changed" && event.change === "updated") tracker.refresh();
 	});
 
 	h.register("activity.get", (params) => {
@@ -47,11 +47,11 @@ export function registerActivityHandlers(
 			if (!one) throw new HelmError(ErrorCode.NotFound, `no thread ${p.threadId}`);
 			return { threads: [one] };
 		}
-		return { threads: tracker.snapshot(p.captainId ? { captainId: p.captainId } : {}) };
+		return { threads: tracker.snapshot(p.agentId ? { agentId: p.agentId } : {}) };
 	});
 
 	h.register("activity.subscribe", (params, hctx) => {
-		const filter = params?.captainId ? { captainId: params.captainId } : {};
+		const filter = params?.agentId ? { agentId: params.agentId } : {};
 		const subscriptionId = `act-${randomUUID()}`;
 		let ready = false;
 		let lastSent = "";

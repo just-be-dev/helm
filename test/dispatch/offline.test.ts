@@ -24,7 +24,7 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { NetworkStatus } from "../../src/protocol/network.ts";
 import { OFFLINE_TEXT } from "../../src/protocol/network.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
-import { FakeCaptains, FakePi, testHelm } from "./helpers.ts";
+import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
 
 const ENOTFOUND = "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com";
 
@@ -192,7 +192,7 @@ describe("Dispatch module offline → online", () => {
 	});
 
 	it("holds what the user types while offline and answers it in one turn once the network is back", async () => {
-		const world = new FakeCaptains();
+		const world = new FakeAgents();
 		world.add("board", "Board", "The board web app");
 		const plugins: DaemonPlugin[] = [world.plugin];
 		daemon = await startDaemon({

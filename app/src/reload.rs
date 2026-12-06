@@ -143,7 +143,7 @@ pub struct SavedImage {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NeedDraft {
-    pub captain_id: String,
+    pub agent_id: String,
     pub item_id: String,
     pub option: Option<String>,
     pub text: String,
@@ -154,9 +154,9 @@ pub struct NeedDraft {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Restore {
-    /// "dispatch", "captain" or "settings".
+    /// "dispatch", "agent" or "settings".
     pub view: String,
-    pub captain: Option<String>,
+    pub agent: Option<String>,
     pub thread: Option<String>,
     /// The Dispatch composer's text, and its selection (byte offsets; equal for a caret).
     pub draft: String,
@@ -178,7 +178,7 @@ impl Default for Restore {
     fn default() -> Self {
         Restore {
             view: "dispatch".into(),
-            captain: None,
+            agent: None,
             thread: None,
             draft: String::new(),
             anchor: 0,
@@ -227,17 +227,17 @@ fn drafts_signature(s: &App) -> u64 {
         a.key.hash(&mut h);
     }
     if let Some(p) = &s.need {
-        (&p.captain_id, &p.item_id, &p.option, &p.text.text).hash(&mut h);
+        (&p.agent_id, &p.item_id, &p.option, &p.text.text).hash(&mut h);
     }
     h.finish()
 }
 
 impl Restore {
     pub fn capture(s: &App) -> Self {
-        let (view, captain) = match &s.view {
+        let (view, agent) = match &s.view {
             View::Dispatch => ("dispatch", None),
-            View::Captain(id) => ("captain", Some(id.clone())),
-            View::CaptainSettings(id) => ("captain-settings", Some(id.clone())),
+            View::Agent(id) => ("agent", Some(id.clone())),
+            View::AgentSettings(id) => ("agent-settings", Some(id.clone())),
             View::Settings => ("settings", None),
             View::Costs => ("costs", None),
         };
@@ -253,7 +253,7 @@ impl Restore {
             })
             .collect();
         let need = s.need.as_ref().map(|p| NeedDraft {
-            captain_id: p.captain_id.clone(),
+            agent_id: p.agent_id.clone(),
             item_id: p.item_id.clone(),
             option: p.option.clone(),
             text: p.text.text.clone(),
@@ -261,7 +261,7 @@ impl Restore {
         });
         Restore {
             view: view.into(),
-            captain,
+            agent,
             thread: s.thread.as_ref().map(|t| t.id.clone()),
             draft: s.draft.text.clone(),
             anchor: s.draft.anchor,
@@ -282,9 +282,9 @@ impl Restore {
 
     /// Put the view and the drafts back. Drafts go into their fields, focused; nothing is sent.
     pub fn apply(&self, s: &mut App) {
-        s.view = match (self.view.as_str(), &self.captain) {
-            ("captain", Some(id)) => View::Captain(id.clone()),
-            ("captain-settings", Some(id)) => View::CaptainSettings(id.clone()),
+        s.view = match (self.view.as_str(), &self.agent) {
+            ("agent", Some(id)) => View::Agent(id.clone()),
+            ("agent-settings", Some(id)) => View::AgentSettings(id.clone()),
             ("settings", _) => View::Settings,
             ("costs", _) => View::Costs,
             // "dispatch", and "bridge" (its name in a restore file from before the rename).
@@ -307,7 +307,7 @@ impl Restore {
         if let Some(n) = &self.need
             && s.need.is_none()
         {
-            let mut p = crate::needs::Panel::new(&n.captain_id, &n.item_id);
+            let mut p = crate::needs::Panel::new(&n.agent_id, &n.item_id);
             p.option = n.option.clone();
             p.text = rune::TextEdit::new(n.text.clone());
             p.text.set_caret(n.text.len());
@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn the_view_and_drafts_survive_a_relaunch_and_are_not_sent() {
         let mut s = App::default();
-        s.view = View::Captain("board".into());
+        s.view = View::Agent("board".into());
         s.thread = Some(crate::state::OpenThread { id: "board-3".into(), ..Default::default() });
         s.draft = rune::TextEdit::new("half typed");
         s.draft.set_selection(2, 6);
@@ -624,7 +624,7 @@ mod tests {
 
         let mut fresh = App::default();
         Restore::take(&path).expect("a fresh restore file").apply(&mut fresh);
-        assert_eq!(fresh.view, View::Captain("board".into()));
+        assert_eq!(fresh.view, View::Agent("board".into()));
         assert_eq!(fresh.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
         assert_eq!(fresh.draft.text, "half typed");
         assert_eq!((fresh.draft.anchor, fresh.draft.focus), (2, 6), "the selection too");
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(&*fresh.attachments.items[0].bytes, PNG);
         assert_eq!(fresh.attachments.items[0].name, "shot.png");
         let need = fresh.need.as_ref().expect("the answer panel");
-        assert_eq!((need.captain_id.as_str(), need.item_id.as_str()), ("board", "db"));
+        assert_eq!((need.agent_id.as_str(), need.item_id.as_str()), ("board", "db"));
         assert_eq!(need.text.text, "after the deploy");
         assert_eq!(need.option.as_deref(), Some("Yes"));
         assert!(fresh.show_tools);

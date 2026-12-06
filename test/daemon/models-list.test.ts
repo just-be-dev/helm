@@ -84,7 +84,7 @@ describe("models.list", () => {
 		assert.equal(runs, 1);
 		await c.request("models.list", { refresh: true });
 		assert.equal(runs, 2);
-		await assert.rejects(c.request("models.list", { captainId: "nobody" }));
+		await assert.rejects(c.request("models.list", { agentId: "nobody" }));
 	});
 
 	it("says why when Pi fails, and does not cache the failure", async () => {

@@ -197,7 +197,7 @@ const mentionAt = (text: string, hash: string): number => text.search(new RegExp
 const THREAD_ID = /\b[a-z0-9]+(?:-[a-z0-9]+)*-\d+\b/g;
 
 /**
- * The commits that are clearly this entry's, never every hash in a cited log entry (a captain's
+ * The commits that are clearly this entry's, never every hash in a cited log entry (an agent's
  * reply often names several merges, or the main head a branch sits on):
  * - hashes the model listed for the entry, kept only when a log entry the entry cites names them
  *   (a prefix either way matches; the log's spelling is kept) and not only as a base or as
@@ -254,7 +254,7 @@ export function entryCommits(
 }
 
 export interface ApplyOptions {
-	captainId: string;
+	agentId: string;
 	maxEntries: number;
 	/** Every log entry by id (to resolve sources and times). */
 	log: ReadonlyMap<string, WorkLogEntry>;
@@ -320,7 +320,7 @@ export function applyReply(previous: WorkSummary | undefined, reply: string, opt
 	const earlier = typeof json.earlier === "string" ? clean(json.earlier, WORK_EARLIER_MAX) : (previous?.earlier ?? "");
 	const recap = clean(json.recap, WORK_RECAP_MAX) || previous?.recap;
 	return {
-		captainId: options.captainId,
+		agentId: options.agentId,
 		...(recap ? { recap } : {}),
 		entries: entries.slice(0, options.maxEntries),
 		earlier,
@@ -375,7 +375,7 @@ export type ModelRunner = (call: ModelCall, signal: AbortSignal) => Promise<Mode
  * `call.sessionFile` (helmd's usage ledger counts it there), else in a temporary file removed
  * afterwards.
  *
- * Extensions stay on, like in captain and crew children: a provider can come from an extension
+ * Extensions stay on, like in agent and crew children: a provider can come from an extension
  * (`pi-sub-anthropic`), and with `--no-extensions` Pi does not know its models ("Model … not
  * found"). `--no-tools` keeps extension tools off; `HELM_ROLE` is cleared so a global Helm install
  * registers nothing in the call.

@@ -62,7 +62,7 @@ export const DispatchDialogAnswer = Schema.Union([
 ]).annotate({ identifier: "DispatchDialogAnswer" });
 export type DispatchDialogAnswer = typeof DispatchDialogAnswer.Type;
 
-/** A `ui.notify` from the hosted Dispatch: command output (`/captain list`), warnings, errors. */
+/** A `ui.notify` from the hosted Dispatch: command output (`/agent list`), warnings, errors. */
 export const DispatchNotice = MutableStruct({
 	id: Schema.String,
 	level: Schema.Literals(["info", "warning", "error"]),
@@ -150,7 +150,7 @@ export const DispatchSendParams = MutableStruct({
 	/**
 	 * Images to send with the message (base64, checked against `attachments` in config.json). They
 	 * reach Dispatch as image content of the user message, so the router forwards them to the
-	 * captain it picks, and the Dispatch model sees them when it takes the message. Pi hands a slash
+	 * agent it picks, and the Dispatch model sees them when it takes the message. Pi hands a slash
 	 * command only its argument text, so for `/to …` helmd stores the images and appends their file
 	 * paths to the text instead (Dispatch reads image paths in a message as attachments).
 	 */

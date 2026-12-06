@@ -1,10 +1,10 @@
 /**
- * Plain-text renderings of Helm objects for tool results (what the captain model reads).
+ * Plain-text renderings of Helm objects for tool results (what the agent model reads).
  */
 
 import { formatModelRef } from "../../protocol/config.ts";
-import { formatRunLine } from "../../protocol/crew-models.ts";
-import type { CaptainInfo, ThreadReadResult } from "../../protocol/methods.ts";
+import { formatRunLine } from "../../protocol/thread-models.ts";
+import type { AgentInfo, ThreadReadResult } from "../../protocol/methods.ts";
 import type {
 	DeliveryOutcome,
 	Deployment,
@@ -163,8 +163,8 @@ export function formatDeployments(deployments: readonly Deployment[] | undefined
 	return `live at:\n${deployments.map((d) => `  - ${formatDeployment(d)}`).join("\n")}`;
 }
 
-export function formatCaptainInfo(info: CaptainInfo, selfId: string | undefined): string {
-	const c = info.captain;
+export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): string {
+	const c = info.agent;
 	const names = [c.id, c.alias ? `alias "${c.alias}"` : ""].filter(Boolean).join(", ");
 	const you = c.id === selfId ? " (you)" : "";
 	const archived = c.state === "archived" ? " [archived]" : "";
@@ -176,7 +176,7 @@ export function formatCaptainInfo(info: CaptainInfo, selfId: string | undefined)
 		...(info.digest.deployments?.length
 			? [`    live at: ${info.digest.deployments.map((d) => (d.label ? `${d.label} ${d.url}` : d.url)).join(" · ")}`]
 			: []),
-		`    crew: ${info.crew.total} threads, ${info.crew.running} running, ${info.crew.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
+		`    crew: ${info.threadCounts.total} threads, ${info.threadCounts.running} running, ${info.threadCounts.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
 	].join("\n");
 }
 

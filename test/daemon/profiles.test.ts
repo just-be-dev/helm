@@ -1,6 +1,6 @@
 /**
  * Profiles through helmd: the registry, per-profile auth.json (0600, never echoed), the agent
- * directory a captain's children get, method roles, and the `helm profile` CLI. Every test uses a
+ * directory an agent's children get, method roles, and the `helm profile` CLI. Every test uses a
  * temp HELM_HOME and a temp Pi agent directory; never ~/.helm or ~/.pi.
  */
 
@@ -79,7 +79,7 @@ describe("profiles: helmd", () => {
 	});
 
 	async function connect(
-		role: "cli" | "dispatch" | "captain" | "crew" = "cli",
+		role: "cli" | "dispatch" | "agent" | "thread" = "cli",
 		threadId?: string,
 	): Promise<HelmClient> {
 		if (!daemon) throw new Error("boot first");
@@ -104,9 +104,9 @@ describe("profiles: helmd", () => {
 		assert.deepEqual(list.profiles[0]?.credentials, [
 			{ provider: "anthropic", kind: "oauth", expiresAt: new Date(1).toISOString() },
 		]);
-		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
-		assert.equal(captain.profile, undefined);
-		assert.equal(captain.profileChoice, undefined);
+		const { agent } = await cli.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		assert.equal(agent.profile, undefined);
+		assert.equal(agent.profileChoice, undefined);
 		await waitFor(() => world.children.length > 0);
 		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, undefined, "children inherit helmd's agent dir");
 		assert.equal(existsSync(join(home, "profiles")), false, "nothing written");
@@ -174,41 +174,41 @@ describe("profiles: helmd", () => {
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal", description: "side projects" });
 		await cli.request("profile.create", { name: "Work", description: "the day job" });
-		const { captain } = await cli.request("captain.create", {
+		const { agent } = await cli.request("agent.create", {
 			name: "Cantrip",
 			purpose: "p",
 			profile: "personal",
 			profileChoice: { by: "classifier", reason: "classifier: Personal 0.91" },
 			firstMessage: "hi",
 		});
-		assert.equal(captain.profile, "personal");
+		assert.equal(agent.profile, "personal");
 		assert.deepEqual(
-			[captain.profileChoice?.by, captain.profileChoice?.reason],
+			[agent.profileChoice?.by, agent.profileChoice?.reason],
 			["classifier", "classifier: Personal 0.91"],
 		);
-		await waitFor(() => world.children.length === 1 && daemon?.ctx.store.getThread(captain.threadId)?.state === "idle");
+		await waitFor(() => world.children.length === 1 && daemon?.ctx.store.getThread(agent.threadId)?.state === "idle");
 		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"));
 
-		const { thread } = await cli.request("thread.start", { captainId: "cantrip", name: "Fix", task: "t" });
+		const { thread } = await cli.request("thread.start", { agentId: "cantrip", name: "Fix", task: "t" });
 		await waitFor(() => world.children.length === 2 && daemon?.ctx.store.getThread(thread.id)?.state === "idle");
 		assert.equal(world.children[1]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"), "crew too");
 
-		const updated = await cli.request("captain.update", { captainId: "cantrip", patch: { profile: "work" } });
-		assert.equal(updated.captain.profile, "work");
-		assert.equal(updated.captain.profileChoice?.by, "user");
+		const updated = await cli.request("agent.update", { agentId: "cantrip", patch: { profile: "work" } });
+		assert.equal(updated.agent.profile, "work");
+		assert.equal(updated.agent.profileChoice?.by, "user");
 		await waitFor(() => world.children.filter((c) => c.status === "ready").length === 0);
-		await cli.request("captain.send", { captainId: "cantrip", text: "again" });
+		await cli.request("agent.send", { agentId: "cantrip", text: "again" });
 		await waitFor(() => world.children.length === 3);
 		assert.equal(world.children[2]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "work"));
 
 		// Main again: no override, the children inherit Pi's own agent dir.
-		await cli.request("captain.update", { captainId: "cantrip", patch: { profile: "main" } });
+		await cli.request("agent.update", { agentId: "cantrip", patch: { profile: "main" } });
 		await assert.rejects(
-			cli.request("captain.update", { captainId: "cantrip", patch: { profile: "nope" } }),
+			cli.request("agent.update", { agentId: "cantrip", patch: { profile: "nope" } }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,
 		);
 		await assert.rejects(
-			cli.request("captain.create", { name: "X", purpose: "p", profile: "nope" }),
+			cli.request("agent.create", { name: "X", purpose: "p", profile: "nope" }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,
 		);
 	});
@@ -216,10 +216,10 @@ describe("profiles: helmd", () => {
 	it("new captains without a choice get the default profile, recorded as such", async () => {
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal", makeDefault: true });
-		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p" });
-		assert.equal(captain.profile, "personal");
-		assert.equal(captain.profileChoice?.by, "default");
-		const { captain: explicit } = await cli.request("captain.create", { name: "Ops", purpose: "p", profile: "main" });
+		const { agent } = await cli.request("agent.create", { name: "Board", purpose: "p" });
+		assert.equal(agent.profile, "personal");
+		assert.equal(agent.profileChoice?.by, "default");
+		const { agent: explicit } = await cli.request("agent.create", { name: "Ops", purpose: "p", profile: "main" });
 		assert.equal(explicit.profile, "main");
 		assert.equal(explicit.profileChoice?.by, "user");
 	});
@@ -229,7 +229,7 @@ describe("profiles: helmd", () => {
 		await cli.request("profile.create", { name: "Personal" });
 		await cli.request("profile.create", { name: "Work" });
 		await cli.request("profile.setCredentials", { profileId: "work", set: { anthropic: KEY } });
-		await cli.request("captain.create", { name: "Board", purpose: "p", profile: "personal" });
+		await cli.request("agent.create", { name: "Board", purpose: "p", profile: "personal" });
 		await assert.rejects(cli.request("profile.delete", { profileId: "main" }), /cannot be removed/u);
 		await assert.rejects(cli.request("profile.delete", { profileId: "personal" }), /captains use personal: board/u);
 		await cli.request("profile.setDefault", { profileId: "work" });
@@ -239,7 +239,7 @@ describe("profiles: helmd", () => {
 		assert.equal(existsSync(join(home, "profiles", "work")), false);
 		const list = await cli.request("profile.list", {});
 		assert.deepEqual(
-			list.profiles.map((c) => [c.id, c.captains]),
+			list.profiles.map((c) => [c.id, c.agents]),
 			[
 				["main", []],
 				["personal", ["board"]],
@@ -261,16 +261,16 @@ describe("profiles: helmd", () => {
 	it("captains and crew cannot reach profiles; Dispatch may only list them", async () => {
 		for (const method of Object.keys(METHOD_ROLES).filter((m) => m.startsWith("profile."))) {
 			const roles = METHOD_ROLES[method as keyof typeof METHOD_ROLES];
-			assert.ok(!roles.includes("captain") && !roles.includes("crew"), `${method} is not for agents`);
+			assert.ok(!roles.includes("agent") && !roles.includes("thread"), `${method} is not for agents`);
 			if (method !== "profile.list") assert.deepEqual(roles, ["cli"], `${method} is the user's tools only`);
 		}
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal" });
-		const { captain } = await cli.request("captain.create", { name: "Board", purpose: "p" });
-		const { thread } = await cli.request("thread.start", { captainId: "board", name: "Fix", task: "t" });
-		const asCaptain = await connect("captain", captain.threadId);
-		const asCrew = await connect("crew", thread.id);
-		for (const client of [asCaptain, asCrew]) {
+		const { agent } = await cli.request("agent.create", { name: "Board", purpose: "p" });
+		const { thread } = await cli.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const asAgent = await connect("agent", agent.threadId);
+		const asThread = await connect("thread", thread.id);
+		for (const client of [asAgent, asThread]) {
 			await assert.rejects(client.request("profile.list", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 			await assert.rejects(
 				client.request("profile.setCredentials", { profileId: "personal", set: { anthropic: KEY } }),
@@ -279,7 +279,7 @@ describe("profiles: helmd", () => {
 		}
 		// Nor move itself to another account.
 		await assert.rejects(
-			asCaptain.request("captain.update", { captainId: "board", patch: { profile: "personal" } }),
+			asAgent.request("agent.update", { agentId: "board", patch: { profile: "personal" } }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		const dispatch = await connect("dispatch");
@@ -318,13 +318,13 @@ describe("profiles: helmd", () => {
 		);
 
 		const cli = await connect();
-		await cli.request("captain.create", { name: "Cantrip", purpose: "p", profile: "main" });
+		await cli.request("agent.create", { name: "Cantrip", purpose: "p", profile: "main" });
 		io = captureIO(env);
-		assert.equal(await runCli(["captain", "set", "cantrip", "--profile", "Personal"], io), 0);
+		assert.equal(await runCli(["agent", "set", "cantrip", "--profile", "Personal"], io), 0);
 		assert.match(io.out.join(""), /profile: +personal \(set by the user\)/u);
-		assert.equal(daemon?.ctx.store.getCaptain("cantrip")?.profile, "personal");
+		assert.equal(daemon?.ctx.store.getAgent("cantrip")?.profile, "personal");
 		await assert.rejects(
-			runCli(["captain", "set", "cantrip", "--profile", "nope"], captureIO(env)),
+			runCli(["agent", "set", "cantrip", "--profile", "nope"], captureIO(env)),
 			/no profile "nope"/u,
 		);
 		await assert.rejects(runCli(["profile", "rm", "personal"], captureIO(env)), /default profile/u);

@@ -1,8 +1,8 @@
-//! Tasks (docs/design/tasks.md): the "Tasks" section of a captain's pane, the task sheet, and the
+//! Tasks (docs/design/tasks.md): the "Tasks" section of an agent's pane, the task sheet, and the
 //! sidebar's task counts. helmd stores the tasks; the app reads `task.list` and, for what the user
 //! does here, calls `thread.start { taskId }` (Start) and `task.update { status: "cancelled" }`
-//! (Cancel). helmd tells the captain about both. Planning, editing and reordering go through the
-//! captain in chat.
+//! (Cancel). helmd tells the agent about both. Planning, editing and reordering go through the
+//! agent in chat.
 
 use std::collections::{HashMap, HashSet};
 
@@ -37,12 +37,12 @@ pub const DONE_SHOWN: usize = 10;
 
 #[derive(Default)]
 pub struct Tasks {
-    /// Per captain, the last answer of `task.list` (done tasks included). Absent: not loaded yet,
+    /// Per agent, the last answer of `task.list` (done tasks included). Absent: not loaded yet,
     /// or a helmd from before tasks (the pane then shows the digest's "In progress").
-    pub by_captain: HashMap<String, Vec<TaskInfo>>,
+    pub by_agent: HashMap<String, Vec<TaskInfo>>,
     loading: HashSet<String>,
     again: HashSet<String>,
-    /// Captains whose Done group shows every task, not the last ten.
+    /// Agents whose Done group shows every task, not the last ten.
     pub show_done: HashSet<String>,
     /// The task sheet, while open.
     pub sheet: Option<Sheet>,
@@ -55,34 +55,34 @@ pub struct Tasks {
 /// The open task sheet.
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
-    pub captain_id: String,
+    pub agent_id: String,
     pub task_id: String,
     /// Cancel was pressed once; the second press cancels.
     pub confirm_cancel: bool,
 }
 
 impl App {
-    /// Ask helmd for a captain's tasks (a burst of events costs one more read).
-    pub fn load_tasks(&mut self, captain_id: &str) {
-        if !self.tasks.loading.insert(captain_id.to_string()) {
-            self.tasks.again.insert(captain_id.to_string());
+    /// Ask helmd for an agent's tasks (a burst of events costs one more read).
+    pub fn load_tasks(&mut self, agent_id: &str) {
+        if !self.tasks.loading.insert(agent_id.to_string()) {
+            self.tasks.again.insert(agent_id.to_string());
             return;
         }
-        let id = captain_id.to_string();
+        let id = agent_id.to_string();
         let Some(client) = &self.client else {
             self.tasks.loading.remove(&id);
             return;
         };
-        client.call("task.list", json!({ "captainId": id, "includeDone": true }), move |s: &mut App, _, reply| {
+        client.call("task.list", json!({ "agentId": id, "includeDone": true }), move |s: &mut App, _, reply| {
             s.tasks.loading.remove(&id);
             match reply {
                 Ok(v) => {
                     let got: TaskListResult = serde_json::from_value(v).unwrap_or_default();
-                    s.tasks.by_captain.insert(id.clone(), got.tasks);
+                    s.tasks.by_agent.insert(id.clone(), got.tasks);
                 }
                 // A helmd from before tasks: the section stays hidden.
                 Err(e) if e.code == codes::METHOD_NOT_FOUND || e.code == NOT_IMPLEMENTED => {
-                    s.tasks.by_captain.remove(&id);
+                    s.tasks.by_agent.remove(&id);
                 }
                 Err(_) => {}
             }
@@ -92,13 +92,13 @@ impl App {
         });
     }
 
-    pub fn task(&self, captain_id: &str, task_id: &str) -> Option<&TaskInfo> {
-        self.tasks.by_captain.get(captain_id)?.iter().find(|t| t.task.id == task_id)
+    pub fn task(&self, agent_id: &str, task_id: &str) -> Option<&TaskInfo> {
+        self.tasks.by_agent.get(agent_id)?.iter().find(|t| t.task.id == task_id)
     }
 
-    pub fn open_task(&mut self, captain_id: &str, task_id: &str) {
+    pub fn open_task(&mut self, agent_id: &str, task_id: &str) {
         self.tasks.error = None;
-        self.tasks.sheet = Some(Sheet { captain_id: captain_id.to_string(), task_id: task_id.to_string(), confirm_cancel: false });
+        self.tasks.sheet = Some(Sheet { agent_id: agent_id.to_string(), task_id: task_id.to_string(), confirm_cancel: false });
     }
 
     pub fn close_task(&mut self) {
@@ -107,13 +107,13 @@ impl App {
     }
 
     /// Start a task as a crew thread (`force`: although a blocker is not done) and open the thread.
-    pub fn start_task(&mut self, captain_id: &str, task_id: &str, force: bool) {
+    pub fn start_task(&mut self, agent_id: &str, task_id: &str, force: bool) {
         if !self.tasks.busy.insert(task_id.to_string()) {
             return;
         }
         self.tasks.error = None;
-        let (cid, tid) = (captain_id.to_string(), task_id.to_string());
-        let params = json!({ "captainId": cid, "taskId": tid, "force": force });
+        let (cid, tid) = (agent_id.to_string(), task_id.to_string());
+        let params = json!({ "agentId": cid, "taskId": tid, "force": force });
         let Some(client) = &self.client else {
             self.tasks.busy.remove(&tid);
             self.tasks.error = Some((tid, "not connected to helmd".into()));
@@ -134,12 +134,12 @@ impl App {
     }
 
     /// Cancel a task; one that runs has its thread stopped and archived by helmd.
-    pub fn cancel_task(&mut self, captain_id: &str, task_id: &str) {
+    pub fn cancel_task(&mut self, agent_id: &str, task_id: &str) {
         if !self.tasks.busy.insert(task_id.to_string()) {
             return;
         }
         self.tasks.error = None;
-        let (cid, tid) = (captain_id.to_string(), task_id.to_string());
+        let (cid, tid) = (agent_id.to_string(), task_id.to_string());
         let Some(client) = &self.client else {
             self.tasks.busy.remove(&tid);
             self.tasks.error = Some((tid, "not connected to helmd".into()));
@@ -248,10 +248,10 @@ fn row_key(id: &str) -> String {
 
 /// A task id chip with its phase dot: a click scrolls to that task's row (or opens its sheet when
 /// `sheet` is set).
-fn id_chip(s: &App, k: &Kit, captain_id: &str, owner: &str, id: &str, sheet: bool) -> El {
-    let phase = s.task(captain_id, id).map_or("", |t| t.phase.as_str());
-    let title = s.task(captain_id, id).map_or_else(String::new, |t| t.task.title.clone());
-    let (cid, tid) = (captain_id.to_string(), id.to_string());
+fn id_chip(s: &App, k: &Kit, agent_id: &str, owner: &str, id: &str, sheet: bool) -> El {
+    let phase = s.task(agent_id, id).map_or("", |t| t.phase.as_str());
+    let title = s.task(agent_id, id).map_or_else(String::new, |t| t.task.title.clone());
+    let (cid, tid) = (agent_id.to_string(), id.to_string());
     row()
         .key(format!("task-chip-{owner}-{id}"))
         .role("button")
@@ -278,9 +278,9 @@ fn id_chip(s: &App, k: &Kit, captain_id: &str, owner: &str, id: &str, sheet: boo
         .child(text(id.to_string()).font(k.ty.small.mono()).color(k.c.text_muted))
 }
 
-fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> El {
+fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El {
     let task = &t.task;
-    let (cid, tid) = (captain_id.to_string(), task.id.clone());
+    let (cid, tid) = (agent_id.to_string(), task.id.clone());
     let open_thread = started(t);
     let mut title = row()
         .w_full()
@@ -306,7 +306,7 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
                 .key(format!("task-start-{}", task.id)),
         );
     }
-    let mut meta = row().w_full().gap(6.0).center_y().flex_wrap().child(id_chip(s, k, captain_id, &task.id, &task.id, true));
+    let mut meta = row().w_full().gap(6.0).center_y().flex_wrap().child(id_chip(s, k, agent_id, &task.id, &task.id, true));
     if let Some(kind) = &task.kind {
         meta = meta.child(ui::line(text(kind.clone()).font(k.ty.small).color(k.c.text_faint)));
     }
@@ -316,7 +316,7 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
     if !t.waiting_on.is_empty() {
         meta = meta.child(text("after").font(k.ty.small).color(k.c.text_faint));
         for b in &t.waiting_on {
-            meta = meta.child(id_chip(s, k, captain_id, &task.id, b, false));
+            meta = meta.child(id_chip(s, k, agent_id, &task.id, b, false));
         }
     }
     if let Some(branch) = t.thread.as_ref().and_then(|th| th.branch.clone()) {
@@ -326,7 +326,7 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
         let n = t.dependents.len();
         meta = meta.child(ui::line(text(format!("{n} waiting on it")).font(k.ty.small).color(k.c.text_faint)));
     }
-    // A finished task's line is its outcome (the captain's done line); an open one's, what its
+    // A finished task's line is its outcome (the agent's done line); an open one's, what its
     // thread waits for or why it failed.
     let ended = matches!(t.phase.as_str(), "done" | "cancelled");
     let outcome = task.outcome.clone().filter(|o| !o.trim().is_empty());
@@ -369,9 +369,9 @@ fn task_row(s: &App, k: &Kit, captain_id: &str, t: &TaskInfo, depth: usize) -> E
     c
 }
 
-/// The "Tasks" section of a captain's pane; None until `task.list` answered (or on an older helmd).
-pub fn section(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
-    let tasks = s.tasks.by_captain.get(captain_id)?;
+/// The "Tasks" section of an agent's pane; None until `task.list` answered (or on an older helmd).
+pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
+    let tasks = s.tasks.by_agent.get(agent_id)?;
     let open = tasks.iter().filter(|t| !matches!(t.phase.as_str(), "done" | "cancelled")).count();
     let mut c = col().key("tasks").w_full().gap(10.0).child(label(k, &format!("Tasks ({open} open)")));
     if tasks.is_empty() {
@@ -385,7 +385,7 @@ pub fn section(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
             continue;
         }
         let done = phases.contains(&"done");
-        let all = s.tasks.show_done.contains(captain_id);
+        let all = s.tasks.show_done.contains(agent_id);
         let shown = if done && !all { rows.len().min(DONE_SHOWN) } else { rows.len() };
         let mut g = col()
             .key(format!("tasks-{}", title.to_lowercase().replace(' ', "-")))
@@ -393,10 +393,10 @@ pub fn section(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
             .gap(6.0)
             .child(label(k, &format!("{title} ({})", rows.len())));
         for (t, depth) in rows.iter().take(shown) {
-            g = g.child(task_row(s, k, captain_id, t, *depth));
+            g = g.child(task_row(s, k, agent_id, t, *depth));
         }
         if done && rows.len() > DONE_SHOWN {
-            let cid = captain_id.to_string();
+            let cid = agent_id.to_string();
             g = g.child(
                 Button::new(if all { "Show fewer".to_string() } else { format!("Show all {}", rows.len()) })
                     .variant(ButtonVariant::GhostMuted)
@@ -418,7 +418,7 @@ pub fn section(s: &App, k: &Kit, captain_id: &str) -> Option<El> {
 /// The task sheet: brief, dependencies both ways, and Start / Cancel / Open thread.
 pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(sheet) = &s.tasks.sheet else { return };
-    let Some(t) = s.task(&sheet.captain_id, &sheet.task_id) else {
+    let Some(t) = s.task(&sheet.agent_id, &sheet.task_id) else {
         Dialog::new("task-sheet", sheet.task_id.clone())
             .open(true)
             .fit()
@@ -429,7 +429,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         return;
     };
     let task = &t.task;
-    let cid = sheet.captain_id.clone();
+    let cid = sheet.agent_id.clone();
     // A dialog's title does not wrap: a long one is cut there and given in full here.
     let heading = one_line(&task.title, SHEET_TITLE_MAX);
     let mut body = col().gap(10.0).w_full().px(16.0).pb(16.0).shrink();
@@ -575,8 +575,8 @@ mod tests {
 
     fn info(id: &str, phase: &str, parent: Option<&str>, ended: Option<&str>) -> TaskInfo {
         serde_json::from_value(json!({
-            "task": { "id": id, "captainId": "c", "title": id, "brief": "", "status": "pending", "blockedBy": [],
-                      "parent": parent, "endedAt": ended, "createdBy": "captain", "createdAt": "", "updatedAt": "" },
+            "task": { "id": id, "agentId": "c", "title": id, "brief": "", "status": "pending", "blockedBy": [],
+                      "parent": parent, "endedAt": ended, "createdBy": "agent", "createdAt": "", "updatedAt": "" },
             "phase": phase, "waitingOn": [], "dependents": []
         }))
         .unwrap()

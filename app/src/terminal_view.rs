@@ -43,7 +43,7 @@ const DEFAULT_FG: Rgb = (0xd8, 0xdc, 0xe1);
 const DEFAULT_BG: Rgb = (0x17, 0x19, 0x1d);
 const CURSOR: Rgb = (0x8a, 0xb4, 0xf8);
 
-/// A run's key: (captain, item).
+/// A run's key: (agent, item).
 pub type RunKey = (String, String);
 
 /// One inline run's screen and process.
@@ -410,7 +410,7 @@ struct Feed {
     posted: AtomicBool,
 }
 
-/// The inline runs the app holds, by (captain, item).
+/// The inline runs the app holds, by (agent, item).
 #[derive(Debug)]
 pub struct Terminals {
     runs: HashMap<RunKey, Terminal>,

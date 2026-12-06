@@ -46,7 +46,7 @@ pub struct Call {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    /// What a person (or, in a crew thread, its captain) said.
+    /// What a person (or, in a crew thread, its agent) said.
     User {
         key: String,
         text: String,
@@ -382,7 +382,7 @@ pub fn icon_of(name: &str) -> &'static Icon {
         "edit" => &PENCIL,
         "write" => &glyphs::FILE_CODE,
         "grep" | "find" | "ls" => &glyphs::SEARCH,
-        "crew_start" | "crew_list" | "captain_list" => &CREW,
+        "crew_start" | "crew_list" | "captain_list" => &THREAD,
         "crew_send" | "crew_read" | "crew_stop" | "crew_archive" => &SEND,
         "digest_set" | "captain_digest" | "schedule" => &glyphs::FILE_TEXT,
         "needs_you" | "ask_captain" => &FLAG,
@@ -402,8 +402,8 @@ static PENCIL: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3 13L3.6 10.2L10.8 3A1.4 1.4 0 0 1 12.8 5L5.6 12.2L3 13Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
-static CREW: Icon = Icon {
-    name: "helm-crew",
+static THREAD: Icon = Icon {
+    name: "helm-thread",
     view: 16.0,
     body: r#"<circle cx="6" cy="6" r="2.2" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2.5 12.5C2.8 10.6 4.2 9.5 6 9.5C7.8 9.5 9.2 10.6 9.5 12.5M10.5 4.2A2 2 0 0 1 10.5 8M11.5 9.6C12.6 10 13.3 10.9 13.5 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
 };
@@ -665,7 +665,7 @@ pub fn running_label(doing: &str) -> String {
 fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
     match b {
         Block::User { key, text: body } => {
-            let who = if role == "crew" { "Captain" } else { "You" };
+            let who = if role == "thread" { "Agent" } else { "You" };
             col()
                 .key(key.clone())
                 .w_full()

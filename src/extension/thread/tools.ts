@@ -1,7 +1,7 @@
 /**
- * The crew thread's tools: `report` (leave a write-up in the captain's Drive), `ask_captain`
- * (set the thread to needs_input with a question) and `artifact_publish` (shared with captains).
- * All write Helm state, so they go through helmd (`crew.report`, `crew.ask`, `artifact.publish`).
+ * The crew thread's tools: `report` (leave a write-up in the agent's Drive), `ask_captain`
+ * (set the thread to needs_input with a question) and `artifact_publish` (shared with agents).
+ * All write Helm state, so they go through helmd (`thread.report`, `thread.ask`, `artifact.publish`).
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -13,9 +13,9 @@ import {
 	artifactReply,
 	SHARE_FILE_TOOL_NAME,
 	shareFile,
-} from "../captain/artifact-tool.ts";
-import { COMMAND_TOOL_NAME, proposeCommand } from "../captain/command-tool.ts";
-import { type ClientSource, callHelm, defineHelmTool, textResult } from "../captain/tool-kit.ts";
+} from "../agent/artifact-tool.ts";
+import { COMMAND_TOOL_NAME, proposeCommand } from "../agent/command-tool.ts";
+import { type ClientSource, callHelm, defineHelmTool, textResult } from "../agent/tool-kit.ts";
 import {
 	HISTORY_READ_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,
@@ -23,13 +23,13 @@ import {
 	historySearch,
 } from "../shared/history-tools.ts";
 
-export interface CrewToolContext {
+export interface ThreadToolContext {
 	client: ClientSource;
 	/** This thread's id (from `HELM_THREAD_ID`); omitted means "mine" for a crew connection. */
 	threadId?: string;
 }
 
-function report(ctx: CrewToolContext) {
+function report(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: "report",
 		label: "Report",
@@ -44,13 +44,13 @@ So this does not replace your final message: still end your turn with a short re
 		async execute(_id, params) {
 			const request: { title: string; body: string; threadId?: string } = { title: params.title, body: params.body };
 			if (ctx.threadId) request.threadId = ctx.threadId;
-			const result = await callHelm(ctx.client, "crew.report", request);
+			const result = await callHelm(ctx.client, "thread.report", request);
 			return textResult(`Report saved to ${result.path}. Mention this path in your final message.`, result);
 		},
 	});
 }
 
-function askCaptain(ctx: CrewToolContext) {
+function askAgent(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: "ask_captain",
 		label: "Ask captain",
@@ -64,7 +64,7 @@ After calling ask_captain, stop working on what depends on the answer and end yo
 		async execute(_id, params) {
 			const request: { question: string; threadId?: string } = { question: params.question };
 			if (ctx.threadId) request.threadId = ctx.threadId;
-			await callHelm(ctx.client, "crew.ask", request);
+			await callHelm(ctx.client, "thread.ask", request);
 			return textResult(
 				"Your captain has the question. End your turn now with a short message restating it; the answer arrives as your next message.",
 				{ question: params.question },
@@ -73,21 +73,21 @@ After calling ask_captain, stop working on what depends on the answer and end yo
 	});
 }
 
-export function crewTools(ctx: CrewToolContext): ToolDefinition[] {
+export function threadTools(ctx: ThreadToolContext): ToolDefinition[] {
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return [
 		report(ctx),
-		askCaptain(ctx),
+		askAgent(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
 		proposeCommand(ctx),
-		historySearch(ctx, "crew"),
+		historySearch(ctx, "thread"),
 		historyRead(ctx),
 	] as unknown as ToolDefinition[];
 }
 
-export const CREW_TOOL_NAMES = [
+export const THREAD_TOOL_NAMES = [
 	"report",
 	"ask_captain",
 	ARTIFACT_TOOL_NAME,

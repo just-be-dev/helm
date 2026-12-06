@@ -1,7 +1,7 @@
 /**
  * The supervisor's runtime: one ThreadRunner per thread with work, Pi children started through
  * `ctx.piChildFactory`, the three delivery modes, the running-slot limit, idle stop, reports to
- * captains, `captain.reply`, the run watchdog, restart recovery, and shutdown.
+ * agents, `agent.reply`, the run watchdog, restart recovery, and shutdown.
  *
  * Invariants:
  * - Every action on one thread's child (start, prompt, abort, stop) runs under that runner's
@@ -27,8 +27,8 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
-import { cacheRetentionEnv, compactionSettings, crewExcludeToolArgs } from "../../protocol/config.ts";
-import { formatRunLine } from "../../protocol/crew-models.ts";
+import { cacheRetentionEnv, compactionSettings, threadExcludeToolArgs } from "../../protocol/config.ts";
+import { formatRunLine } from "../../protocol/thread-models.ts";
 import { ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type { DeliveryMode, DeliveryOutcome, Digest, Thread, ThreadState, ThreadUsage } from "../../protocol/model.ts";
@@ -46,8 +46,8 @@ import { BillingResolver } from "../usage/billing.ts";
 import {
 	crashNote,
 	dialogNotice,
-	INTERRUPTED_CAPTAIN_NOTE,
-	INTERRUPTED_CREW_NOTE,
+	INTERRUPTED_AGENT_NOTE,
+	INTERRUPTED_THREAD_NOTE,
 	RESUME_AFTER_CANCELLED_RESTART_NOTE,
 	RESUME_AFTER_LOCK_NOTE,
 	RESUME_AFTER_NETWORK_NOTE,
@@ -87,11 +87,11 @@ export interface SupervisorOptions {
 	schedulerTickMs?: number;
 	/**
 	 * Report loop guard: after this many consecutive talk-only reports from one crew thread
-	 * (its run was triggered only by its captain and made no tool calls, or repeated its last
-	 * report), further such reports do not wake the captain. Default 3.
+	 * (its run was triggered only by its agent and made no tool calls, or repeated its last
+	 * report), further such reports do not wake the agent. Default 3.
 	 */
 	maxTalkOnlyReports?: number;
-	/** At most this many report-only wake-ups of one captain per hour. Default 60. */
+	/** At most this many report-only wake-ups of one agent per hour. Default 60. */
 	maxReportWakesPerHour?: number;
 	/** Extension loaded into every child with `-e`. Default: Helm's entry. `null`: none. */
 	extensionPath?: string | null;
@@ -118,7 +118,7 @@ export interface SupervisorOptions {
 	 * delay is jittered to between it and twice it. Default 2 s.
 	 */
 	lockRetryDelayMs?: number;
-	/** More environment for a captain's or crew thread's Pi process (the shell reaper's, `shells.ts`). */
+	/** More environment for an agent's or crew thread's Pi process (the shell reaper's, `shells.ts`). */
 	childEnv?: (thread: Thread) => Record<string, string>;
 }
 
@@ -138,7 +138,7 @@ type AbortReason = "interrupt" | "stop" | "timeout" | "release" | "shutdown" | "
 export const FORCE_STOP_MS = 1000;
 
 /**
- * Restart-wake limit: helmd wakes an interrupted captain with the restart note at most this many
+ * Restart-wake limit: helmd wakes an interrupted agent with the restart note at most this many
  * starts in a row without one of its runs settling. Past it, only the user or a schedule wakes it.
  */
 export const MAX_RESTART_WAKES = 2;
@@ -146,7 +146,7 @@ export const MAX_RESTART_WAKES = 2;
 /**
  * Network-resume limit: helm resumes a thread whose run failed on a network error at most this
  * many times in a row (no run settling cleanly in between). Past it the thread goes to `error`
- * and its captain is told, as for any other failure (docs/DESIGN.md "Offline").
+ * and its agent is told, as for any other failure (docs/DESIGN.md "Offline").
  */
 export const MAX_NETWORK_RESUMES = 5;
 
@@ -162,14 +162,14 @@ const NETWORK_RESUME_DELAYS_MS = [0, 10_000, 30_000, 60_000, 120_000];
 interface RunCarry {
 	/** User message ids it was answering. */
 	userIds?: string[];
-	/** Captain runs: the digest when the interrupted run started (for `needsYouChanged`). */
+	/** Agent runs: the digest when the interrupted run started (for `needsYouChanged`). */
 	digestBefore?: Digest;
 	/** Report files the interrupted run wrote. */
 	reportFiles?: string[];
 }
 
-/** Who asked for a stop, so a captain is not told about stops it made itself. */
-export type Actor = "user" | "captain" | "helm";
+/** Who asked for a stop, so an agent is not told about stops it made itself. */
+export type Actor = "user" | "agent" | "helm";
 
 interface ActiveRun {
 	id: number;
@@ -183,12 +183,12 @@ interface ActiveRun {
 	carriedUserIds: string[];
 	abortReason?: AbortReason;
 	stoppedBy?: Actor;
-	/** For captain runs: the digest when the run started (for `needsYouChanged`). */
+	/** For agent runs: the digest when the run started (for `needsYouChanged`). */
 	digestBefore?: Digest;
 	dialogNoticeSent: boolean;
 	reportFiles: string[];
-	/** Captain runs: crew threads the captain started or messaged during the run (open questions). */
-	crewTouched: string[];
+	/** Agent runs: crew threads the agent started or messaged during the run (open questions). */
+	threadTouched: string[];
 	settled?: SettledRun;
 	finished: boolean;
 	probing: boolean;
@@ -205,10 +205,10 @@ class ThreadRunner {
 	childOff: (() => void) | undefined;
 	run: ActiveRun | undefined;
 	pending: PendingState;
-	/** Question from crew.ask during the current run; becomes `needs_input` when it settles. */
+	/** Question from thread.ask during the current run; becomes `needs_input` when it settles. */
 	ask: string | undefined;
 	idleTimer: ClockTimer | undefined;
-	/** Captains: fires `compaction.captain.idleCompactMinutes` after the last run, even once the child stopped. */
+	/** Agents: fires `compaction.agent.idleCompactMinutes` after the last run, even once the child stopped. */
 	idleCompactTimer: ClockTimer | undefined;
 	/** The idle compaction was decided for this idle period (done or skipped): do not arm it again until a run. */
 	idleCompactHandled = false;
@@ -230,11 +230,11 @@ class ThreadRunner {
 	// report loop guard (crew threads)
 	lastReportText: string | undefined;
 	talkStreak = 0;
-	// report wake rate limit (captain threads)
+	// report wake rate limit (agent threads)
 	reportWakes: number[] = [];
 	wakeRetryTimer: ClockTimer | undefined;
 	/**
-	 * Report files (crew.report) written while no run was tracked, or by an interrupted run whose
+	 * Report files (thread.report) written while no run was tracked, or by an interrupted run whose
 	 * replacement could not start: listed in the thread's next report.
 	 */
 	reportFiles: string[] = [];
@@ -278,8 +278,8 @@ export function promptFor(attachmentsDir: string, deliveries: Delivery[]): { tex
 
 /** Billing of a thread's calls from its provider's credential in its profile's auth.json. */
 function defaultBilling(ctx: DaemonContext): (thread: Thread) => UsageBilling {
-	const resolver = new BillingResolver(ctx.paths, process.env, (captainId) => ctx.store.getCaptain(captainId)?.profile);
-	return (thread) => resolver.billing(thread.captainId, `${thread.model.provider}/${thread.model.id}`);
+	const resolver = new BillingResolver(ctx.paths, process.env, (agentId) => ctx.store.getAgent(agentId)?.profile);
+	return (thread) => resolver.billing(thread.agentId, `${thread.model.provider}/${thread.model.id}`);
 }
 
 function runUsage(run: SettledRun | undefined, billing: UsageBilling): ThreadUsage {
@@ -317,7 +317,7 @@ const EVENT_SOURCE: Record<DeliverySource, "user" | "schedule" | "report" | "sys
 	schedule: "schedule",
 	report: "report",
 	system: "system",
-	captain: "system",
+	agent: "system",
 };
 
 export class Supervisor {
@@ -392,7 +392,7 @@ export class Supervisor {
 	}
 
 	private offNetwork: (() => void) | undefined;
-	/** Open questions of every captain (questions.ts). */
+	/** Open questions of every agent (questions.ts). */
 	readonly questions: QuestionBook;
 	private lastQuestionExpiry = 0;
 
@@ -460,13 +460,13 @@ export class Supervisor {
 	}
 
 	/** Save a patch; publish `thread.state` when the state changes. */
-	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "captainId">>): Thread {
+	updateThread(threadId: string, patch: Partial<Omit<Thread, "id" | "agentId">>): Thread {
 		const before = this.thread(threadId);
 		const after = this.ctx.store.updateThread(threadId, patch);
 		if (patch.state !== undefined && patch.state !== before.state) {
 			const event: Parameters<DaemonContext["publish"]>[0] = {
 				type: "thread.state",
-				captainId: after.captainId,
+				agentId: after.agentId,
 				threadId: after.id,
 				state: after.state,
 				prev: before.state,
@@ -486,7 +486,7 @@ export class Supervisor {
 		let r = this.runners.get(threadId);
 		if (!r) {
 			const thread = this.thread(threadId);
-			r = new ThreadRunner(threadId, loadPending(this.ctx.store, thread.captainId, threadId));
+			r = new ThreadRunner(threadId, loadPending(this.ctx.store, thread.agentId, threadId));
 			this.runners.set(threadId, r);
 		}
 		return r;
@@ -496,7 +496,7 @@ export class Supervisor {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
 		try {
-			savePending(this.ctx.store, thread.captainId, r.id, r.pending);
+			savePending(this.ctx.store, thread.agentId, r.id, r.pending);
 		} catch (error) {
 			this.log.error(`could not save pending messages of ${r.id}`, error);
 		}
@@ -511,7 +511,7 @@ export class Supervisor {
 
 	/**
 	 * Deliver a message to a thread. Resolves with what happened to it. Throws InvalidState for
-	 * archived threads or captains, Unavailable during shutdown, PiError when Pi refused it (the
+	 * archived threads or agents, Unavailable during shutdown, PiError when Pi refused it (the
 	 * message is then kept and delivered with the next one).
 	 */
 	async deliver(
@@ -544,9 +544,9 @@ export class Supervisor {
 
 	private assertDeliverable(thread: Thread): void {
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
-		const captain = this.ctx.store.getCaptain(thread.captainId);
-		if (!captain) throw notFound(`captain ${thread.captainId}`);
-		if (captain.state === "archived") throw invalidState(`captain ${captain.id} is archived`);
+		const agent = this.ctx.store.getAgent(thread.agentId);
+		if (!agent) throw notFound(`captain ${thread.agentId}`);
+		if (agent.state === "archived") throw invalidState(`captain ${agent.id} is archived`);
 	}
 
 	private async deliverLocked(r: ThreadRunner, d: Delivery): Promise<DeliveryOutcome> {
@@ -554,11 +554,11 @@ export class Supervisor {
 		if (r.retired || this.runners.get(r.id) !== r) throw invalidState(`thread ${r.id} is being archived`);
 		const thread = this.thread(r.id);
 		this.assertDeliverable(thread);
-		if (d.source === "captain" || d.source === "user") r.ask = undefined; // an answer arrived
+		if (d.source === "agent" || d.source === "user") r.ask = undefined; // an answer arrived
 		if (d.source === "user" || d.source === "schedule") {
 			r.talkStreak = 0;
-			// The user or a schedule woke the captain: its crew threads' loop-guard counts start over.
-			if (thread.role === "captain") this.resetCrewStreaks(thread.captainId);
+			// The user or a schedule woke the agent: its crew threads' loop-guard counts start over.
+			if (thread.role === "agent") this.resetThreadStreaks(thread.agentId);
 		}
 
 		if (thread.heldBy) {
@@ -627,7 +627,7 @@ export class Supervisor {
 			this.waitForSlot(r);
 			return "waiting";
 		}
-		if (!this.slots.tryAcquire(r.id, thread.captainId)) {
+		if (!this.slots.tryAcquire(r.id, thread.agentId)) {
 			r.pending.inbox.push(d);
 			this.persist(r);
 			this.waitForSlot(r);
@@ -644,7 +644,7 @@ export class Supervisor {
 		if (!thread.queuedSince) this.updateThread(r.id, { queuedSince: new Date(since).toISOString() });
 		this.slots.enqueue({
 			threadId: r.id,
-			captainId: thread.captainId,
+			agentId: thread.agentId,
 			role: thread.role,
 			since,
 			grant: () => this.background(r, "start after waiting", () => this.onSlotGranted(r)),
@@ -660,7 +660,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * Start a run with whatever waits for this thread (inbox, and for captains the batched crew
+	 * Start a run with whatever waits for this thread (inbox, and for agents the batched crew
 	 * reports). Needs a slot; waits for one when none is free. Returns whether a run started.
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {
@@ -672,8 +672,8 @@ export class Supervisor {
 		}
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || thread.state === "archived" || thread.heldBy) return false;
-		const captain = this.ctx.store.getCaptain(thread.captainId);
-		if (!captain || captain.state === "archived") return false;
+		const agent = this.ctx.store.getAgent(thread.agentId);
+		if (!agent || agent.state === "archived") return false;
 		if (
 			(r.pending.restartWakes ?? 0) > MAX_RESTART_WAKES &&
 			!r.pending.inbox.some((d) => d.source === "user" || d.source === "schedule")
@@ -693,12 +693,12 @@ export class Supervisor {
 			return false;
 		}
 
-		const wakeForReports = thread.role === "captain" && this.reportsCanWake(r);
+		const wakeForReports = thread.role === "agent" && this.reportsCanWake(r);
 		if (r.pending.inbox.length === 0 && !wakeForReports) {
 			this.slots.cancel(r.id);
 			return false;
 		}
-		if (!this.slots.tryAcquire(r.id, thread.captainId)) {
+		if (!this.slots.tryAcquire(r.id, thread.agentId)) {
 			this.waitForSlot(r);
 			return false;
 		}
@@ -714,7 +714,7 @@ export class Supervisor {
 		}
 	}
 
-	/** Whether batched reports may wake this captain now (loop guard and hourly rate limit). */
+	/** Whether batched reports may wake this agent now (loop guard and hourly rate limit). */
 	private reportsCanWake(r: ThreadRunner): boolean {
 		if (!r.pending.reports.some((item) => !item.quiet)) return false;
 		const hourAgo = this.clock.now() - 60 * 60 * 1000;
@@ -736,11 +736,11 @@ export class Supervisor {
 		return false;
 	}
 
-	private publishCaptainMessage(thread: Thread, d: Delivery, outcome: DeliveryOutcome): void {
-		if (thread.role !== "captain") return;
+	private publishAgentMessage(thread: Thread, d: Delivery, outcome: DeliveryOutcome): void {
+		if (thread.role !== "agent") return;
 		this.ctx.publish({
-			type: "captain.message",
-			captainId: thread.captainId,
+			type: "agent.message",
+			agentId: thread.agentId,
 			threadId: thread.id,
 			messageId: d.messageId ?? randomUUID(),
 			text: truncateText(d.text),
@@ -751,10 +751,10 @@ export class Supervisor {
 		});
 	}
 
-	/** Publish `captain.message` for a delivery to a captain thread (used by the handlers). */
-	announceCaptainMessage(threadId: string, d: Omit<Delivery, "time">, outcome: DeliveryOutcome): void {
+	/** Publish `agent.message` for a delivery to an agent thread (used by the handlers). */
+	announceAgentMessage(threadId: string, d: Omit<Delivery, "time">, outcome: DeliveryOutcome): void {
 		const thread = this.ctx.store.getThread(threadId);
-		if (thread) this.publishCaptainMessage(thread, { ...d, time: new Date(this.clock.now()).toISOString() }, outcome);
+		if (thread) this.publishAgentMessage(thread, { ...d, time: new Date(this.clock.now()).toISOString() }, outcome);
 	}
 
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
@@ -762,8 +762,8 @@ export class Supervisor {
 		const thread = this.thread(r.id);
 		const all = [...r.pending.deferred, ...deliveries];
 		r.pending.deferred = [];
-		// A captain's run takes every batched crew report along.
-		if (thread.role === "captain" && r.pending.reports.length > 0) {
+		// An agent's run takes every batched crew report along.
+		if (thread.role === "agent" && r.pending.reports.length > 0) {
 			const items = r.pending.reports.splice(0);
 			const report: Delivery = {
 				text: reportMessage(items),
@@ -773,7 +773,7 @@ export class Supervisor {
 				reportThreadIds: [...new Set(items.map((item) => item.threadId))],
 			};
 			all.push(report);
-			this.publishCaptainMessage(thread, report, "started");
+			this.publishAgentMessage(thread, report, "started");
 		}
 		this.clearIdleTimer(r);
 		this.clearIdleCompact(r);
@@ -788,7 +788,7 @@ export class Supervisor {
 		// User ids of a run that helmd's restart (or a failed start) cut short go to this run.
 		const carriedIds = [...new Set([...(carry.userIds ?? []), ...(r.pending.runUserIds ?? [])])];
 		const run = this.newRun(all, carriedIds);
-		if (thread.role === "captain") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.captainId);
+		if (thread.role === "agent") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.agentId);
 		r.run = run;
 		this.setRunUserIds(r, run);
 		const resumed = all.some((d) => d.resume);
@@ -859,14 +859,14 @@ export class Supervisor {
 			// start failed again, and whoever sent it should hear so.
 			this.ctx.publish({
 				type: "thread.state",
-				captainId: after.captainId,
+				agentId: after.agentId,
 				threadId: after.id,
 				state: "error",
 				prev: "error",
 				error: message,
 			});
 		}
-		if (after.role === "crew") {
+		if (after.role === "thread") {
 			const item: ReportItem = {
 				threadId: after.id,
 				name: after.name,
@@ -896,7 +896,7 @@ export class Supervisor {
 			carriedUserIds,
 			dialogNoticeSent: false,
 			reportFiles: [],
-			crewTouched: [],
+			threadTouched: [],
 			finished: false,
 			probing: false,
 			idleProbes: 0,
@@ -943,8 +943,7 @@ export class Supervisor {
 			...run.deliveries.filter((x) => x.source === "user" && x.messageId).map((x) => x.messageId as string),
 		];
 		// The slot is still ours: finishRun for the aborted run runs after us and sees the new run.
-		if (!this.slots.tryAcquire(r.id, this.thread(r.id).captainId))
-			this.slots.forceHold(r.id, this.thread(r.id).captainId);
+		if (!this.slots.tryAcquire(r.id, this.thread(r.id).agentId)) this.slots.forceHold(r.id, this.thread(r.id).agentId);
 		// The replacement run answers the same user messages, compares needs-you with the digest
 		// from before the interrupted run, and lists the report files it wrote.
 		const carry: RunCarry = { userIds, reportFiles: run.reportFiles.splice(0) };
@@ -1021,7 +1020,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * Stop a thread's run (thread.stop, captain archive, release). Messages waiting for it are
+	 * Stop a thread's run (thread.stop, agent archive, release). Messages waiting for it are
 	 * kept for its next run. Caller holds the lock.
 	 */
 	async stopLocked(r: ThreadRunner, by: Actor, reason: "stop" | "release" = "stop"): Promise<void> {
@@ -1097,7 +1096,7 @@ export class Supervisor {
 			this.holdChecks.delete(threadId);
 			this.updateThread(threadId, { heldBy: undefined });
 			const delivered = r.pending.inbox.length;
-			await this.drainLocked(r); // also held crew reports of a captain
+			await this.drainLocked(r); // also held crew reports of an agent
 			return { thread: this.thread(threadId), delivered };
 		});
 	}
@@ -1137,7 +1136,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * Stop the run and the process and refuse further messages (thread.archive, captain delete).
+	 * Stop the run and the process and refuse further messages (thread.archive, agent delete).
 	 * Returns the messages that would be dropped; `forget` drops them, `unretire` undoes this.
 	 */
 	async retire(threadId: string, by: Actor): Promise<{ dropped: Delivery[] }> {
@@ -1177,7 +1176,7 @@ export class Supervisor {
 		if (r) r.retired = false;
 	}
 
-	/** Stop a thread's run and process but keep its messages (captain archive). */
+	/** Stop a thread's run and process but keep its messages (agent archive). */
 	async park(threadId: string, by: Actor): Promise<void> {
 		const r = this.runners.get(threadId);
 		if (!r) return;
@@ -1222,12 +1221,12 @@ export class Supervisor {
 		const env: Record<string, string> = {
 			...this.extraChildEnv(thread),
 			...this.profileEnv(thread),
-			...(thread.role === "captain" || thread.role === "crew" ? cacheRetentionEnv(config, thread.role) : {}),
+			...(thread.role === "agent" || thread.role === "thread" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
 			[ENV.home]: paths.home,
 			[ENV.socket]: paths.socket,
 			[ENV.threadId]: thread.id,
-			[ENV.captainId]: thread.captainId,
+			[ENV.agentId]: thread.agentId,
 			[ENV.token]: this.ctx.tokens.issue(thread.id),
 		};
 		const piBin = process.env[ENV.piBin];
@@ -1238,13 +1237,13 @@ export class Supervisor {
 			thinking: thread.thinking,
 			env,
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-			// Crew leave out `pi.crewExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
-			// `crewArgs` replaces it.
+			// Crew leave out `pi.threadExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
+			// `threadArgs` replaces it.
 			extraArgs: [
 				...config.pi.extraArgs,
-				...(thread.role === "captain"
-					? config.pi.captainArgs
-					: [...crewExcludeToolArgs(config), ...config.pi.crewArgs]),
+				...(thread.role === "agent"
+					? config.pi.agentArgs
+					: [...threadExcludeToolArgs(config), ...config.pi.threadArgs]),
 			],
 			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],
 			name: `${thread.name} (${thread.id})`,
@@ -1281,9 +1280,9 @@ export class Supervisor {
 		return child;
 	}
 
-	/** `options.childEnv` for captain and crew threads; nothing when it fails (logged). */
+	/** `options.childEnv` for agent and crew threads; nothing when it fails (logged). */
 	private extraChildEnv(thread: Thread): Record<string, string> {
-		if (!this.options.childEnv || (thread.role !== "captain" && thread.role !== "crew")) return {};
+		if (!this.options.childEnv || (thread.role !== "agent" && thread.role !== "thread")) return {};
 		try {
 			return this.options.childEnv(thread);
 		} catch (error) {
@@ -1303,16 +1302,16 @@ export class Supervisor {
 	}
 
 	/**
-	 * The profile's environment for a thread's Pi process: its captain's profile's agent directory
+	 * The profile's environment for a thread's Pi process: its agent's profile's agent directory
 	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A profile that no longer exists fails the start
 	 * rather than quietly running on other credentials.
 	 */
 	private profileEnv(thread: Thread): Record<string, string> {
-		const profile = this.ctx.store.getCaptain(thread.captainId)?.profile;
+		const profile = this.ctx.store.getAgent(thread.agentId)?.profile;
 		if (profile === undefined || profile === MAIN_PROFILE_ID) return {};
 		if (!readProfiles(this.ctx.paths).profiles.some((c) => c.id === profile))
 			throw new Error(
-				`profile ${profile} of captain ${thread.captainId} does not exist; pick another: helm captain set ${thread.captainId} --profile <id>`,
+				`profile ${profile} of captain ${thread.agentId} does not exist; pick another: helm captain set ${thread.agentId} --profile <id>`,
 			);
 		return profileChildEnv(this.ctx.paths, profile);
 	}
@@ -1422,12 +1421,12 @@ export class Supervisor {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
 		const run = this.newRun(r.attach.splice(0));
-		if (thread.role === "captain") run.digestBefore = this.ctx.store.getDigest(thread.captainId);
+		if (thread.role === "agent") run.digestBefore = this.ctx.store.getDigest(thread.agentId);
 		run.reportFiles.push(...r.reportFiles.splice(0));
 		r.run = run;
 		this.clearIdleTimer(r);
 		this.clearIdleCompact(r);
-		if (!this.slots.tryAcquire(r.id, thread.captainId)) this.slots.forceHold(r.id, thread.captainId);
+		if (!this.slots.tryAcquire(r.id, thread.agentId)) this.slots.forceHold(r.id, thread.agentId);
 		this.slots.cancel(r.id);
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		if (thread.state !== "running") this.updateThread(r.id, { state: "running", needs: undefined, error: undefined });
@@ -1467,7 +1466,7 @@ export class Supervisor {
 		if (r.run) return;
 		const message = run.abortReason === "timeout" ? this.timeoutMessage() : note;
 		const after = this.updateThread(r.id, { state: "error", error: message });
-		if (after.role === "crew") {
+		if (after.role === "thread") {
 			const item: ReportItem = {
 				threadId: after.id,
 				name: after.name,
@@ -1521,7 +1520,7 @@ export class Supervisor {
 		const aborted = settled?.aborted === true || run.abortReason !== undefined;
 		this.ctx.publish({
 			type: "thread.reply",
-			captainId: thread.captainId,
+			agentId: thread.agentId,
 			threadId: thread.id,
 			role: thread.role,
 			text: truncateText(text),
@@ -1555,7 +1554,7 @@ export class Supervisor {
 
 		const newRun = r.run !== undefined;
 		if (paused) {
-			// Paused for a draining restart: no report and no captain reply; it resumes after the restart.
+			// Paused for a draining restart: no report and no agent reply; it resumes after the restart.
 			if (!newRun) {
 				this.slots.release(r.id);
 				r.pending.inbox.unshift(...stranded);
@@ -1573,7 +1572,7 @@ export class Supervisor {
 		}
 		if (this.closing && aborted) return; // shutdown cut it short: stays `running` → interrupted on restart
 		if (networkWait) {
-			// No report and no captain reply for the failed attempt; the resume continues the turn.
+			// No report and no agent reply for the failed attempt; the resume continues the turn.
 			if (!newRun) {
 				this.slots.release(r.id);
 				r.pending.inbox.unshift(...stranded);
@@ -1585,7 +1584,7 @@ export class Supervisor {
 			return;
 		}
 		if (lockWait) {
-			// Same as a network wait: no report and no captain reply; the retry continues the turn.
+			// Same as a network wait: no report and no agent reply; the retry continues the turn.
 			if (!newRun) {
 				this.slots.release(r.id);
 				r.pending.inbox.unshift(...stranded);
@@ -1636,14 +1635,14 @@ export class Supervisor {
 			thread = this.updateThread(r.id, { ...statePatch, state });
 		}
 
-		if (thread.role === "crew") {
+		if (thread.role === "thread") {
 			if (run.abortReason === "stop") {
 				if (run.stoppedBy === "user") this.reportStop(thread);
 			} else if (run.abortReason !== "release") {
-				this.reportCrewRun(r, thread, run, settled, state, statePatch.error);
+				this.reportThreadRun(r, thread, run, settled, state, statePatch.error);
 			}
 		} else if (!aborted && !(settled?.errorMessage && !text)) {
-			this.publishCaptainReply(thread, run, text, stranded, settled?.errorMessage);
+			this.publishAgentReply(thread, run, text, stranded, settled?.errorMessage);
 		}
 
 		if (r.restartAfterRun && !r.run) await this.stopChild(r);
@@ -1692,7 +1691,7 @@ export class Supervisor {
 		}
 	}
 
-	private publishCaptainReply(
+	private publishAgentReply(
 		thread: Thread,
 		run: ActiveRun,
 		text: string,
@@ -1707,11 +1706,11 @@ export class Supervisor {
 		];
 		const unique = [...new Set(userIds)];
 		const changed = run.digestBefore
-			? needsYouChanged(run.digestBefore, this.ctx.store.getDigest(thread.captainId))
+			? needsYouChanged(run.digestBefore, this.ctx.store.getDigest(thread.agentId))
 			: false;
 		const event: Parameters<DaemonContext["publish"]>[0] = {
-			type: "captain.reply",
-			captainId: thread.captainId,
+			type: "agent.reply",
+			agentId: thread.agentId,
 			threadId: thread.id,
 			text: truncateText(text),
 			inReplyToUser: unique.length > 0,
@@ -1726,24 +1725,24 @@ export class Supervisor {
 				.filter((d) => d.source === "user" && d.messageId)
 				.map((d) => ({ messageId: d.messageId as string, text: d.shownText ?? d.text, time: d.time })),
 			text,
-			crewTouched: [...new Set(run.crewTouched)],
+			threadTouched: [...new Set(run.threadTouched)],
 			reportThreadIds: [...new Set(consumed.flatMap((d) => d.reportThreadIds ?? []))],
 			failed: error !== undefined,
 		};
 		let closed: ReturnType<QuestionBook["settle"]>["closed"] = [];
 		try {
-			const outcome = this.questions.settle(thread.captainId, facts, this.options.now(), (id) => this.crewBusy(id));
+			const outcome = this.questions.settle(thread.agentId, facts, this.options.now(), (id) => this.threadBusy(id));
 			if (outcome.question) event.question = outcome.question;
 			closed = outcome.closed;
 		} catch (e) {
 			this.log.warn(`${thread.id}: open questions not updated: ${errorMessage(e)}`);
 		}
 		this.ctx.publish(event);
-		for (const c of closed) this.publishQuestionClosed(thread.captainId, thread.id, c.question, c.reason);
+		for (const c of closed) this.publishQuestionClosed(thread.agentId, thread.id, c.question, c.reason);
 	}
 
 	/** Whether a crew thread still works: running, queued, or waiting on an answer. */
-	private crewBusy(threadId: string): boolean {
+	private threadBusy(threadId: string): boolean {
 		const t = this.ctx.store.getThread(threadId);
 		if (!t || t.state === "archived") return false;
 		if (t.state === "running" || t.state === "needs_input" || t.queuedSince) return true;
@@ -1752,25 +1751,25 @@ export class Supervisor {
 	}
 
 	private publishQuestionClosed(
-		captainId: string,
+		agentId: string,
 		threadId: string,
 		q: { messageId: string; text: string },
 		reason: "answered" | "superseded" | "expired",
 	): void {
-		this.ctx.publish({ type: "question.closed", captainId, threadId, messageId: q.messageId, reason, text: q.text });
+		this.ctx.publish({ type: "question.closed", agentId, threadId, messageId: q.messageId, reason, text: q.text });
 	}
 
 	/** Close open questions past their time (`QUESTION_TTL_MS`). */
 	expireQuestions(now: Date = this.options.now(), ttlMs = QUESTION_TTL_MS): void {
-		const captains = this.ctx.store.listCaptains().filter((c) => c.state !== "archived");
+		const agents = this.ctx.store.listAgents().filter((c) => c.state !== "archived");
 		try {
 			for (const c of this.questions.expire(
-				captains.map((x) => x.id),
+				agents.map((x) => x.id),
 				now,
 				ttlMs,
 			)) {
-				const captain = captains.find((x) => x.id === c.captainId);
-				if (captain) this.publishQuestionClosed(captain.id, captain.threadId, c.question, c.reason);
+				const agent = agents.find((x) => x.id === c.agentId);
+				if (agent) this.publishQuestionClosed(agent.id, agent.threadId, c.question, c.reason);
 			}
 		} catch (e) {
 			this.log.warn(`open questions not expired: ${errorMessage(e)}`);
@@ -1778,36 +1777,36 @@ export class Supervisor {
 	}
 
 	/**
-	 * A captain started or messaged one of its crew threads (`thread.start`, `thread.send`): during
+	 * An agent started or messaged one of its crew threads (`thread.start`, `thread.send`): during
 	 * a run, the run defers its answer to that thread (open questions).
 	 */
-	noteCrewTouched(captainId: string, threadId: string): void {
-		const captain = this.ctx.store.getCaptain(captainId);
-		const run = captain ? this.runners.get(captain.threadId)?.run : undefined;
-		if (run && !run.crewTouched.includes(threadId)) run.crewTouched.push(threadId);
+	noteThreadTouched(agentId: string, threadId: string): void {
+		const agent = this.ctx.store.getAgent(agentId);
+		const run = agent ? this.runners.get(agent.threadId)?.run : undefined;
+		if (run && !run.threadTouched.includes(threadId)) run.threadTouched.push(threadId);
 	}
 
 	/**
-	 * `captain.answer`: the captain answers an open question now (its `answer_user` tool). Publishes
-	 * `captain.reply` with `question.status` "answered".
+	 * `agent.answer`: the agent answers an open question now (its `answer_user` tool). Publishes
+	 * `agent.reply` with `question.status` "answered".
 	 */
 	answerQuestion(
-		captainId: string,
+		agentId: string,
 		messageId: string | undefined,
 		text: string,
 	): { messageId: string; question: string } {
-		const captain = this.ctx.store.getCaptain(captainId);
-		if (!captain) throw notFound(`captain ${captainId}`);
+		const agent = this.ctx.store.getAgent(agentId);
+		if (!agent) throw notFound(`captain ${agentId}`);
 		let q: ReturnType<QuestionBook["answer"]>;
 		try {
-			q = this.questions.answer(captainId, messageId);
+			q = this.questions.answer(agentId, messageId);
 		} catch (e) {
 			throw invalidState(errorMessage(e));
 		}
 		this.ctx.publish({
-			type: "captain.reply",
-			captainId,
-			threadId: captain.threadId,
+			type: "agent.reply",
+			agentId,
+			threadId: agent.threadId,
 			text: truncateText(text),
 			inReplyToUser: false,
 			needsYouChanged: false,
@@ -1825,7 +1824,7 @@ export class Supervisor {
 
 	// ------------------------------------------------------------ reports
 
-	private reportCrewRun(
+	private reportThreadRun(
 		r: ThreadRunner,
 		thread: Thread,
 		run: ActiveRun,
@@ -1854,18 +1853,18 @@ export class Supervisor {
 		this.guardedReport(r, thread, item, run.deliveries, talkOnly && state !== "needs_input");
 	}
 
-	/** The user or a schedule woke a captain: its crew threads' loop-guard counts start over. */
-	private resetCrewStreaks(captainId: string): void {
+	/** The user or a schedule woke an agent: its crew threads' loop-guard counts start over. */
+	private resetThreadStreaks(agentId: string): void {
 		for (const runner of this.runners.values()) {
 			if (runner.talkStreak === 0) continue;
-			if (this.ctx.store.getThread(runner.id)?.captainId === captainId) runner.talkStreak = 0;
+			if (this.ctx.store.getThread(runner.id)?.agentId === agentId) runner.talkStreak = 0;
 		}
 	}
 
 	/**
 	 * Report loop guard. A report is talk-only when the run did no work (or failed): if the run
-	 * was triggered only by the captain, the streak grows; anything else resets it. Past the
-	 * limit the report does not wake the captain (it waits, marked, for the next wake-up).
+	 * was triggered only by the agent, the streak grows; anything else resets it. Past the
+	 * limit the report does not wake the agent (it waits, marked, for the next wake-up).
 	 */
 	private guardedReport(
 		r: ThreadRunner,
@@ -1874,8 +1873,8 @@ export class Supervisor {
 		inputs: Delivery[],
 		talkOnly: boolean,
 	): void {
-		const fromCaptainOnly = inputs.length > 0 && inputs.every((d) => d.source === "captain");
-		r.talkStreak = fromCaptainOnly && talkOnly ? r.talkStreak + 1 : 0;
+		const fromAgentOnly = inputs.length > 0 && inputs.every((d) => d.source === "agent");
+		r.talkStreak = fromAgentOnly && talkOnly ? r.talkStreak + 1 : 0;
 		if (r.talkStreak > this.options.maxTalkOnlyReports) {
 			item.quiet = true;
 			const extra = `This thread and you have exchanged ${r.talkStreak} messages in a row without it getting any work done, so helm did not wake you for this report. It waits here until something else wakes you.`;
@@ -1884,12 +1883,12 @@ export class Supervisor {
 				`${thread.id}: report loop guard: ${r.talkStreak} talk-only reports in a row; not waking the captain`,
 			);
 		}
-		this.addReport(thread.captainId, item);
+		this.addReport(thread.agentId, item);
 	}
 
 	private reportStop(thread: Thread): void {
-		if (thread.role !== "crew") return;
-		this.addReport(thread.captainId, {
+		if (thread.role !== "thread") return;
+		this.addReport(thread.agentId, {
 			threadId: thread.id,
 			name: thread.name,
 			state: "stopped",
@@ -1901,25 +1900,25 @@ export class Supervisor {
 
 	/**
 	 * A line for a crew report about the thread's task (set by the tasks module): e.g. that two
-	 * tasks wait on it and the captain should mark it done once it accepts the work.
+	 * tasks wait on it and the agent should mark it done once it accepts the work.
 	 */
 	taskReportNote: ((threadId: string, state: ThreadState) => string | undefined) | undefined;
 
-	/** Queue a report for a captain; it wakes the captain unless it is busy (then it is batched). */
-	addReport(captainId: string, item: ReportItem): void {
-		const captain = this.ctx.store.getCaptain(captainId);
-		if (!captain || !this.ctx.store.getThread(captain.threadId)) return;
-		const cr = this.runner(captain.threadId);
+	/** Queue a report for an agent; it wakes the agent unless it is busy (then it is batched). */
+	addReport(agentId: string, item: ReportItem): void {
+		const agent = this.ctx.store.getAgent(agentId);
+		if (!agent || !this.ctx.store.getThread(agent.threadId)) return;
+		const cr = this.runner(agent.threadId);
 		cr.pending.reports.push(item);
 		this.persist(cr);
 		if (this.closing || item.quiet) return;
 		this.background(cr, "deliver reports", async () => {
-			if (cr.run) return; // batched: delivered when the captain's run settles
+			if (cr.run) return; // batched: delivered when the agent's run settles
 			await this.drainLocked(cr);
 		});
 	}
 
-	/** crew.report wrote a file: list it in the thread's next report. */
+	/** thread.report wrote a file: list it in the thread's next report. */
 	noteReportFile(threadId: string, path: string): void {
 		const r = this.runners.get(threadId);
 		if (!r) return;
@@ -1940,7 +1939,7 @@ export class Supervisor {
 		files.push(`[${title.replace(/[[\]]/g, "")}](${link}) (v${version})`);
 	}
 
-	/** crew.ask: the thread waits on its captain. */
+	/** thread.ask: the thread waits on its agent. */
 	async ask(threadId: string, question: string): Promise<Thread> {
 		const r = this.runner(threadId);
 		if (r.run) {
@@ -1953,7 +1952,7 @@ export class Supervisor {
 				return this.updateThread(threadId, { needs: question });
 			}
 			const thread = this.updateThread(threadId, { state: "needs_input", needs: question });
-			this.addReport(thread.captainId, {
+			this.addReport(thread.agentId, {
 				threadId: thread.id,
 				name: thread.name,
 				state: "needs_input",
@@ -1992,16 +1991,16 @@ export class Supervisor {
 	}
 
 	/**
-	 * A captain's prompt cache lives `pi.cacheRetention.captain` (1 hour by default) and helmd stops
-	 * its idle Pi process after minutes, so the timer lives here, not in the child: once the captain
-	 * has been idle `compaction.captain.idleCompactMinutes` (default 50) its cache is about to expire,
+	 * An agent's prompt cache lives `pi.cacheRetention.agent` (1 hour by default) and helmd stops
+	 * its idle Pi process after minutes, so the timer lives here, not in the child: once the agent
+	 * has been idle `compaction.agent.idleCompactMinutes` (default 50) its cache is about to expire,
 	 * and `idleCompact` shrinks the session so the next wake writes a small context to the cache.
 	 */
 	private armIdleCompact(r: ThreadRunner): void {
 		if (r.idleCompactTimer || r.idleCompactHandled) return;
 		const thread = this.ctx.store.getThread(r.id);
-		if (thread?.role !== "captain") return;
-		const s = compactionSettings(this.ctx.config(), "captain");
+		if (thread?.role !== "agent") return;
+		const s = compactionSettings(this.ctx.config(), "agent");
 		if (!s.enabled || !(s.idleCompactMinutes > 0)) return;
 		r.idleCompactTimer = this.clock.setTimeout(() => {
 			r.idleCompactTimer = undefined;
@@ -2016,7 +2015,7 @@ export class Supervisor {
 	}
 
 	/**
-	 * Compact an idle captain's session (under its lock, so no run starts meanwhile; a message that
+	 * Compact an idle agent's session (under its lock, so no run starts meanwhile; a message that
 	 * arrives waits for the lock). Starts the child if it was stopped, asks Pi to `compact` (the
 	 * extension's `session_before_compact` hook applies the held background summary, or Pi writes
 	 * one), and stops the child again when it had to be started. Skips below
@@ -2026,8 +2025,8 @@ export class Supervisor {
 		r.idleCompactHandled = true;
 		if (this.closing || this.draining !== "off" || r.run || r.retired || this.runners.get(r.id) !== r) return;
 		const thread = this.ctx.store.getThread(r.id);
-		if (thread?.role !== "captain" || thread.state === "archived" || thread.heldBy) return;
-		const s = compactionSettings(this.ctx.config(), "captain");
+		if (thread?.role !== "agent" || thread.state === "archived" || thread.heldBy) return;
+		const s = compactionSettings(this.ctx.config(), "agent");
 		if (!s.enabled || !(s.idleCompactMinutes > 0)) return;
 		const startedHere = r.child?.status !== "ready";
 		let child: PiChild;
@@ -2131,12 +2130,12 @@ export class Supervisor {
 	// ------------------------------------------------------------ restart recovery
 
 	/**
-	 * After helmd started (`daemon.started`): tell captains about crew threads that were
-	 * interrupted, wake interrupted captains, and deliver every message that waited on disk.
+	 * After helmd started (`daemon.started`): tell agents about crew threads that were
+	 * interrupted, wake interrupted agents, and deliver every message that waited on disk.
 	 */
 	recover(interrupted: string[]): void {
-		for (const captain of this.ctx.store.listCaptains({ includeArchived: true })) {
-			for (const threadId of listPending(this.ctx.store, captain.id)) {
+		for (const agent of this.ctx.store.listAgents({ includeArchived: true })) {
+			for (const threadId of listPending(this.ctx.store, agent.id)) {
 				if (!this.ctx.store.getThread(threadId)) continue;
 				const r = this.runner(threadId);
 				// Messages that were inside a Pi process when helmd stopped go out again.
@@ -2152,7 +2151,7 @@ export class Supervisor {
 		for (const thread of this.ctx.store.listThreads()) {
 			if (thread.heldBy) this.holderGone(thread.id, thread.heldBy);
 		}
-		// Threads a draining restart paused resume with a note; their captains are not told.
+		// Threads a draining restart paused resume with a note; their agents are not told.
 		this.resumePaused(RESUME_AFTER_RESTART_NOTE);
 		// Threads that waited for the network keep waiting (their resume note is in the inbox); the
 		// new helmd assumes it is online, so they resume now, and wait again if it is not.
@@ -2165,20 +2164,20 @@ export class Supervisor {
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread) continue;
-			if (thread.role === "crew") {
-				this.addReport(thread.captainId, {
+			if (thread.role === "thread") {
+				this.addReport(thread.agentId, {
 					threadId: thread.id,
 					name: thread.name,
 					state: "interrupted",
 					text: "",
-					note: INTERRUPTED_CREW_NOTE,
+					note: INTERRUPTED_THREAD_NOTE,
 					time: new Date(this.clock.now()).toISOString(),
 				});
 			} else {
 				const r = this.runner(threadId);
 				const wakes = r.pending.restartWakes ?? 0;
 				if (wakes >= MAX_RESTART_WAKES) {
-					// helmd keeps dying while this captain runs: do not pay for another run on our own.
+					// helmd keeps dying while this agent runs: do not pay for another run on our own.
 					const error = `helmd restarted ${wakes + 1} times in a row while this captain's turn was running, so helm did not wake it again. Send it a message to continue.`;
 					this.log.warn(`${threadId}: restart-wake limit reached; not waking the captain`);
 					this.updateThread(threadId, { state: "error", error });
@@ -2188,7 +2187,7 @@ export class Supervisor {
 				}
 				r.pending.restartWakes = wakes + 1;
 				r.pending.inbox.push({
-					text: INTERRUPTED_CAPTAIN_NOTE,
+					text: INTERRUPTED_AGENT_NOTE,
 					mode: "queue",
 					source: "system",
 					time: new Date(this.clock.now()).toISOString(),

@@ -3,7 +3,7 @@
  * after each swap, the number of swaps and a prompt-cache cost estimate. Dev tool, not a test.
  *
  *   node test/compaction/replay.ts [--start 110000 --swap 140000 --keep 15000 --min-growth 40000] [--latency 1] \
- *     ~/.helm/agents/<captain>/sessions/<thread>.jsonl...
+ *     ~/.helm/agents/<agent>/sessions/<thread>.jsonl...
  *
  * The session's messages are taken in file order (the full history: Pi appends compactions, it does
  * not delete). Boundaries: a `turn_end` before every assistant message that follows a tool result,
@@ -143,7 +143,7 @@ async function replay(file: string) {
 		swaps.push({ before, after: tokens() });
 	}
 	const c = new CompactionController({
-		role: "crew",
+		role: "thread",
 		settings: async () => settings,
 		appendEntry: (customType: string, data: unknown) => {
 			custom.push({ type: "custom", id: `x${++seq}`, customType, data } as never);

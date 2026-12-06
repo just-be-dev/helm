@@ -139,7 +139,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		} catch (error) {
 			log.warn(`profiles: moving the old charters directory failed: ${(error as Error).message}`);
 		}
-		// captains/ → agents/ (docs/design/agents-rename.md, section 4). A failure stops the start:
+		// agents/ → agents/ (docs/design/agents-rename.md, section 4). A failure stops the start:
 		// the marker lets the next start resume, and guessing on a half-moved home could lose state.
 		const migrated = migrateAgents(paths.home, { log: (line) => log.info(line) });
 		if (migrated.ran.length > 0) log.info(`agents rename: done (${migrated.ran.join(", ")})`);
@@ -240,7 +240,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 					network.dispose();
 					if (shutdownOptions.restart) restartRequested = true;
 					// Stopped on purpose: connected Dispatch instances must not start helmd again on their own (that
-					// would wake every interrupted captain right after `helm daemon stop`). A crash leaves
+					// would wake every interrupted agent right after `helm daemon stop`). A crash leaves
 					// no marker, so clients still bring helmd back after one. A restart leaves none
 					// either: the successor starts at once, and should it fail, clients start helmd.
 					if (!shutdownOptions.restart) {
@@ -292,7 +292,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		for (const thread of interrupted) {
 			ctx.publish({
 				type: "thread.state",
-				captainId: thread.captainId,
+				agentId: thread.agentId,
 				threadId: thread.id,
 				state: "interrupted",
 				prev: "running",
@@ -310,7 +310,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			...(resumed.length > 0 ? { resumed } : {}),
 		});
 		log.info(
-			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listCaptains().length} captains, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
+			`helmd ${info.version} listening on ${paths.socket} (pid ${process.pid}, ${store.listAgents().length} captains, ${interrupted.length} interrupted${resumed.length > 0 ? `, ${resumed.length} resumed after a draining restart` : ""})`,
 		);
 		lifecycle.restoreSchedule();
 

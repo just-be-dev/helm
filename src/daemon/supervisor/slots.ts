@@ -3,15 +3,15 @@
  * decides to start a run (including starting the Pi process) until that run settles or the
  * process dies. Messages queued into a run that is already going need no slot.
  *
- * Fairness when slots free up: captain threads first (they answer the user and read reports),
- * then the waiter whose captain has the fewest slots in use, then the one waiting longest.
+ * Fairness when slots free up: agent threads first (they answer the user and read reports),
+ * then the waiter whose agent has the fewest slots in use, then the one waiting longest.
  * Acquisition is synchronous, so two requests racing for the last slot cannot both win.
  */
 
 export interface SlotWaiter {
 	threadId: string;
-	captainId: string;
-	role: "captain" | "crew";
+	agentId: string;
+	role: "agent" | "thread";
 	/** ms since epoch when it started waiting. */
 	since: number;
 	/** Called once when the slot is granted; the waiter then owns it. */
@@ -19,7 +19,7 @@ export interface SlotWaiter {
 }
 
 export class SlotPool {
-	private readonly holders = new Map<string, string>(); // threadId → captainId
+	private readonly holders = new Map<string, string>(); // threadId → agentId
 	private waiters: SlotWaiter[] = [];
 	private readonly limit: () => number;
 
@@ -49,10 +49,10 @@ export class SlotPool {
 	}
 
 	/** Take a slot now if one is free and nobody is waiting for it. Idempotent for a holder. */
-	tryAcquire(threadId: string, captainId: string): boolean {
+	tryAcquire(threadId: string, agentId: string): boolean {
 		if (this.holders.has(threadId)) return true;
 		if (this.waiters.length > 0 || this.holders.size >= this.capacity()) return false;
-		this.holders.set(threadId, captainId);
+		this.holders.set(threadId, agentId);
 		return true;
 	}
 
@@ -61,9 +61,9 @@ export class SlotPool {
 	 * refused) and for an interrupt that keeps its thread's slot. The pool is over its limit until
 	 * the run ends; nobody else is granted a slot meanwhile.
 	 */
-	forceHold(threadId: string, captainId: string): void {
+	forceHold(threadId: string, agentId: string): void {
 		this.waiters = this.waiters.filter((w) => w.threadId !== threadId);
-		this.holders.set(threadId, captainId);
+		this.holders.set(threadId, agentId);
 	}
 
 	/** Wait for a slot. A thread waits at most once; a second call is ignored. */
@@ -90,7 +90,7 @@ export class SlotPool {
 		while (this.waiters.length > 0 && this.holders.size < this.capacity()) {
 			const next = this.pickNext();
 			this.waiters = this.waiters.filter((w) => w !== next);
-			this.holders.set(next.threadId, next.captainId);
+			this.holders.set(next.threadId, next.agentId);
 			try {
 				next.grant();
 			} catch {
@@ -101,11 +101,11 @@ export class SlotPool {
 
 	private pickNext(): SlotWaiter {
 		const usedBy = new Map<string, number>();
-		for (const captainId of this.holders.values()) usedBy.set(captainId, (usedBy.get(captainId) ?? 0) + 1);
+		for (const agentId of this.holders.values()) usedBy.set(agentId, (usedBy.get(agentId) ?? 0) + 1);
 		const sorted = [...this.waiters].sort((a, b) => {
-			const role = Number(b.role === "captain") - Number(a.role === "captain");
+			const role = Number(b.role === "agent") - Number(a.role === "agent");
 			if (role !== 0) return role;
-			const used = (usedBy.get(a.captainId) ?? 0) - (usedBy.get(b.captainId) ?? 0);
+			const used = (usedBy.get(a.agentId) ?? 0) - (usedBy.get(b.agentId) ?? 0);
 			if (used !== 0) return used;
 			return a.since - b.since;
 		});

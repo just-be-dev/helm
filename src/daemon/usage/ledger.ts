@@ -2,11 +2,11 @@
  * The usage ledger, `$HELM_HOME/usage.jsonl`: durable spend rows, written only by helmd.
  *
  * Sources are JSONL files helmd reads from where it last stopped: every thread's Pi session
- * (`captains/<id>/sessions/<thread>.jsonl`), the recent-work summary calls
- * (`captains/<id>/work/sessions/*.jsonl`, role `summary`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
+ * (`agents/<id>/sessions/<thread>.jsonl`), the recent-work summary calls
+ * (`agents/<id>/work/sessions/*.jsonl`, role `summary`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
- *     {"src":"captains/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
+ *     {"src":"agents/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
  *      "c":"board","t":"board-3","r":"crew","rows":[["2026-11-25T17","anthropic/claude-opus-5-5","turn",3,in,out,cacheRead,cacheWrite,usd,"subscription"]]}
  *
  * `to` is the byte offset read up to (whole lines only); the newest line per source is its
@@ -31,7 +31,7 @@ import { USAGE_BILLING, type UsageBilling } from "../../protocol/usage.ts";
 import { isNotFound, writeFileAtomic } from "../../store/fs.ts";
 import { LegacyIds } from "../../store/migrate-agents.ts";
 import type { HelmPaths } from "../../store/paths.ts";
-import { isCaptainThreadId } from "../../store/store.ts";
+import { isAgentThreadId } from "../../store/store.ts";
 import { archivePath } from "../../store/rotate.ts";
 import {
 	parseLines,
@@ -51,7 +51,7 @@ export const LEDGER_COMPACT_BYTES = 4 * 1024 * 1024;
 /** Who a source's usage belongs to. */
 export interface SourceOwner {
 	role: SessionRole;
-	captainId?: string;
+	agentId?: string;
 	threadId?: string;
 }
 
@@ -157,13 +157,13 @@ function listJsonl(dir: string): string[] {
 }
 
 export interface LedgerOptions {
-	/** Role of a thread id (captain or crew), from the store. Default: `-agent` (or `-captain`) suffix → captain. */
-	threadRole?: (captainId: string, threadId: string) => "captain" | "crew" | undefined;
+	/** Role of a thread id (agent or crew), from the store. Default: `-agent` (or `-agent`) suffix → agent. */
+	threadRole?: (agentId: string, threadId: string) => "agent" | "thread" | undefined;
 	/**
-	 * Billing mode of a call of `model` by a source of `captainId` (none: Dispatch, the router):
+	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router):
 	 * tags new rows, and rows recorded before the tag when they are read. Default: untagged.
 	 */
-	billing?: (captainId: string | undefined, model: string) => UsageBilling;
+	billing?: (agentId: string | undefined, model: string) => UsageBilling;
 	compactBytes?: number;
 	log?: (message: string) => void;
 }
@@ -193,10 +193,10 @@ export class UsageLedger {
 	*rows(): Generator<OwnedRow> {
 		for (const s of this.sources.values()) {
 			const owner: SourceOwner = { role: s.role };
-			if (s.captainId !== undefined) owner.captainId = s.captainId;
+			if (s.agentId !== undefined) owner.agentId = s.agentId;
 			if (s.threadId !== undefined) owner.threadId = s.threadId;
 			for (const row of s.rows.rows()) {
-				const billing = row.billing ?? this.options.billing?.(s.captainId, row.model);
+				const billing = row.billing ?? this.options.billing?.(s.agentId, row.model);
 				yield billing === undefined ? { ...row, ...owner } : { ...row, ...owner, billing };
 			}
 		}
@@ -218,9 +218,9 @@ export class UsageLedger {
 
 	private apply(line: LedgerLine): void {
 		if (!line || typeof line.src !== "string" || typeof line.to !== "number") return;
-		// Lines from before the agents rename: `captains/<id>/…` sources, `<id>-captain` threads. The
+		// Lines from before the agents rename: `agents/<id>/…` sources, `<id>-agent` threads. The
 		// files moved with their bytes intact, so the cursor carries over to the new path.
-		if (line.src.startsWith("captains/")) {
+		if (line.src.startsWith("agents/")) {
 			this.legacy ??= new LegacyIds(this.paths.home);
 			line.src = this.legacy.relativePath(line.src);
 			if (typeof line.t === "string") line.t = this.legacy.threadId(line.t);
@@ -228,9 +228,9 @@ export class UsageLedger {
 		let s = this.sources.get(line.src);
 		if (!s) {
 			// Lines written before Dispatch was renamed name its role "bridge".
-			const role = (line.r as string | undefined) === "bridge" ? "dispatch" : (line.r ?? "crew");
+			const role = (line.r as string | undefined) === "bridge" ? "dispatch" : (line.r ?? "thread");
 			s = { src: line.src, role, offset: 0, state: { seen: [] }, rows: new RowSet() };
-			if (typeof line.c === "string") s.captainId = line.c;
+			if (typeof line.c === "string") s.agentId = line.c;
 			if (typeof line.t === "string") s.threadId = line.t;
 			this.sources.set(line.src, s);
 		}
@@ -249,7 +249,7 @@ export class UsageLedger {
 		if (s.state.lastTime !== undefined) line.lt = s.state.lastTime;
 		if (s.state.lastModel !== undefined) line.lm = s.state.lastModel;
 		if (s.state.seen.length > 0) line.seen = s.state.seen;
-		if (s.captainId !== undefined) line.c = s.captainId;
+		if (s.agentId !== undefined) line.c = s.agentId;
 		if (s.threadId !== undefined) line.t = s.threadId;
 		return line;
 	}
@@ -273,22 +273,21 @@ export class UsageLedger {
 	/** The sources that exist now: thread sessions, summary calls, Dispatch sessions, the routing log. */
 	private discover(): Array<{ path: string; owner: SourceOwner; routing?: boolean }> {
 		const found: Array<{ path: string; owner: SourceOwner; routing?: boolean }> = [];
-		let captains: string[] = [];
+		let agents: string[] = [];
 		try {
-			captains = readdirSync(this.paths.captainsDir);
+			agents = readdirSync(this.paths.agentsDir);
 		} catch (error) {
 			if (!isNotFound(error)) throw error;
 		}
-		for (const captainId of captains) {
-			for (const path of listJsonl(join(this.paths.captainsDir, captainId, "sessions"))) {
+		for (const agentId of agents) {
+			for (const path of listJsonl(join(this.paths.agentsDir, agentId, "sessions"))) {
 				const threadId = path.slice(path.lastIndexOf("/") + 1, -".jsonl".length);
 				const role =
-					this.options.threadRole?.(captainId, threadId) ??
-					(isCaptainThreadId(threadId, captainId) ? "captain" : "crew");
-				found.push({ path, owner: { role, captainId, threadId } });
+					this.options.threadRole?.(agentId, threadId) ?? (isAgentThreadId(threadId, agentId) ? "agent" : "thread");
+				found.push({ path, owner: { role, agentId, threadId } });
 			}
-			for (const path of listJsonl(join(this.paths.captainsDir, captainId, "work", "sessions")))
-				found.push({ path, owner: { role: "summary", captainId } });
+			for (const path of listJsonl(join(this.paths.agentsDir, agentId, "work", "sessions")))
+				found.push({ path, owner: { role: "summary", agentId } });
 		}
 		for (const path of listJsonl(this.paths.dispatchSessions)) found.push({ path, owner: { role: "dispatch" } });
 		found.push({ path: this.paths.routing, owner: { role: "dispatch" }, routing: true });
@@ -347,7 +346,7 @@ export class UsageLedger {
 		s.offset = from + end;
 		if (this.options.billing) {
 			const tagged = new RowSet();
-			for (const row of rows.rows()) tagged.add({ ...row, billing: this.options.billing(s.captainId, row.model) });
+			for (const row of rows.rows()) tagged.add({ ...row, billing: this.options.billing(s.agentId, row.model) });
 			rows = tagged;
 		}
 		for (const row of rows.rows()) s.rows.add(row);

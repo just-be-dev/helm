@@ -40,8 +40,8 @@ export const UI_ENTRY = {
 } as const;
 
 export interface DigestViewData {
-	/** Captain id, or undefined for the global digest. */
-	captainId?: string;
+	/** Agent id, or undefined for the global digest. */
+	agentId?: string;
 	title: string;
 	markdown: string;
 	fetchedAt: string;
@@ -145,8 +145,8 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 	const images = Array.isArray(d?.images) && d.images.length > 0 ? describeImages(d.images) : "";
 	// Images alone are a message: no text to draw then.
 	const text = str(d?.text) || (images ? "" : fallback);
-	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
-	if (!captain) return fallbackText(text, opts.pad, s, "routed");
+	const agent = oneLine(str(d?.agentName)) || str(d?.agentId);
+	if (!agent) return fallbackText(text, opts.pad, s, "routed");
 	const how: string[] = [];
 	const split = d?.split && typeof d.split.index === "number" ? d.split : undefined;
 	if (split) how.push(`part ${split.index}/${split.count}`);
@@ -160,7 +160,7 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 	else if (d?.reroutedFrom) how.push(`rerouted from ${oneLine(d.reroutedFrom)}`);
 	if (d?.delivery && d.delivery !== "queue") how.push(d.delivery);
 	if (opts.expanded && d?.messageId) how.push(`id ${d.messageId}`);
-	const label = `${s.fg("muted", "→")} ${s.bold(s.fg("accent", captain))}${how.length ? s.fg("dim", `  ${how.join(" · ")}`) : ""}`;
+	const label = `${s.fg("muted", "→")} ${s.bold(s.fg("accent", agent))}${how.length ? s.fg("dim", `  ${how.join(" · ")}`) : ""}`;
 	if (split) {
 		// A split message: one routing line per part with the part's excerpt; the first item of a
 		// message the router split also draws the message itself, above its lines.
@@ -213,8 +213,8 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 export const renderReply: Renderer<HelmReplyDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
 	const text = str(d?.text) || fallback;
-	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
-	if (!captain) return fallbackText(text, opts.pad, s, "reply");
+	const agent = oneLine(str(d?.agentName)) || str(d?.agentId);
+	if (!agent) return fallbackText(text, opts.pad, s, "reply");
 	const tags: string[] = [];
 	if (d?.split && typeof d.split.index === "number")
 		tags.push(`part ${d.split.index}/${d.split.count} · ${d.split.replied} of ${d.split.count} replied`);
@@ -228,7 +228,7 @@ export const renderReply: Renderer<HelmReplyDetails> = (d, opts, theme, fallback
 	const container = new Container();
 	container.addChild(
 		new Text(
-			`${s.bold(s.fg("accent", captain))}${failed ? `  ${s.fg("error", "✗ incomplete: the run failed")}` : ""}${tags.length ? s.fg("dim", `  ${tags.join(" · ")}`) : ""}`,
+			`${s.bold(s.fg("accent", agent))}${failed ? `  ${s.fg("error", "✗ incomplete: the run failed")}` : ""}${tags.length ? s.fg("dim", `  ${tags.join(" · ")}`) : ""}`,
 			opts.pad,
 			0,
 		),
@@ -250,7 +250,7 @@ const CARD_LOOK = {
 export function needsCardLines(
 	model: NeedsCardModel,
 	d: Partial<HelmNeedsYouDetails>,
-	captain: string,
+	agent: string,
 	expanded: boolean,
 	s: Style,
 ): string[] {
@@ -267,7 +267,7 @@ export function needsCardLines(
 			item.state === "open" ? s.fg(item.fresh ? "warning" : "muted", "•") : s.fg(itemLook.tone, itemLook.icon);
 		const text = item.state === "open" ? item.text : s.fg(item.state === "answered" ? "muted" : "dim", item.text);
 		lines.push(`  ${bullet} ${text}${mark}${refs ? s.fg("dim", `  ${refs}`) : ""}`);
-		const status = itemStatusLine(item, captain);
+		const status = itemStatusLine(item, agent);
 		if (status) {
 			// The option in bold: "You chose **Merge** · waiting for Board".
 			const chosen = item.answer?.verb === "chose" ? item.answer.main : "";
@@ -283,9 +283,7 @@ export function needsCardLines(
 		}
 	}
 	if (open)
-		lines.push(
-			s.fg("dim", `  /needs or ${NEEDS_SHORTCUT} to answer here, or reply "@${str(d.captainId) || captain} …"`),
-		);
+		lines.push(s.fg("dim", `  /needs or ${NEEDS_SHORTCUT} to answer here, or reply "@${str(d.agentId) || agent} …"`));
 	return lines;
 }
 
@@ -295,26 +293,26 @@ export function needsCardLines(
  */
 class LiveNeedsCard implements Component {
 	private readonly d: Partial<HelmNeedsYouDetails>;
-	private readonly captain: string;
+	private readonly agent: string;
 	private readonly opts: RenderOptions;
 	private readonly s: Style;
 	private key = "";
 	private text: Text | undefined;
 
-	constructor(d: Partial<HelmNeedsYouDetails>, captain: string, opts: RenderOptions, s: Style) {
+	constructor(d: Partial<HelmNeedsYouDetails>, agent: string, opts: RenderOptions, s: Style) {
 		this.d = d;
-		this.captain = captain;
+		this.agent = agent;
 		this.opts = opts;
 		this.s = s;
 	}
 
 	lines(): string[] {
 		try {
-			const model = needsCardModel(this.d, this.captain, currentNeedsLookup());
-			return model ? needsCardLines(model, this.d, this.captain, this.opts.expanded, this.s) : [];
+			const model = needsCardModel(this.d, this.agent, currentNeedsLookup());
+			return model ? needsCardLines(model, this.d, this.agent, this.opts.expanded, this.s) : [];
 		} catch {
 			// Never break a frame on odd data: the snapshot as it was sent.
-			return [`${this.captain} needs you`];
+			return [`${this.agent} needs you`];
 		}
 	}
 
@@ -337,24 +335,24 @@ class LiveNeedsCard implements Component {
 
 export const renderNeedsYou: Renderer<HelmNeedsYouDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
-	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
-	if (!captain || !Array.isArray(d?.items)) return fallbackText(fallback, opts.pad, s, "needs you");
-	return new LiveNeedsCard(d, captain, opts, s);
+	const agent = oneLine(str(d?.agentName)) || str(d?.agentId);
+	if (!agent || !Array.isArray(d?.items)) return fallbackText(fallback, opts.pad, s, "needs you");
+	return new LiveNeedsCard(d, agent, opts, s);
 };
 
 /**
  * The user answered a needs-you item: the answer is shown inside the card (which updates), so
- * this is only a quiet one-line marker of when, pointing up at the card, so the captain's reply
+ * this is only a quiet one-line marker of when, pointing up at the card, so the agent's reply
  * that follows still reads in order. Expanded: the question and item id too.
  */
 export const renderAnswer: Renderer<HelmAnswerDetails> = (d, opts, theme, fallback) => {
 	const s = themeStyle(theme);
-	const captain = oneLine(str(d?.captainName)) || str(d?.captainId);
-	if (!captain) return fallbackText(fallback, opts.pad, s, "answer");
+	const agent = oneLine(str(d?.agentName)) || str(d?.agentId);
+	if (!agent) return fallbackText(fallback, opts.pad, s, "answer");
 	const where = str(d?.by) === "helm-app" ? " in the Helm app" : str(d?.by) === "helm-cli" ? " with helm answer" : "";
 	const words = answerWords({ option: str(d?.option), text: str(d?.text) });
 	const said = words ? `: ${answerPhrase(words).replace(/^you (chose|wrote) /u, "")}` : "";
-	const head = `${s.fg("success", "↩")} ${s.fg("muted", `You answered ${captain}${where}${said}`)}${s.fg("dim", "  ⚑ above")}`;
+	const head = `${s.fg("success", "↩")} ${s.fg("muted", `You answered ${agent}${where}${said}`)}${s.fg("dim", "  ⚑ above")}`;
 	if (!opts.expanded) return new Text(head, opts.pad, 0);
 	const question = oneLine(str(d?.itemText));
 	const tail = [question ? `"${question}"` : "", str(d?.itemId)].filter(Boolean).join(" · ");
@@ -384,7 +382,7 @@ export const renderNotice: Renderer<HelmNoticeDetails> = (d, opts, theme, fallba
 		return new Text(`${s.fg(lifecycle.tone, lifecycle.icon)} ${body}`, opts.pad, 0);
 	}
 	const look = NOTICE_LOOK[d?.level ?? "info"] ?? NOTICE_LOOK.info;
-	const refs = [d?.captainId, d?.threadId, d?.threadState].filter(Boolean).join(" · ");
+	const refs = [d?.agentId, d?.threadId, d?.threadState].filter(Boolean).join(" · ");
 	const body = d?.level === "info" || !d?.level ? s.fg("muted", text) : s.fg(look.tone, text);
 	return new Text(`${s.fg(look.tone, look.icon)} ${body}${refs ? s.fg("dim", `  ${refs}`) : ""}`, opts.pad, 0);
 };
@@ -397,7 +395,7 @@ export const renderDigestView: Renderer<DigestViewData> = (d, opts, theme, fallb
 	const container = new Container();
 	const when = stamp(d?.fetchedAt);
 	container.addChild(
-		new Text(s.fg("dim", `/digest${d?.captainId ? ` ${d.captainId}` : ""}${when ? ` · ${when}` : ""}`), opts.pad, 0),
+		new Text(s.fg("dim", `/digest${d?.agentId ? ` ${d.agentId}` : ""}${when ? ` · ${when}` : ""}`), opts.pad, 0),
 	);
 	container.addChild(markdown(md || "_No digest._", opts.pad, theme));
 	return container;

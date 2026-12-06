@@ -10,14 +10,14 @@ function shortTime(iso: string): string {
 	return iso ? iso.slice(0, 16).replace("T", " ") : "?";
 }
 
-export function formatSearch(result: HistorySearchResult, options: { showCaptain?: boolean } = {}): string {
+export function formatSearch(result: HistorySearchResult, options: { showAgent?: boolean } = {}): string {
 	const lines: string[] = [];
 	if (result.rewrittenQuery) lines.push(`(query searched as ${result.rewrittenQuery})`);
 	if (result.hits.length === 0) {
 		lines.push("No matches. Try other words, fewer words, a prefix (compact*), or a wider since/kind.");
 	}
 	for (const hit of result.hits) {
-		const who = options.showCaptain ? `${hit.captainId}/` : "";
+		const who = options.showAgent ? `${hit.agentId}/` : "";
 		const name = hit.threadName ? ` "${hit.threadName}"` : "";
 		const kind = hit.tool ? `${hit.kind}(${hit.tool}${hit.isError ? ", error" : ""})` : hit.kind;
 		lines.push(`${hit.ref}  ${shortTime(hit.time)}  ${who}${hit.threadId}${name}  ${kind}\n    ${hit.snippet}`);
@@ -53,7 +53,7 @@ function itemText(item: TranscriptItem): string {
 
 export function formatRead(result: HistoryReadResult): string {
 	const name = result.threadName ? ` "${result.threadName}"` : "";
-	const lines = [`${result.captainId}/${result.threadId}${name}`];
+	const lines = [`${result.agentId}/${result.threadId}${name}`];
 	if (result.moreBefore && result.firstRef)
 		lines.push(`(earlier entries: history_read ${result.firstRef} with before)`);
 	for (const item of result.items) {

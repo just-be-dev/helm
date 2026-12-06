@@ -10,14 +10,91 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `AllowedCrewModel`.
+/// `Agent`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct AllowedCrewModel {
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub alias: Option<String>,
+    pub former_aliases: Vec<String>,
+    pub purpose: String,
+    pub project_dir: Option<String>,
+    pub model: ModelRef,
+    pub thinking: Option<String>,
+    pub thread_models: ThreadModelPolicy,
+    pub thread_allowed: Vec<ThreadModelChoice>,
+    pub limits: Option<AgentLimits>,
+    pub profile: Option<String>,
+    pub profile_choice: Option<ProfileChoice>,
+    pub thread_id: String,
+    pub state: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+}
+
+/// `AgentDigest`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentDigest {
+    pub agent_id: String,
+    pub name: String,
+    pub alias: Option<String>,
+    pub state: String,
+    pub digest: Digest,
+    pub running: u32,
+    pub needs_input: u32,
+    pub agent_thread_state: String,
+    pub agent_waiting_for_network: bool,
+    pub task_counts: BTreeMap<String, u32>,
+}
+
+/// `AgentGetResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentGetResult {
+    pub agent: Agent,
+    pub thread: Thread,
+    pub digest: Digest,
+    pub thread_counts: ThreadCounts,
+    pub work_threads: Vec<Thread>,
+    pub drive_path: String,
+    pub thread_choices: Vec<AllowedThreadModel>,
+}
+
+/// `AgentInfo`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentInfo {
+    pub agent: Agent,
+    pub thread: Thread,
+    pub digest: Digest,
+    pub thread_counts: ThreadCounts,
+}
+
+/// `AgentLimits`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentLimits {
+    pub max_threads: Option<f64>,
+}
+
+/// `AgentListResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentListResult {
+    pub agents: Vec<AgentInfo>,
+}
+
+/// `AllowedThreadModel`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AllowedThreadModel {
     pub model: ModelRef,
     pub max_thinking: Option<String>,
     pub good_for: Option<String>,
-    pub price: Option<CrewModelPrice>,
+    pub price: Option<ThreadModelPrice>,
     pub kinds: Vec<String>,
 }
 
@@ -26,7 +103,7 @@ pub struct AllowedCrewModel {
 #[serde(rename_all = "camelCase", default)]
 pub struct Artifact {
     pub id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub thread_id: String,
     pub title: String,
     pub kind: String,
@@ -111,7 +188,7 @@ pub struct ArtifactCommentsResult {
 #[serde(rename_all = "camelCase", default)]
 pub struct ArtifactCommentTarget {
     pub thread_id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub fallback_from: Option<String>,
 }
 
@@ -227,83 +304,6 @@ pub struct AvailableModel {
     pub context_window: Option<f64>,
 }
 
-/// `Captain`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Captain {
-    pub id: String,
-    pub name: String,
-    pub alias: Option<String>,
-    pub former_aliases: Vec<String>,
-    pub purpose: String,
-    pub project_dir: Option<String>,
-    pub model: ModelRef,
-    pub thinking: Option<String>,
-    pub crew_models: CrewModelPolicy,
-    pub crew_allowed: Vec<CrewModelChoice>,
-    pub limits: Option<CaptainLimits>,
-    pub profile: Option<String>,
-    pub profile_choice: Option<ProfileChoice>,
-    pub thread_id: String,
-    pub state: String,
-    pub created_at: String,
-    pub updated_at: String,
-    pub archived_at: Option<String>,
-}
-
-/// `CaptainDigest`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CaptainDigest {
-    pub captain_id: String,
-    pub name: String,
-    pub alias: Option<String>,
-    pub state: String,
-    pub digest: Digest,
-    pub running: u32,
-    pub needs_input: u32,
-    pub captain_thread_state: String,
-    pub captain_waiting_for_network: bool,
-    pub task_counts: BTreeMap<String, u32>,
-}
-
-/// `CaptainGetResult`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CaptainGetResult {
-    pub captain: Captain,
-    pub thread: Thread,
-    pub digest: Digest,
-    pub crew: CrewCounts,
-    pub crew_threads: Vec<Thread>,
-    pub drive_path: String,
-    pub crew_choices: Vec<AllowedCrewModel>,
-}
-
-/// `CaptainInfo`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CaptainInfo {
-    pub captain: Captain,
-    pub thread: Thread,
-    pub digest: Digest,
-    pub crew: CrewCounts,
-}
-
-/// `CaptainLimits`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CaptainLimits {
-    pub max_crew: Option<f64>,
-}
-
-/// `CaptainListResult`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CaptainListResult {
-    pub captains: Vec<CaptainInfo>,
-}
-
 /// `ClassifierCandidateStatus`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -359,7 +359,7 @@ pub struct CommandRun {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Counts {
-    pub captains: u32,
+    pub agents: u32,
     pub threads: u32,
     pub running: u32,
     pub needs_input: u32,
@@ -379,44 +379,6 @@ pub struct CredentialStatus {
     pub value: Option<String>,
     pub environment: bool,
     pub stored_kind: Option<String>,
-}
-
-/// `CaptainGetResult.crew`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CrewCounts {
-    pub total: u32,
-    pub running: u32,
-    pub needs_input: u32,
-}
-
-/// `CrewModelChoice`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CrewModelChoice {
-    pub model: ModelRef,
-    pub max_thinking: Option<String>,
-    pub good_for: Option<String>,
-    pub price: Option<CrewModelPrice>,
-}
-
-/// `CrewModelPolicy`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CrewModelPolicy {
-    pub coding: ModelRef,
-    pub simple: ModelRef,
-    pub trivial: ModelRef,
-}
-
-/// `CrewModelPrice`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CrewModelPrice {
-    pub input: f64,
-    pub output: f64,
-    pub cache_read: Option<f64>,
-    pub cache_write: Option<f64>,
 }
 
 /// `DaemonInfo`.
@@ -706,7 +668,7 @@ pub struct NeedsYouOption {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NeedsYouRecord {
-    pub captain_id: String,
+    pub agent_id: String,
     pub item_id: String,
     pub text: String,
     pub outcome: String,
@@ -802,7 +764,7 @@ pub struct ProfileInfo {
     pub builtin: bool,
     pub agent_dir: String,
     pub credentials: Vec<ProfileCredentialStatus>,
-    pub captains: Vec<String>,
+    pub agents: Vec<String>,
 }
 
 /// `ProfileListResult`.
@@ -845,7 +807,7 @@ pub struct StatusResult {
     pub oldest_seq: Option<u64>,
     pub counts: Counts,
     pub usage: ThreadUsage,
-    pub captains: Vec<CaptainDigest>,
+    pub agents: Vec<AgentDigest>,
 }
 
 /// `SubscriptionLimits`.
@@ -879,7 +841,7 @@ pub struct SubscriptionWindow {
 #[serde(rename_all = "camelCase", default)]
 pub struct Task {
     pub id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub title: String,
     pub brief: String,
     pub status: String,
@@ -945,7 +907,7 @@ pub struct TaskThreadInfo {
 #[serde(rename_all = "camelCase", default)]
 pub struct Thread {
     pub id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub role: String,
     pub name: String,
     pub task: Option<String>,
@@ -970,6 +932,44 @@ pub struct Thread {
     pub updated_at: String,
     pub last_turn_at: Option<String>,
     pub archived_at: Option<String>,
+}
+
+/// `AgentGetResult.threadCounts`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadCounts {
+    pub total: u32,
+    pub running: u32,
+    pub needs_input: u32,
+}
+
+/// `ThreadModelChoice`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadModelChoice {
+    pub model: ModelRef,
+    pub max_thinking: Option<String>,
+    pub good_for: Option<String>,
+    pub price: Option<ThreadModelPrice>,
+}
+
+/// `ThreadModelPolicy`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadModelPolicy {
+    pub coding: ModelRef,
+    pub simple: ModelRef,
+    pub trivial: ModelRef,
+}
+
+/// `ThreadModelPrice`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadModelPrice {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: Option<f64>,
+    pub cache_write: Option<f64>,
 }
 
 /// `ThreadReadResult`.
@@ -1046,22 +1046,22 @@ pub struct TranscriptUsage {
     pub cost_usd: f64,
 }
 
+/// `UsageByAgent`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UsageByAgent {
+    pub agent_id: String,
+    pub name: Option<String>,
+    pub archived: bool,
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
 /// `UsageByBilling`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageByBilling {
     pub billing: String,
-    #[serde(flatten)]
-    pub totals: UsageTotals,
-}
-
-/// `UsageByCaptain`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct UsageByCaptain {
-    pub captain_id: String,
-    pub name: Option<String>,
-    pub archived: bool,
     #[serde(flatten)]
     pub totals: UsageTotals,
 }
@@ -1099,7 +1099,7 @@ pub struct UsageByRole {
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageByThread {
     pub thread_id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub role: String,
     pub name: Option<String>,
     pub kind: Option<String>,
@@ -1130,7 +1130,7 @@ pub struct UsageSummaryResult {
     pub by_billing: Vec<UsageByBilling>,
     pub by_role: Vec<UsageByRole>,
     pub by_model: Vec<UsageByModel>,
-    pub by_captain: Vec<UsageByCaptain>,
+    pub by_agent: Vec<UsageByAgent>,
     pub by_profile: Vec<UsageByProfile>,
     pub by_thread: Vec<UsageByThread>,
     pub thread_count: u64,
@@ -1234,7 +1234,7 @@ pub struct WorkSources {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkSummary {
-    pub captain_id: String,
+    pub agent_id: String,
     pub recap: Option<String>,
     pub entries: Vec<WorkEntry>,
     pub earlier: String,

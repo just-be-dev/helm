@@ -23,7 +23,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
-use crate::protocol::{CaptainDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details};
+use crate::protocol::{AgentDigest, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details};
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view;
@@ -63,7 +63,7 @@ impl FeedState {
 
 // ---------------------------------------------------------------- the projection
 
-/// One conversation: your message (absent when a captain or Dispatch spoke first), where it went,
+/// One conversation: your message (absent when an agent or Dispatch spoke first), where it went,
 /// and what came back.
 #[derive(Debug)]
 pub struct Talk<'a> {
@@ -106,40 +106,40 @@ impl Talk<'_> {
         }
     }
 
-    /// Captains it went to that have not replied yet.
+    /// Agents it went to that have not replied yet.
     pub fn waiting(&self) -> Vec<(&str, &str)> {
         let mut out: Vec<(&str, &str)> = Vec::new();
         for r in &self.routes {
-            let replied = self.replies.iter().any(|(_, d)| d.captain_id == r.captain_id);
-            if !replied && !r.captain_id.is_empty() && !out.iter().any(|(id, _)| *id == r.captain_id) {
-                out.push((r.captain_id.as_str(), r.captain_name.as_str()));
+            let replied = self.replies.iter().any(|(_, d)| d.agent_id == r.agent_id);
+            if !replied && !r.agent_id.is_empty() && !out.iter().any(|(id, _)| *id == r.agent_id) {
+                out.push((r.agent_id.as_str(), r.agent_name.as_str()));
             }
         }
         out
     }
 
-    /// Whether it talked with this captain (addressed it, or the captain replied).
-    fn involves(&self, captain_id: &str) -> bool {
-        self.routes.iter().any(|r| r.captain_id == captain_id) || self.replies.iter().any(|(_, d)| d.captain_id == captain_id)
+    /// Whether it talked with this agent (addressed it, or the agent replied).
+    fn involves(&self, agent_id: &str) -> bool {
+        self.routes.iter().any(|r| r.agent_id == agent_id) || self.replies.iter().any(|(_, d)| d.agent_id == agent_id)
     }
 
     fn add_thread(&mut self, id: &str) {
-        if is_crew_thread(id) && !self.threads.iter().any(|t| t == id) {
+        if is_work_thread(id) && !self.threads.iter().any(|t| t == id) {
             self.threads.push(id.to_string());
         }
     }
 
-    /// Its reply has come and nothing went wrong: no captain still to answer, no failed run.
+    /// Its reply has come and nothing went wrong: no agent still to answer, no failed run.
     pub fn finished(&self) -> bool {
         let answered = !self.replies.is_empty() || self.helm_said().next().is_some();
         answered && self.waiting().is_empty() && !self.failed() && self.pending().is_none()
     }
 
-    /// A captain deferred its answer to crew (an open question) and the answer has not come yet:
+    /// An agent deferred its answer to crew (an open question) and the answer has not come yet:
     /// the reply that deferred.
     pub fn pending(&self) -> Option<&ReplyDetails> {
         let (_, open) = self.replies.iter().rev().find(|(_, d)| d.question.as_ref().is_some_and(|q| !q.answered()))?;
-        let answered = self.replies.iter().any(|(_, d)| d.captain_id == open.captain_id && d.question.as_ref().is_some_and(|q| q.answered()));
+        let answered = self.replies.iter().any(|(_, d)| d.agent_id == open.agent_id && d.question.as_ref().is_some_and(|q| q.answered()));
         if answered { None } else { Some(open) }
     }
 
@@ -148,7 +148,7 @@ impl Talk<'_> {
         d.question.as_ref().is_some_and(|q| q.answered())
     }
 
-    /// A captain's run failed, or the Dispatch model did (not a lost network).
+    /// An agent's run failed, or the Dispatch model did (not a lost network).
     pub fn failed(&self) -> bool {
         self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network)
     }
@@ -164,7 +164,7 @@ impl Talk<'_> {
 pub enum LinesKind {
     /// Crew threads that failed (`helm-notice` with `lifecycle`; started, finished and asking
     /// lines are the transcript's).
-    Crew,
+    Thread,
     /// Helm's own notes that warn: helmd and Dispatch notices with level warning or error.
     Notes,
 }
@@ -212,7 +212,7 @@ impl Item<'_> {
     }
 }
 
-type Live<'a> = Option<(&'a [CaptainDigest], &'a needs::History)>;
+type Live<'a> = Option<(&'a [AgentDigest], &'a needs::History)>;
 
 /// The timeline (`App::timeline`, oldest first) as feed items, oldest first by latest activity.
 pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
@@ -357,14 +357,14 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
             let d: NoticeDetails = details(item).unwrap_or_default();
             let text = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
             if d.lifecycle.is_some()
-                && let (Some(captain), Some(thread)) = (d.captain_id.as_deref(), d.thread_id.as_deref())
+                && let (Some(agent), Some(thread)) = (d.agent_id.as_deref(), d.thread_id.as_deref())
             {
-                attach_thread(out, captain, thread);
+                attach_thread(out, agent, thread);
             }
             if !shows_note(&d.level, d.lifecycle.as_deref()) {
                 return;
             }
-            let kind = if d.lifecycle.is_some() { LinesKind::Crew } else { LinesKind::Notes };
+            let kind = if d.lifecycle.is_some() { LinesKind::Thread } else { LinesKind::Notes };
             out.push(line_item(
                 kind,
                 Line { key: item.entry_id.clone(), text, level: d.level, lifecycle: d.lifecycle, thread_id: d.thread_id, time: time.into() },
@@ -382,9 +382,9 @@ fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
     let target = out.iter().rposition(|i| match i {
         Item::Talk(t) => match d.in_reply_to.as_ref().or(answers.as_ref()) {
             Some(id) => t.message_ids.contains(id),
-            // An older session without `inReplyTo`: the latest message to this captain it has
+            // An older session without `inReplyTo`: the latest message to this agent it has
             // not answered yet.
-            None => !d.catch_up && t.waiting().iter().any(|(c, _)| *c == d.captain_id),
+            None => !d.catch_up && t.waiting().iter().any(|(c, _)| *c == d.agent_id),
         },
         _ => false,
     });
@@ -398,22 +398,22 @@ fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
     let Item::Talk(t) = &mut out[at] else { return };
     t.touch(time);
     let md = if d.text.is_empty() { item.text.as_str() } else { d.text.as_str() };
-    for id in mentioned_threads(md, &d.captain_id) {
+    for id in mentioned_threads(md, &d.agent_id) {
         t.add_thread(&id);
     }
     t.replies.push((item, d));
 }
 
 /// A crew lifecycle notice names its thread: the thread belongs to the latest talk with its
-/// captain at the time, unless an earlier talk already has it (a thread that started for one
+/// agent at the time, unless an earlier talk already has it (a thread that started for one
 /// request and finished after the next one began stays with the first).
-fn attach_thread(out: &mut [Item<'_>], captain_id: &str, thread_id: &str) {
+fn attach_thread(out: &mut [Item<'_>], agent_id: &str, thread_id: &str) {
     let known = out.iter().any(|i| matches!(i, Item::Talk(t) if t.threads.iter().any(|x| x == thread_id)));
     if known {
         return;
     }
     let found = out.iter_mut().rev().find_map(|i| match i {
-        Item::Talk(t) if t.involves(captain_id) => Some(t),
+        Item::Talk(t) if t.involves(agent_id) => Some(t),
         _ => None,
     });
     if let Some(t) = found {
@@ -421,30 +421,30 @@ fn attach_thread(out: &mut [Item<'_>], captain_id: &str, thread_id: &str) {
     }
 }
 
-/// A crew thread's id (`<captain>-<n>`), not a captain's own thread (`<captain>-agent`, or
-/// `<captain>-captain` in data from before the agents rename).
-pub fn is_crew_thread(id: &str) -> bool {
+/// A crew thread's id (`<agent>-<n>`), not an agent's own thread (`<agent>-agent`, or
+/// `<agent>-captain` in data from before the agents rename).
+pub fn is_work_thread(id: &str) -> bool {
     !id.is_empty() && !id.ends_with("-agent") && !id.ends_with("-captain")
 }
 
-/// The id of a captain's own thread.
-pub fn own_thread_id(captain_id: &str) -> String {
-    format!("{captain_id}-agent")
+/// The id of an agent's own thread.
+pub fn own_thread_id(agent_id: &str) -> String {
+    format!("{agent_id}-agent")
 }
 
-/// Whether `id` is the captain's own thread, in either spelling (old events keep `-captain`).
-pub fn is_own_thread(id: &str, captain_id: &str) -> bool {
-    id.strip_prefix(captain_id).is_some_and(|rest| rest == "-agent" || rest == "-captain")
+/// Whether `id` is the agent's own thread, in either spelling (old events keep `-captain`).
+pub fn is_own_thread(id: &str, agent_id: &str) -> bool {
+    id.strip_prefix(agent_id).is_some_and(|rest| rest == "-agent" || rest == "-captain")
 }
 
-/// The crew thread ids a captain's reply names: `<captainId>-<n>`, as helmd allocates them
+/// The crew thread ids an agent's reply names: `<agentId>-<n>`, as helmd allocates them
 /// (`allocateThreadId`), standing alone (not inside a longer word or path). In order, once each.
-pub fn mentioned_threads(md: &str, captain_id: &str) -> Vec<String> {
+pub fn mentioned_threads(md: &str, agent_id: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if captain_id.is_empty() {
+    if agent_id.is_empty() {
         return out;
     }
-    let prefix = format!("{captain_id}-");
+    let prefix = format!("{agent_id}-");
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let mut from = 0;
     while let Some(i) = md[from..].find(&prefix) {
@@ -468,13 +468,13 @@ pub fn mentioned_threads(md: &str, captain_id: &str) -> Vec<String> {
 }
 
 /// How much a note asks of the user: its `level`, and a crew lifecycle's own word (a crew
-/// failure is sent as "info", since its captain handles it, but it is still something that went
+/// failure is sent as "info", since its agent handles it, but it is still something that went
 /// wrong).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     /// Routine: a crew thread started or finished, helmd reloaded, the app was rebuilt.
     Info,
-    /// Something went wrong or needs a look: a failed build, a captain that stopped on an error.
+    /// Something went wrong or needs a look: a failed build, an agent that stopped on an error.
     Attention,
 }
 
@@ -496,7 +496,7 @@ pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> b
     card.items.iter().any(|ci| {
         let snapshot = d.items.iter().find(|x| x.id == ci.id).and_then(|x| x.command.as_ref());
         let command = snapshot.and_then(|snap| match live {
-            Some((digests, history)) => command::current(digests, Some(history), &d.captain_id, &ci.id, Some(snap)),
+            Some((digests, history)) => command::current(digests, Some(history), &d.agent_id, &ci.id, Some(snap)),
             None => Some(snap.clone()),
         });
         match command {
@@ -521,33 +521,33 @@ pub struct Work {
     pub running: HashSet<String>,
     /// Open items that name a crew thread.
     pub open_threads: HashSet<String>,
-    /// Captains with an open item that names no thread (it holds the captain's latest talk).
-    pub open_captains: HashSet<String>,
+    /// Agents with an open item that names no thread (it holds the agent's latest talk).
+    pub open_agents: HashSet<String>,
 }
 
 impl Work {
     pub fn of(s: &App) -> Work {
         let mut w = Work::default();
-        // `activity` lists every thread that runs now (and queued ones), for all captains.
-        for a in s.activity.iter().filter(|a| a.role != "captain") {
+        // `activity` lists every thread that runs now (and queued ones), for all agents.
+        for a in s.activity.iter().filter(|a| a.role != "agent") {
             w.running.insert(a.thread_id.clone());
         }
-        // Crew lists of captains the app has loaded (the captain view): their states.
-        for got in s.captains.values() {
-            for t in got.crew_threads.iter().filter(|t| matches!(t.state.as_str(), "running" | "needs_input")) {
+        // Crew lists of agents the app has loaded (the agent view): their states.
+        for got in s.agents.values() {
+            for t in got.work_threads.iter().filter(|t| matches!(t.state.as_str(), "running" | "needs_input")) {
                 w.running.insert(t.id.clone());
             }
         }
-        for c in s.captain_digests().iter().filter(|c| c.state != "archived") {
+        for c in s.agent_digests().iter().filter(|c| c.state != "archived") {
             for item in &c.digest.needs_you {
                 // A command that ran, failed or was declined no longer waits on anyone.
                 let open = item.command.as_ref().is_none_or(|cmd| matches!(command::phase(cmd), Phase::Proposed | Phase::Running));
                 if !open {
                     continue;
                 }
-                match item.thread_id.as_deref().filter(|t| is_crew_thread(t)) {
+                match item.thread_id.as_deref().filter(|t| is_work_thread(t)) {
                     Some(t) => w.open_threads.insert(t.to_string()),
-                    None => w.open_captains.insert(c.captain_id.clone()),
+                    None => w.open_agents.insert(c.agent_id.clone()),
                 };
             }
         }
@@ -555,9 +555,9 @@ impl Work {
     }
 
     /// Whether something of this talk still goes on: one of its crew threads runs or has an open
-    /// item, or `captain_open` (an open item of a captain whose latest talk this is).
-    fn busy(&self, t: &Talk<'_>, captain_open: bool) -> bool {
-        captain_open || t.threads.iter().any(|id| self.running.contains(id) || self.open_threads.contains(id))
+    /// item, or `agent_open` (an open item of an agent whose latest talk this is).
+    fn busy(&self, t: &Talk<'_>, agent_open: bool) -> bool {
+        agent_open || t.threads.iter().any(|id| self.running.contains(id) || self.open_threads.contains(id))
     }
 }
 
@@ -571,15 +571,15 @@ pub fn compact_talks(items: &[Item<'_>], work: &Work, newest_day: Option<i64>, o
     let mut newest = true;
     for item in items.iter().rev() {
         let Item::Talk(t) = item else { continue };
-        // An open item without a thread holds its captain's latest talk.
-        let mut captain_open = false;
+        // An open item without a thread holds its agent's latest talk.
+        let mut agent_open = false;
         for (id, _) in talk_people(t) {
-            if work.open_captains.contains(&id) && latest_of.insert(id) {
-                captain_open = true;
+            if work.open_agents.contains(&id) && latest_of.insert(id) {
+                agent_open = true;
             }
         }
         let today = newest_day.is_none() || day_of(&t.last, offset) == newest_day;
-        if !newest && !work.busy(t, captain_open) && (t.finished() || !today) {
+        if !newest && !work.busy(t, agent_open) && (t.finished() || !today) {
             out.insert(t.key.clone());
         }
         newest = false;
@@ -695,8 +695,8 @@ pub fn clock(iso: &str, offset: i64) -> String {
 
 impl App {
     /// An option button in the pinned strip: answer at once, without the answer panel.
-    pub fn quick_answer(&mut self, captain_id: &str, item_id: &str, option: &str) {
-        let mut p = needs::Panel::new(captain_id, item_id);
+    pub fn quick_answer(&mut self, agent_id: &str, item_id: &str, option: &str) {
+        let mut p = needs::Panel::new(agent_id, item_id);
         p.text.focused = false;
         p.quiet = true;
         p.toggle(option);
@@ -704,10 +704,9 @@ impl App {
         self.send_need();
     }
 
-    /// *Reply* on a card: the composer, addressed to that captain, with what was typed kept.
-    pub fn reply_to(&mut self, captain_id: &str) {
-        let handle =
-            self.mention_captains().iter().find(|c| c.id == captain_id).map(crate::mention::handle).unwrap_or_else(|| captain_id.to_string());
+    /// *Reply* on a card: the composer, addressed to that agent, with what was typed kept.
+    pub fn reply_to(&mut self, agent_id: &str) {
+        let handle = self.mention_agents().iter().find(|c| c.id == agent_id).map(crate::mention::handle).unwrap_or_else(|| agent_id.to_string());
         let typed = self.draft.text.trim_start();
         // Replace an address already at the front; keep the rest of the draft.
         let rest = match typed.strip_prefix('@') {
@@ -718,7 +717,7 @@ impl App {
         self.draft.focused = true;
     }
 
-    /// *Move* on a guessed route: the composer with `/reroute `, for the captain it should have gone to.
+    /// *Move* on a guessed route: the composer with `/reroute `, for the agent it should have gone to.
     pub fn move_last(&mut self) {
         self.draft = rune::TextEdit::new("/reroute @".to_string());
         self.draft.focused = true;
@@ -799,7 +798,7 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
     }
 }
 
-/// Who a talk is with: the captains that replied or were addressed, else Helm (Dispatch).
+/// Who a talk is with: the agents that replied or were addressed, else Helm (Dispatch).
 fn talk_people(t: &Talk<'_>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |id: &str, name: &str| {
@@ -808,10 +807,10 @@ fn talk_people(t: &Talk<'_>) -> Vec<(String, String)> {
         }
     };
     for (_, d) in &t.replies {
-        add(&d.captain_id, &d.captain_name);
+        add(&d.agent_id, &d.agent_name);
     }
     for r in &t.routes {
-        add(&r.captain_id, &r.captain_name);
+        add(&r.agent_id, &r.agent_name);
     }
     out
 }
@@ -879,7 +878,7 @@ fn talk_action(t: &Talk<'_>) -> String {
 
 /// A done talk as a compact row: ▸, "You: request" over "→ what was done", the thread chips,
 /// who and when. A click (or the chevron) opens the full card; a chip opens its thread, and with
-/// no crew thread the captain's name opens the captain's thread.
+/// no crew thread the agent's name opens the agent's thread.
 fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let key = t.key.clone();
     let fkey = format!("feed-{key}");
@@ -925,8 +924,8 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
         .child(what);
     let who = text(talk_title(t)).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink();
-    let captain_thread = t.replies.iter().map(|(_, d)| d.thread_id.clone()).find(|id| !id.is_empty());
-    r = match captain_thread.filter(|_| threads.is_empty()) {
+    let agent_thread = t.replies.iter().map(|(_, d)| d.thread_id.clone()).find(|id| !id.is_empty());
+    r = match agent_thread.filter(|_| threads.is_empty()) {
         Some(id) => r.child(
             row()
                 .key(format!("{fkey}-open"))
@@ -1070,9 +1069,9 @@ pub(crate) fn compact_markdown(k: &Kit) -> rune_kit::markdown::MarkdownStyle {
 
 /// "Open conversation" on a needs-you item: the conversation that asked it, scrolled to the turn
 /// (`DigestItem::source`). None for items without one (older helmd, the CLI).
-pub(crate) fn conversation_action(k: &Kit, key: &str, captain_id: &str, item: &crate::protocol::DigestItem) -> Option<El> {
+pub(crate) fn conversation_action(k: &Kit, key: &str, agent_id: &str, item: &crate::protocol::DigestItem) -> Option<El> {
     let source = item.source.clone()?;
-    let cid = captain_id.to_string();
+    let cid = agent_id.to_string();
     Some(
         icon_action(&CONVERSATION, "Open conversation", "Open the conversation at the turn that asked this")
             .on_press(move |s: &mut App| s.open_need_source(&cid, &source))
@@ -1128,7 +1127,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .build(k)
             .key(format!("{key}-reply-{id}"))
     };
-    // With several captains, each one's Reply sits on its own name line; the rest go up top.
+    // With several agents, each one's Reply sits on its own name line; the rest go up top.
     let mut replied_inline: Vec<&str> = Vec::new();
     let mut body = col().w_full().gap(8.0);
     if let Some(m) = &t.message {
@@ -1156,10 +1155,10 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         let mut part = col().key(ikey.clone()).w_full().gap(6.0).pl(26.0);
         if many {
             let mut name =
-                row().w_full().gap(4.0).center_y().child(ui::line(text(d.captain_name.clone()).font(k.ty.small_medium).color(k.c.text_muted)));
-            if people.len() > 1 && !d.captain_id.is_empty() && !replied_inline.contains(&d.captain_id.as_str()) {
-                replied_inline.push(&d.captain_id);
-                name = name.child(header_actions(format!("{ikey}-actions")).child(reply(&d.captain_id, &d.captain_name)));
+                row().w_full().gap(4.0).center_y().child(ui::line(text(d.agent_name.clone()).font(k.ty.small_medium).color(k.c.text_muted)));
+            if people.len() > 1 && !d.agent_id.is_empty() && !replied_inline.contains(&d.agent_id.as_str()) {
+                replied_inline.push(&d.agent_id);
+                name = name.child(header_actions(format!("{ikey}-actions")).child(reply(&d.agent_id, &d.agent_name)));
             }
             part = part.child(name);
         }
@@ -1170,7 +1169,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             part = part.child(
                 links::markdown(md.clone())
                     .selectable(true)
-                    .code_frame(view::command_frame(k, s.project_dir_of(&d.captain_id), &d.captain_name))
+                    .code_frame(view::command_frame(k, s.project_dir_of(&d.agent_id), &d.agent_name))
                     .build(k),
             );
         } else {
@@ -1231,7 +1230,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         body = body.child(part);
     }
     for (id, name) in &waiting {
-        let running = s.captain_digests().iter().any(|c| c.captain_id == *id && c.captain_thread_state == "running");
+        let running = s.agent_digests().iter().any(|c| c.agent_id == *id && c.agent_thread_state == "running");
         let mut w = row().key(format!("{key}-wait-{id}")).gap(8.0).pl(26.0).center_y();
         if running {
             w = w.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));
@@ -1248,7 +1247,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     // Below the reply: Move… (consequential, so a text button) and the crew thread chips.
     let mut extras = row().key(format!("{key}-extras")).gap(6.0).pl(26.0).flex_wrap().center_y();
     let mut has_extras = !t.threads.is_empty();
-    // The router guessed (the captain you last wrote to): offer to move it, while /reroute can.
+    // The router guessed (the agent you last wrote to): offer to move it, while /reroute can.
     if t.newest && t.routes.iter().any(|r| r.guessed) {
         has_extras = true;
         extras = extras.child(
@@ -1264,7 +1263,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     if has_extras {
         body = body.child(extras);
     }
-    // The header's icon actions: Reply (to the captains without one on their name line), Show
+    // The header's icon actions: Reply (to the agents without one on their name line), Show
     // full reply / less, Open thread, Fold.
     let mut acts = header_actions(format!("{key}-actions"));
     for (id, name) in people.iter().filter(|(id, _)| !replied_inline.contains(&id.as_str())).take(3) {
@@ -1280,10 +1279,10 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
 /// Under a reply that deferred to crew: a spinner, who works on it, and how long the question has
 /// been open ("Waiting on board-1 for the answer · 12m").
 fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion) -> El {
-    let threads = if q.thread_ids.is_empty() { "crew".to_string() } else { q.thread_ids.join(", ") };
+    let threads = if q.thread_ids.is_empty() { "thread".to_string() } else { q.thread_ids.join(", ") };
     let since = crate::activity::elapsed(Some(&q.asked_at), crate::activity::now_ms());
     let running = q.thread_ids.iter().any(|id| s.activity_of(id).is_some())
-        || s.captain_digests().iter().any(|c| c.captain_id == d.captain_id && c.captain_thread_state == "running");
+        || s.agent_digests().iter().any(|c| c.agent_id == d.agent_id && c.agent_thread_state == "running");
     let mut r = row().key(format!("{key}-pending")).gap(8.0).center_y();
     if running {
         r = r.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));
@@ -1294,7 +1293,7 @@ fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion
 }
 
 /// A talk card's header icons after Reply: Show full reply / less (when a reply is longer than
-/// its headline), Open thread (the captain's thread), Fold (when the user opened a done talk).
+/// its headline), Open thread (the agent's thread), Fold (when the user opened a done talk).
 fn talk_icons(s: &App, k: &Kit, t: &Talk<'_>, key: &str, longer: bool, thread: Option<String>) -> Vec<El> {
     let mut out = Vec::new();
     if longer {
@@ -1337,7 +1336,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
     let command = first
         .and_then(|i| d.items.iter().find(|x| x.id == i.id))
         .and_then(|x| x.command.as_ref())
-        .and_then(|snap| command::current(s.captain_digests(), s.needs_history.as_ref(), &d.captain_id, &first?.id, Some(snap)));
+        .and_then(|snap| command::current(s.agent_digests(), s.needs_history.as_ref(), &d.agent_id, &first?.id, Some(snap)));
     let what = first.map(|i| view::one_line(&i.text, 140)).unwrap_or_default();
     let more = if card.items.len() > 1 { format!(" (+{} more)", card.items.len() - 1) } else { String::new() };
     let status = match (&command, card.state) {
@@ -1352,10 +1351,9 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
                 "answered, waiting for the captain".into()
             }
         }
-        (None, _) => first
-            .and_then(|i| i.status.clone())
-            .map(|(a, b, c)| format!("{a}{b}{c}"))
-            .unwrap_or_else(|| needs::card_title(card.state, &d.captain_name)),
+        (None, _) => {
+            first.and_then(|i| i.status.clone()).map(|(a, b, c)| format!("{a}{b}{c}")).unwrap_or_else(|| needs::card_title(card.state, &d.agent_name))
+        }
     };
     let (mark, ink) = match (&command, card.state) {
         (Some(c), _) => match command::phase(c) {
@@ -1370,13 +1368,13 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
     };
     let mut threads: Vec<String> = Vec::new();
     for x in &d.items {
-        if let Some(t) = x.thread_id.as_deref().filter(|t| is_crew_thread(t) && card.items.iter().any(|ci| ci.id == x.id))
+        if let Some(t) = x.thread_id.as_deref().filter(|t| is_work_thread(t) && card.items.iter().any(|ci| ci.id == x.id))
             && !threads.iter().any(|y| y == t)
         {
             threads.push(t.to_string());
         }
     }
-    compact_row(k, key, (mark, ink), &d.captain_name, &format!("{what}{more} — {status}"), &threads, &clock(&item.timestamp, offset))
+    compact_row(k, key, (mark, ink), &d.agent_name, &format!("{what}{more} — {status}"), &threads, &clock(&item.timestamp, offset))
         .role("button")
         .label(format!("Show the card: {what}"))
         .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
@@ -1396,8 +1394,8 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     if l.lines.len() == 1 {
         let x = &l.lines[0];
         let (mark, ink) = line_mark(x);
-        let who = if l.kind == LinesKind::Crew { "Crew" } else { "Helm" };
-        let threads: Vec<String> = x.thread_id.iter().filter(|t| is_crew_thread(t)).cloned().collect();
+        let who = if l.kind == LinesKind::Thread { "Thread" } else { "Helm" };
+        let threads: Vec<String> = x.thread_id.iter().filter(|t| is_work_thread(t)).cloned().collect();
         let mut r = compact_row(k, key, (mark, ink), who, &plain(&x.text), &threads, &time);
         if let Some(id) = x.thread_id.clone() {
             r = r.role("button").label(format!("Open thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
@@ -1407,7 +1405,7 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     let failed = l.lines.iter().any(|x| x.lifecycle.as_deref() == Some("failed") || x.level == "error");
     let (mark, ink) = if failed { ("!", k.c.warning.icon) } else { ("≡", k.c.text_faint) };
     let (who, noun) = match l.kind {
-        LinesKind::Crew => ("Crew", "crew updates"),
+        LinesKind::Thread => ("Thread", "crew updates"),
         LinesKind::Notes => ("Helm", "notes"),
     };
     let summary = l.lines.iter().rev().take(3).map(|x| view::one_line(&plain(&x.text), 60)).collect::<Vec<_>>().join(" · ");
@@ -1429,7 +1427,7 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
                 .py(2.0)
                 .child(text(m).font(k.ty.small_medium).color(ink).w(12.0))
                 .child(ui::line(text(plain(&x.text)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
-            let ids: Vec<String> = x.thread_id.iter().filter(|t| is_crew_thread(t)).cloned().collect();
+            let ids: Vec<String> = x.thread_id.iter().filter(|t| is_work_thread(t)).cloned().collect();
             if let Some(chips) = thread_chips(k, &format!("feed-line-{}", x.key), &ids) {
                 r = r.child(chips);
             }
@@ -1445,11 +1443,11 @@ fn lines_view(k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
 
 // ---------------------------------------------------------------- pinned needs-you
 
-/// The open needs-you items of every captain, right above the composer: options as buttons (one
+/// The open needs-you items of every agent, right above the composer: options as buttons (one
 /// click answers), proposed commands with Run / Copy / Decline, answered items quiet until their
-/// captain resolves them. None when nothing needs you.
+/// agent resolves them. None when nothing needs you.
 pub fn pinned(s: &App, k: &Kit) -> Option<El> {
-    let list = needs::entries(s.captain_digests());
+    let list = needs::entries(s.agent_digests());
     if list.is_empty() {
         return None;
     }
@@ -1491,9 +1489,9 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
 }
 
 fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
-    let key = format!("need-{}-{}", n.captain_id, n.item.id);
-    let (cid, iid) = (n.captain_id.to_string(), n.item.id.clone());
-    let quiet = s.need.as_ref().filter(|p| p.quiet && p.captain_id == n.captain_id && p.item_id == n.item.id);
+    let key = format!("need-{}-{}", n.agent_id, n.item.id);
+    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+    let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
     let sending = quiet.is_some_and(|p| p.sending);
     let age = n.state_label(now);
     // The item's design doc or web link, first among the header icons.
@@ -1504,13 +1502,13 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .gap(8.0)
             .center_y()
             .child(text(mark).font(k.ty.small_medium).color(ink).w(12.0))
-            .child(text(n.captain_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(140.0).shrink())
+            .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(140.0).shrink())
             .child(
                 ui::para(text(n.item.text.clone()).font(k.ty.small).color(if n.answered() { k.c.text_faint } else { k.c.text_base }))
                     .max_lines(2)
                     .grow(1.0),
             )
-            .children(n.item.thread_id.as_deref().filter(|t| is_crew_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+            .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
             .child(header_actions(format!("{key}-icons")).children(acts))
             .child(ui::line(text(age.clone()).font(k.ty.small).color(k.c.text_faint)).max_w(140.0))
     };
@@ -1527,7 +1525,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .child(head(
                 "$",
                 if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent },
-                link.into_iter().chain([copy]).chain(conversation_action(k, &key, n.captain_id, n.item)).collect(),
+                link.into_iter().chain([copy]).chain(conversation_action(k, &key, n.agent_id, n.item)).collect(),
             ))
             .child(
                 text(cmd.command.clone())
@@ -1543,7 +1541,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     .fill(k.c.surface_raised_base)
                     .ml(20.0),
             );
-        let busy = s.commands.pending(n.captain_id, &n.item.id);
+        let busy = s.commands.pending(n.agent_id, &n.item.id);
         let offline = !s.connected();
         let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
         if ph == Phase::Proposed {
@@ -1586,32 +1584,32 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                 .key(format!("{key}-decline")),
         );
         r = r.child(acts);
-        if let Some(e) = s.commands.error(n.captain_id, &n.item.id) {
+        if let Some(e) = s.commands.error(n.agent_id, &n.item.id) {
             r = r.child(ui::para(text(e.to_string()).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
         }
         return r;
     }
     if n.answered() {
         let said = needs::answer_text(n.item);
-        let talk = conversation_action(k, &key, n.captain_id, n.item);
-        return r.child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect())).child(
-            ui::line(text(format!("you answered: {said} · waiting for {}", n.captain_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0),
-        );
+        let talk = conversation_action(k, &key, n.agent_id, n.item);
+        return r
+            .child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect()))
+            .child(ui::line(text(format!("you answered: {said} · waiting for {}", n.agent_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0));
     }
     // Open thread as an icon, unless the thread's chip (a crew thread) already opens it, or
     // "Open conversation" goes there anyway.
-    let open = n.item.thread_id.clone().filter(|t| !is_crew_thread(t) && n.item.source.is_none()).map(|thread| {
+    let open = n.item.thread_id.clone().filter(|t| !is_work_thread(t) && n.item.source.is_none()).map(|thread| {
         icon_action(&OPEN, "Open thread", format!("Open thread {thread}"))
             .on_press(move |s: &mut App| s.open_thread(&thread))
             .build(k)
             .key(format!("{key}-thread"))
     });
-    let talk = conversation_action(k, &key, n.captain_id, n.item);
+    let talk = conversation_action(k, &key, n.agent_id, n.item);
     r = r.child(head("⚑", k.c.warning.icon, link.into_iter().chain(open).chain(talk).collect()));
-    // Collapsed: one row of answers. Expanded: the captain's context, then each option with
+    // Collapsed: one row of answers. Expanded: the agent's context, then each option with
     // what it changes.
     let expandable = needs::has_details(n.item);
-    let expanded = expandable && s.need_expanded(n.captain_id, &n.item.id);
+    let expanded = expandable && s.need_expanded(n.agent_id, &n.item.id);
     if expanded && let Some(context) = n.item.context.as_deref() {
         r = r.child(
             col()
@@ -1723,17 +1721,17 @@ mod tests {
         item(json!({ "entryId": id, "timestamp": t, "role": "helm", "customType": kind, "text": "", "details": details }))
     }
 
-    fn routed(id: &str, t: &str, msg: &str, captain: &str, text: &str) -> DispatchItem {
+    fn routed(id: &str, t: &str, msg: &str, agent: &str, text: &str) -> DispatchItem {
         helm(
             id,
             t,
             "helm-routed",
-            json!({ "messageId": msg, "text": text, "captainId": captain, "captainName": captain, "step": "address", "delivery": "queue" }),
+            json!({ "messageId": msg, "text": text, "agentId": agent, "agentName": agent, "step": "address", "delivery": "queue" }),
         )
     }
 
-    fn reply(id: &str, t: &str, captain: &str, to: Option<&str>, text: &str) -> DispatchItem {
-        let mut d = json!({ "captainId": captain, "captainName": captain, "threadId": format!("{captain}-captain"), "text": text });
+    fn reply(id: &str, t: &str, agent: &str, to: Option<&str>, text: &str) -> DispatchItem {
+        let mut d = json!({ "agentId": agent, "agentName": agent, "threadId": format!("{agent}-agent"), "text": text });
         if let Some(to) = to {
             d["inReplyTo"] = json!(to);
         }
@@ -1741,7 +1739,7 @@ mod tests {
     }
 
     fn notice(id: &str, t: &str, lifecycle: Option<&str>, text: &str) -> DispatchItem {
-        let mut d = json!({ "level": "info", "text": text, "captainId": "board", "threadId": "board-4" });
+        let mut d = json!({ "level": "info", "text": text, "agentId": "board", "threadId": "board-4" });
         if let Some(l) = lifecycle {
             d["lifecycle"] = json!(l);
         }
@@ -1801,14 +1799,14 @@ mod tests {
             "r1",
             "2026-11-24T17:30:00Z",
             "helm-routed",
-            json!({ "messageId": "m1", "text": "fix it.", "captainId": "board", "captainName": "Board",
+            json!({ "messageId": "m1", "text": "fix it.", "agentId": "board", "agentName": "Board",
             "step": "address", "delivery": "queue", "split": { "index": 1, "count": 2, "message": "@board fix it. @docs note it." } }),
         );
         let second = helm(
             "r2",
             "2026-11-24T17:30:00Z",
             "helm-routed",
-            json!({ "messageId": "m2", "text": "note it.", "captainId": "docs", "captainName": "Docs",
+            json!({ "messageId": "m2", "text": "note it.", "agentId": "docs", "agentName": "Docs",
             "step": "address", "delivery": "queue", "split": { "index": 2, "count": 2 } }),
         );
         let items = [first, second, reply("p1", "2026-11-24T17:32:00Z", "docs", Some("m2"), "Noted.")];
@@ -1824,7 +1822,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_weigh_by_level_and_crew_failures() {
+    fn notes_weigh_by_level_and_thread_failures() {
         assert_eq!(weight("info", None), Weight::Info);
         assert_eq!(weight("", None), Weight::Info);
         assert_eq!(weight("info", Some("started")), Weight::Info);
@@ -1852,7 +1850,7 @@ mod tests {
         ];
         // The routine lines before the talk leave no empty roll-up; the started line between the
         // failures does not split them.
-        assert_eq!(kinds(&feed(&items)), ["talk:u+0r+0h", "Crew:2", "Notes:2"]);
+        assert_eq!(kinds(&feed(&items)), ["talk:u+0r+0h", "Thread:2", "Notes:2"]);
     }
 
     #[test]
@@ -1886,7 +1884,7 @@ mod tests {
     #[test]
     fn answered_and_resolved_cards_leave_the_feed() {
         let card = |id: &str, items: serde_json::Value| {
-            helm(id, "2026-11-24T17:30:00Z", "helm-needs-you", json!({ "captainId": "board", "captainName": "Board", "items": items }))
+            helm(id, "2026-11-24T17:30:00Z", "helm-needs-you", json!({ "agentId": "board", "agentName": "Board", "items": items }))
         };
         let open = card("c", json!([{ "id": "m", "text": "Merge?" }]));
         let answered = card("c1", json!([{ "id": "a", "text": "Deploy?", "answer": { "option": "Yes", "answeredAt": "2026-11-24T17:31:00Z" } }]));
@@ -1895,7 +1893,7 @@ mod tests {
             "a1",
             "2026-11-24T17:31:00Z",
             "helm-answer",
-            json!({ "captainId": "board", "captainName": "Board", "itemId": "gone", "itemText": "?", "option": "Merge" }),
+            json!({ "agentId": "board", "agentName": "Board", "itemId": "gone", "itemText": "?", "option": "Merge" }),
         );
         let items = [open, answered, empty, answer];
         assert_eq!(kinds(&feed(&items)), ["needs:c"]);
@@ -1959,8 +1957,8 @@ mod tests {
     fn an_option_answers_without_the_panel() {
         let mut s = App::default();
         crate::sample::needs(&mut s);
-        let n = needs::entries(s.captain_digests()).into_iter().find(|n| !n.answered() && !n.item.options.is_empty()).unwrap();
-        let (cid, iid, label) = (n.captain_id.to_string(), n.item.id.clone(), n.item.options[0].label.clone());
+        let n = needs::entries(s.agent_digests()).into_iter().find(|n| !n.answered() && !n.item.options.is_empty()).unwrap();
+        let (cid, iid, label) = (n.agent_id.to_string(), n.item.id.clone(), n.item.options[0].label.clone());
         s.quick_answer(&cid, &iid, &label);
         let p = s.need.as_ref().unwrap();
         assert!(p.quiet && p.option.as_deref() == Some(label.as_str()));
@@ -1968,8 +1966,8 @@ mod tests {
 
     #[test]
     fn thread_ids_come_from_lifecycle_notices_and_the_reply() {
-        let n = |id: &str, t: &str, l: &str, captain: &str, thread: &str| {
-            helm(id, t, "helm-notice", json!({ "level": "info", "text": id, "captainId": captain, "threadId": thread, "lifecycle": l }))
+        let n = |id: &str, t: &str, l: &str, agent: &str, thread: &str| {
+            helm(id, t, "helm-notice", json!({ "level": "info", "text": id, "agentId": agent, "threadId": thread, "lifecycle": l }))
         };
         let items = [
             routed("r1", "2026-11-24T17:30:00Z", "m1", "board", "fix the test"),
@@ -1989,12 +1987,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // ops-1 has no talk with Ops to join: no chip anywhere. A captain's thread is no crew thread.
+        // ops-1 has no talk with Ops to join: no chip anywhere. An agent's thread is no crew thread.
         assert_eq!(threads, [("r2", vec!["docs-2".to_string()]), ("r1", vec!["board-4".to_string(), "board-5".to_string()])]);
         assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", "helm"), ["helm-19", "helm-20"]);
         assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", "helm").is_empty());
-        assert!(!is_crew_thread("board-captain") && !is_crew_thread("board-agent") && is_crew_thread("board-3"));
-        assert!(is_own_thread("board-agent", "board") && is_own_thread("board-captain", "board"));
+        assert!(!is_work_thread("board-agent") && !is_work_thread("board-agent") && is_work_thread("board-3"));
+        assert!(is_own_thread("board-agent", "board") && is_own_thread("board-agent", "board"));
         assert!(!is_own_thread("board-3", "board") && !is_own_thread("boardx-agent", "board"));
         assert_eq!(own_thread_id("foo-agent"), "foo-agent-agent");
     }
@@ -2029,19 +2027,14 @@ mod tests {
         let asking = Work { open_threads: ["board-4".to_string()].into(), ..Default::default() };
         assert_eq!(compact(&asking), ["r2", "r3"]);
         // Ops has an open item with no thread: it holds Ops' latest talk only (the newest, r5).
-        let ops = Work { open_captains: ["ops".to_string()].into(), ..Default::default() };
+        let ops = Work { open_agents: ["ops".to_string()].into(), ..Default::default() };
         assert_eq!(compact(&ops), ["r1", "r2", "r3"]);
-        let docs = Work { open_captains: ["docs".to_string()].into(), ..Default::default() };
+        let docs = Work { open_agents: ["docs".to_string()].into(), ..Default::default() };
         assert_eq!(compact(&docs), ["r1", "r2", "r3"], "it holds docs' latest talk, r4, not r2");
         // A failed reply is no done talk.
         let failed = [
             routed("r1", "2026-11-24T17:30:00Z", "m1", "board", "fix"),
-            helm(
-                "p1",
-                "2026-11-24T17:31:00Z",
-                "helm-reply",
-                json!({ "captainId": "board", "captainName": "board", "inReplyTo": "m1", "error": "boom" }),
-            ),
+            helm("p1", "2026-11-24T17:31:00Z", "helm-reply", json!({ "agentId": "board", "agentName": "board", "inReplyTo": "m1", "error": "boom" })),
             routed("r2", "2026-11-24T17:32:00Z", "m2", "docs", "hi"),
         ];
         let f2 = feed(&failed);
@@ -2059,7 +2052,7 @@ mod tests {
         let w = Work::of(&s);
         // n1 asks about board-3; n2 (answered, no thread) still waits on Board.
         assert!(w.open_threads.contains("board-3"), "{w:?}");
-        assert!(w.open_captains.contains("board"), "{w:?}");
+        assert!(w.open_agents.contains("board"), "{w:?}");
     }
 
     fn scene(f: fn(&mut App)) -> rune::Runtime<App> {
@@ -2127,7 +2120,7 @@ mod tests {
         assert!(rt.find("need-ops-n-7-link").is_none(), "a proposed command has no link");
         click(&mut rt, "feed-f6-card-link-n1");
         let t = rt.state.artifacts.panel.as_ref().and_then(|p| p.target.clone()).expect("the artifact panel opened");
-        assert_eq!((t.captain_id.as_str(), t.id.as_str()), ("board", "checkout-flake"));
+        assert_eq!((t.agent_id.as_str(), t.id.as_str()), ("board", "checkout-flake"));
         assert!(rt.state.is_expanded(), "it opens expanded, not in the sidebar");
         rt.frame(0.0);
         assert!(rt.find("artifact-full").is_some(), "the full screen view shows");
@@ -2147,7 +2140,7 @@ mod tests {
         for src in [include_str!("feed.rs"), include_str!("view.rs")] {
             assert!(!src.chars().any(|c| c as u32 > 0xFFFF || c == '\u{FFFD}'), "an astral-plane character (emoji)");
         }
-        let d = RoutedDetails { captain_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };
+        let d = RoutedDetails { agent_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };
         assert_eq!(view::route_label(&d), "→ Helm · Dispatch model · 1 image");
     }
 

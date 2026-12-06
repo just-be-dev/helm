@@ -1,9 +1,9 @@
 /**
- * Image attachments: what a user message to a captain may carry besides its text (DESIGN.md
+ * Image attachments: what a user message to an agent may carry besides its text (DESIGN.md
  * "Images"). Callers send an image inline (`ImageInput`: base64 data) or by reference to one helmd
  * already stored (`ImageRef`). helmd stores each image once under `<HELM_HOME>/attachments/`, named
  * by the SHA-256 of its bytes, and only references (`ImageRef`) go into events.jsonl, the routing
- * log and pending deliveries. The bytes reach a captain's Pi session as image content of the user
+ * log and pending deliveries. The bytes reach an agent's Pi session as image content of the user
  * message when helmd delivers it.
  *
  * Pure helpers (no I/O): the Dispatch extension, the CLI and helmd share them, so an image has the

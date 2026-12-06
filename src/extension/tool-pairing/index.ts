@@ -12,7 +12,7 @@
  * and Anthropic then rejects every later request with "tool_use ids were found without
  * tool_result blocks". The thread can never run again.
  *
- * So the captain and crew modules repair the messages before every model call, the same way pi-ai
+ * So the agent and crew modules repair the messages before every model call, the same way pi-ai
  * does: the session file stays as it is (an append-only record), and a thread already in this
  * state recovers on its next message. When nothing needs repair the hook returns nothing, so the
  * request (and its cache prefix) is unchanged.

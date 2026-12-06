@@ -1,5 +1,5 @@
 /**
- * The captain's tools. Each is a thin call to helmd; the descriptions are what the captain model
+ * The agent's tools. Each is a thin call to helmd; the descriptions are what the agent model
  * knows about each operation, so they say when and why to use it, not only what it does.
  */
 
@@ -14,7 +14,7 @@ import type {
 	ThreadStartParams,
 } from "../../protocol/methods.ts";
 import {
-	CREW_KINDS,
+	THREAD_KINDS,
 	DELIVERY_MODES,
 	DEPLOYMENT_LABEL_MAX,
 	type DeploymentInput,
@@ -49,7 +49,7 @@ import {
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {
 	describeDelivery,
-	formatCaptainInfo,
+	formatAgentInfo,
 	formatDeployment,
 	formatDeployments,
 	formatDigest,
@@ -64,12 +64,12 @@ import {
 import { NOTES_TOOL_NAME, notesTool } from "./notes.ts";
 import { type ClientSource, callHelm, clip, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
 
-/** What the tools need from the extension: the shared client and the captain's id. */
-export interface CaptainToolContext {
+/** What the tools need from the extension: the shared client and the agent's id. */
+export interface AgentToolContext {
 	client: ClientSource;
-	/** The captain this process runs (from `HELM_CAPTAIN_ID`, or `hello`). */
-	captainId: () => Promise<string>;
-	/** The captain's Drive (for the `notes` tool). */
+	/** The agent this process runs (from `HELM_AGENT_ID`, or `hello`). */
+	agentId: () => Promise<string>;
+	/** The agent's Drive (for the `notes` tool). */
 	drivePath: () => Promise<string>;
 }
 
@@ -93,7 +93,7 @@ const WEEKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", 
 
 // ------------------------------------------------------------------ crew_start
 
-function crewStart(ctx: CaptainToolContext) {
+function threadStart(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_start",
 		label: "Start crew thread",
@@ -122,7 +122,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 				}),
 			),
 			kind: Type.Optional(
-				stringEnum(CREW_KINDS, {
+				stringEnum(THREAD_KINDS, {
 					description: "Kind of work; picks the model from your crew policy. Default: the task's kind, else coding.",
 				}),
 			),
@@ -158,7 +158,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 		async execute(_id, params) {
 			if (!params.taskId && (!params.name || !params.task))
 				throw new Error("pass taskId (a planned task), or name and task (a new one)");
-			const request: ThreadStartParams = { captainId: await ctx.captainId() };
+			const request: ThreadStartParams = { agentId: await ctx.agentId() };
 			if (params.taskId) request.taskId = params.taskId;
 			if (params.force) request.force = true;
 			if (params.name) request.name = params.name;
@@ -182,7 +182,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 
 // ------------------------------------------------------------------ crew_send
 
-function crewSend(ctx: CaptainToolContext) {
+function threadSend(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_send",
 		label: "Message crew thread",
@@ -230,7 +230,7 @@ An idle thread starts a turn in every mode. Every message wakes the thread and p
 
 // ------------------------------------------------------------------ crew_read
 
-function crewRead(ctx: CaptainToolContext) {
+function threadRead(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_read",
 		label: "Read crew thread",
@@ -259,7 +259,7 @@ Reports reach you as messages without asking, so use this to look closer, not to
 
 // ------------------------------------------------------------------ crew_list
 
-function crewList(ctx: CaptainToolContext) {
+function threadList(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_list",
 		label: "List crew",
@@ -271,8 +271,8 @@ function crewList(ctx: CaptainToolContext) {
 		}),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "thread.list", {
-				captainId: await ctx.captainId(),
-				role: "crew",
+				agentId: await ctx.agentId(),
+				role: "thread",
 				includeArchived: params.includeArchived === true,
 			});
 			return textResult(clip(formatThreadList(result.threads), MAX_TOOL_OUTPUT), result);
@@ -282,7 +282,7 @@ function crewList(ctx: CaptainToolContext) {
 
 // ------------------------------------------------------------------ crew_stop / crew_archive
 
-function crewStop(ctx: CaptainToolContext) {
+function threadStop(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_stop",
 		label: "Stop crew thread",
@@ -297,7 +297,7 @@ function crewStop(ctx: CaptainToolContext) {
 	});
 }
 
-function crewArchive(ctx: CaptainToolContext) {
+function threadArchive(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "crew_archive",
 		label: "Archive crew thread",
@@ -334,7 +334,7 @@ const taskPlanItemSchema = Type.Object({
 			"The complete brief the task's thread will get, as for crew_start: goal, what to work on, what done means, how to verify, what to report.",
 	}),
 	kind: Type.Optional(
-		stringEnum(CREW_KINDS, { description: "Kind of work (picks the default model and thinking when it starts)." }),
+		stringEnum(THREAD_KINDS, { description: "Kind of work (picks the default model and thinking when it starts)." }),
 	),
 	model: Type.Optional(
 		Type.String({ description: 'Model "provider/id" from your crew model list; crew_start taskId uses it.' }),
@@ -350,7 +350,7 @@ const taskPlanItemSchema = Type.Object({
 	parent: Type.Optional(Type.String({ description: "A task (id or key) this one belongs under, for grouping." })),
 });
 
-function taskPlan(ctx: CaptainToolContext) {
+function taskPlan(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "task_plan",
 		label: "Plan tasks",
@@ -363,7 +363,7 @@ Use \`key\` to let tasks of the same plan depend on each other before they have 
 		parameters: Type.Object({ tasks: Type.Array(taskPlanItemSchema, { minItems: 1 }) }),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "task.plan", {
-				captainId: await ctx.captainId(),
+				agentId: await ctx.agentId(),
 				tasks: params.tasks as TaskPlanItem[],
 			});
 			const lines = result.tasks.map(
@@ -376,7 +376,7 @@ Use \`key\` to let tasks of the same plan depend on each other before they have 
 	});
 }
 
-function taskList(ctx: CaptainToolContext) {
+function taskList(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "task_list",
 		label: "List tasks",
@@ -388,7 +388,7 @@ function taskList(ctx: CaptainToolContext) {
 		}),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "task.list", {
-				captainId: await ctx.captainId(),
+				agentId: await ctx.agentId(),
 				includeDone: params.includeDone === true,
 			});
 			return textResult(clip(formatTaskList(result.tasks), MAX_TOOL_OUTPUT), result);
@@ -396,7 +396,7 @@ function taskList(ctx: CaptainToolContext) {
 	});
 }
 
-function taskUpdate(ctx: CaptainToolContext) {
+function taskUpdate(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "task_update",
 		label: "Update task",
@@ -414,7 +414,7 @@ function taskUpdate(ctx: CaptainToolContext) {
 			outcome: Type.Optional(Type.String({ description: "One line: what came of it." })),
 			title: Type.Optional(Type.String()),
 			brief: Type.Optional(Type.String({ description: "A new complete brief (only before it starts matters)." })),
-			kind: Type.Optional(stringEnum(CREW_KINDS)),
+			kind: Type.Optional(stringEnum(THREAD_KINDS)),
 			model: Type.Optional(Type.String({ description: 'Model "provider/id" for its thread, or "" to clear it.' })),
 			thinking: Type.Optional(
 				stringEnum([...THINKING_LEVELS, ""] as const, { description: 'Thinking level, or "" to clear it.' }),
@@ -467,7 +467,7 @@ export function keepItemIds(
 	});
 }
 
-function digestSet(ctx: CaptainToolContext) {
+function digestSet(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "digest_set",
 		label: "Set digest",
@@ -495,16 +495,16 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 					`headline is ${headline.length} characters; the limit is ${DIGEST_HEADLINE_MAX}. Shorten it to the essential state and call digest_set again.`,
 				);
 			}
-			const captainId = await ctx.captainId();
+			const agentId = await ctx.agentId();
 			let current: { needsYou: DigestItem[]; done: DigestItem[] } | undefined;
 			try {
-				const got = await callHelm(ctx.client, "digest.get", { captainId });
-				current = got.captains.find((c) => c.captainId === captainId)?.digest;
+				const got = await callHelm(ctx.client, "digest.get", { agentId });
+				current = got.agents.find((c) => c.agentId === agentId)?.digest;
 			} catch {
 				// keeping ids and omitted lists is best effort
 			}
 			const digest: DigestInput = { headline };
-			// Live (Sonnet captain): needs_you add, then digest_set with a new headline and no
+			// Live (Sonnet agent): needs_you add, then digest_set with a new headline and no
 			// needsYou, then needs_you add again: the user saw the question, "needs nothing", and the
 			// question again. A list left out now keeps its items.
 			const keep = (
@@ -516,7 +516,7 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 			const done = keep(params.done, current?.done);
 			if (needsYou) digest.needsYou = needsYou;
 			if (done) digest.done = done;
-			const result = await callHelm(ctx.client, "digest.set", { captainId, digest });
+			const result = await callHelm(ctx.client, "digest.set", { agentId, digest });
 			const d = result.digest;
 			const added = [
 				...formatNewItems(d.needsYou, current?.needsYou).map((i) => `needs you ${i}`),
@@ -535,7 +535,7 @@ Keep the \`id\` of items that stay; an item without an id whose text matches an 
 
 // ------------------------------------------------------------------ answer_user
 
-function answerUser(ctx: CaptainToolContext) {
+function answerUser(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "answer_user",
 		label: "Answer the user",
@@ -550,8 +550,8 @@ function answerUser(ctx: CaptainToolContext) {
 		async execute(_id, params) {
 			const text = params.text.trim();
 			if (!text) throw new Error("answer_user needs `text`");
-			const result = await callHelm(ctx.client, "captain.answer", {
-				captainId: await ctx.captainId(),
+			const result = await callHelm(ctx.client, "agent.answer", {
+				agentId: await ctx.agentId(),
 				text,
 				...(params.messageId ? { messageId: params.messageId } : {}),
 			});
@@ -560,7 +560,7 @@ function answerUser(ctx: CaptainToolContext) {
 	});
 }
 
-function digestDone(ctx: CaptainToolContext) {
+function digestDone(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "digest_done",
 		label: "Digest: done",
@@ -584,7 +584,7 @@ Use it for something that landed outside a task (a deploy, a merge or decision y
 			const add: DigestItemInput = { text };
 			if (params.threadId) add.threadId = params.threadId;
 			if (params.link) add.link = params.link;
-			const request: DigestDoneParams = { captainId: await ctx.captainId(), add };
+			const request: DigestDoneParams = { agentId: await ctx.agentId(), add };
 			if (params.headline !== undefined) {
 				const headline = params.headline.replace(/\s+/g, " ").trim();
 				if (headline.length > DIGEST_HEADLINE_MAX)
@@ -605,7 +605,7 @@ Use it for something that landed outside a task (a deploy, a merge or decision y
 
 // ------------------------------------------------------------------ needs_you
 
-function needsYou(ctx: CaptainToolContext) {
+function needsYou(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "needs_you",
 		label: "Needs you",
@@ -660,7 +660,7 @@ When the user answers an item directly you get a message "[helm] The user answer
 			),
 		}),
 		async execute(_id, params) {
-			const captainId = await ctx.captainId();
+			const agentId = await ctx.agentId();
 			if (params.action === "add") {
 				if (!params.text?.trim()) throw new Error("add needs `text`");
 				const add: DigestItemInput = { text: params.text.trim() };
@@ -679,7 +679,7 @@ When the user answers an item directly you get a message "[helm] The user answer
 					if (!params.options?.length) throw new Error("allowText: false needs `options` to pick from");
 					add.allowText = false;
 				}
-				const result = await callHelm(ctx.client, "digest.needsYou", { captainId, add });
+				const result = await callHelm(ctx.client, "digest.needsYou", { agentId, add });
 				return textResult(
 					`Added needs-you item ${result.itemId ?? ""}. Digest: ${formatDigestCounts(result.digest)}.`,
 					result,
@@ -687,7 +687,7 @@ When the user answers an item directly you get a message "[helm] The user answer
 			}
 			if (!params.itemId) throw new Error("resolve needs `itemId`");
 			const result = await callHelm(ctx.client, "digest.needsYou", {
-				captainId,
+				agentId,
 				resolve: params.itemId,
 				drop: params.drop === true,
 			});
@@ -699,7 +699,7 @@ When the user answers an item directly you get a message "[helm] The user answer
 
 // ------------------------------------------------------------------ deployment
 
-function deployment(ctx: CaptainToolContext) {
+function deployment(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "deployment",
 		label: "Deployment",
@@ -722,14 +722,14 @@ Crew threads report deploy URLs in their reports; you record them here. The list
 			note: Type.Optional(Type.String({ description: "For set: one line, e.g. the commit or version deployed." })),
 		}),
 		async execute(_id, params) {
-			const captainId = await ctx.captainId();
+			const agentId = await ctx.agentId();
 			if (params.action === "set") {
 				if (!params.url?.trim()) throw new Error("set needs `url`");
 				const set: DeploymentInput = { url: params.url.trim() };
 				if (params.label?.trim()) set.label = params.label.trim();
 				if (params.env?.trim()) set.env = params.env.trim();
 				if (params.note?.trim()) set.note = params.note.trim();
-				const result = await callHelm(ctx.client, "digest.deployment", { captainId, set });
+				const result = await callHelm(ctx.client, "digest.deployment", { agentId, set });
 				return textResult(
 					`Recorded ${result.deployment ? formatDeployment(result.deployment) : set.url}.\n${formatDeployments(result.digest.deployments)}`,
 					result,
@@ -737,7 +737,7 @@ Crew threads report deploy URLs in their reports; you record them here. The list
 			}
 			const ref = params.label?.trim() || params.url?.trim();
 			if (!ref) throw new Error("remove needs `label` or `url`");
-			const result = await callHelm(ctx.client, "digest.deployment", { captainId, remove: ref });
+			const result = await callHelm(ctx.client, "digest.deployment", { agentId, remove: ref });
 			const head = result.removed ? `Removed ${ref}.` : `No deployment is labeled or at ${ref}.`;
 			return textResult(`${head}\n${formatDeployments(result.digest.deployments)}`, result);
 		},
@@ -778,7 +778,7 @@ export function scheduleSpecFrom(params: {
 	return { kind: "once", at };
 }
 
-function schedule(ctx: CaptainToolContext) {
+function schedule(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "schedule",
 		label: "Schedule",
@@ -803,9 +803,9 @@ Use it for follow-ups that depend on time (check a deploy, a nightly triage, a r
 			enabled: Type.Optional(Type.Boolean({ description: "For set: false pauses the schedule." })),
 		}),
 		async execute(_id, params) {
-			const captainId = await ctx.captainId();
+			const agentId = await ctx.agentId();
 			if (params.action === "list") {
-				const result = await callHelm(ctx.client, "schedule.list", { captainId });
+				const result = await callHelm(ctx.client, "schedule.list", { agentId });
 				const text = result.schedules.length
 					? `${result.schedules.length} schedule(s):\n${result.schedules.map(formatSchedule).join("\n")}`
 					: "No schedules.";
@@ -821,7 +821,7 @@ Use it for follow-ups that depend on time (check a deploy, a nightly triage, a r
 			}
 			if (!params.task?.trim()) throw new Error("set needs `task`");
 			const spec = scheduleSpecFrom(params);
-			const request: ScheduleSetParams = { captainId, task: params.task.trim(), spec };
+			const request: ScheduleSetParams = { agentId, task: params.task.trim(), spec };
 			if (params.scheduleId) request.scheduleId = params.scheduleId;
 			if (params.enabled !== undefined) request.enabled = params.enabled;
 			const result = await callHelm(ctx.client, "schedule.set", request);
@@ -832,7 +832,7 @@ Use it for follow-ups that depend on time (check a deploy, a nightly triage, a r
 
 // ------------------------------------------------------------------ captain_list / captain_digest
 
-function captainList(ctx: CaptainToolContext) {
+function agentList(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "captain_list",
 		label: "List captains",
@@ -841,49 +841,49 @@ function captainList(ctx: CaptainToolContext) {
 		promptSnippet: "List all captains with their purposes and headlines (read-only)",
 		parameters: Type.Object({}),
 		async execute() {
-			const selfId = await ctx.captainId().catch(() => undefined);
-			const result = await callHelm(ctx.client, "captain.list", {});
-			const text = result.captains.length
-				? result.captains.map((info) => formatCaptainInfo(info, selfId)).join("\n")
+			const selfId = await ctx.agentId().catch(() => undefined);
+			const result = await callHelm(ctx.client, "agent.list", {});
+			const text = result.agents.length
+				? result.agents.map((info) => formatAgentInfo(info, selfId)).join("\n")
 				: "No captains.";
 			return textResult(clip(text, MAX_TOOL_OUTPUT), result);
 		},
 	});
 }
 
-function captainDigest(ctx: CaptainToolContext) {
+function agentDigest(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "captain_digest",
 		label: "Captain digest",
 		description:
-			"Read a captain's digest (headline, needs-you, in progress, done, live links), yours included, with item ids. Without `captainId`, the global roll-up of all captains. Read-only.",
+			"Read a captain's digest (headline, needs-you, in progress, done, live links), yours included, with item ids. Without `agentId`, the global roll-up of all captains. Read-only.",
 		promptSnippet: "Read a captain's digest or the global roll-up (read-only)",
 		parameters: Type.Object({
-			captainId: Type.Optional(
+			agentId: Type.Optional(
 				Type.String({ description: "Captain id (see captain_list). Omit for the roll-up of all captains." }),
 			),
 		}),
 		async execute(_id, params) {
-			const result = await callHelm(ctx.client, "digest.get", params.captainId ? { captainId: params.captainId } : {});
+			const result = await callHelm(ctx.client, "digest.get", params.agentId ? { agentId: params.agentId } : {});
 			let text: string;
-			if (params.captainId) {
-				const entry = result.captains.find((c) => c.captainId === params.captainId);
-				text = entry ? `${entry.name} (${entry.captainId})\n${formatDigest(entry.digest)}` : result.markdown;
+			if (params.agentId) {
+				const entry = result.agents.find((c) => c.agentId === params.agentId);
+				text = entry ? `${entry.name} (${entry.agentId})\n${formatDigest(entry.digest)}` : result.markdown;
 			} else text = result.markdown || "No captains.";
 			return textResult(clip(text, MAX_TOOL_OUTPUT), result);
 		},
 	});
 }
 
-/** All captain tools, in the order the model sees them. */
-export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
+/** All agent tools, in the order the model sees them. */
+export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 	const tools = [
-		crewStart(ctx),
-		crewSend(ctx),
-		crewRead(ctx),
-		crewList(ctx),
-		crewStop(ctx),
-		crewArchive(ctx),
+		threadStart(ctx),
+		threadSend(ctx),
+		threadRead(ctx),
+		threadList(ctx),
+		threadStop(ctx),
+		threadArchive(ctx),
 		taskPlan(ctx),
 		taskList(ctx),
 		taskUpdate(ctx),
@@ -895,19 +895,19 @@ export function captainTools(ctx: CaptainToolContext): ToolDefinition[] {
 		deployment(ctx),
 		proposeCommand(ctx),
 		schedule(ctx),
-		captainList(ctx),
-		captainDigest(ctx),
+		agentList(ctx),
+		agentDigest(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
-		historySearch(ctx, "captain"),
+		historySearch(ctx, "agent"),
 		historyRead(ctx),
 	];
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return tools as unknown as ToolDefinition[];
 }
 
-export const CAPTAIN_TOOL_NAMES = [
+export const AGENT_TOOL_NAMES = [
 	"crew_start",
 	"crew_send",
 	"crew_read",

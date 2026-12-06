@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 pub use crate::protocol_gen::*;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 impl ModelRef {
     /// "provider/id" (what `pi --model` takes); empty when unset.
@@ -64,7 +64,7 @@ fn until(iso: Option<&str>, now: i64) -> String {
 }
 
 impl Task {
-    /// "claude-sonnet-5-5 · thinking low" when the captain chose a model or thinking level.
+    /// "claude-sonnet-5-5 · thinking low" when the agent chose a model or thinking level.
     pub fn effort(&self) -> Option<String> {
         let mut bits = Vec::new();
         if let Some(m) = self.model.as_ref().filter(|m| !m.id.is_empty()) {
@@ -140,7 +140,7 @@ pub enum DispatchEvent {
     Unknown,
 }
 
-/// A helmd event (src/protocol/events.ts); the app only looks at its type and captain, and at
+/// A helmd event (src/protocol/events.ts); the app only looks at its type and agent, and at
 /// the live-reload fields of `dev.reload`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -149,9 +149,9 @@ pub struct HelmEvent {
     pub kind: String,
     pub seq: u64,
     pub time: String,
-    pub captain_id: Option<String>,
+    pub agent_id: Option<String>,
     pub thread_id: Option<String>,
-    /// `captain.changed`: created, updated, archived, unarchived or deleted.
+    /// `agent.changed`: created, updated, archived, unarchived or deleted.
     pub change: Option<String>,
     /// `dev.reload`: how far applying new code got.
     pub phase: Option<String>,
@@ -210,8 +210,8 @@ pub struct RoutedDetails {
     /// Images that went with the message.
     pub images: Vec<ImageRef>,
     pub text: String,
-    pub captain_id: String,
-    pub captain_name: String,
+    pub agent_id: String,
+    pub agent_name: String,
     pub step: String,
     pub classifier: Option<String>,
     pub confidence: Option<f64>,
@@ -219,9 +219,9 @@ pub struct RoutedDetails {
     pub rerouted_from: Option<String>,
     pub rerouted: bool,
     pub reworded: bool,
-    /// Step "router": no model answer, so it went to the captain you last wrote to.
+    /// Step "router": no model answer, so it went to the agent you last wrote to.
     pub guessed: bool,
-    /// One part of a message split across captains; `text` is then that part.
+    /// One part of a message split across agents; `text` is then that part.
     pub split: Option<RoutedSplit>,
 }
 
@@ -242,15 +242,15 @@ pub struct RoutedSplit {
 pub struct ReplySplit {
     pub index: u32,
     pub count: u32,
-    /// How many captains of the split have replied, this one included.
+    /// How many agents of the split have replied, this one included.
     pub replied: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReplyDetails {
-    pub captain_id: String,
-    pub captain_name: String,
+    pub agent_id: String,
+    pub agent_name: String,
     pub thread_id: String,
     pub text: String,
     /// The `helm-routed` message id this reply answers (absent in older sessions).
@@ -258,7 +258,7 @@ pub struct ReplyDetails {
     pub catch_up: bool,
     pub error: Option<String>,
     pub split: Option<ReplySplit>,
-    /// An open question (`captain.reply.question`): `open` on the reply that deferred to crew,
+    /// An open question (`agent.reply.question`): `open` on the reply that deferred to crew,
     /// `answered` on the later reply that answers the message `message_id`.
     pub question: Option<ReplyQuestion>,
 }
@@ -272,8 +272,8 @@ impl ReplyQuestion {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NeedsYouDetails {
-    pub captain_id: String,
-    pub captain_name: String,
+    pub agent_id: String,
+    pub agent_name: String,
     pub items: Vec<DigestItem>,
     pub added: Vec<String>,
     pub changed: Vec<String>,
@@ -283,8 +283,8 @@ pub struct NeedsYouDetails {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AnswerDetails {
-    pub captain_id: String,
-    pub captain_name: String,
+    pub agent_id: String,
+    pub agent_name: String,
     pub item_id: String,
     pub item_text: String,
     pub option: Option<String>,
@@ -297,7 +297,7 @@ pub struct AnswerDetails {
 pub struct NoticeDetails {
     pub level: String,
     pub text: String,
-    pub captain_id: Option<String>,
+    pub agent_id: Option<String>,
     pub thread_id: Option<String>,
     /// A crew thread's lifecycle notice: "started", "finished", "failed" or "asking".
     pub lifecycle: Option<String>,
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn the_protocol_fixtures_deserialize() {
         assert!(each_fixture::<HelmEvent>("event") > 0);
-        assert!(each_fixture::<Captain>("captain") > 0);
+        assert!(each_fixture::<Agent>("agent") > 0);
         assert!(each_fixture::<Thread>("thread") > 0);
         assert!(each_fixture::<Task>("task") > 0);
         assert!(each_fixture::<Digest>("digest") > 0);
@@ -400,11 +400,11 @@ mod tests {
     fn items_parse_with_details() {
         let item: DispatchItem = serde_json::from_str(
             r#"{"entryId":"e5","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed",
-                "details":{"messageId":"m","text":"fix it","captainId":"board","captainName":"Board","step":"classifier","classifier":"clef","confidence":0.93,"delivery":"queue"}}"#,
+                "details":{"messageId":"m","text":"fix it","agentId":"board","agentName":"Board","step":"classifier","classifier":"clef","confidence":0.93,"delivery":"queue"}}"#,
         )
         .unwrap();
         let d: RoutedDetails = details(&item).unwrap();
-        assert_eq!(d.captain_name, "Board");
+        assert_eq!(d.agent_name, "Board");
         assert_eq!(d.confidence, Some(0.93));
         assert!(d.split.is_none());
     }
@@ -413,7 +413,7 @@ mod tests {
     fn split_details_parse() {
         let item: DispatchItem = serde_json::from_str(
             r#"{"entryId":"e6","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed",
-                "details":{"messageId":"m","text":"fix it.","captainId":"board","captainName":"Board","step":"address","delivery":"queue",
+                "details":{"messageId":"m","text":"fix it.","agentId":"board","agentName":"Board","step":"address","delivery":"queue",
                 "split":{"index":1,"count":2,"message":"@board fix it. @docs note it."}}}"#,
         )
         .unwrap();
@@ -423,7 +423,7 @@ mod tests {
         assert_eq!(split.message.as_deref(), Some("@board fix it. @docs note it."));
         let reply: DispatchItem = serde_json::from_str(
             r#"{"entryId":"e7","timestamp":"t","role":"helm","text":"Docs: ok","customType":"helm-reply",
-                "details":{"captainId":"docs","captainName":"Docs","threadId":"t","text":"ok","split":{"index":2,"count":2,"replied":1}}}"#,
+                "details":{"agentId":"docs","agentName":"Docs","threadId":"t","text":"ok","split":{"index":2,"count":2,"replied":1}}}"#,
         )
         .unwrap();
         let r: ReplyDetails = details(&reply).unwrap();

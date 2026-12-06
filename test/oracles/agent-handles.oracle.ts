@@ -1,45 +1,45 @@
 /*
-This oracle owns the uniqueness of captain handles, checked on the captains helmd stores after
-every `captain.create` and `captain.rename` it accepts: no handle (id, name or alias, case-insensitive)
-belongs to two active captains, and every stored name is trimmed, single-spaced and at most
-`CAPTAIN_NAME_MAX` characters. It owns `captain.create` and `captain.rename` in
+This oracle owns the uniqueness of agent handles, checked on the agents helmd stores after
+every `agent.create` and `agent.rename` it accepts: no handle (id, name or alias, case-insensitive)
+belongs to two active agents, and every stored name is trimmed, single-spaced and at most
+`AGENT_NAME_MAX` characters. It owns `agent.create` and `agent.rename` in
 `src/daemon/supervisor/handlers.ts` (through the file; the gap check selects the functions it reaches).
 
 ```ts
 await create({ name: "Ops" })            // → ops / "Ops"
-await create({ name: "Ops" })            // → Conflict: "Ops" is already captain ops's name, alias or id
-matchCaptains("ops", captains)           // → [ops] only, so `@ops` routes without asking
-await rename("board", { name: "Ops" })   // → Conflict: "Ops" is already captain ops's name, alias or id
+await create({ name: "Ops" })            // → Conflict: "Ops" is already agent ops's name, alias or id
+matchAgents("ops", agents)           // → [ops] only, so `@ops` routes without asking
+await rename("board", { name: "Ops" })   // → Conflict: "Ops" is already agent ops's name, alias or id
 ```
 
 Why does a duplicate handle matter? Dispatch resolves `@ref`, `helm send ref` and the CLI by exact
-handle first (`matchCaptains` in router.ts: "An exact alias, id, or full name wins outright"). Two
-captains answering to one handle make every exact address to it ambiguous: Dispatch stops to ask
-instead of routing, and the name in completions no longer picks one captain.
+handle first (`matchAgents` in router.ts: "An exact alias, id, or full name wins outright"). Two
+agents answering to one handle make every exact address to it ambiguous: Dispatch stops to ask
+instead of routing, and the name in completions no longer picks one agent.
 
-The mechanism: create and rename both tidy a new name (`tidyCaptainName`: trim, collapse whitespace,
-`CAPTAIN_NAME_MAX`) and check it against every other captain's `currentHandles` (`checkNameFree`); an
+The mechanism: create and rename both tidy a new name (`tidyAgentName`: trim, collapse whitespace,
+`AGENT_NAME_MAX`) and check it against every other agent's `currentHandles` (`checkNameFree`); an
 alias is checked against other ids and aliases (`aliasTaken`) and names. Before the fix creation did
 neither for the name, so `create "Ops"` twice made `@ops` ambiguous (oracles report, findings 2–3).
 
 Law *unique handles*: after every accepted request, no lower-cased handle is shared by two active
-captains. Law *normal names*: every stored name equals its trimmed, whitespace-collapsed form and has
-at most 64 characters. Authority: `applyRename`'s doc ("a unique name: no other captain may have it
-as its name, alias or id") and `CAPTAIN_NAME_MAX`'s doc ("The longest captain name"), with
-captain-names.ts ("every resolver … treats a captain's former handles" after current ones, which
+agents. Law *normal names*: every stored name equals its trimmed, whitespace-collapsed form and has
+at most 64 characters. Authority: `applyRename`'s doc ("a unique name: no other agent may have it
+as its name, alias or id") and `AGENT_NAME_MAX`'s doc ("The longest agent name"), with
+agent-names.ts ("every resolver … treats an agent's former handles" after current ones, which
 presumes current handles are unique). A refused request (Conflict, InvalidParams) is always allowed.
 
-The model is the law itself (a set of handles per captain); it does not predict which requests are
+The model is the law itself (a set of handles per agent); it does not predict which requests are
 accepted. Histories are 1–5 requests drawn from a small pool of names and aliases that collide with
 each other's slugs, spacing and case.
 
-Limits: no archived captains, no former aliases, no `projectDir`; it does not require any request to
+Limits: no archived agents, no former aliases, no `projectDir`; it does not require any request to
 be accepted.
 */
 
 import { type Observation, oracleProperty, pass, violation } from "@tanstack/oracles";
 import fc from "fast-check";
-import { CAPTAIN_NAME_MAX, currentHandles } from "../../src/protocol/index.ts";
+import { AGENT_NAME_MAX, currentHandles } from "../../src/protocol/index.ts";
 import { tempHome } from "../helpers.ts";
 import { boot } from "../supervisor/harness.ts";
 
@@ -48,7 +48,7 @@ const ALIASES = ["", "ops", "site", "pin", "board"];
 
 interface Op {
 	kind: "create" | "rename";
-	/** For rename, which existing captain (index into the list in creation order). */
+	/** For rename, which existing agent (index into the list in creation order). */
 	target: number;
 	name: number;
 	alias: number;
@@ -82,26 +82,26 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 			let outcome: string;
 			try {
 				if (op.kind === "create" || ids.length === 0) {
-					const { captain } = await h.client.request("captain.create", {
+					const { agent } = await h.client.request("agent.create", {
 						name,
 						purpose: "p",
 						...(alias ? { alias } : {}),
 					});
-					ids.push(captain.id);
+					ids.push(agent.id);
 					outcome = "accepted";
 				} else {
-					await h.client.request("captain.rename", { captainId: ids[op.target % ids.length]!, name, alias });
+					await h.client.request("agent.rename", { agentId: ids[op.target % ids.length]!, name, alias });
 					outcome = "accepted";
 				}
 			} catch (error) {
 				outcome = `refused: ${(error as Error).message}`;
 				observe("reach", "refused");
 			}
-			const captains: Stored[] = h.ctx.store
-				.listCaptains({})
+			const agents: Stored[] = h.ctx.store
+				.listAgents({})
 				.map((c) => ({ id: c.id, name: c.name, ...(c.alias ? { alias: c.alias } : {}) }));
-			observe("captains", { outcome, captains });
-			if (captains.length > 1) observe("reach", "several");
+			observe("agents", { outcome, agents });
+			if (agents.length > 1) observe("reach", "several");
 			if (op.kind === "rename" && ids.length > 0) observe("reach", "rename");
 		}
 	} finally {
@@ -111,22 +111,22 @@ async function driver(history: History, observe: (checkpoint: string, value: unk
 }
 
 const snapshots = (obs: ReadonlyArray<Observation>) =>
-	// SAFETY: the driver records exactly this shape at "captains".
-	obs.filter((o) => o.checkpoint === "captains").map((o) => o.value as { outcome: string; captains: Stored[] });
+	// SAFETY: the driver records exactly this shape at "agents".
+	obs.filter((o) => o.checkpoint === "agents").map((o) => o.value as { outcome: string; agents: Stored[] });
 
 function checkUnique(obs: ReadonlyArray<Observation>) {
 	for (const [step, s] of snapshots(obs).entries()) {
 		const owner = new Map<string, string>();
-		for (const c of s.captains) {
+		for (const c of s.agents) {
 			for (const handle of new Set(currentHandles(c))) {
 				const other = owner.get(handle);
 				if (other !== undefined && other !== c.id)
 					return violation(
-						"captains",
+						"agents",
 						`step ${step + 1}: "${handle}" is a handle of ${other} and ${c.id}`,
 						"unique handles",
 						{
-							actual: s.captains,
+							actual: s.agents,
 							expected: "no handle shared by two captains",
 						},
 					);
@@ -139,15 +139,15 @@ function checkUnique(obs: ReadonlyArray<Observation>) {
 
 function checkNormal(obs: ReadonlyArray<Observation>) {
 	for (const [step, s] of snapshots(obs).entries()) {
-		for (const c of s.captains) {
-			if (c.name !== c.name.trim().replace(/\s+/gu, " ") || c.name.length > CAPTAIN_NAME_MAX)
+		for (const c of s.agents) {
+			if (c.name !== c.name.trim().replace(/\s+/gu, " ") || c.name.length > AGENT_NAME_MAX)
 				return violation(
-					"captains",
+					"agents",
 					`step ${step + 1}: captain ${c.id} is named ${JSON.stringify(c.name)}`,
 					"normal names",
 					{
 						actual: c.name,
-						expected: `trimmed, single-spaced, at most ${CAPTAIN_NAME_MAX} characters`,
+						expected: `trimmed, single-spaced, at most ${AGENT_NAME_MAX} characters`,
 					},
 				);
 		}
@@ -173,7 +173,7 @@ const histories = {
 		{
 			name: "a spaced and a long name",
 			enters: ["several", "refused"],
-			// The long name is refused; "Ops" after it makes two captains.
+			// The long name is refused; "Ops" after it makes two agents.
 			build: (): History => [op("create", 3), op("create", 7), op("create", 0)],
 		},
 	],
@@ -181,19 +181,19 @@ const histories = {
 
 const breakFirst = (trace: ReadonlyArray<Observation>, f: (c: Stored[]) => Stored[]) =>
 	trace.map((o) => {
-		if (o.checkpoint !== "captains") return o;
+		if (o.checkpoint !== "agents") return o;
 		// SAFETY: as in `snapshots`.
-		const v = o.value as { outcome: string; captains: Stored[] };
-		return { ...o, value: { ...v, captains: f(v.captains) } };
+		const v = o.value as { outcome: string; agents: Stored[] };
+		return { ...o, value: { ...v, agents: f(v.agents) } };
 	});
 
 oracleProperty({
-	id: "captain-handles-unique",
+	id: "agent-handles-unique",
 	law: {
 		statement:
-			"After every captain.create or captain.rename helmd accepts, no handle (id, name or alias, case-insensitive) belongs to two active captains.",
+			"After every agent.create or agent.rename helmd accepts, no handle (id, name or alias, case-insensitive) belongs to two active captains.",
 		authority:
-			'src/daemon/supervisor/handlers.ts applyRename doc ("a unique name: no other captain may have it as its name, alias or id"); router.ts matchCaptains (an exact handle wins outright)',
+			'src/daemon/supervisor/handlers.ts applyRename doc ("a unique name: no other captain may have it as its name, alias or id"); router.ts matchAgents (an exact handle wins outright)',
 		limits: "No archived captains or former aliases; does not require any request to be accepted.",
 	},
 	owns: ["src/daemon/supervisor/handlers.ts"],
@@ -213,12 +213,12 @@ oracleProperty({
 });
 
 oracleProperty({
-	id: "captain-names-normal",
+	id: "agent-names-normal",
 	law: {
 		statement:
-			"Every captain name helmd stores is trimmed, has single spaces, and is at most CAPTAIN_NAME_MAX (64) characters, however it was created or renamed.",
+			"Every captain name helmd stores is trimmed, has single spaces, and is at most AGENT_NAME_MAX (64) characters, however it was created or renamed.",
 		authority:
-			'src/protocol/captain-names.ts CAPTAIN_NAME_MAX ("The longest captain name"); applyRename normalizes and limits names',
+			'src/protocol/captain-names.ts AGENT_NAME_MAX ("The longest captain name"); applyRename normalizes and limits names',
 		limits: "As for the unique-handles law.",
 	},
 	owns: ["src/daemon/supervisor/handlers.ts"],

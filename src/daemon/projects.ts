@@ -1,5 +1,5 @@
 /**
- * Project directories: the projects root and creating a captain's missing `projectDir`.
+ * Project directories: the projects root and creating an agent's missing `projectDir`.
  * Node built-ins only.
  */
 

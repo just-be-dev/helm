@@ -2,19 +2,19 @@
  * The digest widget and the footer status as pure functions of a `UiSnapshot`.
  *
  * What earns a line, in order:
- *   1. the header: counts across captains, and whether the picture is live or stale;
- *   2. one line per captain with something that needs the user (its first needs-you item);
- *   3. captains whose own thread failed or was interrupted;
- *   4. captains with running threads (their headline);
- *   5. further needs-you items of captains already shown;
- *   6. idle captains, one line each, or folded into one line when space is short.
+ *   1. the header: counts across agents, and whether the picture is live or stale;
+ *   2. one line per agent with something that needs the user (its first needs-you item);
+ *   3. agents whose own thread failed or was interrupted;
+ *   4. agents with running threads (their headline);
+ *   5. further needs-you items of agents already shown;
+ *   6. idle agents, one line each, or folded into one line when space is short.
  * When not everything fits, the last line says what was left out and points to /helm.
  *
  * `buildWidgetModel` picks the rows; `formatWidget` lays them out for a width (narrow terminals
  * drop the counts column to a short form, then drop it, before cutting the text).
  */
 
-import type { CaptainDigest, DigestItem } from "../../protocol/model.ts";
+import type { AgentDigest, DigestItem } from "../../protocol/model.ts";
 import { NEEDS_SHORTCUT } from "./needs-model.ts";
 import { DEFAULT_WIDGET_LINES, type Totals, totals, type UiSnapshot } from "./state.ts";
 import { ago, fit, oneLine, PLAIN, padLeft, padRight, plural, type Style, type Tone, visibleWidth } from "./text.ts";
@@ -25,10 +25,10 @@ export type RowKind = "needs" | "needs-more" | "trouble" | "running" | "idle" | 
 
 export interface WidgetRow {
 	kind: RowKind;
-	captainId?: string;
+	agentId?: string;
 	marker: string;
 	markerTone: Tone;
-	/** Captain name column ("" for continuation rows). */
+	/** Agent name column ("" for continuation rows). */
 	name: string;
 	text: string;
 	textTone: Tone;
@@ -36,7 +36,7 @@ export interface WidgetRow {
 	info: string;
 	infoShort: string;
 	infoTone: Tone;
-	/** For `needs` rows: how many needs-you items the captain has. */
+	/** For `needs` rows: how many needs-you items the agent has. */
 	items?: number;
 }
 
@@ -60,15 +60,15 @@ export interface WidgetOptions {
 	maxLines?: number;
 }
 
-/** Captain state for the marker: what matters most about it right now. */
-export function captainStatus(c: CaptainDigest): "needs" | "trouble" | "running" | "idle" {
+/** Agent state for the marker: what matters most about it right now. */
+export function agentStatus(c: AgentDigest): "needs" | "trouble" | "running" | "idle" {
 	if ((c.digest?.needsYou?.length ?? 0) > 0) return "needs";
-	if (c.captainThreadState === "error" || c.captainThreadState === "interrupted") return "trouble";
+	if (c.agentThreadState === "error" || c.agentThreadState === "interrupted") return "trouble";
 	if (c.running > 0) return "running";
 	return "idle";
 }
 
-/** A captain whose own thread waits for the network: paused, not failed. */
+/** An agent whose own thread waits for the network: paused, not failed. */
 export const NETWORK_MARKER = { marker: "‖", tone: "muted" } as const;
 
 export const STATUS_MARKER = {
@@ -78,11 +78,11 @@ export const STATUS_MARKER = {
 	idle: { marker: "○", tone: "muted" },
 } as const satisfies Record<string, { marker: string; tone: Tone }>;
 
-function displayName(c: CaptainDigest): string {
-	return oneLine(c.name) || c.captainId;
+function displayName(c: AgentDigest): string {
+	return oneLine(c.name) || c.agentId;
 }
 
-function countsInfo(c: CaptainDigest): { info: string; infoShort: string } {
+function countsInfo(c: AgentDigest): { info: string; infoShort: string } {
 	const full: string[] = [];
 	const short: string[] = [];
 	if (c.running > 0) {
@@ -96,13 +96,13 @@ function countsInfo(c: CaptainDigest): { info: string; infoShort: string } {
 	return { info: full.join(" · "), infoShort: short.join(" · ") };
 }
 
-function headline(c: CaptainDigest): { text: string; tone: Tone } {
+function headline(c: AgentDigest): { text: string; tone: Tone } {
 	const h = oneLine(c.digest?.headline);
 	return h ? { text: h, tone: "text" } : { text: "no headline yet", tone: "dim" };
 }
 
-/** A captain's needs-you items, the ones still waiting on the user first. */
-function sortedNeeds(c: CaptainDigest): DigestItem[] {
+/** An agent's needs-you items, the ones still waiting on the user first. */
+function sortedNeeds(c: AgentDigest): DigestItem[] {
 	const items = c.digest.needsYou ?? [];
 	return [...items.filter((i) => !i.answer), ...items.filter((i) => i.answer)];
 }
@@ -114,14 +114,14 @@ function itemLook(item: DigestItem | undefined): Pick<WidgetRow, "marker" | "mar
 		: { marker: "⚑", markerTone: "warning", textTone: "text" };
 }
 
-function needsRow(c: CaptainDigest): WidgetRow {
+function needsRow(c: AgentDigest): WidgetRow {
 	const items = sortedNeeds(c);
 	const counts = countsInfo(c);
 	const more = items.length > 1 ? `+${items.length - 1} more` : "";
 	const answered = items[0]?.answer ? "answered" : "";
 	return {
 		kind: "needs",
-		captainId: c.captainId,
+		agentId: c.agentId,
 		...itemLook(items[0]),
 		name: displayName(c),
 		text: oneLine(items[0]?.text) || "needs you",
@@ -132,12 +132,12 @@ function needsRow(c: CaptainDigest): WidgetRow {
 	};
 }
 
-function needsMoreRows(c: CaptainDigest): WidgetRow[] {
+function needsMoreRows(c: AgentDigest): WidgetRow[] {
 	return sortedNeeds(c)
 		.slice(1)
 		.map((item) => ({
 			kind: "needs-more" as const,
-			captainId: c.captainId,
+			agentId: c.agentId,
 			...itemLook(item),
 			name: "",
 			text: oneLine(item.text) || "needs you",
@@ -147,21 +147,21 @@ function needsMoreRows(c: CaptainDigest): WidgetRow[] {
 		}));
 }
 
-function plainRow(c: CaptainDigest, kind: "trouble" | "running" | "idle"): WidgetRow {
+function plainRow(c: AgentDigest, kind: "trouble" | "running" | "idle"): WidgetRow {
 	const h = headline(c);
 	const counts = countsInfo(c);
 	let info = counts.info;
 	let infoShort = counts.infoShort;
 	let infoTone: Tone = "muted";
-	if (kind === "trouble" && c.captainWaitingForNetwork) {
-		// Not a failure: helmd resumes the captain once the network is back.
+	if (kind === "trouble" && c.agentWaitingForNetwork) {
+		// Not a failure: helmd resumes the agent once the network is back.
 		info = ["waiting for network", counts.info].filter(Boolean).join(" · ");
 		infoShort = ["no network", counts.infoShort].filter(Boolean).join(" · ");
 		infoTone = "muted";
 	} else if (kind === "trouble") {
-		const what = c.captainThreadState === "error" ? "captain error" : "captain interrupted";
+		const what = c.agentThreadState === "error" ? "captain error" : "captain interrupted";
 		info = [what, counts.info].filter(Boolean).join(" · ");
-		infoShort = [c.captainThreadState === "error" ? "error" : "interrupted", counts.infoShort]
+		infoShort = [c.agentThreadState === "error" ? "error" : "interrupted", counts.infoShort]
 			.filter(Boolean)
 			.join(" · ");
 		infoTone = "error";
@@ -170,10 +170,10 @@ function plainRow(c: CaptainDigest, kind: "trouble" | "running" | "idle"): Widge
 		infoShort = "idle";
 		infoTone = "dim";
 	}
-	const look = kind === "trouble" && c.captainWaitingForNetwork ? NETWORK_MARKER : STATUS_MARKER[kind];
+	const look = kind === "trouble" && c.agentWaitingForNetwork ? NETWORK_MARKER : STATUS_MARKER[kind];
 	return {
 		kind,
-		captainId: c.captainId,
+		agentId: c.agentId,
 		marker: look.marker,
 		markerTone: look.tone,
 		name: displayName(c),
@@ -205,7 +205,7 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 		}
 		return { state, totals: t, segments };
 	}
-	if (t.captains === 0) {
+	if (t.agents === 0) {
 		state = "empty";
 		segments.push({ text: "no captains yet", tone: "muted" });
 	} else {
@@ -215,7 +215,7 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 		if (t.answered > 0) segments.push({ text: `${t.answered} answered`, tone: "success" });
 		if (t.waiting > 0) segments.push({ text: `${t.waiting} waiting`, tone: "muted" });
 		if (t.queued > 0) segments.push({ text: `${t.queued} queued`, tone: "muted" });
-		segments.push({ text: plural(t.captains, "captain"), tone: "muted" });
+		segments.push({ text: plural(t.agents, "agent"), tone: "muted" });
 		// The way to answer, last: narrow widths drop it first.
 		if (t.needsYou > 0) segments.push({ text: `/needs or ${NEEDS_SHORTCUT} to answer`, tone: "dim" });
 	}
@@ -242,7 +242,7 @@ export function buildWidgetModel(snap: UiSnapshot, options: WidgetOptions): Widg
 	);
 	const budget = maxLines - 1;
 	if (h.state === "connecting" || h.state === "offline" || budget <= 0) return { header: h, rows: [] };
-	if (h.state === "empty" || (h.state === "stale" && t.captains === 0)) {
+	if (h.state === "empty" || (h.state === "stale" && t.agents === 0)) {
 		const hint: WidgetRow = {
 			kind: "hint",
 			marker: " ",
@@ -254,19 +254,19 @@ export function buildWidgetModel(snap: UiSnapshot, options: WidgetOptions): Widg
 			infoShort: "",
 			infoTone: "dim",
 		};
-		return { header: h, rows: t.captains === 0 ? [hint] : [] };
+		return { header: h, rows: t.agents === 0 ? [hint] : [] };
 	}
 
-	const ranked = rankRows(snap.captains);
+	const ranked = rankRows(snap.agents);
 	const picked = pickRows(ranked, budget);
 
-	// Display order: each needs captain followed by its extra items, then trouble, running, idle.
+	// Display order: each needs agent followed by its extra items, then trouble, running, idle.
 	const rows: WidgetRow[] = [];
 	for (const row of ranked.candidates) {
 		if (!picked.has(row) || row.kind === "needs-more") continue;
 		rows.push(row);
-		if (row.kind === "needs" && row.captainId) {
-			for (const extra of ranked.extras.get(row.captainId) ?? []) if (picked.has(extra)) rows.push(extra);
+		if (row.kind === "needs" && row.agentId) {
+			for (const extra of ranked.extras.get(row.agentId) ?? []) if (picked.has(extra)) rows.push(extra);
 		}
 	}
 	rows.push(...ranked.idle.filter((r) => picked.has(r)));
@@ -283,15 +283,15 @@ interface RankedRows {
 	extras: Map<string, WidgetRow[]>;
 }
 
-function rankRows(captains: CaptainDigest[]): RankedRows {
+function rankRows(agents: AgentDigest[]): RankedRows {
 	const groups = {
-		needs: [] as CaptainDigest[],
-		trouble: [] as CaptainDigest[],
-		running: [] as CaptainDigest[],
-		idle: [] as CaptainDigest[],
+		needs: [] as AgentDigest[],
+		trouble: [] as AgentDigest[],
+		running: [] as AgentDigest[],
+		idle: [] as AgentDigest[],
 	};
-	for (const c of captains) groups[captainStatus(c)].push(c);
-	const byName = (a: CaptainDigest, b: CaptainDigest) => displayName(a).localeCompare(displayName(b));
+	for (const c of agents) groups[agentStatus(c)].push(c);
+	const byName = (a: AgentDigest, b: AgentDigest) => displayName(a).localeCompare(displayName(b));
 	groups.needs.sort((a, b) => b.digest.needsYou.length - a.digest.needsYou.length || byName(a, b));
 	groups.trouble.sort(byName);
 	groups.running.sort((a, b) => b.running - a.running || byName(a, b));
@@ -305,7 +305,7 @@ function rankRows(captains: CaptainDigest[]): RankedRows {
 	];
 	for (const c of groups.needs) {
 		const more = needsMoreRows(c);
-		extras.set(c.captainId, more);
+		extras.set(c.agentId, more);
 		candidates.push(...more);
 	}
 	return { candidates, idle: groups.idle.map((c) => plainRow(c, "idle")), extras };
@@ -315,12 +315,12 @@ function rankRows(captains: CaptainDigest[]): RankedRows {
 function pickRows(ranked: RankedRows, budget: number): Set<WidgetRow> {
 	const { candidates, idle } = ranked;
 	if (candidates.length + idle.length <= budget) return new Set([...candidates, ...idle]);
-	// The busy rows fit if the idle captains fold into one line.
+	// The busy rows fit if the idle agents fold into one line.
 	if (candidates.length + 1 <= budget) return new Set(candidates);
 	return new Set(candidates.slice(0, Math.max(0, budget - 1)));
 }
 
-/** One line for what did not fit: the idle captains by name, or counts and a pointer to /helm. */
+/** One line for what did not fit: the idle agents by name, or counts and a pointer to /helm. */
 function leftOverRow(leftOut: WidgetRow[]): WidgetRow {
 	const idleLeft = leftOut.filter((r) => r.kind === "idle");
 	if (idleLeft.length === leftOut.length) {
@@ -336,7 +336,7 @@ function leftOverRow(leftOut: WidgetRow[]): WidgetRow {
 			infoTone: "dim",
 		};
 	}
-	// Items of a left-out captain count once each; extra items of a shown captain are already in its "+N more".
+	// Items of a left-out agent count once each; extra items of a shown agent are already in its "+N more".
 	const needsLeft = leftOut.reduce((n, r) => n + (r.kind === "needs" ? (r.items ?? 1) : 0), 0);
 	const troubleLeft = leftOut.filter((r) => r.kind === "trouble").length;
 	const runningLeft = leftOut.filter((r) => r.kind === "running").length;
@@ -458,7 +458,7 @@ export function footerStatus(snap: UiSnapshot, style: Style = PLAIN): string {
 		const label = snap.stoppedOnPurpose ? "stopped" : snap.connection === "offline" ? "offline" : "reconnecting";
 		parts.push(style.fg("warning", label));
 	}
-	if (t.captains === 0) parts.push(style.fg("muted", "no captains"));
+	if (t.agents === 0) parts.push(style.fg("muted", "no captains"));
 	else {
 		if (t.needsYou > 0) parts.push(style.fg("warning", `⚑ ${t.needsYou} need${t.needsYou === 1 ? "s" : ""} you`));
 		if (t.running > 0) parts.push(style.fg("accent", `● ${t.running} running`));

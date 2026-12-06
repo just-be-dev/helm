@@ -45,12 +45,12 @@ describe("draining restart (supervisor)", () => {
 			},
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply", (e) => e.captainId === "board");
-		await h.client.request("captain.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
-		await h.event("captain.reply", (e) => e.captainId === "mob");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+		await h.client.request("agent.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
+		await h.event("agent.reply", (e) => e.agentId === "mob");
 
-		await h.client.request("captain.send", { captainId: "board", text: "work" });
+		await h.client.request("agent.send", { agentId: "board", text: "work" });
 		await waitFor(() => release !== undefined);
 		const result = h.ctx.lifecycle.restart("test", { drain: true });
 		assert.equal(result.pending?.phase, "draining");
@@ -62,16 +62,16 @@ describe("draining restart (supervisor)", () => {
 			"helmd restarting in 5m (draining 1 thread)",
 		);
 
-		// A message to an idle captain waits (on disk), and so does a crew report's captain wake.
-		const sent = await h.client.request("captain.send", { captainId: "mob", text: "later" });
+		// A message to an idle agent waits (on disk), and so does a crew report's agent wake.
+		const sent = await h.client.request("agent.send", { agentId: "mob", text: "later" });
 		assert.equal(sent.delivery, "waiting");
 		const onDisk = loadPending(new HelmStore(h.daemon.paths), "mob", "mob-agent");
 		assert.deepEqual(
 			onDisk.inbox.map((d) => d.text),
 			["later"],
 		);
-		// A message to the running captain still joins its turn.
-		const more = await h.client.request("captain.send", { captainId: "board", text: "more" });
+		// A message to the running agent still joins its turn.
+		const more = await h.client.request("agent.send", { agentId: "board", text: "more" });
 		assert.equal(more.delivery, "queued");
 		await sleep(50);
 		assert.equal(h.daemon.restartRequested, false);
@@ -82,11 +82,11 @@ describe("draining restart (supervisor)", () => {
 		assert.equal(h.daemon.restartRequested, true);
 		assert.equal(h.ctx.store.getThread("board-agent")?.state, "idle", "it finished, not paused");
 		assert.equal(h.ctx.store.getThread("board-agent")?.pausedForRestart, undefined);
-		assert.ok(h.events.some((e) => e.type === "captain.reply" && e.text === "ok: more"));
+		assert.ok(h.events.some((e) => e.type === "agent.reply" && e.text === "ok: more"));
 		await h.close();
 
 		h = await boot(home, { world });
-		await h.event("captain.reply", (e) => e.captainId === "mob" && e.text === "ok: later");
+		await h.event("agent.reply", (e) => e.agentId === "mob" && e.text === "ok: later");
 		await sleep(50);
 		assert.equal(received(world).filter((t) => t === "later").length, 1, "delivered once");
 		const started = h.eventsOf("daemon.started").at(-1);
@@ -97,13 +97,13 @@ describe("draining restart (supervisor)", () => {
 	it("pauses a turn still running after the grace period, and resumes it on the same session after the restart", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" && text.includes("long task") ? { text: "done?", delayMs: 60_000 } : `ok: ${text}`,
+				roleOf(child) === "thread" && text.includes("long task") ? { text: "done?", delayMs: 60_000 } : `ok: ${text}`,
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply", (e) => e.captainId === "board");
-		const captain = await h.child("captain", "board-agent");
-		const { thread } = await captain.request("thread.start", { name: "Long", task: "long task", worktree: false });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+		const agent = await h.child("agent", "board-agent");
+		const { thread } = await agent.request("thread.start", { name: "Long", task: "long task", worktree: false });
 		await waitFor(() => h!.ctx.store.getThread(thread.id)?.state === "running");
 		const session = h.ctx.store.getThread(thread.id)?.sessionFile;
 
@@ -116,7 +116,7 @@ describe("draining restart (supervisor)", () => {
 		const stored = h.ctx.store.getThread(thread.id);
 		assert.equal(stored?.state, "interrupted");
 		assert.ok(stored?.pausedForRestart);
-		// No report to the captain about a pause.
+		// No report to the agent about a pause.
 		assert.deepEqual(h.supervisor.pendingFor("board-agent").reports, []);
 		assert.ok(!h.events.some((e) => e.type === "thread.report" && e.threadId === thread.id));
 		await h.close();
@@ -136,14 +136,14 @@ describe("draining restart (supervisor)", () => {
 		const after = h.ctx.store.getThread(thread.id);
 		assert.equal(after?.pausedForRestart, undefined);
 		assert.ok(after?.resumedAfterRestart);
-		// Nothing tells the captain the thread was interrupted.
+		// Nothing tells the agent the thread was interrupted.
 		assert.ok(!received(world).some((t) => t.includes("helmd restarted while this thread was running")));
 	});
 
 	it("counts a compaction as running, and restarts once it ends", async () => {
 		h = await boot(home);
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply");
 		await waitFor(() => h!.supervisor.busyThreads().length === 0);
 		const child = h.world.live()[0];
 		assert.ok(child);
@@ -163,20 +163,20 @@ describe("draining restart (supervisor)", () => {
 			respond: ({ text }) => (text === "long" ? { text: "x", delayMs: 60_000 } : `ok: ${text.slice(0, 12)}`),
 		});
 		h = await boot(home, { world });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply", (e) => e.captainId === "board");
-		await h.client.request("captain.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
-		await h.event("captain.reply", (e) => e.captainId === "mob");
-		await h.client.request("captain.send", { captainId: "board", text: "long" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+		await h.client.request("agent.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
+		await h.event("agent.reply", (e) => e.agentId === "mob");
+		await h.client.request("agent.send", { agentId: "board", text: "long" });
 		await waitFor(() => h!.supervisor.busyThreads().includes("board-agent"));
-		// Something else stays busy, so the restart does not fire once the captain is paused.
+		// Something else stays busy, so the restart does not fire once the agent is paused.
 		h.ctx.lifecycle.addBusyCheck("test", () => ["other"]);
 		h.ctx.lifecycle.restart("test", { drain: true, graceMs: 30 });
 		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.restart === "paused");
-		assert.equal((await h.client.request("captain.send", { captainId: "mob", text: "queued" })).delivery, "waiting");
+		assert.equal((await h.client.request("agent.send", { agentId: "mob", text: "queued" })).delivery, "waiting");
 		assert.ok(h.ctx.lifecycle.cancelRestart());
 		assert.equal(h.supervisor.drainState, "off");
-		await h.event("captain.reply", (e) => e.captainId === "mob" && e.text === "ok: queued");
+		await h.event("agent.reply", (e) => e.agentId === "mob" && e.text === "ok: queued");
 		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.restart === "resumed");
 		assert.equal(h.daemon.restartRequested, false);
 	});

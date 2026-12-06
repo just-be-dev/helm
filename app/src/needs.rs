@@ -1,6 +1,6 @@
-//! What captains need from the user (needs-you items) and the answer panel's state. The view
+//! What agents need from the user (needs-you items) and the answer panel's state. The view
 //! draws the attention strip, the sidebar badge and the panel from these; answering goes to
-//! helmd as `needsYou.answer` (src/protocol/methods.ts), which delivers it to the captain.
+//! helmd as `needsYou.answer` (src/protocol/methods.ts), which delivers it to the agent.
 //!
 //! Nothing here opens by itself: the panel opens when the user clicks an item.
 
@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use crate::activity::{elapsed, now_ms};
-use crate::protocol::{CaptainDigest, DigestItem, NeedsYouAnswer, NeedsYouDetails, NeedsYouRecord};
+use crate::protocol::{AgentDigest, DigestItem, NeedsYouAnswer, NeedsYouDetails, NeedsYouRecord};
 
-/// One needs-you item with its captain.
+/// One needs-you item with its agent.
 #[derive(Clone, Debug)]
 pub struct Need<'a> {
-    pub captain_id: &'a str,
-    pub captain_name: &'a str,
+    pub agent_id: &'a str,
+    pub agent_name: &'a str,
     pub item: &'a DigestItem,
 }
 
@@ -38,13 +38,13 @@ impl Need<'_> {
     }
 }
 
-/// Every needs-you item of the active captains: open ones first (oldest question first), then the
+/// Every needs-you item of the active agents: open ones first (oldest question first), then the
 /// answered ones (newest answer first). The same order as Dispatch's `/needs`.
-pub fn entries(captains: &[CaptainDigest]) -> Vec<Need<'_>> {
-    let mut out: Vec<Need<'_>> = captains
+pub fn entries(agents: &[AgentDigest]) -> Vec<Need<'_>> {
+    let mut out: Vec<Need<'_>> = agents
         .iter()
         .filter(|c| c.state != "archived")
-        .flat_map(|c| c.digest.needs_you.iter().map(move |item| Need { captain_id: c.captain_id.as_str(), captain_name: c.name.as_str(), item }))
+        .flat_map(|c| c.digest.needs_you.iter().map(move |item| Need { agent_id: c.agent_id.as_str(), agent_name: c.name.as_str(), item }))
         .collect();
     out.sort_by(|a, b| {
         a.answered().cmp(&b.answered()).then_with(|| {
@@ -62,8 +62,8 @@ pub fn entries(captains: &[CaptainDigest]) -> Vec<Need<'_>> {
 }
 
 /// How many items wait on the user (not answered yet).
-pub fn open_count(captains: &[CaptainDigest]) -> usize {
-    entries(captains).iter().filter(|n| !n.answered()).count()
+pub fn open_count(agents: &[AgentDigest]) -> usize {
+    entries(agents).iter().filter(|n| !n.answered()).count()
 }
 
 /// "Blue/green — tonight", "Blue/green", or the text.
@@ -79,13 +79,13 @@ pub fn answer_text(item: &DigestItem) -> String {
 
 // ---------------------------------------------------------------- cards in the transcript
 
-/// How needs-you items ended, by captain id and item id (`needsYou.history` plus each
+/// How needs-you items ended, by agent id and item id (`needsYou.history` plus each
 /// `digest.changed`'s `resolved`; the newest record of an id wins).
 pub type History = HashMap<(String, String), NeedsYouRecord>;
 
 pub fn remember(history: &mut History, records: impl IntoIterator<Item = NeedsYouRecord>) {
     for r in records {
-        history.insert((r.captain_id.clone(), r.item_id.clone()), r);
+        history.insert((r.agent_id.clone(), r.item_id.clone()), r);
     }
 }
 
@@ -94,9 +94,9 @@ pub fn remember(history: &mut History, records: impl IntoIterator<Item = NeedsYo
 pub enum ItemState {
     /// On the list, not answered.
     Open,
-    /// On the list with the user's answer, waiting for the captain.
+    /// On the list with the user's answer, waiting for the agent.
     Answered,
-    /// The captain dealt with it.
+    /// The agent dealt with it.
     Resolved,
     /// Taken off as no longer needed.
     Dropped,
@@ -104,17 +104,17 @@ pub enum ItemState {
     Closed,
 }
 
-/// The state of an item a card shows, and the user's answer if any. `live`: the captains (from
+/// The state of an item a card shows, and the user's answer if any. `live`: the agents (from
 /// `status`) and the history, once both are loaded; without them the card's snapshot is all
 /// there is (answered when it carries an answer).
-pub fn item_state(live: Option<(&[CaptainDigest], &History)>, captain_id: &str, snapshot: &DigestItem) -> (ItemState, Option<NeedsYouAnswer>) {
-    let Some((captains, history)) = live else {
+pub fn item_state(live: Option<(&[AgentDigest], &History)>, agent_id: &str, snapshot: &DigestItem) -> (ItemState, Option<NeedsYouAnswer>) {
+    let Some((agents, history)) = live else {
         return match &snapshot.answer {
             Some(a) => (ItemState::Answered, Some(a.clone())),
             None => (ItemState::Open, None),
         };
     };
-    let digest = captains.iter().find(|c| c.captain_id == captain_id).map(|c| &c.digest);
+    let digest = agents.iter().find(|c| c.agent_id == agent_id).map(|c| &c.digest);
     if let Some(open) = digest.and_then(|d| d.needs_you.iter().find(|i| i.id == snapshot.id)) {
         return match &open.answer {
             Some(a) => (ItemState::Answered, Some(a.clone())),
@@ -123,7 +123,7 @@ pub fn item_state(live: Option<(&[CaptainDigest], &History)>, captain_id: &str, 
     }
     // Gone from the list: an answer the snapshot had still counts when the record has none.
     let fallback = || snapshot.answer.clone();
-    if let Some(r) = history.get(&(captain_id.to_string(), snapshot.id.clone())) {
+    if let Some(r) = history.get(&(agent_id.to_string(), snapshot.id.clone())) {
         let state = if r.outcome == "dropped" { ItemState::Dropped } else { ItemState::Resolved };
         return (state, r.answer.clone().or_else(fallback));
     }
@@ -134,7 +134,7 @@ pub fn item_state(live: Option<(&[CaptainDigest], &History)>, captain_id: &str, 
 }
 
 /// The card's state from its items': open while any is open, answered while any waits for the
-/// captain, resolved once all ended and one was resolved, else dropped (or closed).
+/// agent, resolved once all ended and one was resolved, else dropped (or closed).
 pub fn card_state(states: &[ItemState]) -> ItemState {
     for s in [ItemState::Open, ItemState::Answered, ItemState::Resolved, ItemState::Dropped] {
         if states.contains(&s) {
@@ -199,7 +199,7 @@ fn chose(answer: Option<&NeedsYouAnswer>) -> Option<(String, String, String)> {
 }
 
 /// "You chose Merge · waiting for Board", "✓ Resolved · you chose Merge", "No longer needed".
-pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, captain: &str) -> Option<(String, String, String)> {
+pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, agent: &str) -> Option<(String, String, String)> {
     let said = chose(answer);
     let with = |lead: &str| match &said {
         Some((a, b, c)) => (format!("{lead} · {a}"), b.clone(), c.clone()),
@@ -211,9 +211,9 @@ pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, captain: &
             Some((a, b, c)) => {
                 let mut cap = a.clone();
                 cap.replace_range(..1, "Y");
-                (cap, b, format!("{c} · waiting for {captain}"))
+                (cap, b, format!("{c} · waiting for {agent}"))
             }
-            None => (format!("Answered · waiting for {captain}"), String::new(), String::new()),
+            None => (format!("Answered · waiting for {agent}"), String::new(), String::new()),
         }),
         ItemState::Resolved => Some(with("✓ Resolved")),
         ItemState::Dropped => Some(with("No longer needed")),
@@ -221,18 +221,18 @@ pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, captain: &
     }
 }
 
-pub fn card_title(state: ItemState, captain: &str) -> String {
+pub fn card_title(state: ItemState, agent: &str) -> String {
     match state {
-        ItemState::Open => format!("{captain} needs you"),
-        ItemState::Answered => format!("{captain}: answered, waiting for the captain"),
-        ItemState::Resolved => format!("{captain}: resolved"),
-        ItemState::Dropped => format!("{captain}: no longer needed"),
-        ItemState::Closed => format!("{captain}: closed"),
+        ItemState::Open => format!("{agent} needs you"),
+        ItemState::Answered => format!("{agent}: answered, waiting for the captain"),
+        ItemState::Resolved => format!("{agent}: resolved"),
+        ItemState::Dropped => format!("{agent}: no longer needed"),
+        ItemState::Closed => format!("{agent}: closed"),
     }
 }
 
 /// A `helm-needs-you` card with each item's state now; None for an emptied list.
-pub fn card(d: &NeedsYouDetails, live: Option<(&[CaptainDigest], &History)>) -> Option<Card> {
+pub fn card(d: &NeedsYouDetails, live: Option<(&[AgentDigest], &History)>) -> Option<Card> {
     if d.items.is_empty() {
         return None;
     }
@@ -240,7 +240,7 @@ pub fn card(d: &NeedsYouDetails, live: Option<(&[CaptainDigest], &History)>) -> 
         .items
         .iter()
         .map(|item| {
-            let (state, answer) = item_state(live, &d.captain_id, item);
+            let (state, answer) = item_state(live, &d.agent_id, item);
             let open = state == ItemState::Open;
             let fresh = if !open {
                 None
@@ -257,18 +257,18 @@ pub fn card(d: &NeedsYouDetails, live: Option<(&[CaptainDigest], &History)>) -> 
                 state,
                 fresh,
                 options: if open { item.options.len() } else { 0 },
-                status: status_line(state, answer.as_ref(), &d.captain_name),
+                status: status_line(state, answer.as_ref(), &d.agent_name),
             }
         })
         .collect();
     let state = card_state(&items.iter().map(|i| i.state).collect::<Vec<_>>());
-    Some(Card { state, title: card_title(state, &d.captain_name), items })
+    Some(Card { state, title: card_title(state, &d.agent_name), items })
 }
 
 /// The answer panel: one item, the option picked so far, and what the user writes.
 #[derive(Debug)]
 pub struct Panel {
-    pub captain_id: String,
+    pub agent_id: String,
     pub item_id: String,
     pub option: Option<String>,
     pub text: TextEdit,
@@ -279,10 +279,10 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(captain_id: &str, item_id: &str) -> Panel {
+    pub fn new(agent_id: &str, item_id: &str) -> Panel {
         let mut text = TextEdit::new("");
         text.focused = true;
-        Panel { captain_id: captain_id.into(), item_id: item_id.into(), option: None, text, sending: false, error: None, quiet: false }
+        Panel { agent_id: agent_id.into(), item_id: item_id.into(), option: None, text, sending: false, error: None, quiet: false }
     }
 
     /// Pick an option, or unpick it when it is the one picked.
@@ -303,7 +303,7 @@ impl Panel {
         if self.option.is_none() && text.is_none() {
             return None;
         }
-        let mut p = json!({ "captainId": self.captain_id, "itemId": self.item_id });
+        let mut p = json!({ "agentId": self.agent_id, "itemId": self.item_id });
         if let Some(o) = &self.option {
             p["option"] = json!(o);
         }
@@ -315,12 +315,12 @@ impl Panel {
 }
 
 /// Whether the user may write their own answer (absent `allowText`, or no options, means yes).
-/// Whether an item has more to show than its line: the captain's context or an option's description.
+/// Whether an item has more to show than its line: the agent's context or an option's description.
 pub fn has_details(item: &DigestItem) -> bool {
     item.context.as_deref().is_some_and(|c| !c.trim().is_empty()) || item.options.iter().any(|o| o.description.is_some())
 }
 
-/// The option the captain recommends, by index.
+/// The option the agent recommends, by index.
 pub fn recommended(item: &DigestItem) -> Option<usize> {
     item.options.iter().position(|o| o.recommended)
 }
@@ -344,8 +344,8 @@ mod tests {
         DigestItem { id: id.into(), text: format!("question {id}"), asked_at: Some(format_iso_ms(now - asked_secs_ago * 1000)), ..Default::default() }
     }
 
-    fn captain(id: &str, items: Vec<DigestItem>) -> CaptainDigest {
-        let mut c = CaptainDigest { captain_id: id.into(), name: id.to_uppercase(), state: "active".into(), ..Default::default() };
+    fn agent(id: &str, items: Vec<DigestItem>) -> AgentDigest {
+        let mut c = AgentDigest { agent_id: id.into(), name: id.to_uppercase(), state: "active".into(), ..Default::default() };
         c.digest.needs_you = items;
         c
     }
@@ -355,14 +355,14 @@ mod tests {
         let now = now_ms();
         let mut answered = item("a", 900, now);
         answered.answer = Some(NeedsYouAnswer { text: Some("yes".into()), answered_at: format_iso_ms(now - 60_000), ..Default::default() });
-        let caps = vec![captain("board", vec![item("b", 60, now), answered]), captain("docs", vec![item("c", 600, now)])];
+        let caps = vec![agent("board", vec![item("b", 60, now), answered]), agent("docs", vec![item("c", 600, now)])];
         let list = entries(&caps);
         assert_eq!(list.iter().map(|n| n.item.id.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
-        assert_eq!(list[0].captain_name, "DOCS");
+        assert_eq!(list[0].agent_name, "DOCS");
         assert_eq!(list[0].state_label(now), "10m ago");
         assert_eq!(list[2].state_label(now), "answered");
         assert_eq!(open_count(&caps), 2);
-        let mut archived = captain("old", vec![item("z", 5, now)]);
+        let mut archived = agent("old", vec![item("z", 5, now)]);
         archived.state = "archived".into();
         assert_eq!(open_count(&[archived]), 0);
     }
@@ -379,16 +379,16 @@ mod tests {
         assert!(p.params(&it).is_none());
         p.toggle("In place");
         assert!(p.ready(&it));
-        assert_eq!(p.params(&it).unwrap(), json!({ "captainId": "board", "itemId": "db", "option": "In place" }));
+        assert_eq!(p.params(&it).unwrap(), json!({ "agentId": "board", "itemId": "db", "option": "In place" }));
         p.text = TextEdit::new("  tonight ");
-        assert_eq!(p.params(&it).unwrap(), json!({ "captainId": "board", "itemId": "db", "option": "In place", "text": "tonight" }));
+        assert_eq!(p.params(&it).unwrap(), json!({ "agentId": "board", "itemId": "db", "option": "In place", "text": "tonight" }));
         p.toggle("In place");
-        assert_eq!(p.params(&it).unwrap(), json!({ "captainId": "board", "itemId": "db", "text": "tonight" }));
+        assert_eq!(p.params(&it).unwrap(), json!({ "agentId": "board", "itemId": "db", "text": "tonight" }));
         it.allow_text = Some(false);
         assert!(!p.ready(&it), "options only: text alone is not an answer");
         assert!(p.params(&it).is_none());
         p.toggle("Blue/green");
-        assert_eq!(p.params(&it).unwrap(), json!({ "captainId": "board", "itemId": "db", "option": "Blue/green" }), "text is left out");
+        assert_eq!(p.params(&it).unwrap(), json!({ "agentId": "board", "itemId": "db", "option": "Blue/green" }), "text is left out");
         p.sending = true;
         assert!(!p.ready(&it));
     }
@@ -404,12 +404,12 @@ mod tests {
     }
 
     fn details(items: serde_json::Value) -> NeedsYouDetails {
-        serde_json::from_value(json!({ "captainId": "helm", "captainName": "Helm", "items": items, "added": ["merge"] })).unwrap()
+        serde_json::from_value(json!({ "agentId": "helm", "agentName": "Helm", "items": items, "added": ["merge"] })).unwrap()
     }
 
     fn record(item: &str, outcome: &str, option: Option<&str>) -> NeedsYouRecord {
         NeedsYouRecord {
-            captain_id: "helm".into(),
+            agent_id: "helm".into(),
             item_id: item.into(),
             text: "Merge it?".into(),
             outcome: outcome.into(),
@@ -448,10 +448,10 @@ mod tests {
         let mut history = History::new();
 
         // Open: as asked, with its badges.
-        let caps = vec![captain("helm", vec![open.clone()])];
+        let caps = vec![agent("helm", vec![open.clone()])];
         assert_eq!(draw(&card(&d, Some((&caps, &none))).unwrap()), "Helm needs you\nOpen Merge it? [new 2 options]");
         // Answered: the choice inside the card, the badges gone.
-        let caps = vec![captain("helm", vec![answered.clone()])];
+        let caps = vec![agent("helm", vec![answered.clone()])];
         assert_eq!(
             draw(&card(&d, Some((&caps, &none))).unwrap()),
             "Helm: answered, waiting for the captain\nAnswered Merge it?\n  You chose Merge — squash it · waiting for Helm"
@@ -459,7 +459,7 @@ mod tests {
         let c = card(&d, Some((&caps, &none))).unwrap();
         assert_eq!(c.items[0].status.as_ref().unwrap().1, "Merge", "the option apart, to draw it bold");
         // Resolved, after an answer and without one.
-        let caps = vec![captain("helm", vec![])];
+        let caps = vec![agent("helm", vec![])];
         remember(&mut history, [record("merge", "resolved", Some("Merge"))]);
         assert_eq!(draw(&card(&d, Some((&caps, &history))).unwrap()), "Helm: resolved\nResolved Merge it?\n  ✓ Resolved · you chose Merge");
         remember(&mut history, [record("merge", "resolved", None)]);
@@ -468,7 +468,7 @@ mod tests {
         remember(&mut history, [record("merge", "dropped", None)]);
         assert_eq!(draw(&card(&d, Some((&caps, &history))).unwrap()), "Helm: no longer needed\nDropped Merge it?\n  No longer needed");
         // No record: the done list (resolved before the record existed), else closed.
-        let mut done = captain("helm", vec![]);
+        let mut done = agent("helm", vec![]);
         done.digest.done = vec![answered.clone()];
         assert_eq!(item_state(Some((&[done], &none)), "helm", &open).0, ItemState::Resolved);
         assert_eq!(draw(&card(&d, Some((&caps, &none))).unwrap()), "Helm: closed\nClosed Merge it?\n  No longer open");

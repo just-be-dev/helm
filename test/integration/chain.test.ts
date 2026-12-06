@@ -4,7 +4,7 @@
  * - helmd with the real supervisor plugin, its Pi children played by a `FakePiWorld`;
  * - the real Dispatch module (`registerDispatch`) on a recording `FakePi`, connected to that helmd,
  *   with a scripted classifier;
- * - inside each fake child, the real captain or crew module (`register`), its tools called the way
+ * - inside each fake child, the real agent or crew module (`register`), its tools called the way
  *   a model would call them, over a connection made from the environment helmd gave the child
  *   (`HELM_ROLE`, `HELM_THREAD_ID`, `HELM_TOKEN`, `HELM_HOME`, `HELM_SOCKET`).
  *
@@ -14,8 +14,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { connectHelm, type HelmClient } from "../../src/client/index.ts";
-import { register as registerCaptain } from "../../src/extension/captain/index.ts";
-import { register as registerCrew } from "../../src/extension/crew/index.ts";
+import { register as registerAgent } from "../../src/extension/agent/index.ts";
+import { register as registerThread } from "../../src/extension/thread/index.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
 import { registerDispatch } from "../../src/extension/dispatch/index.ts";
@@ -31,7 +31,7 @@ import { type FakePiChild, FakePiWorld, type FakeReply } from "../../src/pi-chil
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";
 import type { Digest, Thread } from "../../src/protocol/model.ts";
-import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../captain/harness.ts";
+import { beforeAgentStart, fakeHelm, fakePi, runTool } from "../agent/harness.ts";
 import { FakePi, testHelm } from "../dispatch/helpers.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "../supervisor/harness.ts";
@@ -58,7 +58,7 @@ const scores = (probabilities: Record<string, number>): RouteScores => ({
 
 /** One fake Pi child as the Helm extension sees it: the real role module on a fake ExtensionAPI. */
 interface RoleProcess {
-	role: "captain" | "crew";
+	role: "agent" | "thread";
 	threadId: string;
 	child: FakePiChild;
 	/** Every message this process got, in order. */
@@ -89,8 +89,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 	let processes: Map<FakePiChild, RoleProcess>;
 	/** Tool calls that threw inside a fake turn (they would otherwise only show as a run error). */
 	let turnErrors: string[];
-	let captainTurn: Turn;
-	let crewTurn: Turn;
+	let agentTurn: Turn;
+	let threadTurn: Turn;
 
 	function processOf(child: FakePiChild): RoleProcess {
 		const known = processes.get(child);
@@ -111,8 +111,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		};
 		const ext = fakeHelm(role, home, client, helmEnv);
 		const api = fakePi();
-		if (role === "captain") registerCaptain(api.pi, ext);
-		else registerCrew(api.pi, ext);
+		if (role === "agent") registerAgent(api.pi, ext);
+		else registerThread(api.pi, ext);
 		const p: RoleProcess = {
 			role,
 			threadId: helmEnv.threadId,
@@ -140,7 +140,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 			// Pi fires before_agent_start once per run; the fake world asks per message, close enough here.
 			await p.fire("before_agent_start", event);
 			p.sections = event.systemPromptOptions.sections;
-			return await (p.role === "captain" ? captainTurn : crewTurn)(text, p);
+			return await (p.role === "agent" ? agentTurn : threadTurn)(text, p);
 		} catch (error) {
 			turnErrors.push(`${p.threadId}: ${error instanceof Error ? error.message : String(error)}`);
 			throw error;
@@ -181,16 +181,16 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		({ home, cleanup } = tempHome("helm-chain-"));
 		processes = new Map();
 		turnErrors = [];
-		captainTurn = (text) => (text.startsWith(SETUP_NOTE) ? "Ready." : "Noted.");
-		crewTurn = () => "Done.";
+		agentTurn = (text) => (text.startsWith(SETUP_NOTE) ? "Ready." : "Noted.");
+		threadTurn = () => "Done.";
 		const world = new FakePiWorld({ respond: (input) => respond(input) });
 		h = await boot(home, { world });
-		await h.client.request("captain.create", {
+		await h.client.request("agent.create", {
 			name: "Board",
 			purpose: "The board web app: UI, the inspector, e2e tests",
 			alias: "b",
 		});
-		await h.event("captain.reply", (e) => e.captainId === "board");
+		await h.event("agent.reply", (e) => e.agentId === "board");
 
 		classifier = new ScriptedClassifier();
 		pi = new FakePi();
@@ -208,23 +208,23 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 	});
 
 	/**
-	 * Scenario 1, shared by the follow-up: an unaddressed message → classifier → captain starts a
-	 * crew thread → the crew's report → the captain asks the user (a needs-you item and a question).
+	 * Scenario 1, shared by the follow-up: an unaddressed message → classifier → agent starts a
+	 * crew thread → the crew's report → the agent asks the user (a needs-you item and a question).
 	 */
 	async function classifierRouteToNeedsYou(): Promise<{
 		messageId: string;
 		itemId: string;
-		crewId: string;
+		threadId: string;
 		reportReplySeq: number;
 	}> {
-		let crewId = "";
+		let workThreadId = "";
 		let itemId = "";
 		classifier.answer = () => scores({ board: 0.93, helm: 0.03, unclear: 0.04 });
-		captainTurn = async (text, p) => {
+		agentTurn = async (text, p) => {
 			if (text.startsWith(REPORT)) {
 				const set = await p.tool("digest_set", {
 					headline: "Inspector overflow fixed; waiting on merge",
-					needsYou: [{ text: "Merge the inspector overflow fix?", threadId: crewId }],
+					needsYou: [{ text: "Merge the inspector overflow fix?", threadId: workThreadId }],
 					inProgress: [],
 				});
 				itemId = (set.details as { digest: Digest }).digest.needsYou[0]?.id ?? "";
@@ -236,13 +236,13 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 					task: "The inspector panel overflows on mobile widths. Find the cause and fix it.",
 					kind: "simple",
 				});
-				crewId = (started.details as { thread: Thread }).thread.id;
+				workThreadId = (started.details as { thread: Thread }).thread.id;
 				assert.match(started.text, /Started crew thread board-\d+/u);
 				return "I started a crew thread on the overflow.";
 			}
 			return "Noted.";
 		};
-		crewTurn = (text) => {
+		threadTurn = (text) => {
 			assert.match(text, /overflows on mobile widths/u);
 			return "Fixed: the panel had a fixed min-width. Changed panel.css; tests pass.";
 		};
@@ -252,32 +252,35 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const [first] = routed();
 		assert.ok(first, "a routed item");
 		assert.equal(first.step, "classifier");
-		assert.equal(first.captainId, "board");
+		assert.equal(first.agentId, "board");
 		assert.equal(first.confidence, 0.93);
 		const messageId = first.messageId;
 
-		const answer = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === messageId);
+		const answer = await eventAfter(before, "agent.reply", (e) => e.inReplyTo === messageId);
 		assert.equal(answer.text, "I started a crew thread on the overflow.");
-		// The crew may settle before or after the captain's turn that started it; the report turn follows both.
-		const reportReply = await eventAfter(before, "captain.reply", (e) => e.seq !== answer.seq);
+		// The crew may settle before or after the agent's turn that started it; the report turn follows both.
+		const reportReply = await eventAfter(before, "agent.reply", (e) => e.seq !== answer.seq);
 		assert.equal(reportReply.inReplyToUser, false, "the report turn answers no user message");
 		assert.equal(reportReply.needsYouChanged, true);
 		await dispatchAt(reportReply.seq);
 		assert.deepEqual(turnErrors, []);
-		return { messageId, itemId, crewId, reportReplySeq: reportReply.seq };
+		return { messageId, itemId, threadId: workThreadId, reportReplySeq: reportReply.seq };
 	}
 
 	it("classifier route: captain starts crew, crew reports, captain asks the user", async () => {
-		const { messageId, itemId, crewId } = await classifierRouteToNeedsYou();
+		const { messageId, itemId, threadId: workThreadId } = await classifierRouteToNeedsYou();
 
 		// The real modules ran against the real helmd.
-		const captainProc = [...processes.values()].find((p) => p.role === "captain");
-		assert.match(captainProc?.sections.helm_captain ?? "", /The board web app/u, "captain prompt from helmd's self");
-		const crewReceived = receivedBy(crewId);
-		assert.equal(crewReceived.length, 1, "the crew got its task once");
+		const agentProc = [...processes.values()].find((p) => p.role === "agent");
+		assert.match(agentProc?.sections.helm_captain ?? "", /The board web app/u, "captain prompt from helmd's self");
+		const threadReceived = receivedBy(workThreadId);
+		assert.equal(threadReceived.length, 1, "the crew got its task once");
 		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
 		assert.equal(reports.length, 1);
-		assert.match(reports[0] ?? "", new RegExp(`Fix inspector overflow \\(\`${crewId}\`\\) finished its turn`, "u"));
+		assert.match(
+			reports[0] ?? "",
+			new RegExp(`Fix inspector overflow \\(\`${workThreadId}\`\\) finished its turn`, "u"),
+		);
 		assert.match(reports[0] ?? "", /fixed min-width/u);
 		assert.equal(receivedBy("board-agent").filter((t) => t === "the inspector panel overflows on mobile").length, 1);
 
@@ -295,7 +298,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.deepEqual(needs[0]?.added, [itemId]);
 		assert.deepEqual(
 			needs[0]?.items.map((i) => [i.text, i.threadId]),
-			[["Merge the inspector overflow fix?", crewId]],
+			[["Merge the inspector overflow fix?", workThreadId]],
 		);
 		assert.equal(needsYouEntries().length, 0);
 		// The crew thread's lifecycle shows as quiet entries (never model context); nothing else.
@@ -304,13 +307,13 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 			["started", "finished"],
 		);
 		assert.ok(pi.messagesOf(HELM_MESSAGE.notice).every((m) => !(m.details as HelmNoticeDetails).lifecycle));
-		assert.equal(dispatch.state.lastSpeaker?.captainId, "board");
+		assert.equal(dispatch.state.lastSpeaker?.agentId, "board");
 		assert.equal(dispatch.state.lastSpeaker?.asked, true);
 
 		// helmd: the widget's data (digest.get, status) carries the needs-you item; the crew is idle.
 		const client = await helm.client();
 		const digest = await client.request("digest.get", {});
-		const board = digest.captains.find((c) => c.captainId === "board");
+		const board = digest.agents.find((c) => c.agentId === "board");
 		assert.deepEqual(
 			board?.digest.needsYou.map((i) => [i.id, i.text]),
 			[[itemId, "Merge the inspector overflow fix?"]],
@@ -318,9 +321,9 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(board?.digest.headline, "Inspector overflow fixed; waiting on merge");
 		assert.match(digest.markdown, /Merge the inspector overflow fix\?/u);
 		const status = await client.request("status", {});
-		assert.equal(status.captains[0]?.captainId, "board");
-		assert.equal(status.captains[0]?.digest.needsYou.length, 1);
-		assert.equal((await client.request("thread.get", { threadId: crewId })).thread.state, "idle");
+		assert.equal(status.agents[0]?.agentId, "board");
+		assert.equal(status.agents[0]?.digest.needsYou.length, 1);
+		assert.equal((await client.request("thread.get", { threadId: workThreadId })).thread.state, "idle");
 
 		// The routing log has the classifier's decision.
 		const decision = h.daemon.ctx.routing.recent(10, "decision").find((d) => d.messageId === messageId);
@@ -330,10 +333,10 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 	it("follow-up: a short answer reaches the captain that asked, which resolves the item", async () => {
 		const first = await classifierRouteToNeedsYou();
 		classifier.answer = (input) =>
-			input.lastSpeaker?.captainId === "board" && input.lastSpeaker.asked
+			input.lastSpeaker?.agentId === "board" && input.lastSpeaker.asked
 				? scores({ board: 0.88, helm: 0.04, unclear: 0.08 })
 				: scores({ unclear: 0.9, board: 0.05, helm: 0.05 });
-		captainTurn = async (text, p) => {
+		agentTurn = async (text, p) => {
 			if (text === "yes, go ahead") {
 				await p.tool("needs_you", { action: "resolve", itemId: first.itemId });
 				return "Merged the overflow fix.";
@@ -346,12 +349,12 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		const all = routed();
 		assert.equal(all.length, 2);
 		const second = all[1]!;
-		assert.equal(second.captainId, "board");
+		assert.equal(second.agentId, "board");
 		assert.equal(second.step, "classifier");
 		assert.notEqual(second.messageId, first.messageId);
 		assert.equal(classifier.inputs.at(-1)?.lastSpeaker?.asked, true, "the classifier knew the captain asked");
 
-		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === second.messageId);
+		const reply = await eventAfter(before, "agent.reply", (e) => e.inReplyTo === second.messageId);
 		assert.equal(reply.needsYouChanged, true);
 		await dispatchAt(reply.seq);
 		assert.deepEqual(turnErrors, []);
@@ -374,7 +377,7 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		);
 
 		const client = await helm.client();
-		const digest = (await client.request("digest.get", { captainId: "board" })).captains[0]?.digest;
+		const digest = (await client.request("digest.get", { agentId: "board" })).agents[0]?.digest;
 		assert.deepEqual(digest?.needsYou, []);
 		assert.ok(
 			!digest?.done.some((i) => i.text === "Merge the inspector overflow fix?"),
@@ -383,26 +386,26 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 	});
 
 	it("crew asks: ask_captain leaves the thread needs_input, the captain answers with crew_send", async () => {
-		let crewId = "";
+		let workThreadId = "";
 		const question = "Delete the flaky login test, or fix the fixture's race?";
-		captainTurn = async (text, p) => {
+		agentTurn = async (text, p) => {
 			if (text === "the login e2e test flakes; find out why") {
 				const started = await p.tool("crew_start", {
 					name: "Login flake",
 					task: "Find why the login e2e test flakes.",
 					kind: "coding",
 				});
-				crewId = (started.details as { thread: Thread }).thread.id;
+				workThreadId = (started.details as { thread: Thread }).thread.id;
 				return "A crew thread is on it.";
 			}
 			if (text.startsWith(REPORT) && text.includes("Question:")) {
-				await p.tool("crew_send", { threadId: crewId, message: "Fix the fixture's race; keep the test." });
+				await p.tool("crew_send", { threadId: workThreadId, message: "Fix the fixture's race; keep the test." });
 				return "Told the crew to fix the fixture.";
 			}
 			if (text.startsWith(REPORT) && text.includes("Fixed the fixture's race")) return "The login flake is fixed.";
 			return "Noted.";
 		};
-		crewTurn = async (text, p) => {
+		threadTurn = async (text, p) => {
 			if (text === "Find why the login e2e test flakes.") {
 				await p.tool("ask_captain", { question });
 				return `I need a decision: ${question}`;
@@ -415,37 +418,41 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal((await pi.input("@board the login e2e test flakes; find out why")).action, "handled");
 		const messageId = routed()[0]?.messageId;
 
-		const waiting = await eventAfter(before, "thread.state", (e) => e.threadId === crewId && e.state === "needs_input");
+		const waiting = await eventAfter(
+			before,
+			"thread.state",
+			(e) => e.threadId === workThreadId && e.state === "needs_input",
+		);
 		assert.equal(waiting.needs, question);
 		const client = await helm.client();
-		const atAsk = (await client.request("thread.get", { threadId: crewId })).thread;
-		// Not idle at the question; on a loaded machine the captain may already have answered and the
+		const atAsk = (await client.request("thread.get", { threadId: workThreadId })).thread;
+		// Not idle at the question; on a loaded machine the agent may already have answered and the
 		// rerun finished by the time thread.get is served, which the events below still check in order.
-		const answered = receivedBy(crewId).length >= 2;
+		const answered = receivedBy(workThreadId).length >= 2;
 		assert.ok(["needs_input", "running"].includes(atAsk.state) || answered, atAsk.state);
 
-		// The captain's report names the question; its crew_send starts the thread again.
+		// The agent's report names the question; its crew_send starts the thread again.
 		const rerun = await eventAfter(
 			waiting.seq,
 			"thread.state",
-			(e) => e.threadId === crewId && e.state === "running" && e.prev === "needs_input",
+			(e) => e.threadId === workThreadId && e.state === "running" && e.prev === "needs_input",
 		);
 		const reports = receivedBy("board-agent").filter((t) => t.startsWith(REPORT));
 		assert.ok(reports.length >= 1);
 		assert.match(reports[0] ?? "", /needs input/u);
 		assert.ok(reports[0]?.includes(`Question: ${question}`), reports[0]);
-		const done = await eventAfter(rerun.seq, "thread.state", (e) => e.threadId === crewId && e.state === "idle");
-		// The crew's second report wakes the captain once more: wait for that turn to settle.
-		const lastReply = await eventAfter(before, "captain.reply", (e) => e.text === "The login flake is fixed.");
+		const done = await eventAfter(rerun.seq, "thread.state", (e) => e.threadId === workThreadId && e.state === "idle");
+		// The crew's second report wakes the agent once more: wait for that turn to settle.
+		const lastReply = await eventAfter(before, "agent.reply", (e) => e.text === "The login flake is fixed.");
 		assert.ok(lastReply.seq > done.seq);
 		await dispatchAt(lastReply.seq);
 		assert.deepEqual(turnErrors, []);
 
-		assert.deepEqual(receivedBy(crewId), [
+		assert.deepEqual(receivedBy(workThreadId), [
 			"Find why the login e2e test flakes.",
 			"Fix the fixture's race; keep the test.",
 		]);
-		const thread = (await client.request("thread.get", { threadId: crewId })).thread;
+		const thread = (await client.request("thread.get", { threadId: workThreadId })).thread;
 		assert.equal(thread.state, "idle");
 		assert.equal(thread.lastReply, "Fixed the fixture's race; the test passes 50/50 runs.");
 
@@ -468,11 +475,11 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal((await pi.input("@board ping")).action, "handled");
 		const messageId = routed()[0]?.messageId ?? "";
 		assert.ok(messageId);
-		const reply = await eventAfter(before, "captain.reply", (e) => e.inReplyTo === messageId);
+		const reply = await eventAfter(before, "agent.reply", (e) => e.inReplyTo === messageId);
 
 		// Dispatch resends after a timeout: same id, through the same code path.
-		const again = await dispatch.sendToCaptain({
-			captainId: "board",
+		const again = await dispatch.sendToAgent({
+			agentId: "board",
 			text: "ping",
 			mode: "queue",
 			messageId,
@@ -480,8 +487,8 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		});
 		assert.equal(again.duplicate, true);
 		assert.equal(again.messageId, messageId);
-		const raw = await (await helm.client()).request("captain.send", {
-			captainId: "board",
+		const raw = await (await helm.client()).request("agent.send", {
+			agentId: "board",
 			text: "ping",
 			fromUser: true,
 			messageId,
@@ -491,22 +498,22 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		// Two sends of a new id at once (a retry racing the original): one delivery.
 		const racedId = "m-raced-1";
 		const req = {
-			captainId: "board",
+			agentId: "board",
 			text: "pong",
 			mode: "queue" as const,
 			messageId: racedId,
 			step: "command" as const,
 		};
-		const both = await Promise.all([dispatch.sendToCaptain(req), dispatch.sendToCaptain(req)]);
+		const both = await Promise.all([dispatch.sendToAgent(req), dispatch.sendToAgent(req)]);
 		assert.deepEqual(both.map((r) => r.duplicate === true).sort(), [false, true]);
-		const racedReply = await eventAfter(reply.seq, "captain.reply", (e) => e.inReplyTo === racedId);
+		const racedReply = await eventAfter(reply.seq, "agent.reply", (e) => e.inReplyTo === racedId);
 		await dispatchAt(Math.max(racedReply.seq, headSeq()));
 		assert.deepEqual(turnErrors, []);
 
 		assert.equal(receivedBy("board-agent").filter((t) => t === "ping").length, 1);
 		assert.equal(receivedBy("board-agent").filter((t) => t === "pong").length, 1);
-		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === messageId).length, 1);
-		assert.equal(h.eventsOf("captain.message").filter((e) => e.messageId === racedId).length, 1);
+		assert.equal(h.eventsOf("agent.message").filter((e) => e.messageId === messageId).length, 1);
+		assert.equal(h.eventsOf("agent.message").filter((e) => e.messageId === racedId).length, 1);
 		assert.deepEqual(
 			routed().map((r) => r.messageId),
 			[messageId, racedId],

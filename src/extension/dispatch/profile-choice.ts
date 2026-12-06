@@ -1,9 +1,9 @@
 /**
- * Choosing a new captain's profile in Dispatch (`src/protocol/profiles.ts`): an explicit choice
+ * Choosing a new agent's profile in Dispatch (`src/protocol/profiles.ts`): an explicit choice
  * first; else, when more than one profile has a description, one classifier call (the router's
- * classifier, `RouteClassifier.choose`) picks among the descriptions from the captain's name,
- * purpose and first message; else the default. Dispatch passes the result to `captain.create`
- * (`profile`, `profileChoice`), and helmd records it on the captain.
+ * classifier, `RouteClassifier.choose`) picks among the descriptions from the agent's name,
+ * purpose and first message; else the default. Dispatch passes the result to `agent.create`
+ * (`profile`, `profileChoice`), and helmd records it on the agent.
  *
  * Failure is a supported state: no classifier, a timeout, or an unsure answer all mean the default
  * profile, with the reason recorded.
@@ -16,7 +16,7 @@ import type { RouteClassifier } from "./classifier.ts";
 
 export const PROFILE_QUESTION_ID = "profile";
 
-export interface NewCaptainSketch {
+export interface NewAgentSketch {
 	name: string;
 	purpose?: string;
 	firstMessage?: string;
@@ -27,14 +27,14 @@ function excerpt(text: string, max: number): string {
 	return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
-/** The classifier request: the new captain as state, one `choice` question over profile ids. Pure. */
+/** The classifier request: the new agent as state, one `choice` question over profile ids. Pure. */
 export function buildProfileContext(
-	captain: NewCaptainSketch,
+	agent: NewAgentSketch,
 	candidates: ReadonlyArray<{ id: string; name: string; description: string }>,
 ): ClassifierContext {
-	const state: JsonObject = { captain_name: excerpt(captain.name, 100) };
-	if (captain.purpose) state.purpose = excerpt(captain.purpose, 800);
-	if (captain.firstMessage) state.first_message = excerpt(captain.firstMessage, 1500);
+	const state: JsonObject = { agent_name: excerpt(agent.name, 100) };
+	if (agent.purpose) state.purpose = excerpt(agent.purpose, 800);
+	if (agent.firstMessage) state.first_message = excerpt(agent.firstMessage, 1500);
 	state.profiles = candidates.map((c) => ({ label: c.id, name: c.name, description: excerpt(c.description, 400) }));
 	const criteria: Record<string, string> = {};
 	for (const c of candidates) criteria[c.id] = `Profile ${c.name}: ${excerpt(c.description, 300)}`;
@@ -57,14 +57,14 @@ export interface ProfilePick {
 }
 
 /**
- * The `captain.create` fields for a new captain's profile. `explicit` is a profile id or name the
+ * The `agent.create` fields for a new agent's profile. `explicit` is a profile id or name the
  * user gave. Throws when `explicit` names no profile. Returns `{}` when helmd cannot list profiles
  * (an older helmd): helmd then applies its default.
  */
 export async function chooseProfile(
 	client: Pick<HelmClient, "request">,
 	classifier: RouteClassifier | undefined,
-	captain: NewCaptainSketch,
+	agent: NewAgentSketch,
 	explicit?: string,
 	timeoutMs = 8000,
 ): Promise<ProfilePick> {
@@ -87,7 +87,7 @@ export async function chooseProfile(
 	if (!classifier?.choose) why = "no classifier";
 	else {
 		const answer = await classifier
-			.choose(buildProfileContext(captain, decision.candidates), PROFILE_QUESTION_ID, AbortSignal.timeout(timeoutMs))
+			.choose(buildProfileContext(agent, decision.candidates), PROFILE_QUESTION_ID, AbortSignal.timeout(timeoutMs))
 			.catch(() => undefined);
 		probabilities = answer?.probabilities;
 		if (!answer) why = classifier.lastError ?? "no classifier answer";

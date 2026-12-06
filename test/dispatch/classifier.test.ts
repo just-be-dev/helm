@@ -26,7 +26,7 @@ function input(message: string): RouteInput {
 	return {
 		message,
 		now: NOW,
-		captains: [
+		agents: [
 			{
 				id: "board",
 				name: "Board",
@@ -39,7 +39,7 @@ function input(message: string): RouteInput {
 			{ id: "docs", name: "Docs", purpose: "User documentation", needsYou: [] },
 		],
 		lastSpeaker: {
-			captainId: "board",
+			agentId: "board",
 			at: NOW - 2 * 60_000,
 			text: "Tests are green. Shall I merge PR #41?",
 			asked: true,
@@ -48,7 +48,7 @@ function input(message: string): RouteInput {
 			{ from: "user", to: "board", text: "finish the inspector restyle", at: NOW - 30 * 60_000 },
 			{ from: "board", text: "Tests are green. Shall I merge PR #41?", at: NOW - 2 * 60_000, asked: true },
 		],
-		corrections: [{ text: "update the changelog", fromCaptainId: "board", toCaptainId: "docs" }],
+		corrections: [{ text: "update the changelog", fromAgentId: "board", toAgentId: "docs" }],
 	};
 }
 
@@ -76,18 +76,18 @@ describe("classifier: the question", () => {
 	it("gives a short reply what it needs to reach the captain that just asked", () => {
 		const state = buildClassifierContext(input("yes, merge it")).state as Record<string, unknown>;
 		assert.equal(state.message, "yes, merge it");
-		const last = state.last_captain_to_speak as Record<string, unknown>;
+		const last = state.last_agent_to_speak as Record<string, unknown>;
 		assert.equal(last.label, "board");
 		assert.equal(last.minutes_ago, 2);
 		assert.equal(last.asked_user_something, true);
 		assert.deepEqual(last.open_needs_you, ["Merge PR #41?"]);
 		assert.match(String(last.said), /merge PR #41/u);
-		const captains = state.captains as Array<Record<string, unknown>>;
-		assert.deepEqual(captains[0]?.needs_you, ["Merge PR #41?"]);
-		assert.equal(captains[0]?.last_spoke_to_user_minutes_ago, 2);
+		const agents = state.agents as Array<Record<string, unknown>>;
+		assert.deepEqual(agents[0]?.needs_you, ["Merge PR #41?"]);
+		assert.equal(agents[0]?.last_spoke_to_user_minutes_ago, 2);
 		const instructions = buildClassifierContext(input("x")).questions.route?.instructions ?? "";
 		assert.match(instructions, /short reply/u);
-		assert.match(instructions, /last_captain_to_speak/u);
+		assert.match(instructions, /last_agent_to_speak/u);
 	});
 
 	it("gives a browser message's page and matched captains as strong evidence", () => {
@@ -97,14 +97,14 @@ describe("classifier: the question", () => {
 		const browser = input("make it violet");
 		browser.browserPage = {
 			url: "http://localhost:5173/settings",
-			matched: [{ captainId: "docs", name: "Docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
+			matched: [{ agentId: "docs", name: "Docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
 		};
 		const ctx = buildClassifierContext(browser);
 		assert.deepEqual((ctx.state as Record<string, unknown>).browser_page, {
 			url: "http://localhost:5173/settings",
-			matched_captains: [{ label: "docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
+			matched_agents: [{ label: "docs", why: "dev server cwd /Users/me/docs (port 5173)" }],
 		});
-		assert.match(ctx.questions.route?.instructions ?? "", /matched_captains.*strong evidence/u);
+		assert.match(ctx.questions.route?.instructions ?? "", /matched_agents.*strong evidence/u);
 	});
 
 	it("passes recent conversation and corrections", () => {
@@ -118,10 +118,10 @@ describe("classifier: the question", () => {
 
 	it("bounds the state: long messages and replies are cut", () => {
 		const big = input("y".repeat(10_000));
-		big.lastSpeaker = { captainId: "board", at: NOW, text: "z".repeat(10_000) };
+		big.lastSpeaker = { agentId: "board", at: NOW, text: "z".repeat(10_000) };
 		const state = buildClassifierContext(big).state as Record<string, unknown>;
 		assert.ok(String(state.message).length <= 4000);
-		assert.ok(String((state.last_captain_to_speak as Record<string, unknown>).said).length <= 400);
+		assert.ok(String((state.last_agent_to_speak as Record<string, unknown>).said).length <= 400);
 	});
 });
 

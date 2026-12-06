@@ -56,7 +56,7 @@ export class RoutingLog {
 			if (line.length === 0) continue;
 			try {
 				let record = JSON.parse(line) as RoutingRecord;
-				// Lines from before the agents rename name an agent's own thread `<id>-captain`.
+				// Lines from before the agents rename name an agent's own thread `<id>-agent`.
 				if (LegacyIds.mayHold(line)) record = new LegacyIds(dirname(this.path)).upgrade(record);
 				if (!kind || record.kind === kind) records.push(record);
 			} catch {

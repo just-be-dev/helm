@@ -23,18 +23,19 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { agentsMigrationStatus } from "../../src/cli/doctor.ts";
 import { createMemoryLogger, startDaemon } from "../../src/daemon/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
-import type { Captain, Thread } from "../../src/protocol/index.ts";
+import type { Agent, Thread } from "../../src/protocol/index.ts";
+import { downgradeToV1 } from "../../src/protocol/legacy.ts";
 import {
-	captainThreadId,
+	agentThreadId,
 	EventLog,
 	emptyUsage,
 	HelmStore,
 	helmPaths,
-	isCaptainThreadId,
+	isAgentThreadId,
 	LegacyIds,
 	MIGRATION_STEPS,
-	type MigrationMarker,
 	MigrationError,
+	type MigrationMarker,
 	markerPath,
 	migrateAgents,
 	writeJsonAtomic,
@@ -44,15 +45,15 @@ import { tempHome, testEnv } from "../helpers.ts";
 const now = "2026-01-01T00:00:00.000Z";
 const fixedNow = () => new Date(now);
 
-function makeCaptain(id: string, extra: Partial<Captain> = {}): Captain {
+function makeAgent(id: string, extra: Partial<Agent> = {}): Agent {
 	const m = { provider: "anthropic", id: "claude-haiku-4-5" };
 	return {
 		id,
 		name: id,
 		purpose: `Work on ${id}`,
 		model: m,
-		crewModels: { coding: m, simple: m, trivial: m },
-		threadId: captainThreadId(id),
+		threadModels: { coding: m, simple: m, trivial: m },
+		threadId: agentThreadId(id),
 		state: "active",
 		createdAt: now,
 		updatedAt: now,
@@ -60,16 +61,16 @@ function makeCaptain(id: string, extra: Partial<Captain> = {}): Captain {
 	};
 }
 
-function makeThread(store: HelmStore, captainId: string, id: string, role: Thread["role"]): Thread {
+function makeThread(store: HelmStore, agentId: string, id: string, role: Thread["role"]): Thread {
 	return {
 		id,
-		captainId,
+		agentId,
 		role,
 		name: id,
-		cwd: store.captainPaths(captainId).drive,
+		cwd: store.agentPaths(agentId).drive,
 		model: { provider: "anthropic", id: "claude-haiku-4-5" },
 		thinking: "low",
-		sessionFile: store.sessionFileFor(captainId, id),
+		sessionFile: store.sessionFileFor(agentId, id),
 		state: "idle",
 		usage: emptyUsage(),
 		createdAt: now,
@@ -99,16 +100,16 @@ const notMigrationFiles = (rel: string) => rel === "migrations" || rel === "back
 /** A home in the agents layout: agents `board` (own thread, a crew thread, a task), `old` (archived) and `foo-agent`. */
 function seed(home: string): HelmStore {
 	const store = new HelmStore(helmPaths(home, testEnv(home)));
-	store.createCaptain(makeCaptain("board"));
-	store.createCaptain(makeCaptain("old", { state: "archived" }));
-	store.createCaptain(makeCaptain("foo-agent"));
+	store.createAgent(makeAgent("board"));
+	store.createAgent(makeAgent("old", { state: "archived" }));
+	store.createAgent(makeAgent("foo-agent"));
 	for (const id of ["board", "old", "foo-agent"]) {
-		store.saveThread(makeThread(store, id, captainThreadId(id), "captain"));
-		writeFileSync(store.sessionFileFor(id, captainThreadId(id)), '{"type":"session"}\n');
+		store.saveThread(makeThread(store, id, agentThreadId(id), "agent"));
+		writeFileSync(store.sessionFileFor(id, agentThreadId(id)), '{"type":"session"}\n');
 	}
-	store.saveThread(makeThread(store, "board", "board-1", "crew"));
+	store.saveThread(makeThread(store, "board", "board-1", "thread"));
 	writeFileSync(store.sessionFileFor("board", "board-1"), '{"type":"session"}\n');
-	const tasks = store.captainPaths("board").tasksDir;
+	const tasks = store.agentPaths("board").tasksDir;
 	mkdirSync(tasks, { recursive: true });
 	// A reference inside prose is not an id: only whole string values change.
 	writeJsonAtomic(join(tasks, "t1.json"), {
@@ -201,6 +202,28 @@ describe("migrateAgents", () => {
 		assert.deepEqual(snapshot(home), before);
 	});
 
+	it("upgrades the old keys of a home migrated before the code rename (the keys step)", () => {
+		seed(home);
+		makeLegacy(home);
+		migrateAgents(home, { now: fixedNow });
+		const agentJson = join(home, "agents", "board", "agent.json");
+		const threadJson = join(home, "agents", "board", "threads", "board-agent.json");
+		const after = [readFileSync(agentJson, "utf8"), readFileSync(threadJson, "utf8")];
+		// What the stage 1 code left: new layout and ids, old keys and role values.
+		const agents = { has: (id: string) => id === "board" };
+		for (const path of [agentJson, threadJson]) {
+			const old = downgradeToV1(JSON.parse(readFileSync(path, "utf8")), agents) as Record<string, unknown>;
+			if (typeof old.id === "string") old.id = old.id.replace(/-captain$/, "-agent");
+			writeFileSync(path, `${JSON.stringify(old, null, 2)}\n`);
+		}
+		assert.match(readFileSync(threadJson, "utf8"), /"captainId"/);
+		const marker = JSON.parse(readFileSync(markerPath(home), "utf8")) as MigrationMarker;
+		writeFileSync(markerPath(home), JSON.stringify({ ...marker, done: marker.done.filter((s) => s !== "keys") }));
+
+		assert.deepEqual(migrateAgents(home, { now: fixedNow }).ran, ["keys"]);
+		assert.deepEqual([readFileSync(agentJson, "utf8"), readFileSync(threadJson, "utf8")], after);
+	});
+
 	it("the store reads the migrated home: agents, their own threads and session files", () => {
 		seed(home);
 		makeLegacy(home);
@@ -213,17 +236,17 @@ describe("migrateAgents", () => {
 		);
 		assert.deepEqual(
 			store
-				.listCaptains({ includeArchived: true })
+				.listAgents({ includeArchived: true })
 				.map((c) => c.id)
 				.sort(),
 			["board", "foo-agent", "old"],
 		);
 		const own = store.getThread("board-agent");
-		assert.equal(own?.role, "captain");
+		assert.equal(own?.role, "agent");
 		assert.equal(own?.sessionFile, join(home, "agents", "board", "sessions", "board-agent.jsonl"));
 		assert.ok(existsSync(own?.sessionFile ?? ""));
-		assert.equal(store.getThread("foo-agent-agent")?.captainId, "foo-agent");
-		assert.equal(store.getCaptain("board")?.threadId, "board-agent");
+		assert.equal(store.getThread("foo-agent-agent")?.agentId, "foo-agent");
+		assert.equal(store.getAgent("board")?.threadId, "board-agent");
 	});
 
 	for (const step of MIGRATION_STEPS) {
@@ -298,8 +321,8 @@ describe("legacy ids on read", () => {
 		assert.deepEqual(ids.upgrade(value), { threadId: "board-agent", text: "board-captain said hi", list: ["board-1"] });
 		const same = { threadId: "board-1" };
 		assert.equal(ids.upgrade(same), same, "unchanged values are not copied");
-		assert.ok(isCaptainThreadId("board-captain", "board") && isCaptainThreadId("board-agent", "board"));
-		assert.ok(!isCaptainThreadId("board-1", "board"));
+		assert.ok(isAgentThreadId("board-captain", "board") && isAgentThreadId("board-agent", "board"));
+		assert.ok(!isAgentThreadId("board-1", "board"));
 	});
 
 	it("events written before the rename replay with the new ids", () => {
@@ -307,7 +330,7 @@ describe("legacy ids on read", () => {
 		const path = join(home, "events.jsonl");
 		appendFileSync(
 			path,
-			`${JSON.stringify({ seq: 1, time: now, type: "thread.state", captainId: "board", threadId: "board-captain", state: "idle" })}\n`,
+			`${JSON.stringify({ seq: 1, time: now, type: "thread.state", agentId: "board", threadId: "board-captain", state: "idle" })}\n`,
 		);
 		const log = new EventLog(path);
 		const [event] = log.readSince(0);
@@ -352,7 +375,7 @@ describe("helmd start", () => {
 		const daemon = await startDaemon({ home, env: testEnv(home), logger, piChildFactory: new FakePiWorld().factory });
 		try {
 			assert.ok(existsSync(join(home, "agents", "board", "agent.json")));
-			assert.equal(daemon.ctx.store.getThread("board-agent")?.role, "captain");
+			assert.equal(daemon.ctx.store.getThread("board-agent")?.role, "agent");
 			assert.ok(logger.lines.some((l) => l.includes("agents rename: done")));
 		} finally {
 			await daemon.shutdown("test end");

@@ -48,7 +48,7 @@ describe("helm browser", () => {
 		assert.ok(statSync(manifest.path).mode & 0o100, "wrapper is executable");
 		const wrapper = readFileSync(manifest.path, "utf8");
 		assert.ok(wrapper.includes(`export HELM_HOME='${join(home, "helm")}'`));
-		assert.match(wrapper, /^unset HELM_ROLE HELM_TOKEN HELM_THREAD_ID HELM_CAPTAIN_ID HELM_SOCKET$/m);
+		assert.match(wrapper, /^unset HELM_ROLE HELM_TOKEN HELM_THREAD_ID HELM_AGENT_ID HELM_SOCKET$/m);
 		assert.equal(browserStatus(io, { platform: "darwin" }).manifests.length, 2);
 
 		const { removed } = browserUninstall(io, { platform: "darwin" });

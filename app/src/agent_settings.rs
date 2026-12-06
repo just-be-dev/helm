@@ -1,7 +1,7 @@
-//! One captain's settings page (opened from its header): the profile it uses, its models
-//! and thinking level, and read-only facts. Everything here is what `helm captain set` changes,
-//! through `captain.update`; a change applies at once, and the page reloads from helmd's reply
-//! and `captain.changed` / `settings.changed` events.
+//! One agent's settings page (opened from its header): the profile it uses, its models
+//! and thinking level, and read-only facts. Everything here is what `helm agent set` changes,
+//! through `agent.update`; a change applies at once, and the page reloads from helmd's reply
+//! and `agent.changed` / `settings.changed` events.
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
@@ -9,30 +9,30 @@ use serde_json::{Value, json};
 
 use crate::model_picker::{ModelPicker, thinking_levels};
 use crate::profiles::credential_rows;
-use crate::protocol::{Captain, ModelRef, ModelsListResult};
+use crate::protocol::{Agent, ModelRef, ModelsListResult};
 use crate::state::{App, View};
 
 pub const THINKING: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 #[derive(Default)]
-pub struct CaptainSettings {
+pub struct AgentSettings {
     pub error: Option<String>,
     pub saved: Option<String>,
     /// "model", "coding", "simple", "trivial": the "provider/id" each is set to (helmd's copy).
     pub fields: std::collections::HashMap<&'static str, String>,
     /// The model dropdown that is open, if any.
     pub open: Option<&'static str>,
-    /// `models.list` for the captain shown (`None` while loading), and whose it is.
+    /// `models.list` for the agent shown (`None` while loading), and whose it is.
     pub models: Option<ModelsListResult>,
     pub models_for: String,
-    /// The name and alias fields, saved together with `captain.rename`.
+    /// The name and alias fields, saved together with `agent.rename`.
     pub name: TextEdit,
     pub alias: TextEdit,
     pub orig_name: String,
     pub orig_alias: String,
 }
 
-/// The `captain.rename` params for the name and alias fields; `None` when the name is blank or
+/// The `agent.rename` params for the name and alias fields; `None` when the name is blank or
 /// nothing changed. An emptied alias field removes the alias; a leading `@` is dropped.
 pub fn rename_params(id: &str, name: &str, alias: &str, orig_name: &str, orig_alias: &str) -> Option<Value> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -41,23 +41,23 @@ pub fn rename_params(id: &str, name: &str, alias: &str, orig_name: &str, orig_al
         return None;
     }
     let alias = if alias.is_empty() { Value::Null } else { Value::from(alias) };
-    Some(json!({ "captainId": id, "name": name, "alias": alias }))
+    Some(json!({ "agentId": id, "name": name, "alias": alias }))
 }
 
-fn crew_model<'a>(c: &'a Captain, kind: &str) -> &'a ModelRef {
+fn thread_model<'a>(c: &'a Agent, kind: &str) -> &'a ModelRef {
     match kind {
-        "coding" => &c.crew_models.coding,
-        "simple" => &c.crew_models.simple,
-        _ => &c.crew_models.trivial,
+        "coding" => &c.thread_models.coding,
+        "simple" => &c.thread_models.simple,
+        _ => &c.thread_models.trivial,
     }
 }
 
-impl CaptainSettings {
-    /// Load the fields from the captain. `force` (opening the page) also replaces a name being
+impl AgentSettings {
+    /// Load the fields from the agent. `force` (opening the page) also replaces a name being
     /// typed; the models are always helmd's (a pick saves at once).
-    pub fn fill(&mut self, c: &Captain, force: bool) {
+    pub fn fill(&mut self, c: &Agent, force: bool) {
         for key in ["model", "coding", "simple", "trivial"] {
-            let value = if key == "model" { c.model.full() } else { crew_model(c, key).full() };
+            let value = if key == "model" { c.model.full() } else { thread_model(c, key).full() };
             self.fields.insert(key, value);
         }
         if force {
@@ -94,42 +94,42 @@ pub fn parse_model(value: &str) -> Option<Value> {
     (slash > 0 && slash + 1 < v.len()).then(|| json!({ "provider": &v[..slash], "id": &v[slash + 1..] }))
 }
 
-/// The `captain.update` patch for saving one model field.
+/// The `agent.update` patch for saving one model field.
 pub fn model_patch(key: &str, value: &str) -> Option<Value> {
     let model = parse_model(value)?;
-    Some(if key == "model" { json!({ "model": model }) } else { json!({ "crewModels": { key: model } }) })
+    Some(if key == "model" { json!({ "model": model }) } else { json!({ "threadModels": { key: model } }) })
 }
 
 impl App {
-    fn captain_patch(&mut self, id: &str, patch: Value, saved: &str) {
+    fn agent_patch(&mut self, id: &str, patch: Value, saved: &str) {
         let (id, saved) = (id.to_string(), saved.to_string());
-        self.captain_settings.error = None;
-        self.captain_settings.saved = None;
-        self.call_public("captain.update", json!({ "captainId": id, "patch": patch }), move |s, _, reply| match reply {
+        self.agent_settings.error = None;
+        self.agent_settings.saved = None;
+        self.call_public("agent.update", json!({ "agentId": id, "patch": patch }), move |s, _, reply| match reply {
             Ok(_) => {
-                s.captain_settings.saved = Some(saved);
-                s.load_captain(&id);
+                s.agent_settings.saved = Some(saved);
+                s.load_agent(&id);
                 s.load_profiles();
             }
             Err(e) => {
-                s.captain_settings.error = Some(e.message);
-                s.load_captain(&id);
+                s.agent_settings.error = Some(e.message);
+                s.load_agent(&id);
             }
         });
     }
 
-    /// Ask helmd for the models this captain's profile can use (`models.list`), for the dropdowns.
+    /// Ask helmd for the models this agent's profile can use (`models.list`), for the dropdowns.
     pub fn load_models(&mut self, id: &str) {
-        if self.captain_settings.models_for != id {
-            self.captain_settings.models = None;
-            self.captain_settings.models_for = id.to_string();
+        if self.agent_settings.models_for != id {
+            self.agent_settings.models = None;
+            self.agent_settings.models_for = id.to_string();
         }
         let id = id.to_string();
-        self.call_public("models.list", json!({ "captainId": id }), move |s, _, reply| {
-            if s.captain_settings.models_for != id {
+        self.call_public("models.list", json!({ "agentId": id }), move |s, _, reply| {
+            if s.agent_settings.models_for != id {
                 return;
             }
-            s.captain_settings.models = Some(match reply.map(serde_json::from_value::<ModelsListResult>) {
+            s.agent_settings.models = Some(match reply.map(serde_json::from_value::<ModelsListResult>) {
                 Ok(Ok(list)) => list,
                 Ok(Err(e)) => ModelsListResult { error: Some(e.to_string()), ..Default::default() },
                 Err(e) => ModelsListResult { error: Some(e.message), ..Default::default() },
@@ -137,57 +137,57 @@ impl App {
         });
     }
 
-    /// A model picked in a dropdown: close it and save it (`captain.update`, as `helm captain set`).
-    pub fn pick_captain_model(&mut self, id: &str, key: &'static str, value: &str) {
-        self.captain_settings.open = None;
-        if self.captain_settings.value(key) == value {
+    /// A model picked in a dropdown: close it and save it (`agent.update`, as `helm agent set`).
+    pub fn pick_agent_model(&mut self, id: &str, key: &'static str, value: &str) {
+        self.agent_settings.open = None;
+        if self.agent_settings.value(key) == value {
             return;
         }
         match model_patch(key, value) {
             Some(patch) => {
-                // Shown at once; helmd's reply reloads the captain either way.
-                self.captain_settings.fields.insert(key, value.to_string());
-                self.captain_patch(id, patch, "Saved. It applies from the next run.");
+                // Shown at once; helmd's reply reloads the agent either way.
+                self.agent_settings.fields.insert(key, value.to_string());
+                self.agent_patch(id, patch, "Saved. It applies from the next run.");
             }
-            None => self.captain_settings.error = Some(format!("{value} is not a provider/id model.")),
+            None => self.agent_settings.error = Some(format!("{value} is not a provider/id model.")),
         }
     }
 
     pub fn toggle_model_picker(&mut self, id: &str, key: &'static str) {
-        let cs = &mut self.captain_settings;
+        let cs = &mut self.agent_settings;
         cs.open = if cs.open == Some(key) { None } else { Some(key) };
         if cs.open.is_some() && (cs.models_for != id || cs.models.as_ref().is_some_and(|m| m.error.is_some())) {
             self.load_models(id);
         }
     }
 
-    /// Save the name and alias fields (`captain.rename`; helmd checks they are free).
-    pub fn rename_captain(&mut self, id: &str) {
-        let cs = &self.captain_settings;
+    /// Save the name and alias fields (`agent.rename`; helmd checks they are free).
+    pub fn rename_agent(&mut self, id: &str) {
+        let cs = &self.agent_settings;
         let Some(params) = rename_params(id, &cs.name.text, &cs.alias.text, &cs.orig_name, &cs.orig_alias) else {
-            if self.captain_settings.name.text.trim().is_empty() {
-                self.captain_settings.error = Some("A captain needs a name.".into());
+            if self.agent_settings.name.text.trim().is_empty() {
+                self.agent_settings.error = Some("A captain needs a name.".into());
             }
             return;
         };
         let id = id.to_string();
-        self.captain_settings.error = None;
-        self.captain_settings.saved = None;
-        self.call_public("captain.rename", params, move |s, _, reply| match reply {
+        self.agent_settings.error = None;
+        self.agent_settings.saved = None;
+        self.call_public("agent.rename", params, move |s, _, reply| match reply {
             Ok(_) => {
-                s.captain_settings.saved = Some("Renamed. Its id, Drive and threads stay; the old name still reaches it.".into());
+                s.agent_settings.saved = Some("Renamed. Its id, Drive and threads stay; the old name still reaches it.".into());
                 // The page shows helmd's copy again (also when helmd tidied the name).
-                s.captain_settings.name.text.clear();
-                s.captain_settings.orig_name.clear();
-                s.load_captain(&id);
+                s.agent_settings.name.text.clear();
+                s.agent_settings.orig_name.clear();
+                s.load_agent(&id);
                 s.refresh_roster();
             }
-            Err(e) => s.captain_settings.error = Some(e.message),
+            Err(e) => s.agent_settings.error = Some(e.message),
         });
     }
 
-    pub fn set_captain_thinking(&mut self, id: &str, level: &str) {
-        self.captain_patch(id, json!({ "thinking": level }), "Saved. It applies from the next run.");
+    pub fn set_agent_thinking(&mut self, id: &str, level: &str) {
+        self.agent_patch(id, json!({ "thinking": level }), "Saved. It applies from the next run.");
     }
 
     /// Reveal a path in Finder (`open -R` for a file, `open` for a directory).
@@ -210,7 +210,7 @@ fn fact(k: &Kit, name: &str, value: &str, open: Option<String>) -> El {
                     .control_size(ControlSize::Small)
                     .on_press(move |s: &mut App| s.reveal(&path))
                     .build(k)
-                    .key(format!("captain-open-{name}")),
+                    .key(format!("agent-open-{name}")),
             ),
         );
     }
@@ -223,10 +223,10 @@ fn fact(k: &Kit, name: &str, value: &str, open: Option<String>) -> El {
 }
 
 fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static str, name: &str) -> El {
-    let cs = &s.captain_settings;
+    let cs = &s.agent_settings;
     let (tid, cid) = (id.to_string(), id.to_string());
     ModelPicker {
-        key: format!("captain-model-{key}"),
+        key: format!("agent-model-{key}"),
         label: name.to_string(),
         current: cs.value(key),
         list: cs.models.as_ref().filter(|_| cs.models_for == id),
@@ -238,27 +238,27 @@ fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static st
         layer,
         move |s: &mut App, _: &mut Tx| s.toggle_model_picker(&tid, key),
         move |s: &mut App| {
-            if s.captain_settings.open == Some(key) {
-                s.captain_settings.open = None;
+            if s.agent_settings.open == Some(key) {
+                s.agent_settings.open = None;
             }
         },
-        move |s: &mut App, v: &str, _: &mut Tx| s.pick_captain_model(&cid, key, v),
+        move |s: &mut App, v: &str, _: &mut Tx| s.pick_agent_model(&cid, key, v),
     )
 }
 
 /// The thinking levels as small buttons (they wrap in a narrow window); the current one is outlined.
-/// Levels above the captain model's cap (when helmd's list says it) are left out.
+/// Levels above the agent model's cap (when helmd's list says it) are left out.
 fn thinking_row(k: &Kit, id: &str, current: &str, cap: Option<&str>) -> El {
-    let mut r = row().key("captain-thinking").w_full().gap(4.0).flex_wrap();
+    let mut r = row().key("agent-thinking").w_full().gap(4.0).flex_wrap();
     for level in thinking_levels(&THINKING, cap, current) {
         let cid = id.to_string();
         r = r.child(
             Button::new(level)
                 .variant(if level == current { ButtonVariant::Outline } else { ButtonVariant::Ghost })
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.set_captain_thinking(&cid, level))
+                .on_press(move |s: &mut App| s.set_agent_thinking(&cid, level))
                 .build(k)
-                .key(format!("captain-thinking-{level}")),
+                .key(format!("agent-thinking-{level}")),
         );
     }
     r
@@ -266,7 +266,7 @@ fn thinking_row(k: &Kit, id: &str, current: &str, cap: Option<&str>) -> El {
 
 /// The name and alias, saved together ("Rename"); the id stays.
 fn name_block(s: &App, k: &Kit, id: &str) -> El {
-    let cs = &s.captain_settings;
+    let cs = &s.agent_settings;
     let field = |edit: &TextEdit, which: &'static str, label: &str, placeholder: &str| {
         let sid = id.to_string();
         TextInput::new(edit)
@@ -274,10 +274,10 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
             .placeholder(placeholder.to_string())
             .width(None)
             .disabled(!s.connected())
-            .on_edit(move |s: &mut App| if which == "name" { &mut s.captain_settings.name } else { &mut s.captain_settings.alias })
-            .on_submit(move |s: &mut App, _: &mut Tx| s.rename_captain(&sid))
+            .on_edit(move |s: &mut App| if which == "name" { &mut s.agent_settings.name } else { &mut s.agent_settings.alias })
+            .on_submit(move |s: &mut App, _: &mut Tx| s.rename_agent(&sid))
             .build(k)
-            .key(format!("captain-rename-{which}"))
+            .key(format!("agent-rename-{which}"))
             .grow(1.0)
             .shrink()
     };
@@ -288,13 +288,13 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
             Button::new("Rename")
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.rename_captain(&bid))
+                .on_press(move |s: &mut App| s.rename_agent(&bid))
                 .build(k)
-                .key("captain-rename-save"),
+                .key("agent-rename-save"),
         );
     }
     col()
-        .key("captain-name")
+        .key("agent-name")
         .w_full()
         .gap(6.0)
         .child(label(k, "Name"))
@@ -308,12 +308,10 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
         ))
 }
 
-fn profile_block(s: &App, k: &Kit, c: &Captain) -> El {
+fn profile_block(s: &App, k: &Kit, c: &Agent) -> El {
     let current = c.profile.clone().unwrap_or_else(|| "main".into());
-    let mut b = col().key("captain-profile").w_full().gap(6.0).child(label(k, "Profile"));
-    b = b.child(crate::ui::para(
-        text(format!("{} profile", crate::profiles::captain_profile_name(&s.profiles, c))).font(k.ty.ui).color(k.c.text_base),
-    ));
+    let mut b = col().key("agent-profile").w_full().gap(6.0).child(label(k, "Profile"));
+    b = b.child(crate::ui::para(text(format!("{} profile", crate::profiles::agent_profile_name(&s.profiles, c))).font(k.ty.ui).color(k.c.text_base)));
     b = b.child(crate::ui::para(text(format!("Source: {}.", crate::profiles::profile_source(c))).font(k.ty.small).color(k.c.text_faint)));
     if let Some(ch) = s.profiles.profile(&current) {
         let rows = credential_rows(ch);
@@ -332,7 +330,7 @@ fn profile_block(s: &App, k: &Kit, c: &Captain) -> El {
         let names: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
         let ids: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
         let selected = ids.iter().position(|id| *id == current);
-        let captain_id = c.id.clone();
+        let agent_id = c.id.clone();
         b = b.child(
             SegmentedControl::new(&names, selected)
                 .label("Profile")
@@ -341,38 +339,38 @@ fn profile_block(s: &App, k: &Kit, c: &Captain) -> El {
                     if let Some(id) = ids.get(i)
                         && Some(i) != selected
                     {
-                        s.set_captain_profile(&captain_id, id);
+                        s.set_agent_profile(&agent_id, id);
                     }
                 })
                 .build(k)
-                .key("captain-profile-pick"),
+                .key("agent-profile-pick"),
         );
     }
     b
 }
 
 pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
-    let mut body = col().key("captain-settings-body").w_full().max_w(720.0).shrink().gap(20.0).px(28.0).py(20.0);
+    let mut body = col().key("agent-settings-body").w_full().max_w(720.0).shrink().gap(20.0).px(28.0).py(20.0);
     let back_id = id.to_string();
     body = body.child(
         row().child(
             Button::new("Back to captain")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.select(View::Captain(back_id.clone())))
+                .on_press(move |s: &mut App| s.select(View::Agent(back_id.clone())))
                 .build(k)
-                .key("captain-settings-back"),
+                .key("agent-settings-back"),
         ),
     );
-    let Some(d) = s.captains.get(id) else {
+    let Some(d) = s.agents.get(id) else {
         return body.child(text("Loading…").font(k.ty.ui).color(k.c.text_muted));
     };
-    let c = &d.captain;
+    let c = &d.agent;
     body = body.child(crate::ui::line(text(format!("{} settings", c.name)).font(k.ty.body_medium).color(k.c.text_strong)));
-    if let Some(err) = &s.captain_settings.error {
-        body = body.child(crate::ui::para(text(err.clone()).key("captain-settings-error").font(k.ty.small).color(k.c.danger.icon)));
-    } else if let Some(saved) = &s.captain_settings.saved {
-        body = body.child(crate::ui::para(text(saved.clone()).key("captain-settings-saved").font(k.ty.small).color(k.c.success.icon)));
+    if let Some(err) = &s.agent_settings.error {
+        body = body.child(crate::ui::para(text(err.clone()).key("agent-settings-error").font(k.ty.small).color(k.c.danger.icon)));
+    } else if let Some(saved) = &s.agent_settings.saved {
+        body = body.child(crate::ui::para(text(saved.clone()).key("agent-settings-saved").font(k.ty.small).color(k.c.success.icon)));
     }
     if !s.connected() {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
@@ -383,27 +381,22 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
     body = body.child(
         col()
-            .key("captain-model")
+            .key("agent-model")
             .w_full()
             .gap(6.0)
             .child(label(k, "Captain model"))
             .child(model_field(s, k, layer, id, "model", "Captain model"))
             .child(label(k, "Thinking"))
-            .child(thinking_row(
-                k,
-                id,
-                &current,
-                s.captain_settings.model(s.captain_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
-            )),
+            .child(thinking_row(k, id, &current, s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()))),
     );
-    let mut crew = col().key("captain-crew").w_full().gap(6.0).child(label(k, "Crew models"));
+    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Crew models"));
     let kinds = [
         ("coding", "Coding", "code changes and design"),
         ("simple", "Simple", "small, well-defined edits and lookups"),
         ("trivial", "Trivial", "mechanical chores: renames, formatting, summaries"),
     ];
     for (key, name, hint) in kinds {
-        crew = crew.child(
+        work_thread = work_thread.child(
             col()
                 .w_full()
                 .gap(2.0)
@@ -412,9 +405,9 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
                 .child(model_field(s, k, layer, id, key, name)),
         );
     }
-    body = body.child(crew);
+    body = body.child(work_thread);
 
-    let mut facts = col().key("captain-facts").w_full().gap(4.0).child(label(k, "About"));
+    let mut facts = col().key("agent-facts").w_full().gap(4.0).child(label(k, "About"));
     facts = facts.child(fact(k, "id", &c.id, None));
     if let Some(a) = &c.alias {
         facts = facts.child(fact(k, "alias", &format!("@{a}"), None));
@@ -431,7 +424,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
     body = body.child(facts);
     body = body.child(crate::archive::settings_button(s, k, id));
     col()
-        .key("captain-settings-scroll")
+        .key("agent-settings-scroll")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -444,18 +437,18 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
 mod tests {
     use super::*;
 
-    fn captain() -> Captain {
+    fn agent() -> Agent {
         serde_json::from_value(json!({
             "id": "board", "name": "Board", "model": { "provider": "anthropic", "id": "opus" },
-            "crewModels": { "coding": { "provider": "anthropic", "id": "opus" }, "simple": { "provider": "a", "id": "b/c" } }
+            "threadModels": { "coding": { "provider": "anthropic", "id": "opus" }, "simple": { "provider": "a", "id": "b/c" } }
         }))
         .unwrap()
     }
 
     #[test]
-    fn model_fields_fill_from_the_captain() {
-        let mut cs = CaptainSettings::default();
-        cs.fill(&captain(), true);
+    fn model_fields_fill_from_the_agent() {
+        let mut cs = AgentSettings::default();
+        cs.fill(&agent(), true);
         assert_eq!(cs.value("model"), "anthropic/opus");
         assert_eq!(cs.value("simple"), "a/b/c");
         assert_eq!(cs.value("trivial"), "");
@@ -465,8 +458,8 @@ mod tests {
 
     fn app() -> Runtime<App> {
         let mut s = App::default();
-        crate::sample::captain_settings(&mut s);
-        s.captain_settings.models = None;
+        crate::sample::agent_settings(&mut s);
+        s.agent_settings.models = None;
         let mut rt = Runtime::new(s, crate::view::view, (1180.0, 1600.0), Env::new(true, 1.0));
         rt.on_key = Some(crate::on_key);
         rt.poll = Some(crate::poll);
@@ -503,7 +496,7 @@ mod tests {
         let mut rt = app();
         rt.update(|s, _| s.load_models("board"));
         let params = answer(&mut rt, "models.list", serde_json::to_value(models_json()).unwrap());
-        assert_eq!(params, json!({ "captainId": "board" }));
+        assert_eq!(params, json!({ "agentId": "board" }));
         rt
     }
 
@@ -518,77 +511,77 @@ mod tests {
     #[test]
     fn the_dropdown_lists_the_models_from_helmd() {
         let mut rt = loaded();
-        assert_eq!(rt.state.captain_settings.models.as_ref().map(|m| m.models.len()), Some(3));
-        assert!(rt.find("captain-model-coding-content").is_none(), "closed until pressed");
-        press(&mut rt, "captain-model-coding-trigger");
-        assert_eq!(rt.state.captain_settings.open, Some("coding"));
-        assert!(rt.find("captain-model-coding-content").is_some(), "the listbox shows");
+        assert_eq!(rt.state.agent_settings.models.as_ref().map(|m| m.models.len()), Some(3));
+        assert!(rt.find("agent-model-coding-content").is_none(), "closed until pressed");
+        press(&mut rt, "agent-model-coding-trigger");
+        assert_eq!(rt.state.agent_settings.open, Some("coding"));
+        assert!(rt.find("agent-model-coding-content").is_some(), "the listbox shows");
         // helmd's three models, under their providers; the current one is listed (no "Unavailable").
-        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/option2").is_some());
-        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/option3").is_none());
-        assert!(rt.find("captain-model-coding-scroll-area/scroll/rows/group2").is_some(), "the cf group starts at the third option");
+        assert!(rt.find("agent-model-coding-scroll-area/scroll/rows/option2").is_some());
+        assert!(rt.find("agent-model-coding-scroll-area/scroll/rows/option3").is_none());
+        assert!(rt.find("agent-model-coding-scroll-area/scroll/rows/group2").is_some(), "the cf group starts at the third option");
         // Escape closes it.
         rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() });
         settle(&mut rt);
-        assert_eq!(rt.state.captain_settings.open, None);
+        assert_eq!(rt.state.agent_settings.open, None);
     }
 
     #[test]
     fn the_keyboard_opens_the_dropdown_and_escape_closes_it() {
         let mut rt = loaded();
-        rt.update(|_, tx| tx.focus("captain-model-simple-trigger", true));
+        rt.update(|_, tx| tx.focus("agent-model-simple-trigger", true));
         settle(&mut rt);
         rt.key(rune::KeyEvent { key: rune::Key::Down, mods: Default::default() });
         settle(&mut rt);
-        assert_eq!(rt.state.captain_settings.open, Some("simple"));
+        assert_eq!(rt.state.agent_settings.open, Some("simple"));
         rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() });
         settle(&mut rt);
-        assert_eq!(rt.state.captain_settings.open, None);
+        assert_eq!(rt.state.agent_settings.open, None);
     }
 
     #[test]
-    fn picking_a_model_saves_it_through_captain_update() {
+    fn picking_a_model_saves_it_through_agent_update() {
         let mut rt = loaded();
-        press(&mut rt, "captain-model-coding-trigger");
-        press(&mut rt, "captain-model-coding-scroll-area/scroll/rows/option2");
-        assert_eq!(rt.state.captain_settings.open, None);
-        assert_eq!(rt.state.captain_settings.value("coding"), "cf/clef");
-        let params = answer(&mut rt, "captain.update", json!({}));
-        assert_eq!(params, json!({ "captainId": "board", "patch": { "crewModels": { "coding": { "provider": "cf", "id": "clef" } } } }));
+        press(&mut rt, "agent-model-coding-trigger");
+        press(&mut rt, "agent-model-coding-scroll-area/scroll/rows/option2");
+        assert_eq!(rt.state.agent_settings.open, None);
+        assert_eq!(rt.state.agent_settings.value("coding"), "cf/clef");
+        let params = answer(&mut rt, "agent.update", json!({}));
+        assert_eq!(params, json!({ "agentId": "board", "patch": { "threadModels": { "coding": { "provider": "cf", "id": "clef" } } } }));
         // Picking the current value saves nothing.
-        rt.update(|s, _| s.pick_captain_model("board", "model", "anthropic/claude-opus-5-5"));
-        assert!(!rt.state.calls.borrow().iter().any(|(m, ..)| m == "captain.update"));
+        rt.update(|s, _| s.pick_agent_model("board", "model", "anthropic/claude-opus-5-5"));
+        assert!(!rt.state.calls.borrow().iter().any(|(m, ..)| m == "agent.update"));
     }
 
     #[test]
     fn an_unavailable_current_value_is_shown_and_marked() {
         let mut rt = loaded();
         // The trivial crew model, Haiku, is not in this profile's list.
-        assert!(rt.find("captain-model-trivial-unavailable").is_some());
-        assert!(rt.find("captain-model-coding-unavailable").is_none());
-        press(&mut rt, "captain-model-trivial-trigger");
-        assert!(rt.find("captain-model-trivial-scroll-area/scroll/rows/group0").is_some(), "listed first, under Unavailable");
-        let opts = crate::model_picker::options(&rt.state.captain_settings.models.as_ref().unwrap().models, "anthropic/claude-haiku-4-5");
+        assert!(rt.find("agent-model-trivial-unavailable").is_some());
+        assert!(rt.find("agent-model-coding-unavailable").is_none());
+        press(&mut rt, "agent-model-trivial-trigger");
+        assert!(rt.find("agent-model-trivial-scroll-area/scroll/rows/group0").is_some(), "listed first, under Unavailable");
+        let opts = crate::model_picker::options(&rt.state.agent_settings.models.as_ref().unwrap().models, "anthropic/claude-haiku-4-5");
         assert_eq!((opts[0].group.as_str(), opts[0].detail.as_deref()), (crate::model_picker::UNAVAILABLE, Some("unavailable")));
     }
 
     #[test]
-    fn thinking_stops_at_the_captain_models_cap() {
+    fn thinking_stops_at_the_agent_models_cap() {
         let mut rt = loaded();
-        assert!(rt.find("captain-thinking-max").is_some());
+        assert!(rt.find("agent-thinking-max").is_some());
         rt.update(|s, _| {
-            s.captain_settings.fields.insert("model", "cf/clef".into());
+            s.agent_settings.fields.insert("model", "cf/clef".into());
         });
         settle(&mut rt);
-        assert!(rt.find("captain-thinking-off").is_some());
-        assert!(rt.find("captain-thinking-max").is_none());
-        assert!(rt.find("captain-thinking-high").is_some(), "the saved level stays visible");
+        assert!(rt.find("agent-thinking-off").is_some());
+        assert!(rt.find("agent-thinking-max").is_none());
+        assert!(rt.find("agent-thinking-high").is_some(), "the saved level stays visible");
     }
 
     #[test]
     fn a_model_field_becomes_the_matching_update_patch() {
         assert_eq!(model_patch("model", " anthropic/opus "), Some(json!({ "model": { "provider": "anthropic", "id": "opus" } })));
-        assert_eq!(model_patch("coding", "a/b/c"), Some(json!({ "crewModels": { "coding": { "provider": "a", "id": "b/c" } } })));
+        assert_eq!(model_patch("coding", "a/b/c"), Some(json!({ "threadModels": { "coding": { "provider": "a", "id": "b/c" } } })));
         assert_eq!(model_patch("model", "opus"), None);
         assert_eq!(model_patch("model", "/x"), None);
         assert_eq!(model_patch("model", "x/"), None);
@@ -596,7 +589,7 @@ mod tests {
 
     #[test]
     fn the_source_of_a_profile_is_said_in_words() {
-        let mut c = captain();
+        let mut c = agent();
         assert_eq!(crate::profiles::profile_source(&c), "the default");
         c.profile_choice = Some(crate::protocol::ProfileChoice { by: "user".into(), reason: "you said so".into(), ..Default::default() });
         assert_eq!(crate::profiles::profile_source(&c), "set by you");
@@ -606,9 +599,9 @@ mod tests {
 
     #[test]
     fn the_name_fields_fill_keep_edits_and_become_rename_params() {
-        let mut c = captain();
+        let mut c = agent();
         c.alias = Some("brd".into());
-        let mut cs = CaptainSettings::default();
+        let mut cs = AgentSettings::default();
         cs.fill(&c, true);
         assert_eq!((cs.name.text.as_str(), cs.alias.text.as_str()), ("Board", "brd"));
         assert!(!cs.renaming());
@@ -622,20 +615,20 @@ mod tests {
 
         assert_eq!(
             rename_params("board", "  Pin   board ", "@pin", "Board", "brd"),
-            Some(json!({ "captainId": "board", "name": "Pin board", "alias": "pin" }))
+            Some(json!({ "agentId": "board", "name": "Pin board", "alias": "pin" }))
         );
-        assert_eq!(rename_params("board", "Board", "", "Board", "brd"), Some(json!({ "captainId": "board", "name": "Board", "alias": null })));
+        assert_eq!(rename_params("board", "Board", "", "Board", "brd"), Some(json!({ "agentId": "board", "name": "Board", "alias": null })));
         assert_eq!(rename_params("board", "Board", "brd", "Board", "brd"), None);
         assert_eq!(rename_params("board", "   ", "x", "Board", "brd"), None);
     }
 
     #[test]
-    fn the_page_renders_with_and_without_the_captain_loaded() {
+    fn the_page_renders_with_and_without_the_agent_loaded() {
         let mut s = App::default();
-        s.view = View::CaptainSettings("board".into());
+        s.view = View::AgentSettings("board".into());
         let k = rune_theme_opencode::kit(true);
         let _ = pane(&s, k, "board", &mut Vec::new());
-        s.captains.insert("board".into(), crate::protocol::CaptainGetResult { captain: captain(), ..Default::default() });
+        s.agents.insert("board".into(), crate::protocol::AgentGetResult { agent: agent(), ..Default::default() });
         let _ = pane(&s, k, "board", &mut Vec::new());
     }
 }

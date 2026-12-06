@@ -1,6 +1,6 @@
 /**
  * The one-call router's prompt and answer (docs/proposals/dispatch-routing.md): what Helm knows
- * at the moment of a message (each captain's purpose, headline, open needs-you items and recent
+ * at the moment of a message (each agent's purpose, headline, open needs-you items and recent
  * done items, when it last spoke, the last few turns, recent corrections) in, one line of JSON
  * out. Pure functions; `index.ts` gathers the facts and runs the call.
  *
@@ -21,7 +21,7 @@ Answer with JSON only, on one line, nothing else: {"route": "<captain id>", "why
 - A captain's purpose may still name its first job; "now" and "recently done" say what it works on today.
 - A message sent from the Helm browser extension ends with "[browser]" lines: the page the user is on, and "Helm matched this page to captain <id>" when a captain's deployment URL or dev-server directory is that page. That match is strong evidence: route to it unless the message clearly concerns another captain's area.`;
 
-export interface PromptCaptain {
+export interface PromptAgent {
 	id: string;
 	name: string;
 	alias?: string;
@@ -36,22 +36,22 @@ export interface PromptCaptain {
 
 export interface PromptTurn {
 	at: number;
-	/** `user` or a captain id. */
+	/** `user` or an agent id. */
 	from: string;
-	/** For a user turn: the captain it went to. */
+	/** For a user turn: the agent it went to. */
 	to?: string;
 	text: string;
 }
 
 export interface PromptCorrection {
 	text: string;
-	fromCaptainId?: string;
-	toCaptainId: string;
+	fromAgentId?: string;
+	toAgentId: string;
 }
 
 export interface RoutePromptInput {
 	now: number;
-	captains: PromptCaptain[];
+	agents: PromptAgent[];
 	/** Oldest first. */
 	recent: PromptTurn[];
 	corrections: PromptCorrection[];
@@ -78,8 +78,8 @@ function ago(now: number, at: number): string {
 }
 
 export function buildRoutePrompt(input: RoutePromptInput): string {
-	const lines = ["Captains:"];
-	for (const c of input.captains) {
+	const lines = ["Agents:"];
+	for (const c of input.agents) {
 		let s = `- id "${c.id}", name "${c.name}"${c.alias ? `, alias "${c.alias}"` : ""}`;
 		s += `\n  purpose: ${excerpt(c.purpose || "(not set yet)", PURPOSE_CHARS)}`;
 		if (c.headline) s += `\n  now: ${excerpt(c.headline, 160)}`;
@@ -96,11 +96,11 @@ export function buildRoutePrompt(input: RoutePromptInput): string {
 		if (c.lastSpokeAt !== undefined) s += `\n  last spoke to the user ${ago(input.now, c.lastSpokeAt)}`;
 		lines.push(s);
 	}
-	if (input.captains.length === 0) lines.push("(none yet)");
+	if (input.agents.length === 0) lines.push("(none yet)");
 	if (input.corrections.length > 0) {
 		lines.push("\nMessages the user moved to another captain (learn from them):");
 		for (const c of input.corrections)
-			lines.push(`- "${excerpt(c.text, 160)}": ${c.fromCaptainId ? `not ${c.fromCaptainId}, ` : ""}${c.toCaptainId}`);
+			lines.push(`- "${excerpt(c.text, 160)}": ${c.fromAgentId ? `not ${c.fromAgentId}, ` : ""}${c.toAgentId}`);
 	}
 	lines.push("\nRecent conversation (oldest first):");
 	const turns = input.recent.slice(-PROMPT_TURNS);
@@ -120,12 +120,12 @@ export type RouteAnswer =
 	| { route: typeof ROUTE_NEW; why?: string };
 
 /**
- * The model's line of JSON: a known captain (by id, name or alias, any case), `unclear` or `new`.
- * Anything else (prose, an unknown captain) is an error: the caller falls back as for `unclear`.
+ * The model's line of JSON: a known agent (by id, name or alias, any case), `unclear` or `new`.
+ * Anything else (prose, an unknown agent) is an error: the caller falls back as for `unclear`.
  */
 export function parseRouteAnswer(
 	text: string,
-	captains: readonly { id: string; name: string; alias?: string }[],
+	agents: readonly { id: string; name: string; alias?: string }[],
 ): { ok: true; answer: RouteAnswer } | { ok: false; error: string } {
 	const start = text.indexOf("{");
 	const end = text.lastIndexOf("}");
@@ -144,9 +144,9 @@ export function parseRouteAnswer(
 	const withWhy = <T extends RouteAnswer>(a: T): T => (why ? { ...a, why } : a);
 	if (key === ROUTE_UNCLEAR) return { ok: true, answer: withWhy({ route: ROUTE_UNCLEAR }) };
 	if (key === ROUTE_NEW) return { ok: true, answer: withWhy({ route: ROUTE_NEW }) };
-	const captain =
-		captains.find((c) => c.id === route) ??
-		captains.find((c) => c.id.toLowerCase() === key || c.name.toLowerCase() === key || c.alias?.toLowerCase() === key);
-	if (!captain) return { ok: false, error: `unknown captain "${excerpt(route, 40)}"` };
-	return { ok: true, answer: withWhy({ route: captain.id }) };
+	const agent =
+		agents.find((c) => c.id === route) ??
+		agents.find((c) => c.id.toLowerCase() === key || c.name.toLowerCase() === key || c.alias?.toLowerCase() === key);
+	if (!agent) return { ok: false, error: `unknown captain "${excerpt(route, 40)}"` };
+	return { ok: true, answer: withWhy({ route: agent.id }) };
 }

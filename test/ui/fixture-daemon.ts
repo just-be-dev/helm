@@ -1,5 +1,5 @@
 /**
- * A helmd plugin that serves fixture captains, digests, threads and transcripts, standing in for
+ * A helmd plugin that serves fixture agents, digests, threads and transcripts, standing in for
  * the supervisor (WP2) at the protocol boundary. Used by the ui tests and by the manual TUI
  * check (`fixture-helmd.ts`).
  */
@@ -9,11 +9,11 @@ import { ACTIVITY_NOTIFICATION, type ThreadActivity } from "../../src/protocol/a
 import { notFound } from "../../src/protocol/errors.ts";
 import type { HelmEventInput } from "../../src/protocol/events.ts";
 import type { StatusResult } from "../../src/protocol/methods.ts";
-import type { CaptainDigest, Thread, TranscriptItem } from "../../src/protocol/model.ts";
-import { renderCaptainDigest, renderGlobalDigest } from "../../src/store/digest.ts";
+import type { AgentDigest, Thread, TranscriptItem } from "../../src/protocol/model.ts";
+import { renderAgentDigest, renderGlobalDigest } from "../../src/store/digest.ts";
 
 export interface FixtureWorld {
-	captains: CaptainDigest[];
+	agents: AgentDigest[];
 	threads: Thread[];
 	transcripts: Record<string, TranscriptItem[]>;
 	/** Requests the handlers received, newest last ("method:json"). */
@@ -34,12 +34,12 @@ export interface FixtureDaemon {
 }
 
 function recount(world: FixtureWorld): void {
-	for (const c of world.captains) {
-		const mine = world.threads.filter((t) => t.captainId === c.captainId && t.state !== "archived");
+	for (const c of world.agents) {
+		const mine = world.threads.filter((t) => t.agentId === c.agentId && t.state !== "archived");
 		c.running = mine.filter((t) => t.state === "running").length;
 		c.needsInput = mine.filter((t) => t.state === "needs_input").length;
-		const own = mine.find((t) => t.role === "captain");
-		if (own) c.captainThreadState = own.state;
+		const own = mine.find((t) => t.role === "agent");
+		if (own) c.agentThreadState = own.state;
 	}
 }
 
@@ -64,7 +64,7 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 					daemon: { ...ctx.info, uptimeSeconds: 1 },
 					headSeq: ctx.events.headSeq,
 					counts: {
-						captains: world.captains.length,
+						agents: world.agents.length,
 						threads: live.length,
 						running: live.filter((t) => t.state === "running").length,
 						needsInput: live.filter((t) => t.state === "needs_input").length,
@@ -72,15 +72,14 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 						processes: 0,
 					},
 					usage: { turns: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
-					captains: structuredClone(world.captains),
+					agents: structuredClone(world.agents),
 				};
 			},
 			{ replace: true },
 		);
 		h.register("thread.list", (params) => {
 			const list = world.threads.filter(
-				(t) =>
-					(params.includeArchived || t.state !== "archived") && (!params.captainId || t.captainId === params.captainId),
+				(t) => (params.includeArchived || t.state !== "archived") && (!params.agentId || t.agentId === params.agentId),
 			);
 			return { threads: structuredClone(list) };
 		});
@@ -107,27 +106,27 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 		h.register("digest.get", (params) => {
 			log("digest.get", params);
 			recount(world);
-			if (params.captainId) {
-				const c = world.captains.find((x) => x.captainId === params.captainId);
-				if (!c) throw notFound(`captain ${params.captainId}`);
-				return { captains: [structuredClone(c)], markdown: renderCaptainDigest(c.name, c.digest) };
+			if (params.agentId) {
+				const c = world.agents.find((x) => x.agentId === params.agentId);
+				if (!c) throw notFound(`captain ${params.agentId}`);
+				return { agents: [structuredClone(c)], markdown: renderAgentDigest(c.name, c.digest) };
 			}
-			return { captains: structuredClone(world.captains), markdown: renderGlobalDigest(world.captains, "fixture") };
+			return { agents: structuredClone(world.agents), markdown: renderGlobalDigest(world.agents, "fixture") };
 		});
-		h.register("captain.send", (params) => {
-			log("captain.send", params);
-			const c = world.captains.find((x) => x.captainId === params.captainId);
-			if (!c) throw notFound(`captain ${params.captainId}`);
+		h.register("agent.send", (params) => {
+			log("agent.send", params);
+			const c = world.agents.find((x) => x.agentId === params.agentId);
+			if (!c) throw notFound(`captain ${params.agentId}`);
 			return {
-				captainId: c.captainId,
-				threadId: `${c.captainId}-agent`,
+				agentId: c.agentId,
+				threadId: `${c.agentId}-agent`,
 				messageId: params.messageId ?? "m-1",
 				delivery: "started",
 			};
 		});
 		h.register("needsYou.answer", (params) => {
 			log("needsYou.answer", params);
-			const c = world.captains.find((x) => x.captainId === params.captainId);
+			const c = world.agents.find((x) => x.agentId === params.agentId);
 			const item = c?.digest.needsYou.find((i) => i.id === params.itemId);
 			if (!c || !item) throw notFound(`needs-you item ${params.itemId}`);
 			const answer: NonNullable<typeof item.answer> = { answeredAt: new Date().toISOString(), messageId: "a-1" };
@@ -136,17 +135,17 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			item.answer = answer;
 			ctx.publish({
 				type: "digest.changed",
-				captainId: c.captainId,
+				agentId: c.agentId,
 				digest: structuredClone(c.digest),
 				needsYouChanged: false,
 			});
 			const send = {
-				captainId: c.captainId,
-				threadId: `${c.captainId}-agent`,
+				agentId: c.agentId,
+				threadId: `${c.agentId}-agent`,
 				messageId: "a-1",
 				delivery: "started" as const,
 			};
-			return { captainId: c.captainId, item: structuredClone(item), digest: structuredClone(c.digest), send };
+			return { agentId: c.agentId, item: structuredClone(item), digest: structuredClone(c.digest), send };
 		});
 		h.register("thread.send", (params) => {
 			log("thread.send", params);
@@ -158,14 +157,14 @@ export function fixtureDaemon(world: FixtureWorld): FixtureDaemon {
 			const t = findThread(params.threadId);
 			const prev = t.state;
 			t.state = "stopped";
-			ctx.publish({ type: "thread.state", captainId: t.captainId, threadId: t.id, state: "stopped", prev });
+			ctx.publish({ type: "thread.state", agentId: t.agentId, threadId: t.id, state: "stopped", prev });
 			return { thread: structuredClone(t) };
 		});
 		h.register("thread.archive", (params) => {
 			log("thread.archive", params);
 			const t = findThread(params.threadId);
 			t.state = "archived";
-			ctx.publish({ type: "thread.archived", captainId: t.captainId, threadId: t.id, thread: structuredClone(t) });
+			ctx.publish({ type: "thread.archived", agentId: t.agentId, threadId: t.id, thread: structuredClone(t) });
 			return { thread: structuredClone(t) };
 		});
 		if (world.activity) {

@@ -4,7 +4,7 @@
 //! (or ⌘⌥M), types and adds the comment; the passage gets a highlight. "Comment on document" makes
 //! a comment on the whole document. Drafts can be edited and deleted until "Send N comments"
 //! delivers them, as one user message, to the thread that published the artifact (helmd falls
-//! back to its captain when that thread is archived or gone); then they show greyed, with the
+//! back to its agent when that thread is archived or gone); then they show greyed, with the
 //! time they were sent. helmd keeps them in `artifacts/<id>/comments.json`
 //! (`artifact.comments`, `saveComment`, `deleteComment`, `sendComments`).
 //!
@@ -426,7 +426,7 @@ fn new_id() -> String {
 fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
     let g = p.got.as_ref()?;
     let t = p.text.as_deref()?;
-    (p.kind == "markdown" && !p.show_source).then_some((g.artifact.captain_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
+    (p.kind == "markdown" && !p.show_source).then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
 }
 
 /// The parts the panel's document is drawn in (none when it is drawn whole).
@@ -443,10 +443,10 @@ pub fn takes_comments(p: &Panel) -> bool {
 /// "Sent 2 comments to …", with where they went and whether they wait.
 pub fn sent_note(s: &App, r: &ArtifactSendCommentsResult) -> String {
     let what = with_decisions(&r.sent, r.decisions.len());
-    let name = s.thread_name(&r.to.captain_id, &r.to.thread_id);
+    let name = s.thread_name(&r.to.agent_id, &r.to.thread_id);
     let mut note = match &r.to.fallback_from {
         Some(from) => {
-            format!("Sent {what} to the captain ({name}): {}, which published it, is archived or gone.", s.thread_name(&r.to.captain_id, from))
+            format!("Sent {what} to the captain ({name}): {}, which published it, is archived or gone.", s.thread_name(&r.to.agent_id, from))
         }
         None => format!("Sent {what} to {name}."),
     };
@@ -485,18 +485,18 @@ fn counted<'a>(cs: impl Iterator<Item = &'a ArtifactComment>) -> String {
 }
 
 impl App {
-    fn notes_of(&mut self, captain_id: &str, id: &str) -> Option<&mut Notes> {
+    fn notes_of(&mut self, agent_id: &str, id: &str) -> Option<&mut Notes> {
         let p = self.artifacts.panel.as_mut()?;
         let g = p.got.as_ref()?;
-        (g.artifact.captain_id == captain_id && g.artifact.id == id).then_some(&mut p.notes)
+        (g.artifact.agent_id == agent_id && g.artifact.id == id).then_some(&mut p.notes)
     }
 
     /// The artifact's comments (`artifact.comments`), once its version is in the panel.
     pub fn load_comments(&mut self) {
-        let Some((captain_id, id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
-        let (captain_id, id) = (captain_id.to_string(), id.to_string());
-        self.call_public("artifact.comments", json!({ "captainId": captain_id, "id": id }), move |s, _, reply| {
-            let Some(notes) = s.notes_of(&captain_id, &id) else { return };
+        let Some((agent_id, id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
+        let (agent_id, id) = (agent_id.to_string(), id.to_string());
+        self.call_public("artifact.comments", json!({ "agentId": agent_id, "id": id }), move |s, _, reply| {
+            let Some(notes) = s.notes_of(&agent_id, &id) else { return };
             match reply {
                 Ok(v) => {
                     notes.comments = serde_json::from_value::<ArtifactCommentsResult>(v).unwrap_or_default().comments;
@@ -578,8 +578,8 @@ impl App {
     /// list shows it at once; a refusal takes it back and reopens the composer with the error.
     pub fn comment_submit(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let Some(c) = p.notes.composer.as_ref() else { return };
         let text = c.field.text.trim().to_string();
         if text.is_empty() {
@@ -610,9 +610,9 @@ impl App {
         if let Some(a) = &comment.anchor {
             wire["anchor"] = serde_json::to_value(a).unwrap_or_default();
         }
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "comment": wire });
+        let params = json!({ "agentId": agent_id, "id": artifact_id, "comment": wire });
         self.call_public("artifact.saveComment", params, move |s, _, reply| {
-            let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
+            let Some(notes) = s.notes_of(&agent_id, &artifact_id) else { return };
             match reply {
                 Ok(v) => {
                     let saved = serde_json::from_value::<ArtifactSaveCommentResult>(v).unwrap_or_default().comment;
@@ -620,7 +620,7 @@ impl App {
                     notes.upsert(saved);
                     // A question goes at once, on its own; comments wait for "Send".
                     if ask {
-                        s.question_send(&captain_id, &artifact_id, &id);
+                        s.question_send(&agent_id, &artifact_id, &id);
                     }
                 }
                 Err(e) => {
@@ -640,8 +640,8 @@ impl App {
     /// Delete a draft (`artifact.deleteComment`).
     pub fn comment_delete(&mut self, id: &str) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         if !p.notes.comments.iter().any(|c| c.id == id && c.sent_at.is_none()) {
             return;
         }
@@ -658,10 +658,10 @@ impl App {
         if p.notes.composer.as_ref().and_then(|c| c.editing.as_deref()) == Some(id) {
             p.notes.composer = None;
         }
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentId": id });
+        let params = json!({ "agentId": agent_id, "id": artifact_id, "commentId": id });
         self.call_public("artifact.deleteComment", params, move |s, _, reply| {
             if let Err(e) = reply {
-                if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+                if let Some(notes) = s.notes_of(&agent_id, &artifact_id) {
                     notes.error = Some(e.message);
                 }
                 s.load_comments();
@@ -672,8 +672,8 @@ impl App {
     /// "Send N comments" (`artifact.sendComments`): every draft, as one message.
     pub fn comments_send(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let decisions = p.decisions.drafts();
         if p.notes.sending || (p.notes.drafts().next().is_none() && decisions == 0) {
             return;
@@ -681,11 +681,11 @@ impl App {
         let ids: Vec<String> = p.notes.drafts().map(|c| c.id.clone()).collect();
         p.notes.sending = true;
         p.notes.error = None;
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentIds": ids, "includeDecisions": decisions > 0 });
+        let params = json!({ "agentId": agent_id, "id": artifact_id, "commentIds": ids, "includeDecisions": decisions > 0 });
         self.call_public("artifact.sendComments", params, move |s, _, reply| match reply {
-            Ok(v) => s.on_comments_sent(&captain_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
+            Ok(v) => s.on_comments_sent(&agent_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
             Err(e) => {
-                if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+                if let Some(notes) = s.notes_of(&agent_id, &artifact_id) {
                     notes.sending = false;
                     notes.error = Some(e.message);
                 }
@@ -694,36 +694,36 @@ impl App {
     }
 
     /// helmd sent them: they show as sent, with where they went.
-    pub fn on_comments_sent(&mut self, captain_id: &str, artifact_id: &str, r: ArtifactSendCommentsResult) {
+    pub fn on_comments_sent(&mut self, agent_id: &str, artifact_id: &str, r: ArtifactSendCommentsResult) {
         let note = sent_note(self, &r);
         let decided = r.decisions.clone();
-        let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
+        let Some(notes) = self.notes_of(agent_id, artifact_id) else { return };
         notes.sending = false;
         for c in r.sent {
             notes.upsert(c);
         }
         notes.sent_note = Some(crate::notice::Notice::success(note));
-        self.on_decisions_sent(captain_id, artifact_id, decided);
+        self.on_decisions_sent(agent_id, artifact_id, decided);
     }
 
     /// Send one question now (`artifact.sendComments` with its id), apart from the drafts.
-    pub fn question_send(&mut self, captain_id: &str, artifact_id: &str, id: &str) {
-        let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
+    pub fn question_send(&mut self, agent_id: &str, artifact_id: &str, id: &str) {
+        let Some(notes) = self.notes_of(agent_id, artifact_id) else { return };
         if notes.asking.iter().any(|x| x == id) || !notes.comments.iter().any(|c| c.id == id && c.sent_at.is_none()) {
             return;
         }
         notes.asking.push(id.to_string());
         notes.error = None;
-        let (captain_id, artifact_id, id) = (captain_id.to_string(), artifact_id.to_string(), id.to_string());
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentIds": [id] });
+        let (agent_id, artifact_id, id) = (agent_id.to_string(), artifact_id.to_string(), id.to_string());
+        let params = json!({ "agentId": agent_id, "id": artifact_id, "commentIds": [id] });
         self.call_public("artifact.sendComments", params, move |s, _, reply| {
-            if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+            if let Some(notes) = s.notes_of(&agent_id, &artifact_id) {
                 notes.asking.retain(|x| x != &id);
             }
             match reply {
-                Ok(v) => s.on_comments_sent(&captain_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
+                Ok(v) => s.on_comments_sent(&agent_id, &artifact_id, serde_json::from_value(v).unwrap_or_default()),
                 Err(e) => {
-                    if let Some(notes) = s.notes_of(&captain_id, &artifact_id) {
+                    if let Some(notes) = s.notes_of(&agent_id, &artifact_id) {
                         notes.error = Some(e.message);
                     }
                 }
@@ -733,9 +733,9 @@ impl App {
 
     /// "Ask" on a question that is still a draft (its first send failed).
     pub fn question_retry(&mut self, id: &str) {
-        let Some((captain_id, artifact_id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
-        self.question_send(&captain_id, &artifact_id, id);
+        let Some((agent_id, artifact_id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
+        self.question_send(&agent_id, &artifact_id, id);
     }
 
     /// "Follow up" under a question: its field opens, focused.
@@ -761,8 +761,8 @@ impl App {
     /// question waits for the answer.
     pub fn follow_up_send(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let Some(f) = p.notes.follow_up.as_mut() else { return };
         let text = f.field.text.trim().to_string();
         if text.is_empty() || f.sending {
@@ -781,9 +781,9 @@ impl App {
             ..Default::default()
         });
         p.notes.error = None;
-        let params = json!({ "captainId": captain_id, "id": artifact_id, "commentId": id, "text": text });
+        let params = json!({ "agentId": agent_id, "id": artifact_id, "commentId": id, "text": text });
         self.call_public("artifact.followUp", params, move |s, _, reply| {
-            let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
+            let Some(notes) = s.notes_of(&agent_id, &artifact_id) else { return };
             match reply {
                 Ok(v) => {
                     let r: ArtifactFollowUpResult = serde_json::from_value(v).unwrap_or_default();
@@ -825,15 +825,15 @@ impl App {
     /// draft: Send batches it with the other drafts and decisions instead of sending it alone.
     pub fn proposal_resolve(&mut self, comment_id: &str, reply_id: &str, accept: bool) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((captain_id, artifact_id, ..)) = commentable(p) else { return };
-        let (captain_id, artifact_id) = (captain_id.to_string(), artifact_id.to_string());
+        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let key = (comment_id.to_string(), reply_id.to_string());
         let Some(proposal) = proposal_of(&p.notes, comment_id, reply_id) else { return };
         if !proposal.is_open() || p.notes.resolving.contains(&key) {
             return;
         }
         let mut params = json!({
-            "captainId": captain_id, "id": artifact_id, "commentId": comment_id, "replyId": reply_id,
+            "agentId": agent_id, "id": artifact_id, "commentId": comment_id, "replyId": reply_id,
             "action": if accept { "accept" } else { "dismiss" },
         });
         if let Some(e) = p.notes.proposal_edit.as_ref().filter(|e| accept && e.comment_id == comment_id && e.reply_id == reply_id) {
@@ -851,7 +851,7 @@ impl App {
         p.notes.resolving.push(key.clone());
         p.notes.error = None;
         self.call_public("artifact.resolveProposal", params, move |s, _, reply| {
-            let Some(notes) = s.notes_of(&captain_id, &artifact_id) else { return };
+            let Some(notes) = s.notes_of(&agent_id, &artifact_id) else { return };
             notes.resolving.retain(|k| k != &key);
             match reply {
                 Ok(v) => {
@@ -873,8 +873,8 @@ impl App {
     /// elsewhere). The panel showing the artifact takes the comment as stored; a new answer stays
     /// marked until its card is pressed.
     pub fn on_artifact_comment(&mut self, event: &HelmEvent) {
-        let (Some(captain_id), Some(artifact_id), Some(c)) = (&event.captain_id, &event.artifact_id, &event.comment) else { return };
-        let Some(notes) = self.notes_of(captain_id, artifact_id) else { return };
+        let (Some(agent_id), Some(artifact_id), Some(c)) = (&event.agent_id, &event.artifact_id, &event.comment) else { return };
+        let Some(notes) = self.notes_of(agent_id, artifact_id) else { return };
         let answered = c.replies.last().is_some_and(|r| !r.by_user());
         if answered && notes.current.as_deref() != Some(c.id.as_str()) && !notes.unread.contains(&c.id) {
             notes.unread.push(c.id.clone());
@@ -1315,8 +1315,8 @@ fn author(s: &App, cm: &ArtifactComment, r: &ArtifactCommentReply) -> String {
     if r.by_user() {
         return "You".into();
     }
-    let captain = cm.sent_to.as_ref().map_or("", |t| t.captain_id.as_str());
-    s.thread_name(captain, &r.author)
+    let agent = cm.sent_to.as_ref().map_or("", |t| t.agent_id.as_str());
+    s.thread_name(agent, &r.author)
 }
 
 /// A question's side thread under its card: the answers (markdown) and the user's follow-ups,
@@ -1350,7 +1350,7 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
         c = c.child(m);
     }
     if waiting(cm) {
-        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.captain_id, &t.thread_id)).unwrap_or_else(|| "the thread".into());
+        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.agent_id, &t.thread_id)).unwrap_or_else(|| "the thread".into());
         c = c.child(ui::line(text(format!("Waiting for {to}…")).key(format!("{key}-waiting")).font(k.ty.small).color(k.c.text_faint)));
     }
     match n.follow_up.as_ref().filter(|f| f.id == cm.id) {

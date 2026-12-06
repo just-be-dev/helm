@@ -1,9 +1,9 @@
 /**
  * Artifacts and output files (docs/DESIGN.md "Artifacts").
  *
- * - An **artifact** is something a captain or crew thread publishes for the user to look at (a
- *   document, page, diagram, image), with every version kept. Stored in the captain's Drive under
- *   `artifacts/<id>/`; linked from chat as `helm://artifact/<captainId>/<id>`.
+ * - An **artifact** is something an agent or crew thread publishes for the user to look at (a
+ *   document, page, diagram, image), with every version kept. Stored in the agent's Drive under
+ *   `artifacts/<id>/`; linked from chat as `helm://artifact/<agentId>/<id>`.
  * - An **output file** is a file a thread produced: a crew report, an artifact, or a file the
  *   thread declared (`output.add`). helmd keeps the index; nothing scans worktrees.
  */
@@ -32,7 +32,7 @@ export const ARTIFACT_LIMITS = {
 	maxTitleChars: 200,
 	maxIdChars: 64,
 	maxNoteChars: 500,
-	/** Entries kept in a captain's output index. */
+	/** Entries kept in an agent's output index. */
 	maxOutputs: 1000,
 } as const;
 
@@ -127,9 +127,9 @@ export const ArtifactVersion = MutableStruct({
 export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
 export const Artifact = MutableStruct({
-	/** Slug, unique per captain. */
+	/** Slug, unique per agent. */
 	id: Schema.String,
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** The thread that published the first version. */
 	threadId: Schema.String,
 	/** Latest version's title and kind. */
@@ -168,14 +168,14 @@ export interface OutputFile extends Schema.Schema.Type<typeof OutputFile> {}
 
 export const ARTIFACT_LINK_PREFIX = "helm://artifact/";
 
-/** `helm://artifact/<captainId>/<id>`, with `?v=<n>` for one version. */
-export function artifactLink(captainId: string, id: string, version?: number): string {
-	const base = `${ARTIFACT_LINK_PREFIX}${captainId}/${id}`;
+/** `helm://artifact/<agentId>/<id>`, with `?v=<n>` for one version. */
+export function artifactLink(agentId: string, id: string, version?: number): string {
+	const base = `${ARTIFACT_LINK_PREFIX}${agentId}/${id}`;
 	return version === undefined ? base : `${base}?v=${version}`;
 }
 
 export const ArtifactLinkTarget = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	version: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "ArtifactLinkTarget" });
@@ -185,10 +185,10 @@ export interface ArtifactLinkTarget extends Schema.Schema.Type<typeof ArtifactLi
 export function parseArtifactLink(link: string): ArtifactLinkTarget | undefined {
 	if (!link.startsWith(ARTIFACT_LINK_PREFIX)) return undefined;
 	const [path = "", query = ""] = link.slice(ARTIFACT_LINK_PREFIX.length).split("?", 2);
-	const [captainId, id, ...rest] = path.split("/");
-	if (!captainId || !id || rest.length > 0 || !isArtifactId(id)) return undefined;
+	const [agentId, id, ...rest] = path.split("/");
+	if (!agentId || !id || rest.length > 0 || !isArtifactId(id)) return undefined;
 	const v = /^v=(\d+)$/.exec(query)?.[1];
-	return v ? { captainId, id, version: Number(v) } : { captainId, id };
+	return v ? { agentId, id, version: Number(v) } : { agentId, id };
 }
 
 export function isArtifactId(value: unknown): value is string {
@@ -209,9 +209,9 @@ export const ARTIFACT_HTML_CSP =
 // ---------------------------------------------------------------- methods
 
 export const ArtifactPublishParams = MutableStruct({
-	/** CLI only; captains and crew publish into their own captain. */
-	captainId: Schema.optionalKey(Schema.String),
-	/** The publishing thread. Captains and crew: their own (omit). CLI: optional, default the captain's thread. */
+	/** CLI only; agents and crew publish into their own agent. */
+	agentId: Schema.optionalKey(Schema.String),
+	/** The publishing thread. Agents and crew: their own (omit). CLI: optional, default the agent's thread. */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Omit for a new artifact; an existing id adds a version. */
 	id: Schema.optionalKey(Schema.String),
@@ -241,7 +241,7 @@ export interface ArtifactPublishParams extends Schema.Schema.Type<typeof Artifac
 export const ArtifactPublishResult = MutableStruct({
 	artifact: Artifact,
 	version: ArtifactVersion,
-	/** `helm://artifact/<captainId>/<id>`: put it in a message as a Markdown link. */
+	/** `helm://artifact/<agentId>/<id>`: put it in a message as a Markdown link. */
 	link: Schema.String,
 	/** Markdown versions with `::decision` blocks. */
 	decisions: Schema.optionalKey(DecisionSummary),
@@ -249,7 +249,7 @@ export const ArtifactPublishResult = MutableStruct({
 export interface ArtifactPublishResult extends Schema.Schema.Type<typeof ArtifactPublishResult> {}
 
 export const ArtifactListParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	/** Only artifacts this thread published a version of. */
 	threadId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactListParams" });
@@ -262,7 +262,7 @@ export const ArtifactListResult = MutableStruct({
 export interface ArtifactListResult extends Schema.Schema.Type<typeof ArtifactListResult> {}
 
 export const ArtifactGetParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	id: Schema.String,
 	/** Default the latest. */
 	version: Schema.optionalKey(Schema.Finite),
@@ -280,7 +280,7 @@ export const ArtifactGetResult = MutableStruct({
 export interface ArtifactGetResult extends Schema.Schema.Type<typeof ArtifactGetResult> {}
 
 export const OutputAddParams = MutableStruct({
-	/** Captains and crew: their own thread (omit). */
+	/** Agents and crew: their own thread (omit). */
 	threadId: Schema.optionalKey(Schema.String),
 	/** Absolute path of an existing regular file. */
 	path: Schema.String,
@@ -294,7 +294,7 @@ export const OutputAddResult = MutableStruct({
 export interface OutputAddResult extends Schema.Schema.Type<typeof OutputAddResult> {}
 
 export const OutputListParams = MutableStruct({
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	threadId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "OutputListParams" });
 export interface OutputListParams extends Schema.Schema.Type<typeof OutputListParams> {}
@@ -367,8 +367,8 @@ export interface ArtifactCommentAnchor extends Schema.Schema.Type<typeof Artifac
 export const ArtifactCommentTarget = MutableStruct({
 	/** The thread the comments went to. */
 	threadId: Schema.String,
-	captainId: Schema.String,
-	/** Sent to the captain instead of the publishing thread, which was archived or gone. */
+	agentId: Schema.String,
+	/** Sent to the agent instead of the publishing thread, which was archived or gone. */
 	fallbackFrom: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactCommentTarget" });
 export interface ArtifactCommentTarget extends Schema.Schema.Type<typeof ArtifactCommentTarget> {}
@@ -488,7 +488,7 @@ export const ArtifactCommentReply = MutableStruct({
 	/** Markdown. */
 	text: Schema.String,
 	at: Schema.String,
-	/** A follow-up: where it was sent (the thread that answers, or the captain). */
+	/** A follow-up: where it was sent (the thread that answers, or the agent). */
 	sentTo: Schema.optionalKey(ArtifactCommentTarget),
 	/** An agent's answer: the change it proposes (absent in older files and most answers). */
 	proposal: Schema.optionalKey(ArtifactReplyProposal),
@@ -518,7 +518,7 @@ export const ArtifactComment = MutableStruct({
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
 export const ArtifactCommentsParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** The artifact. */
 	id: Schema.String,
 }).annotate({ identifier: "ArtifactCommentsParams" });
@@ -531,7 +531,7 @@ export const ArtifactCommentsResult = MutableStruct({
 export interface ArtifactCommentsResult extends Schema.Schema.Type<typeof ArtifactCommentsResult> {}
 
 export const ArtifactSaveCommentParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	/** A new comment, or a draft's new text (same `id`); helmd sets the times. */
 	comment: MutableStruct({
@@ -551,7 +551,7 @@ export const ArtifactSaveCommentResult = MutableStruct({
 export interface ArtifactSaveCommentResult extends Schema.Schema.Type<typeof ArtifactSaveCommentResult> {}
 
 export const ArtifactDeleteCommentParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	commentId: Schema.String,
 }).annotate({ identifier: "ArtifactDeleteCommentParams" });
@@ -563,7 +563,7 @@ export const ArtifactDeleteCommentResult = MutableStruct({
 export interface ArtifactDeleteCommentResult extends Schema.Schema.Type<typeof ArtifactDeleteCommentResult> {}
 
 export const ArtifactSendCommentsParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	/** Default every draft. */
 	commentIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
@@ -591,7 +591,7 @@ export interface ArtifactSendCommentsResult extends Schema.Schema.Type<typeof Ar
  * once, with the exchange so far quoted, to the same place a question goes.
  */
 export const ArtifactFollowUpParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	commentId: Schema.String,
 	text: Schema.String,
@@ -613,8 +613,8 @@ export interface ArtifactFollowUpResult extends Schema.Schema.Type<typeof Artifa
  * answer is added to the comment's replies and shown under it; the artifact does not change.
  */
 export const ArtifactReplyParams = MutableStruct({
-	/** Captains and crew: their own captain (omit). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Agents and crew: their own agent (omit). */
+	agentId: Schema.optionalKey(Schema.String),
 	/** The artifact. */
 	id: Schema.String,
 	/** The question's comment id (from the message that asked it). */
@@ -644,7 +644,7 @@ export const ARTIFACT_PROPOSAL_ACTIONS = ["accept", "dismiss"] as const;
  * any draft. Deleting that draft before it is sent opens the proposal again.
  */
 export const ArtifactResolveProposalParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** The artifact. */
 	id: Schema.String,
 	/** The question's comment id. */
@@ -670,8 +670,8 @@ export interface ArtifactResolveProposalResult extends Schema.Schema.Type<typeof
 // ---------------------------------------------------------------- decisions (the user's answers)
 
 export const ArtifactDecisionsParams = MutableStruct({
-	/** Captains and crew: their own captain (omit). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Agents and crew: their own agent (omit). */
+	agentId: Schema.optionalKey(Schema.String),
 	/** The artifact. */
 	id: Schema.String,
 }).annotate({ identifier: "ArtifactDecisionsParams" });
@@ -694,7 +694,7 @@ export const ArtifactDecisionsResult = MutableStruct({
 export interface ArtifactDecisionsResult extends Schema.Schema.Type<typeof ArtifactDecisionsResult> {}
 
 export const ArtifactDecideParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	/** The version shown; it must be the latest (older versions are read-only). */
 	version: Schema.Finite,
@@ -720,7 +720,7 @@ export interface ArtifactDecideResult extends Schema.Schema.Type<typeof Artifact
  * needs-you item dropped, and the publisher told once not to act on them.
  */
 export const ArtifactCancelDecisionsParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 	/** The version shown; it must be the latest (omit: the latest, e.g. from the needs-you item). */
 	version: Schema.optionalKey(Schema.Finite),
@@ -744,7 +744,7 @@ export interface ArtifactCancelDecisionsResult extends Schema.Schema.Type<typeof
  * needs-you item comes back, and the publisher is told once.
  */
 export const ArtifactReopenDecisionsParams = MutableStruct({
-	captainId: Schema.String,
+	agentId: Schema.String,
 	id: Schema.String,
 }).annotate({ identifier: "ArtifactReopenDecisionsParams" });
 export interface ArtifactReopenDecisionsParams extends Schema.Schema.Type<typeof ArtifactReopenDecisionsParams> {}

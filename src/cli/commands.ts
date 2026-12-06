@@ -1,5 +1,5 @@
 /**
- * Script-facing subcommands that talk to helmd: status, digest, captains, threads, send.
+ * Script-facing subcommands that talk to helmd: status, digest, agents, threads, send.
  * Each prints plain text, or the helmd result as JSON with `--json`.
  */
 
@@ -8,17 +8,13 @@ import { existsSync } from "node:fs";
 import { formatRead, formatSearch } from "../client/history-format.ts";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
-import { autoCaptainParams } from "../protocol/auto-captain.ts";
-import { hasFormerAlias } from "../protocol/captain-names.ts";
-import {
-	type CaptainSettingsInput,
-	captainSettingsPatch,
-	describeCaptainSettings,
-} from "../protocol/captain-settings.ts";
+import { autoAgentParams } from "../protocol/auto-agent.ts";
+import { hasFormerAlias } from "../protocol/agent-names.ts";
+import { type AgentSettingsInput, agentSettingsPatch, describeAgentSettings } from "../protocol/agent-settings.ts";
 import { findProfile } from "../protocol/profiles.ts";
-import type { CaptainReplyEvent } from "../protocol/events.ts";
+import type { AgentReplyEvent } from "../protocol/events.ts";
 import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
-import type { CaptainCreateParams, CaptainInfo, CaptainSendResult } from "../protocol/methods.ts";
+import type { AgentCreateParams, AgentInfo, AgentSendResult } from "../protocol/methods.ts";
 import {
 	DELIVERY_MODES,
 	type DeliveryMode,
@@ -42,7 +38,7 @@ import { formatDeployment } from "../store/digest.ts";
 import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 
-/** What `send --wait` prints when the captain ended its turn without any text. */
+/** What `send --wait` prints when the agent ended its turn without any text. */
 export const NO_REPLY_TEXT = "(the captain ended its turn without a reply; `helm digest` shows its state)";
 
 /**
@@ -100,44 +96,44 @@ function formatUptime(seconds: number): string {
 }
 
 /**
- * The captains a reference names: id, alias, or name (case-insensitive), then a former name or
+ * The agents a reference names: id, alias, or name (case-insensitive), then a former name or
  * alias (from before a rename), then the start of the name, then a whole word of it. The first tier with a match wins; empty when none matches.
  */
-export function matchCaptainInfos(captains: CaptainInfo[], ref: string): CaptainInfo[] {
+export function matchAgentInfos(agents: AgentInfo[], ref: string): AgentInfo[] {
 	const lower = ref.toLowerCase().replace(/^@/, "");
-	const tiers: Array<(c: CaptainInfo) => boolean> = [
-		(c) => c.captain.id === lower || c.captain.alias?.toLowerCase() === lower || c.captain.name.toLowerCase() === lower,
-		(c) => hasFormerAlias(c.captain, lower),
-		(c) => c.captain.name.toLowerCase().startsWith(lower),
+	const tiers: Array<(c: AgentInfo) => boolean> = [
+		(c) => c.agent.id === lower || c.agent.alias?.toLowerCase() === lower || c.agent.name.toLowerCase() === lower,
+		(c) => hasFormerAlias(c.agent, lower),
+		(c) => c.agent.name.toLowerCase().startsWith(lower),
 		(c) =>
-			c.captain.name
+			c.agent.name
 				.toLowerCase()
 				.split(/[^a-z0-9]+/)
 				.includes(lower),
 	];
 	for (const tier of tiers) {
-		const matches = captains.filter(tier);
+		const matches = agents.filter(tier);
 		if (matches.length > 0) return matches;
 	}
 	return [];
 }
 
-/** Resolve a captain reference (see `matchCaptainInfos`). None, or more than one match, is an error. */
-export function resolveCaptain(captains: CaptainInfo[], ref: string): CaptainInfo {
-	const matches = matchCaptainInfos(captains, ref);
+/** Resolve an agent reference (see `matchAgentInfos`). None, or more than one match, is an error. */
+export function resolveAgent(agents: AgentInfo[], ref: string): AgentInfo {
+	const matches = matchAgentInfos(agents, ref);
 	if (matches.length === 1 && matches[0]) return matches[0];
 	if (matches.length > 1) {
 		throw new CliError(
-			`"${ref}" matches several captains: ${matches.map((c) => `${c.captain.name} (${c.captain.id})`).join(", ")}`,
+			`"${ref}" matches several captains: ${matches.map((c) => `${c.agent.name} (${c.agent.id})`).join(", ")}`,
 		);
 	}
-	const known = captains.map((c) => c.captain.id).join(", ") || "none";
+	const known = agents.map((c) => c.agent.id).join(", ") || "none";
 	throw new CliError(`no captain matches "${ref}" (captains: ${known})`);
 }
 
-async function findCaptain(client: HelmClient, ref: string): Promise<CaptainInfo> {
-	const { captains } = await client.request("captain.list", { includeArchived: true });
-	return resolveCaptain(captains, ref);
+async function findAgent(client: HelmClient, ref: string): Promise<AgentInfo> {
+	const { agents } = await client.request("agent.list", { includeArchived: true });
+	return resolveAgent(agents, ref);
 }
 
 // ------------------------------------------------------------------ status
@@ -153,12 +149,12 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const u = status.usage;
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
-		`${plural(n.captains, "captain")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
+		`${plural(n.agents, "agent")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
 		`usage (captains and crew; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
 	];
-	if (status.captains.length) lines.push("");
-	const width = Math.min(24, Math.max(...status.captains.map((c) => c.name.length), 4));
-	for (const c of status.captains) {
+	if (status.agents.length) lines.push("");
+	const width = Math.min(24, Math.max(...status.agents.map((c) => c.name.length), 4));
+	for (const c of status.agents) {
 		const needs = c.digest.needsYou;
 		const mark = needs.length ? "⚑" : c.running ? "●" : "○";
 		const activity = [
@@ -187,7 +183,7 @@ export async function costsCommand(
 		io,
 		async (client) => {
 			const params: UsageSummaryParams = { range, topThreads: 10 };
-			if (ref) params.captainId = (await findCaptain(client, ref)).captain.id;
+			if (ref) params.agentId = (await findAgent(client, ref)).agent.id;
 			const summary = await client.request("usage.summary", params);
 			// An older helmd has no usage.limits; the costs still print.
 			const limits = await client.request("usage.limits", {}).catch(() => undefined);
@@ -208,7 +204,7 @@ export async function costsCommand(
 
 export interface HistoryCliOptions {
 	json: boolean;
-	captain?: string | undefined;
+	agent?: string | undefined;
 	thread?: string | undefined;
 	kind?: string | undefined;
 	since?: string | undefined;
@@ -237,8 +233,8 @@ export async function historyCommand(io: CliIO, args: string[], opts: HistoryCli
 				io,
 				async (client) => {
 					const params: HistorySearchParams = { query: rest.join(" ") };
-					if (opts.captain === "all") params.captainId = "all";
-					else if (opts.captain) params.captainId = (await findCaptain(client, opts.captain)).captain.id;
+					if (opts.agent === "all") params.agentId = "all";
+					else if (opts.agent) params.agentId = (await findAgent(client, opts.agent)).agent.id;
 					if (opts.thread) params.threadId = opts.thread;
 					if (opts.kind) {
 						const kinds = opts.kind.split(",").map((k) => k.trim());
@@ -255,7 +251,7 @@ export async function historyCommand(io: CliIO, args: string[], opts: HistoryCli
 				{ ensure: false },
 			);
 			if (opts.json) printJson(io, result);
-			else io.stdout(`${formatSearch(result, { showCaptain: true })}\n`);
+			else io.stdout(`${formatSearch(result, { showAgent: true })}\n`);
 			return 0;
 		}
 		case "read": {
@@ -280,7 +276,7 @@ export async function historyCommand(io: CliIO, args: string[], opts: HistoryCli
 					result.pending > 0 ? `catching up: ${result.pending} file(s) pending` : "up to date",
 				];
 				if (result.lastScanAt) lines.push(`last pass ${result.lastScanAt} (${result.lastScanMs ?? "?"} ms)`);
-				for (const c of result.byCaptain) lines.push(`  ${c.captainId}: ${c.rows}`);
+				for (const c of result.byAgent) lines.push(`  ${c.agentId}: ${c.rows}`);
 				io.stdout(`${lines.join("\n")}\n`);
 			}
 			return 0;
@@ -302,8 +298,8 @@ export async function digestCommand(io: CliIO, ref: string | undefined, opts: { 
 	const result = await withClient(
 		io,
 		async (client) => {
-			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
-			return client.request("digest.get", captainId ? { captainId } : {});
+			const agentId = ref ? (await findAgent(client, ref)).agent.id : undefined;
+			return client.request("digest.get", agentId ? { agentId } : {});
 		},
 		{ ensure: false },
 	);
@@ -314,8 +310,8 @@ export async function digestCommand(io: CliIO, ref: string | undefined, opts: { 
 
 // ------------------------------------------------------------------ recent work
 
-/** `helm captain recent`: the captain's rolling summary of recent work (`work.recent`). */
-export async function captainRecentCommand(
+/** `helm agent recent`: the agent's rolling summary of recent work (`work.recent`). */
+export async function agentRecentCommand(
 	io: CliIO,
 	ref: string,
 	opts: { json: boolean; context: boolean; update: boolean },
@@ -323,10 +319,10 @@ export async function captainRecentCommand(
 	const { result, name, started } = await withClient(
 		io,
 		async (client) => {
-			const { captain } = await findCaptain(client, ref);
-			const started = opts.update ? await client.request("work.summarize", { captainId: captain.id }) : undefined;
-			const result = await client.request("work.recent", { captainId: captain.id, context: opts.context });
-			return { result, name: captain.name, started };
+			const { agent } = await findAgent(client, ref);
+			const started = opts.update ? await client.request("work.summarize", { agentId: agent.id }) : undefined;
+			const result = await client.request("work.recent", { agentId: agent.id, context: opts.context });
+			return { result, name: agent.name, started };
 		},
 		{ ensure: false },
 	);
@@ -343,31 +339,31 @@ export async function captainRecentCommand(
 	return 0;
 }
 
-// ------------------------------------------------------------------ captain links
+// ------------------------------------------------------------------ agent links
 
-/** `helm captain links`: list, set (`add`, replacing the same label) or remove a captain's deployment links. */
-export async function captainLinksCommand(
+/** `helm agent links`: list, set (`add`, replacing the same label) or remove an agent's deployment links. */
+export async function agentLinksCommand(
 	io: CliIO,
 	ref: string,
 	opts: { json: boolean; set?: DeploymentInput; remove?: string },
 ): Promise<number> {
 	const { name, deployments, note } = await withClient(io, async (client) => {
-		const { captain } = await findCaptain(client, ref);
+		const { agent } = await findAgent(client, ref);
 		if (opts.set || opts.remove !== undefined) {
 			const result = await client.request("digest.deployment", {
-				captainId: captain.id,
+				agentId: agent.id,
 				...(opts.set ? { set: opts.set } : { remove: opts.remove ?? "" }),
 			});
 			const note = opts.set
 				? `Set ${result.deployment ? formatDeployment(result.deployment) : opts.set.url}`
 				: result.removed
 					? `Removed ${opts.remove}`
-					: `No link of ${captain.name} is labeled or at ${opts.remove}`;
-			return { name: captain.name, deployments: result.digest.deployments ?? [], note };
+					: `No link of ${agent.name} is labeled or at ${opts.remove}`;
+			return { name: agent.name, deployments: result.digest.deployments ?? [], note };
 		}
-		const got = await client.request("digest.get", { captainId: captain.id });
-		const entry = got.captains.find((c) => c.captainId === captain.id);
-		return { name: captain.name, deployments: entry?.digest.deployments ?? [], note: undefined };
+		const got = await client.request("digest.get", { agentId: agent.id });
+		const entry = got.agents.find((c) => c.agentId === agent.id);
+		return { name: agent.name, deployments: entry?.digest.deployments ?? [], note: undefined };
 	});
 	if (opts.json) {
 		printJson(io, { deployments });
@@ -395,9 +391,9 @@ function since(iso: string | undefined, now = Date.now()): string {
 /** `helm needs`: every open needs-you item with its id, options and answer state. */
 export async function needsCommand(io: CliIO, opts: { json: boolean }): Promise<number> {
 	const result = await withClient(io, (client) => client.request("digest.get", {}), { ensure: false });
-	const open = result.captains.flatMap((c) => c.digest.needsYou.map((item) => ({ captain: c, item })));
+	const open = result.agents.flatMap((c) => c.digest.needsYou.map((item) => ({ agent: c, item })));
 	if (opts.json) {
-		printJson(io, { items: open.map(({ captain, item }) => ({ captainId: captain.captainId, ...item })) });
+		printJson(io, { items: open.map(({ agent, item }) => ({ agentId: agent.agentId, ...item })) });
 		return 0;
 	}
 	if (open.length === 0) {
@@ -405,10 +401,10 @@ export async function needsCommand(io: CliIO, opts: { json: boolean }): Promise<
 		return 0;
 	}
 	const lines: string[] = [];
-	for (const { captain, item } of open) {
+	for (const { agent, item } of open) {
 		const age = since(item.askedAt);
 		const state = item.answer ? "answered, waiting for the captain" : "open";
-		lines.push(`⚑ ${item.id}  ${captain.name}${age ? ` · ${age} ago` : ""} · ${state}`);
+		lines.push(`⚑ ${item.id}  ${agent.name}${age ? ` · ${age} ago` : ""} · ${state}`);
 		lines.push(`  ${item.text}`);
 		for (const o of item.options ?? []) lines.push(`    - ${o.label}${o.description ? `: ${o.description}` : ""}`);
 		if (item.options?.length && item.allowText === false) lines.push("    (pick one)");
@@ -437,55 +433,55 @@ export async function answerCommand(
 	});
 	if (opts.json) printJson(io, result);
 	else {
-		const name = result.captainId;
+		const name = result.agentId;
 		io.stdout(`Answered ${itemId} for ${name} (${result.send.delivery}).\n`);
 	}
 	return 0;
 }
 
-// ------------------------------------------------------------------ captains
+// ------------------------------------------------------------------ agents
 
-export async function captainsCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {
-	const result = await withClient(io, (c) => c.request("captain.list", { includeArchived: opts.all }), {
+export async function agentsCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {
+	const result = await withClient(io, (c) => c.request("agent.list", { includeArchived: opts.all }), {
 		ensure: false,
 	});
-	const defaultMaxCrew = loadConfig(cliPaths(io).config).config.limits.maxCrewPerCaptain;
+	const defaultMaxThreads = loadConfig(cliPaths(io).config).config.limits.maxThreadsPerAgent;
 	if (opts.json) {
 		printJson(io, result);
 		return 0;
 	}
-	if (result.captains.length === 0) {
+	if (result.agents.length === 0) {
 		io.stdout("No captains. Create one from Dispatch (run `helm`).\n");
 		return 0;
 	}
-	const lines = result.captains.map(({ captain, digest, crew }) => {
-		const alias = captain.alias ? ` @${captain.alias}` : "";
-		const archived = captain.state === "archived" ? " [archived]" : "";
+	const lines = result.agents.map(({ agent, digest, threadCounts: workThread }) => {
+		const alias = agent.alias ? ` @${agent.alias}` : "";
+		const archived = agent.state === "archived" ? " [archived]" : "";
 		return [
-			`${captain.name} (${captain.id}${alias})${archived}`,
-			`  purpose:  ${oneLine(captain.purpose, 100)}`,
+			`${agent.name} (${agent.id}${alias})${archived}`,
+			`  purpose:  ${oneLine(agent.purpose, 100)}`,
 			`  headline: ${digest.headline || "(none)"}`,
-			`  threads:  ${plural(crew.total, "crew thread")}, ${crew.running} running, ${crew.needsInput} need input`,
-			...describeCaptainSettings(captain, defaultMaxCrew).map((l) => `  ${l}`),
+			`  threads:  ${plural(workThread.total, "crew thread")}, ${workThread.running} running, ${workThread.needsInput} need input`,
+			...describeAgentSettings(agent, defaultMaxThreads).map((l) => `  ${l}`),
 		].join("\n");
 	});
 	io.stdout(`${lines.join("\n\n")}\n`);
 	return 0;
 }
 
-// ------------------------------------------------------------------ captain rename
+// ------------------------------------------------------------------ agent rename
 
-/** `helm captain rename <captain> <new name…> [--alias a | --alias ""]`. */
-export async function captainRenameCommand(
+/** `helm agent rename <agent> <new name…> [--alias a | --alias ""]`. */
+export async function agentRenameCommand(
 	io: CliIO,
 	ref: string,
 	name: string,
 	opts: { json: boolean; alias?: string | undefined },
 ): Promise<number> {
 	const result = await withClient(io, async (client) => {
-		const info = await findCaptain(client, ref);
-		return client.request("captain.rename", {
-			captainId: info.captain.id,
+		const info = await findAgent(client, ref);
+		return client.request("agent.rename", {
+			agentId: info.agent.id,
 			name,
 			...(opts.alias !== undefined ? { alias: opts.alias.replace(/^@/u, "") || null } : {}),
 		});
@@ -494,7 +490,7 @@ export async function captainRenameCommand(
 		printJson(io, result);
 		return 0;
 	}
-	const c = result.captain;
+	const c = result.agent;
 	if (!result.changed) {
 		io.stdout(`${c.name} (${c.id}${c.alias ? ` @${c.alias}` : ""}) already has that name.\n`);
 		return 0;
@@ -506,14 +502,14 @@ export async function captainRenameCommand(
 	return 0;
 }
 
-// ------------------------------------------------------------------ captain set
+// ------------------------------------------------------------------ agent set
 
-export async function captainSetCommand(
+export async function agentSetCommand(
 	io: CliIO,
 	ref: string,
-	opts: { json: boolean; input: CaptainSettingsInput },
+	opts: { json: boolean; input: AgentSettingsInput },
 ): Promise<number> {
-	let change: ReturnType<typeof captainSettingsPatch>;
+	let change: ReturnType<typeof agentSettingsPatch>;
 	if (opts.input.profile !== undefined) {
 		// A name works too: resolve it to the id first.
 		const ref = opts.input.profile;
@@ -523,7 +519,7 @@ export async function captainSetCommand(
 		opts.input.profile = found.id;
 	}
 	try {
-		change = captainSettingsPatch(opts.input);
+		change = agentSettingsPatch(opts.input);
 	} catch (error) {
 		throw new CliError((error as Error).message);
 	}
@@ -536,18 +532,18 @@ export async function captainSetCommand(
 	} else if (change.models.length > 0)
 		io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
 	const result = await withClient(io, async (client) => {
-		const info = await findCaptain(client, ref);
-		return client.request("captain.update", { captainId: info.captain.id, patch: change.patch });
+		const info = await findAgent(client, ref);
+		return client.request("agent.update", { agentId: info.agent.id, patch: change.patch });
 	});
 	if (opts.json) {
 		printJson(io, result);
 		return 0;
 	}
-	const defaultMaxCrew = loadConfig(cliPaths(io).config).config.limits.maxCrewPerCaptain;
+	const defaultMaxThreads = loadConfig(cliPaths(io).config).config.limits.maxThreadsPerAgent;
 	io.stdout(
 		`${[
-			`${result.captain.name} (${result.captain.id})`,
-			...describeCaptainSettings(result.captain, defaultMaxCrew).map((l) => `  ${l}`),
+			`${result.agent.name} (${result.agent.id})`,
+			...describeAgentSettings(result.agent, defaultMaxThreads).map((l) => `  ${l}`),
 			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
 			...(change.patch.profile !== undefined
 				? ["Its threads switch to the profile's credentials from their next run."]
@@ -582,9 +578,9 @@ export async function threadsCommand(
 	const result = await withClient(
 		io,
 		async (client) => {
-			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			const agentId = ref ? (await findAgent(client, ref)).agent.id : undefined;
 			return client.request("thread.list", {
-				...(captainId ? { captainId } : {}),
+				...(agentId ? { agentId } : {}),
 				...(states ? { states } : {}),
 				includeArchived: opts.all,
 			});
@@ -605,7 +601,7 @@ export async function threadsCommand(
 
 // ------------------------------------------------------------------ tasks
 
-/** `helm tasks [captain]`: tasks grouped by phase (`--all`: with done and cancelled). */
+/** `helm tasks [agent]`: tasks grouped by phase (`--all`: with done and cancelled). */
 export async function tasksCommand(
 	io: CliIO,
 	ref: string | undefined,
@@ -614,13 +610,13 @@ export async function tasksCommand(
 	const { result, names } = await withClient(
 		io,
 		async (client) => {
-			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			const agentId = ref ? (await findAgent(client, ref)).agent.id : undefined;
 			const result = await client.request("task.list", {
-				...(captainId ? { captainId } : {}),
+				...(agentId ? { agentId } : {}),
 				includeDone: opts.all,
 			});
-			const { captains } = await client.request("captain.list", {});
-			return { result, names: new Map(captains.map((c) => [c.captain.id, c.captain.name])) };
+			const { agents } = await client.request("agent.list", {});
+			return { result, names: new Map(agents.map((c) => [c.agent.id, c.agent.name])) };
 		},
 		{ ensure: false },
 	);
@@ -632,13 +628,13 @@ export async function tasksCommand(
 		io.stdout(opts.all ? "No tasks.\n" : "No open tasks (--all shows done ones).\n");
 		return 0;
 	}
-	const byCaptain = new Map<string, TaskInfo[]>();
+	const byAgent = new Map<string, TaskInfo[]>();
 	for (const info of result.tasks) {
-		const list = byCaptain.get(info.task.captainId) ?? [];
+		const list = byAgent.get(info.task.agentId) ?? [];
 		list.push(info);
-		byCaptain.set(info.task.captainId, list);
+		byAgent.set(info.task.agentId, list);
 	}
-	const blocks = [...byCaptain].map(([id, infos]) => {
+	const blocks = [...byAgent].map(([id, infos]) => {
 		const body = formatTaskList(infos);
 		return ref ? body : `# ${names.get(id) ?? id}\n\n${body}`;
 	});
@@ -667,56 +663,53 @@ export interface SendOptions {
 }
 
 /**
- * `helm send`: send to the captain the reference names, or, when it names none (archived ones
- * included), create a captain by that name with the message as its first (`auto-captain.ts`).
+ * `helm send`: send to the agent the reference names, or, when it names none (archived ones
+ * included), create an agent by that name with the message as its first (`auto-agent.ts`).
  */
 export async function sendCommand(io: CliIO, ref: string, text: string, opts: SendOptions): Promise<number> {
 	const mode = (opts.mode ?? "queue") as DeliveryMode;
 	if (!DELIVERY_MODES.includes(mode)) throw new CliError(`--mode must be one of ${DELIVERY_MODES.join(", ")}`);
 	if (!text.trim()) throw new CliError("the message is empty");
 	return withClient(io, async (client) => {
-		const { captains } = await client.request("captain.list", { includeArchived: true });
-		const target = matchCaptainInfos(captains, ref).length > 0 ? resolveCaptain(captains, ref) : undefined;
-		let create: CaptainCreateParams | undefined;
+		const { agents } = await client.request("agent.list", { includeArchived: true });
+		const target = matchAgentInfos(agents, ref).length > 0 ? resolveAgent(agents, ref) : undefined;
+		let create: AgentCreateParams | undefined;
 		if (!target) {
 			try {
-				create = autoCaptainParams(ref, { text, messageId: randomUUID() });
+				create = autoAgentParams(ref, { text, messageId: randomUUID() });
 			} catch (error) {
 				throw new CliError((error as Error).message);
 			}
 		}
-		// Subscribe before sending so the reply cannot slip past. A new captain's id is not known
+		// Subscribe before sending so the reply cannot slip past. A new agent's id is not known
 		// yet: match its reply by the message id alone.
-		let resolveReply: ((event: CaptainReplyEvent) => void) | undefined;
-		const replies: CaptainReplyEvent[] = [];
+		let resolveReply: ((event: AgentReplyEvent) => void) | undefined;
+		const replies: AgentReplyEvent[] = [];
 		const sub = opts.wait
-			? await client.subscribe(
-					{ types: ["captain.reply"], ...(target ? { captainId: target.captain.id } : {}) },
-					(event) => {
-						if (event.type !== "captain.reply") return;
-						replies.push(event);
-						resolveReply?.(event);
-					},
-				)
+			? await client.subscribe({ types: ["agent.reply"], ...(target ? { agentId: target.agent.id } : {}) }, (event) => {
+					if (event.type !== "agent.reply") return;
+					replies.push(event);
+					resolveReply?.(event);
+				})
 			: undefined;
 		try {
-			let sent: CaptainSendResult;
+			let sent: AgentSendResult;
 			let name: string;
 			if (target) {
-				name = target.captain.name;
-				sent = await client.request("captain.send", { captainId: target.captain.id, text, mode, fromUser: true });
+				name = target.agent.name;
+				sent = await client.request("agent.send", { agentId: target.agent.id, text, mode, fromUser: true });
 			} else {
-				const created = await client.request("captain.create", create!);
-				name = created.captain.name;
+				const created = await client.request("agent.create", create!);
+				name = created.agent.name;
 				sent = {
-					captainId: created.captain.id,
+					agentId: created.agent.id,
 					threadId: created.thread.id,
 					messageId: created.messageId ?? create!.messageId!,
 					delivery: created.delivery ?? "waiting",
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no captain matched "${ref}", so helm created ${name} (${created.captain.id}). Set its purpose from Dispatch.${created.captain.profile ? ` It uses the ${created.captain.profile} profile (${created.captain.profileChoice?.reason ?? "default"}); change it with helm captain set ${created.captain.id} --profile <id>.` : ""}\n`,
+						`helm: no captain matched "${ref}", so helm created ${name} (${created.agent.id}). Set its purpose from Dispatch.${created.agent.profile ? ` It uses the ${created.agent.profile} profile (${created.agent.profileChoice?.reason ?? "default"}); change it with helm captain set ${created.agent.id} --profile <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);
@@ -726,10 +719,10 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				else io.stdout(`→ ${name} (${sent.delivery}) message ${sent.messageId}\n`);
 				return 0;
 			}
-			const answers = (e: CaptainReplyEvent): boolean =>
-				e.captainId === sent.captainId &&
+			const answers = (e: AgentReplyEvent): boolean =>
+				e.agentId === sent.agentId &&
 				(e.inReplyTo === sent.messageId || (e.inReplyToAll ?? []).includes(sent.messageId));
-			const reply = await new Promise<CaptainReplyEvent | undefined>((resolve) => {
+			const reply = await new Promise<AgentReplyEvent | undefined>((resolve) => {
 				const early = replies.find(answers);
 				if (early) return resolve(early);
 				const timer = setTimeout(() => resolve(undefined), opts.timeoutSeconds * 1000);
@@ -758,7 +751,7 @@ function shortHome(io: CliIO, path: string): string {
 }
 
 /**
- * `helm worktrees [captain] [--remove] [--all]`: the git worktrees of crew threads, and with
+ * `helm worktrees [agent] [--remove] [--all]`: the git worktrees of crew threads, and with
  * `--remove` take away the finished ones (helmd's `worktree.remove`: never forced, a branch only
  * when merged).
  */
@@ -770,9 +763,9 @@ export async function worktreesCommand(
 	return withClient(
 		io,
 		async (client) => {
-			const captainId = ref ? (await findCaptain(client, ref)).captain.id : undefined;
+			const agentId = ref ? (await findAgent(client, ref)).agent.id : undefined;
 			const { worktrees } = await client.request("worktree.list", {
-				...(captainId ? { captainId } : {}),
+				...(agentId ? { agentId } : {}),
 				includeRemoved: opts.all,
 			});
 			if (!opts.remove) {

@@ -1,6 +1,6 @@
 //! Costs: what the spend went to (`usage.summary`), opened from the cost counter at the foot of
 //! the sidebar. A range picker, the total, a bar per day (per hour for today), the split by role
-//! and by model, and the top captains and threads; a thread opens in the inspector, a captain
+//! and by model, and the top agents and threads; a thread opens in the inspector, an agent
 //! opens its pane.
 //!
 //! Spend is split by how it is paid for: calls on a subscription login (Claude Pro/Max) are
@@ -18,7 +18,7 @@ use rune_kit::{Cell, Kit, SegmentedControl, SortDir, Table, TableColumn, TableSt
 use serde_json::json;
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{SubscriptionLimits, UsageByCaptain, UsageByThread, UsageLimitsResult, UsageSummaryResult, UsageTotals};
+use crate::protocol::{SubscriptionLimits, UsageByAgent, UsageByThread, UsageLimitsResult, UsageSummaryResult, UsageTotals};
 use crate::state::{App, View};
 
 /// The ranges `usage.summary` takes, with their labels.
@@ -43,18 +43,18 @@ pub struct Costs {
     again: bool,
     pub error: Option<String>,
     pub threads: TableState,
-    pub captains: TableState,
-    /// Rows of `result.by_thread` / `by_captain` in the tables' order.
+    pub agents: TableState,
+    /// Rows of `result.by_thread` / `by_agent` in the tables' order.
     pub thread_order: Vec<usize>,
-    pub captain_order: Vec<usize>,
+    pub agent_order: Vec<usize>,
 }
 
 impl Default for Costs {
     fn default() -> Self {
         let mut threads = TableState::new().key("costs-threads");
         threads.set_sort("cost", SortDir::Descending);
-        let mut captains = TableState::new().key("costs-captains");
-        captains.set_sort("cost", SortDir::Descending);
+        let mut agents = TableState::new().key("costs-agents");
+        agents.set_sort("cost", SortDir::Descending);
         Costs {
             range: 1,
             result: None,
@@ -66,9 +66,9 @@ impl Default for Costs {
             again: false,
             error: None,
             threads,
-            captains,
+            agents,
             thread_order: Vec::new(),
-            captain_order: Vec::new(),
+            agent_order: Vec::new(),
         }
     }
 }
@@ -78,14 +78,14 @@ impl Costs {
         self.result.as_ref()?.by_thread.get(*self.thread_order.get(i)?)
     }
 
-    pub fn captain(&self, i: usize) -> Option<&UsageByCaptain> {
-        self.result.as_ref()?.by_captain.get(*self.captain_order.get(i)?)
+    pub fn agent(&self, i: usize) -> Option<&UsageByAgent> {
+        self.result.as_ref()?.by_agent.get(*self.agent_order.get(i)?)
     }
 
     /// Take a new summary and keep the tables' sorts.
     pub fn apply(&mut self, result: UsageSummaryResult) {
         self.thread_order = sort_threads(&result.by_thread, self.threads.sort());
-        self.captain_order = sort_captains(&result.by_captain, self.captains.sort());
+        self.agent_order = sort_agents(&result.by_agent, self.agents.sort());
         self.result = Some(result);
         self.error = None;
     }
@@ -97,10 +97,10 @@ impl Costs {
         }
     }
 
-    pub fn sort_captains(&mut self, column: &str, dir: SortDir) {
-        self.captains.set_sort(column, dir);
+    pub fn sort_agents(&mut self, column: &str, dir: SortDir) {
+        self.agents.set_sort(column, dir);
         if let Some(r) = &self.result {
-            self.captain_order = sort_captains(&r.by_captain, Some((column, dir)));
+            self.agent_order = sort_agents(&r.by_agent, Some((column, dir)));
         }
     }
 }
@@ -121,7 +121,7 @@ pub fn sort_threads(rows: &[UsageByThread], sort: Option<(&str, SortDir)>) -> Ve
         let (x, y) = (&rows[a], &rows[b]);
         let o = match column {
             "thread" => thread_title(x).to_lowercase().cmp(&thread_title(y).to_lowercase()),
-            "captain" => x.captain_id.cmp(&y.captain_id),
+            "agent" => x.agent_id.cmp(&y.agent_id),
             "model" => x.model.cmp(&y.model),
             "kind" => thread_kind(x).cmp(&thread_kind(y)),
             "state" => thread_state(x).cmp(&thread_state(y)),
@@ -132,13 +132,13 @@ pub fn sort_threads(rows: &[UsageByThread], sort: Option<(&str, SortDir)>) -> Ve
     order
 }
 
-pub fn sort_captains(rows: &[UsageByCaptain], sort: Option<(&str, SortDir)>) -> Vec<usize> {
+pub fn sort_agents(rows: &[UsageByAgent], sort: Option<(&str, SortDir)>) -> Vec<usize> {
     let (column, dir) = sort.unwrap_or(("cost", SortDir::Descending));
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by(|&a, &b| {
         let (x, y) = (&rows[a], &rows[b]);
         let o = match column {
-            "captain" => captain_title(x).to_lowercase().cmp(&captain_title(y).to_lowercase()),
+            "agent" => agent_title(x).to_lowercase().cmp(&agent_title(y).to_lowercase()),
             _ => by_totals(&x.totals, &y.totals, column),
         };
         dir.apply(o).then(a.cmp(&b))
@@ -313,9 +313,9 @@ pub fn thread_title(t: &UsageByThread) -> String {
     t.name.clone().unwrap_or_else(|| t.thread_id.clone())
 }
 
-/// "captain" for a captain's own thread, else the crew kind ("coding", "simple", "trivial", "crew").
+/// "agent" for an agent's own thread, else the crew kind ("coding", "simple", "trivial", "crew").
 pub fn thread_kind(t: &UsageByThread) -> String {
-    if t.role == "captain" { "captain".into() } else { t.kind.clone().unwrap_or_else(|| "crew".into()) }
+    if t.role == "agent" { "agent".into() } else { t.kind.clone().unwrap_or_else(|| "thread".into()) }
 }
 
 /// "archived", or its state in words ("needs input").
@@ -323,8 +323,8 @@ pub fn thread_state(t: &UsageByThread) -> String {
     if t.archived { "archived".into() } else { t.state.clone().unwrap_or_default().replace('_', " ") }
 }
 
-pub fn captain_title(c: &UsageByCaptain) -> String {
-    c.name.clone().unwrap_or_else(|| c.captain_id.clone())
+pub fn agent_title(c: &UsageByAgent) -> String {
+    c.name.clone().unwrap_or_else(|| c.agent_id.clone())
 }
 
 /// What a role means, in a few words.
@@ -332,8 +332,8 @@ pub fn role_blurb(role: &str) -> &'static str {
     match role {
         // "bridge": the role's name in a helmd from before the rename.
         "dispatch" | "bridge" => "the Dispatch model",
-        "captain" => "captains' own turns",
-        "crew" => "crew threads",
+        "agent" => "captains' own turns",
+        "thread" => "crew threads",
         "compaction" => "context summaries",
         "summary" => "recent-work summaries",
         "classifier" => "router classifier (no cost data)",
@@ -386,8 +386,8 @@ fn palette(k: &Kit, i: usize) -> Color {
 fn role_color(k: &Kit, role: &str) -> Color {
     match role {
         "dispatch" | "bridge" => palette(k, 0),
-        "captain" => palette(k, 1),
-        "crew" => palette(k, 2),
+        "agent" => palette(k, 1),
+        "thread" => palette(k, 2),
         "compaction" => palette(k, 3),
         "summary" => palette(k, 4),
         _ => k.c.text_faint,
@@ -656,7 +656,7 @@ fn models_card(k: &Kit, r: &UsageSummaryResult) -> El {
     c
 }
 
-/// Shown once more than main has spent: each captain counts under the profile it uses now.
+/// Shown once more than main has spent: each agent counts under the profile it uses now.
 fn show_profiles(r: &UsageSummaryResult) -> bool {
     r.by_profile.len() > 1 || r.by_profile.iter().any(|c| c.profile_id != "main")
 }
@@ -676,26 +676,26 @@ fn table_height(rows: usize) -> f32 {
     30.0 + 28.0 * rows.max(1) as f32 + 2.0
 }
 
-fn captains_table(s: &App, k: &Kit) -> El {
-    let n = s.costs.captain_order.len();
+fn agents_table(s: &App, k: &Kit) -> El {
+    let n = s.costs.agent_order.len();
     let total = s.costs.result.as_ref().map_or(0.0, |r| r.total.cost_usd);
     let table = Table::new(
-        |s: &App| &s.costs.captains,
-        |s: &mut App| &mut s.costs.captains,
-        |s: &App| s.costs.captain_order.len(),
-        |s: &App, i| Cow::Borrowed(s.costs.captain(i).map_or("", |c| c.captain_id.as_str())),
+        |s: &App| &s.costs.agents,
+        |s: &mut App| &mut s.costs.agents,
+        |s: &App| s.costs.agent_order.len(),
+        |s: &App, i| Cow::Borrowed(s.costs.agent(i).map_or("", |c| c.agent_id.as_str())),
     )
     .name("Top captains by cost")
-    .column(TableColumn::new("captain", "Captain").flex(2.0).min(140.0).sortable())
+    .column(TableColumn::new("agent", "Agent").flex(2.0).min(140.0).sortable())
     .column(TableColumn::new("calls", "Calls").width(80.0).align(Align::End).sortable())
     .column(TableColumn::new("cache", "Cached").width(80.0).align(Align::End).sortable())
     .column(TableColumn::new("share", "Share").width(70.0).align(Align::End))
     .column(TableColumn::new("cost", "Cost").width(90.0).align(Align::End).sortable())
     .cell(move |s: &App, i, col| {
-        let Some(c) = s.costs.captain(i) else { return Cell::text("") };
+        let Some(c) = s.costs.agent(i) else { return Cell::text("") };
         match col {
-            "captain" => {
-                let name = captain_title(c);
+            "agent" => {
+                let name = agent_title(c);
                 if c.archived { Cell::text(format!("{name} (archived)")).muted() } else { Cell::text(name) }
             }
             "calls" => Cell::text(group_digits(c.totals.calls)).mono().muted(),
@@ -704,16 +704,16 @@ fn captains_table(s: &App, k: &Kit) -> El {
             _ => Cell::text(usd(c.totals.cost_usd)).mono(),
         }
     })
-    .on_sort(|s: &mut App, col, dir, _| s.costs.sort_captains(col, dir))
+    .on_sort(|s: &mut App, col, dir, _| s.costs.sort_agents(col, dir))
     .on_select(|s: &mut App, id, _| {
-        if s.costs.result.as_ref().is_some_and(|r| r.by_captain.iter().any(|c| c.captain_id == id && c.name.is_some())) {
-            s.select(View::Captain(id.to_string()));
+        if s.costs.result.as_ref().is_some_and(|r| r.by_agent.iter().any(|c| c.agent_id == id && c.name.is_some())) {
+            s.select(View::Agent(id.to_string()));
         }
     })
     .build(s, k);
-    card(k, "costs-captains")
+    card(k, "costs-agents")
         .child(label(k, "Top captains"))
-        .child(col().key("costs-captains-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
+        .child(col().key("costs-agents-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }
 
 fn threads_table(s: &App, k: &Kit) -> El {
@@ -728,7 +728,7 @@ fn threads_table(s: &App, k: &Kit) -> El {
     .column(TableColumn::new("thread", "Thread").flex(3.0).min(160.0).sortable())
     .column(TableColumn::new("kind", "Kind").width(78.0).sortable())
     .column(TableColumn::new("state", "State").width(92.0).sortable())
-    .column(TableColumn::new("captain", "Captain").flex(1.0).min(80.0).sortable())
+    .column(TableColumn::new("agent", "Agent").flex(1.0).min(80.0).sortable())
     .column(TableColumn::new("model", "Model").flex(1.0).min(90.0).sortable())
     .column(TableColumn::new("calls", "Calls").width(64.0).align(Align::End).sortable())
     .column(TableColumn::new("cache", "Cached").width(70.0).align(Align::End).sortable())
@@ -740,9 +740,9 @@ fn threads_table(s: &App, k: &Kit) -> El {
             "thread" => dim(Cell::text(thread_title(t))),
             "kind" => Cell::text(thread_kind(t)).muted(),
             "state" => Cell::text(thread_state(t)).muted(),
-            "captain" => {
-                let name = s.costs.result.as_ref().and_then(|r| r.by_captain.iter().find(|c| c.captain_id == t.captain_id)).map(captain_title);
-                Cell::text(name.unwrap_or_else(|| t.captain_id.clone())).muted()
+            "agent" => {
+                let name = s.costs.result.as_ref().and_then(|r| r.by_agent.iter().find(|c| c.agent_id == t.agent_id)).map(agent_title);
+                Cell::text(name.unwrap_or_else(|| t.agent_id.clone())).muted()
             }
             // "opus-5-5": the column is narrow and nearly every model is a Claude.
             "model" => Cell::text(t.model.as_deref().map(short_model).unwrap_or("").trim_start_matches("claude-").to_string()).muted(),
@@ -803,7 +803,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
                 if show_profiles(r) {
                     body = body.child(profiles_card(k, r));
                 }
-                body = body.child(captains_table(s, k)).child(threads_table(s, k));
+                body = body.child(agents_table(s, k)).child(threads_table(s, k));
             }
             if !r.notes.is_empty() {
                 let mut notes = col().key("costs-notes").gap(4.0);
@@ -841,14 +841,14 @@ mod tests {
             "range": "7d", "until": "2026-11-25T17:00:00Z",
             "total": { "calls": 10, "inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 80, "cacheWriteTokens": 10, "costUsd": 4.5 },
             "cacheReadShare": 0.8, "byRole": [], "byModel": [], "trendUnit": "day", "trend": [], "notes": [], "threadCount": 3,
-            "byCaptain": [
-                { "captainId": "a", "name": "Zed", "calls": 1, "costUsd": 1.0 },
-                { "captainId": "b", "name": "Amy", "calls": 9, "costUsd": 3.5 }
+            "byAgent": [
+                { "agentId": "a", "name": "Zed", "calls": 1, "costUsd": 1.0 },
+                { "agentId": "b", "name": "Amy", "calls": 9, "costUsd": 3.5 }
             ],
             "byThread": [
-                { "threadId": "a-1", "captainId": "a", "role": "crew", "name": "beta", "calls": 2, "costUsd": 2.0, "archived": true },
-                { "threadId": "b-1", "captainId": "b", "role": "crew", "name": "Alpha", "calls": 7, "costUsd": 0.5 },
-                { "threadId": "b-captain", "captainId": "b", "role": "captain", "calls": 1, "costUsd": 2.0, "inputTokens": 5, "cacheReadTokens": 95 }
+                { "threadId": "a-1", "agentId": "a", "role": "thread", "name": "beta", "calls": 2, "costUsd": 2.0, "archived": true },
+                { "threadId": "b-1", "agentId": "b", "role": "thread", "name": "Alpha", "calls": 7, "costUsd": 0.5 },
+                { "threadId": "b-agent", "agentId": "b", "role": "agent", "calls": 1, "costUsd": 2.0, "inputTokens": 5, "cacheReadTokens": 95 }
             ]
         }))
         .unwrap()
@@ -859,7 +859,7 @@ mod tests {
         let s = summary();
         assert_eq!(s.by_thread[0].totals.cost_usd, 2.0);
         assert!(s.by_thread[0].archived);
-        assert_eq!(s.by_captain[1].totals.calls, 9);
+        assert_eq!(s.by_agent[1].totals.calls, 9);
         assert_eq!(s.thread_count, 3);
     }
 
@@ -874,8 +874,8 @@ mod tests {
             "case-insensitive; a nameless thread by id (b-captain < beta)"
         );
         assert_eq!(sort_threads(&s.by_thread, Some(("cache", SortDir::Descending)))[0], 2);
-        assert_eq!(sort_captains(&s.by_captain, None), vec![1, 0]);
-        assert_eq!(sort_captains(&s.by_captain, Some(("captain", SortDir::Ascending))), vec![1, 0]);
+        assert_eq!(sort_agents(&s.by_agent, None), vec![1, 0]);
+        assert_eq!(sort_agents(&s.by_agent, Some(("agent", SortDir::Ascending))), vec![1, 0]);
     }
 
     #[test]
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(c.thread(0).map(|t| t.thread_id.as_str()), Some("b-1"));
         c.apply(summary());
         assert_eq!(c.thread(0).map(|t| t.thread_id.as_str()), Some("b-1"));
-        assert_eq!(c.captain(0).map(captain_title).as_deref(), Some("Amy"));
+        assert_eq!(c.agent(0).map(agent_title).as_deref(), Some("Amy"));
     }
 
     #[test]

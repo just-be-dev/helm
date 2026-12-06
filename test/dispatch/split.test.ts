@@ -3,27 +3,27 @@ import { describe, it } from "node:test";
 import {
 	decideRoute,
 	needsClassifier,
-	type RouteCaptain,
+	type RouteAgent,
 	type RouteScores,
 } from "../../src/extension/dispatch/router.ts";
 import { type MentionSplit, maskCode, partText, splitByMentions } from "../../src/extension/dispatch/split.ts";
 import { frameSplitPart } from "../../src/protocol/split.ts";
 
-const helm: RouteCaptain = { id: "helm", name: "Helm", purpose: "The Helm codebase", needsYou: [] };
-const cantrip: RouteCaptain = { id: "cantrip", name: "cantrip", purpose: "The cantrip library", needsYou: [] };
-const ops: RouteCaptain = { id: "ops", name: "Ops", alias: "o", purpose: "Servers", needsYou: [] };
-const warp: RouteCaptain = { id: "warp-agent", name: "Warp agent", purpose: "Codemode in Warp", needsYou: [] };
-const warpUi: RouteCaptain = { id: "warp-ui", name: "Warp UI", purpose: "Warp's UI", needsYou: [] };
-const captains = [helm, cantrip, ops, warp, warpUi];
+const helm: RouteAgent = { id: "helm", name: "Helm", purpose: "The Helm codebase", needsYou: [] };
+const cantrip: RouteAgent = { id: "cantrip", name: "cantrip", purpose: "The cantrip library", needsYou: [] };
+const ops: RouteAgent = { id: "ops", name: "Ops", alias: "o", purpose: "Servers", needsYou: [] };
+const warp: RouteAgent = { id: "warp-agent", name: "Warp agent", purpose: "Codemode in Warp", needsYou: [] };
+const warpUi: RouteAgent = { id: "warp-ui", name: "Warp UI", purpose: "Warp's UI", needsYou: [] };
+const agents = [helm, cantrip, ops, warp, warpUi];
 
-/** [target, segment, mode?] per part: captain id, or `new:<name>`. */
+/** [target, segment, mode?] per part: agent id, or `new:<name>`. */
 function parts(split: MentionSplit | undefined): Array<[string, string, string?]> | undefined {
 	return split?.parts.map((p) => {
-		const target = p.target.kind === "captain" ? p.target.captain.id : `new:${p.target.name}`;
+		const target = p.target.kind === "agent" ? p.target.agent.id : `new:${p.target.name}`;
 		return p.mode ? [target, p.segment, p.mode] : [target, p.segment];
 	});
 }
-const split = (text: string) => splitByMentions(text, captains);
+const split = (text: string) => splitByMentions(text, agents);
 
 describe("split by mentions: what splits", () => {
 	it("splits at mentions that start sentences", () => {
@@ -193,8 +193,8 @@ describe("router: split decisions", () => {
 
 	it("a message split by mentions skips the classifier and becomes a split decision", () => {
 		const text = "Release day. @helm tag v2. @cantrip publish.";
-		assert.equal(needsClassifier(text, captains), false);
-		const d = decideRoute({ text, captains, scores: undefined, config });
+		assert.equal(needsClassifier(text, agents), false);
+		const d = decideRoute({ text, agents, scores: undefined, config });
 		assert.equal(d.action, "split");
 		if (d.action !== "split") return;
 		assert.equal(d.step, "address");
@@ -204,17 +204,17 @@ describe("router: split decisions", () => {
 	});
 
 	it("a single leading address still routes as before", () => {
-		const d = decideRoute({ text: "@helm fix it and ask @cantrip later", captains, scores: undefined, config });
+		const d = decideRoute({ text: "@helm fix it and ask @cantrip later", agents, scores: undefined, config });
 		assert.equal(d.action, "route");
-		assert.equal(d.action === "route" && d.captainId, "helm");
+		assert.equal(d.action === "route" && d.agentId, "helm");
 		assert.equal(d.action === "route" && d.text, "fix it and ask @cantrip later");
 	});
 
 	it("auto-split: two captains at or above splitMinScore escalate with reason split", () => {
 		const d = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ "captain-helm": 0.45, cantrip: 0.3, unclear: 0.25 }),
+			agents,
+			scores: scores({ "agent-helm": 0.45, cantrip: 0.3, unclear: 0.25 }),
 			config,
 		});
 		assert.equal(d.action === "escalate" && d.reason, "split");
@@ -222,8 +222,8 @@ describe("router: split decisions", () => {
 		assert.match(d.action === "escalate" ? (d.note ?? "") : "", /helm 0\.45, cantrip 0\.30 \(each at least 0\.30\)/u);
 		const three = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ "captain-helm": 0.34, cantrip: 0.33, ops: 0.33 }),
+			agents,
+			scores: scores({ "agent-helm": 0.34, cantrip: 0.33, ops: 0.33 }),
 			config,
 		});
 		assert.deepEqual(three.action === "escalate" && three.candidates, ["helm", "cantrip", "ops"]);
@@ -232,25 +232,25 @@ describe("router: split decisions", () => {
 	it("auto-split: one captain above, or the second below the floor, is not a split", () => {
 		const one = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ "captain-helm": 0.5, cantrip: 0.29, unclear: 0.21 }),
+			agents,
+			scores: scores({ "agent-helm": 0.5, cantrip: 0.29, unclear: 0.21 }),
 			config,
 		});
 		assert.equal(one.action === "escalate" && one.reason, "low-confidence");
-		const notCaptains = decideRoute({
+		const notAgents = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ "captain-helm": 0.4, unclear: 0.35, ops: 0.25 }),
+			agents,
+			scores: scores({ "agent-helm": 0.4, unclear: 0.35, ops: 0.25 }),
 			config,
 		});
-		assert.equal(notCaptains.action === "escalate" && notCaptains.reason, "low-confidence", "unclear is no captain");
+		assert.equal(notAgents.action === "escalate" && notAgents.reason, "low-confidence", "unclear is no captain");
 	});
 
 	it("auto-split: a confident route stays a route (no extra model call)", () => {
 		const d = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ "captain-helm": 0.62, cantrip: 0.38 }),
+			agents,
+			scores: scores({ "agent-helm": 0.62, cantrip: 0.38 }),
 			config: { ...config, minConfidence: 0.6, minMargin: 0.2 },
 		});
 		assert.equal(d.action, "route");
@@ -259,18 +259,18 @@ describe("router: split decisions", () => {
 	it("auto-split: a top label of unclear or helm with two captains above the floor is still a split", () => {
 		const d = decideRoute({
 			text: "x",
-			captains,
-			scores: scores({ unclear: 0.36, "captain-helm": 0.32, cantrip: 0.32 }),
+			agents,
+			scores: scores({ unclear: 0.36, "agent-helm": 0.32, cantrip: 0.32 }),
 			config,
 		});
 		assert.equal(d.action === "escalate" && d.reason, "split");
 	});
 
 	it("auto-split is off without splitMinScore (or at 0)", () => {
-		const s = scores({ "captain-helm": 0.45, cantrip: 0.4, unclear: 0.15 });
-		const off = decideRoute({ text: "x", captains, scores: s, config: { minConfidence: 0.7, minMargin: 0.2 } });
+		const s = scores({ "agent-helm": 0.45, cantrip: 0.4, unclear: 0.15 });
+		const off = decideRoute({ text: "x", agents, scores: s, config: { minConfidence: 0.7, minMargin: 0.2 } });
 		assert.equal(off.action === "escalate" && off.reason, "low-confidence");
-		const zero = decideRoute({ text: "x", captains, scores: s, config: { ...config, splitMinScore: 0 } });
+		const zero = decideRoute({ text: "x", agents, scores: s, config: { ...config, splitMinScore: 0 } });
 		assert.equal(zero.action === "escalate" && zero.reason, "low-confidence");
 	});
 });

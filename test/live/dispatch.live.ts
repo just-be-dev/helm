@@ -1,13 +1,13 @@
 /**
  * Live test of the Dispatch module inside the real `pi` (not part of `mise run check`; run with
  * `mise run test:live`). Pi runs in RPC mode with `HELM_ROLE=dispatch` and only the Helm extension,
- * against a helmd started here with WP2's captain handlers faked (`FakeCaptains`). No Cloudflare
+ * against a helmd started here with WP2's agent handlers faked (`FakeAgents`). No Cloudflare
  * credentials: the classifier is unavailable, so unaddressed messages escalate.
  *
  * Checks: an @address is handled with no model run and shows in the thread; an address typed while
  * the model streams is still handled and not queued into the run; an escalation reaches the
  * Dispatch model (anthropic/claude-haiku-4-5) with the hidden hint and the helm_* tools, and it
- * routes with helm_route; a captain reply event appears in the thread without a model run.
+ * routes with helm_route; an agent reply event appears in the thread without a model run.
  * Two or three cheap model calls in total.
  */
 
@@ -20,7 +20,7 @@ import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/d
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
-import { FakeCaptains } from "../dispatch/helpers.ts";
+import { FakeAgents } from "../dispatch/helpers.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 function findPi(): string {
@@ -50,13 +50,13 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 	let home: string;
 	let cleanup: () => void;
 	let daemon: RunningDaemon;
-	let world: FakeCaptains;
+	let world: FakeAgents;
 	let child: RpcPiChild;
 	const events: PiChildEvent[] = [];
 
 	before(async () => {
 		({ home, cleanup } = tempHome("helm-live-br-"));
-		world = new FakeCaptains();
+		world = new FakeAgents();
 		world.add("board", "Board", "The board web app: UI, inspector, e2e tests", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
 		daemon = await startDaemon({
@@ -100,7 +100,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 	it("routes an @address without a model run and shows it in the thread", async () => {
 		assert.equal(await child.prompt("@board fix the flaky e2e test"), "handled");
 		await waitFor(() => world.sends.length === 1, 10_000);
-		assert.equal(world.sends[0]?.captainId, "board");
+		assert.equal(world.sends[0]?.agentId, "board");
 		assert.equal(world.sends[0]?.text, "fix the flaky e2e test");
 		await sleep(500);
 		assert.equal(runStarts(), 0, "no Dispatch model run");
@@ -140,7 +140,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		await waitFor(() => runStarts() === 1, 10_000);
 		assert.equal(await child.prompt("@board !steer also check the mobile layout", "steer"), "handled");
 		await settled;
-		const toBoard = world.sends.filter((s) => s.captainId === "board").map((s) => s.text);
+		const toBoard = world.sends.filter((s) => s.agentId === "board").map((s) => s.text);
 		assert.deepEqual(toBoard, ["fix the flaky e2e test", "also check the mobile layout"]);
 		assert.equal(world.sends.find((s) => s.text === "also check the mobile layout")?.mode, "steer");
 
@@ -149,7 +149,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		assert.ok(hint, "the hidden routing hint reached the model's context");
 		assert.equal(hint.display, false);
 		assert.match(String(hint.content), /classifier is unavailable/u);
-		const toDocs = world.sends.filter((s) => s.captainId === "docs");
+		const toDocs = world.sends.filter((s) => s.agentId === "docs");
 		console.log("sends:", JSON.stringify(world.sends));
 		console.log("assistant:", JSON.stringify(all.filter((m) => m.role === "assistant").map((m) => m.content)));
 		assert.equal(toDocs.length, 1, "the Dispatch model routed the message once with helm_route");

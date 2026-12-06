@@ -1,14 +1,14 @@
 /**
  * The `[browser]` block the side panel puts after the user's message (format in
- * src/browser/context-block.ts): the tab's URL, origin and title, the captain the native host
+ * src/browser/context-block.ts): the tab's URL, origin and title, the agent the native host
  * matched (a hint for Dispatch's router), the elements they picked, and the page's recent console
  * errors. Pure, so it is tested in node.
  */
 
 import {
 	BROWSER_HEADER,
-	type CaptainHint,
-	formatCaptainHints,
+	type AgentHint,
+	formatAgentHints,
 	joinBrowserContext,
 } from "../../src/browser/context-block.ts";
 
@@ -46,8 +46,8 @@ export interface PageContext {
 	consoleErrors?: ConsoleError[];
 	/** Name of the screenshot attached as an image, when one is. */
 	screenshot?: string;
-	/** The native host's match, best first (empty: no captain matched). */
-	hints?: CaptainHint[];
+	/** The native host's match, best first (empty: no agent matched). */
+	hints?: AgentHint[];
 }
 
 export const TEXT_MAX = 160;
@@ -99,7 +99,7 @@ export function formatContextBlock(ctx: PageContext): string {
 	const origin = originOf(ctx.url);
 	if (origin) lines.push(`- Origin: ${origin}`);
 	if (ctx.title) lines.push(`- Title: ${truncate(ctx.title, 200)}`);
-	lines.push(...formatCaptainHints(ctx.hints ?? []));
+	lines.push(...formatAgentHints(ctx.hints ?? []));
 	if (ctx.viewport) lines.push(`- Viewport: ${ctx.viewport.width}×${ctx.viewport.height}`);
 	if (ctx.screenshot) lines.push(`- Screenshot of the visible tab attached (${ctx.screenshot})`);
 	if (ctx.elements.length > 0) {

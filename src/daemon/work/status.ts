@@ -11,7 +11,7 @@ import type { WorkEntry, WorkLogEntry, WorkStatus } from "../../protocol/work.ts
 export interface WorkFacts {
 	/** A thread's state now, and whether it waits for a slot; undefined when it is gone. */
 	thread(threadId: string): { state: ThreadState; queued: boolean } | undefined;
-	/** The captain's open needs-you items. */
+	/** The agent's open needs-you items. */
 	openNeedsYou: readonly Pick<DigestItem, "id" | "text">[];
 }
 
@@ -20,7 +20,7 @@ const ACTIVE: readonly ThreadState[] = ["running", "needs_input"];
 /**
  * The entry with its status (and, when that changed, its outcome) checked against the facts:
  * 1. one of its needs-you items is still open: waiting (for the user);
- * 2. one of its threads is running, asking its captain or queued: in progress;
+ * 2. one of its threads is running, asking its agent or queued: in progress;
  * 3. it has threads and all are archived (or gone): done, or abandoned when the model said so;
  * 4. the model says in progress or waiting but nothing is running: waiting when a thread is
  *    left idle or failed, done when it only had needs-you items and all were answered;
@@ -40,7 +40,7 @@ function deriveStatus(
 	facts: WorkFacts,
 ): { status: WorkStatus; outcome?: string } | undefined {
 	const { threadIds, needsYouIds } = entry.sources;
-	// Needs-you ids change when a captain rewrites its digest without them, so match the text too.
+	// Needs-you ids change when an agent rewrites its digest without them, so match the text too.
 	const texts = new Set(
 		entry.sources.logIds
 			.map((id) => log.get(id))

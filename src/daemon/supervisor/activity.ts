@@ -18,7 +18,7 @@ import {
 	COMPACTION_STATUS_KEY,
 	type ThreadActivity,
 } from "../../protocol/activity.ts";
-import type { Captain, Thread } from "../../protocol/model.ts";
+import type { Agent, Thread } from "../../protocol/model.ts";
 
 /** Longest "doing" text. */
 export const DOING_MAX = 80;
@@ -73,9 +73,9 @@ export function describeCommand(command: string): string {
 
 type Args = Record<string, unknown>;
 
-/** The thread id or name a captain tool call is about. */
+/** The thread id or name an agent tool call is about. */
 function target(args: Args): string {
-	return str(args.threadId) ?? str(args.thread) ?? str(args.captainId) ?? str(args.captain) ?? "";
+	return str(args.threadId) ?? str(args.thread) ?? str(args.agentId) ?? str(args.agent) ?? "";
 }
 
 /**
@@ -105,7 +105,7 @@ export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?
 			const pattern = str(args.pattern) ?? str(args.query);
 			return clip(pattern ? `searching for ${pattern}` : "searching files");
 		}
-		// Captain tools (src/extension/captain/tools.ts).
+		// Agent tools (src/extension/agent/tools.ts).
 		case "crew_start": {
 			const n = str(args.name);
 			return clip(n ? `starting crew "${n}"` : "starting a crew thread");
@@ -188,8 +188,8 @@ interface Track {
 /** What the tracker reads from the store. */
 export interface ActivityStore {
 	getThread(threadId: string): Thread | undefined;
-	listThreads(filter?: { captainId?: string }): Thread[];
-	getCaptain(captainId: string): Captain | undefined;
+	listThreads(filter?: { agentId?: string }): Thread[];
+	getAgent(agentId: string): Agent | undefined;
 }
 
 export interface ActivityTrackerOptions {
@@ -420,7 +420,7 @@ export class ActivityTracker {
 		this.changed();
 	}
 
-	/** Something the picture reads from the store changed (a captain's name). */
+	/** Something the picture reads from the store changed (an agent's name). */
 	refresh(): void {
 		this.changed();
 	}
@@ -431,11 +431,10 @@ export class ActivityTracker {
 	}
 
 	private view(thread: Thread, t: Track | undefined, steps: number): ThreadActivity {
-		const name =
-			thread.role === "captain" ? (this.store.getCaptain(thread.captainId)?.name ?? thread.name) : thread.name;
+		const name = thread.role === "agent" ? (this.store.getAgent(thread.agentId)?.name ?? thread.name) : thread.name;
 		const out: ThreadActivity = {
 			threadId: thread.id,
-			captainId: thread.captainId,
+			agentId: thread.agentId,
 			role: thread.role,
 			name,
 			state: thread.state,
@@ -468,16 +467,16 @@ export class ActivityTracker {
 		return out;
 	}
 
-	/** Threads that run or wait for a slot now, captains first, then by when they started. */
-	snapshot(filter: { captainId?: string } = {}): ThreadActivity[] {
+	/** Threads that run or wait for a slot now, agents first, then by when they started. */
+	snapshot(filter: { agentId?: string } = {}): ThreadActivity[] {
 		const threads = this.store
-			.listThreads(filter.captainId ? { captainId: filter.captainId } : {})
+			.listThreads(filter.agentId ? { agentId: filter.agentId } : {})
 			.filter((thread) => thread.state === "running" || thread.queuedSince !== undefined);
 		return threads
 			.map((thread) => this.view(thread, this.tracks.get(thread.id), ACTIVITY_RECENT_STEPS))
 			.sort(
 				(a, b) =>
-					(a.role === "captain" ? 0 : 1) - (b.role === "captain" ? 0 : 1) ||
+					(a.role === "agent" ? 0 : 1) - (b.role === "agent" ? 0 : 1) ||
 					(a.runStartedAt ?? a.doingSince).localeCompare(b.runStartedAt ?? b.doingSince),
 			);
 	}

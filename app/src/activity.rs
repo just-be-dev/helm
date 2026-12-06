@@ -23,7 +23,7 @@ pub struct ActivityStep {
 #[serde(rename_all = "camelCase", default)]
 pub struct ThreadActivity {
     pub thread_id: String,
-    pub captain_id: String,
+    pub agent_id: String,
     pub role: String,
     pub name: String,
     pub state: String,
@@ -45,10 +45,10 @@ pub struct ActivityPicture {
 }
 
 impl ThreadActivity {
-    /// The captain's name, or the crew thread's id and name.
+    /// The agent's name, or the crew thread's id and name.
     pub fn label(&self) -> String {
-        if self.role == "captain" {
-            return if self.name.is_empty() { self.captain_id.clone() } else { self.name.clone() };
+        if self.role == "agent" {
+            return if self.name.is_empty() { self.agent_id.clone() } else { self.name.clone() };
         }
         if self.name.is_empty() || self.name == self.thread_id { self.thread_id.clone() } else { format!("{} {}", self.thread_id, self.name) }
     }
@@ -64,7 +64,7 @@ impl ThreadActivity {
     }
 
     /// How long the current tool step has run ("21m"), and whether that is long (20 minutes or
-    /// more, when helmd reports the call to its captain). `None` while the model works or queued.
+    /// more, when helmd reports the call to its agent). `None` while the model works or queued.
     pub fn step_for(&self, now_ms: i64) -> Option<(String, bool)> {
         if self.quiet() || self.run_ended_at.is_some() {
             return None;
@@ -219,9 +219,9 @@ mod tests {
     fn act(id: &str) -> ThreadActivity {
         ThreadActivity {
             thread_id: id.into(),
-            captain_id: "board".into(),
-            role: if id.ends_with("-captain") { "captain" } else { "crew" }.into(),
-            name: if id.ends_with("-captain") { "Board" } else { "Fix login" }.into(),
+            agent_id: "board".into(),
+            role: if id.ends_with("-agent") { "agent" } else { "thread" }.into(),
+            name: if id.ends_with("-agent") { "Board" } else { "Fix login" }.into(),
             state: "running".into(),
             run_started_at: Some(at(725)),
             doing: "running mise run check".into(),
@@ -276,18 +276,18 @@ mod tests {
     #[test]
     fn rows_say_who_what_how_long_and_how_much() {
         let now = parse_iso_ms(NOW).unwrap();
-        let crew = act("board-3");
-        assert_eq!(crew.label(), "board-3 Fix login");
-        assert_eq!(crew.info(now), "12m · $1.84");
-        assert!(!crew.quiet());
-        let captain = ThreadActivity { doing: "thinking".into(), cost_usd: 0.0, ..act("board-captain") };
-        assert_eq!(captain.label(), "Board");
-        assert_eq!(captain.info(now), "12m");
-        assert!(captain.quiet());
+        let work_thread = act("board-3");
+        assert_eq!(work_thread.label(), "board-3 Fix login");
+        assert_eq!(work_thread.info(now), "12m · $1.84");
+        assert!(!work_thread.quiet());
+        let agent = ThreadActivity { doing: "thinking".into(), cost_usd: 0.0, ..act("board-agent") };
+        assert_eq!(agent.label(), "Board");
+        assert_eq!(agent.info(now), "12m");
+        assert!(agent.quiet());
         let queued = ThreadActivity { run_started_at: None, doing: "waiting for a free slot".into(), doing_since: at(70), ..act("board-4") };
         assert!(queued.queued());
         assert_eq!(queued.info(now), "queued 1m");
-        assert_eq!(strip_title(&[crew, captain, queued]), "2 running · 1 queued");
+        assert_eq!(strip_title(&[work_thread, agent, queued]), "2 running · 1 queued");
     }
 
     #[test]
@@ -304,7 +304,7 @@ mod tests {
         let raw = serde_json::json!({
             "subscriptionId": "act-1",
             "threads": [{
-                "threadId": "board-3", "captainId": "board", "role": "crew", "name": "Fix", "state": "running",
+                "threadId": "board-3", "agentId": "board", "role": "thread", "name": "Fix", "state": "running",
                 "runStartedAt": NOW, "doing": "editing a.ts", "doingSince": NOW, "toolCalls": 2, "costUsd": 0.5,
                 "recent": [{ "at": NOW, "text": "editing a.ts", "tool": "edit", "durationMs": 10, "future": true }],
                 "somethingNew": 1

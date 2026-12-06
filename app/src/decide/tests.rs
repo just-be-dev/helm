@@ -227,7 +227,7 @@ fn cancelling_the_plan_asks_then_cancels_the_open_cards() {
     assert_eq!(params["reason"], "Went with the agency.");
     let reply = serde_json::json!({
         "cancelled": { "version": 3, "at": "2026-11-24T18:00:00Z", "reason": "Went with the agency.", "blockIds": ["booking-link", "notify"] },
-        "discarded": ["booking-link"], "to": { "threadId": "board-3", "captainId": "board" },
+        "discarded": ["booking-link"], "to": { "threadId": "board-3", "agentId": "board" },
         "delivery": "delivered", "messageId": "m1"
     });
     rt.update(move |s, tx| done(s, tx, Ok(reply)));

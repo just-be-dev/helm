@@ -1,6 +1,6 @@
-//! Where a captain's project is live (`Digest.deployments`, set with helmd's `digest.deployment`):
-//! link chips in the captain view's header, which open in the browser and can be removed, and a
-//! small globe in the captain's sidebar row whose tooltip lists the links.
+//! Where an agent's project is live (`Digest.deployments`, set with helmd's `digest.deployment`):
+//! link chips in the agent view's header, which open in the browser and can be removed, and a
+//! small globe in the agent's sidebar row whose tooltip lists the links.
 
 use rune::{El, Icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, glyphs};
@@ -46,24 +46,24 @@ fn reference(d: &Deployment) -> String {
     d.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| d.url.clone())
 }
 
-/// The captain view's "Live at" row of chips, or `None` without deployments.
-pub fn chips(k: &Kit, captain_id: &str, deployments: &[Deployment]) -> Option<El> {
+/// The agent view's "Live at" row of chips, or `None` without deployments.
+pub fn chips(k: &Kit, agent_id: &str, deployments: &[Deployment]) -> Option<El> {
     if deployments.is_empty() {
         return None;
     }
-    let mut r = row().key("captain-deployments").w_full().gap(6.0).center_y().flex_wrap().child(rune::icon(&GLOBE, 14.0).color(k.c.text_faint));
+    let mut r = row().key("agent-deployments").w_full().gap(6.0).center_y().flex_wrap().child(rune::icon(&GLOBE, 14.0).color(k.c.text_faint));
     for (i, d) in deployments.iter().enumerate() {
-        r = r.child(chip(k, captain_id, i, d));
+        r = r.child(chip(k, agent_id, i, d));
     }
     Some(r)
 }
 
-fn chip(k: &Kit, captain_id: &str, i: usize, d: &Deployment) -> El {
+fn chip(k: &Kit, agent_id: &str, i: usize, d: &Deployment) -> El {
     let url = d.url.clone();
     let opens = links::openable(&d.url).is_some();
     let what = chip_text(d);
     let mut link = row()
-        .key(format!("captain-deployment-{i}"))
+        .key(format!("agent-deployment-{i}"))
         .role("link")
         .label(format!("Open {what}"))
         .help(describe(d))
@@ -74,14 +74,14 @@ fn chip(k: &Kit, captain_id: &str, i: usize, d: &Deployment) -> El {
     if opens {
         link = link.cursor(rune::Cursor::Pointer).on_press(move |_: &mut App| links::open(&url));
     }
-    let (cid, target) = (captain_id.to_string(), reference(d));
+    let (cid, target) = (agent_id.to_string(), reference(d));
     let remove = IconButton::new(&glyphs::CLOSE)
         .variant(IconButtonVariant::GhostMuted)
         .label(format!("Remove the link {}", chip_text(d)))
         .help("Remove this link")
         .on_press(move |s: &mut App| remove_deployment(s, &cid, &target))
         .build(k)
-        .key(format!("captain-deployment-remove-{i}"));
+        .key(format!("agent-deployment-remove-{i}"));
     row()
         .gap(2.0)
         .center_y()
@@ -97,12 +97,12 @@ fn chip(k: &Kit, captain_id: &str, i: usize, d: &Deployment) -> El {
 }
 
 /// Asks helmd to drop one deployment; the `digest.changed` that follows refreshes the view.
-pub fn remove_deployment(s: &mut App, captain_id: &str, reference: &str) {
-    s.call_public("digest.deployment", json!({ "captainId": captain_id, "remove": reference }), |s, _, _| s.refresh_status());
+pub fn remove_deployment(s: &mut App, agent_id: &str, reference: &str) {
+    s.call_public("digest.deployment", json!({ "agentId": agent_id, "remove": reference }), |s, _, _| s.refresh_status());
 }
 
 /// The sidebar row's globe, with every link in its tooltip; `None` without deployments.
-pub fn sidebar_icon(k: &Kit, captain_id: &str, deployments: &[Deployment]) -> Option<El> {
+pub fn sidebar_icon(k: &Kit, agent_id: &str, deployments: &[Deployment]) -> Option<El> {
     if deployments.is_empty() {
         return None;
     }
@@ -111,7 +111,7 @@ pub fn sidebar_icon(k: &Kit, captain_id: &str, deployments: &[Deployment]) -> Op
         None => d.url.clone(),
     });
     let help = format!("Live at\n{}", help.collect::<Vec<_>>().join("\n"));
-    Some(rune::icon(&GLOBE, 12.0).color(k.c.text_faint).key(format!("nav-{captain_id}-live")).help(help))
+    Some(rune::icon(&GLOBE, 12.0).color(k.c.text_faint).key(format!("nav-{agent_id}-live")).help(help))
 }
 
 #[cfg(test)]
@@ -157,8 +157,8 @@ mod tests {
     #[test]
     fn the_board_sample_has_links_and_they_parse() {
         let mut s = App::default();
-        crate::sample::captain(&mut s);
-        let board = s.status.as_ref().unwrap().captains.iter().find(|c| c.captain_id == "board").unwrap();
+        crate::sample::agent(&mut s);
+        let board = s.status.as_ref().unwrap().agents.iter().find(|c| c.agent_id == "board").unwrap();
         assert_eq!(board.digest.deployments.len(), 2);
         assert_eq!(board.digest.deployments[0].label.as_deref(), Some("prod"));
     }

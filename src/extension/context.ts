@@ -15,7 +15,7 @@ export interface HelmExtension {
 	readonly paths: HelmPaths;
 	/**
 	 * The shared helmd client, connected on first use (never during the extension factory: Pi may
-	 * load extensions without starting a session). Dispatch starts helmd if needed; captain and
+	 * load extensions without starting a session). Dispatch starts helmd if needed; agent and
 	 * crew children connect to the helmd that started them.
 	 */
 	client(): Promise<HelmClient>;

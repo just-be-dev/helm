@@ -1,7 +1,7 @@
 /**
  * Searchable history (docs/design/history.md): session rows, redaction, the FTS5 index
  * (incremental, rewritten files, slices), ranking, `history.read` windows, and scoping of the
- * helmd methods (captain: own by default; crew: own captain only; no cross-captain for crew).
+ * helmd methods (agent: own by default; crew: own agent only; no cross-agent for crew).
  */
 
 import assert from "node:assert/strict";
@@ -24,7 +24,7 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { readTranscript } from "../../src/pi-child/transcript.ts";
 import { ErrorCode, type HelmError, type Thread } from "../../src/protocol/index.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { captainThreadId, emptyUsage } from "../../src/store/store.ts";
+import { agentThreadId, emptyUsage } from "../../src/store/store.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 
 let seq = 0;
@@ -35,12 +35,12 @@ function msg(role: string, content: unknown, extra: Record<string, unknown> = {}
 const text = (t: string) => [{ type: "text", text: t }];
 const line = (entry: unknown) => `${JSON.stringify(entry)}\n`;
 
-function sessionPath(home: string, captainId: string, threadId: string): string {
-	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
+function sessionPath(home: string, agentId: string, threadId: string): string {
+	return join(home, "agents", agentId, "sessions", `${threadId}.jsonl`);
 }
 
-function writeSession(home: string, captainId: string, threadId: string, entries: unknown[]): string {
-	const path = sessionPath(home, captainId, threadId);
+function writeSession(home: string, agentId: string, threadId: string, entries: unknown[]): string {
+	const path = sessionPath(home, agentId, threadId);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, line({ type: "session", id: `s-${threadId}`, timestamp: "2026-11-25T09:00:00.000Z" }));
 	for (const e of entries) appendFileSync(path, line(e));
@@ -120,7 +120,7 @@ describe("history index", () => {
 		({ home, cleanup } = tempHome());
 		index = new HistoryIndex(sqlite, {
 			path: join(home, "history.db"),
-			captainsDir: join(home, "agents"),
+			agentsDir: join(home, "agents"),
 			sliceBytes: 256,
 		});
 	});
@@ -192,12 +192,12 @@ describe("history index", () => {
 		assert.match(all.hits[0]?.snippet ?? "", /«wrangler»/);
 		assert.equal(search("wrangler", { perThread: 2 }).hits.filter((h) => h.threadId === "a-1").length, 2);
 		assert.deepEqual(
-			search("wrangler", { captainIds: ["b"] }).hits.map((h) => h.threadId),
+			search("wrangler", { agentIds: ["b"] }).hits.map((h) => h.threadId),
 			["b-1"],
 		);
 		assert.equal(search("wrangler", { kinds: ["tool_result"] }).total, 3);
 		assert.equal(search("wrangler", { since: "2026-11-30T00:00:00.000Z" }).total, 1);
-		assert.equal(search("wrangler", { captainIds: [] }).total, 0);
+		assert.equal(search("wrangler", { agentIds: [] }).total, 0);
 		// newest first without a query
 		assert.equal(search("").hits[0]?.threadId, "b-1");
 		// a query FTS5 cannot parse is quoted and retried
@@ -264,24 +264,24 @@ describe("history methods", () => {
 		const m = { provider: "anthropic", id: "claude-haiku-4-5" };
 		const now = new Date().toISOString();
 		for (const id of ["alpha", "beta"]) {
-			ctx.store.createCaptain({
+			ctx.store.createAgent({
 				id,
 				name: id,
 				purpose: "p",
 				model: m,
-				crewModels: { coding: m, simple: m, trivial: m },
-				threadId: captainThreadId(id),
+				threadModels: { coding: m, simple: m, trivial: m },
+				threadId: agentThreadId(id),
 				state: "active",
 				createdAt: now,
 				updatedAt: now,
 			});
 			for (const [threadId, role] of [
-				[captainThreadId(id), "captain"],
-				[`${id}-1`, "crew"],
+				[agentThreadId(id), "agent"],
+				[`${id}-1`, "thread"],
 			] as const) {
 				const thread: Thread = {
 					id: threadId,
-					captainId: id,
+					agentId: id,
 					role,
 					name: `${id} ${role}`,
 					cwd: "/",
@@ -301,7 +301,7 @@ describe("history methods", () => {
 
 	async function start(): Promise<RunningDaemon> {
 		for (const id of ["alpha", "beta"]) {
-			writeSession(home, id, captainThreadId(id), [msg("user", `${id} user asked about the shared quokka plan`)]);
+			writeSession(home, id, agentThreadId(id), [msg("user", `${id} user asked about the shared quokka plan`)]);
 			writeSession(home, id, `${id}-1`, [
 				msg("assistant", text(`${id} crew found the quokka bug, token=abcdef0123456789abcdef`)),
 			]);
@@ -319,7 +319,7 @@ describe("history methods", () => {
 		return d;
 	}
 
-	async function connect(d: RunningDaemon, role: "captain" | "crew" | "cli", threadId?: string) {
+	async function connect(d: RunningDaemon, role: "agent" | "thread" | "cli", threadId?: string) {
 		const hello =
 			role === "cli" ? { role } : { role, threadId: threadId ?? "", token: d.ctx.tokens.issue(threadId ?? "") };
 		const client = await HelmClient.connect({ socketPath: d.paths.socket, hello });
@@ -329,46 +329,46 @@ describe("history methods", () => {
 
 	it("scopes search and read by caller", async () => {
 		const d = await start();
-		const captain = await connect(d, "captain", captainThreadId("alpha"));
-		const crew = await connect(d, "crew", "alpha-1");
+		const agent = await connect(d, "agent", agentThreadId("alpha"));
+		const workThread = await connect(d, "thread", "alpha-1");
 		const cli = await connect(d, "cli");
 
-		const own = await captain.request("history.search", { query: "quokka" });
-		assert.deepEqual(new Set(own.hits.map((h) => h.captainId)), new Set(["alpha"]));
+		const own = await agent.request("history.search", { query: "quokka" });
+		assert.deepEqual(new Set(own.hits.map((h) => h.agentId)), new Set(["alpha"]));
 		assert.equal(own.hits.length, 2, "the captain sees its own thread and its crew");
-		const other = await captain.request("history.search", { query: "quokka", captainId: "beta" });
-		assert.deepEqual(new Set(other.hits.map((h) => h.captainId)), new Set(["beta"]));
-		assert.equal((await captain.request("history.search", { query: "quokka", captainId: "all" })).hits.length, 4);
+		const other = await agent.request("history.search", { query: "quokka", agentId: "beta" });
+		assert.deepEqual(new Set(other.hits.map((h) => h.agentId)), new Set(["beta"]));
+		assert.equal((await agent.request("history.search", { query: "quokka", agentId: "all" })).hits.length, 4);
 
-		const crewHits = await crew.request("history.search", { query: "quokka" });
-		assert.deepEqual(new Set(crewHits.hits.map((h) => h.threadId)), new Set(["alpha-agent", "alpha-1"]));
+		const threadHits = await workThread.request("history.search", { query: "quokka" });
+		assert.deepEqual(new Set(threadHits.hits.map((h) => h.threadId)), new Set(["alpha-agent", "alpha-1"]));
 		await assert.rejects(
-			crew.request("history.search", { query: "quokka", captainId: "beta" }),
+			workThread.request("history.search", { query: "quokka", agentId: "beta" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		await assert.rejects(
-			crew.request("history.search", { query: "quokka", captainId: "all" }),
+			workThread.request("history.search", { query: "quokka", agentId: "all" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		const betaRef = other.hits[0]?.ref ?? "";
 		await assert.rejects(
-			crew.request("history.read", { ref: betaRef }),
+			workThread.request("history.read", { ref: betaRef }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 
 		assert.equal((await cli.request("history.search", { query: "quokka" })).hits.length, 4);
 
 		// read around a hit, with secrets redacted
-		const crewHit = own.hits.find((h) => h.threadId === "alpha-1");
-		assert.ok(crewHit);
-		assert.ok(!crewHit.snippet.includes("abcdef0123456789abcdef"), "snippets come from redacted rows");
-		const read = await crew.request("history.read", { ref: crewHit.ref });
+		const threadHit = own.hits.find((h) => h.threadId === "alpha-1");
+		assert.ok(threadHit);
+		assert.ok(!threadHit.snippet.includes("abcdef0123456789abcdef"), "snippets come from redacted rows");
+		const read = await workThread.request("history.read", { ref: threadHit.ref });
 		assert.equal(read.threadId, "alpha-1");
 		assert.match(read.items[0]?.text ?? "", /quokka bug, token=\[redacted\]/);
 
 		const stats = await cli.request("history.stats", {});
 		assert.equal(stats.rows, 4);
-		await assert.rejects(captain.request("history.stats", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
+		await assert.rejects(agent.request("history.stats", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 
 		// calls are logged for later analysis
 		const log = readFileSync(helmPaths(home).historyLog, "utf8").trim().split("\n");

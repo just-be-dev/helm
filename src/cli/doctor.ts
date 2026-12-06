@@ -6,7 +6,7 @@
  * configured models in `pi --list-models`, and which classifier credentials exist
  * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), how Workers
  * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
- * profiles exist, each profile's readiness for the configured captain and crew models. With
+ * profiles exist, each profile's readiness for the configured agent and crew models. With
  * helmd running, it also shows how much of each Claude subscription login's allowance is left
  * (`usage.limits`).
  */
@@ -86,7 +86,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 	const loaded = loadConfig(paths.config);
 	const config = loaded.config;
 
-	// The captains → agents disk migration (helmd runs it on start): where its backup is, until stage 7.
+	// The agents → agents disk migration (helmd runs it on start): where its backup is, until stage 7.
 	const migration = agentsMigrationStatus(paths.home);
 	if (migration) add("agents rename", migration.level, migration.detail);
 
@@ -194,10 +194,10 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 			const available = parseModelList(list.stdout);
 			const wanted: Array<[string, string]> = [
 				["dispatch", config.models.dispatch],
-				["captain", config.models.captain],
-				["crew coding", config.models.crew.coding],
-				["crew simple", config.models.crew.simple],
-				["crew trivial", config.models.crew.trivial],
+				["agent", config.models.agent],
+				["crew coding", config.models.thread.coding],
+				["crew simple", config.models.thread.simple],
+				["crew trivial", config.models.thread.trivial],
 			];
 			for (const [use, model] of wanted) {
 				add(
@@ -291,7 +291,7 @@ async function authStatus(pi: string, env: NodeJS.ProcessEnv, provider: string):
 
 /**
  * Per-profile readiness: for each profile (when any besides \`main\` exists), whether its agent
- * directory exists and Pi finds credentials there for the providers of the configured captain and
+ * directory exists and Pi finds credentials there for the providers of the configured agent and
  * crew models. Reads profiles.json; changes nothing.
  */
 export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
@@ -300,10 +300,10 @@ export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): 
 	if (registry.problem) return [{ name: "profiles", level: "fail", detail: registry.problem }];
 	if (registry.profiles.length <= 1) return [];
 	const providers = classifierProviders([
-		config.models.captain,
-		config.models.crew.coding,
-		config.models.crew.simple,
-		config.models.crew.trivial,
+		config.models.agent,
+		config.models.thread.coding,
+		config.models.thread.simple,
+		config.models.thread.trivial,
 	]);
 	const checks: Check[] = [];
 	for (const profile of registry.profiles) {
@@ -344,7 +344,7 @@ export async function doctorCommand(io: CliIO, opts: { json: boolean }): Promise
 	return failed ? 1 : 0;
 }
 
-/** The agents-rename migration as a doctor line; none on a home that never had `captains/`. */
+/** The agents-rename migration as a doctor line; none on a home that never had `agents/`. */
 export function agentsMigrationStatus(home: string): { level: CheckLevel; detail: string } | undefined {
 	let marker: MigrationMarker | undefined;
 	try {

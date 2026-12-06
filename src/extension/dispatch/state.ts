@@ -1,6 +1,6 @@
 /**
- * What Dispatch remembers between messages: the captains it has seen (names, needs-you lists),
- * the recent conversation, which captain spoke last, the last user message (for `/reroute`), and
+ * What Dispatch remembers between messages: the agents it has seen (names, needs-you lists),
+ * the recent conversation, which agent spoke last, the last user message (for `/reroute`), and
  * escalated messages the Dispatch model may still route. In memory; rebuilt from the session's own
  * entries and from helmd on start.
  */
@@ -9,7 +9,7 @@ import type { DeliveryMode, DigestItem, RoutingStep } from "../../protocol/model
 import type { ConversationTurn } from "./classifier.ts";
 import type { AttachedImage } from "./images.ts";
 
-export interface KnownCaptain {
+export interface KnownAgent {
 	id: string;
 	name: string;
 	alias?: string;
@@ -21,7 +21,7 @@ export interface UserMessageRecord {
 	messageId: string;
 	text: string;
 	at: number;
-	/** Captain it went to, if routed. */
+	/** Agent it went to, if routed. */
 	routedTo?: string;
 	step: RoutingStep;
 	/** Delivery mode it was sent (or asked to be sent) with. */
@@ -36,7 +36,7 @@ export interface UserMessageRecord {
 export interface UserMessagePart {
 	index: number;
 	count: number;
-	captainId: string;
+	agentId: string;
 	/** The part's own words (preamble and segment). */
 	text: string;
 	/** The segment alone (the routing line's excerpt). */
@@ -45,10 +45,10 @@ export interface UserMessagePart {
 	message: string;
 }
 
-/** Which captains of a split message have replied, for "1 of 2 replied". */
+/** Which agents of a split message have replied, for "1 of 2 replied". */
 interface SplitProgress {
 	count: number;
-	/** Captain id → part index. */
+	/** Agent id → part index. */
 	parts: Map<string, number>;
 	replied: Set<string>;
 }
@@ -57,7 +57,7 @@ interface SplitProgress {
 const MAX_RECENT = 12;
 
 /** What Dispatch knows about a crew thread, for its lifecycle notices. */
-export interface KnownCrew {
+export interface KnownThread {
 	name?: string;
 	/** When its current run started (ms), from the `thread.state` event that set it running. */
 	runningSince?: number;
@@ -67,12 +67,12 @@ export interface KnownCrew {
 }
 
 export class DispatchState {
-	readonly captains = new Map<string, KnownCaptain>();
+	readonly agents = new Map<string, KnownAgent>();
 	/** Crew threads seen in events since Dispatch started (names, run start, last run). */
-	readonly crew = new Map<string, KnownCrew>();
+	readonly workThreads = new Map<string, KnownThread>();
 	/**
-	 * Needs-you items per captain (id → text) as of the last event Dispatch handled. Only events
-	 * update it (not `captain.list`, which can already include a change whose event is still on its
+	 * Needs-you items per agent (id → text) as of the last event Dispatch handled. Only events
+	 * update it (not `agent.list`, which can already include a change whose event is still on its
 	 * way), so a `digest.changed` is always compared with what Dispatch last showed.
 	 */
 	readonly needsYouSeen = new Map<string, Map<string, string>>();
@@ -81,10 +81,10 @@ export class DispatchState {
 	 * started), so an answer appears once however many digest changes carry it.
 	 */
 	readonly answersSeen = new Set<string>();
-	/** Captains that added (or reworded) a needs-you item since their last reply: that reply asked something. */
+	/** Agents that added (or reworded) a needs-you item since their last reply: that reply asked something. */
 	readonly askedSinceReply = new Set<string>();
 	readonly recent: ConversationTurn[] = [];
-	lastSpeaker: { captainId: string; at: number; text: string; asked?: boolean } | undefined;
+	lastSpeaker: { agentId: string; at: number; text: string; asked?: boolean } | undefined;
 	lastUserMessage: UserMessageRecord | undefined;
 	/** Phase of the pending helmd restart as of the last `daemon.restart` event (one notice per phase). */
 	restartPhase: string | undefined;
@@ -92,24 +92,24 @@ export class DispatchState {
 	readonly escalations = new Map<string, UserMessageRecord>();
 	/** Seq of the newest event Dispatch has handled. */
 	cursor = 0;
-	/** User message ids this Dispatch sent itself (so `captain.message` echoes are not counted twice). */
+	/** User message ids this Dispatch sent itself (so `agent.message` echoes are not counted twice). */
 	private readonly ownMessageIds = new Set<string>();
 	/** The conversation turn of each recent user message, to fill in `to` once it is routed. */
 	private readonly turnsById = new Map<string, ConversationTurn>();
-	/** `messageId→captainId` pairs whose routed item is in the thread, so a resend never shows it twice. */
+	/** `messageId→agentId` pairs whose routed item is in the thread, so a resend never shows it twice. */
 	private readonly routedShown = new Set<string>();
-	/** Split messages by id: their parts' captains and who replied. */
+	/** Split messages by id: their parts' agents and who replied. */
 	private readonly splits = new Map<string, SplitProgress>();
 	/** Split messages whose text is already in the thread (the first part's item shows it). */
 	private readonly splitMessageShown = new Set<string>();
 
-	captainName(id: string): string {
-		return this.captains.get(id)?.name ?? id;
+	agentName(id: string): string {
+		return this.agents.get(id)?.name ?? id;
 	}
 
-	upsertCaptain(c: KnownCaptain): void {
-		const prev = this.captains.get(c.id);
-		this.captains.set(c.id, { ...prev, ...c });
+	upsertAgent(c: KnownAgent): void {
+		const prev = this.agents.get(c.id);
+		this.agents.set(c.id, { ...prev, ...c });
 	}
 
 	addTurn(turn: ConversationTurn): void {
@@ -140,20 +140,20 @@ export class DispatchState {
 		}
 	}
 
-	/** Mark a message as sent to a captain (address, classifier, tool, /to, or /reroute). */
-	markRouted(messageId: string, captainId: string, mode?: DeliveryMode): void {
+	/** Mark a message as sent to an agent (address, classifier, tool, /to, or /reroute). */
+	markRouted(messageId: string, agentId: string, mode?: DeliveryMode): void {
 		this.markOwn(messageId);
 		const escalation = this.escalations.get(messageId);
 		if (escalation) {
-			escalation.routedTo = captainId;
+			escalation.routedTo = agentId;
 			if (mode) escalation.mode = mode;
 		}
 		if (this.lastUserMessage?.messageId === messageId) {
-			this.lastUserMessage.routedTo = captainId;
+			this.lastUserMessage.routedTo = agentId;
 			if (mode) this.lastUserMessage.mode = mode;
 		}
 		const turn = this.turnsById.get(messageId);
-		if (turn) turn.to = captainId;
+		if (turn) turn.to = agentId;
 	}
 
 	/**
@@ -180,19 +180,19 @@ export class DispatchState {
 				this.splits.delete(oldest);
 			}
 		}
-		for (const [captainId, index] of progress.parts) if (index === part.index) progress.parts.delete(captainId);
-		progress.parts.set(part.captainId, part.index);
+		for (const [agentId, index] of progress.parts) if (index === part.index) progress.parts.delete(agentId);
+		progress.parts.set(part.agentId, part.index);
 	}
 
 	/**
-	 * A captain replied to a message: when it was a split message, which part that captain had and
-	 * how many of its captains have replied so far.
+	 * An agent replied to a message: when it was a split message, which part that agent had and
+	 * how many of its agents have replied so far.
 	 */
-	noteSplitReply(messageId: string, captainId: string): { index: number; count: number; replied: number } | undefined {
+	noteSplitReply(messageId: string, agentId: string): { index: number; count: number; replied: number } | undefined {
 		const progress = this.splits.get(messageId);
-		const index = progress?.parts.get(captainId);
+		const index = progress?.parts.get(agentId);
 		if (!progress || index === undefined) return undefined;
-		progress.replied.add(captainId);
+		progress.replied.add(agentId);
 		const replied = [...progress.replied].filter((id) => progress.parts.has(id)).length;
 		return { index, count: progress.count, replied };
 	}
@@ -213,8 +213,8 @@ export class DispatchState {
 	}
 
 	/**
-	 * Mark a message id as Dispatch's own before it is sent: helmd publishes `captain.message`
-	 * before `captain.send` answers, and that echo must not count as a second user turn.
+	 * Mark a message id as Dispatch's own before it is sent: helmd publishes `agent.message`
+	 * before `agent.send` answers, and that echo must not count as a second user turn.
 	 */
 	markOwn(messageId: string): void {
 		this.ownMessageIds.add(messageId);
@@ -224,9 +224,9 @@ export class DispatchState {
 		}
 	}
 
-	/** Record that the routed item for `messageId` → `captainId` is shown. False when it already was. */
-	noteRoutedShown(messageId: string, captainId: string): boolean {
-		const key = `${messageId}\u0000${captainId}`;
+	/** Record that the routed item for `messageId` → `agentId` is shown. False when it already was. */
+	noteRoutedShown(messageId: string, agentId: string): boolean {
+		const key = `${messageId}\u0000${agentId}`;
 		if (this.routedShown.has(key)) return false;
 		this.routedShown.add(key);
 		if (this.routedShown.size > 200) {

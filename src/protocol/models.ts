@@ -1,5 +1,5 @@
 /**
- * `models.list`: the models a captain's profile can use, for the app's model dropdowns.
+ * `models.list`: the models an agent's profile can use, for the app's model dropdowns.
  *
  * helmd asks Pi (`pi --list-models`, run with the profile's agent directory), so the list is
  * Pi's model registry filtered to the providers that profile has credentials for, extension
@@ -26,7 +26,7 @@ export interface AvailableModel extends Schema.Schema.Type<typeof AvailableModel
 
 export const ModelsListParams = MutableStruct({
 	/** Whose profile decides the providers. Absent: `main` (Pi's own login). */
-	captainId: Schema.optionalKey(Schema.String),
+	agentId: Schema.optionalKey(Schema.String),
 	/** Skip the cache (answers up to five minutes old are reused). */
 	refresh: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ModelsListParams" });

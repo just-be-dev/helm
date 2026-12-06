@@ -1,18 +1,18 @@
 /**
  * What the Dispatch UI knows about Helm, and how helmd events change it. Pure: `applyEvent` takes a
  * snapshot and an event and returns the next snapshot plus whether a full resync is needed (an
- * event for a captain we have not seen, a captain created or removed, helmd restarted). The sync
+ * event for an agent we have not seen, an agent created or removed, helmd restarted). The sync
  * controller (`sync.ts`) owns the I/O.
  *
- * Counts per captain come from `status` and move with `thread.state` events by delta (`prev` →
+ * Counts per agent come from `status` and move with `thread.state` events by delta (`prev` →
  * `state`), so the widget is right between resyncs without a thread list. Events with a seq at or
  * below the seq the snapshot was taken at are ignored (the snapshot already includes them).
  */
 
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { StatusResult } from "../../protocol/methods.ts";
-import type { CaptainDigest, NeedsYouRecord, Thread } from "../../protocol/model.ts";
-import { captainThreadId } from "../../store/store.ts";
+import type { AgentDigest, NeedsYouRecord, Thread } from "../../protocol/model.ts";
+import { agentThreadId } from "../../store/store.ts";
 
 /**
  * - `connecting`: never had a picture yet, trying.
@@ -32,8 +32,8 @@ export interface UiSnapshot {
 	baseSeq: number;
 	/** Newest event seq applied. */
 	lastSeq: number;
-	/** Active captains (archived are not shown). */
-	captains: CaptainDigest[];
+	/** Active agents (archived are not shown). */
+	agents: AgentDigest[];
 	/** Turns waiting for a slot under `limits.maxRunningThreads` (`status.counts.waiting`). */
 	queued: number;
 	/** Non-archived threads from the last `thread.list`, kept current by events. Undefined: not loaded. */
@@ -58,7 +58,7 @@ export function initialSnapshot(): UiSnapshot {
 		connection: "connecting",
 		baseSeq: 0,
 		lastSeq: 0,
-		captains: [],
+		agents: [],
 		queued: 0,
 		widgetLines: DEFAULT_WIDGET_LINES,
 	};
@@ -78,7 +78,7 @@ export function fromStatus(
 		syncedAt: nowMs,
 		baseSeq: status.headSeq,
 		lastSeq: Math.max(status.headSeq, prev.lastSeq),
-		captains: status.captains.filter((c) => c.state !== "archived").map((c) => ({ ...c })),
+		agents: status.agents.filter((c) => c.state !== "archived").map((c) => ({ ...c })),
 		queued: status.counts.waiting,
 		widgetLines: widgetLines ?? prev.widgetLines,
 	};
@@ -104,10 +104,10 @@ export interface ApplyResult {
 	changed: boolean;
 }
 
-function replaceCaptain(snap: UiSnapshot, index: number, captain: CaptainDigest): UiSnapshot {
-	const captains = snap.captains.slice();
-	captains[index] = captain;
-	return { ...snap, captains };
+function replaceAgent(snap: UiSnapshot, index: number, agent: AgentDigest): UiSnapshot {
+	const agents = snap.agents.slice();
+	agents[index] = agent;
+	return { ...snap, agents };
 }
 
 function updateThread(snap: UiSnapshot, threadId: string, patch: (t: Thread) => Thread): UiSnapshot {
@@ -124,13 +124,13 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 	if (typeof event?.seq !== "number") return { snapshot: snap, resync: true, changed: false };
 	if (event.seq <= snap.baseSeq) return { snapshot: snap, resync: false, changed: false };
 	let next: UiSnapshot = { ...snap, lastSeq: Math.max(snap.lastSeq, event.seq) };
-	const captainIndex = event.captainId ? next.captains.findIndex((c) => c.captainId === event.captainId) : -1;
+	const agentIndex = event.agentId ? next.agents.findIndex((c) => c.agentId === event.agentId) : -1;
 
 	switch (event.type) {
 		case "digest.changed": {
-			if (captainIndex < 0) return { snapshot: next, resync: true, changed: false };
-			// (records of a captain not in the picture come with the resync's `needsYou.history`)
-			next = replaceCaptain(next, captainIndex, { ...next.captains[captainIndex]!, digest: event.digest });
+			if (agentIndex < 0) return { snapshot: next, resync: true, changed: false };
+			// (records of an agent not in the picture come with the resync's `needsYou.history`)
+			next = replaceAgent(next, agentIndex, { ...next.agents[agentIndex]!, digest: event.digest });
 			if (Array.isArray(event.resolved) && event.resolved.length > 0)
 				next = { ...next, needsHistory: [...(next.needsHistory ?? []), ...event.resolved].slice(-NEEDS_HISTORY_KEPT) };
 			return { snapshot: next, resync: false, changed: true };
@@ -152,24 +152,24 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 			if (event.state === "archived" && next.threads) {
 				next = { ...next, threads: next.threads.filter((t) => t.id !== event.threadId) };
 			}
-			if (captainIndex < 0) return { snapshot: next, resync: true, changed: true };
-			const c = { ...next.captains[captainIndex]! };
+			if (agentIndex < 0) return { snapshot: next, resync: true, changed: true };
+			const c = { ...next.agents[agentIndex]! };
 			const delta = (s: string) => (event.state === s ? 1 : 0) - (event.prev === s ? 1 : 0);
 			c.running = Math.max(0, c.running + delta("running"));
 			c.needsInput = Math.max(0, c.needsInput + delta("needs_input"));
-			if (event.threadId === captainThreadId(c.captainId)) {
-				c.captainThreadState = event.state;
-				if (event.networkWait === "waiting") c.captainWaitingForNetwork = true;
-				else if (event.state !== "interrupted") delete c.captainWaitingForNetwork;
+			if (event.threadId === agentThreadId(c.agentId)) {
+				c.agentThreadState = event.state;
+				if (event.networkWait === "waiting") c.agentWaitingForNetwork = true;
+				else if (event.state !== "interrupted") delete c.agentWaitingForNetwork;
 			}
-			next = replaceCaptain(next, captainIndex, c);
+			next = replaceAgent(next, agentIndex, c);
 			return { snapshot: next, resync: false, changed: true };
 		}
 		case "thread.created": {
 			if (next.threads && !next.threads.some((t) => t.id === event.threadId)) {
 				next = { ...next, threads: [...next.threads, event.thread] };
 			}
-			return { snapshot: next, resync: captainIndex < 0, changed: true };
+			return { snapshot: next, resync: agentIndex < 0, changed: true };
 		}
 		case "thread.archived": {
 			if (next.threads) next = { ...next, threads: next.threads.filter((t) => t.id !== event.threadId) };
@@ -178,50 +178,50 @@ export function applyEvent(snap: UiSnapshot, event: HelmEvent): ApplyResult {
 		}
 		case "thread.reply": {
 			next = updateThread(next, event.threadId, (t) => ({ ...t, lastReply: event.text, lastTurnAt: event.time }));
-			return { snapshot: next, resync: captainIndex < 0, changed: next.threads !== snap.threads };
+			return { snapshot: next, resync: agentIndex < 0, changed: next.threads !== snap.threads };
 		}
-		case "captain.changed": {
-			if (event.change === "updated" && captainIndex >= 0) {
-				const c: CaptainDigest = { ...next.captains[captainIndex]!, name: event.captain.name };
-				if (event.captain.alias) c.alias = event.captain.alias;
+		case "agent.changed": {
+			if (event.change === "updated" && agentIndex >= 0) {
+				const c: AgentDigest = { ...next.agents[agentIndex]!, name: event.agent.name };
+				if (event.agent.alias) c.alias = event.agent.alias;
 				else delete c.alias;
-				next = replaceCaptain(next, captainIndex, c);
+				next = replaceAgent(next, agentIndex, c);
 				return { snapshot: next, resync: false, changed: true };
 			}
 			if (event.change === "archived" || event.change === "deleted") {
-				next = { ...next, captains: next.captains.filter((c) => c.captainId !== event.captainId) };
-				if (next.threads) next = { ...next, threads: next.threads.filter((t) => t.captainId !== event.captainId) };
+				next = { ...next, agents: next.agents.filter((c) => c.agentId !== event.agentId) };
+				if (next.threads) next = { ...next, threads: next.threads.filter((t) => t.agentId !== event.agentId) };
 			}
 			return { snapshot: next, resync: true, changed: true };
 		}
 		case "daemon.started":
 			return { snapshot: next, resync: true, changed: false };
-		case "captain.reply":
-		case "captain.message":
+		case "agent.reply":
+		case "agent.message":
 		case "thread.report":
 		case "artifact.published":
 		case "output.added":
 		case "schedule.fired":
 		case "daemon.stopping":
 		case "settings.changed":
-			return { snapshot: next, resync: event.captainId !== undefined && captainIndex < 0, changed: false };
+			return { snapshot: next, resync: event.agentId !== undefined && agentIndex < 0, changed: false };
 		default:
 			// An event type newer than this build: be safe.
 			return { snapshot: next, resync: true, changed: false };
 	}
 }
 
-/** Totals across captains for the header and the footer. */
+/** Totals across agents for the header and the footer. */
 export interface Totals {
-	captains: number;
+	agents: number;
 	running: number;
-	/** Needs-you items across captains the user has not answered yet (what the user must act on). */
+	/** Needs-you items across agents the user has not answered yet (what the user must act on). */
 	needsYou: number;
-	/** Needs-you items the user answered that their captain has not resolved yet. */
+	/** Needs-you items the user answered that their agent has not resolved yet. */
 	answered: number;
-	/** Captains with at least one needs-you item. */
-	captainsNeedingYou: number;
-	/** Threads waiting on their captain (`needs_input`). */
+	/** Agents with at least one needs-you item. */
+	agentsNeedingYou: number;
+	/** Threads waiting on their agent (`needs_input`). */
 	waiting: number;
 	queued: number;
 }
@@ -230,23 +230,23 @@ export function totals(snap: UiSnapshot): Totals {
 	let running = 0;
 	let needsYou = 0;
 	let answered = 0;
-	let captainsNeedingYou = 0;
+	let agentsNeedingYou = 0;
 	let waiting = 0;
-	for (const c of snap.captains) {
+	for (const c of snap.agents) {
 		running += c.running;
 		waiting += c.needsInput;
 		const items = c.digest?.needsYou ?? [];
 		const done = items.filter((i) => i.answer).length;
 		needsYou += items.length - done;
 		answered += done;
-		if (items.length - done > 0) captainsNeedingYou++;
+		if (items.length - done > 0) agentsNeedingYou++;
 	}
 	return {
-		captains: snap.captains.length,
+		agents: snap.agents.length,
 		running,
 		needsYou,
 		answered,
-		captainsNeedingYou,
+		agentsNeedingYou,
 		waiting,
 		queued: snap.queued,
 	};

@@ -1,5 +1,5 @@
 /**
- * The /helm dashboard: an overlay with captains and their crew (top), the selected thread's
+ * The /helm dashboard: an overlay with agents and their crew (top), the selected thread's
  * state, last reply and transcript tail (bottom), and keys to message, stop, or archive.
  *
  * helmd has no per-token stream, so while the overlay is open it polls `thread.list` and
@@ -54,9 +54,9 @@ interface Detail {
 	error?: string;
 }
 
-/** Title of the detail pane: the captain, or the crew thread's id and name. */
+/** Title of the detail pane: the agent, or the crew thread's id and name. */
 function selectionTitle(row: DashboardRow): string {
-	if (row.kind === "captain") return `${row.label} · captain`;
+	if (row.kind === "agent") return `${row.label} · captain`;
 	return row.name ? `${row.label} · ${row.name}` : row.label;
 }
 
@@ -114,7 +114,7 @@ export class HelmDashboard implements Component, Focusable {
 			0,
 			this.rows.findIndex((r) => r.threadId === this.selected),
 		);
-		this.rows = buildDashboardRows(snap.captains, snap.threads ?? [], this.now());
+		this.rows = buildDashboardRows(snap.agents, snap.threads ?? [], this.now());
 		if (!this.selected || !this.rows.some((r) => r.threadId === this.selected)) {
 			// The selected thread went away (archived): stay at the same place in the list.
 			const had = this.selected !== undefined;
@@ -253,7 +253,7 @@ export class HelmDashboard implements Component, Focusable {
 		} else if (data === "s") {
 			this.mode = { kind: "confirm", action: "stop", threadId: row.threadId };
 		} else if (data === "a") {
-			if (row.kind === "captain") this.setFlash("archive a captain with /captain archive", "error");
+			if (row.kind === "agent") this.setFlash("archive a captain with /captain archive", "error");
 			else this.mode = { kind: "confirm", action: "archive", threadId: row.threadId };
 		}
 	}
@@ -371,10 +371,10 @@ export class HelmDashboard implements Component, Focusable {
 		const visible = this.rows.slice(this.scroll, this.scroll + view);
 		const widest = (kind: DashboardRow["kind"], max: number) =>
 			Math.min(max, Math.max(4, ...this.rows.filter((r) => r.kind === kind).map((r) => visibleWidth(r.label))));
-		const captainW = widest("captain", 24);
-		const idW = widest("crew", 18);
+		const agentW = widest("agent", 24);
+		const idW = widest("thread", 18);
 		const out = visible.map((r) =>
-			this.formatListRow(r, width, r.kind === "captain" ? captainW : idW, r.threadId === this.selected),
+			this.formatListRow(r, width, r.kind === "agent" ? agentW : idW, r.threadId === this.selected),
 		);
 		while (out.length < view) out.push("");
 		if (overflow) {
@@ -391,7 +391,7 @@ export class HelmDashboard implements Component, Focusable {
 		const pointer = selected ? s.fg("accent", "▶") : " ";
 		const idW = labelW;
 		let line: string;
-		if (r.kind === "captain") {
+		if (r.kind === "agent") {
 			const nameW = width >= 60 ? labelW : Math.min(labelW, visibleWidth(r.label));
 			const label = s.bold(padRight(r.label, nameW));
 			const right = [r.counts, r.age].filter(Boolean).join(" · ");
@@ -432,7 +432,7 @@ export class HelmDashboard implements Component, Focusable {
 		}
 		const detail = buildThreadDetail(thread, d?.items, this.now());
 		out.push(s.fg("muted", fit(detail.meta, width)));
-		if (sel.kind === "captain" && sel.links) out.push(s.fg("accent", fit(sel.links, width)));
+		if (sel.kind === "agent" && sel.links) out.push(s.fg("accent", fit(sel.links, width)));
 		if (detail.status) out.push(s.fg(detail.status.tone, fit(detail.status.text, width)));
 		if (d?.error) out.push(s.fg("error", fit(`refresh failed: ${d.error}`, width)));
 		const room = height - out.length;
@@ -461,7 +461,7 @@ export class HelmDashboard implements Component, Focusable {
 		const s = this.style;
 		const mode = this.mode;
 		if (mode.kind === "message" && this.input) {
-			const target = mode.row.kind === "captain" ? mode.row.label : mode.row.threadId;
+			const target = mode.row.kind === "agent" ? mode.row.label : mode.row.threadId;
 			const prompt = `${s.fg("accent", `message ${target}`)} ${s.fg("dim", "›")} `;
 			const field = this.input.render(Math.max(10, width - visibleWidth(prompt)))[0] ?? "";
 			return prompt + field;

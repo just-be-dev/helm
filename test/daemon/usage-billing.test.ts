@@ -58,7 +58,7 @@ function write(path: string, text: string): void {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, text);
 }
-const noLookup = { getThread: () => undefined, getCaptain: () => undefined };
+const noLookup = { getThread: () => undefined, getAgent: () => undefined };
 
 /** A Pi agent dir with a subscription login for pi-sub-anthropic and an API key for anthropic. */
 function agentDir(home: string, extra: Record<string, unknown> = {}): string {
@@ -165,12 +165,12 @@ describe("usage billing: ledger rows and summaries", () => {
 		const paths = helmPaths(home);
 		const hour = new Date().toISOString().slice(0, 13);
 		const old = {
-			src: "captains/board/sessions/board-1.jsonl",
+			src: "agents/board/sessions/board-1.jsonl",
 			to: 10,
 			seen: [],
 			c: "board",
 			t: "board-1",
-			r: "crew",
+			r: "thread",
 			rows: [
 				[hour, SUB, "turn", 2, 10, 10, 0, 0, 3],
 				[hour, KEY, "turn", 1, 10, 10, 0, 0, 1],

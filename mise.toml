@@ -119,7 +119,7 @@ run = "node scripts/protocol-fixtures.ts"
 
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
-run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/captain/templates dist/extension/captain/"
+run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/"
 
 # ---------------------------------------------------------------- the Helm app (app/, Rust + Rune)
 

@@ -1,7 +1,7 @@
 /**
  * Tasks (docs/design/tasks.md): a unit of crew work that helmd stores, under the id its crew
  * thread gets (`helm-34`). A task has at most one thread, with the same id. Tasks belong to one
- * captain; `blockedBy` names other tasks of that captain, and only a `done` task unblocks.
+ * agent; `blockedBy` names other tasks of that agent, and only a `done` task unblocks.
  *
  * helmd stores four statuses. What people see is a phase derived from the dependencies and from
  * the state of the task's thread (`taskPhase`), so the two never disagree.
@@ -10,7 +10,7 @@
 import * as Schema from "effect/Schema";
 import { formatModelRef } from "./config.ts";
 import {
-	CrewKind,
+	ThreadKind,
 	ModelRef,
 	TASK_PHASES,
 	TaskCounts,
@@ -29,7 +29,7 @@ export const TaskStatus = Schema.Literals(TASK_STATUSES).annotate({ identifier: 
 export type TaskStatus = typeof TaskStatus.Type;
 
 /** Who created a task. `migration`: helmd made it for a thread that existed before tasks. */
-export const TaskCreatedBy = Schema.Literals(["captain", "user", "migration"]).annotate({
+export const TaskCreatedBy = Schema.Literals(["agent", "user", "migration"]).annotate({
 	identifier: "TaskCreatedBy",
 });
 export type TaskCreatedBy = typeof TaskCreatedBy.Type;
@@ -45,7 +45,7 @@ export const TASK_PLAN_MAX = 50;
 export const TaskRun = MutableStruct({
 	model: ModelRef,
 	thinking: ThinkingLevel,
-	kind: Schema.optionalKey(CrewKind),
+	kind: Schema.optionalKey(ThreadKind),
 	turns: Schema.Finite,
 	costUsd: Schema.Finite,
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
@@ -58,21 +58,21 @@ export interface TaskRun extends Schema.Schema.Type<typeof TaskRun> {}
 export const Task = MutableStruct({
 	/** "helm-34": the same id space as crew threads; the task's thread gets this id. */
 	id: Schema.String,
-	captainId: Schema.String,
+	agentId: Schema.String,
 	/** Short, human: the thread's name once it starts. */
 	title: Schema.String,
 	/** The full text the thread gets as its first message. */
 	brief: Schema.String,
 	status: TaskStatus,
-	/** Ids of tasks of the same captain this one waits on (until each is `done`). */
+	/** Ids of tasks of the same agent this one waits on (until each is `done`). */
 	blockedBy: Schema.mutable(Schema.Array(Schema.String)),
 	/** A task this one belongs under (grouping, display only). */
 	parent: Schema.optionalKey(Schema.String),
 	/**
 	 * How to run it: `crew_start { taskId }` uses `model` and `thinking` unless it passes its own,
-	 * else picks the model by `kind`. Checked against the captain's crew model allowlist.
+	 * else picks the model by `kind`. Checked against the agent's crew model allowlist.
 	 */
-	kind: Schema.optionalKey(CrewKind),
+	kind: Schema.optionalKey(ThreadKind),
 	model: Schema.optionalKey(ModelRef),
 	thinking: Schema.optionalKey(ThinkingLevel),
 	/** One line, set when the task ends (done or cancelled). */
@@ -162,7 +162,7 @@ export function threadPhase(thread: Pick<Thread, "state" | "lastTurnAt"> | undef
 
 /**
  * Derive a task's phase. `lookup` finds other tasks (blockers); a blocker that cannot be found
- * does not block (it was deleted with its captain, which cannot happen within one captain).
+ * does not block (it was deleted with its agent, which cannot happen within one agent).
  */
 export function taskPhase(
 	task: Task,
@@ -268,8 +268,8 @@ export const TaskPlanItem = MutableStruct({
 	key: Schema.optionalKey(Schema.String),
 	title: Schema.String,
 	brief: Schema.String,
-	kind: Schema.optionalKey(CrewKind),
-	/** Model "provider/id" for its thread (on the captain's allowlist). */
+	kind: Schema.optionalKey(ThreadKind),
+	/** Model "provider/id" for its thread (on the agent's allowlist). */
 	model: Schema.optionalKey(Schema.Union([Schema.String, ModelRef])),
 	/** Thinking level for its thread (within the model's cap). */
 	thinking: Schema.optionalKey(ThinkingLevel),
@@ -281,8 +281,8 @@ export const TaskPlanItem = MutableStruct({
 export interface TaskPlanItem extends Schema.Schema.Type<typeof TaskPlanItem> {}
 
 export const TaskPlanParams = MutableStruct({
-	/** Implied for a captain connection. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Implied for an agent connection. */
+	agentId: Schema.optionalKey(Schema.String),
 	tasks: Schema.mutable(Schema.Array(TaskPlanItem)),
 }).annotate({ identifier: "TaskPlanParams" });
 export interface TaskPlanParams extends Schema.Schema.Type<typeof TaskPlanParams> {}
@@ -299,7 +299,7 @@ export const TaskUpdateParams = MutableStruct({
 	taskId: Schema.String,
 	title: Schema.optionalKey(Schema.String),
 	brief: Schema.optionalKey(Schema.String),
-	kind: Schema.optionalKey(CrewKind),
+	kind: Schema.optionalKey(ThreadKind),
 	/** Model "provider/id"; null clears it. */
 	model: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, ModelRef]))),
 	/** Thinking level; null clears it. */
@@ -324,8 +324,8 @@ export const TaskUpdateResult = MutableStruct({
 export interface TaskUpdateResult extends Schema.Schema.Type<typeof TaskUpdateResult> {}
 
 export const TaskListParams = MutableStruct({
-	/** Implied for a captain connection; omitted by the user: every active captain. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Implied for an agent connection; omitted by the user: every active agent. */
+	agentId: Schema.optionalKey(Schema.String),
 	/** Also done and cancelled tasks. Default false. */
 	includeDone: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "TaskListParams" });

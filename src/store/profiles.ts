@@ -214,9 +214,9 @@ export function describeCredentials(data: Record<string, unknown>): ProfileCrede
 }
 
 /**
- * Compat: captain records written before profiles were renamed hold `charter` and `charterChoice`.
+ * Compat: agent records written before profiles were renamed hold `charter` and `charterChoice`.
  * Read them as `profile`/`profileChoice`; the next write stores the new names. Also applied to the
- * captain of old `captain.changed` lines in events.jsonl, which stay as written.
+ * agent of old `agent.changed` lines in events.jsonl, which stay as written.
  */
 export function renameLegacyProfileFields(raw: Record<string, unknown>): Record<string, unknown> {
 	if (!("charter" in raw) && !("charterChoice" in raw)) return raw;

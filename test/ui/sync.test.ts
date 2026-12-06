@@ -8,19 +8,19 @@ import { UiSync } from "../../src/extension/ui/sync.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 import { type FixtureWorld, fixtureDaemon } from "./fixture-daemon.ts";
-import { captain, designCaptains, digest, thread } from "./fixtures.ts";
+import { agent, designAgents, digest, thread } from "./fixtures.ts";
 
 function world(): FixtureWorld {
 	return {
-		captains: designCaptains(),
+		agents: designAgents(),
 		threads: [
-			thread("board-agent", "board", "captain", "idle"),
+			thread("board-agent", "board", "agent", "idle"),
 			thread("board-1", "board", "e2e flake", "running"),
 			thread("board-2", "board", "restyle", "running"),
-			thread("warp-agent", "warp", "captain", "running"),
+			thread("warp-agent", "warp", "agent", "running"),
 			thread("warp-1", "warp", "codemode", "running"),
 			thread("warp-2", "warp", "flags", "running"),
-			thread("gatekeeper-agent", "gatekeeper", "captain", "idle"),
+			thread("gatekeeper-agent", "gatekeeper", "agent", "idle"),
 		],
 		transcripts: {},
 		calls: [],
@@ -84,7 +84,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		const s = newSync();
 		s.start();
 		await waitFor(() => s.snapshot.connection === "live");
-		assert.equal(s.snapshot.captains.length, 3);
+		assert.equal(s.snapshot.agents.length, 3);
 		assert.equal(s.snapshot.threads?.length, 7);
 		assert.equal(s.snapshot.widgetLines, 6);
 		assert.deepEqual(
@@ -94,14 +94,14 @@ describe("ui sync against a helmd with fixture handlers", () => {
 
 		fx.publish({
 			type: "digest.changed",
-			captainId: "warp",
+			agentId: "warp",
 			digest: digest("Shipped", ["review the flag rollout"]),
 			needsYouChanged: true,
 		});
 		await waitFor(() => totals(s.snapshot).needsYou === 2);
 
 		fx.world.threads.find((t) => t.id === "board-1")!.state = "idle";
-		fx.publish({ type: "thread.state", captainId: "board", threadId: "board-1", state: "idle", prev: "running" });
+		fx.publish({ type: "thread.state", agentId: "board", threadId: "board-1", state: "idle", prev: "running" });
 		await waitFor(() => totals(s.snapshot).running === 4);
 	});
 
@@ -110,9 +110,9 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		const s = newSync();
 		s.start();
 		await waitFor(() => s.snapshot.connection === "live");
-		fx.world.captains.push(captain("newbie", "Newbie", digest("Just started")));
-		fx.publish({ type: "digest.changed", captainId: "newbie", digest: digest("Just started"), needsYouChanged: false });
-		await waitFor(() => s.snapshot.captains.some((c) => c.captainId === "newbie"));
+		fx.world.agents.push(agent("newbie", "Newbie", digest("Just started")));
+		fx.publish({ type: "digest.changed", agentId: "newbie", digest: digest("Just started"), needsYouChanged: false });
+		await waitFor(() => s.snapshot.agents.some((c) => c.agentId === "newbie"));
 	});
 
 	it("starts offline without helmd, then goes live when helmd appears", async () => {
@@ -122,7 +122,7 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		assert.equal(s.snapshot.syncedAt, undefined);
 		await startHelmd(world());
 		await waitFor(() => s.snapshot.connection === "live", 5000);
-		assert.equal(s.snapshot.captains.length, 3);
+		assert.equal(s.snapshot.agents.length, 3);
 	});
 
 	it("keeps a stale picture while helmd is gone and catches up when it returns", async () => {
@@ -134,13 +134,13 @@ describe("ui sync against a helmd with fixture handlers", () => {
 		await daemon!.shutdown("restart");
 		daemon = undefined;
 		await waitFor(() => s.snapshot.connection !== "live", 5000);
-		assert.equal(s.snapshot.captains.length, 3, "the last picture is kept");
+		assert.equal(s.snapshot.agents.length, 3, "the last picture is kept");
 		assert.notEqual(s.snapshot.syncedAt, undefined);
 
 		// Changes made while Dispatch could not see them.
-		w.captains = w.captains.filter((c) => c.captainId !== "gatekeeper");
+		w.agents = w.agents.filter((c) => c.agentId !== "gatekeeper");
 		await startHelmd(w);
-		await waitFor(() => s.snapshot.connection === "live" && s.snapshot.captains.length === 2, 8000);
+		await waitFor(() => s.snapshot.connection === "live" && s.snapshot.agents.length === 2, 8000);
 	});
 
 	it("marks a helmd that was stopped on purpose, and clears the mark when it is back", async () => {

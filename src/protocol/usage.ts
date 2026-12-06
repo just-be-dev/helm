@@ -27,13 +27,13 @@ export function isUsageRange(value: unknown): value is UsageRange {
 /**
  * What spend is attributed to:
  * - `dispatch`: the Dispatch model (terminal Dispatch and the app's hosted Dispatch share its sessions);
- * - `captain`: captains' own turns;
+ * - `agent`: agents' own turns;
  * - `crew`: crew threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
  * - `summary`: helmd's recent-work summaries (`work.recent`);
  * - `classifier`: the router's classifier calls (no cost data; counted as calls).
  */
-export const USAGE_ROLES = ["dispatch", "captain", "crew", "compaction", "summary", "classifier"] as const;
+export const USAGE_ROLES = ["dispatch", "agent", "thread", "compaction", "summary", "classifier"] as const;
 export const UsageRole = Schema.Literals(USAGE_ROLES).annotate({ identifier: "UsageRole" });
 export type UsageRole = typeof UsageRole.Type;
 
@@ -87,18 +87,18 @@ export const UsageByModel = MutableStruct({
 }).annotate({ identifier: "UsageByModel" });
 export interface UsageByModel extends Schema.Schema.Type<typeof UsageByModel> {}
 
-export const UsageByCaptain = MutableStruct({
+export const UsageByAgent = MutableStruct({
 	...UsageTotals.fields,
-	captainId: Schema.String,
-	/** Absent when the captain no longer exists. */
+	agentId: Schema.String,
+	/** Absent when the agent no longer exists. */
 	name: Schema.optionalKey(Schema.String),
 	archived: Schema.optionalKey(Schema.Boolean),
-}).annotate({ identifier: "UsageByCaptain" });
-export interface UsageByCaptain extends Schema.Schema.Type<typeof UsageByCaptain> {}
+}).annotate({ identifier: "UsageByAgent" });
+export interface UsageByAgent extends Schema.Schema.Type<typeof UsageByAgent> {}
 
 export const UsageByProfile = MutableStruct({
 	...UsageTotals.fields,
-	/** Profile id (`main` for captains without one, Dispatch and its classifier). */
+	/** Profile id (`main` for agents without one, Dispatch and its classifier). */
 	profileId: Schema.String,
 	/** Absent when the profile no longer exists. */
 	name: Schema.optionalKey(Schema.String),
@@ -108,9 +108,9 @@ export interface UsageByProfile extends Schema.Schema.Type<typeof UsageByProfile
 export const UsageByThread = MutableStruct({
 	...UsageTotals.fields,
 	threadId: Schema.String,
-	captainId: Schema.String,
-	role: Schema.Literals(["captain", "crew"]),
-	/** Thread name; for a captain's own thread, the captain's name. Absent when the thread is gone. */
+	agentId: Schema.String,
+	role: Schema.Literals(["agent", "thread"]),
+	/** Thread name; for an agent's own thread, the agent's name. Absent when the thread is gone. */
 	name: Schema.optionalKey(Schema.String),
 	kind: Schema.optionalKey(Schema.String),
 	/** The thread's model now ("provider/id"). */
@@ -137,8 +137,8 @@ export const UsageSummaryParams = MutableStruct({
 	range: Schema.optionalKey(UsageRange),
 	/** Rows of `byThread` (default 20, at most 200). */
 	topThreads: Schema.optionalKey(Schema.Finite),
-	/** Restrict to one captain (its threads, its compactions; no Dispatch or classifier). */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Restrict to one agent (its threads, its compactions; no Dispatch or classifier). */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "UsageSummaryParams" });
 export interface UsageSummaryParams extends Schema.Schema.Type<typeof UsageSummaryParams> {}
 
@@ -161,9 +161,9 @@ export const UsageSummaryResult = MutableStruct({
 	/** By cost, highest first. */
 	byModel: Schema.mutable(Schema.Array(UsageByModel)),
 	/** By cost, highest first. */
-	byCaptain: Schema.mutable(Schema.Array(UsageByCaptain)),
+	byAgent: Schema.mutable(Schema.Array(UsageByAgent)),
 	/**
-	 * By cost, highest first: each captain's usage under the profile it uses now (a captain
+	 * By cost, highest first: each agent's usage under the profile it uses now (an agent
 	 * moved to another profile counts there for its whole history). Absent from an older helmd.
 	 */
 	byProfile: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByProfile))),
@@ -250,8 +250,8 @@ const padStart = (s: string, n: number): string => (s.length >= n ? s : " ".repe
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export const UsageTextOptions = MutableStruct({
-	/** Rows of the captain and thread lists (default 5 and 10). */
-	captains: Schema.optionalKey(Schema.Finite),
+	/** Rows of the agent and thread lists (default 5 and 10). */
+	agents: Schema.optionalKey(Schema.Finite),
 	threads: Schema.optionalKey(Schema.Finite),
 	/** Leave out the by-day bars (Dispatch's compact /costs). */
 	trend: Schema.optionalKey(Schema.Boolean),
@@ -326,11 +326,11 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 			lines.push(`  ${padEnd(label, 6)} ${padStart(p.costUsd > 0 ? formatUsd(p.costUsd) : "·", 9)}  ${bar}`);
 		}
 	}
-	const captains = s.byCaptain.slice(0, options.captains ?? 5);
-	if (captains.length > 0) {
+	const agents = s.byAgent.slice(0, options.agents ?? 5);
+	if (agents.length > 0) {
 		lines.push("", "Top captains");
-		for (const c of captains) {
-			const name = `${c.name ?? c.captainId}${c.archived ? " (archived)" : ""}`;
+		for (const c of agents) {
+			const name = `${c.name ?? c.agentId}${c.archived ? " (archived)" : ""}`;
 			lines.push(
 				`  ${padEnd(cut(name, 30), 30)} ${padStart(formatUsd(c.costUsd), 9)}  ${padStart(percent(c.costUsd, t.costUsd), 4)}`,
 			);
@@ -349,7 +349,7 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	if (threads.length > 0) {
 		lines.push("", `Top threads (${threads.length} of ${s.threadCount})`);
 		for (const th of threads) {
-			const what = th.role === "captain" ? "captain" : (th.kind ?? "crew");
+			const what = th.role === "agent" ? "agent" : (th.kind ?? "thread");
 			const facts = [what, th.model ? shortModel(th.model) : "", th.archived ? "archived" : (th.state ?? "")]
 				.filter(Boolean)
 				.join(" · ");

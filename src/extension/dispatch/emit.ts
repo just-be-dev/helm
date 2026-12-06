@@ -34,7 +34,7 @@ import {
 	type HelmRoutedDetails,
 } from "../shared/messages.ts";
 
-/** Longest captain reply put into the model's context (the renderer shows `details.text` in full). */
+/** Longest agent reply put into the model's context (the renderer shows `details.text` in full). */
 export const REPLY_CONTEXT_MAX = 1500;
 
 /** The part of the Pi API this module uses. */
@@ -78,15 +78,15 @@ export function routedContent(d: HelmRoutedDetails): string {
 				? "Dispatch model"
 				: "";
 		const tag = `part ${d.split.index} of ${d.split.count}${how ? `, ${how}` : ""}`;
-		const line = `→ ${d.captainName} (${tag})${mode}: ${quote(d.text, 80)}${pics}`;
+		const line = `→ ${d.agentName} (${tag})${mode}: ${quote(d.text, 80)}${pics}`;
 		return d.split.message ? `${d.split.message}\n${line}` : line;
 	}
 	if (d.rerouted) {
 		const moved = d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : "";
-		return `→ ${d.captainName} (/reroute${moved})${mode}: ${quote(d.text)}${pics}`;
+		return `→ ${d.agentName} (/reroute${moved})${mode}: ${quote(d.text)}${pics}`;
 	}
 	if (d.step === "escalation") {
-		return `→ ${d.captainName} (Dispatch model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}${pics}`;
+		return `→ ${d.agentName} (Dispatch model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}${pics}`;
 	}
 	const how =
 		d.step === "classifier" && d.confidence !== undefined
@@ -95,7 +95,7 @@ export function routedContent(d: HelmRoutedDetails): string {
 				? " (/to)"
 				: "";
 	const moved = d.reroutedFrom ? ` (moved from ${d.reroutedFrom})` : "";
-	return `→ ${d.captainName}${how}${mode}${moved}: ${d.text}${pics}`;
+	return `→ ${d.agentName}${how}${mode}${moved}: ${d.text}${pics}`;
 }
 
 export function replyContent(d: HelmReplyDetails): string {
@@ -105,7 +105,7 @@ export function replyContent(d: HelmReplyDetails): string {
 		d.catchUp ? "while you were away" : "",
 		d.error ? `run failed: ${d.error}; may be incomplete` : "",
 	];
-	const label = `${d.captainName}${tags.some(Boolean) ? ` (${tags.filter(Boolean).join("; ")})` : ""}`;
+	const label = `${d.agentName}${tags.some(Boolean) ? ` (${tags.filter(Boolean).join("; ")})` : ""}`;
 	return `${label}: ${cap(d.text, REPLY_CONTEXT_MAX, `(truncated; /thread ${d.threadId} shows all)`)}`;
 }
 
@@ -114,7 +114,7 @@ export function needsYouContent(d: HelmNeedsYouDetails): string {
 	const changed = new Set(d.changed ?? []);
 	const mark = (id: string): string => (added.has(id) ? " (new)" : changed.has(id) ? " (updated)" : "");
 	const lines = d.items.map((item) => `- ${item.text}${mark(item.id)}`);
-	return `${d.captainName} needs you:\n${lines.join("\n")}`;
+	return `${d.agentName} needs you:\n${lines.join("\n")}`;
 }
 
 export function noticeContent(d: HelmNoticeDetails): string {
@@ -189,7 +189,7 @@ export class ThreadEmitter {
 	}
 
 	/**
-	 * The user answered a needs-you item: an entry (the captain's reply follows as a reply). The
+	 * The user answered a needs-you item: an entry (the agent's reply follows as a reply). The
 	 * answer itself shows inside the needs-you card, which follows its items; renderers draw this
 	 * as a one-line marker of when it was given.
 	 */

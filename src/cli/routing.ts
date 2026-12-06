@@ -4,7 +4,7 @@
  * read command: it reads the file and never starts helmd.
  *
  * For each message the router was asked about, "actual" is where the message ended up: the
- * last decision with a captain (an escalation's `helm_route`, a `/reroute` correction), or
+ * last decision with an agent (an escalation's `helm_route`, a `/reroute` correction), or
  * `helm` when the Dispatch model answered it itself. A correction always wins: it is the user
  * saying where the message belonged.
  */
@@ -33,13 +33,13 @@ export interface RoutingReport {
 	compared: number;
 	/** The router's final target (after the sticky fallback) matched. */
 	agree: number;
-	/** The model itself named the right captain. */
+	/** The model itself named the right agent. */
 	modelAgree: number;
 	/** The model said `unclear`. */
 	unclear: number;
-	/** Unclear, and the sticky fallback chose the right captain. */
+	/** Unclear, and the sticky fallback chose the right agent. */
 	guessedRight: number;
-	/** Named a captain, and it was the wrong one. */
+	/** Named an agent, and it was the wrong one. */
 	wrong: number;
 	/** Unclear with nobody to fall back on: the user would have been asked. */
 	asked: number;
@@ -106,12 +106,12 @@ export function routingReport(text: string, since: number): RoutingReport {
 			const t = Date.parse(String(r.time));
 			if (Number.isFinite(t) && t >= since) suggestions.push(toSuggestion(r, id));
 		} else if (r.kind === "decision" && !corrected.has(id)) {
-			// A split message's parts go to several captains: the router does not split, skip them.
+			// A split message's parts go to several agents: the router does not split, skip them.
 			if (typeof r.part === "number") actual.set(id, "split");
 			else if (typeof r.target === "string") actual.set(id, r.target);
 			else if (r.step === "escalation" && !actual.has(id)) actual.set(id, "helm");
-		} else if (r.kind === "correction" && typeof r.toCaptainId === "string") {
-			actual.set(id, r.toCaptainId);
+		} else if (r.kind === "correction" && typeof r.toAgentId === "string") {
+			actual.set(id, r.toAgentId);
 			corrected.add(id);
 		}
 	}

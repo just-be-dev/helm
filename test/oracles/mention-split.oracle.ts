@@ -1,16 +1,16 @@
 /*
-This oracle owns the mention split's promise, checked on what `splitByMentions(text, captains)`
-returns for a message whose lines start with captain mentions: the shared preamble, then one part
-per captain holding that captain's lines verbatim, with its delivery mode. It owns
+This oracle owns the mention split's promise, checked on what `splitByMentions(text, agents)`
+returns for a message whose lines start with agent mentions: the shared preamble, then one part
+per agent holding that agent's lines verbatim, with its delivery mode. It owns
 `src/extension/dispatch/split.ts#splitByMentions` and `#maskCode`.
 
 ```ts
-splitByMentions("Context.\n@ops rotate keys\n@board ship it", captains)
+splitByMentions("Context.\n@ops rotate keys\n@board ship it", agents)
 // → { preamble: "Context.", parts: [ops: "rotate keys", board: "ship it"] }
 // → parts in first-mention order, modes from `!steer` after a mention, else from a leading one
-splitByMentions("See `😀😀` first.\n@ops rotate keys\n@board ship it", captains)
+splitByMentions("See `😀😀` first.\n@ops rotate keys\n@board ship it", agents)
 // → the same split: code is masked for finding mentions, never shifts the cut
-splitByMentions("@ops rotate keys", captains) // → undefined: one captain is no split
+splitByMentions("@ops rotate keys", agents) // → undefined: one agent is no split
 ```
 
 Why can an emoji in a code span move a cut? Mentions are found in a copy of the text with code
@@ -20,25 +20,25 @@ offset: a character outside the Basic Multilingual Plane is two code units, so b
 space shifts every later cut left by one.
 
 The mechanism has three parts: the mask, the split points (a mention at the start of a line, after
-an optional list marker), and runs (consecutive split points for one captain are one segment, so
-only the run's first mention and its directives are removed; a captain's separate runs merge with
+an optional list marker), and runs (consecutive split points for one agent are one segment, so
+only the run's first mention and its directives are removed; an agent's separate runs merge with
 a blank line between). DESIGN.md "Split messages" is the authority: "A segment runs to the next
-split point of a different captain; one captain's segments merge (blank line between); a mention
-with an empty body is dropped. Fewer than two captains left: no split. Text before the first split
+split point of a different agent; one agent's segments merge (blank line between); a mention
+with an empty body is dropped. Fewer than two agents left: no split. Text before the first split
 point is a preamble prefixed to every part … `!steer`/`!queue` after a mention sets that part's
 mode; one before the first mention is the default for the rest."
 
 Laws. *Segments*: for every message of preamble lines and mention lines, the result is undefined
-exactly when fewer than two captains keep a non-empty segment, and otherwise its preamble and its
-parts (captain and segment, in first-mention order) are those the runs predict, every character of
-the original text kept. A caller that breaks it sends a captain a segment with the wrong first or
-last characters (a sentence's tail goes to the next captain). *Modes*: each part's mode is the
-first mode given after a mention of that captain whose run has a body, else the leading one.
+exactly when fewer than two agents keep a non-empty segment, and otherwise its preamble and its
+parts (agent and segment, in first-mention order) are those the runs predict, every character of
+the original text kept. A caller that breaks it sends an agent a segment with the wrong first or
+last characters (a sentence's tail goes to the next agent). *Modes*: each part's mode is the
+first mode given after a mention of that agent whose run has a body, else the leading one.
 
-The model builds the expected split from the history's structure (which line names which captain)
+The model builds the expected split from the history's structure (which line names which agent)
 and never scans the rendered text. Histories draw words, inline code spans over an alphabet with
 astral characters, combining marks and `@`/`.` inside code, list markers, case variants of the
-captains' ids and alias, and directives. The driver records the split with captains reduced to ids.
+agents' ids and alias, and directives. The driver records the split with agents reduced to ids.
 
 Limits: no fenced code blocks, no sentence-start mentions (`a. @ops`), no mid-line mentions outside
 code, and no ambiguous or unknown names (they cancel or create; other code owns that). Code span
@@ -47,15 +47,15 @@ content comes from a fixed alphabet of 16 characters rather than every string.
 
 import { type Calibration, differs, type Observation, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
-import type { RouteCaptain } from "../../src/extension/dispatch/router.ts";
+import type { RouteAgent } from "../../src/extension/dispatch/router.ts";
 import { splitByMentions } from "../../src/extension/dispatch/split.ts";
 
-const CAPTAINS: RouteCaptain[] = [
+const AGENTS: RouteAgent[] = [
 	{ id: "ops", name: "Ops", purpose: "", needsYou: [] },
 	{ id: "board", name: "Board", purpose: "", needsYou: [] },
 	{ id: "site", name: "Docs Site", alias: "docs", purpose: "", needsYou: [] },
 ];
-/** How a line may write each captain's mention (all resolve to exactly that captain). */
+/** How a line may write each agent's mention (all resolve to exactly that agent). */
 const SPELLINGS = [
 	["ops", "Ops", "OPS"],
 	["board", "Board"],
@@ -65,7 +65,7 @@ const SPELLINGS = [
 type Token = { word: string } | { code: string };
 type Mode = "" | "!queue" | "!steer";
 interface MentionLine {
-	captain: number;
+	agent: number;
 	spelling: number;
 	marker: string;
 	mode: Mode;
@@ -94,7 +94,7 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
 	preamble: fc.array(fc.array(token, { minLength: 1, maxLength: 4 }), { maxLength: 2 }),
 	lines: fc.array(
 		fc.record({
-			captain: fc.nat(2),
+			agent: fc.nat(2),
 			spelling: fc.nat(2),
 			marker: fc.constantFrom("", "- ", "* ", "1. ", "  "),
 			mode,
@@ -107,7 +107,7 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
 const renderTokens = (tokens: readonly Token[]): string =>
 	tokens.map((t) => ("word" in t ? t.word : `\`${t.code}\``)).join(" ");
 const spelling = (l: MentionLine): string => {
-	const forms = SPELLINGS[l.captain]!;
+	const forms = SPELLINGS[l.agent]!;
 	return forms[l.spelling % forms.length]!;
 };
 const renderLine = (l: MentionLine): string =>
@@ -124,7 +124,7 @@ function resolve(history: History): Plan {
 }
 
 interface ExpectedPart {
-	captain: string;
+	agent: string;
 	segment: string;
 	mode: string | null;
 }
@@ -133,27 +133,27 @@ type Expected = { preamble: string; parts: ExpectedPart[] } | null;
 /** The split the runs predict, from the history's structure. */
 function model(plan: Plan): Expected {
 	const { lines, lead, preamble } = plan.history;
-	const byCaptain = new Map<number, { segments: string[]; mode: Mode }>();
+	const byAgent = new Map<number, { segments: string[]; mode: Mode }>();
 	for (let i = 0; i < lines.length; ) {
 		let j = i + 1;
-		while (j < lines.length && lines[j]!.captain === lines[i]!.captain) j++;
+		while (j < lines.length && lines[j]!.agent === lines[i]!.agent) j++;
 		// A run: the first line's body, then the run's later lines as typed.
 		const first = lines[i]!;
 		const segment = [renderTokens(first.body), ...lines.slice(i + 1, j).map(renderLine)].join("\n").trim();
 		if (segment) {
-			const entry = byCaptain.get(first.captain) ?? { segments: [], mode: "" };
+			const entry = byAgent.get(first.agent) ?? { segments: [], mode: "" };
 			entry.segments.push(segment);
 			if (!entry.mode) entry.mode = first.mode;
-			byCaptain.set(first.captain, entry);
+			byAgent.set(first.agent, entry);
 		}
 		i = j;
 	}
-	if (new Set(lines.map((l) => l.captain)).size < 2 || byCaptain.size < 2) return null;
+	if (new Set(lines.map((l) => l.agent)).size < 2 || byAgent.size < 2) return null;
 	const modeName = (m: Mode): string | null => (m ? m.slice(1) : null);
 	return {
 		preamble: preamble.map(renderTokens).join("\n"),
-		parts: [...byCaptain].map(([c, e]) => ({
-			captain: CAPTAINS[c]!.id,
+		parts: [...byAgent].map(([c, e]) => ({
+			agent: AGENTS[c]!.id,
 			segment: e.segments.join("\n\n"),
 			mode: modeName(e.mode || lead),
 		})),
@@ -166,14 +166,13 @@ function reached(plan: Plan, _trace: unknown, expected: Expected): string[] {
 	const tokens = [...history.preamble.flat(), ...history.lines.flatMap((l) => l.body)];
 	if (tokens.some((t) => "code" in t && /[\u{10000}-\u{10FFFF}]/u.test(t.code))) states.push("astral-code");
 	const { lines } = history;
-	if (lines.some((l, i) => i > 0 && lines[i - 1]!.captain === l.captain)) states.push("same-captain-run");
+	if (lines.some((l, i) => i > 0 && lines[i - 1]!.agent === l.agent)) states.push("same-agent-run");
 	if (
 		lines.some(
-			(l, i) =>
-				i >= 2 && lines[i - 1]!.captain !== l.captain && lines.slice(0, i - 1).some((p) => p.captain === l.captain),
+			(l, i) => i >= 2 && lines[i - 1]!.agent !== l.agent && lines.slice(0, i - 1).some((p) => p.agent === l.agent),
 		)
 	)
-		states.push("captain-revisited");
+		states.push("agent-revisited");
 	if (history.lead) states.push("lead-mode");
 	if (lines.some((l) => l.mode)) states.push("line-mode");
 	if (lines.some((l) => l.marker.trim())) states.push("list-marker");
@@ -182,14 +181,14 @@ function reached(plan: Plan, _trace: unknown, expected: Expected): string[] {
 
 function driver(plan: Plan, observe: (checkpoint: string, value: unknown) => void): void {
 	try {
-		const split = splitByMentions(plan.text, CAPTAINS);
+		const split = splitByMentions(plan.text, AGENTS);
 		observe(
 			"split",
 			split
 				? {
 						preamble: split.preamble,
 						parts: split.parts.map((p) => ({
-							captain: p.target.kind === "captain" ? p.target.captain.id : `new:${p.target.name}`,
+							agent: p.target.kind === "agent" ? p.target.agent.id : `new:${p.target.name}`,
 							segment: p.segment,
 							mode: p.mode ?? null,
 						})),
@@ -207,7 +206,7 @@ const observed = (obs: ReadonlyArray<Observation>): Expected =>
 /** A split without its modes; anything else (a `threw` record) as it is, so the comparison reports it. */
 const withoutModes = (s: Expected) =>
 	s && Array.isArray(s.parts)
-		? { preamble: s.preamble, parts: s.parts.map((p) => ({ captain: p.captain, segment: p.segment })) }
+		? { preamble: s.preamble, parts: s.parts.map((p) => ({ agent: p.agent, segment: p.segment })) }
 		: s;
 
 const constructed = [
@@ -218,8 +217,8 @@ const constructed = [
 			lead: "",
 			preamble: [[{ word: "the" }, { code: "😀😀" }, { word: "now." }]],
 			lines: [
-				{ captain: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }, { word: "the" }, { word: "build" }] },
-				{ captain: 1, spelling: 0, marker: "", mode: "", body: [{ word: "ship" }, { word: "it" }] },
+				{ agent: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }, { word: "the" }, { word: "build" }] },
+				{ agent: 1, spelling: 0, marker: "", mode: "", body: [{ word: "ship" }, { word: "it" }] },
 			],
 		}),
 	},
@@ -230,23 +229,23 @@ const constructed = [
 			lead: "",
 			preamble: [],
 			lines: [
-				{ captain: 2, spelling: 0, marker: "", mode: "", body: [{ code: "𝒳" }, { word: "fix" }] },
-				{ captain: 0, spelling: 1, marker: "- ", mode: "", body: [{ word: "ok?" }] },
-				{ captain: 1, spelling: 1, marker: "- ", mode: "", body: [{ code: "🇫🇷@board" }] },
+				{ agent: 2, spelling: 0, marker: "", mode: "", body: [{ code: "𝒳" }, { word: "fix" }] },
+				{ agent: 0, spelling: 1, marker: "- ", mode: "", body: [{ word: "ok?" }] },
+				{ agent: 1, spelling: 1, marker: "- ", mode: "", body: [{ code: "🇫🇷@board" }] },
 			],
 		}),
 	},
 	{
 		name: "a run and a revisit",
-		enters: ["split", "same-captain-run", "captain-revisited", "line-mode"],
+		enters: ["split", "same-agent-run", "agent-revisited", "line-mode"],
 		build: (): History => ({
 			lead: "",
 			preamble: [],
 			lines: [
-				{ captain: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }] },
-				{ captain: 0, spelling: 2, marker: "", mode: "", body: [{ word: "the" }] },
-				{ captain: 1, spelling: 0, marker: "", mode: "", body: [{ word: "ship" }] },
-				{ captain: 0, spelling: 0, marker: "", mode: "!steer", body: [{ word: "now." }] },
+				{ agent: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }] },
+				{ agent: 0, spelling: 2, marker: "", mode: "", body: [{ word: "the" }] },
+				{ agent: 1, spelling: 0, marker: "", mode: "", body: [{ word: "ship" }] },
+				{ agent: 0, spelling: 0, marker: "", mode: "!steer", body: [{ word: "now." }] },
 			],
 		}),
 	},
@@ -257,8 +256,8 @@ const constructed = [
 			lead: "!steer",
 			preamble: [[{ word: "ok?" }]],
 			lines: [
-				{ captain: 1, spelling: 0, marker: "1. ", mode: "!queue", body: [{ word: "build" }] },
-				{ captain: 2, spelling: 1, marker: "1. ", mode: "", body: [{ word: "it" }] },
+				{ agent: 1, spelling: 0, marker: "1. ", mode: "!queue", body: [{ word: "build" }] },
+				{ agent: 2, spelling: 1, marker: "1. ", mode: "", body: [{ word: "it" }] },
 			],
 		}),
 	},
@@ -269,8 +268,8 @@ const constructed = [
 			lead: "",
 			preamble: [],
 			lines: [
-				{ captain: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }] },
-				{ captain: 1, spelling: 0, marker: "", mode: "", body: [] },
+				{ agent: 0, spelling: 0, marker: "", mode: "", body: [{ word: "fix" }] },
+				{ agent: 1, spelling: 0, marker: "", mode: "", body: [] },
 			],
 		}),
 	},
@@ -282,8 +281,8 @@ const histories = {
 		"split",
 		"no-split",
 		"astral-code",
-		"same-captain-run",
-		"captain-revisited",
+		"same-agent-run",
+		"agent-revisited",
 		"lead-mode",
 		"line-mode",
 		"list-marker",
@@ -324,7 +323,7 @@ const segmentCalibrations: Array<Calibration<History, Plan>> = [
 		corrupt: (trace) =>
 			trace.map((o) =>
 				o.checkpoint === "split"
-					? { ...o, value: { preamble: "", parts: [{ captain: "ops", segment: "fix", mode: null }] } }
+					? { ...o, value: { preamble: "", parts: [{ agent: "ops", segment: "fix", mode: null }] } }
 					: o,
 			),
 	},
@@ -374,8 +373,8 @@ oracleProperty({
 			differs(
 				"split",
 				"modes",
-				actual.parts.map((p) => [p.captain, p.mode]),
-				expected.parts.map((p) => [p.captain, p.mode]),
+				actual.parts.map((p) => [p.agent, p.mode]),
+				expected.parts.map((p) => [p.agent, p.mode]),
 				"a part's delivery mode differs",
 			) ?? pass
 		);

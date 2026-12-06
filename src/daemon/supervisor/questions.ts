@@ -1,6 +1,6 @@
 /**
  * Open questions (docs/DESIGN.md "Open questions"): a user message whose reply deferred the answer
- * stays open until the captain answers it, so the answer reaches Dispatch even though it comes in
+ * stays open until the agent answers it, so the answer reaches Dispatch even though it comes in
  * a later turn that no user message started (typically the turn that reads a crew report).
  *
  * - **Open.** A turn that answered a user message and started or messaged crew (`crew_start`,
@@ -8,13 +8,13 @@
  *   those threads.
  * - **Answered.** A later turn that took a report from one of a question's threads, did not defer
  *   again (no crew started or messaged) and ended with text answers it. A turn that did defer adds
- *   its threads to the question and stays out of Dispatch, as report turns do. The captain can also
- *   answer explicitly with `answer_user` (`captain.answer`).
+ *   its threads to the question and stays out of Dispatch, as report turns do. The agent can also
+ *   answer explicitly with `answer_user` (`agent.answer`).
  * - **Closed.** A reply to a newer user message that took a question's report answers it
  *   (`answered`); a newer message answered directly closes the older questions none of whose
  *   threads still works (`superseded`); a question open longer than the TTL expires (`expired`).
  *
- * The book is pure apart from its file: `captains/<slug>/questions.json`, written by helmd only.
+ * The book is pure apart from its file: `agents/<slug>/questions.json`, written by helmd only.
  */
 
 import { existsSync, rmSync } from "node:fs";
@@ -39,14 +39,14 @@ export interface OpenQuestion {
 	threadIds: string[];
 }
 
-/** What a settled captain turn did, for [`QuestionBook.settle`]. */
+/** What a settled agent turn did, for [`QuestionBook.settle`]. */
 export interface TurnFacts {
 	/** User messages the turn answered, oldest first, with their text and time. */
 	user: Array<{ messageId: string; text: string; time: string }>;
 	/** Final text. */
 	text: string;
-	/** Crew threads the captain started or messaged during the turn. */
-	crewTouched: string[];
+	/** Crew threads the agent started or messaged during the turn. */
+	threadTouched: string[];
 	/** Crew threads whose reports the turn took. */
 	reportThreadIds: string[];
 	/** The run failed (its text, if any, is not an answer). */
@@ -59,7 +59,7 @@ export interface Closed {
 }
 
 export interface TurnOutcome {
-	/** For `captain.reply.question`. */
+	/** For `agent.reply.question`. */
 	question?: ReplyQuestion;
 	closed: Closed[];
 }
@@ -77,48 +77,46 @@ export class QuestionBook {
 		this.store = store;
 	}
 
-	private path(captainId: string): string {
-		return join(this.store.captainPaths(captainId).dir, "questions.json");
+	private path(agentId: string): string {
+		return join(this.store.agentPaths(agentId).dir, "questions.json");
 	}
 
-	/** The open questions of a captain, oldest first. */
-	list(captainId: string): OpenQuestion[] {
-		let list = this.cache.get(captainId);
+	/** The open questions of an agent, oldest first. */
+	list(agentId: string): OpenQuestion[] {
+		let list = this.cache.get(agentId);
 		if (!list) {
-			const raw = existsSync(this.path(captainId))
-				? readJson<{ open?: OpenQuestion[] }>(this.path(captainId))
-				: undefined;
+			const raw = existsSync(this.path(agentId)) ? readJson<{ open?: OpenQuestion[] }>(this.path(agentId)) : undefined;
 			list = Array.isArray(raw?.open) ? raw.open.filter((q) => q && typeof q.messageId === "string") : [];
-			this.cache.set(captainId, list);
+			this.cache.set(agentId, list);
 		}
 		return list;
 	}
 
-	private save(captainId: string, list: OpenQuestion[]): void {
-		this.cache.set(captainId, list);
-		const path = this.path(captainId);
+	private save(agentId: string, list: OpenQuestion[]): void {
+		this.cache.set(agentId, list);
+		const path = this.path(agentId);
 		try {
 			if (list.length === 0) {
 				if (existsSync(path)) rmSync(path, { force: true });
 			} else writeJsonAtomic(path, { open: list });
 		} catch {
-			// The captain's directory is gone (deleted captain): nothing to keep.
+			// The agent's directory is gone (deleted agent): nothing to keep.
 		}
 	}
 
-	/** Forget a captain's questions (it was deleted). */
-	forget(captainId: string): void {
-		this.cache.delete(captainId);
+	/** Forget an agent's questions (it was deleted). */
+	forget(agentId: string): void {
+		this.cache.delete(agentId);
 	}
 
 	/**
-	 * A captain's turn settled. `busy(threadId)` says whether a crew thread still works (running,
+	 * An agent's turn settled. `busy(threadId)` says whether a crew thread still works (running,
 	 * queued or waiting on an answer), for superseding.
 	 */
-	settle(captainId: string, facts: TurnFacts, now: Date, busy: (threadId: string) => boolean): TurnOutcome {
-		const list = [...this.list(captainId)];
+	settle(agentId: string, facts: TurnFacts, now: Date, busy: (threadId: string) => boolean): TurnOutcome {
+		const list = [...this.list(agentId)];
 		const out: TurnOutcome = { closed: [] };
-		const deferred = facts.crewTouched.length > 0;
+		const deferred = facts.threadTouched.length > 0;
 		const hasText = !facts.failed && facts.text.trim().length > 0;
 		const reported = list.filter((q) => q.threadIds.some((id) => facts.reportThreadIds.includes(id)));
 		const latest = facts.user.at(-1);
@@ -133,7 +131,7 @@ export class QuestionBook {
 					askedAt: latest.time,
 					ack: clip(facts.text),
 					openedAt: now.toISOString(),
-					threadIds: [...new Set(facts.crewTouched)],
+					threadIds: [...new Set(facts.threadTouched)],
 				};
 				next.push(q);
 				out.question = {
@@ -153,11 +151,11 @@ export class QuestionBook {
 				}
 				next = next.filter((q) => !out.closed.some((c) => c.question === q));
 			} else if (deferred) {
-				for (const q of reported) addThreads(q, facts.crewTouched);
+				for (const q of reported) addThreads(q, facts.threadTouched);
 			}
 		} else if (reported.length > 0) {
 			if (deferred) {
-				for (const q of reported) addThreads(q, facts.crewTouched);
+				for (const q of reported) addThreads(q, facts.threadTouched);
 			} else if (hasText) {
 				const [answered, ...rest] = [...reported].reverse();
 				if (answered) {
@@ -174,13 +172,13 @@ export class QuestionBook {
 				next = next.filter((q) => !reported.includes(q));
 			}
 		}
-		this.save(captainId, next);
+		this.save(agentId, next);
 		return out;
 	}
 
 	/** Answer a question explicitly (`answer_user`): the one named, else the only open one. */
-	answer(captainId: string, messageId: string | undefined): OpenQuestion {
-		const list = this.list(captainId);
+	answer(agentId: string, messageId: string | undefined): OpenQuestion {
+		const list = this.list(agentId);
 		let q: OpenQuestion | undefined;
 		if (messageId) {
 			q = list.find((x) => x.messageId === messageId);
@@ -196,24 +194,24 @@ export class QuestionBook {
 		}
 		const found = q as OpenQuestion;
 		this.save(
-			captainId,
+			agentId,
 			list.filter((x) => x !== found),
 		);
 		return found;
 	}
 
-	/** Close the questions open longer than `ttlMs`, across `captainIds`. */
-	expire(captainIds: string[], now: Date, ttlMs: number): Array<Closed & { captainId: string }> {
-		const out: Array<Closed & { captainId: string }> = [];
-		for (const captainId of captainIds) {
-			const list = this.list(captainId);
+	/** Close the questions open longer than `ttlMs`, across `agentIds`. */
+	expire(agentIds: string[], now: Date, ttlMs: number): Array<Closed & { agentId: string }> {
+		const out: Array<Closed & { agentId: string }> = [];
+		for (const agentId of agentIds) {
+			const list = this.list(agentId);
 			const stale = list.filter((q) => now.getTime() - Date.parse(q.openedAt) >= ttlMs);
 			if (stale.length === 0) continue;
 			this.save(
-				captainId,
+				agentId,
 				list.filter((q) => !stale.includes(q)),
 			);
-			for (const question of stale) out.push({ captainId, question, reason: "expired" });
+			for (const question of stale) out.push({ agentId, question, reason: "expired" });
 		}
 		return out;
 	}

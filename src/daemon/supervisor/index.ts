@@ -125,7 +125,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
  * Leftover processes and long tool calls. When a thread's run ends (settled, aborted, or its Pi
  * exited), processes its shell commands left running are killed, except servers (a process
  * listening on a TCP port), which stay until the thread is archived. A crew tool call running
- * longer than `limits.toolCallAlertMinutes` is reported to its captain once.
+ * longer than `limits.toolCallAlertMinutes` is reported to its agent once.
  */
 function watchLeftovers(
 	ctx: DaemonContext,
@@ -172,7 +172,7 @@ function watchLeftovers(
 		const thresholdMs = ctx.config().limits.toolCallAlertMinutes * 60_000;
 		for (const call of watchdog.check(thresholdMs)) {
 			const thread = ctx.store.getThread(call.threadId);
-			if (!thread || thread.role !== "crew") continue;
+			if (!thread || thread.role !== "thread") continue;
 			let cpu: { percent: number; processes: number } | undefined;
 			if (shells && call.toolName === "bash") {
 				try {
@@ -184,7 +184,7 @@ function watchLeftovers(
 			}
 			const note = longCallNote(call, Date.now(), cpu);
 			log.info(`${call.threadId}: ${note}`);
-			supervisor.addReport(thread.captainId, {
+			supervisor.addReport(thread.agentId, {
 				threadId: thread.id,
 				name: thread.name,
 				state: "running",

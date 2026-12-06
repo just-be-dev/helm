@@ -1,9 +1,9 @@
 /**
- * The work log: what helmd records per captain from the events it publishes, and its file
- * `captains/<id>/work/log.jsonl` (one `WorkLogEntry` per line, oldest first).
+ * The work log: what helmd records per agent from the events it publishes, and its file
+ * `agents/<id>/work/log.jsonl` (one `WorkLogEntry` per line, oldest first).
  *
  * `WorkLogExtractor.extract(event)` is pure apart from the state it keeps (the previous digest of
- * each captain, thread names), so the live listener and the backfill from `events.jsonl` share it.
+ * each agent, thread names), so the live listener and the backfill from `events.jsonl` share it.
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -18,9 +18,9 @@ import {
 	type WorkLogKind,
 } from "../../protocol/work.ts";
 import { ensureDir, isNotFound, writeFileAtomic } from "../../store/fs.ts";
-import { captainPaths, type HelmPaths } from "../../store/paths.ts";
+import { agentPaths, type HelmPaths } from "../../store/paths.ts";
 import { LegacyIds } from "../../store/migrate-agents.ts";
-import { isCaptainThreadId } from "../../store/store.ts";
+import { isAgentThreadId } from "../../store/store.ts";
 
 /** Cut text to `max` characters on a word boundary when one is near, marking the cut. */
 export function excerpt(text: string, max: number): string {
@@ -84,24 +84,24 @@ export class WorkLogExtractor {
 	}
 
 	/** Start from a known digest (live: the stored one), so its items are not logged as new. */
-	seedDigest(captainId: string, digest: Digest): void {
-		this.digests.set(captainId, digest);
+	seedDigest(agentId: string, digest: Digest): void {
+		this.digests.set(agentId, digest);
 	}
 
 	private threadName(threadId: string): string | undefined {
 		return this.names.get(threadId) ?? this.lookup(threadId)?.name;
 	}
 
-	private isCrew(threadId: string, captainId: string): boolean {
+	private isThread(threadId: string, agentId: string): boolean {
 		const thread = this.lookup(threadId);
-		if (thread) return thread.role === "crew";
-		return !isCaptainThreadId(threadId, captainId) && threadId !== captainId;
+		if (thread) return thread.role === "thread";
+		return !isAgentThreadId(threadId, agentId) && threadId !== agentId;
 	}
 
-	/** The log entries an event makes, with its captain. Empty for events that are not work. */
-	extract(event: HelmEvent): { captainId: string; entries: WorkLogEntry[] } | undefined {
-		const captainId = event.captainId;
-		if (!captainId) return undefined;
+	/** The log entries an event makes, with its agent. Empty for events that are not work. */
+	extract(event: HelmEvent): { agentId: string; entries: WorkLogEntry[] } | undefined {
+		const agentId = event.agentId;
+		if (!agentId) return undefined;
 		const out: WorkLogEntry[] = [];
 		const add = (kind: WorkLogKind, text: string, max: number, extra: Partial<WorkLogEntry> = {}): void => {
 			const n = out.length;
@@ -119,12 +119,12 @@ export class WorkLogExtractor {
 			}
 			out.push(entry);
 		};
-		const crewExtra = (threadId: string): Partial<WorkLogEntry> => {
+		const threadExtra = (threadId: string): Partial<WorkLogEntry> => {
 			const name = this.threadName(threadId);
 			return name ? { threadId, threadName: name } : { threadId };
 		};
 		switch (event.type) {
-			case "captain.message": {
+			case "agent.message": {
 				if (event.source === "user") {
 					const kind = isAnswer(event.messageId, event.text) ? "answer" : "ask";
 					add(kind, event.text, WORK_TEXT_MAX.ask, { messageId: event.messageId });
@@ -133,7 +133,7 @@ export class WorkLogExtractor {
 				}
 				break;
 			}
-			case "captain.reply": {
+			case "agent.reply": {
 				if (event.text.trim().length === 0) break;
 				const extra: Partial<WorkLogEntry> = {};
 				if (event.inReplyTo) extra.messageId = event.inReplyTo;
@@ -142,49 +142,52 @@ export class WorkLogExtractor {
 			}
 			case "thread.created": {
 				this.names.set(event.thread.id, event.thread.name);
-				if (event.thread.role !== "crew") break;
-				add("crew_start", event.thread.task ?? event.thread.name, WORK_TEXT_MAX.brief, crewExtra(event.thread.id));
+				if (event.thread.role !== "thread") break;
+				add("crew_start", event.thread.task ?? event.thread.name, WORK_TEXT_MAX.brief, threadExtra(event.thread.id));
 				break;
 			}
 			case "thread.reply": {
-				if (event.role !== "crew" || event.aborted || event.text.trim().length === 0) break;
-				const extra = crewExtra(event.threadId);
+				if (event.role !== "thread" || event.aborted || event.text.trim().length === 0) break;
+				const extra = threadExtra(event.threadId);
 				if (event.usage.costUsd > 0) extra.costUsd = event.usage.costUsd;
 				add("crew_report", event.text, WORK_TEXT_MAX.report, extra);
 				break;
 			}
 			case "thread.state": {
-				if (event.state !== "error" || event.prev === "error" || !this.isCrew(event.threadId, captainId)) break;
+				if (event.state !== "error" || event.prev === "error" || !this.isThread(event.threadId, agentId)) break;
 				add("crew_end", event.error ?? "failed", WORK_TEXT_MAX.other, {
-					...crewExtra(event.threadId),
+					...threadExtra(event.threadId),
 					outcome: "error",
 				});
 				break;
 			}
 			case "thread.archived": {
-				if (event.thread.role !== "crew") break;
+				if (event.thread.role !== "thread") break;
 				this.names.set(event.thread.id, event.thread.name);
-				add("crew_end", event.thread.name, WORK_TEXT_MAX.other, { ...crewExtra(event.thread.id), outcome: "archived" });
+				add("crew_end", event.thread.name, WORK_TEXT_MAX.other, {
+					...threadExtra(event.thread.id),
+					outcome: "archived",
+				});
 				break;
 			}
 			case "task.changed": {
 				// A finished task's outcome is a done item (digest_done holds only outcomes without a task).
 				for (const task of this.newOutcomes(event.tasks)) {
 					const extra: Partial<WorkLogEntry> = { itemId: `task-${task.id}` };
-					if (task.startedAt) Object.assign(extra, crewExtra(task.id));
+					if (task.startedAt) Object.assign(extra, threadExtra(task.id));
 					add("done", `${task.title}: ${task.outcome?.trim()}`, WORK_TEXT_MAX.other, extra);
 				}
 				break;
 			}
 			case "digest.changed": {
-				const prev = this.digests.get(captainId);
-				this.digests.set(captainId, event.digest);
-				// By id or text: a captain that sets its digest without ids gets new ids every time.
+				const prev = this.digests.get(agentId);
+				this.digests.set(agentId, event.digest);
+				// By id or text: an agent that sets its digest without ids gets new ids every time.
 				const before = new Set((prev?.needsYou ?? []).flatMap((i) => [i.id, i.text]));
 				for (const item of event.digest.needsYou) {
 					if (before.has(item.id) || before.has(item.text)) continue;
 					const extra: Partial<WorkLogEntry> = { itemId: item.id };
-					if (item.threadId) Object.assign(extra, crewExtra(item.threadId));
+					if (item.threadId) Object.assign(extra, threadExtra(item.threadId));
 					add("needs_you", item.text, WORK_TEXT_MAX.other, extra);
 				}
 				for (const record of event.resolved ?? []) {
@@ -200,7 +203,7 @@ export class WorkLogExtractor {
 				for (const item of event.digest.done) {
 					if (done.has(item.id) || done.has(item.text) || before.has(item.id)) continue;
 					const extra: Partial<WorkLogEntry> = { itemId: item.id };
-					if (item.threadId) Object.assign(extra, crewExtra(item.threadId));
+					if (item.threadId) Object.assign(extra, threadExtra(item.threadId));
 					add("done", item.text, WORK_TEXT_MAX.other, extra);
 				}
 				break;
@@ -208,11 +211,11 @@ export class WorkLogExtractor {
 			default:
 				return undefined;
 		}
-		return out.length > 0 ? { captainId, entries: out } : undefined;
+		return out.length > 0 ? { agentId, entries: out } : undefined;
 	}
 }
 
-/** One captain's log file, cached in memory once read. */
+/** One agent's log file, cached in memory once read. */
 export class WorkLog {
 	private entries: WorkLogEntry[] | undefined;
 	private readonly path: string;
@@ -220,9 +223,9 @@ export class WorkLog {
 	private readonly max: number;
 	private readonly home: string;
 
-	constructor(paths: HelmPaths, captainId: string, options: { max?: number } = {}) {
+	constructor(paths: HelmPaths, agentId: string, options: { max?: number } = {}) {
 		this.home = paths.home;
-		const p = captainPaths(paths, captainId);
+		const p = agentPaths(paths, agentId);
 		this.path = p.workLog;
 		this.dir = p.workDir;
 		this.max = options.max ?? WORK_LOG_MAX;
@@ -296,7 +299,7 @@ export class WorkLog {
 			if (!line) continue;
 			try {
 				let e = JSON.parse(line) as WorkLogEntry;
-				// Entries from before the agents rename name an agent's own thread `<id>-captain`.
+				// Entries from before the agents rename name an agent's own thread `<id>-agent`.
 				if (LegacyIds.mayHold(line)) e = legacy.upgrade(e);
 				if (typeof e.seq === "number" && typeof e.id === "string") entries.push(e);
 			} catch {

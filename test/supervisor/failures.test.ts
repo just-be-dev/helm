@@ -21,8 +21,8 @@ const FAST = {
 	killWaitMs: 200,
 };
 
-function sessionOf(home: string, captainId: string, threadId: string): string {
-	return join(home, "agents", captainId, "sessions", `${threadId}.jsonl`);
+function sessionOf(home: string, agentId: string, threadId: string): string {
+	return join(home, "agents", agentId, "sessions", `${threadId}.jsonl`);
 }
 
 /** No thread is `running` without a live process behind it. */
@@ -45,19 +45,19 @@ describe("supervisor: failures and races", () => {
 		cleanup();
 	});
 
-	async function captainWithCrew(world: FakePiWorld, config = {}, plugin = {}, clock?: ManualClock): Promise<Harness> {
+	async function agentWithThreads(world: FakePiWorld, config = {}, plugin = {}, clock?: ManualClock): Promise<Harness> {
 		h = await boot(home, { world, config, plugin: { ...FAST, ...plugin }, ...(clock ? { clock } : {}) });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		return h;
 	}
 
 	it("a child that crashes mid-turn: error state, no orphan, captain told, queued message kept", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text, delayMs: 5000 } : `c: ${text.slice(0, 30)}`),
+			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text, delayMs: 5000 } : `c: ${text.slice(0, 30)}`),
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "long work" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "long work" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		const queued = await h.client.request("thread.send", { threadId: "board-1", text: "also this" });
 		assert.equal(queued.delivery, "queued");
@@ -66,11 +66,11 @@ describe("supervisor: failures and races", () => {
 		const state = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error");
 		assert.match(state.error ?? "", /exited unexpectedly \(code 137/);
 		assertNoOrphanRunning(h);
-		const report = await h.event("captain.message", (e) => e.source === "report" && e.text.includes("board-1"));
+		const report = await h.event("agent.message", (e) => e.source === "report" && e.text.includes("board-1"));
 		assert.match(report.text, /failed/);
 		assert.match(report.text, /1 message\(s\) queued for it are kept/);
 		assert.equal(h.supervisor.pendingFor("board-1").deferred.length, 1);
-		assert.equal(h.supervisor.stats().processes > 0, true); // the captain may still be alive
+		assert.equal(h.supervisor.stats().processes > 0, true); // the agent may still be alive
 		assert.equal(h.supervisor.hasProcess("board-1"), false);
 
 		// The next message restarts it and carries the kept one along.
@@ -86,15 +86,15 @@ describe("supervisor: failures and races", () => {
 	it("a child that never settles is aborted at the turn timeout, and killed when abort hangs", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) => {
-				if (roleOf(child) !== "crew") return "c";
+				if (roleOf(child) !== "thread") return "c";
 				if (text === "hang hard") return new Promise(() => {}); // abort cannot interrupt this
 				return { text: "never", delayMs: 60_000 };
 			},
 		});
 		// helmd's clock is manual: the turn timeout fires when the test says so, however busy the machine.
 		const clock = new ManualClock();
-		const h = await captainWithCrew(world, {}, { turnTimeoutMs: 1000 }, clock);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "slow" });
+		const h = await agentWithThreads(world, {}, { turnTimeoutMs: 1000 }, clock);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "slow" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		const erroring = h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
 		// The turn timeout, then the abort and its settling (also on helmd's clock).
@@ -116,10 +116,10 @@ describe("supervisor: failures and races", () => {
 
 	it("a stalled child that stops answering is killed", async () => {
 		const world = new FakePiWorld({
-			respond: ({ child }) => (roleOf(child) === "crew" ? { text: "x", delayMs: 60_000 } : "c"),
+			respond: ({ child }) => (roleOf(child) === "thread" ? { text: "x", delayMs: 60_000 } : "c"),
 		});
-		const h = await captainWithCrew(world, {}, { stallCheckMs: 100 });
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "t" });
+		const h = await agentWithThreads(world, {}, { stallCheckMs: 100 });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "t" });
 		const child = world.children.find((c) => c.options.env?.HELM_THREAD_ID === "board-1") as FakePiChild;
 		child.getSessionInfo = () => new Promise(() => {}); // wedged: answers nothing
 		const err = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
@@ -131,9 +131,9 @@ describe("supervisor: failures and races", () => {
 		const world = new FakePiWorld({
 			failStart: (o: PiChildOptions) => (o.env?.HELM_THREAD_ID === "board-1" ? "spawn pi ENOENT" : undefined),
 		});
-		const h = await captainWithCrew(world);
+		const h = await agentWithThreads(world);
 		await assert.rejects(
-			h.client.request("thread.start", { captainId: "board", name: "A", task: "the task" }),
+			h.client.request("thread.start", { agentId: "board", name: "A", task: "the task" }),
 			(e: HelmError) => e.code === ErrorCode.PiError,
 		);
 		const t = h.supervisor.thread("board-1");
@@ -142,8 +142,8 @@ describe("supervisor: failures and races", () => {
 		assert.equal(h.supervisor.pendingFor("board-1").deferred[0]?.text, "the task");
 		assert.equal(h.supervisor.hasProcess("board-1"), false);
 		assertNoOrphanRunning(h);
-		// The captain hears about it.
-		await h.event("captain.message", (e) => e.source === "report" && e.text.includes("ENOENT"));
+		// The agent hears about it.
+		await h.event("agent.message", (e) => e.source === "report" && e.text.includes("ENOENT"));
 		world.failStart = undefined;
 		await h.client.request("thread.send", { threadId: "board-1", text: "go" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
@@ -162,7 +162,7 @@ describe("supervisor: failures and races", () => {
 				return `ok: ${text}`;
 			},
 		});
-		const h0 = await captainWithCrew(world);
+		const h0 = await agentWithThreads(world);
 		// Know when helmd has the message, instead of sleeping and hoping it arrived.
 		const delivering = deferred();
 		const deliver = h0.supervisor.deliver.bind(h0.supervisor);
@@ -181,7 +181,7 @@ describe("supervisor: failures and races", () => {
 			};
 			return child;
 		};
-		const startP = h0.client.request("thread.start", { captainId: "board", name: "A", task: "first" });
+		const startP = h0.client.request("thread.start", { agentId: "board", name: "A", task: "first" });
 		await waitFor(() => h0.ctx.store.getThread("board-1"));
 		const sendP = h0.client.request("thread.send", { threadId: "board-1", text: "second" });
 		await delivering.promise;
@@ -204,10 +204,10 @@ describe("supervisor: failures and races", () => {
 		// "one" runs until the interrupt aborts it; "NOW" answers at once.
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: text === "NOW" ? 0 : 60_000 } : "c",
+				roleOf(child) === "thread" ? { text: `r:${text}`, delayMs: text === "NOW" ? 0 : 60_000 } : "c",
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "one" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "one" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		assert.equal((await h.client.request("thread.send", { threadId: "board-1", text: "two" })).delivery, "queued");
 		assert.equal(
@@ -230,8 +230,8 @@ describe("supervisor: failures and races", () => {
 		// message is what the new run answers.
 		assert.equal(replies[1]?.text, "r:NOW");
 		// Only one report: the aborted run does not report.
-		const reports = h.eventsOf("captain.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
-		await waitFor(() => h.eventsOf("captain.message").some((e) => e.source === "report"));
+		const reports = h.eventsOf("agent.message").filter((e) => e.source === "report" && e.text.includes("board-1"));
+		await waitFor(() => h.eventsOf("agent.message").some((e) => e.source === "report"));
 		assert.ok(reports.length <= 1);
 		assertNoOrphanRunning(h);
 	});
@@ -241,16 +241,16 @@ describe("supervisor: failures and races", () => {
 		const hold = deferred();
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
-				if (roleOf(child) !== "crew") return "c";
+				if (roleOf(child) !== "thread") return "c";
 				await hold.promise;
 				return `r:${text}`;
 			},
 		});
-		const h = await captainWithCrew(world, { limits: { maxRunningThreads: 1, idleStopSeconds: 0 } });
-		// Create two crew threads without running them: start both while the captain runs.
+		const h = await agentWithThreads(world, { limits: { maxRunningThreads: 1, idleStopSeconds: 0 } });
+		// Create two crew threads without running them: start both while the agent runs.
 		const [a, b] = await Promise.all([
-			h.client.request("thread.start", { captainId: "board", name: "A", task: "a" }),
-			h.client.request("thread.start", { captainId: "board", name: "B", task: "b" }),
+			h.client.request("thread.start", { agentId: "board", name: "A", task: "a" }),
+			h.client.request("thread.start", { agentId: "board", name: "B", task: "b" }),
 		]);
 		const outcomes = [a.delivery, b.delivery].sort();
 		assert.deepEqual(outcomes, ["started", "waiting"]);
@@ -273,42 +273,42 @@ describe("supervisor: failures and races", () => {
 			max = Math.max(max, running);
 		}
 		assert.equal(max, 1);
-		// Reports woke the captain after the crew finished (captain threads go first in the queue).
-		await waitFor(() => h.eventsOf("captain.message").some((e) => e.source === "report"));
+		// Reports woke the agent after the crew finished (agent threads go first in the queue).
+		await waitFor(() => h.eventsOf("agent.message").some((e) => e.source === "report"));
 	});
 
 	it("the report loop guard stops captain and crew from waking each other forever", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world, {}, { maxTalkOnlyReports: 2 });
-		const captain = await h.child("captain", "board-agent");
-		// The captain answers every report by thanking the crew; the crew says "you're welcome".
+		const h = await agentWithThreads(world, {}, { maxTalkOnlyReports: 2 });
+		const agent = await h.child("agent", "board-agent");
+		// The agent answers every report by thanking the crew; the crew says "you're welcome".
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") return "You're welcome!";
+			if (roleOf(child) === "thread") return "You're welcome!";
 			if (text.includes("[helm] Crew report")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "Thanks!" });
+				await agent.request("thread.send", { threadId: "board-1", text: "Thanks!" });
 				return "Thanked the crew.";
 			}
 			return "ok";
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "say hi" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "say hi" });
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")), 5000);
 		await sleep(150);
-		const crewRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
-		const captainRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-agent").length;
-		assert.ok(crewRuns <= 5, `crew ran ${crewRuns} times`);
-		assert.ok(captainRuns <= 6, `captain ran ${captainRuns} times`);
+		const threadRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
+		const agentRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-agent").length;
+		assert.ok(threadRuns <= 5, `crew ran ${threadRuns} times`);
+		assert.ok(agentRuns <= 6, `captain ran ${agentRuns} times`);
 		const quiet = h.supervisor.pendingFor("board-agent").reports.filter((r) => r.quiet);
 		assert.equal(quiet.length, 1);
-		// A user message wakes the captain and hands over the held report.
+		// A user message wakes the agent and hands over the held report.
 		world.respond = () => "done";
-		await h.client.request("captain.send", { captainId: "board", text: "status?" });
+		await h.client.request("agent.send", { agentId: "board", text: "status?" });
 		await waitFor(() => h.supervisor.pendingFor("board-agent").reports.length === 0);
 	});
 
 	it("dialogs from children are cancelled and the thread is told to use ask_captain", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" && text === "need a choice"
+				roleOf(child) === "thread" && text === "need a choice"
 					? {
 							text: "asked",
 							delayMs: 30,
@@ -316,8 +316,8 @@ describe("supervisor: failures and races", () => {
 						}
 					: "fine",
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "need a choice" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "need a choice" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
 		const child = world.children.find((c) => c.options.env?.HELM_THREAD_ID === "board-1") as FakePiChild;
 		const dialog = child.events.find((e) => e.type === "dialog");
@@ -329,29 +329,29 @@ describe("supervisor: failures and races", () => {
 
 	it("idle children are stopped and start again on the next message", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world, { limits: { idleStopSeconds: 0.05 } });
+		const h = await agentWithThreads(world, { limits: { idleStopSeconds: 0.05 } });
 		await waitFor(() => !h.supervisor.hasProcess("board-agent"));
 		assert.equal(h.supervisor.thread("board-agent").state, "idle");
 		assert.equal((await h.client.request("status", {})).counts.processes, 0);
 		const before = world.children.length;
-		const sent = await h.client.request("captain.send", { captainId: "board", text: "wake" });
+		const sent = await h.client.request("agent.send", { agentId: "board", text: "wake" });
 		assert.equal(sent.delivery, "started");
-		await h.event("captain.reply", (e) => e.inReplyTo === sent.messageId);
+		await h.event("agent.reply", (e) => e.inReplyTo === sent.messageId);
 		assert.equal(world.children.length, before + 1);
 		assert.equal(world.children.at(-1)?.options.sessionFile, sessionOf(home, "board", "board-agent"));
 	});
 
 	it("a message sent while Pi compacts longer than commandTimeoutMs waits and is delivered", async () => {
-		const world = new FakePiWorld({ respond: ({ text, child }) => (roleOf(child) === "crew" ? `r:${text}` : "c") });
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "first" });
+		const world = new FakePiWorld({ respond: ({ text, child }) => (roleOf(child) === "thread" ? `r:${text}` : "c") });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "first" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
-		const crew = world.live().find((c) => roleOf(c) === "crew");
-		assert.ok(crew);
-		crew.compactFor(FAST.commandTimeoutMs * 3);
-		const captain = await h.child("captain", "board-agent");
-		await captain.request("thread.send", { threadId: "board-1", text: "after compaction" });
-		await waitFor(() => crew.received.some((m) => m.text.includes("after compaction")), 5000);
+		const workThread = world.live().find((c) => roleOf(c) === "thread");
+		assert.ok(workThread);
+		workThread.compactFor(FAST.commandTimeoutMs * 3);
+		const agent = await h.child("agent", "board-agent");
+		await agent.request("thread.send", { threadId: "board-1", text: "after compaction" });
+		await waitFor(() => workThread.received.some((m) => m.text.includes("after compaction")), 5000);
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
 		assert.equal(h.supervisor.thread("board-1").error, undefined);
 	});
@@ -360,18 +360,18 @@ describe("supervisor: failures and races", () => {
 		// "a" runs until the release aborts it; "later" answers at once.
 		const world = new FakePiWorld({
 			respond: ({ text, child }) =>
-				roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: text === "a" ? 60_000 : 0 } : "c",
+				roleOf(child) === "thread" ? { text: `r:${text}`, delayMs: text === "a" ? 60_000 : 0 } : "c",
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		const released = await h.client.request("thread.release", { threadId: "board-1", heldBy: "helm open (pid 1)" });
 		assert.equal(released.thread.state, "stopped");
 		assert.equal(released.thread.heldBy, "helm open (pid 1)");
 		assert.equal(released.sessionFile, sessionOf(home, "board", "board-1"));
 		assert.equal(h.supervisor.hasProcess("board-1"), false);
-		const captain = await h.child("captain", "board-agent");
-		assert.equal((await captain.request("thread.send", { threadId: "board-1", text: "later" })).delivery, "waiting");
+		const agent = await h.child("agent", "board-agent");
+		assert.equal((await agent.request("thread.send", { threadId: "board-1", text: "later" })).delivery, "waiting");
 		assert.equal(h.supervisor.hasProcess("board-1"), false);
 		const reclaimed = await h.client.request("thread.reclaim", { threadId: "board-1" });
 		assert.equal(reclaimed.delivered, 1);
@@ -381,8 +381,8 @@ describe("supervisor: failures and races", () => {
 
 	it("releasing an idle thread keeps it idle, and hands the CLI the thread's token for helm open", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "idle");
 		const cli = await HelmClient.connect({
 			socketPath: h.daemon.paths.socket,
@@ -394,13 +394,13 @@ describe("supervisor: failures and races", () => {
 		assert.equal(released.thread.state, "idle");
 		assert.ok(released.token);
 		// The token works for a crew connection of that thread, as it does for helmd's own children.
-		const crew = await HelmClient.connect({
+		const workThread = await HelmClient.connect({
 			socketPath: h.daemon.paths.socket,
-			hello: { role: "crew", threadId: "board-1", token: released.token },
+			hello: { role: "thread", threadId: "board-1", token: released.token },
 			reconnect: false,
 		});
-		h.clients.push(crew);
-		assert.equal((await crew.request("thread.get", {})).thread.id, "board-1");
+		h.clients.push(workThread);
+		assert.equal((await workThread.request("thread.get", {})).thread.id, "board-1");
 		// Dispatch cannot get a token.
 		const viaDispatch = await h.client.request("thread.release", {
 			threadId: "board-agent",
@@ -415,40 +415,40 @@ describe("supervisor: failures and races", () => {
 
 	it("thread.stop aborts the run, keeps queued messages, and tells the captain only about user stops", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: 5000 } : "c"),
+			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text: `r:${text}`, delayMs: 5000 } : "c"),
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		const stopped = await h.client.request("thread.stop", { threadId: "board-1" });
 		assert.equal(stopped.thread.state, "stopped");
-		await h.event("captain.message", (e) => e.source === "report" && e.text.includes("The user stopped this thread"));
+		await h.event("agent.message", (e) => e.source === "report" && e.text.includes("The user stopped this thread"));
 		assertNoOrphanRunning(h);
-		const captain = await h.child("captain", "board-agent");
-		await captain.request("thread.send", { threadId: "board-1", text: "b" });
+		const agent = await h.child("agent", "board-agent");
+		await agent.request("thread.send", { threadId: "board-1", text: "b" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
-		await captain.request("thread.stop", { threadId: "board-1" });
+		await agent.request("thread.stop", { threadId: "board-1" });
 		await sleep(50);
-		const reports = h.eventsOf("captain.message").filter((e) => e.source === "report" && e.text.includes("stopped"));
+		const reports = h.eventsOf("agent.message").filter((e) => e.source === "report" && e.text.includes("stopped"));
 		assert.equal(reports.length, 1);
 	});
 
 	it("messages during shutdown are refused; queued work survives a restart", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text: `r:${text}`, delayMs: 10_000 } : "c"),
+			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text: `r:${text}`, delayMs: 10_000 } : "c"),
 		});
-		const h1 = await captainWithCrew(world, { limits: { maxRunningThreads: 1 } });
+		const h1 = await agentWithThreads(world, { limits: { maxRunningThreads: 1 } });
 		h = undefined;
-		await h1.client.request("thread.start", { captainId: "board", name: "A", task: "long a" });
-		const b = await h1.client.request("thread.start", { captainId: "board", name: "B", task: "task b" });
+		await h1.client.request("thread.start", { agentId: "board", name: "A", task: "long a" });
+		const b = await h1.client.request("thread.start", { agentId: "board", name: "B", task: "task b" });
 		assert.equal(b.delivery, "waiting");
 		assert.equal(
 			(await h1.client.request("thread.send", { threadId: "board-1", text: "follow a" })).delivery,
 			"queued",
 		);
-		const captain = await h1.child("captain", "board-agent");
+		const agent = await h1.child("agent", "board-agent");
 		const closing = h1.daemon.shutdown("test restart");
-		await assert.rejects(captain.request("thread.send", { threadId: "board-2", text: "x" }));
+		await assert.rejects(agent.request("thread.send", { threadId: "board-2", text: "x" }));
 		await closing;
 		for (const c of h1.clients) await c.close().catch(() => undefined);
 		assert.ok(existsSync(join(home, "agents", "board", "pending", "board-2.json")));
@@ -465,7 +465,7 @@ describe("supervisor: failures and races", () => {
 				h2.supervisor.pendingFor("board-agent").reports.length === 0,
 			5000,
 		);
-		// The queued follow-up and the waiting task both ran; the captain heard about the interruption.
+		// The queued follow-up and the waiting task both ran; the agent heard about the interruption.
 		const a = world2.history(sessionOf(home, "board", "board-1")).map((m) => m.text);
 		assert.ok(a.includes("follow a"), JSON.stringify(a));
 		const bh = world2.history(sessionOf(home, "board", "board-2")).map((m) => m.text);
@@ -481,7 +481,7 @@ describe("supervisor: failures and races", () => {
 
 	it("a model change while the captain's process starts does not orphan the run", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world, { limits: { idleStopSeconds: 0 } });
+		const h = await agentWithThreads(world, { limits: { idleStopSeconds: 0 } });
 		await waitFor(() => !h.supervisor.hasProcess("board-agent"));
 		let openGate!: () => void;
 		const gate = new Promise<void>((r) => (openGate = r));
@@ -495,15 +495,15 @@ describe("supervisor: failures and races", () => {
 			};
 			return child;
 		};
-		const sendP = h.client.request("captain.send", { captainId: "board", text: "hello" });
+		const sendP = h.client.request("agent.send", { agentId: "board", text: "hello" });
 		await waitFor(() => world.children.length === 2);
-		await h.client.request("captain.update", {
-			captainId: "board",
+		await h.client.request("agent.update", {
+			agentId: "board",
 			patch: { model: { provider: "anthropic", id: "claude-haiku-4-5" } },
 		});
 		openGate();
 		const sent = await sendP;
-		await h.event("captain.reply", (e) => e.inReplyTo === sent.messageId);
+		await h.event("agent.reply", (e) => e.inReplyTo === sent.messageId);
 		await h.event("thread.state", (e) => e.threadId === "board-agent" && e.state === "idle" && e.seq > 8);
 		assertNoOrphanRunning(h);
 		assert.equal(h.supervisor.slots.inUse, 0);
@@ -511,21 +511,21 @@ describe("supervisor: failures and races", () => {
 
 	it("the loop guard also stops a captain retrying a crew thread that keeps failing", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world, {}, { maxTalkOnlyReports: 2 });
-		const captain = await h.child("captain", "board-agent");
+		const h = await agentWithThreads(world, {}, { maxTalkOnlyReports: 2 });
+		const agent = await h.child("agent", "board-agent");
 		world.respond = async ({ text, child }) => {
-			if (roleOf(child) === "crew") return { text: "", error: "prompt is too long" };
+			if (roleOf(child) === "thread") return { text: "", error: "prompt is too long" };
 			if (text.includes("[helm] Crew report")) {
-				await captain.request("thread.send", { threadId: "board-1", text: "retry" });
+				await agent.request("thread.send", { threadId: "board-1", text: "retry" });
 				return "Asked it to retry.";
 			}
 			return "ok";
 		};
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "work" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "work" });
 		await waitFor(() => h.logs.some((l) => l.includes("report loop guard")), 5000);
 		await sleep(100);
-		const crewRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
-		assert.ok(crewRuns <= 5, `crew ran ${crewRuns} times`);
+		const threadRuns = h.eventsOf("thread.reply").filter((e) => e.threadId === "board-1").length;
+		assert.ok(threadRuns <= 5, `crew ran ${threadRuns} times`);
 		assert.equal(h.supervisor.thread("board-1").state, "error");
 	});
 
@@ -533,21 +533,21 @@ describe("supervisor: failures and races", () => {
 		let release: (() => void) | undefined;
 		const world = new FakePiWorld({
 			respond: async ({ text, child }) => {
-				if (roleOf(child) !== "crew" && text === "hold") await new Promise<void>((r) => (release = r));
+				if (roleOf(child) !== "thread" && text === "hold") await new Promise<void>((r) => (release = r));
 				return `r:${text}`;
 			},
 		});
-		const h = await captainWithCrew(world, { limits: { maxRunningThreads: 1 } });
-		await h.client.request("captain.send", { captainId: "board", text: "hold" });
+		const h = await agentWithThreads(world, { limits: { maxRunningThreads: 1 } });
+		await h.client.request("agent.send", { agentId: "board", text: "hold" });
 		await waitFor(() => release);
-		const started = await h.client.request("thread.start", { captainId: "board", name: "A", task: "waiting task" });
+		const started = await h.client.request("thread.start", { agentId: "board", name: "A", task: "waiting task" });
 		assert.equal(started.delivery, "waiting");
-		const archiving = h.client.request("captain.archive", { captainId: "board" });
+		const archiving = h.client.request("agent.archive", { agentId: "board" });
 		await waitFor(() => h.supervisor.thread("board-agent").state !== "running", 5000).catch(() => undefined);
 		release?.();
 		await archiving;
 		assertNoOrphanRunning(h);
-		await h.client.request("captain.unarchive", { captainId: "board" });
+		await h.client.request("agent.unarchive", { agentId: "board" });
 		await waitFor(
 			() => world.history(sessionOf(home, "board", "board-1")).some((m) => m.text === "waiting task"),
 			5000,
@@ -556,23 +556,23 @@ describe("supervisor: failures and races", () => {
 
 	it("reclaiming a captain delivers crew reports that arrived while it was held", async () => {
 		const world = new FakePiWorld();
-		const h = await captainWithCrew(world);
+		const h = await agentWithThreads(world);
 		await h.client.request("thread.release", { threadId: "board-agent", heldBy: "helm open (pid 2)" });
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "t" });
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "t" });
 		await waitFor(() => h.supervisor.pendingFor("board-agent").reports.length === 1);
 		assert.equal(h.supervisor.hasProcess("board-agent"), false);
 		const reclaimed = await h.client.request("thread.reclaim", { threadId: "board-agent" });
 		assert.equal(reclaimed.delivered, 0);
-		await h.event("captain.message", (e) => e.source === "report");
+		await h.event("agent.message", (e) => e.source === "report");
 		await waitFor(() => h.supervisor.pendingFor("board-agent").reports.length === 0);
 	});
 
 	it("a message racing thread.archive does not revive the thread", async () => {
 		const world = new FakePiWorld({
-			respond: ({ text, child }) => (roleOf(child) === "crew" ? { text, delayMs: 5000 } : "c"),
+			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text, delayMs: 5000 } : "c"),
 		});
-		const h = await captainWithCrew(world);
-		await h.client.request("thread.start", { captainId: "board", name: "A", task: "a" });
+		const h = await agentWithThreads(world);
+		await h.client.request("thread.start", { agentId: "board", name: "A", task: "a" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
 		const archiving = h.client.request("thread.archive", { threadId: "board-1" });
 		const racing = h.client.request("thread.send", { threadId: "board-1", text: "late" });

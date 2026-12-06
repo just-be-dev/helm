@@ -16,7 +16,7 @@ import {
 } from "../../src/daemon/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError, type HelmEvent, PROTOCOL_VERSION, type Thread } from "../../src/protocol/index.ts";
-import { captainThreadId, emptyUsage, HelmStore, helmPaths } from "../../src/store/index.ts";
+import { agentThreadId, emptyUsage, HelmStore, helmPaths } from "../../src/store/index.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 async function start(home: string, plugins: DaemonPlugin[] = []): Promise<RunningDaemon> {
@@ -88,7 +88,7 @@ describe("helmd skeleton", () => {
 		assert.equal(client.hello.daemon.pid, process.pid);
 		assert.equal(client.hello.protocolVersion, PROTOCOL_VERSION);
 		const status = await client.request("status", {});
-		assert.equal(status.counts.captains, 0);
+		assert.equal(status.counts.agents, 0);
 		assert.equal(status.headSeq, 1); // daemon.started
 		const config = await client.request("config.get", {});
 		assert.equal(config.config.limits.maxRunningThreads, 6);
@@ -107,7 +107,7 @@ describe("helmd skeleton", () => {
 					jsonrpc: "2.0",
 					id: 3,
 					method: "hello",
-					params: { role: "crew", protocolVersion: PROTOCOL_VERSION, threadId: "x", token: "y" },
+					params: { role: "thread", protocolVersion: PROTOCOL_VERSION, threadId: "x", token: "y" },
 				},
 			],
 			4,
@@ -121,7 +121,7 @@ describe("helmd skeleton", () => {
 		const cli = await connect(daemon, "cli");
 		await assert.rejects(cli.request("routing.log" as "status", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 		await assert.rejects(
-			cli.request("captain.create", { name: "x", purpose: "y" }),
+			cli.request("agent.create", { name: "x", purpose: "y" }),
 			(e: HelmError) => e.code === ErrorCode.NotImplemented,
 		);
 		await cli.close();
@@ -131,21 +131,21 @@ describe("helmd skeleton", () => {
 		const plugin: DaemonPlugin = (ctx) => {
 			const m = { provider: "anthropic", id: "claude-haiku-4-5" };
 			const now = new Date().toISOString();
-			ctx.store.createCaptain({
+			ctx.store.createAgent({
 				id: "board",
 				name: "Board",
 				purpose: "p",
 				model: m,
-				crewModels: { coding: m, simple: m, trivial: m },
-				threadId: captainThreadId("board"),
+				threadModels: { coding: m, simple: m, trivial: m },
+				threadId: agentThreadId("board"),
 				state: "active",
 				createdAt: now,
 				updatedAt: now,
 			});
 			const thread: Thread = {
 				id: "board-1",
-				captainId: "board",
-				role: "crew",
+				agentId: "board",
+				role: "thread",
 				name: "t",
 				cwd: "/",
 				model: m,
@@ -162,29 +162,29 @@ describe("helmd skeleton", () => {
 		};
 		daemon = await start(home, [plugin]);
 		const token = daemon.ctx.tokens.issue("board-1");
-		const crew = await HelmClient.connect({
+		const workThread = await HelmClient.connect({
 			socketPath: daemon.paths.socket,
-			hello: { role: "crew", threadId: "board-1", token },
+			hello: { role: "thread", threadId: "board-1", token },
 		});
-		assert.equal(crew.hello.self?.captain.id, "board");
-		assert.match(crew.hello.self?.drivePath ?? "", /agents\/board\/drive$/);
+		assert.equal(workThread.hello.self?.agent.id, "board");
+		assert.match(workThread.hello.self?.drivePath ?? "", /agents\/board\/drive$/);
 		await assert.rejects(
-			crew.request("thread.start", { name: "x", task: "y" }),
+			workThread.request("thread.start", { name: "x", task: "y" }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
-		await crew.close();
+		await workThread.close();
 		await assert.rejects(
 			HelmClient.connect({
 				socketPath: daemon.paths.socket,
-				hello: { role: "captain", threadId: "board-1", token },
+				hello: { role: "agent", threadId: "board-1", token },
 				reconnect: false,
 			}),
-			/crew thread, not captain/,
+			/has role thread, not agent/,
 		);
 		await assert.rejects(
 			HelmClient.connect({
 				socketPath: daemon.paths.socket,
-				hello: { role: "crew", threadId: "board-1", token: "wrong" },
+				hello: { role: "thread", threadId: "board-1", token: "wrong" },
 				reconnect: false,
 			}),
 			(e: HelmError) => e.code === ErrorCode.Unauthorized,
@@ -193,19 +193,19 @@ describe("helmd skeleton", () => {
 
 	it("lets a plugin replace stub handlers and publishes events to subscribers with replay", async () => {
 		const plugin: DaemonPlugin = (ctx) => {
-			ctx.handlers.register("captain.list", () => ({ captains: [] }));
+			ctx.handlers.register("agent.list", () => ({ agents: [] }));
 			return undefined;
 		};
 		daemon = await start(home, [plugin]);
 		const ctx = daemon.ctx;
-		assert.equal(ctx.handlers.isStub("captain.list"), false);
-		assert.throws(() => ctx.handlers.register("captain.list", () => ({ captains: [] })), /already registered/);
-		ctx.handlers.register("captain.list", () => ({ captains: [] }), { replace: true });
+		assert.equal(ctx.handlers.isStub("agent.list"), false);
+		assert.throws(() => ctx.handlers.register("agent.list", () => ({ agents: [] })), /already registered/);
+		ctx.handlers.register("agent.list", () => ({ agents: [] }), { replace: true });
 
 		for (let i = 0; i < 3; i++) ctx.publish({ type: "daemon.stopping", reason: `old${i}` }); // seq 2..4
 		const client = await connect(daemon);
 		openClient = client;
-		assert.deepEqual(await client.request("captain.list", {}), { captains: [] });
+		assert.deepEqual(await client.request("agent.list", {}), { agents: [] });
 
 		const seen: HelmEvent[] = [];
 		const sub = await client.subscribe({ sinceSeq: 2 }, (e) => seen.push(e));
@@ -217,7 +217,7 @@ describe("helmd skeleton", () => {
 		);
 
 		const filtered: HelmEvent[] = [];
-		await client.subscribe({ types: ["captain.changed"] }, (e) => filtered.push(e));
+		await client.subscribe({ types: ["agent.changed"] }, (e) => filtered.push(e));
 		ctx.publish({ type: "daemon.stopping", reason: "ignored" });
 		// Both subscriptions share the connection, so once the unfiltered one has seq 6 the
 		// filtered one would have it too.
@@ -283,12 +283,12 @@ describe("helmd skeleton", () => {
 			{
 				const m = { provider: "a", id: "b" };
 				const now = new Date().toISOString();
-				store.createCaptain({
+				store.createAgent({
 					id: "c",
 					name: "C",
 					purpose: "p",
 					model: m,
-					crewModels: { coding: m, simple: m, trivial: m },
+					threadModels: { coding: m, simple: m, trivial: m },
 					threadId: "c-agent",
 					state: "active",
 					createdAt: now,
@@ -296,8 +296,8 @@ describe("helmd skeleton", () => {
 				});
 				store.saveThread({
 					id: "c-1",
-					captainId: "c",
-					role: "crew",
+					agentId: "c",
+					role: "thread",
 					name: "t",
 					cwd: "/",
 					model: m,
@@ -404,7 +404,7 @@ describe("ensureDaemon", () => {
 		// The leak behind a blank app after a reload: a CLI test ran helmd in-process, ensureDaemon's
 		// probe of its socket timed out under load, and it spawned a real, detached helmd that came
 		// up on the temp home once the test had removed it. That helmd followed live reload and
-		// relaunched Helm.app with its own HELM_HOME: Captains 0, and a Dispatch whose pi was gone.
+		// relaunched Helm.app with its own HELM_HOME: Agents 0, and a Dispatch whose pi was gone.
 		const { home, cleanup } = tempHome("helmt-");
 		const marker = join(home, "spawned");
 		const fakeNode = join(home, "fake-node");
@@ -474,13 +474,13 @@ describe("review fixes", () => {
 		const daemon = await start(home, [
 			(ctx) => {
 				for (const id of ["board", "warp"]) {
-					ctx.store.createCaptain({
+					ctx.store.createAgent({
 						id,
 						name: id,
 						purpose: "p",
 						model: m,
-						crewModels: { coding: m, simple: m, trivial: m },
-						threadId: captainThreadId(id),
+						threadModels: { coding: m, simple: m, trivial: m },
+						threadId: agentThreadId(id),
 						state: "active",
 						createdAt: now,
 						updatedAt: now,
@@ -488,8 +488,8 @@ describe("review fixes", () => {
 				}
 				ctx.store.saveThread({
 					id: "board-1",
-					captainId: "board",
-					role: "crew",
+					agentId: "board",
+					role: "thread",
 					name: "t",
 					cwd: "/",
 					model: m,
@@ -504,29 +504,29 @@ describe("review fixes", () => {
 			},
 		]);
 		const token = daemon.ctx.tokens.issue("board-1");
-		const crew = await HelmClient.connect({
+		const workThread = await HelmClient.connect({
 			socketPath: daemon.paths.socket,
-			hello: { role: "crew", threadId: "board-1", token },
+			hello: { role: "thread", threadId: "board-1", token },
 		});
 		try {
 			const seen: HelmEvent[] = [];
-			await crew.subscribe({ captainId: "warp" }, (e) => seen.push(e));
-			for (const captainId of ["warp", "board"]) {
+			await workThread.subscribe({ agentId: "warp" }, (e) => seen.push(e));
+			for (const agentId of ["warp", "board"]) {
 				daemon.ctx.publish({
 					type: "digest.changed",
-					captainId,
-					digest: daemon.ctx.store.getDigest(captainId),
+					agentId,
+					digest: daemon.ctx.store.getDigest(agentId),
 					needsYouChanged: false,
 				});
 			}
 			await waitFor(() => seen.length === 1);
 			await sleep(30);
 			assert.deepEqual(
-				seen.map((e) => e.captainId),
+				seen.map((e) => e.agentId),
 				["board"],
 			);
 		} finally {
-			await crew.close();
+			await workThread.close();
 			await daemon.shutdown("end");
 			cleanup();
 		}

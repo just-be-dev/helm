@@ -1,11 +1,11 @@
-//! Run buttons on the shell commands captains show in Dispatch.
+//! Run buttons on the shell commands agents show in Dispatch.
 //!
 //! A fenced code block tagged `sh`, `bash`, `zsh`, `shell` or `console` gets Copy and Run above
 //! it (other languages, untagged fences and inline code get nothing). Run never runs anything in
 //! the background: it writes the block to a script in a private temp directory and opens a
 //! `.command` file in the user's terminal: whatever app macOS opens `.command` files with (`open
 //! <file>`, the default terminal: Terminal.app, or e.g. Rex Launcher), or the app named by
-//! `HELM_TERMINAL` (`open -a <app> <file>`, e.g. `iTerm`). That window `cd`s to the captain's project directory (else
+//! `HELM_TERMINAL` (`open -a <app> <file>`, e.g. `iTerm`). That window `cd`s to the agent's project directory (else
 //! `$HOME`), shows the command, and waits for Return before it runs it; Ctrl-C cancels. The whole
 //! block runs as one script with the interpreter its tag names (`bash` for bash, `sh` for sh,
 //! `zsh` otherwise), so multi-line blocks keep their state. Afterwards the window stays on an

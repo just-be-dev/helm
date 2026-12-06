@@ -8,7 +8,7 @@
  *   existing PNG, JPEG, GIF or WebP file is read as an attachment, and the text says
  *   `[image: name.png]` in its place.
  *
- * Either way the router forwards the images with the message (`captain.send { images }`); the
+ * Either way the router forwards the images with the message (`agent.send { images }`); the
  * Dispatch model sees them when it takes the message itself.
  */
 

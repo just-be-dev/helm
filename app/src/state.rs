@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 
 use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
-use crate::mention::{self, MentionCaptain, MentionRow};
+use crate::mention::{self, MentionAgent, MentionRow};
 use crate::protocol::{
-    CaptainGetResult, CaptainInfo, CaptainListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice,
-    DispatchReadResult, HelmEvent, StatusResult, ThreadReadResult,
+    AgentGetResult, AgentInfo, AgentListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice, DispatchReadResult,
+    HelmEvent, StatusResult, ThreadReadResult,
 };
 
 /// What clicking a digest item opens: the crew thread it is about, else its web link. Items with
@@ -44,9 +44,9 @@ impl DigestTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
     Dispatch,
-    Captain(String),
-    /// One captain's own settings (`captain_settings.rs`): profile, models, read-only facts.
-    CaptainSettings(String),
+    Agent(String),
+    /// One agent's own settings (`agent_settings.rs`): profile, models, read-only facts.
+    AgentSettings(String),
     /// Classifier credentials (`settings.rs`).
     Settings,
     /// What the spend went to (`costs.rs`), from the sidebar's cost counter.
@@ -113,8 +113,8 @@ pub struct App {
     pub draft: TextEdit,
     pub sending: bool,
     pub dialog_edit: TextEdit,
-    /// Every captain with its purpose (`captain.list`, archived ones too), for the `@` popup.
-    pub roster: Vec<CaptainInfo>,
+    /// Every agent with its purpose (`agent.list`, archived ones too), for the `@` popup.
+    pub roster: Vec<AgentInfo>,
     roster_loading: bool,
     roster_again: bool,
     /// The highlighted row of the `@` popup, for the query in `mention_for`.
@@ -127,8 +127,8 @@ pub struct App {
     pub activity: Vec<ThreadActivity>,
     activity_sub: Option<String>,
 
-    // Captains and threads.
-    pub captains: HashMap<String, CaptainGetResult>,
+    // Agents and threads.
+    pub agents: HashMap<String, AgentGetResult>,
     pub thread: Option<OpenThread>,
     status_loading: bool,
     status_again: bool,
@@ -138,19 +138,19 @@ pub struct App {
     /// The window's width in points (reported by the root's layout); 0 until the first layout.
     pub win_w: f32,
     pub show_tools: bool,
-    pub captains_collapsed: bool,
+    pub agents_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
     /// Dispatch as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
-    /// Settings → Profiles, also read by the captain pane (`profiles.rs`).
+    /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
-    pub captain_settings: crate::captain_settings::CaptainSettings,
+    pub agent_settings: crate::agent_settings::AgentSettings,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
-    /// Captains' recent-work summaries (`recent.rs`).
+    /// Agents' recent-work summaries (`recent.rs`).
     pub recent: crate::recent::Recent,
     /// Relaunching on a new build (`reload.rs`).
     pub reload: crate::reload::Reload,
@@ -161,7 +161,7 @@ pub struct App {
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
     /// Needs-you items expanded in Dispatch's strip (context, option descriptions), by
-    /// `captain/item`.
+    /// `agent/item`.
     pub needs_expanded: std::collections::HashSet<String>,
     /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
     /// seconds; an error until dismissed.
@@ -189,15 +189,15 @@ pub struct App {
     pub commands: crate::command::Commands,
     /// Proposed commands running (or ended) in the app's own terminal (`terminal_view.rs`).
     pub terminals: crate::terminal_view::Terminals,
-    /// Captains' tasks and the task sheet (`tasks.rs`).
+    /// Agents' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
     /// The "Cancel plan" confirmation, while open (`decide.rs`).
     pub cancel_plan: Option<crate::decide::CancelPlan>,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
     pub markup: crate::markup::Markup,
-    /// The "Archive captain?" confirmation, while open (`archive.rs`).
+    /// The "Archive agent?" confirmation, while open (`archive.rs`).
     pub archive: Option<crate::archive::ArchiveConfirm>,
-    /// Captains whose `captain.unarchive` is in flight.
+    /// Agents whose `agent.unarchive` is in flight.
     pub restoring: std::collections::HashSet<String>,
 }
 
@@ -230,7 +230,7 @@ impl Default for App {
             mention_closed: None,
             activity: Vec::new(),
             activity_sub: None,
-            captains: HashMap::new(),
+            agents: HashMap::new(),
             thread: None,
             status_loading: false,
             status_again: false,
@@ -238,11 +238,11 @@ impl Default for App {
             inspector: PaneState::new(420.0).range(300.0, 720.0).collapsed(),
             win_w: 0.0,
             show_tools: false,
-            captains_collapsed: false,
+            agents_collapsed: false,
             icon_only: false,
             feed: Default::default(),
             settings: Default::default(),
-            captain_settings: Default::default(),
+            agent_settings: Default::default(),
             profiles: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
@@ -354,8 +354,8 @@ impl App {
         s.refresh_roster();
         s.load_needs_history();
         s.read_dispatch();
-        if let View::Captain(id) = s.view.clone() {
-            s.load_captain(&id);
+        if let View::Agent(id) = s.view.clone() {
+            s.load_agent(&id);
             s.load_tasks(&id);
         }
         if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
@@ -377,7 +377,7 @@ impl App {
         self.load_limits();
         self.profiles.error = None;
         self.profiles.loading = false;
-        // The captain pane shows profiles too; the list is small.
+        // The agent pane shows profiles too; the list is small.
         self.load_profiles();
         if self.view == View::Settings {
             self.load_settings();
@@ -433,28 +433,28 @@ impl App {
         {
             crate::needs::remember(history, event.resolved.iter().cloned());
         }
-        if event.kind == "captain.changed" {
+        if event.kind == "agent.changed" {
             self.refresh_roster();
             // Archived elsewhere (the TUI, Dispatch): its views close here too.
             if event.change.as_deref() == Some("archived")
-                && let Some(id) = event.captain_id.clone()
+                && let Some(id) = event.agent_id.clone()
             {
-                self.captain_archived(&id);
+                self.agent_archived(&id);
             }
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
         }
-        if event.kind == "settings.changed" || event.kind == "captain.changed" {
+        if event.kind == "settings.changed" || event.kind == "agent.changed" {
             self.load_profiles();
         }
         // A finished turn used some allowance: the sidebar reads the limits again (helmd caches
         // them a minute, so a burst of replies costs one read).
-        if matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {
+        if matches!(event.kind.as_str(), "thread.reply" | "agent.reply") {
             self.refresh_limits(crate::allowance::FRESH);
         }
         // A finished turn spent something: the open Costs view reads the ledger again.
-        if self.view == View::Costs && matches!(event.kind.as_str(), "thread.reply" | "captain.reply") {
+        if self.view == View::Costs && matches!(event.kind.as_str(), "thread.reply" | "agent.reply") {
             self.load_costs();
         }
         if event.kind == "dev.reload" {
@@ -470,36 +470,36 @@ impl App {
             self.on_artifact_decision(event);
         }
         if matches!(event.kind.as_str(), "artifact.published" | "output.added")
-            && let Some(captain) = &event.captain_id
+            && let Some(agent) = &event.agent_id
         {
-            let captain = captain.clone();
-            self.on_artifact_event(&event.kind, &captain, event.artifact.as_ref());
+            let agent = agent.clone();
+            self.on_artifact_event(&event.kind, &agent, event.artifact.as_ref());
         }
-        // A new summary, or a turn that may have started one: the open captain's section reloads.
-        if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
-            && id == captain
-            && matches!(event.kind.as_str(), "work.changed" | "captain.reply")
+        // A new summary, or a turn that may have started one: the open agent's section reloads.
+        if let (View::Agent(id), Some(agent)) = (&self.view, &event.agent_id)
+            && id == agent
+            && matches!(event.kind.as_str(), "work.changed" | "agent.reply")
         {
             let id = id.clone();
             self.load_recent(&id);
         }
-        // A task or one of its threads changed: the open captain's Tasks section reads them again.
-        if let (View::Captain(id), Some(captain)) = (&self.view, &event.captain_id)
-            && id == captain
+        // A task or one of its threads changed: the open agent's Tasks section reads them again.
+        if let (View::Agent(id), Some(agent)) = (&self.view, &event.agent_id)
+            && id == agent
             && matches!(event.kind.as_str(), "task.changed" | "thread.created" | "thread.state" | "thread.archived")
         {
             let id = id.clone();
             self.load_tasks(&id);
         }
-        if let (View::Captain(id) | View::CaptainSettings(id), Some(captain)) = (&self.view, &event.captain_id)
-            && id == captain
+        if let (View::Agent(id) | View::AgentSettings(id), Some(agent)) = (&self.view, &event.agent_id)
+            && id == agent
         {
             let id = id.clone();
-            self.load_captain(&id);
+            self.load_agent(&id);
         }
         if let (Some(open), Some(thread)) = (&self.thread, &event.thread_id)
             && &open.id == thread
-            && matches!(event.kind.as_str(), "thread.state" | "thread.reply" | "captain.reply")
+            && matches!(event.kind.as_str(), "thread.state" | "thread.reply" | "agent.reply")
         {
             let id = open.id.clone();
             self.load_thread(&id);
@@ -612,11 +612,11 @@ impl App {
 
     /// What the transcript's needs-you cards look their items up in, once `status` and the
     /// history are loaded.
-    pub fn needs_live(&self) -> Option<(&[crate::protocol::CaptainDigest], &crate::needs::History)> {
-        Some((self.status.as_ref()?.captains.as_slice(), self.needs_history.as_ref()?))
+    pub fn needs_live(&self) -> Option<(&[crate::protocol::AgentDigest], &crate::needs::History)> {
+        Some((self.status.as_ref()?.agents.as_slice(), self.needs_history.as_ref()?))
     }
 
-    /// Reload the captains for the `@` popup (purposes, aliases, archived ones); headlines and
+    /// Reload the agents for the `@` popup (purposes, aliases, archived ones); headlines and
     /// needs-you counts come from the fresher `status`.
     pub fn refresh_roster(&mut self) {
         if self.roster_loading {
@@ -624,10 +624,10 @@ impl App {
             return;
         }
         self.roster_loading = true;
-        self.call("captain.list", json!({ "includeArchived": true }), |s, _, reply| {
+        self.call("agent.list", json!({ "includeArchived": true }), |s, _, reply| {
             s.roster_loading = false;
             if let Ok(v) = reply {
-                s.roster = parse::<CaptainListResult>(v).captains;
+                s.roster = parse::<AgentListResult>(v).agents;
             }
             if std::mem::take(&mut s.roster_again) {
                 s.refresh_roster();
@@ -690,15 +690,15 @@ impl App {
         }
     }
 
-    pub fn load_captain(&mut self, id: &str) {
+    pub fn load_agent(&mut self, id: &str) {
         let id = id.to_string();
-        self.call("captain.get", json!({ "captainId": id }), move |s, _, reply| {
+        self.call("agent.get", json!({ "agentId": id }), move |s, _, reply| {
             if let Ok(v) = reply {
-                let got: CaptainGetResult = parse(v);
-                if s.view == View::CaptainSettings(id.clone()) {
-                    s.captain_settings.fill(&got.captain, false);
+                let got: AgentGetResult = parse(v);
+                if s.view == View::AgentSettings(id.clone()) {
+                    s.agent_settings.fill(&got.agent, false);
                 }
-                s.captains.insert(id, got);
+                s.agents.insert(id, got);
             }
         });
     }
@@ -746,9 +746,9 @@ impl App {
                         open.seen = len;
                     }
                     // The inspector lists the thread's output files; its messages' cards want the
-                    // captain's artifacts.
-                    let captain = open.read.as_ref().map(|r| r.thread.captain_id.clone()).filter(|c| !c.is_empty());
-                    if first && let Some(c) = captain {
+                    // agent's artifacts.
+                    let agent = open.read.as_ref().map(|r| r.thread.agent_id.clone()).filter(|c| !c.is_empty());
+                    if first && let Some(c) = agent {
                         s.load_outputs(&c);
                         s.load_artifacts(&c);
                     }
@@ -765,21 +765,21 @@ impl App {
 
     pub fn select(&mut self, view: View) {
         self.acted();
-        if let View::CaptainSettings(id) = &view {
+        if let View::AgentSettings(id) = &view {
             let id = id.clone();
-            if let Some(d) = self.captains.get(&id) {
-                let c = d.captain.clone();
-                self.captain_settings.fill(&c, true);
+            if let Some(d) = self.agents.get(&id) {
+                let c = d.agent.clone();
+                self.agent_settings.fill(&c, true);
             }
-            self.load_captain(&id);
+            self.load_agent(&id);
             self.load_models(&id);
             if self.profiles.list.is_none() {
                 self.load_profiles();
             }
         }
-        if let View::Captain(id) = &view {
+        if let View::Agent(id) = &view {
             let id = id.clone();
-            self.load_captain(&id);
+            self.load_agent(&id);
             self.load_recent(&id);
             self.load_tasks(&id);
             self.load_outputs(&id);
@@ -844,11 +844,11 @@ impl App {
         self.inspector.set_open(false);
     }
 
-    /// What the composer sends: as typed in Dispatch; `/to <captain> …` in a captain's pane
+    /// What the composer sends: as typed in Dispatch; `/to <agent> …` in an agent's pane
     /// (slash commands go as typed everywhere).
     pub fn outgoing(&self, typed: &str) -> String {
         match &self.view {
-            View::Captain(id) if !typed.starts_with('/') => format!("/to {id} {typed}"),
+            View::Agent(id) if !typed.starts_with('/') => format!("/to {id} {typed}"),
             _ => typed.to_string(),
         }
     }
@@ -863,7 +863,7 @@ impl App {
             self.dispatch_error = Some("not connected to helmd".into());
             return;
         }
-        // Images alone in a captain's pane still go to that captain.
+        // Images alone in an agent's pane still go to that agent.
         let text = if typed.is_empty() { self.outgoing("").trim_end().to_string() } else { self.outgoing(&typed) };
         self.draft.clear();
         self.sending = true;
@@ -953,15 +953,15 @@ impl App {
 
     // ------------------------------------------------------------------ @ mentions
 
-    /// The captains the `@` popup lists: the roster, with headlines and needs-you counts from
-    /// `status`; only `status`'s captains (no purposes) until the roster has loaded.
-    pub fn mention_captains(&self) -> Vec<MentionCaptain> {
-        let digests = self.status.as_ref().map(|st| st.captains.as_slice()).unwrap_or_default();
+    /// The agents the `@` popup lists: the roster, with headlines and needs-you counts from
+    /// `status`; only `status`'s agents (no purposes) until the roster has loaded.
+    pub fn mention_agents(&self) -> Vec<MentionAgent> {
+        let digests = self.status.as_ref().map(|st| st.agents.as_slice()).unwrap_or_default();
         if self.roster.is_empty() {
             return digests
                 .iter()
-                .map(|d| MentionCaptain {
-                    id: d.captain_id.clone(),
+                .map(|d| MentionAgent {
+                    id: d.agent_id.clone(),
                     name: d.name.clone(),
                     alias: d.alias.clone(),
                     former_aliases: Vec::new(),
@@ -974,10 +974,10 @@ impl App {
         self.roster
             .iter()
             .map(|info| {
-                let c = &info.captain;
-                let digest = digests.iter().find(|d| d.captain_id == c.id).map(|d| &d.digest).unwrap_or(&info.digest);
+                let c = &info.agent;
+                let digest = digests.iter().find(|d| d.agent_id == c.id).map(|d| &d.digest).unwrap_or(&info.digest);
                 let about = if digest.headline.is_empty() { c.purpose.clone() } else { digest.headline.clone() };
-                MentionCaptain {
+                MentionAgent {
                     id: c.id.clone(),
                     name: c.name.clone(),
                     alias: c.alias.clone(),
@@ -990,8 +990,8 @@ impl App {
             .collect()
     }
 
-    /// The open `@` popup: the query and its rows. Only in Dispatch (a captain's pane already
-    /// addresses its captain), with a caret and no selection, unless dismissed for this text.
+    /// The open `@` popup: the query and its rows. Only in Dispatch (an agent's pane already
+    /// addresses its agent), with a caret and no selection, unless dismissed for this text.
     pub fn mention(&self) -> Option<(String, Vec<MentionRow>)> {
         if self.view != View::Dispatch || self.draft.anchor != self.draft.focus {
             return None;
@@ -1000,7 +1000,7 @@ impl App {
             return None;
         }
         let query = mention::query(&self.draft.text, self.draft.focus)?;
-        let rows = mention::rows(query, &self.mention_captains());
+        let rows = mention::rows(query, &self.mention_agents());
         (!rows.is_empty()).then(|| (query.to_string(), rows))
     }
 
@@ -1057,7 +1057,7 @@ impl App {
         if self.view != View::Dispatch {
             return None;
         }
-        mention::address(&self.draft.text, &self.mention_captains())
+        mention::address(&self.draft.text, &self.mention_agents())
     }
 
     pub fn abort(&mut self) {
@@ -1085,48 +1085,48 @@ impl App {
 
     // ------------------------------------------------------------------ needs you
 
-    /// The captains of the last `status` (needs-you lists come from there).
-    pub fn captain_digests(&self) -> &[crate::protocol::CaptainDigest] {
-        self.status.as_ref().map(|st| st.captains.as_slice()).unwrap_or_default()
+    /// The agents of the last `status` (needs-you lists come from there).
+    pub fn agent_digests(&self) -> &[crate::protocol::AgentDigest] {
+        self.status.as_ref().map(|st| st.agents.as_slice()).unwrap_or_default()
     }
 
-    /// A needs-you item by captain and id, if it is still open.
-    pub fn need_item(&self, captain_id: &str, item_id: &str) -> Option<&crate::protocol::DigestItem> {
-        self.captain_digests().iter().find(|c| c.captain_id == captain_id)?.digest.needs_you.iter().find(|i| i.id == item_id)
+    /// A needs-you item by agent and id, if it is still open.
+    pub fn need_item(&self, agent_id: &str, item_id: &str) -> Option<&crate::protocol::DigestItem> {
+        self.agent_digests().iter().find(|c| c.agent_id == agent_id)?.digest.needs_you.iter().find(|i| i.id == item_id)
     }
 
     /// Open the answer panel on one item (the user clicked it).
-    pub fn open_need(&mut self, captain_id: &str, item_id: &str) {
-        self.need = Some(crate::needs::Panel::new(captain_id, item_id));
+    pub fn open_need(&mut self, agent_id: &str, item_id: &str) {
+        self.need = Some(crate::needs::Panel::new(agent_id, item_id));
         self.acted();
     }
 
     /// Expand or collapse one needs-you item in Dispatch's strip.
-    pub fn toggle_need_expanded(&mut self, captain_id: &str, item_id: &str) {
-        let key = format!("{captain_id}/{item_id}");
+    pub fn toggle_need_expanded(&mut self, agent_id: &str, item_id: &str) {
+        let key = format!("{agent_id}/{item_id}");
         if !self.needs_expanded.remove(&key) {
             self.needs_expanded.insert(key);
         }
     }
 
-    pub fn need_expanded(&self, captain_id: &str, item_id: &str) -> bool {
-        self.needs_expanded.contains(&format!("{captain_id}/{item_id}"))
+    pub fn need_expanded(&self, agent_id: &str, item_id: &str) -> bool {
+        self.needs_expanded.contains(&format!("{agent_id}/{item_id}"))
     }
 
     pub fn close_need(&mut self) {
         // A finished inline run of an item helmd resolved has nowhere else to show: let it go.
         if let Some(p) = self.need.take()
-            && self.need_item(&p.captain_id, &p.item_id).is_none()
+            && self.need_item(&p.agent_id, &p.item_id).is_none()
         {
-            self.terminals.remove_ended(&(p.captain_id, p.item_id));
+            self.terminals.remove_ended(&(p.agent_id, p.item_id));
         }
     }
 
     /// Send the panel's answer (`needsYou.answer`). The panel closes when helmd took it; the item
-    /// then shows as answered (from the `digest.changed` that follows) until the captain resolves it.
+    /// then shows as answered (from the `digest.changed` that follows) until the agent resolves it.
     pub fn send_need(&mut self) {
         let Some(panel) = self.need.as_ref() else { return };
-        let Some(item) = self.need_item(&panel.captain_id, &panel.item_id) else {
+        let Some(item) = self.need_item(&panel.agent_id, &panel.item_id) else {
             self.need = None;
             self.set_notice(crate::notice::Notice::error("That item was resolved by its captain."));
             return;
@@ -1138,19 +1138,15 @@ impl App {
             }
             return;
         }
-        let name = self
-            .captain_digests()
-            .iter()
-            .find(|c| c.captain_id == panel.captain_id)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| panel.captain_id.clone());
-        let (captain_id, item_id) = (panel.captain_id.clone(), panel.item_id.clone());
+        let name =
+            self.agent_digests().iter().find(|c| c.agent_id == panel.agent_id).map(|c| c.name.clone()).unwrap_or_else(|| panel.agent_id.clone());
+        let (agent_id, item_id) = (panel.agent_id.clone(), panel.item_id.clone());
         if let Some(p) = self.need.as_mut() {
             p.sending = true;
             p.error = None;
         }
         self.call("needsYou.answer", params, move |s, _, reply| {
-            let same = s.need.as_ref().is_some_and(|p| p.captain_id == captain_id && p.item_id == item_id);
+            let same = s.need.as_ref().is_some_and(|p| p.agent_id == agent_id && p.item_id == item_id);
             match reply {
                 Ok(v) => {
                     let kept = v.pointer("/send/delivery").and_then(Value::as_str) == Some("waiting");
@@ -1172,23 +1168,23 @@ impl App {
         });
     }
 
-    /// "Go to": the captain's pane, with the linked thread (or the captain's own) in the inspector.
-    pub fn go_to_need(&mut self, captain_id: &str, thread_id: Option<&str>) {
+    /// "Go to": the agent's pane, with the linked thread (or the agent's own) in the inspector.
+    pub fn go_to_need(&mut self, agent_id: &str, thread_id: Option<&str>) {
         self.need = None;
-        self.select(View::Captain(captain_id.to_string()));
-        let thread = thread_id.map(str::to_string).unwrap_or_else(|| crate::feed::own_thread_id(captain_id));
+        self.select(View::Agent(agent_id.to_string()));
+        let thread = thread_id.map(str::to_string).unwrap_or_else(|| crate::feed::own_thread_id(agent_id));
         self.open_thread(&thread);
     }
 
-    /// "Open conversation" on a needs-you item: its captain's pane with the thread that asked open
+    /// "Open conversation" on a needs-you item: its agent's pane with the thread that asked open
     /// in the inspector, scrolled to the turn that asked.
-    pub fn open_need_source(&mut self, captain_id: &str, source: &crate::protocol::NeedsYouSource) {
+    pub fn open_need_source(&mut self, agent_id: &str, source: &crate::protocol::NeedsYouSource) {
         self.need = None;
-        self.select(View::Captain(captain_id.to_string()));
+        self.select(View::Agent(agent_id.to_string()));
         self.open_thread_at(&source.thread_id, source.entry_id.as_deref());
     }
 
-    /// A click on a captain's digest item (see [`DigestTarget::of`]).
+    /// A click on an agent's digest item (see [`DigestTarget::of`]).
     pub fn open_digest_item(&mut self, target: &DigestTarget) {
         match target {
             DigestTarget::Thread(id) => self.open_thread(id),
@@ -1201,12 +1197,12 @@ impl App {
         }
     }
 
-    /// A captain's project directory, from its loaded record or the roster.
-    pub fn project_dir_of(&self, captain_id: &str) -> Option<String> {
-        self.captains
-            .get(captain_id)
-            .map(|d| &d.captain)
-            .or_else(|| self.roster.iter().map(|c| &c.captain).find(|c| c.id == captain_id))
+    /// An agent's project directory, from its loaded record or the roster.
+    pub fn project_dir_of(&self, agent_id: &str) -> Option<String> {
+        self.agents
+            .get(agent_id)
+            .map(|d| &d.agent)
+            .or_else(|| self.roster.iter().map(|c| &c.agent).find(|c| c.id == agent_id))
             .and_then(|c| c.project_dir.clone())
     }
 
@@ -1221,11 +1217,11 @@ impl App {
         }
     }
 
-    /// A thread's name, from the captain's loaded thread list (the id until it is loaded).
-    pub fn thread_name(&self, captain_id: &str, thread_id: &str) -> String {
-        self.captains
-            .get(captain_id)
-            .and_then(|d| std::iter::once(&d.thread).chain(d.crew_threads.iter()).find(|t| t.id == thread_id))
+    /// A thread's name, from the agent's loaded thread list (the id until it is loaded).
+    pub fn thread_name(&self, agent_id: &str, thread_id: &str) -> String {
+        self.agents
+            .get(agent_id)
+            .and_then(|d| std::iter::once(&d.thread).chain(d.work_threads.iter()).find(|t| t.id == thread_id))
             .map_or_else(|| thread_id.to_string(), |t| t.name.clone())
     }
 
@@ -1286,11 +1282,11 @@ mod tests {
         s.toggle_need_expanded("board", "n-3");
         assert!(!s.need_expanded("board", "n-3"));
 
-        let source = crate::protocol::NeedsYouSource { thread_id: "board-captain".into(), entry_id: Some("k6".into()) };
+        let source = crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("k6".into()) };
         s.open_need_source("board", &source);
-        assert_eq!(s.view, View::Captain("board".into()));
+        assert_eq!(s.view, View::Agent("board".into()));
         let open = s.thread.as_ref().expect("the thread is open");
-        assert_eq!(open.id, "board-captain");
+        assert_eq!(open.id, "board-agent");
         assert_eq!(open.seek.as_deref(), Some("k6"));
         // Without an entry (the session could not be read): the thread at its newest messages.
         s.open_need_source("board", &crate::protocol::NeedsYouSource { thread_id: "board-4".into(), entry_id: None });
@@ -1332,8 +1328,8 @@ mod tests {
         s.submit(&mut tx);
         assert_eq!(s.dispatch_error.as_deref(), Some("not connected to helmd"));
         assert_eq!(s.attachments.len(), 1, "nothing was taken");
-        // In a captain's pane, images alone still go there.
-        s.view = View::Captain("board".into());
+        // In an agent's pane, images alone still go there.
+        s.view = View::Agent("board".into());
         assert_eq!(s.outgoing("").trim_end(), "/to board");
     }
 
@@ -1349,7 +1345,7 @@ mod tests {
         assert_eq!(DigestTarget::of(&item(json!({ "id": "e", "text": "x", "link": "docs/plan.md" }))), None, "only web links open");
 
         let mut s = App::default();
-        crate::sample::captain(&mut s);
+        crate::sample::agent(&mut s);
         assert_eq!(s.thread_name("board", "board-3"), "Fix flaky checkout test");
         assert_eq!(s.thread_name("board", "board-9"), "board-9", "unknown threads show their id");
         s.close_thread();
@@ -1416,10 +1412,10 @@ mod tests {
     }
 
     #[test]
-    fn a_captain_pane_sends_through_to() {
+    fn a_agent_pane_sends_through_to() {
         let mut s = App::default();
         assert_eq!(s.outgoing("hello"), "hello");
-        s.view = View::Captain("board".into());
+        s.view = View::Agent("board".into());
         assert_eq!(s.outgoing("fix the test"), "/to board fix the test");
         assert_eq!(s.outgoing("/digest"), "/digest");
     }
@@ -1428,10 +1424,10 @@ mod tests {
         rune::KeyEvent { key: k, mods: Default::default() }
     }
 
-    fn with_captains() -> App {
+    fn with_agents() -> App {
         let mut s = App::default();
-        let info = |id: &str, name: &str, alias: Option<&str>, state: &str| CaptainInfo {
-            captain: crate::protocol::Captain {
+        let info = |id: &str, name: &str, alias: Option<&str>, state: &str| AgentInfo {
+            agent: crate::protocol::Agent {
                 id: id.into(),
                 name: name.into(),
                 alias: alias.map(Into::into),
@@ -1452,8 +1448,8 @@ mod tests {
     }
 
     #[test]
-    fn at_opens_the_captain_popup_and_tab_inserts() {
-        let mut s = with_captains();
+    fn at_opens_the_agent_popup_and_tab_inserts() {
+        let mut s = with_agents();
         type_text(&mut s, "@");
         let (q, rows) = s.mention().expect("popup");
         assert_eq!(q, "");
@@ -1470,7 +1466,7 @@ mod tests {
 
     #[test]
     fn at_mid_message_opens_the_popup_and_inserts_there() {
-        let mut s = with_captains();
+        let mut s = with_agents();
         type_text(&mut s, "can you ask @do");
         let (q, rows) = s.mention().expect("popup");
         assert_eq!(q, "do");
@@ -1485,7 +1481,7 @@ mod tests {
 
     #[test]
     fn an_unknown_name_offers_to_create_and_esc_dismisses() {
-        let mut s = with_captains();
+        let mut s = with_agents();
         type_text(&mut s, "@garden");
         let (_, rows) = s.mention().expect("popup");
         assert_eq!(rows.last().unwrap().label, "Create captain “garden”");
@@ -1499,7 +1495,7 @@ mod tests {
         type_text(&mut s, "@boa");
         assert!(s.mention().is_some(), "typing again reopens it");
 
-        s.view = View::Captain("board".into());
+        s.view = View::Agent("board".into());
         assert!(s.mention().is_none(), "a captain pane is already addressed");
     }
 
@@ -1522,8 +1518,8 @@ mod tests {
         let mut s = App::default();
         assert!(s.need.is_none(), "nothing opens by itself");
         s.status = Some(
-            serde_json::from_value(json!({ "captains": [
-            { "captainId": "board", "name": "Board", "state": "active",
+            serde_json::from_value(json!({ "agents": [
+            { "agentId": "board", "name": "Board", "state": "active",
               "digest": { "needsYou": [{ "id": "db", "text": "Which migration?", "options": [{ "label": "Blue/green" }] }] } }
         ] }))
             .unwrap(),
@@ -1534,13 +1530,13 @@ mod tests {
         // Not connected: the panel stays open and says why.
         s.send_need();
         assert_eq!(s.need.as_ref().and_then(|p| p.error.as_deref()), Some("not connected to helmd"));
-        // The captain resolved it meanwhile: sending closes the panel and says so.
-        s.status = Some(serde_json::from_value(json!({ "captains": [{ "captainId": "board", "name": "Board", "state": "active" }] })).unwrap());
+        // The agent resolved it meanwhile: sending closes the panel and says so.
+        s.status = Some(serde_json::from_value(json!({ "agents": [{ "agentId": "board", "name": "Board", "state": "active" }] })).unwrap());
         s.send_need();
         assert!(s.need.is_none());
         assert_eq!(s.notice, Some(crate::notice::Notice::error("That item was resolved by its captain.")));
         s.go_to_need("board", Some("board-3"));
-        assert_eq!(s.view, View::Captain("board".into()));
+        assert_eq!(s.view, View::Agent("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
     }
 
@@ -1589,8 +1585,8 @@ mod tests {
     fn resolved_needs_you_items_from_digest_changed_update_the_history_once_loaded() {
         let mut s = App::default();
         let event: HelmEvent = serde_json::from_value(json!({
-            "type": "digest.changed", "seq": 5, "time": "2026-11-24T17:40:00Z", "captainId": "board",
-            "resolved": [{ "captainId": "board", "itemId": "db", "text": "Which migration?", "outcome": "resolved", "via": "needsYou",
+            "type": "digest.changed", "seq": 5, "time": "2026-11-24T17:40:00Z", "agentId": "board",
+            "resolved": [{ "agentId": "board", "itemId": "db", "text": "Which migration?", "outcome": "resolved", "via": "needsYou",
                            "answer": { "option": "Blue/green", "answeredAt": "2026-11-24T17:39:00Z", "messageId": "a1" },
                            "resolvedAt": "2026-11-24T17:40:00Z" }]
         }))

@@ -38,10 +38,10 @@ export interface UsagePluginOptions {
 export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const env = options.env ?? process.env;
-		const resolver = new BillingResolver(ctx.paths, env, (captainId) => ctx.store.getCaptain(captainId)?.profile);
+		const resolver = new BillingResolver(ctx.paths, env, (agentId) => ctx.store.getAgent(agentId)?.profile);
 		const ledger = new UsageLedger(ctx.paths, {
-			threadRole: (_captainId, threadId) => ctx.store.getThread(threadId)?.role,
-			billing: (captainId, model) => resolver.billing(captainId, model),
+			threadRole: (_agentId, threadId) => ctx.store.getThread(threadId)?.role,
+			billing: (agentId, model) => resolver.billing(agentId, model),
 			log: (message) => ctx.log.warn(message),
 			...(options.compactBytes === undefined ? {} : { compactBytes: options.compactBytes }),
 		});
@@ -84,8 +84,7 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			if (p.topThreads !== undefined && (!Number.isInteger(p.topThreads) || p.topThreads < 1)) {
 				throw invalidParams("topThreads must be a positive integer");
 			}
-			if (p.captainId !== undefined && typeof p.captainId !== "string")
-				throw invalidParams("captainId must be a string");
+			if (p.agentId !== undefined && typeof p.agentId !== "string") throw invalidParams("agentId must be a string");
 			scan();
 			const result = summarize(ledger.rows(), ctx.store, p);
 			const names = new Map(readProfiles(ctx.paths).profiles.map((c) => [c.id, c.name]));

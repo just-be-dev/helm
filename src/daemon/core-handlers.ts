@@ -21,7 +21,7 @@ import type { HandlerContext, HandlerRegistry } from "./registry.ts";
 
 function matches(event: HelmEvent, params: EventsSubscribeParams): boolean {
 	if (params.types && !params.types.includes(event.type)) return false;
-	if (params.captainId && event.captainId !== undefined && event.captainId !== params.captainId) return false;
+	if (params.agentId && event.agentId !== undefined && event.agentId !== params.agentId) return false;
 	return true;
 }
 
@@ -39,8 +39,8 @@ function totalUsage(daemon: DaemonContext): ThreadUsage {
 	return usage;
 }
 
-/** `onlyCaptainId`: a crew connection sees only its own captain's digest entry. */
-function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?: string): StatusResult {
+/** `onlyAgentId`: a crew connection sees only its own agent's digest entry. */
+function status(daemon: DaemonContext, includeArchived: boolean, onlyAgentId?: string): StatusResult {
 	const threads = daemon.store.listThreads();
 	const stats = daemon.runtimeStats();
 	const started = Date.parse(daemon.info.startedAt);
@@ -55,7 +55,7 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?:
 		headSeq: daemon.events.headSeq,
 		oldestSeq: daemon.events.oldestSeq,
 		counts: {
-			captains: daemon.store.listCaptains().length,
+			agents: daemon.store.listAgents().length,
 			threads: threads.length,
 			running: threads.filter((t) => t.state === "running").length,
 			needsInput: threads.filter((t) => t.state === "needs_input").length,
@@ -63,9 +63,9 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyCaptainId?:
 			processes: stats.processes,
 		},
 		usage: totalUsage(daemon),
-		captains: daemon.store
-			.captainDigests({ includeArchived })
-			.filter((c) => onlyCaptainId === undefined || c.captainId === onlyCaptainId),
+		agents: daemon.store
+			.agentDigests({ includeArchived })
+			.filter((c) => onlyAgentId === undefined || c.agentId === onlyAgentId),
 	};
 }
 
@@ -79,11 +79,9 @@ function subscribe(
 	if (requested.sinceSeq !== undefined && (!Number.isInteger(requested.sinceSeq) || requested.sinceSeq < 0)) {
 		throw invalidParams("sinceSeq must be a non-negative integer");
 	}
-	// Children only see their own captain's events (and events without a captainId).
+	// Children only see their own agent's events (and events without a agentId).
 	const params: EventsSubscribeParams =
-		ctx.conn.role === "captain" || ctx.conn.role === "crew"
-			? { ...requested, captainId: ctx.conn.captainId }
-			: requested;
+		ctx.conn.role === "agent" || ctx.conn.role === "thread" ? { ...requested, agentId: ctx.conn.agentId } : requested;
 	const subscriptionId = randomUUID();
 	const headSeq = daemon.events.headSeq;
 	const replay =
@@ -118,7 +116,7 @@ function subscribe(
 
 export function registerCoreHandlers(registry: HandlerRegistry, daemon: DaemonContext): void {
 	registry.register("status", (params, ctx) =>
-		status(daemon, params.includeArchived === true, ctx.conn.role === "crew" ? (ctx.conn.captainId ?? "") : undefined),
+		status(daemon, params.includeArchived === true, ctx.conn.role === "thread" ? (ctx.conn.agentId ?? "") : undefined),
 	);
 
 	// A Pi process's model call failed on what looks like a network error: check the network now.

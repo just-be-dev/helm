@@ -1,5 +1,5 @@
 /**
- * Proposed commands (DESIGN.md "Proposed commands"): `command.propose` from captains and crew,
+ * Proposed commands (DESIGN.md "Proposed commands"): `command.propose` from agents and crew,
  * `command.run` / `command.cancel` / `command.decline` from the user's app, the result directory
  * helmd watches, and the `[helm]` notes back to the proposer.
  */
@@ -121,15 +121,15 @@ describe("proposed commands: helmd", () => {
 	async function setup() {
 		const world = new FakePiWorld();
 		h = await boot(home, { world, plugin: { commandPollMs: 20, commandPidGoneMs: 100 } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
-		const captain = await h.child("captain", "board-agent");
+		const agent = await h.child("agent", "board-agent");
 		app = await HelmClient.connect({
 			socketPath: h.daemon.paths.socket,
 			hello: { role: "cli", client: { name: "helm-app" } },
 			reconnect: false,
 		});
-		return { h, world, captain, app };
+		return { h, world, agent, app };
 	}
 
 	const receivedBy = (world: FakePiWorld, pattern: RegExp) =>
@@ -139,10 +139,10 @@ describe("proposed commands: helmd", () => {
 			.find((t) => pattern.test(t));
 
 	it("proposes, runs, reads the result directory, tells the captain and resolves the item", async () => {
-		const { h, world, captain, app } = await setup();
+		const { h, world, agent, app } = await setup();
 		const project = join(home, "project");
 		mkdirSync(project);
-		const proposed = await captain.request("command.propose", {
+		const proposed = await agent.request("command.propose", {
 			command: "mise run cloudflare:profile\n",
 			why: "Rotate the leaked tokens",
 			cwd: project,
@@ -167,7 +167,7 @@ describe("proposed commands: helmd", () => {
 			isCode(ErrorCode.Forbidden),
 		);
 		await assert.rejects(
-			captain.request("command.run", { itemId: item.id, command: item.command!.command }),
+			agent.request("command.run", { itemId: item.id, command: item.command!.command }),
 			isCode(ErrorCode.Forbidden),
 		);
 		// Only the text that was shown runs.
@@ -207,15 +207,15 @@ describe("proposed commands: helmd", () => {
 		const digest = h.ctx.store.getDigest("board");
 		assert.equal(digest.needsYou.length, 0, "resolved by itself");
 		assert.ok(!digest.done.some((i) => i.id === item.id), "a finished command card does not go to done");
-		const history = await h.client.request("needsYou.history", { captainId: "board" });
+		const history = await h.client.request("needsYou.history", { agentId: "board" });
 		const record = history.records.find((r) => r.itemId === item.id);
 		assert.equal(record?.outcome, "resolved");
 		assert.equal(record?.command?.run?.exitCode, 0);
 	});
 
 	it("keeps the output to itself when shareOutput is false, and falls back to home for a missing cwd", async () => {
-		const { h, world, captain, app } = await setup();
-		const { item } = await captain.request("command.propose", {
+		const { h, world, agent, app } = await setup();
+		const { item } = await agent.request("command.propose", {
 			command: "print-a-token",
 			why: "w",
 			cwd: join(home, "gone"),
@@ -236,8 +236,8 @@ describe("proposed commands: helmd", () => {
 	});
 
 	it("lets the user keep the output of a run to themselves (never turn sharing on)", async () => {
-		const { h, world, captain, app } = await setup();
-		const { item } = await captain.request("command.propose", { command: "show-keys", why: "w" });
+		const { h, world, agent, app } = await setup();
+		const { item } = await agent.request("command.propose", { command: "show-keys", why: "w" });
 		assert.equal(item.command?.shareOutput, true);
 		const { command } = await app.request("command.run", { itemId: item.id, command: "show-keys", shareOutput: false });
 		assert.equal(command.shareOutput, false, "the run records the user's choice");
@@ -249,14 +249,14 @@ describe("proposed commands: helmd", () => {
 		assert.match(note, /not shared/);
 		assert.doesNotMatch(note, /abc123/);
 
-		const { item: quiet } = await captain.request("command.propose", { command: "q", why: "w", shareOutput: false });
+		const { item: quiet } = await agent.request("command.propose", { command: "q", why: "w", shareOutput: false });
 		const { command: run } = await app.request("command.run", { itemId: quiet.id, command: "q", shareOutput: true });
 		assert.equal(run.shareOutput, false, "the user's click cannot widen what the proposer asked for");
 	});
 
 	it("declines (the proposer is told, the item dropped) and cancels a run that could not start", async () => {
-		const { h, world, captain, app } = await setup();
-		const { item } = await captain.request("command.propose", { command: "make deploy", why: "ship" });
+		const { h, world, agent, app } = await setup();
+		const { item } = await agent.request("command.propose", { command: "make deploy", why: "ship" });
 		assert.equal(item.command?.cwd, h.ctx.store.getThread("board-agent")?.cwd, "default: the thread's directory");
 
 		const { command } = await app.request("command.run", { itemId: item.id, command: "make deploy" });
@@ -277,7 +277,7 @@ describe("proposed commands: helmd", () => {
 		const note = await waitFor(() => receivedBy(world, /declined your proposed command/), 3000);
 		assert.match(note, /`make deploy`/);
 		assert.match(note, /> not today/);
-		const record = (await h.client.request("needsYou.history", { captainId: "board" })).records.find(
+		const record = (await h.client.request("needsYou.history", { agentId: "board" })).records.find(
 			(r) => r.itemId === item.id,
 		);
 		assert.equal(record?.outcome, "dropped");
@@ -286,30 +286,30 @@ describe("proposed commands: helmd", () => {
 	});
 
 	it("lets crew propose; the result goes to the crew thread; captains cannot propose as another thread", async () => {
-		const { h, world, captain, app } = await setup();
-		const { thread } = await h.client.request("thread.start", { captainId: "board", name: "Fix", task: "t" });
+		const { h, world, agent, app } = await setup();
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
 		await waitFor(() => h.supervisor.thread(thread.id).state === "idle");
-		const crew = await h.child("crew", thread.id);
+		const workThread = await h.child("thread", thread.id);
 		await assert.rejects(
-			captain.request("command.propose", { command: "ls", why: "w", threadId: thread.id }),
+			agent.request("command.propose", { command: "ls", why: "w", threadId: thread.id }),
 			isCode(ErrorCode.Forbidden),
 		);
-		const { item, captainId } = await crew.request("command.propose", { command: "gh auth login", why: "w" });
-		assert.equal(captainId, "board");
+		const { item, agentId } = await workThread.request("command.propose", { command: "gh auth login", why: "w" });
+		assert.equal(agentId, "board");
 		assert.equal(item.threadId, thread.id, "the card names the crew thread");
 		assert.equal(item.command?.proposedBy, thread.id);
 		assert.equal(item.source?.threadId, thread.id, "the card links to the proposing conversation");
 		const { command } = await app.request("command.run", { itemId: item.id, command: "gh auth login" });
 		writeFileSync(join(command.run!.resultDir, "exit"), "0");
-		// The result note itself (the crew's echoing reply can reach the captain in a crew report).
+		// The result note itself (the crew's echoing reply can reach the agent in a crew report).
 		const note = /^\[helm\] The user ran your proposed command `gh auth login`/u;
 		await waitFor(() => receivedBy(world, note), 3000);
-		const crewChild = world.live().find((c) => c.received.some((r) => note.test(r.text)));
-		assert.equal(crewChild?.options.env?.HELM_THREAD_ID, thread.id, "told the crew thread, not the captain");
+		const threadChild = world.live().find((c) => c.received.some((r) => note.test(r.text)));
+		assert.equal(threadChild?.options.env?.HELM_THREAD_ID, thread.id, "told the crew thread, not the captain");
 	});
 
 	it("reports a run whose result directory vanished as lost, and validates proposals", async () => {
-		const { h, world, captain, app } = await setup();
+		const { h, world, agent, app } = await setup();
 		for (const bad of [
 			{ command: " ", why: "w" },
 			{ command: "ls", why: "" },
@@ -317,12 +317,12 @@ describe("proposed commands: helmd", () => {
 			{ command: "ls", why: "w", shell: "fish" },
 		]) {
 			await assert.rejects(
-				captain.request("command.propose", bad as never),
+				agent.request("command.propose", bad as never),
 				isCode(ErrorCode.InvalidParams),
 				JSON.stringify(bad).slice(0, 60),
 			);
 		}
-		const { item } = await captain.request("command.propose", { command: "ls", why: "w" });
+		const { item } = await agent.request("command.propose", { command: "ls", why: "w" });
 		const { command } = await app.request("command.run", { itemId: item.id, command: "ls" });
 		const { rmSync } = await import("node:fs");
 		rmSync(command.run!.resultDir, { recursive: true });
@@ -332,8 +332,8 @@ describe("proposed commands: helmd", () => {
 	});
 
 	it("records an inline run and says so in the note", async () => {
-		const { h, world, captain, app } = await setup();
-		const { item } = await captain.request("command.propose", { command: "wrangler login", why: "w" });
+		const { h, world, agent, app } = await setup();
+		const { item } = await agent.request("command.propose", { command: "wrangler login", why: "w" });
 		const { command } = await app.request("command.run", { itemId: item.id, command: "wrangler login", inline: true });
 		assert.equal(command.run?.inline, true);
 		writeFileSync(join(command.run!.resultDir, "pid"), String(process.pid));
@@ -344,22 +344,22 @@ describe("proposed commands: helmd", () => {
 		assert.equal(ended.command.run?.outputTail, "Logged in");
 		const note = await waitFor(() => receivedBy(world, /wrangler login/), 3000);
 		assert.match(note, /in the Helm app, in .*: exit 0\./);
-		const { item: plain } = await captain.request("command.propose", { command: "ls", why: "w" });
+		const { item: plain } = await agent.request("command.propose", { command: "ls", why: "w" });
 		const { command: ext } = await app.request("command.run", { itemId: plain.id, command: "ls" });
 		assert.equal(ext.run?.inline, undefined, "a run in the user's terminal is not inline");
 	});
 
 	it("marks a run lost when the process in its pid file is gone without an exit; a live or missing pid waits", async () => {
-		const { h, world, captain, app } = await setup();
+		const { h, world, agent, app } = await setup();
 		const { spawnSync } = await import("node:child_process");
 		// A pid that existed and is gone now.
 		const dead = spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
-		const { item: alive } = await captain.request("command.propose", { command: "alive", why: "w" });
+		const { item: alive } = await agent.request("command.propose", { command: "alive", why: "w" });
 		const { command: a } = await app.request("command.run", { itemId: alive.id, command: "alive", inline: true });
 		writeFileSync(join(a.run!.resultDir, "pid"), String(process.pid));
-		const { item: old } = await captain.request("command.propose", { command: "old-runner", why: "w" });
+		const { item: old } = await agent.request("command.propose", { command: "old-runner", why: "w" });
 		await app.request("command.run", { itemId: old.id, command: "old-runner" });
-		const { item } = await captain.request("command.propose", { command: "crashed", why: "w", shareOutput: true });
+		const { item } = await agent.request("command.propose", { command: "crashed", why: "w", shareOutput: true });
 		const { command } = await app.request("command.run", { itemId: item.id, command: "crashed", inline: true });
 		writeFileSync(join(command.run!.resultDir, "pid"), dead);
 		writeFileSync(join(command.run!.resultDir, "output.log"), "partial\n");

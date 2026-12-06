@@ -13,6 +13,7 @@ import {
 	type DispatchItem,
 	type DispatchReadResult,
 } from "../../protocol/dispatch.ts";
+import { sameString, upgradeV1 } from "../../protocol/legacy.ts";
 import { isNetworkError } from "../../protocol/network.ts";
 import { storePiImage } from "../../store/attachments.ts";
 
@@ -77,7 +78,8 @@ function customItem(
 		// entry while its model was running (see `ThreadEmitter`): showing it would repeat the item.
 		if (!display) return undefined;
 		const item: DispatchItem = { ...base, role: "helm", text, customType };
-		if (details !== undefined) item.details = details;
+		// Details written before the agents rename carry the old keys (`captainId`…).
+		if (details !== undefined) item.details = upgradeV1(details, sameString);
 		return item;
 	}
 	// Other extensions' visible messages; hidden ones (the route hint) are the model's business.

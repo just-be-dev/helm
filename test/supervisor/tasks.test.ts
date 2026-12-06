@@ -1,6 +1,6 @@
 /**
  * Tasks (docs/design/tasks.md): plans with dependencies, starting a task as a crew thread under
- * its id, done on accept, the captain told what became ready, the derived "In progress", and the
+ * its id, done on accept, the agent told what became ready, the derived "In progress", and the
  * backfill of threads from before tasks.
  */
 
@@ -46,34 +46,34 @@ describe("supervisor: tasks", () => {
 	let home: string;
 	let cleanup: () => void;
 	let h: Harness | undefined;
-	/** Every text a captain's Pi child got, in order. */
-	let captainTexts: string[];
+	/** Every text an agent's Pi child got, in order. */
+	let agentTexts: string[];
 	/** Every first text a crew child got, by its HELM_THREAD_ID. */
-	let crewTexts: Map<string, string[]>;
+	let workThreadTexts: Map<string, string[]>;
 
 	function world(): FakePiWorld {
 		return new FakePiWorld({
 			respond: ({ text, child }) => {
-				if (roleOf(child) === "captain") captainTexts.push(text);
+				if (roleOf(child) === "agent") agentTexts.push(text);
 				else {
 					const id = child.options.env?.HELM_THREAD_ID ?? "?";
-					crewTexts.set(id, [...(crewTexts.get(id) ?? []), text]);
+					workThreadTexts.set(id, [...(workThreadTexts.get(id) ?? []), text]);
 				}
 				return `ok`;
 			},
 		});
 	}
 
-	async function bootWithCaptain(): Promise<Harness> {
+	async function bootWithAgent(): Promise<Harness> {
 		h = await boot(home, { world: world() });
-		await h.client.request("captain.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		return h;
 	}
 
 	beforeEach(() => {
 		({ home, cleanup } = tempHome("helm-tasks-"));
-		captainTexts = [];
-		crewTexts = new Map();
+		agentTexts = [];
+		workThreadTexts = new Map();
 	});
 	afterEach(async () => {
 		await h?.close();
@@ -82,9 +82,9 @@ describe("supervisor: tasks", () => {
 	});
 
 	it("plans tasks with dependencies in one call and refuses cycles, self and unknown blockers", async () => {
-		const { client } = await bootWithCaptain();
+		const { client } = await bootWithAgent();
 		const plan = await client.request("task.plan", {
-			captainId: "board",
+			agentId: "board",
 			tasks: [
 				{ key: "api", title: "API", brief: "Build the API." },
 				{ key: "ui", title: "UI", brief: "Build the UI.", blockedBy: ["api"], kind: "simple" },
@@ -103,7 +103,7 @@ describe("supervisor: tasks", () => {
 
 		await assert.rejects(
 			client.request("task.plan", {
-				captainId: "board",
+				agentId: "board",
 				tasks: [
 					{ key: "x", title: "X", brief: "x", blockedBy: ["y"] },
 					{ key: "y", title: "Y", brief: "y", blockedBy: ["x"] },
@@ -113,13 +113,13 @@ describe("supervisor: tasks", () => {
 		);
 		await assert.rejects(
 			client.request("task.plan", {
-				captainId: "board",
+				agentId: "board",
 				tasks: [{ key: "s", title: "S", brief: "s", blockedBy: ["s"] }],
 			}),
 			code(ErrorCode.InvalidParams),
 		);
 		await assert.rejects(
-			client.request("task.plan", { captainId: "board", tasks: [{ title: "Z", brief: "z", blockedBy: ["nope-9"] }] }),
+			client.request("task.plan", { agentId: "board", tasks: [{ title: "Z", brief: "z", blockedBy: ["nope-9"] }] }),
 		);
 		// A cycle through an existing task, by update.
 		await assert.rejects(
@@ -127,7 +127,7 @@ describe("supervisor: tasks", () => {
 			code(ErrorCode.InvalidParams),
 		);
 		// Nothing of the refused plans was created.
-		const list = await client.request("task.list", { captainId: "board" });
+		const list = await client.request("task.list", { agentId: "board" });
 		assert.equal(list.tasks.length, 3);
 		assert.deepEqual(
 			list.tasks.map((t) => [t.task.id, t.phase]),
@@ -144,73 +144,73 @@ describe("supervisor: tasks", () => {
 	});
 
 	it("starts a task as a thread under its id, makes dependents ready on done, and tells the captain", async () => {
-		const harness = await bootWithCaptain();
+		const harness = await bootWithAgent();
 		const { client } = harness;
 		await client.request("task.plan", {
-			captainId: "board",
+			agentId: "board",
 			tasks: [
 				{ key: "a", title: "First", brief: "Do the first thing." },
 				{ key: "b", title: "Second", brief: "Do the second thing.", blockedBy: ["a"] },
 			],
 		});
-		const captain = await harness.child("captain", "board-agent");
+		const agent = await harness.child("agent", "board-agent");
 
 		// A blocked task is refused unless forced.
-		await assert.rejects(captain.request("thread.start", { taskId: "board-2" }), code(ErrorCode.InvalidState));
+		await assert.rejects(agent.request("thread.start", { taskId: "board-2" }), code(ErrorCode.InvalidState));
 
-		const started = await captain.request("thread.start", { taskId: "board-1" });
+		const started = await agent.request("thread.start", { taskId: "board-1" });
 		assert.equal(started.thread.id, "board-1");
 		assert.equal(started.thread.name, "First");
-		await waitFor(() => crewTexts.get("board-1")?.some((t) => t.includes("Do the first thing.")));
+		await waitFor(() => workThreadTexts.get("board-1")?.some((t) => t.includes("Do the first thing.")));
 		// A second start of the same task is refused: it has its thread.
-		await assert.rejects(captain.request("thread.start", { taskId: "board-1" }), code(ErrorCode.InvalidState));
+		await assert.rejects(agent.request("thread.start", { taskId: "board-1" }), code(ErrorCode.InvalidState));
 		const changed = await harness.event("task.changed", (e) =>
 			e.tasks.some((t) => t.id === "board-1" && t.status === "active"),
 		);
-		assert.equal(changed.captainId, "board");
+		assert.equal(changed.agentId, "board");
 
 		// In progress is derived from the active task.
 		await waitFor(async () => {
-			const got = await client.request("digest.get", { captainId: "board" });
-			return got.captains[0]?.digest.inProgress.some((i) => i.threadId === "board-1");
+			const got = await client.request("digest.get", { agentId: "board" });
+			return got.agents[0]?.digest.inProgress.some((i) => i.threadId === "board-1");
 		});
 
 		// A crew_start without a task creates one, with the next id of the shared space.
-		const adhoc = await captain.request("thread.start", { name: "Ad hoc", task: "Look into it." });
+		const adhoc = await agent.request("thread.start", { name: "Ad hoc", task: "Look into it." });
 		assert.equal(adhoc.thread.id, "board-3");
 		const adhocTask = await client.request("task.get", { taskId: "board-3" });
 		assert.equal(adhocTask.task.task.status, "active");
-		assert.equal(adhocTask.task.task.createdBy, "captain");
+		assert.equal(adhocTask.task.task.createdBy, "agent");
 
 		// The user accepts board-1 (from the app): the thread is archived, board-2 is ready, and the
-		// captain hears about it.
+		// agent hears about it.
 		const done = await client.request("task.update", { taskId: "board-1", status: "done", outcome: "Shipped." });
 		assert.equal(done.task.status, "done");
 		assert.deepEqual(done.ready, ["board-2"]);
 		assert.equal((await client.request("thread.get", { threadId: "board-1" })).thread.state, "archived");
-		await waitFor(() => captainTexts.some((t) => t.includes("Now ready") && t.includes("board-2")), 5000);
+		await waitFor(() => agentTexts.some((t) => t.includes("Now ready") && t.includes("board-2")), 5000);
 		await waitFor(async () => {
-			const got = await client.request("digest.get", { captainId: "board" });
-			return !got.captains[0]?.digest.inProgress.some((i) => i.threadId === "board-1");
+			const got = await client.request("digest.get", { agentId: "board" });
+			return !got.agents[0]?.digest.inProgress.some((i) => i.threadId === "board-1");
 		});
 
 		// The dependent's thread gets the brief plus what its blocker produced.
-		const second = await captain.request("thread.start", { taskId: "board-2" });
+		const second = await agent.request("thread.start", { taskId: "board-2" });
 		assert.equal(second.thread.id, "board-2");
-		await waitFor(() => crewTexts.get("board-2")?.some((t) => t.includes("## Depends on")));
-		const brief = crewTexts.get("board-2")?.find((t) => t.includes("## Depends on")) ?? "";
+		await waitFor(() => workThreadTexts.get("board-2")?.some((t) => t.includes("## Depends on")));
+		const brief = workThreadTexts.get("board-2")?.find((t) => t.includes("## Depends on")) ?? "";
 		assert.match(brief, /- board-1 "First": done; Shipped\./);
 
 		// Archiving is accepting: crew_archive makes the task done.
-		await captain.request("thread.archive", { threadId: "board-2" });
+		await agent.request("thread.archive", { threadId: "board-2" });
 		assert.equal((await client.request("task.get", { taskId: "board-2" })).task.task.status, "done");
 	});
 
 	it("cancels a task, reopens a never-started one, and keeps crew threads away from tasks", async () => {
-		const harness = await bootWithCaptain();
+		const harness = await bootWithAgent();
 		const { client } = harness;
 		await client.request("task.plan", {
-			captainId: "board",
+			agentId: "board",
 			tasks: [
 				{ key: "a", title: "A", brief: "a" },
 				{ title: "B", brief: "b", blockedBy: ["a"] },
@@ -224,21 +224,21 @@ describe("supervisor: tasks", () => {
 		assert.equal(b.task.phase, "blocked");
 		const reopened = await client.request("task.update", { taskId: "board-1", status: "pending" });
 		assert.equal(reopened.task.status, "pending");
-		assert.equal((await client.request("task.list", { captainId: "board" })).tasks.length, 2);
-		assert.equal((await client.request("task.list", { captainId: "board", includeDone: true })).tasks.length, 2);
+		assert.equal((await client.request("task.list", { agentId: "board" })).tasks.length, 2);
+		assert.equal((await client.request("task.list", { agentId: "board", includeDone: true })).tasks.length, 2);
 
-		const captain = await harness.child("captain", "board-agent");
-		await captain.request("thread.start", { taskId: "board-1" });
-		const crew = await harness.child("crew", "board-1");
-		await assert.rejects(crew.request("task.list", {}), code(ErrorCode.Forbidden));
+		const agent = await harness.child("agent", "board-agent");
+		await agent.request("thread.start", { taskId: "board-1" });
+		const workThread = await harness.child("thread", "board-1");
+		await assert.rejects(workThread.request("task.list", {}), code(ErrorCode.Forbidden));
 	});
 
 	it("backfills a task for every crew thread from before tasks, under the same id", async () => {
-		let harness = await bootWithCaptain();
-		const captain = await harness.child("captain", "board-agent");
-		await captain.request("thread.start", { name: "Old live", task: "Old brief." });
-		await captain.request("thread.start", { name: "Old done", task: "Done brief." });
-		await captain.request("thread.archive", { threadId: "board-2" });
+		let harness = await bootWithAgent();
+		const agent = await harness.child("agent", "board-agent");
+		await agent.request("thread.start", { name: "Old live", task: "Old brief." });
+		await agent.request("thread.start", { name: "Old done", task: "Done brief." });
+		await agent.request("thread.archive", { threadId: "board-2" });
 		await harness.close();
 		h = undefined;
 		// As if these threads were made before tasks existed.
@@ -246,7 +246,7 @@ describe("supervisor: tasks", () => {
 
 		harness = await boot(home, { world: world() });
 		h = harness;
-		const list = await harness.client.request("task.list", { captainId: "board", includeDone: true });
+		const list = await harness.client.request("task.list", { agentId: "board", includeDone: true });
 		const byId = new Map(list.tasks.map((t) => [t.task.id, t.task]));
 		assert.equal(byId.get("board-1")?.status, "active");
 		assert.equal(byId.get("board-1")?.title, "Old live");
@@ -255,7 +255,7 @@ describe("supervisor: tasks", () => {
 		assert.equal(byId.get("board-2")?.status, "done");
 		// The next id continues after both.
 		const plan = await harness.client.request("task.plan", {
-			captainId: "board",
+			agentId: "board",
 			tasks: [{ title: "New", brief: "n" }],
 		});
 		assert.equal(plan.tasks[0]?.id, "board-3");

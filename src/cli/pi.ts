@@ -135,6 +135,6 @@ export async function piVersion(pi: string, env: NodeJS.ProcessEnv): Promise<str
  */
 export function piEnv(env: NodeJS.ProcessEnv, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = { ...env };
-	for (const name of [ENV.role, ENV.threadId, ENV.captainId, ENV.token]) delete out[name];
+	for (const name of [ENV.role, ENV.threadId, ENV.agentId, ENV.token]) delete out[name];
 	return { ...out, ...extra };
 }

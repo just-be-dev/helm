@@ -1,8 +1,8 @@
 /**
- * The text helmd itself sends into threads: a captain's first message, crew reports, the notice
+ * The text helmd itself sends into threads: an agent's first message, crew reports, the notice
  * after a cancelled dialog, restart notes, and the note about a message the user moved away.
  * Kept in one place so the wording is easy to tune. Every message helmd sends a thread starts
- * with `[helm]` (the captain and crew prompts tell the models so); the scheduler's message does
+ * with `[helm]` (the agent and crew prompts tell the models so); the scheduler's message does
  * too (scheduler.ts).
  */
 
@@ -14,26 +14,26 @@ import {
 	type DecisionAnswer,
 	type DecisionBlock,
 } from "../../protocol/artifacts.ts";
-import type { Captain, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
+import type { Agent, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
 import { truncateText } from "../../store/store.ts";
 
 /** How much of a crew thread's last reply goes into a report; the rest is a `crew_read` away. */
 export const REPORT_REPLY_MAX_CHARS = 2000;
 
 /**
- * A new captain's first message: who it is and how to get set up. With `userText` (the user
- * created the captain with a first message), that message follows, and the captain answers it;
+ * A new agent's first message: who it is and how to get set up. With `userText` (the user
+ * created the agent with a first message), that message follows, and the agent answers it;
  * the whole text is delivered as the user's message so the answer reaches Dispatch.
  */
-export function firstCaptainMessage(captain: Captain, drivePath: string, userText?: string): string {
+export function firstAgentMessage(agent: Agent, drivePath: string, userText?: string): string {
 	const lines = [
-		`[helm] You are the new captain "${captain.name}" (id \`${captain.id}\`${captain.alias ? `, alias @${captain.alias}` : ""}). This is your first turn.`,
+		`[helm] You are the new captain "${agent.name}" (id \`${agent.id}\`${agent.alias ? `, alias @${agent.alias}` : ""}). This is your first turn.`,
 		"",
-		`Your purpose: ${captain.purpose}`,
+		`Your purpose: ${agent.purpose}`,
 		"",
 		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, THREADS.md the rules every crew thread reads, and NOTES.md your plan.`,
 	];
-	if (captain.projectDir) lines.push(`Crew threads start from the project at ${captain.projectDir}.`);
+	if (agent.projectDir) lines.push(`Crew threads start from the project at ${agent.projectDir}.`);
 	lines.push(
 		"",
 		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the crew rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start crew threads until there is work to do.",
@@ -54,7 +54,7 @@ export function firstCaptainMessage(captain: Captain, drivePath: string, userTex
 }
 
 /**
- * The user's answer to a needs-you item (`needsYou.answer`), delivered to the captain as the
+ * The user's answer to a needs-you item (`needsYou.answer`), delivered to the agent as the
  * user's message. Quotes the item and the answer and says what to do next.
  */
 export function needsYouAnswerMessage(
@@ -80,18 +80,18 @@ export function needsYouAnswerMessage(
 	return lines.join("\n");
 }
 
-/** Longest quote of a moved message in the note to the captain it was taken from. */
+/** Longest quote of a moved message in the note to the agent it was taken from. */
 const MOVED_QUOTE_CHARS = 200;
 
-/** Told (as a steer) to the captain a message was rerouted away from (`routing.correct`). */
-export function movedMessageNote(text: string, to: Pick<Captain, "name">): string {
+/** Told (as a steer) to the agent a message was rerouted away from (`routing.correct`). */
+export function movedMessageNote(text: string, to: Pick<Agent, "name">): string {
 	const flat = text.replace(/\s+/g, " ").trim();
 	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
 	return `[helm] The user moved their message "${quote}" to captain ${to.name}. It was not for you: stop any work you started for it (stop or archive crew threads you started for it) and do not reply about it.`;
 }
 
-/** Told (as a steer) to the captain one part of a split message was rerouted away from. */
-export function movedPartNote(part: string, to: Pick<Captain, "name">): string {
+/** Told (as a steer) to the agent one part of a split message was rerouted away from. */
+export function movedPartNote(part: string, to: Pick<Agent, "name">): string {
 	const flat = part.replace(/\s+/g, " ").trim();
 	const quote = flat.length > MOVED_QUOTE_CHARS ? `${flat.slice(0, MOVED_QUOTE_CHARS)}…` : flat;
 	return `[helm] The user moved one part of their split message, "${quote}", to captain ${to.name}. That part is not for you: stop any work you started for it and do not reply about it. Any other part of that message that is yours still stands.`;
@@ -99,8 +99,8 @@ export function movedPartNote(part: string, to: Pick<Captain, "name">): string {
 
 export interface ReportItem {
 	/**
-	 * `tasks`: not a crew report but helmd telling the captain that tasks became ready (`text` is
-	 * the list); `threadId` is then the captain's own thread. Absent: a crew report.
+	 * `tasks`: not a crew report but helmd telling the agent that tasks became ready (`text` is
+	 * the list); `threadId` is then the agent's own thread. Absent: a crew report.
 	 */
 	kind?: "tasks";
 	threadId: string;
@@ -110,7 +110,7 @@ export interface ReportItem {
 	text: string;
 	needs?: string;
 	error?: string;
-	/** Report files the thread wrote during the run (crew.report), and artifacts it published (Markdown links). */
+	/** Report files the thread wrote during the run (thread.report), and artifacts it published (Markdown links). */
 	files?: string[];
 	/** Free-form note from helmd (restart, crash, loop guard). */
 	note?: string;
@@ -118,7 +118,7 @@ export interface ReportItem {
 	run?: string;
 	/** The thread's task: how many tasks wait on it, and how to mark it done (docs/design/tasks.md). */
 	task?: string;
-	/** Set by the report loop guard: this report does not wake the captain by itself. */
+	/** Set by the report loop guard: this report does not wake the agent by itself. */
 	quiet?: boolean;
 	time: string;
 }
@@ -148,18 +148,20 @@ function isArtifactEntry(file: string): boolean {
 }
 
 export function reportMessage(items: ReportItem[]): string {
-	const crew = items.filter((item) => item.kind !== "tasks").length;
+	const workThread = items.filter((item) => item.kind !== "tasks").length;
 	const header =
-		crew === 0
+		workThread === 0
 			? "[helm] Tasks"
-			: crew === 1 && items.length === 1
+			: workThread === 1 && items.length === 1
 				? "[helm] Crew report"
 				: `[helm] Crew reports (${items.length}, batched while you were busy)`;
-	const blocks = items.map((item) => (item.kind === "tasks" ? `## Tasks now ready\n\n${item.text}` : crewBlock(item)));
+	const blocks = items.map((item) =>
+		item.kind === "tasks" ? `## Tasks now ready\n\n${item.text}` : threadBlock(item),
+	);
 	return [header, ...blocks].join("\n\n");
 }
 
-function crewBlock(item: ReportItem): string {
+function threadBlock(item: ReportItem): string {
 	const lines = [`## ${item.name} (\`${item.threadId}\`) ${stateLabel(item)}`];
 	if (item.run) lines.push(`Ran on: ${item.run}`);
 	if (item.note) lines.push(`Note: ${item.note}`);
@@ -184,17 +186,17 @@ function crewBlock(item: ReportItem): string {
 
 export function dialogNotice(thread: Thread, title: string): string {
 	const how =
-		thread.role === "crew"
+		thread.role === "thread"
 			? "If you need a decision, call the ask_captain tool with your question, and finish your turn."
 			: "If you need the user's decision, add it to your needs-you list (needs_you tool) and say so in your reply.";
 	return `[helm] An extension asked for a dialog ("${title}"), but no one is at this thread's keyboard, so helm cancelled it. ${how}`;
 }
 
-export const INTERRUPTED_CAPTAIN_NOTE =
+export const INTERRUPTED_AGENT_NOTE =
 	"[helm] helmd restarted while your last turn was running, so that turn was cut short. Check your notes and crew (crew_list), then continue where you left off.";
 
 /** Part of a report (inside the `[helm]` report message), not a message of its own. */
-export const INTERRUPTED_CREW_NOTE =
+export const INTERRUPTED_THREAD_NOTE =
 	"helmd restarted while this thread was running; its turn was cut short. Send it a message (crew_send) to resume it.";
 
 /** Sent to a thread a draining restart paused, when the next helmd starts (or the restart is cancelled). */
@@ -267,21 +269,21 @@ function questionRule(artifactId: string, what: string): string {
 
 /**
  * The user's comments on an artifact (`artifact.sendComments`), delivered as the user's message
- * to the thread that published it (or, when that thread is archived or gone, to its captain:
+ * to the thread that published it (or, when that thread is archived or gone, to its agent:
  * `fallbackFrom` names it). Each comment: its version, where the passage is (headings and line),
  * the passage as a quote of its markdown source, and the comment. Revision comments ask for a new
  * version; questions (`kind: "question"`, with their ids) ask for an answer with `artifact_reply`
  * and no change. A send with both keeps them in two labelled sections.
  */
 export function artifactCommentsMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
 	comments: readonly CommentForMessage[];
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact } = input;
 	const questions = input.comments.filter((c) => c.kind === "question");
 	const comments = input.comments.filter((c) => c.kind !== "question");
-	const link = artifactLink(artifact.captainId, artifact.id);
+	const link = artifactLink(artifact.agentId, artifact.id);
 	const about = `the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link})`;
 	const what =
 		questions.length === 0
@@ -351,7 +353,7 @@ function oneLine(s: string): string {
  * treat them as settled and republish with `settled:`.
  */
 export function artifactDecisionsMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
 	/** The latest version's blocks. */
 	blocks: readonly DecisionBlock[];
 	/** The answers sent now (drafts, `previous` the sent answer they change). */
@@ -362,7 +364,7 @@ export function artifactDecisionsMessage(input: {
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact, blocks } = input;
-	const link = artifactLink(artifact.captainId, artifact.id);
+	const link = artifactLink(artifact.agentId, artifact.id);
 	const lines = [
 		`[helm] The user decided in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}):`,
 	];
@@ -413,7 +415,7 @@ export function artifactDecisionsMessage(input: {
  * publisher, with the reason, saying not to act on the open decisions.
  */
 export function artifactPlanCancelledMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
 	blocks: readonly DecisionBlock[];
 	/** The blocks that were open. */
 	open: readonly string[];
@@ -421,7 +423,7 @@ export function artifactPlanCancelledMessage(input: {
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact } = input;
-	const link = artifactLink(artifact.captainId, artifact.id);
+	const link = artifactLink(artifact.agentId, artifact.id);
 	const lines = [
 		`[helm] The user cancelled the plan in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}).`,
 	];
@@ -447,12 +449,12 @@ export function artifactPlanCancelledMessage(input: {
 
 /** The user reopened a plan they had cancelled (`artifact.reopenDecisions`). */
 export function artifactPlanReopenedMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
 	open: readonly string[];
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact } = input;
-	const link = artifactLink(artifact.captainId, artifact.id);
+	const link = artifactLink(artifact.agentId, artifact.id);
 	const lines = [
 		`[helm] The user reopened the plan in "${artifact.title}" (artifact \`${artifact.id}\`, v${artifact.version}, ${link}), which they had cancelled.`,
 		"",
@@ -469,10 +471,10 @@ export function artifactPlanReopenedMessage(input: {
 /**
  * The user's follow-up on a question (`artifact.followUp`): the question, where it is, the
  * exchange so far (the latest messages, each cut short), and the new follow-up, for the thread
- * that answers questions on the artifact (or its captain, `fallbackFrom` as above).
+ * that answers questions on the artifact (or its agent, `fallbackFrom` as above).
  */
 export function artifactFollowUpMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "captainId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
 	/** The question, with the follow-up already last in its replies. */
 	comment: Pick<ArtifactComment, "id" | "version" | "anchor" | "text" | "replies">;
 	/** Display name of a thread that answered. */
@@ -480,7 +482,7 @@ export function artifactFollowUpMessage(input: {
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact, comment } = input;
-	const link = artifactLink(artifact.captainId, artifact.id);
+	const link = artifactLink(artifact.agentId, artifact.id);
 	const lines = [
 		`[helm] The user followed up on their question \`${comment.id}\` about the artifact "${artifact.title}" (id \`${artifact.id}\`, latest v${artifact.version}, ${link}).`,
 	];

@@ -35,6 +35,7 @@ import {
 	symlinkSync,
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { mayHoldV1, upgradeV1 } from "../protocol/legacy.ts";
 import { ensureDir, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
 
 export const LEGACY_AGENTS_DIR = "captains";
@@ -52,6 +53,7 @@ export const MIGRATION_STEPS = [
 	"directory",
 	"own-thread-ids",
 	"references",
+	"keys",
 	"threads-md",
 	"derived",
 	"link",
@@ -81,8 +83,6 @@ export interface MigrateResult {
 	ran: MigrationStep[];
 	marker?: MigrationMarker;
 }
-
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export class MigrationError extends Error {
 	override name = "MigrationError";
@@ -125,6 +125,34 @@ function listFiles(dir: string): string[] {
 	}
 }
 
+/** Every agent's mutable JSON through `LegacyIds.upgrade`, written back only when it changed. */
+function rewriteAgentJson(home: string, agentsDir: string, log: (line: string) => void): number {
+	const ids = new LegacyIds(home, listDirs(agentsDir));
+	let rewritten = 0;
+	for (const id of listDirs(agentsDir)) {
+		for (const f of agentJsonFiles(join(agentsDir, id))) {
+			const path = join(agentsDir, id, f);
+			const text = readFileSync(path, "utf8");
+			let value: unknown;
+			try {
+				value = JSON.parse(text);
+			} catch {
+				log(`agents rename: skipped ${path} (not JSON)`);
+				continue;
+			}
+			const next = ids.upgrade(value);
+			if (next === value) continue;
+			const indented = /^[[{]\n/.test(text);
+			const body = indented ? `${JSON.stringify(next, null, 2)}\n` : JSON.stringify(next);
+			writeFileAtomic(path, text.endsWith("\n") || indented ? body.replace(/\n?$/, "\n") : body, {
+				mode: statSync(path).mode & 0o777,
+			});
+			rewritten++;
+		}
+	}
+	return rewritten;
+}
+
 function isSymlink(path: string): boolean {
 	try {
 		return lstatSync(path).isSymbolicLink();
@@ -143,10 +171,11 @@ function isEmptyDir(dir: string): boolean {
 }
 
 /**
- * Upgrades ids and paths from before the rename in values read from Helm state: a string that is
- * exactly `<agent>-captain` for a known agent becomes `<agent>-agent`, and a path under
- * `<home>/captains/` moves to `<home>/agents/` (with the own thread's session file renamed).
- * Only whole string values change, never keys or text inside a longer string.
+ * Upgrades values read from Helm state written before the rename: keys, role values and event
+ * types through the shared table (`upgradeV1`, src/protocol/legacy.ts); a string that is exactly
+ * `<agent>-captain` for a known agent becomes `<agent>-agent`; a path under `<home>/captains/`
+ * moves to `<home>/agents/` (with the own thread's session file renamed). Text inside a longer
+ * string never changes.
  */
 export class LegacyIds {
 	private readonly home: string;
@@ -194,38 +223,12 @@ export class LegacyIds {
 
 	/** Whether a raw JSON line may hold an old id or path (a cheap test before parsing deep). */
 	static mayHold(line: string): boolean {
-		return line.includes(LEGACY_OWN_THREAD_SUFFIX) || line.includes(`/${LEGACY_AGENTS_DIR}/`);
+		return mayHoldV1(line);
 	}
 
 	/** A JSON value, deep; returns the same object when nothing changed. */
 	upgrade<T>(value: T): T {
-		// SAFETY: walk only replaces string values with strings, so the shape of T is kept.
-		return this.walk(value as unknown as JsonValue) as unknown as T;
-	}
-
-	private walk(value: JsonValue): JsonValue {
-		if (typeof value === "string") return this.string(value);
-		if (Array.isArray(value)) {
-			let changed = false;
-			const out = value.map((v) => {
-				const w = this.walk(v);
-				if (w !== v) changed = true;
-				return w;
-			});
-			return changed ? out : value;
-		}
-		if (value && typeof value === "object") {
-			let out: { [key: string]: JsonValue } | undefined;
-			for (const [k, v] of Object.entries(value)) {
-				const w = this.walk(v);
-				if (w !== v) {
-					out ??= { ...value };
-					out[k] = w;
-				}
-			}
-			return out ?? value;
-		}
-		return value;
+		return upgradeV1(value, (s) => this.string(s));
 	}
 }
 
@@ -359,31 +362,12 @@ export function migrateAgents(home: string, options: MigrateOptions = {}): Migra
 				log(`agents rename: ${moved} files of agents' own threads renamed (-captain → -agent)`);
 				break;
 			}
-			case "references": {
-				const ids = new LegacyIds(home, listDirs(agentsDir));
-				let rewritten = 0;
-				for (const id of listDirs(agentsDir)) {
-					for (const f of agentJsonFiles(join(agentsDir, id))) {
-						const path = join(agentsDir, id, f);
-						const text = readFileSync(path, "utf8");
-						let value: unknown;
-						try {
-							value = JSON.parse(text);
-						} catch {
-							log(`agents rename: skipped ${path} (not JSON)`);
-							continue;
-						}
-						const next = ids.upgrade(value);
-						if (next === value) continue;
-						const indented = /^[[{]\n/.test(text);
-						const body = indented ? `${JSON.stringify(next, null, 2)}\n` : JSON.stringify(next);
-						writeFileAtomic(path, text.endsWith("\n") || indented ? body.replace(/\n?$/, "\n") : body, {
-							mode: statSync(path).mode & 0o777,
-						});
-						rewritten++;
-					}
-				}
-				log(`agents rename: rewrote old thread ids and paths in ${rewritten} files`);
+			case "references":
+			case "keys": {
+				// "keys" came with the code rename (stage 2): a home migrated by the stage 1 code got
+				// its ids and paths rewritten but kept the old keys. Both run the same full upgrade.
+				const rewritten = rewriteAgentJson(home, agentsDir, log);
+				log(`agents rename: upgraded ${rewritten} JSON files (${step})`);
 				break;
 			}
 			case "threads-md": {

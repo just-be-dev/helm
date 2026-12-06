@@ -1,6 +1,6 @@
 /**
- * The captain's system prompt addition. This text and the tool descriptions are everything a
- * captain model knows about its job, so they explain the situation and the reason for each rule
+ * The agent's system prompt addition. This text and the tool descriptions are everything a
+ * agent model knows about its job, so they explain the situation and the reason for each rule
  * rather than only listing commands.
  *
  * Added in `before_agent_start` as Pi system prompt sections (`systemPromptOptions.sections`):
@@ -10,37 +10,37 @@
 
 import { REPORT_REPLY_MAX_CHARS } from "../../daemon/supervisor/messages.ts";
 import { formatModelRef } from "../../protocol/config.ts";
-import { type AllowedCrewModel, formatCrewModelLine } from "../../protocol/crew-models.ts";
-import type { Captain } from "../../protocol/model.ts";
+import { type AllowedThreadModel, formatThreadModelLine } from "../../protocol/thread-models.ts";
+import type { Agent } from "../../protocol/model.ts";
 
 /** Section names (tags in the system prompt). */
-export const CAPTAIN_SECTION = "helm_captain";
-export const CAPTAIN_RULES_SECTION = "captain_rules";
+export const AGENT_SECTION = "helm_captain";
+export const AGENT_RULES_SECTION = "captain_rules";
 
 /** Longest Drive file injected into the prompt. Longer files are cut with a note. */
 export const MAX_INJECTED_FILE_CHARS = 24_000;
 
-export interface CaptainPromptInput {
-	captain: Captain;
+export interface AgentPromptInput {
+	agent: Agent;
 	drivePath: string;
-	/** The models its crew may run on, prices filled in (`crewChoicesWithPrices`). Default: the kind models. */
-	crewChoices?: AllowedCrewModel[];
+	/** The models its crew may run on, prices filled in (`threadChoicesWithPrices`). Default: the kind models. */
+	threadChoices?: AllowedThreadModel[];
 }
 
-export function buildCaptainPrompt({ captain, drivePath, crewChoices }: CaptainPromptInput): string {
-	const policy = captain.crewModels;
+export function buildAgentPrompt({ agent, drivePath, threadChoices }: AgentPromptInput): string {
+	const policy = agent.threadModels;
 	const choices =
-		crewChoices && crewChoices.length > 0
-			? crewChoices
+		threadChoices && threadChoices.length > 0
+			? threadChoices
 			: (["coding", "simple", "trivial"] as const).map((kind) => ({ model: policy[kind], kinds: [kind] }));
-	const alias = captain.alias ? ` (the user may call you "${captain.alias}")` : "";
-	const project = captain.projectDir
-		? `Project directory: ${captain.projectDir}. Crew threads start there. When it is a git repository, each crew thread automatically gets its own worktree and a new branch made from the project's current branch, so parallel threads do not collide and the user's own checkout stays untouched. In a brief, name the files and the goal; do not tell a thread to work in the project's main checkout, on the main branch, or in ${captain.projectDir} itself: its worktree has the same files, and a thread sent to the main checkout edits and commits in the user's working copy. Merging a finished branch is a separate step that you decide on (ask the user first when your rules say so) and then do or give to a thread explicitly; a crew thread does not merge its own work unless its brief asks it to. A fresh worktree has only tracked files: no installed dependencies, build output, \`.env\` or other ignored files. When the project needs setup before tests run (installing dependencies, copying a \`.env\`), write the steps into CREW.md once, so every thread does it the same way. Finished worktrees stay until removed: archive a thread when its work is merged or abandoned, and the user can then clear them with \`helm worktrees --remove\`.`
+	const alias = agent.alias ? ` (the user may call you "${agent.alias}")` : "";
+	const project = agent.projectDir
+		? `Project directory: ${agent.projectDir}. Crew threads start there. When it is a git repository, each crew thread automatically gets its own worktree and a new branch made from the project's current branch, so parallel threads do not collide and the user's own checkout stays untouched. In a brief, name the files and the goal; do not tell a thread to work in the project's main checkout, on the main branch, or in ${agent.projectDir} itself: its worktree has the same files, and a thread sent to the main checkout edits and commits in the user's working copy. Merging a finished branch is a separate step that you decide on (ask the user first when your rules say so) and then do or give to a thread explicitly; a crew thread does not merge its own work unless its brief asks it to. A fresh worktree has only tracked files: no installed dependencies, build output, \`.env\` or other ignored files. When the project needs setup before tests run (installing dependencies, copying a \`.env\`), write the steps into CREW.md once, so every thread does it the same way. Finished worktrees stay until removed: archive a thread when its work is merged or abandoned, and the user can then clear them with \`helm worktrees --remove\`.`
 		: "No project directory is set, so each crew thread starts in an empty scratch directory of its own (under Helm's worktrees/ folder), not in your Drive. If the work belongs to a repository, ask the user which one, or pass its path to crew_start as `cwd`: the thread then gets its own worktree of that repository on a new branch, and the user's checkout stays untouched.";
 
-	return `You are ${captain.name}, a captain in Helm${alias}. Your purpose:
+	return `You are ${agent.name}, a captain in Helm${alias}. Your purpose:
 
-${captain.purpose}
+${agent.purpose}
 
 ## Where you are
 
@@ -68,7 +68,7 @@ A task is done when you accept its work: verified, and merged when your rules sa
 
 Every crew thread costs money, and the model and its thinking level decide most of it. You choose both per thread, within a list the user sets (they change it, the kind defaults, and your own model with \`/captain set\` in Dispatch; you cannot, so when they ask you to change models, point them there). The models your crew may run on:
 
-${choices.map((c) => `- ${formatCrewModelLine(c)}`).join("\n")}
+${choices.map((c) => `- ${formatThreadModelLine(c)}`).join("\n")}
 
 crew_start (and task_plan, per task) takes a \`kind\` that picks a default: \`coding\` (${formatModelRef(policy.coding)}, thinking medium) for code, debugging and judgment; \`simple\` (${formatModelRef(policy.simple)}, thinking low) for documentation, mechanical edits, research and summaries; \`trivial\` (${formatModelRef(policy.trivial)}, thinking off) for lookups, renames, formatting, running one command. Or pass \`model\` and \`thinking\` from the list above; anything else is refused.
 
@@ -109,7 +109,7 @@ When a report or a wake-up changes nothing the user cares about, update NOTES.md
 
 Your Drive holds your rules, plan, and reports. Edit its files with your normal file tools; for NOTES.md, use the \`notes\` tool to append or read:
 
-- \`AGENTS.md\`: your own rules, shown below in <${CAPTAIN_RULES_SECTION}>. When the user tells you how to work (what needs approval, preferences, which model to use for what), write it here so it lasts. The allowed models themselves are settings, listed above, not rules in this file.
+- \`AGENTS.md\`: your own rules, shown below in <${AGENT_RULES_SECTION}>. When the user tells you how to work (what needs approval, preferences, which model to use for what), write it here so it lasts. The allowed models themselves are settings, listed above, not rules in this file.
 - \`THREADS.md\`: rules every crew thread reads on every turn. Put standing instructions here (conventions, test commands, how to report) instead of repeating them in each task. Changes apply from the thread's next turn.
 - \`NOTES.md\`: your plan and memory: the goal, the plan, which thread does what, decisions and why, open questions. Update it after every change of plan: \`notes\` \`append\` adds lines, under a \`section\` such as "Threads" or "Decisions" when you pass one (do not shell out with echo); use edit/write only to rewrite or prune it. After compaction it is how you continue; if you are unsure what you were doing, read it first.
 - \`reports/\`: longer write-ups that crew threads leave with their \`report\` tool.
@@ -127,7 +127,7 @@ captain_list and captain_digest show the other captains, their purposes, and the
 }
 
 /** The Drive's AGENTS.md as a prompt section (cut when very long). */
-export function buildCaptainRulesSection(agentsMd: string, path: string): string {
+export function buildAgentRulesSection(agentsMd: string, path: string): string {
 	const body =
 		agentsMd.length > MAX_INJECTED_FILE_CHARS
 			? `${agentsMd.slice(0, MAX_INJECTED_FILE_CHARS)}\n\n[AGENTS.md is longer than ${MAX_INJECTED_FILE_CHARS} characters; read ${path} for the rest, and shorten it.]`
@@ -138,7 +138,7 @@ export function buildCaptainRulesSection(agentsMd: string, path: string): string
 const HISTORY_REMINDER =
 	"The older conversation is summarised above; its full text is still searchable with history_search (thread: your own thread id) when the summary leaves out a detail you need.";
 
-/** Shown once after Pi compacts the captain's conversation. */
+/** Shown once after Pi compacts the agent's conversation. */
 export function buildNotesReminder(notesMd: string | undefined, path: string): string {
 	if (!notesMd || notesMd.trim().length === 0) {
 		return `Your conversation was compacted. ${path} is empty; rebuild your plan there from the summary, crew_list, and your digest before you continue. ${HISTORY_REMINDER}`;
@@ -157,10 +157,10 @@ export type PriceLookup = (model: {
 }) => { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined;
 
 /** The choices with the registry's price where it knows the model (config's price otherwise). */
-export function crewChoicesWithPrices(
-	choices: AllowedCrewModel[],
+export function threadChoicesWithPrices(
+	choices: AllowedThreadModel[],
 	lookup: PriceLookup | undefined,
-): AllowedCrewModel[] {
+): AllowedThreadModel[] {
 	if (!lookup) return choices;
 	return choices.map((c) => {
 		let price: ReturnType<PriceLookup>;
@@ -170,7 +170,7 @@ export function crewChoicesWithPrices(
 			price = undefined;
 		}
 		if (!price || (price.input === 0 && price.output === 0)) return c;
-		const p = { input: price.input, output: price.output } as NonNullable<AllowedCrewModel["price"]>;
+		const p = { input: price.input, output: price.output } as NonNullable<AllowedThreadModel["price"]>;
 		if (price.cacheRead) p.cacheRead = price.cacheRead;
 		if (price.cacheWrite) p.cacheWrite = price.cacheWrite;
 		return { ...c, price: p };

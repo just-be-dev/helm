@@ -15,7 +15,7 @@ import { boot, type Harness } from "../supervisor/harness.ts";
 describe("WhenIdle", () => {
 	it("fires once nothing has been busy for the quiet period, and a busy look restarts it", () => {
 		let now = 0;
-		let busy: string[] = ["crew-1"];
+		let busy: string[] = ["thread-1"];
 		const seen: string[][] = [];
 		let fired = 0;
 		const gate = new WhenIdle({
@@ -26,13 +26,13 @@ describe("WhenIdle", () => {
 			action: () => fired++,
 		});
 		gate.check();
-		assert.deepEqual(gate.waitingFor(), ["crew-1"]);
+		assert.deepEqual(gate.waitingFor(), ["thread-1"]);
 		busy = [];
 		now = 10;
 		gate.check(); // quiet from 10
 		now = 90;
 		gate.check();
-		busy = ["captain"]; // a captain turn woken by the crew report
+		busy = ["agent"]; // an agent turn woken by the crew report
 		now = 100;
 		gate.check();
 		busy = [];
@@ -48,7 +48,7 @@ describe("WhenIdle", () => {
 		now = 1000;
 		gate.check();
 		assert.equal(fired, 1, "once");
-		assert.deepEqual(seen, [["crew-1"], [], ["captain"], []]);
+		assert.deepEqual(seen, [["thread-1"], [], ["agent"], []]);
 	});
 
 	it("can be cancelled", () => {
@@ -144,28 +144,28 @@ describe("supervisor: busy threads and recycling", () => {
 			},
 		});
 		h = await boot(home, { world, config: { dev: { quietSeconds: 0 } } });
-		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hello" });
-		await h.event("captain.reply");
-		await h.client.request("captain.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
-		await h.event("captain.reply", (e) => e.captainId === "mob");
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply");
+		await h.client.request("agent.create", { name: "Mob", purpose: "q", firstMessage: "hi" });
+		await h.event("agent.reply", (e) => e.agentId === "mob");
 		await waitFor(() => h!.supervisor.busyThreads().length === 0);
 		assert.ok(h.supervisor.hasProcess("board-agent") && h.supervisor.hasProcess("mob-agent"));
 
-		await h.client.request("captain.send", { captainId: "board", text: "work" });
+		await h.client.request("agent.send", { agentId: "board", text: "work" });
 		await waitFor(() => h!.ctx.lifecycle.busy().includes("board-agent"));
 		assert.deepEqual(h.ctx.lifecycle.busy(), ["board-agent"]);
 
 		h.ctx.lifecycle.recycle("test");
-		// The idle captain stops now; the busy one keeps running.
+		// The idle agent stops now; the busy one keeps running.
 		await waitFor(() => !h!.supervisor.hasProcess("mob-agent"));
 		assert.ok(h.supervisor.hasProcess("board-agent"));
 		hold.resolve();
-		await h.event("captain.reply", (e) => e.captainId === "board" && e.text === "ok: work");
+		await h.event("agent.reply", (e) => e.agentId === "board" && e.text === "ok: work");
 		// ...and stops as soon as its turn is over, not after limits.idleStopSeconds.
 		await waitFor(() => !h!.supervisor.hasProcess("board-agent"));
 		// A message starts it again (on the new code).
-		await h.client.request("captain.send", { captainId: "board", text: "again" });
-		await h.event("captain.reply", (e) => e.text === "ok: again");
+		await h.client.request("agent.send", { agentId: "board", text: "again" });
+		await h.event("agent.reply", (e) => e.text === "ok: again");
 		const state = h.ctx.store.getThread("board-agent")?.state;
 		assert.equal(state, "idle");
 	});

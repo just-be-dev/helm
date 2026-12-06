@@ -1,6 +1,6 @@
 /**
  * Profiles were called charters. What a live install carries over the rename: helmd moves
- * `~/.helm/charters/` to `~/.helm/profiles/`, captain records and old `captain.changed` events with
+ * `~/.helm/charters/` to `~/.helm/profiles/`, agent records and old `agent.changed` events with
  * `charter`/`charterChoice` read as `profile`/`profileChoice`, and `helm charter …` and
  * `--charter` still work. Temp HELM_HOME and Pi agent directory only.
  */
@@ -139,38 +139,38 @@ describe("profiles: compat with charters", () => {
 		assert.equal(registry.defaultId, "personal");
 	});
 
-	it("captain records and old captain.changed events with charter fields read as profile; the next write renames them", async () => {
+	it("captain records and old agent.changed events with charter fields read as profile; the next write renames them", async () => {
 		let client = await boot();
 		await client.request("profile.create", { name: "Work" });
-		const { captain } = await client.request("captain.create", { name: "Board", purpose: "p", profile: "work" });
-		const captainJson = join(home, "agents", captain.id, "agent.json");
-		assert.ok(existsSync(captainJson));
+		const { agent } = await client.request("agent.create", { name: "Board", purpose: "p", profile: "work" });
+		const agentJson = join(home, "agents", agent.id, "agent.json");
+		assert.ok(existsSync(agentJson));
 		const eventsPath = daemon!.paths.events;
 		await stop();
 
 		// Rewind both files to what an older helmd wrote.
 		const legacyText = (text: string) =>
 			text.replaceAll('"profileChoice"', '"charterChoice"').replaceAll('"profile"', '"charter"');
-		writeFileSync(captainJson, legacyText(readFileSync(captainJson, "utf8")));
+		writeFileSync(agentJson, legacyText(readFileSync(agentJson, "utf8")));
 		writeFileSync(eventsPath, legacyText(readFileSync(eventsPath, "utf8")));
-		assert.match(readFileSync(captainJson, "utf8"), /"charter": ?"work"/u);
+		assert.match(readFileSync(agentJson, "utf8"), /"charter": ?"work"/u);
 
 		const changed = new EventLog(eventsPath)
 			.readSince(0)
-			.find((e) => e.type === "captain.changed" && e.change === "created");
-		assert.ok(changed?.type === "captain.changed");
-		assert.equal(changed.captain.profile, "work");
-		assert.equal(changed.captain.profileChoice?.by, "user");
-		assert.equal((changed.captain as unknown as Record<string, unknown>).charter, undefined);
+			.find((e) => e.type === "agent.changed" && e.change === "created");
+		assert.ok(changed?.type === "agent.changed");
+		assert.equal(changed.agent.profile, "work");
+		assert.equal(changed.agent.profileChoice?.by, "user");
+		assert.equal((changed.agent as unknown as Record<string, unknown>).charter, undefined);
 
 		client = await boot();
-		const { captains } = await client.request("captain.list", {});
-		const board = captains.find((c) => c.captain.id === captain.id)?.captain;
+		const { agents } = await client.request("agent.list", {});
+		const board = agents.find((c) => c.agent.id === agent.id)?.agent;
 		assert.equal(board?.profile, "work");
 		assert.equal(board?.profileChoice?.by, "user");
 
-		await client.request("captain.update", { captainId: captain.id, patch: { purpose: "new purpose" } });
-		const rewritten = JSON.parse(readFileSync(captainJson, "utf8"));
+		await client.request("agent.update", { agentId: agent.id, patch: { purpose: "new purpose" } });
+		const rewritten = JSON.parse(readFileSync(agentJson, "utf8"));
 		assert.equal(rewritten.profile, "work");
 		assert.equal(rewritten.charter, undefined);
 		assert.equal(rewritten.charterChoice, undefined);
@@ -183,10 +183,10 @@ describe("profiles: compat with charters", () => {
 		const listed = captureIO(testEnv(home));
 		assert.equal(await runCli(["charter", "list", "--json"], listed), 0);
 		assert.match(listed.out.join(""), /"personal"/u);
-		await client.request("captain.create", { name: "Board", purpose: "p" });
-		assert.equal(await runCli(["captain", "set", "board", "--charter", "personal"], captureIO(testEnv(home))), 0);
-		const { captains } = await client.request("captain.list", {});
-		assert.equal(captains[0]?.captain.profile, "personal");
+		await client.request("agent.create", { name: "Board", purpose: "p" });
+		assert.equal(await runCli(["agent", "set", "board", "--charter", "personal"], captureIO(testEnv(home))), 0);
+		const { agents } = await client.request("agent.list", {});
+		assert.equal(agents[0]?.agent.profile, "personal");
 		const help = captureIO(testEnv(home));
 		await runCli(["help"], help);
 		assert.doesNotMatch(help.out.join(""), /charter/iu);

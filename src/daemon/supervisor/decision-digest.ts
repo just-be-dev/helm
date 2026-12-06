@@ -1,6 +1,6 @@
 /**
  * The needs-you item of a document with open `::decision` blocks (DESIGN.md "Artifacts",
- * Decisions): one per artifact, in its captain's digest, kept by helmd, never by the agent.
+ * Decisions): one per artifact, in its agent's digest, kept by helmd, never by the agent.
  * "<title>: 2 of 9 decisions open", linked to the artifact. It is added or updated on every
  * publish and every answer, and closed (resolved, answered by the app) when no block is open:
  * each is answered and sent, settled, or optional. When the user cancels the plan it is dropped
@@ -38,12 +38,12 @@ export function syncDecisionItem(
 	open: readonly DecisionBlock[],
 	opts: { by?: string; messageId?: string; now?: Date; cancelled?: DecisionsCancelled } = {},
 ): void {
-	const captainId = artifact.captainId;
+	const agentId = artifact.agentId;
 	const id = decisionItemId(artifact.id);
 	const latest = artifact.versions[artifact.versions.length - 1];
 	const blocks = latest?.decisions ?? [];
 	const wanted = latest?.decisionsNeedYou !== false && open.length > 0;
-	const digest = digests.current(captainId);
+	const digest = digests.current(agentId);
 	const current = digest.needsYou.find((i) => i.id === id);
 	if (!wanted) {
 		if (!current) return;
@@ -59,7 +59,7 @@ export function syncDecisionItem(
 					...(opts.by ? { by: opts.by } : {}),
 				},
 			};
-			digests.closeItem(captainId, id, true, dropped);
+			digests.closeItem(agentId, id, true, dropped);
 			return;
 		}
 		const answered: DigestItem = {
@@ -72,14 +72,14 @@ export function syncDecisionItem(
 				...(opts.by ? { by: opts.by } : {}),
 			},
 		};
-		digests.closeItem(captainId, id, false, answered);
+		digests.closeItem(agentId, id, false, answered);
 		return;
 	}
 	const total = blocks.filter((b) => !b.optional).length;
 	const item: DigestItem = {
 		id,
 		text: decisionItemText(artifact.title, open.length, total),
-		link: artifactLink(captainId, artifact.id),
+		link: artifactLink(agentId, artifact.id),
 		context: context(open),
 		askedAt: current?.askedAt ?? (opts.now ?? new Date()).toISOString(),
 	};
@@ -89,5 +89,5 @@ export function syncDecisionItem(
 		item.source = current?.source ?? { threadId };
 	}
 	if (current && JSON.stringify(current) === JSON.stringify(item)) return;
-	digests.addCommandItem(captainId, item);
+	digests.addCommandItem(agentId, item);
 }

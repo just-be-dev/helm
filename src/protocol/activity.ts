@@ -46,9 +46,9 @@ export interface ActivityStep extends Schema.Schema.Type<typeof ActivityStep> {}
 /** What one thread is doing. Present while it runs; `activity.get` with a `threadId` also returns the last run. */
 export const ThreadActivity = MutableStruct({
 	threadId: Schema.String,
-	captainId: Schema.String,
-	role: Schema.Literals(["captain", "crew"]),
-	/** The thread's name (for a captain's own thread, the captain's name). */
+	agentId: Schema.String,
+	role: Schema.Literals(["agent", "thread"]),
+	/** The thread's name (for an agent's own thread, the agent's name). */
 	name: Schema.String,
 	state: ThreadState,
 	/** ISO time the current (or last) run started. Absent while it waits for a slot. */
@@ -71,19 +71,19 @@ export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity
 export const ActivityGetParams = MutableStruct({
 	/** One thread, with up to `ACTIVITY_MAX_STEPS` steps (its last run when it is not running). */
 	threadId: Schema.optionalKey(Schema.String),
-	/** Only this captain's threads. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Only this agent's threads. */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ActivityGetParams" });
 export interface ActivityGetParams extends Schema.Schema.Type<typeof ActivityGetParams> {}
 export const ActivityGetResult = MutableStruct({
-	/** Running threads (or the one asked for), captains first. */
+	/** Running threads (or the one asked for), agents first. */
 	threads: Schema.mutable(Schema.Array(ThreadActivity)),
 }).annotate({ identifier: "ActivityGetResult" });
 export interface ActivityGetResult extends Schema.Schema.Type<typeof ActivityGetResult> {}
 
 export const ActivitySubscribeParams = MutableStruct({
-	/** Only this captain's threads. */
-	captainId: Schema.optionalKey(Schema.String),
+	/** Only this agent's threads. */
+	agentId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ActivitySubscribeParams" });
 export interface ActivitySubscribeParams extends Schema.Schema.Type<typeof ActivitySubscribeParams> {}
 export const ActivitySubscribeResult = MutableStruct({

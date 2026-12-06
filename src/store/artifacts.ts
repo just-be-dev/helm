@@ -1,12 +1,12 @@
 /**
- * Published artifacts and the output-file index of a captain (docs/DESIGN.md "Artifacts").
+ * Published artifacts and the output-file index of an agent (docs/DESIGN.md "Artifacts").
  *
  * - `drive/artifacts/<id>/artifact.json` is the `Artifact` (rewritten on each version), next to
  *   the immutable version files `v<n>.<ext>`.
- * - `outputs.json` (in the captain's directory) lists the files the captain's threads produced,
+ * - `outputs.json` (in the agent's directory) lists the files the agent's threads produced,
  *   newest last.
  *
- * helmd is the only writer. Functions take the captain's paths so tests need no daemon.
+ * helmd is the only writer. Functions take the agent's paths so tests need no daemon.
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -27,11 +27,11 @@ import { IMAGE_EXTENSIONS, sniffImage } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams } from "../protocol/errors.ts";
 import { parseDecisionBlocks } from "./decision-blocks.ts";
 import { readJson, writeFileAtomic, writeJsonAtomic } from "./fs.ts";
-import type { CaptainPaths } from "./paths.ts";
+import type { AgentPaths } from "./paths.ts";
 import { slugify } from "./store.ts";
 
 export interface PublishInput {
-	captainId: string;
+	agentId: string;
 	threadId: string;
 	id?: string;
 	title: string;
@@ -59,16 +59,16 @@ const TEXT_MIME: Readonly<Record<Exclude<ArtifactKind, "image">, string>> = {
 	mermaid: "text/vnd.mermaid",
 };
 
-export function artifactDir(cp: CaptainPaths, id: string): string {
+export function artifactDir(cp: AgentPaths, id: string): string {
 	return join(cp.artifacts, id);
 }
 
-function artifactJson(cp: CaptainPaths, id: string): string {
+function artifactJson(cp: AgentPaths, id: string): string {
 	return join(artifactDir(cp, id), "artifact.json");
 }
 
 /** The artifact, or undefined (also for an id that is not a valid artifact id). */
-export function readArtifact(cp: CaptainPaths, id: string): Artifact | undefined {
+export function readArtifact(cp: AgentPaths, id: string): Artifact | undefined {
 	if (!isArtifactId(id)) return undefined;
 	try {
 		return readJson<Artifact>(artifactJson(cp, id));
@@ -77,8 +77,8 @@ export function readArtifact(cp: CaptainPaths, id: string): Artifact | undefined
 	}
 }
 
-/** Every artifact of the captain, newest change first. */
-export function listArtifacts(cp: CaptainPaths): Artifact[] {
+/** Every artifact of the agent, newest change first. */
+export function listArtifacts(cp: AgentPaths): Artifact[] {
 	let names: string[];
 	try {
 		names = readdirSync(cp.artifacts);
@@ -96,7 +96,7 @@ export function listArtifacts(cp: CaptainPaths): Artifact[] {
 }
 
 /** Absolute path of a version's file. */
-export function artifactVersionPath(cp: CaptainPaths, artifact: Artifact, version: ArtifactVersion): string {
+export function artifactVersionPath(cp: AgentPaths, artifact: Artifact, version: ArtifactVersion): string {
 	return join(artifactDir(cp, artifact.id), version.file);
 }
 
@@ -111,7 +111,7 @@ export function artifactPreviewPaths(versionPath: string): { png: string; failed
 
 /** Preview state of one version: "ready" (with its path), "failed", or "missing". */
 export function artifactPreviewState(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	version: ArtifactVersion,
 ): { state: "ready"; path: string } | { state: "failed" | "missing" } {
@@ -124,13 +124,13 @@ export function artifactPreviewState(
  * The artifact for a reply: each HTML version with its `preview` or `previewFailed`. Without a
  * renderer (`canRender` false) a missing preview counts as failed: none is coming.
  */
-export function withPreviews(cp: CaptainPaths, artifact: Artifact, canRender: boolean): Artifact {
+export function withPreviews(cp: AgentPaths, artifact: Artifact, canRender: boolean): Artifact {
 	if (!artifact.versions.some((v) => v.kind === "html")) return artifact;
 	return { ...artifact, versions: artifact.versions.map((v) => withPreview(cp, artifact, v, canRender)) };
 }
 
 export function withPreview(
-	cp: CaptainPaths,
+	cp: AgentPaths,
 	artifact: Artifact,
 	version: ArtifactVersion,
 	canRender: boolean,
@@ -142,7 +142,7 @@ export function withPreview(
 }
 
 /** A new artifact id from the title: `design-notes`, then `design-notes-2`, … */
-export function allocateArtifactId(cp: CaptainPaths, title: string): string {
+export function allocateArtifactId(cp: AgentPaths, title: string): string {
 	const base = slugify(title, 48);
 	for (let n = 1; ; n++) {
 		const id = n === 1 ? base : `${base}-${n}`;
@@ -168,7 +168,7 @@ function cleanTitle(title: unknown): string {
 }
 
 /** Store a new version (a new artifact when `id` is absent or names none yet). */
-export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new Date()): Published {
+export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new Date()): Published {
 	const title = cleanTitle(input.title);
 	if (!isArtifactKind(input.kind)) throw invalidParams(`kind must be one of markdown, html, svg, mermaid, image`);
 	if (input.id !== undefined && !isArtifactId(input.id)) {
@@ -221,8 +221,7 @@ export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new
 
 	const id = input.id ?? allocateArtifactId(cp, title);
 	const existing = readArtifact(cp, id);
-	if (existing && existing.captainId !== input.captainId)
-		throw invalidParams(`artifact ${id} belongs to another captain`);
+	if (existing && existing.agentId !== input.agentId) throw invalidParams(`artifact ${id} belongs to another captain`);
 	const number = (existing?.version ?? 0) + 1;
 	if (number > ARTIFACT_LIMITS.maxVersions)
 		limitThrow(`artifact ${id} has ${ARTIFACT_LIMITS.maxVersions} versions; publish a new one`);
@@ -242,7 +241,7 @@ export function publishArtifact(cp: CaptainPaths, input: PublishInput, now = new
 	};
 	const artifact: Artifact = {
 		id,
-		captainId: input.captainId,
+		agentId: input.agentId,
 		threadId: existing?.threadId ?? input.threadId,
 		title,
 		kind: input.kind,
@@ -263,7 +262,7 @@ function limitThrow(what: string): never {
 }
 
 /** The body of a text version, or undefined for images and missing files. */
-export function readArtifactText(cp: CaptainPaths, artifact: Artifact, version: ArtifactVersion): string | undefined {
+export function readArtifactText(cp: AgentPaths, artifact: Artifact, version: ArtifactVersion): string | undefined {
 	if (version.kind === "image") return undefined;
 	try {
 		return readFileSync(artifactVersionPath(cp, artifact, version), "utf8");
@@ -274,7 +273,7 @@ export function readArtifactText(cp: CaptainPaths, artifact: Artifact, version: 
 
 // ---------------------------------------------------------------- output files
 
-export function readOutputs(cp: CaptainPaths): OutputFile[] {
+export function readOutputs(cp: AgentPaths): OutputFile[] {
 	try {
 		const list = readJson<OutputFile[]>(cp.outputsJson);
 		return Array.isArray(list)
@@ -289,7 +288,7 @@ export function readOutputs(cp: CaptainPaths): OutputFile[] {
  * Add an entry (newest last). The same path, or the same artifact, moves to the end instead of
  * repeating; the oldest entries beyond the limit drop.
  */
-export function addOutput(cp: CaptainPaths, file: OutputFile): OutputFile {
+export function addOutput(cp: AgentPaths, file: OutputFile): OutputFile {
 	const clean: OutputFile = { ...file };
 	delete clean.bytes;
 	delete clean.missing;
@@ -305,7 +304,7 @@ export function addOutput(cp: CaptainPaths, file: OutputFile): OutputFile {
  * Reports in `drive/reports/` that the index does not list (written before it existed): the
  * thread id is in each report's header.
  */
-export function legacyReports(cp: CaptainPaths, known: ReadonlySet<string>): OutputFile[] {
+export function legacyReports(cp: AgentPaths, known: ReadonlySet<string>): OutputFile[] {
 	let names: string[];
 	try {
 		names = readdirSync(cp.reports);

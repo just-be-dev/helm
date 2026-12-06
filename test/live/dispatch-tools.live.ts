@@ -21,7 +21,7 @@ import { DISPATCH_ALLOWED_TOOLS } from "../../src/extension/dispatch/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
-import { FakeCaptains } from "../dispatch/helpers.ts";
+import { FakeAgents } from "../dispatch/helpers.ts";
 import { sleep, tempHome, testEnv } from "../helpers.ts";
 
 const PROBE = `
@@ -71,7 +71,7 @@ describe("dispatch tool allowlist in the real pi", () => {
 		daemon = await startDaemon({
 			home,
 			env: testEnv(home),
-			plugins: [new FakeCaptains().plugin],
+			plugins: [new FakeAgents().plugin],
 			logger: createMemoryLogger(),
 			piChildFactory: new FakePiWorld().factory,
 		});

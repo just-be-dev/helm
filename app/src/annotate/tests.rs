@@ -283,7 +283,7 @@ fn the_panel_comments_on_a_selection() {
     sent.sent_at = Some("2026-11-24T18:02:00Z".into());
     let result = ArtifactSendCommentsResult {
         sent: vec![sent],
-        to: crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), captain_id: "board".into(), fallback_from: None },
+        to: crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), agent_id: "board".into(), fallback_from: None },
         delivery: "queued".into(),
         ..Default::default()
     };
@@ -411,12 +411,12 @@ fn old_comments_stay_on_their_version() {
 
 /// Where the comments went, as the panel says it.
 #[test]
-fn the_sent_note_names_the_thread_or_the_captain() {
+fn the_sent_note_names_the_thread_or_the_agent() {
     let mut s = App::default();
     crate::sample::artifact(&mut s);
     let to = |fallback: Option<&str>| crate::protocol::ArtifactCommentTarget {
-        thread_id: "board-captain".into(),
-        captain_id: "board".into(),
+        thread_id: "board-agent".into(),
+        agent_id: "board".into(),
         fallback_from: fallback.map(str::to_string),
     };
     let r = ArtifactSendCommentsResult { sent: vec![ArtifactComment::default(); 2], to: to(None), delivery: "started".into(), ..Default::default() };
@@ -437,9 +437,9 @@ fn the_sent_note_names_the_thread_or_the_captain() {
 fn the_send_result_parses() {
     let v = json!({
         "sent": [{ "id": "c1", "version": 2, "text": "x", "createdAt": "t", "updatedAt": "t", "sentAt": "2026-11-24T18:02:00Z",
-                   "sentTo": { "threadId": "board-captain", "captainId": "board", "fallbackFrom": "board-3" },
+                   "sentTo": { "threadId": "board-agent", "agentId": "board", "fallbackFrom": "board-3" },
                    "anchor": { "quote": "q", "prefix": "", "suffix": "", "start": 4, "line": 2, "headings": ["A"] } }],
-        "to": { "threadId": "board-captain", "captainId": "board", "fallbackFrom": "board-3" },
+        "to": { "threadId": "board-agent", "agentId": "board", "fallbackFrom": "board-3" },
         "delivery": "queued",
         "messageId": "m",
     });
@@ -534,10 +534,10 @@ fn a_follow_up_waits_for_its_answer() {
     }
     rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.current = None);
     let event: HelmEvent = serde_json::from_value(json!({
-        "seq": 9, "time": "2026-11-24T18:40:00Z", "type": "artifact.comment", "captainId": "board", "artifactId": "checkout-flake",
+        "seq": 9, "time": "2026-11-24T18:40:00Z", "type": "artifact.comment", "agentId": "board", "artifactId": "checkout-flake",
         "threadId": "board-3", "comment": {
             "id": "q1", "version": 3, "kind": "question", "text": stored.text, "createdAt": stored.created_at, "updatedAt": stored.updated_at,
-            "sentAt": stored.sent_at, "sentTo": { "threadId": "board-3", "captainId": "board" },
+            "sentAt": stored.sent_at, "sentTo": { "threadId": "board-3", "agentId": "board" },
             "replies": stored.replies.iter().map(|r| json!({ "id": r.id, "author": r.author, "text": r.text, "at": r.at })).collect::<Vec<_>>(),
         },
     }))

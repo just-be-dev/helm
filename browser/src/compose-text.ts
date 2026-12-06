@@ -22,7 +22,7 @@ export function applyMention(
 	return { text: `${before}@${handle}${space}${after}`, cursor: before.length + handle.length + 2 };
 }
 
-/** A slash command (`/captain list`): it goes to Dispatch as typed, without the `[browser]` block. */
+/** A slash command (`/agent list`): it goes to Dispatch as typed, without the `[browser]` block. */
 export function isSlashCommand(text: string): boolean {
 	return /^\/[\p{L}\p{N}_-]/u.test(text.trimStart());
 }

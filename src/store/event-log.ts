@@ -110,13 +110,13 @@ export class EventLog {
 			if (line.length === 0) continue;
 			try {
 				let event = JSON.parse(line) as HelmEvent;
-				// Lines from before the agents rename name an agent's own thread `<id>-captain`.
+				// Lines from before the agents rename name an agent's own thread `<id>-agent`.
 				if (LegacyIds.mayHold(line)) event = legacy.upgrade(event);
-				if (event.type === "captain.changed" && event.captain && typeof event.captain === "object") {
+				if (event.type === "agent.changed" && event.agent && typeof event.agent === "object") {
 					// SAFETY: only renames the legacy charter fields of the record; its shape is unchanged.
-					event.captain = renameLegacyProfileFields(
-						event.captain as unknown as Record<string, unknown>,
-					) as unknown as typeof event.captain;
+					event.agent = renameLegacyProfileFields(
+						event.agent as unknown as Record<string, unknown>,
+					) as unknown as typeof event.agent;
 				}
 				if (typeof event.seq === "number") events.push(event);
 			} catch {
