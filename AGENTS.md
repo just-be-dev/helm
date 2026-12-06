@@ -59,9 +59,11 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
   JSON as it is (no transformations), so `JSON.stringify` stays the encoder.
 - Decode at the boundary only (socket lines, files read from `~/.helm`) with `decodeJson` /
   `decodeJsonOrThrow` from `src/protocol/schema.ts`; the rest of the code is plain TS.
-- Add a field: add it to the schema (`Schema.optionalKey(...)` for new optional fields), run
-  `mise run protocol:json-schema`, and mirror it in `app/src/protocol.rs` if the app reads it.
-  `test/protocol/` fails when the JSON Schema or the Rust mirror is out of date.
+- Add a field: add it to the schema (`Schema.optionalKey(...)` for new optional fields) and run
+  `mise run protocol:gen`, which writes `docs/protocol.schema.json` and the app's Rust types
+  (`app/src/protocol_gen.rs`, never edit it by hand). `test/protocol/` fails when either is out
+  of date. A new type the app reads goes in `scripts/protocol-rust/types.ts` (DESIGN.md "The Helm
+  app": the generation rules).
 - Protocol modules import each other's schemas at runtime, so keep the import graph acyclic
   (shared building blocks live in `model.ts`).
 
@@ -85,7 +87,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/daemon/settings/`, `src/protocol/settings.ts` | Settings | `settings.*`: the classifier credentials in Pi's auth.json, for the app's Settings view (`app/src/settings.rs`). |
 | `src/daemon/usage/`, `src/protocol/usage.ts` | Usage | The usage ledger (`usage.jsonl`) and `usage.summary`, for `helm costs`, `/costs` and the app's Costs view (`app/src/costs.rs`). |
 | `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
-| `app/` | WP10 | The Helm app: Rust + Rune. Mirrors the protocol fields it reads in `app/src/protocol.rs`; add new optional fields there with `#[serde(default)]`. |
+| `app/` | WP10 | The Helm app: Rust + Rune. Its protocol types are generated (`app/src/protocol_gen.rs`, `mise run protocol:gen`); `app/src/protocol.rs` holds their helpers and the hand-written event unions. |
 | `test/<area>/` | the area's owner | |
 
 If you genuinely need a protocol change in WP2–WP5, prefer adding an optional field or a new

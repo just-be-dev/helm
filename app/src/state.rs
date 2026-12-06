@@ -1440,6 +1440,7 @@ mod tests {
                 ..Default::default()
             },
             digest: Default::default(),
+            ..Default::default()
         };
         s.roster = vec![info("board", "Board", Some("brd"), "active"), info("docs", "Docs", None, "active"), info("old", "Oldie", None, "archived")];
         s

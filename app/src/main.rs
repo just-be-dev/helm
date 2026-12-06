@@ -37,6 +37,7 @@ mod notice;
 mod peek;
 mod profiles;
 mod protocol;
+mod protocol_gen;
 mod pty;
 mod recent;
 mod refresh;

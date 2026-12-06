@@ -824,7 +824,7 @@ pub fn profiles_section(s: &App, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{ProfileChoice, ProfileCredential};
+    use crate::protocol::{ProfileChoice, ProfileCredentialStatus};
 
     fn list() -> ProfileListResult {
         serde_json::from_value(json!({
@@ -845,7 +845,7 @@ mod tests {
         assert_eq!(credentials_text(&l.profiles[0]), "anthropic subscription login");
         assert_eq!(credentials_text(&l.profiles[1]), "No credentials yet.");
         let mut c = l.profiles[1].clone();
-        c.credentials = vec![ProfileCredential { provider: "openai".into(), kind: "api_key".into(), ..Default::default() }];
+        c.credentials = vec![ProfileCredentialStatus { provider: "openai".into(), kind: "api_key".into(), ..Default::default() }];
         assert_eq!(credentials_text(&c), "openai API key");
     }
 
@@ -855,7 +855,7 @@ mod tests {
         let mut captain = Captain { id: "cantrip".into(), ..Default::default() };
         assert_eq!(captain_profile_text(&s, &captain), "Main profile");
         captain.profile = Some("personal".into());
-        captain.profile_choice = Some(ProfileChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into() });
+        captain.profile_choice = Some(ProfileChoice { by: "classifier".into(), reason: "classifier: Personal 0.91".into(), ..Default::default() });
         assert_eq!(captain_profile_text(&s, &captain), "Personal profile (classifier: Personal 0.91)");
         s.list = None;
         assert_eq!(captain_profile_text(&s, &captain), "personal profile (classifier: Personal 0.91)");
@@ -923,7 +923,7 @@ mod tests {
         s.apply_profiles(list());
         assert!(s.profiles.waiting.is_some(), "still no login in personal");
         let mut signed = list();
-        signed.profiles[1].credentials = vec![ProfileCredential { provider: "anthropic".into(), kind: "oauth".into(), ..Default::default() }];
+        signed.profiles[1].credentials = vec![ProfileCredentialStatus { provider: "anthropic".into(), kind: "oauth".into(), ..Default::default() }];
         s.apply_profiles(signed);
         assert!(s.profiles.waiting.is_none());
         assert!(s.profiles.saved.as_deref().unwrap().starts_with("Signed in to Anthropic"));

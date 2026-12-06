@@ -598,9 +598,9 @@ mod tests {
     fn the_source_of_a_profile_is_said_in_words() {
         let mut c = captain();
         assert_eq!(crate::profiles::profile_source(&c), "the default");
-        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "user".into(), reason: "you said so".into() });
+        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "user".into(), reason: "you said so".into(), ..Default::default() });
         assert_eq!(crate::profiles::profile_source(&c), "set by you");
-        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "classifier".into(), reason: "Work 0.88".into() });
+        c.profile_choice = Some(crate::protocol::ProfileChoice { by: "classifier".into(), reason: "Work 0.88".into(), ..Default::default() });
         assert_eq!(crate::profiles::profile_source(&c), "chosen by the classifier (Work 0.88)");
     }
 

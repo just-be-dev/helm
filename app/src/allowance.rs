@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::protocol::{SubscriptionLimits, SubscriptionWindow, Usage, UsageLimits};
+use crate::protocol::{SubscriptionLimits, SubscriptionWindow, ThreadUsage, UsageLimitsResult};
 use crate::state::App;
 
 /// How long a read of `usage.limits` counts as fresh (helmd caches it as long).
@@ -28,7 +28,7 @@ pub enum Known<'a> {
     Loading,
     /// The read failed (or this helmd has no `usage.limits`).
     Failed,
-    Read(&'a UsageLimits),
+    Read(&'a UsageLimitsResult),
 }
 
 /// The counter's text and its hover.
@@ -85,9 +85,9 @@ fn login_line(l: &SubscriptionLimits, now_ms: i64) -> String {
 }
 
 /// The sidebar counter for `usage` (`status.usage`) and what is known of the limits.
-pub fn counter(usage: &Usage, limits: Known, now_ms: i64) -> Counter {
+pub fn counter(usage: &ThreadUsage, limits: Known, now_ms: i64) -> Counter {
     let cost = usage.cost_usd.max(0.0);
-    let sub = usage.subscription_usd.clamp(0.0, cost);
+    let sub = usage.subscription_usd.unwrap_or(0.0).clamp(0.0, cost);
     let api = cost - sub;
     let api_note = format!("{} API spend so far (API keys and keys from the environment, billed at API rates)", money(api));
     let with_api = |head: String| if api >= 0.005 { format!("{head} · {} API", crate::costs::usd(api)) } else { head };
@@ -146,7 +146,7 @@ impl App {
         client.call("usage.limits", serde_json::json!({}), |s: &mut App, _, reply| {
             s.costs.limits_loading = false;
             s.costs.limits_at = Some(Instant::now());
-            match reply.ok().and_then(|v| serde_json::from_value::<UsageLimits>(v).ok()) {
+            match reply.ok().and_then(|v| serde_json::from_value::<UsageLimitsResult>(v).ok()) {
                 Some(l) => {
                     s.costs.limits = Some(l);
                     s.costs.limits_failed = false;
@@ -192,11 +192,11 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000_000;
 
-    fn usage(cost_usd: f64, subscription_usd: f64) -> Usage {
-        Usage { cost_usd, subscription_usd, ..Default::default() }
+    fn usage(cost_usd: f64, subscription_usd: f64) -> ThreadUsage {
+        ThreadUsage { cost_usd, subscription_usd: Some(subscription_usd), ..Default::default() }
     }
 
-    fn limits(v: serde_json::Value) -> UsageLimits {
+    fn limits(v: serde_json::Value) -> UsageLimitsResult {
         serde_json::from_value(v).unwrap()
     }
 

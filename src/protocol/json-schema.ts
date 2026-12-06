@@ -1,7 +1,7 @@
 /**
  * The protocol as one JSON Schema document (draft 2020-12), generated from the Effect Schemas:
  * for readers and tools outside TypeScript (the Rust app, other clients). Written to
- * `docs/protocol.schema.json` by `mise run protocol:json-schema`; `test/protocol/` fails when the
+ * `docs/protocol.schema.json` by `mise run protocol:gen`; `test/protocol/` fails when the
  * committed file is out of date.
  *
  * The root is an object whose properties name the entry points: every method's params and

@@ -417,6 +417,7 @@ mod tests {
             answer: option.map(|o| NeedsYouAnswer { option: Some(o.into()), ..Default::default() }),
             command: None,
             resolved_at: "2026-11-24T17:40:00Z".into(),
+            ..Default::default()
         }
     }
 

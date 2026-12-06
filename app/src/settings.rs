@@ -159,7 +159,7 @@ impl App {
             self.settings.show_gateway = true;
         }
         if self.settings.root_edit.is_none() {
-            self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone()));
+            self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
         self.settings.result = Some(result);
     }
@@ -425,7 +425,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
 }
 
 fn projects_root_view(s: &App, k: &Kit) -> El {
-    let effective = s.settings.result.as_ref().map(|r| r.projects_root_effective.clone()).unwrap_or_default();
+    let effective = s.settings.result.as_ref().and_then(|r| r.projects_root_effective.clone()).unwrap_or_default();
     let in_use = if effective.is_empty() {
         "No projects root in use: relative project names are refused.".to_string()
     } else {

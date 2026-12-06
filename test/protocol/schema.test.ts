@@ -2,8 +2,9 @@
  * The protocol schemas against real data and their mirrors:
  * - every record in `test/fixtures/protocol/` (scrubbed copies of `~/.helm`, see
  *   `scripts/protocol-fixtures.ts`) decodes with no unknown key and encodes back to the same JSON;
- * - `docs/protocol.schema.json` is what the schemas generate (`mise run protocol:json-schema`);
- * - every field the Rust app reads (`app/src/protocol.rs`) exists in the schema of the same name.
+ * - `docs/protocol.schema.json` is what the schemas generate (`mise run protocol:gen`);
+ * - `app/src/protocol_gen.rs` is what the schemas generate (`mise run protocol:gen`), and the few
+ *   structs still hand-written in `app/src/protocol.rs` read only fields the protocol has.
  */
 
 import assert from "node:assert/strict";
@@ -14,6 +15,7 @@ import { Artifact, ArtifactComment, DecisionsFile, OutputFile } from "../../src/
 import { HelmConfigFile } from "../../src/protocol/config.ts";
 import { HelmEvent } from "../../src/protocol/events.ts";
 import { protocolJsonSchema, protocolJsonSchemaText } from "../../src/protocol/json-schema.ts";
+import { protocolRustStructNames, protocolRustText } from "../../scripts/protocol-rust/generate.ts";
 import {
 	Captain,
 	Digest,
@@ -92,7 +94,7 @@ describe("protocol schemas: decode helpers", () => {
 });
 
 describe("protocol schemas: docs/protocol.schema.json", () => {
-	it("is up to date (run `mise run protocol:json-schema`)", () => {
+	it("is up to date (run `mise run protocol:gen`)", () => {
 		const committed = readFileSync(new URL("docs/protocol.schema.json", root), "utf8");
 		assert.equal(committed, protocolJsonSchemaText());
 	});
@@ -108,48 +110,16 @@ type JsonSchema = {
 	allOf?: JsonSchema[];
 };
 
-/** Rust structs in app/src/protocol.rs that are app-side views, not a protocol schema of the same name. */
+/** Hand-written structs in app/src/protocol.rs: everything else is generated into protocol_gen.rs. */
 const RUST_ONLY: Record<string, string> = {
-	DigestItem: "one row of a digest list (needs-you item, update, or blocked item), read loosely",
-	CaptainDigest: "the digest.get result: `Digest` plus the captain",
-	TaskInfo: "a task.list row: `Task` plus its thread",
-	TaskThreadInfo: "the thread part of a task.list row",
-	Counts: "status counts",
-	TranscriptItem: "one transcript entry, all kinds in one struct",
-	Transcript: "thread.read transcript",
-	DispatchItem: "one Dispatch feed item, all kinds in one struct",
-	HelmEvent: "all event variants in one struct",
-	RoutedDetails: "DispatchItem.details by kind",
+	HelmEvent: "all event variants in one struct (checked against the union below)",
+	RoutedDetails: "DispatchItem.details by kind (src/extension/shared/messages.ts, not protocol)",
 	RoutedSplit: "DispatchItem.details by kind",
 	ReplySplit: "DispatchItem.details by kind",
 	ReplyDetails: "DispatchItem.details by kind",
 	NeedsYouDetails: "DispatchItem.details by kind",
 	AnswerDetails: "DispatchItem.details by kind",
 	NoticeDetails: "DispatchItem.details by kind",
-	CrewModels: "captain crewModels map",
-	ToolCall: "a transcript tool call",
-	TurnUsage: "a transcript turn's usage",
-	DispatchHostState: "dispatch.state result",
-	DispatchDialog: "dispatch dialog",
-	DispatchNotice: "dispatch notice",
-	UsageByBilling: "usage summary breakdown row",
-	UsageByRole: "usage summary breakdown row",
-	UsageByModel: "usage summary breakdown row",
-	UsageByCaptain: "usage summary breakdown row",
-	UsageByProfile: "usage summary breakdown row",
-	UsageByThread: "usage summary breakdown row",
-	WorkRecent: "work summary recent entry",
-};
-
-/** Rust struct name → JSON-schema `$defs` name, where they differ. */
-const RUST_RENAMES: Record<string, string> = {
-	Usage: "ThreadUsage",
-	ProfileCredential: "ProfileCredentialStatus",
-	UsageSummary: "UsageSummaryResult",
-	UsageLimits: "UsageLimitsResult",
-	// `Def.prop`: an inline schema, the type of that property.
-	CommandDeclined: "CommandProposal.declined",
-	ExtraUsage: "SubscriptionLimits.extraUsage",
 };
 
 interface RustStruct {
@@ -188,7 +158,7 @@ function rustStructs(source: string): RustStruct[] {
 
 /** The schema a Rust struct mirrors: a `$defs` name, or `Def.prop` for an inline property schema. */
 function resolve(name: string, defs: Record<string, JsonSchema>): JsonSchema | undefined {
-	const [head = "", ...path] = (RUST_RENAMES[name] ?? name).split(".");
+	const [head = "", ...path] = name.split(".");
 	let schema: JsonSchema | undefined = defs[head];
 	for (const key of path) schema = schema && propertySchema(schema, key, defs);
 	return schema;
@@ -223,19 +193,29 @@ function propertyNames(schema: JsonSchema, defs: Record<string, JsonSchema>, see
 	return out;
 }
 
+describe("protocol schemas: app/src/protocol_gen.rs", () => {
+	it("is up to date (run `mise run protocol:gen`)", () => {
+		const committed = readFileSync(new URL("app/src/protocol_gen.rs", root), "utf8");
+		assert.equal(committed, protocolRustText());
+	});
+});
+
 describe("protocol schemas: app/src/protocol.rs", () => {
 	const doc = protocolJsonSchema();
 	const defs = doc.$defs as Record<string, JsonSchema>;
 	const structs = rustStructs(readFileSync(new URL("app/src/protocol.rs", root), "utf8"));
+	const generated = new Set(protocolRustStructNames());
 
 	it("parses the Rust structs", () => {
-		assert.ok(structs.length > 50, `found ${structs.length}`);
-		assert.ok(structs.find((s) => s.name === "Thread")?.fields.includes("captainId"));
+		assert.ok(structs.find((s) => s.name === "HelmEvent")?.fields.includes("captainId"));
 	});
 
-	it("names a protocol schema for every Rust struct, or says why not", () => {
-		const unmapped = structs.map((s) => s.name).filter((n) => !RUST_ONLY[n] && !resolve(n, defs));
-		assert.deepEqual(unmapped, [], "add the schema's identifier, a RUST_RENAMES entry, or a RUST_ONLY reason");
+	it("hand-writes only what is not generated, and says why", () => {
+		assert.deepEqual(
+			structs.map((s) => s.name).filter((n) => generated.has(n) || !RUST_ONLY[n]),
+			[],
+			"generate it (scripts/protocol-rust/types.ts) or add a RUST_ONLY reason",
+		);
 	});
 
 	it("reads only fields the protocol has", () => {

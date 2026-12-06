@@ -249,7 +249,7 @@ pub fn anchor_at(src: &str, range: Range<usize>, shown: &str) -> ArtifactComment
         start: range.start,
         line: before.matches('\n').count() as u32 + 1,
         headings: headings_at(src, range.start),
-        text: shown.chars().take(MAX_QUOTE_CHARS).collect(),
+        text: Some(shown.chars().take(MAX_QUOTE_CHARS).collect()),
     }
 }
 
@@ -1202,7 +1202,7 @@ fn frame(k: &Kit, key: String, current: bool, muted: bool) -> El {
 
 /// The passage a card is about, one line, with a marker in the highlight's colour.
 fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
-    let shown = if a.text.is_empty() { &a.quote } else { &a.text };
+    let shown = a.text.as_ref().filter(|t| !t.is_empty()).unwrap_or(&a.quote);
     row()
         .w_full()
         .gap(6.0)

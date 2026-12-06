@@ -73,7 +73,7 @@ fn a_selection_maps_to_its_source() {
     assert_eq!(&DOC[a.start..a.start + a.quote.len()], a.quote);
     assert_eq!(a.line, 3);
     assert_eq!(a.headings, ["Summary"]);
-    assert_eq!(a.text, "submit click");
+    assert_eq!(a.text.as_deref(), Some("submit click"));
     assert!(a.prefix.ends_with("The "), "{:?}", a.prefix);
     assert!(a.suffix.starts_with(" raced"), "{:?}", a.suffix);
 
@@ -83,7 +83,7 @@ fn a_selection_maps_to_its_source() {
     let to = drawn.find(" here").unwrap();
     let a = select(&mut rt, "b1", from..to);
     assert_eq!(a.quote, "raced the `iframe`");
-    assert_eq!(a.text, "raced the iframe");
+    assert_eq!(a.text.as_deref(), Some("raced the iframe"));
     // Text after the code: offsets in the drawn text are past its marks.
     let at = drawn.find("here").unwrap();
     assert_eq!(select(&mut rt, "b1", at..at + 4).quote, "here");

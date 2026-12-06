@@ -10,14 +10,14 @@ use rune::{El, col, text};
 use rune_kit::Kit;
 use serde_json::json;
 
-use crate::protocol::WorkRecent;
+use crate::protocol::WorkRecentResult;
 use crate::state::App;
 use crate::ui;
 
 #[derive(Default)]
 pub struct Recent {
     /// Per captain, the last answer of `work.recent`.
-    pub by_captain: HashMap<String, WorkRecent>,
+    pub by_captain: HashMap<String, WorkRecentResult>,
     loading: HashSet<String>,
 }
 
@@ -105,14 +105,14 @@ mod tests {
 
     #[test]
     fn work_recent_parses_the_recap_and_ignores_the_rest() {
-        let r: WorkRecent = serde_json::from_value(json!({
+        let r: WorkRecentResult = serde_json::from_value(json!({
             "pending": 2, "running": false,
             "summary": { "captainId": "helm", "recap": "Shipped text wrapping.", "earlier": "", "updatedAt": "2026-11-27T02:46:00Z",
                 "throughSeq": 9, "entries": [{ "id": "w-1", "title": "Text wrapping", "summary": "s", "status": "done" }] }
         }))
         .unwrap();
         assert_eq!(r.summary.unwrap().recap.as_deref(), Some("Shipped text wrapping."));
-        let empty: WorkRecent = serde_json::from_value(json!({ "pending": 0, "running": false })).unwrap();
+        let empty: WorkRecentResult = serde_json::from_value(json!({ "pending": 0, "running": false })).unwrap();
         assert!(empty.summary.is_none());
     }
 
@@ -121,10 +121,10 @@ mod tests {
         let mut s = App::default();
         let k = rune_theme_opencode::kit(false);
         assert!(section(&s, k, "helm").is_none());
-        s.recent.by_captain.insert("helm".into(), WorkRecent::default());
+        s.recent.by_captain.insert("helm".into(), WorkRecentResult::default());
         assert!(section(&s, k, "helm").is_none());
         // A summary from before recaps, being rewritten: a note, not the old list.
-        let old: WorkRecent = serde_json::from_value(json!({ "pending": 0, "running": true,
+        let old: WorkRecentResult = serde_json::from_value(json!({ "pending": 0, "running": true,
             "summary": { "captainId": "helm", "updatedAt": "2026-11-27T02:46:00Z" } }))
         .unwrap();
         s.recent.by_captain.insert("helm".into(), old);

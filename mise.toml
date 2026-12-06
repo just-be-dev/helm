@@ -100,9 +100,10 @@ run = "node scripts/browser-e2e.ts"
 description = "Typecheck the browser extension (DOM + chrome types) and build it to a temp dir"
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
-[tasks."protocol:json-schema"]
-description = "Regenerate docs/protocol.schema.json from the protocol's Effect Schemas"
-run = "node scripts/protocol-json-schema.ts"
+[tasks."protocol:gen"]
+description = "Regenerate docs/protocol.schema.json and the app's Rust types (app/src/protocol_gen.rs) from the protocol's Effect Schemas"
+alias = "protocol:json-schema"
+run = "node scripts/protocol-gen.ts"
 
 [tasks."protocol:scan"]
 description = "Decode every record under ~/.helm (or the given Helm home) against the protocol schemas, read-only"
