@@ -236,6 +236,9 @@ impl App {
     /// A link clicked in rendered Markdown: an artifact opens (see [`App::open_artifact`]);
     /// anything else goes to [`crate::links::open`] (web and mailto links only).
     pub fn open_link(&mut self, url: &str) {
+        if let Some(thread) = crate::review::parse_link(url) {
+            return self.open_review(&thread, None);
+        }
         match parse_link(url) {
             Some(t) => self.open_artifact(t),
             None => crate::links::open(url),
@@ -246,6 +249,9 @@ impl App {
     /// still goes to the browser, an image stays in the panel); anything else as `open_link`.
     /// Esc or the exit button drop back to the panel, as after ⇧⌘F.
     pub fn open_link_expanded(&mut self, url: &str) {
+        if let Some(thread) = crate::review::parse_link(url) {
+            return self.open_review(&thread, None);
+        }
         let Some(t) = parse_link(url) else { return crate::links::open(url) };
         self.open_artifact(t);
         if self.artifacts.panel.as_ref().is_some_and(crate::fullscreen::expandable) {
@@ -282,6 +288,7 @@ impl App {
     /// browser by itself.
     fn load_panel(&mut self, target: Target, follow: bool) {
         self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
+        self.review = None;
         self.inspector.set_open(true);
         self.call_public("artifact.get", get_params(&target), move |s, _, reply| {
             if s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()) != Some(&target) {

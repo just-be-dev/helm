@@ -65,6 +65,7 @@ import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
+import { reviewCommand } from "./review.ts";
 import { routingCommand } from "./routing.ts";
 
 export const USAGE = `helm: one thread for many agents, built on Pi.
@@ -114,6 +115,7 @@ Usage:
   helm worktrees [agent]        thread worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
+  helm review <thread>          a thread's guided review: the guide (author or flat), groups, state
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm daemon restart [--drain | --when-idle] [--at <+10m|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk (now: running turns are cut
@@ -235,6 +237,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	tasks: ["all"],
 	task: [],
 	open: [],
+	review: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
 	network: [],
@@ -559,6 +562,12 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			if (!threadId) throw new CliError("usage: helm open <thread>");
 			expectArgs(rest, 1, "helm open <thread>");
 			return openCommand(io, threadId);
+		}
+		case "review": {
+			expectArgs(rest, 1, "helm review <thread> [--json]");
+			const [threadId] = rest;
+			if (!threadId) throw new CliError("usage: helm review <thread> [--json]");
+			return reviewCommand(io, threadId, { json });
 		}
 		case "daemon":
 			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");

@@ -1,0 +1,1621 @@
+//! Guided review: a thread's branch, step by step, in the artifact panel's place (the guided
+//! review design, "App UI").
+//!
+//! helmd serves the guide (`review.get`): the author thread's groups in review order with risk
+//! and why, the mechanical sections, an overview, the checks it ran; or helmd's flat guide when
+//! the thread wrote none. The diff is never in the guide: the panel asks for the hunks of the
+//! group on screen (`review.get` with `hunks`), so a 300-file branch costs one group at a time.
+//!
+//! - **Rail**: the overview first, then the groups (risk dot, hunk count, a check when reviewed),
+//!   then the mechanical sections. "Hide mechanical" and "Hide reviewed" thin it.
+//! - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group reviewed
+//!   and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+//! - **Mechanical** sections show their reason and the spot-check sample; "Show all N hunks"
+//!   behind a click.
+//! - **Comments** on a group, a hunk, or a line range (click a line, then another to extend):
+//!   drafts kept by helmd, "Send n comments" sends them to the thread as one message
+//!   (`artifact.sendComments` with `review: true`).
+//! - **Verdict** (pinned): Approve and Request changes answer the agent's needs-you item
+//!   (`review.setState` `verdict`); the agent merges after an Approve. Soft gate: while a
+//!   high-risk group is unreviewed, Approve warns first and a second click approves anyway.
+
+use std::collections::{HashMap, HashSet};
+
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea, glyphs};
+use serde_json::{Value, json};
+
+use crate::protocol::{
+    DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk, ReviewHunkText,
+    ReviewSetStateResult, ReviewStateResult,
+};
+use crate::state::App;
+use crate::ui;
+
+pub const LINK_PREFIX: &str = "helm://review/";
+/// Hunks of a mechanical section drawn after "Show all" (the rest are counted, not drawn).
+const MECHANICAL_SHOWN: usize = 40;
+/// Lines of one hunk drawn; a longer hunk says how many more there are.
+const HUNK_LINES: usize = 400;
+/// Below this panel width the rail gives way to a one-line stepper.
+const RAIL_MIN_PANEL: f32 = 600.0;
+const COMPOSER_KEY: &str = "review-composer-input";
+
+/// `helm://review/<threadId>`: the thread whose review it opens.
+pub fn parse_link(link: &str) -> Option<String> {
+    let id = link.trim().strip_prefix(LINK_PREFIX)?;
+    let ok = !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    ok.then(|| id.to_string())
+}
+
+/// Where the reader is: the overview, a group, or a mechanical section.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Overview,
+    Group(String),
+    Mechanical(String),
+}
+
+/// Lines picked in one hunk for a line comment, as indices into its lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub hunk: String,
+    pub from: usize,
+    pub to: usize,
+}
+
+/// The comment being written: where it points, and (editing a draft) which one.
+#[derive(Clone, Debug, Default)]
+pub struct Composer {
+    pub anchor: ReviewAnchor,
+    pub field: TextEdit,
+    pub editing: Option<String>,
+}
+
+/// What the last verdict or send did, shown above the verdict bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub ok: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Review {
+    pub thread_id: String,
+    /// The needs-you item the verdict answers when opened from one (else helmd finds it).
+    pub item_id: Option<String>,
+    pub got: Option<ReviewGetResult>,
+    pub error: Option<String>,
+    /// Hunk text by id, loaded per section.
+    pub hunks: HashMap<String, ReviewHunkText>,
+    pub loading: HashSet<String>,
+    pub step: Step,
+    pub hide_mechanical: bool,
+    pub hide_reviewed: bool,
+    /// Mechanical sections opened with "Show all".
+    pub show_all: HashSet<String>,
+    pub selection: Option<Selection>,
+    pub composer: Option<Composer>,
+    /// Approve was held back: the unreviewed high-risk groups; the next Approve overrides.
+    pub gate: Option<Vec<String>>,
+    /// A verdict or send in flight.
+    pub busy: bool,
+    pub outcome: Option<Outcome>,
+}
+
+impl Review {
+    pub fn new(thread_id: &str, item_id: Option<String>) -> Review {
+        Review { thread_id: thread_id.to_string(), item_id, ..Default::default() }
+    }
+
+    pub fn guide(&self) -> Option<&ReviewGuide> {
+        self.got.as_ref().map(|g| &g.guide)
+    }
+
+    pub fn reviewed(&self, group: &str) -> bool {
+        self.got.as_ref().is_some_and(|g| g.state.reviewed_groups.iter().any(|x| x == group))
+    }
+
+    /// High-risk groups not marked reviewed: what the soft gate warns about.
+    pub fn unreviewed_high_risk(&self) -> Vec<&ReviewGroup> {
+        self.guide().map_or_else(Vec::new, |g| g.groups.iter().filter(|x| x.risk == "high" && !self.reviewed(&x.id)).collect())
+    }
+
+    /// Comments not sent yet, oldest first.
+    pub fn drafts(&self) -> Vec<&ReviewComment> {
+        self.got.as_ref().map_or_else(Vec::new, |g| g.state.comments.iter().filter(|c| c.sent_at.is_none()).collect())
+    }
+
+    /// The sections in rail order, without the hidden ones (the one on screen always stays).
+    pub fn steps(&self) -> Vec<Step> {
+        let mut v = vec![Step::Overview];
+        let Some(g) = self.guide() else { return v };
+        for x in &g.groups {
+            let step = Step::Group(x.id.clone());
+            if !(self.hide_reviewed && self.reviewed(&x.id)) || self.step == step {
+                v.push(step);
+            }
+        }
+        for m in &g.mechanical {
+            let step = Step::Mechanical(m.id.clone());
+            let hidden = self.hide_mechanical || (self.hide_reviewed && self.reviewed(&m.id));
+            if !hidden || self.step == step {
+                v.push(step);
+            }
+        }
+        v
+    }
+
+    fn neighbour(&self, forward: bool) -> Option<Step> {
+        let steps = self.steps();
+        let i = steps.iter().position(|s| *s == self.step).unwrap_or(0);
+        if forward { steps.get(i + 1).cloned() } else { i.checked_sub(1).and_then(|i| steps.get(i).cloned()) }
+    }
+
+    /// The group or mechanical section id on screen.
+    pub fn section_id(&self) -> Option<&str> {
+        match &self.step {
+            Step::Overview => None,
+            Step::Group(id) | Step::Mechanical(id) => Some(id),
+        }
+    }
+
+    /// Hunk ids the step draws: a group's, a mechanical section's sample (all, capped, after
+    /// "Show all").
+    pub fn shown_hunks(&self, step: &Step) -> Vec<String> {
+        let Some(g) = self.guide() else { return Vec::new() };
+        match step {
+            Step::Overview => Vec::new(),
+            Step::Group(id) => g.groups.iter().find(|x| &x.id == id).map_or_else(Vec::new, |x| x.hunks.iter().map(|h| h.id.clone()).collect()),
+            Step::Mechanical(id) => g.mechanical.iter().find(|m| &m.id == id).map_or_else(Vec::new, |m| {
+                if self.show_all.contains(id) {
+                    m.hunks.iter().take(MECHANICAL_SHOWN).cloned().collect()
+                } else if m.sample.is_empty() {
+                    m.hunks.iter().take(1).cloned().collect()
+                } else {
+                    m.sample.clone()
+                }
+            }),
+        }
+    }
+
+    /// A hunk's stats and excerpt from the skeleton.
+    pub fn skeleton_hunk(&self, id: &str) -> Option<&ReviewHunk> {
+        self.got.as_ref()?.skeleton.files.iter().flat_map(|f| f.hunks.iter()).find(|h| h.id == id)
+    }
+
+    fn comments_on<'a>(&'a self, f: impl Fn(&ReviewAnchor) -> bool + 'a) -> impl Iterator<Item = &'a ReviewComment> + 'a {
+        self.got.iter().flat_map(|g| g.state.comments.iter()).filter(move |c| f(&c.anchor))
+    }
+}
+
+/// A line of a hunk: its mark, text, and old/new line numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffLine {
+    pub mark: char,
+    pub text: String,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+}
+
+pub fn diff_lines(h: &ReviewHunkText) -> Vec<DiffLine> {
+    let (mut old, mut new) = (h.old_start, h.new_start);
+    h.lines
+        .iter()
+        .map(|l| {
+            let mut chars = l.chars();
+            let mark = chars.next().unwrap_or(' ');
+            let text = chars.as_str().to_string();
+            let (o, n) = match mark {
+                '+' => (None, Some(new)),
+                '-' => (Some(old), None),
+                _ => (Some(old), Some(new)),
+            };
+            if o.is_some() {
+                old += 1;
+            }
+            if n.is_some() {
+                new += 1;
+            }
+            DiffLine { mark, text, old: o, new: n }
+        })
+        .collect()
+}
+
+/// The anchor of lines `from..=to`: new-side numbers, or old-side when only removed lines are
+/// picked.
+pub fn line_anchor(hunk: &str, lines: &[DiffLine], from: usize, to: usize) -> ReviewAnchor {
+    let picked = lines.get(from..=to.min(lines.len().saturating_sub(1))).unwrap_or(&[]);
+    let news: Vec<u32> = picked.iter().filter_map(|l| l.new).collect();
+    let (side, nums) = if news.is_empty() { ("old", picked.iter().filter_map(|l| l.old).collect::<Vec<_>>()) } else { ("new", news) };
+    ReviewAnchor {
+        hunk_id: Some(hunk.to_string()),
+        start_line: nums.first().copied(),
+        end_line: nums.last().copied().filter(|e| Some(*e) != nums.first().copied()),
+        side: (side == "old").then(|| "old".to_string()),
+        group_id: None,
+    }
+}
+
+/// The index of the line a line comment ends on, to draw it under.
+fn anchor_end_index(a: &ReviewAnchor, lines: &[DiffLine]) -> Option<usize> {
+    let end = a.end_line.or(a.start_line)?;
+    let old = a.side.as_deref() == Some("old");
+    lines.iter().position(|l| if old { l.old == Some(end) } else { l.new == Some(end) })
+}
+
+/// "lines 12–14", "line 3 (old)".
+fn lines_label(a: &ReviewAnchor) -> Option<String> {
+    let start = a.start_line?;
+    let mut s = match a.end_line.filter(|e| *e != start) {
+        Some(e) => format!("lines {start}–{e}"),
+        None => format!("line {start}"),
+    };
+    if a.side.as_deref() == Some("old") {
+        s.push_str(" (old)");
+    }
+    Some(s)
+}
+
+/// The open needs-you item a verdict on `thread_id` answers, as helmd picks it: linked to the
+/// review, else about the thread with an "Approve" option.
+pub fn verdict_item<'a>(s: &'a App, thread_id: &str, item_id: Option<&str>) -> Option<(&'a str, &'a DigestItem)> {
+    let st = s.status.as_ref()?;
+    let link = format!("{LINK_PREFIX}{thread_id}");
+    let open = || {
+        st.agents
+            .iter()
+            .flat_map(|a| a.digest.needs_you.iter().map(move |i| (a.name.as_str(), i)))
+            .filter(|(_, i)| i.answer.is_none() && i.command.is_none())
+    };
+    if let Some(id) = item_id {
+        return open().find(|(_, i)| i.id == id);
+    }
+    open().find(|(_, i)| i.link.as_deref().map(str::trim) == Some(link.as_str())).or_else(|| {
+        open().find(|(_, i)| {
+            i.thread_id.as_deref() == Some(thread_id) && i.options.iter().any(|o| o.label.trim().to_lowercase().starts_with("approve"))
+        })
+    })
+}
+
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+impl App {
+    /// Open a thread's review in the panel (closing an artifact there). `item_id`: the needs-you
+    /// item it was opened from, which the verdict answers.
+    pub fn open_review(&mut self, thread_id: &str, item_id: Option<String>) {
+        if self.review.as_ref().is_some_and(|r| r.thread_id == thread_id) {
+            if item_id.is_some()
+                && let Some(r) = self.review.as_mut()
+            {
+                r.item_id = item_id;
+            }
+            self.inspector.set_open(true);
+            return;
+        }
+        self.artifacts.panel = None;
+        self.artifacts.full.on = false;
+        self.review = Some(Review::new(thread_id, item_id));
+        self.inspector.set_open(true);
+        // A diff wants room: the panel opens at its widest.
+        let max = self.inspector.max_width();
+        if self.inspector.width() < max {
+            self.inspector.set_width(max);
+        }
+        self.review_fetch();
+    }
+
+    pub fn close_review(&mut self) {
+        self.review = None;
+        if self.thread.is_none() && self.artifacts.panel.is_none() {
+            self.inspector.set_open(false);
+        }
+    }
+
+    /// `review.get`: guide, skeleton and state. A new head drops the loaded hunks.
+    fn review_fetch(&mut self) {
+        let Some(r) = &self.review else { return };
+        let id = r.thread_id.clone();
+        self.call("review.get", json!({ "threadId": id }), move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            match reply {
+                Ok(v) => {
+                    let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
+                    if r.got.as_ref().is_some_and(|g| g.head != got.head) {
+                        r.hunks.clear();
+                        r.selection = None;
+                    }
+                    r.got = Some(got);
+                    r.error = None;
+                    if r.steps().iter().all(|x| *x != r.step) {
+                        r.step = Step::Overview;
+                    }
+                    s.review_load_hunks();
+                }
+                Err(e) => r.error = Some(e.message),
+            }
+        });
+    }
+
+    /// The hunks of the section on screen that are not loaded yet.
+    fn review_load_hunks(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        let want: Vec<String> = r.shown_hunks(&r.step).into_iter().filter(|h| !r.hunks.contains_key(h) && !r.loading.contains(h)).collect();
+        if want.is_empty() {
+            return;
+        }
+        r.loading.extend(want.iter().cloned());
+        let id = r.thread_id.clone();
+        self.call("review.get", json!({ "threadId": id, "hunks": want }), move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            for h in &want {
+                r.loading.remove(h);
+            }
+            match reply {
+                Ok(v) => {
+                    let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
+                    for h in got.hunks {
+                        r.hunks.insert(h.id.clone(), h);
+                    }
+                }
+                Err(e) => r.error = Some(e.message),
+            }
+        });
+    }
+
+    pub fn review_go(&mut self, step: Step) {
+        let Some(r) = self.review.as_mut() else { return };
+        if r.step != step {
+            r.selection = None;
+            if r.composer.as_ref().is_some_and(|c| c.field.text.trim().is_empty()) {
+                r.composer = None;
+            }
+        }
+        r.step = step;
+        self.review_load_hunks();
+    }
+
+    /// `J` / Next, `K` / Previous.
+    pub fn review_step(&mut self, forward: bool) {
+        if let Some(next) = self.review.as_ref().and_then(|r| r.neighbour(forward)) {
+            self.review_go(next);
+        }
+    }
+
+    /// Mark a group or mechanical section reviewed (or not); kept by helmd.
+    pub fn review_mark(&mut self, section: &str, on: bool) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(g) = r.got.as_mut() else { return };
+        let marks = &mut g.state.reviewed_groups;
+        let had = marks.iter().any(|x| x == section);
+        if had == on {
+            return;
+        }
+        if on {
+            marks.push(section.to_string());
+        } else {
+            marks.retain(|x| x != section);
+        }
+        if on && r.gate.is_some() {
+            let left: Vec<String> = r.unreviewed_high_risk().iter().map(|g| g.id.clone()).collect();
+            r.gate = (!left.is_empty()).then_some(left);
+        }
+        let key = if on { "reviewed" } else { "unreviewed" };
+        let params = json!({ "threadId": r.thread_id, key: { "groups": [section] } });
+        self.review_set_state(params);
+    }
+
+    /// `R`: mark the section on screen reviewed and go on.
+    pub fn review_mark_and_next(&mut self) {
+        let Some(id) = self.review.as_ref().and_then(|r| r.section_id().map(str::to_string)) else {
+            return self.review_step(true);
+        };
+        self.review_mark(&id, true);
+        self.review_step(true);
+    }
+
+    /// `J`, `K`, `R`, `Shift-R` while a review is open and nothing else takes letters.
+    pub fn review_key(&mut self, ev: &KeyEvent) -> bool {
+        let Some(r) = &self.review else { return false };
+        if r.composer.is_some() || self.need.is_some() || !self.dispatch.dialogs.is_empty() || self.markup.on {
+            return false;
+        }
+        if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl || ev.mods.logo {
+            return false;
+        }
+        let Key::Text(t) = &ev.key else { return false };
+        match t.to_lowercase().as_str() {
+            "j" => self.review_step(true),
+            "k" => self.review_step(false),
+            "r" if ev.mods.shift || t == "R" => {
+                if let Some(id) = r.section_id().map(str::to_string) {
+                    self.review_mark(&id, false);
+                }
+            }
+            "r" => self.review_mark_and_next(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn review_set_state(&mut self, params: Value) {
+        let Some(r) = &self.review else { return };
+        let id = r.thread_id.clone();
+        self.call("review.setState", params, move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            match reply {
+                Ok(v) => {
+                    let res: ReviewSetStateResult = serde_json::from_value(v).unwrap_or_default();
+                    if let Some(g) = r.got.as_mut() {
+                        g.state = res.state;
+                    }
+                }
+                Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
+            }
+        });
+    }
+
+    /// `review.changed`: the guide moved (read it all again) or the state did (marks, drafts).
+    pub fn on_review_changed(&mut self, thread_id: Option<&str>, change: Option<&str>) {
+        let Some(r) = &self.review else { return };
+        if thread_id != Some(r.thread_id.as_str()) || r.busy {
+            return;
+        }
+        if change == Some("state") {
+            let id = r.thread_id.clone();
+            self.call("review.state", json!({ "threadId": id }), move |s, _, reply| {
+                if let (Some(r), Ok(v)) = (s.review.as_mut().filter(|r| r.thread_id == id), reply)
+                    && let Some(g) = r.got.as_mut()
+                {
+                    g.state = serde_json::from_value::<ReviewStateResult>(v).unwrap_or_default().state;
+                }
+            });
+        } else {
+            self.review_fetch();
+        }
+    }
+
+    /// A click on a diff line: pick it, or extend a one-line pick in the same hunk to it, or
+    /// (clicking the picked line again) drop the pick.
+    pub fn review_pick_line(&mut self, hunk: &str, i: usize) {
+        let Some(r) = self.review.as_mut() else { return };
+        r.selection = match r.selection.take() {
+            Some(sel) if sel.hunk == hunk && sel.from == sel.to && sel.from == i => None,
+            Some(sel) if sel.hunk == hunk && sel.from == sel.to => {
+                Some(Selection { hunk: hunk.to_string(), from: sel.from.min(i), to: sel.from.max(i) })
+            }
+            _ => Some(Selection { hunk: hunk.to_string(), from: i, to: i }),
+        };
+    }
+
+    /// Start a comment on `anchor` (a group, a hunk, or the picked lines).
+    pub fn review_compose(&mut self, anchor: ReviewAnchor) {
+        let Some(r) = self.review.as_mut() else { return };
+        let mut field = TextEdit::new("");
+        field.focused = true;
+        r.composer = Some(Composer { anchor, field, editing: None });
+    }
+
+    /// Comment on the picked lines.
+    pub fn review_compose_lines(&mut self) {
+        let Some(r) = self.review.as_ref() else { return };
+        let Some(sel) = r.selection.clone() else { return };
+        let Some(h) = r.hunks.get(&sel.hunk) else { return };
+        let anchor = line_anchor(&sel.hunk, &diff_lines(h), sel.from, sel.to);
+        self.review_compose(anchor);
+    }
+
+    pub fn review_edit_comment(&mut self, id: &str) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(c) = r.got.as_ref().and_then(|g| g.state.comments.iter().find(|c| c.id == id)).cloned() else { return };
+        let mut field = TextEdit::new(&c.text);
+        field.focused = true;
+        r.composer = Some(Composer { anchor: c.anchor, field, editing: Some(c.id) });
+    }
+
+    pub fn review_compose_cancel(&mut self) {
+        if let Some(r) = self.review.as_mut() {
+            r.composer = None;
+        }
+    }
+
+    /// Save the composer as a draft (new, or the edited one's new text).
+    pub fn review_compose_submit(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(c) = r.composer.as_ref() else { return };
+        let body = c.field.text.trim().to_string();
+        if body.is_empty() {
+            return;
+        }
+        let c = r.composer.take().unwrap_or_default();
+        r.selection = None;
+        let id = c.editing.clone().unwrap_or_else(crate::annotate::new_id);
+        let now = crate::activity::format_iso_ms(crate::activity::now_ms());
+        if let Some(g) = r.got.as_mut() {
+            let comment =
+                ReviewComment { id: id.clone(), anchor: c.anchor.clone(), text: body.clone(), created_at: now, sent_at: None, replies: Vec::new() };
+            match g.state.comments.iter_mut().find(|x| x.id == id) {
+                Some(x) => x.text = body.clone(),
+                None => g.state.comments.push(comment),
+            }
+        }
+        let anchor = serde_json::to_value(AnchorOut::from(&c.anchor)).unwrap_or(Value::Null);
+        let params = json!({ "threadId": r.thread_id, "comment": { "id": id, "anchor": anchor, "text": body } });
+        self.review_set_state(params);
+    }
+
+    pub fn review_delete_comment(&mut self, id: &str) {
+        let Some(r) = self.review.as_mut() else { return };
+        if let Some(g) = r.got.as_mut() {
+            g.state.comments.retain(|c| c.id != id || c.sent_at.is_some());
+        }
+        let params = json!({ "threadId": r.thread_id, "deleteComment": id });
+        self.review_set_state(params);
+    }
+
+    /// "Send n comments": the drafts to the thread, as one message.
+    pub fn review_send_comments(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(g) = &r.got else { return };
+        if r.busy || r.drafts().is_empty() {
+            return;
+        }
+        r.busy = true;
+        let (agent, id) = (g.agent_id.clone(), r.thread_id.clone());
+        self.call("artifact.sendComments", json!({ "agentId": agent, "id": id, "review": true }), move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            r.busy = false;
+            match reply {
+                Ok(v) => {
+                    let sent: Vec<ReviewComment> = v.get("reviewSent").cloned().and_then(|x| serde_json::from_value(x).ok()).unwrap_or_default();
+                    if let Some(g) = r.got.as_mut() {
+                        for c in g.state.comments.iter_mut() {
+                            if let Some(x) = sent.iter().find(|x| x.id == c.id) {
+                                c.sent_at = x.sent_at.clone();
+                            }
+                        }
+                    }
+                    let n = sent.len();
+                    r.outcome = Some(Outcome { ok: true, text: format!("Sent {n} comment{} to the thread.", if n == 1 { "" } else { "s" }) });
+                }
+                Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
+            }
+        });
+    }
+
+    /// Approve: held back once while high-risk groups are unreviewed ("Approve anyway" then).
+    pub fn review_approve(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        if r.busy {
+            return;
+        }
+        let left: Vec<String> = r.unreviewed_high_risk().iter().map(|g| g.id.clone()).collect();
+        let anyway = r.gate.is_some();
+        if !left.is_empty() && !anyway {
+            r.gate = Some(left);
+            return;
+        }
+        self.review_verdict("approved", anyway);
+    }
+
+    pub fn review_request_changes(&mut self) {
+        self.review_verdict("changes_requested", false);
+    }
+
+    fn review_verdict(&mut self, kind: &'static str, overrides: bool) {
+        let Some(r) = self.review.as_mut() else { return };
+        r.busy = true;
+        r.outcome = None;
+        let id = r.thread_id.clone();
+        let mut params = json!({ "threadId": id, "verdict": kind });
+        if overrides {
+            params["override"] = json!(true);
+        }
+        if let Some(item) = &r.item_id {
+            params["itemId"] = json!(item);
+        }
+        self.call("review.setState", params, move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            r.busy = false;
+            match reply {
+                Ok(v) => {
+                    let res: ReviewSetStateResult = serde_json::from_value(v).unwrap_or_default();
+                    if let Some(g) = r.got.as_mut() {
+                        g.state = res.state.clone();
+                    }
+                    if let Some(gate) = res.gate {
+                        r.gate = Some(gate.unreviewed_high_risk);
+                        return;
+                    }
+                    r.gate = None;
+                    r.outcome = Some(Outcome { ok: true, text: verdict_text(kind, &res) });
+                }
+                Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
+            }
+        });
+    }
+
+    /// The flat guide's "Ask the thread to write one", and a stale guide's "Ask for an update".
+    pub fn review_ask_guide(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        let id = r.thread_id.clone();
+        let text = "Please write a review guide for your branch as it is now: call review_skeleton, then review_guide.";
+        r.outcome = None;
+        self.call("thread.send", json!({ "threadId": id, "text": text }), move |s, _, reply| {
+            if let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) {
+                r.outcome = Some(match reply {
+                    Ok(_) => Outcome { ok: true, text: "Asked the thread for a review guide.".into() },
+                    Err(e) => Outcome { ok: false, text: e.message },
+                });
+            }
+        });
+    }
+}
+
+fn verdict_text(kind: &str, res: &ReviewSetStateResult) -> String {
+    let mut t = if kind == "approved" { "Approved.".to_string() } else { "Changes requested.".to_string() };
+    if let Some(sent) = &res.sent {
+        t.push_str(&format!(" {} comment{} sent to the thread.", sent.count, if sent.count == 1 { "" } else { "s" }));
+    }
+    t.push_str(match (&res.answered, kind) {
+        (Some(_), "approved") => " The agent has your answer and merges next.",
+        (Some(_), _) => " The agent has your answer.",
+        (None, _) => " No open question to answer; the verdict is recorded.",
+    });
+    t
+}
+
+/// `ReviewAnchor` as helmd reads it (absent fields left out).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnchorOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hunk_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end_line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    side: Option<String>,
+}
+
+impl From<&ReviewAnchor> for AnchorOut {
+    fn from(a: &ReviewAnchor) -> Self {
+        AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone() }
+    }
+}
+
+// ---------------------------------------------------------------- view
+
+/// "Review": opens a thread's guided review (needs-you items, thread rows, the thread's head).
+pub fn review_button(k: &Kit, key: impl Into<String>, f: impl Fn(&mut App) + 'static) -> El {
+    Button::new("Review")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .help("Open the guided review of this branch")
+        .on_press(f)
+        .build(k)
+        .key(key.into())
+}
+
+fn small(k: &Kit, label: impl Into<String>, variant: ButtonVariant, key: impl Into<String>, f: impl Fn(&mut App) + 'static) -> El {
+    Button::new(label).variant(variant).control_size(ControlSize::Small).on_press(f).build(k).key(key.into())
+}
+
+fn dot(c: rune::Color) -> El {
+    el().size(8.0, 8.0).radius(4.0).fill(c)
+}
+
+fn risk_color(k: &Kit, risk: &str) -> rune::Color {
+    match risk {
+        "high" => k.c.danger.icon,
+        "medium" => k.c.warning.icon,
+        _ => k.c.text_faint,
+    }
+}
+
+fn faint(k: &Kit, t: impl Into<String>) -> El {
+    ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
+}
+
+/// How wide the panel is drawn: the window when narrow, else the inspector.
+fn panel_width(s: &App) -> f32 {
+    if s.win_w > 0.0 && s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() }
+}
+
+/// The review, in the inspector's place.
+pub fn panel(s: &App, k: &Kit, r: &Review) -> El {
+    let title = r.guide().map(|g| g.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Review {}", r.thread_id));
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .child(ui::line(text(title).font(k.ty.ui_medium).color(k.c.text_base)).grow(1.0))
+        .child(Badge::new("Review").variant(BadgeVariant::Subtle).build(k));
+    head = head.child(
+        IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(if s.thread.is_some() { "Back to the thread" } else { "Close the review" })
+            .on_press(|s: &mut App| s.close_review())
+            .build(k)
+            .key("review-close"),
+    );
+    let mut pane = col().key("review-panel").w_full().h_full().min_h(0.0).child(head);
+    let Some(g) = &r.got else {
+        let body = match &r.error {
+            Some(e) => ui::para(text(e.clone()).font(k.ty.ui).color(k.c.danger.icon)),
+            None => faint(k, "Loading the review…"),
+        };
+        return pane.child(col().w_full().px(12.0).child(body));
+    };
+    pane = pane.child(meta(s, k, r, g));
+    let wide = panel_width(s) >= RAIL_MIN_PANEL;
+    let content = col()
+        .key(format!("review-scroll-{}", step_key(&r.step)))
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .child(content(s, k, r).px(12.0).pb(16.0).pt(4.0));
+    let body = if wide {
+        row().key("review-body").w_full().grow(1.0).min_h(0.0).child(rail(k, r)).child(content)
+    } else {
+        col().key("review-body").w_full().grow(1.0).min_h(0.0).child(stepper(k, r)).child(content)
+    };
+    pane.child(body).child(footer(s, k, r))
+}
+
+fn step_key(step: &Step) -> String {
+    match step {
+        Step::Overview => "overview".into(),
+        Step::Group(id) => format!("g-{id}"),
+        Step::Mechanical(id) => format!("m-{id}"),
+    }
+}
+
+/// Branch, size, source of the guide, progress and the rail toggles.
+fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
+    let t = &g.skeleton.totals;
+    let line = format!(
+        "{} → {} · {} file{} · +{} −{} · {}",
+        g.branch,
+        g.base_ref,
+        t.files,
+        if t.files == 1 { "" } else { "s" },
+        t.added,
+        t.removed,
+        s.thread_name(&g.agent_id, &g.thread_id)
+    );
+    let mut c = col().key("review-meta").w_full().gap(6.0).px(12.0).pb(8.0).child(ui::para(text(line).font(k.ty.small.mono()).color(k.c.text_faint)));
+    if let Some(st) = &g.stale {
+        let msg = format!("This guide is for {}; the branch is now {}. Groups may miss newer hunks.", short(&st.guide_head), short(&st.head));
+        c = c.child(banner(k, "review-stale", &msg, k.c.warning.icon, Some(("Ask for an update", ButtonVariant::Outline))));
+    } else if g.guide.source == "flat" {
+        let msg = "No author guide: helmd grouped the diff by directory.";
+        c = c.child(banner(k, "review-flat", msg, k.c.text_muted, Some(("Ask the thread to write one", ButtonVariant::Outline))));
+    }
+    let groups = &g.guide.groups;
+    let done = groups.iter().filter(|x| r.reviewed(&x.id)).count();
+    let skim = groups.iter().filter(|x| x.attention == "skim").count();
+    let mut progress = format!("{done} of {} groups reviewed", groups.len());
+    if skim > 0 {
+        progress.push_str(&format!(" · {skim} skim"));
+    }
+    if !g.guide.mechanical.is_empty() {
+        let n = g.guide.mechanical.len();
+        progress.push_str(&format!(" · {n} mechanical section{}", if n == 1 { "" } else { "s" }));
+    }
+    let toggle = |label: &str, on: bool, key: &str, f: fn(&mut Review)| {
+        Button::new(if on { format!("✓ {label}") } else { label.to_string() })
+            .variant(if on { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut App| {
+                if let Some(r) = s.review.as_mut() {
+                    f(r);
+                }
+            })
+            .build(k)
+            .key(key.to_string())
+    };
+    let bar = row()
+        .key("review-progress")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(ui::line(text(progress).font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0))
+        .child(toggle("Hide mechanical", r.hide_mechanical, "review-hide-mechanical", |r| r.hide_mechanical = !r.hide_mechanical))
+        .child(toggle("Hide reviewed", r.hide_reviewed, "review-hide-reviewed", |r| r.hide_reviewed = !r.hide_reviewed));
+    c.child(bar)
+}
+
+fn banner(k: &Kit, key: &str, msg: &str, color: rune::Color, action: Option<(&str, ButtonVariant)>) -> El {
+    let mut b = row()
+        .key(key.to_string())
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .flex_wrap()
+        .px(10.0)
+        .py(6.0)
+        .radius(8.0)
+        .border(1.0, k.c.border_weak)
+        .fill(k.c.surface_raised_base)
+        .child(ui::para(text(msg.to_string()).font(k.ty.small).color(color)).grow(1.0));
+    if let Some((label, v)) = action {
+        b = b.child(small(k, label, v, format!("{key}-ask"), |s| s.review_ask_guide()));
+    }
+    b
+}
+
+/// The left rail: overview, groups, mechanical sections.
+fn rail(k: &Kit, r: &Review) -> El {
+    let mut c = col()
+        .key("review-rail")
+        .w(200.0)
+        .h_full()
+        .min_h(0.0)
+        .gap(2.0)
+        .pl(8.0)
+        .pr(4.0)
+        .pb(12.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_weak);
+    let Some(g) = r.guide() else { return c };
+    for step in r.steps() {
+        let (label, sub, risk, reviewed) = match &step {
+            Step::Overview => ("Overview".to_string(), "the story first".to_string(), None, false),
+            Step::Group(id) => {
+                let Some(x) = g.groups.iter().find(|x| &x.id == id) else { continue };
+                let n = x.hunks.len();
+                let sub = format!("{} · {n} hunk{}", if x.attention == "skim" { "skim" } else { "judgment" }, if n == 1 { "" } else { "s" });
+                (x.title.clone(), sub, Some(x.risk.clone()), r.reviewed(id))
+            }
+            Step::Mechanical(id) => {
+                let Some(m) = g.mechanical.iter().find(|m| &m.id == id) else { continue };
+                let n = m.hunks.len();
+                (m.reason.clone(), format!("mechanical · {} · {n} hunk{}", m.kind, if n == 1 { "" } else { "s" }), None, r.reviewed(id))
+            }
+        };
+        let selected = r.step == step;
+        let marker = match (&risk, reviewed) {
+            (_, true) => text("✓").font(k.ty.small_medium).color(k.c.success.icon).w(10.0),
+            (Some(risk), false) => dot(risk_color(k, risk)).mt(4.0).mr(1.0),
+            (None, false) => el().w(10.0),
+        };
+        let go = step.clone();
+        let item = row()
+            .key(format!("review-rail-{}", step_key(&step)))
+            .role("button")
+            .label(format!("Go to {label}"))
+            .focusable(true)
+            .w_full()
+            .gap(8.0)
+            .px(8.0)
+            .py(6.0)
+            .radius(8.0)
+            .fill(if selected { k.c.surface_raised_hover } else { rune::Color::TRANSPARENT })
+            .hover_fill(k.c.surface_raised_hover)
+            .on_press(move |s: &mut App| s.review_go(go.clone()))
+            .child(marker)
+            .child(
+                col()
+                    .gap(1.0)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .child(ui::line(text(label).font(if selected { k.ty.small_medium } else { k.ty.small }).color(if reviewed {
+                        k.c.text_muted
+                    } else {
+                        k.c.text_base
+                    })))
+                    .child(ui::line(text(sub).font(k.ty.small).color(k.c.text_faint))),
+            );
+        c = c.child(item);
+    }
+    c
+}
+
+/// Narrow panels: "‹ 2 of 6 · Store writes ›" instead of the rail.
+fn stepper(k: &Kit, r: &Review) -> El {
+    let steps = r.steps();
+    let i = steps.iter().position(|x| *x == r.step).unwrap_or(0);
+    let name = section_title(r, &r.step);
+    row()
+        .key("review-stepper")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .px(12.0)
+        .pb(6.0)
+        .child(small(k, "‹", ButtonVariant::GhostMuted, "review-prev", |s| s.review_step(false)))
+        .child(ui::line(text(format!("{} of {} · {name}", i + 1, steps.len())).font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0))
+        .child(small(k, "›", ButtonVariant::GhostMuted, "review-next-top", |s| s.review_step(true)))
+}
+
+fn section_title(r: &Review, step: &Step) -> String {
+    let g = r.guide();
+    match step {
+        Step::Overview => "Overview".into(),
+        Step::Group(id) => g.and_then(|g| g.groups.iter().find(|x| &x.id == id)).map_or_else(|| id.clone(), |x| x.title.clone()),
+        Step::Mechanical(id) => g.and_then(|g| g.mechanical.iter().find(|x| &x.id == id)).map_or_else(|| id.clone(), |x| x.reason.clone()),
+    }
+}
+
+fn content(s: &App, k: &Kit, r: &Review) -> El {
+    let Some(g) = r.guide() else { return col() };
+    let mut c = col().w_full().gap(12.0);
+    match &r.step {
+        Step::Overview => {
+            c = c.child(text("Overview").font(k.ty.body_medium).color(k.c.text_strong));
+            if !g.overview.trim().is_empty() {
+                c = c.child(crate::links::markdown(g.overview.clone()).selectable(true).build(k).key("review-overview"));
+            } else {
+                c = c.child(faint(k, "The guide has no overview."));
+            }
+            if !g.checks.is_empty() {
+                let mut checks =
+                    col().key("review-checks").w_full().gap(4.0).child(text("Checks the thread ran").font(k.ty.small_medium).color(k.c.text_muted));
+                for (i, x) in g.checks.iter().enumerate() {
+                    checks = checks.child(
+                        row()
+                            .key(format!("review-check-{i}"))
+                            .w_full()
+                            .gap(6.0)
+                            .child(text("✓").font(k.ty.small).color(k.c.success.icon))
+                            .child(ui::para(text(x.clone()).font(k.ty.small).color(k.c.text_base))),
+                    );
+                }
+                c = c.child(checks);
+            }
+            if let Some(got) = &r.got {
+                let n = got.skeleton.commits;
+                if n > 0 {
+                    c = c.child(faint(k, format!("{n} commit{}, {}..{}", if n == 1 { "" } else { "s" }, short(&got.base), short(&got.head))));
+                }
+            }
+            let mut plan = col().key("review-plan").w_full().gap(4.0).child(text("In this review").font(k.ty.small_medium).color(k.c.text_muted));
+            for x in &g.groups {
+                plan = plan.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(dot(risk_color(k, &x.risk)))
+                        .child(ui::line(text(format!("{} — {}", x.title, x.summary)).font(k.ty.small).color(k.c.text_base))),
+                );
+            }
+            c = c.child(plan);
+            c = c.child(row().w_full().child(small(k, "Start the review ›", ButtonVariant::Outline, "review-start", |s| s.review_step(true))));
+        }
+        Step::Group(id) => {
+            let Some(x) = g.groups.iter().find(|x| &x.id == id) else { return c };
+            c = c.child(group_head(k, r, x));
+            c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
+            c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
+            for h in &x.hunks {
+                c = c.child(hunk(s, k, r, &h.id, h.note.as_deref()));
+            }
+            c = c.child(next_row(k, r, id));
+        }
+        Step::Mechanical(id) => {
+            let Some(m) = g.mechanical.iter().find(|m| &m.id == id) else { return c };
+            let head = row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(ui::para(text(m.reason.clone()).font(k.ty.body_medium).color(k.c.text_strong)).grow(1.0))
+                .child(Badge::new(format!("mechanical · {}", m.kind)).variant(BadgeVariant::Subtle).build(k));
+            c = c.child(head);
+            let all = r.show_all.contains(id);
+            let n = m.hunks.len();
+            let shown = r.shown_hunks(&r.step);
+            c = c.child(faint(
+                k,
+                if all {
+                    format!("All {n} hunks{}.", if n > shown.len() { format!(" (the first {} drawn)", shown.len()) } else { String::new() })
+                } else {
+                    format!("helmd's classifier tagged these {n} hunks {}. A sample to spot-check:", m.kind)
+                },
+            ));
+            for h in &shown {
+                c = c.child(hunk(s, k, r, h, None));
+            }
+            if !all && n > shown.len() {
+                let mid = id.clone();
+                c = c.child(row().w_full().child(small(k, format!("Show all {n} hunks"), ButtonVariant::Outline, "review-show-all", move |s| {
+                    if let Some(r) = s.review.as_mut() {
+                        r.show_all.insert(mid.clone());
+                    }
+                    s.review_load_hunks();
+                })));
+            }
+            c = c.child(next_row(k, r, id));
+        }
+    }
+    c
+}
+
+/// A group's title, risk, attention, summary and why, with its mark and comment actions.
+fn group_head(k: &Kit, r: &Review, x: &ReviewGroup) -> El {
+    let mut title = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(dot(risk_color(k, &x.risk)))
+        .child(ui::para(text(x.title.clone()).font(k.ty.body_medium).color(k.c.text_strong)).grow(1.0));
+    let risk = match x.risk.as_str() {
+        "high" => "High risk",
+        "medium" => "Medium risk",
+        _ => "Low risk",
+    };
+    title = title.child(Badge::new(risk).variant(if x.risk == "high" { BadgeVariant::Accent } else { BadgeVariant::Subtle }).build(k));
+    title = title.child(Badge::new(if x.attention == "skim" { "Skim" } else { "Judgment" }).variant(BadgeVariant::Subtle).build(k));
+    let mut c = col().key("review-group-head").w_full().gap(6.0).child(title);
+    if !x.summary.is_empty() {
+        c = c.child(ui::para(text(x.summary.clone()).font(k.ty.ui).color(k.c.text_base)));
+    }
+    if !x.why.trim().is_empty() {
+        c = c.child(
+            col()
+                .key("review-why")
+                .w_full()
+                .pl(10.0)
+                .border_sides([0.0, 0.0, 0.0, 2.0], risk_color(k, &x.risk))
+                .child(crate::links::markdown(x.why.clone()).style(crate::feed::compact_markdown(k)).selectable(true).build(k)),
+        );
+    }
+    let gid = x.id.clone();
+    let mut actions = row().w_full().gap(6.0).center_y().flex_wrap();
+    actions = actions.child(mark_button(k, r, &x.id));
+    actions = actions.child(small(k, "Comment on group", ButtonVariant::GhostMuted, "review-comment-group", move |s| {
+        s.review_compose(ReviewAnchor { group_id: Some(gid.clone()), ..Default::default() })
+    }));
+    c.child(actions)
+}
+
+fn mark_button(k: &Kit, r: &Review, id: &str) -> El {
+    let (id, on) = (id.to_string(), r.reviewed(id));
+    if on {
+        Button::new("✓ Reviewed")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .help("Unmark (⇧R)")
+            .on_press(move |s: &mut App| s.review_mark(&id, false))
+            .build(k)
+            .key("review-unmark")
+    } else {
+        Button::new("Mark reviewed")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .help("Mark reviewed and go on (R)")
+            .on_press(move |s: &mut App| {
+                s.review_mark(&id, true);
+                s.review_step(true);
+            })
+            .build(k)
+            .key("review-mark")
+    }
+}
+
+/// Under a section: its mark, and Next.
+fn next_row(k: &Kit, r: &Review, id: &str) -> El {
+    let mut c = row().key("review-next-row").w_full().gap(6.0).center_y().pt(4.0).child(mark_button(k, r, id)).child(el().grow(1.0));
+    if r.neighbour(true).is_some() {
+        c = c.child(
+            Button::new("Next ›")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help("Next section (J)")
+                .on_press(|s: &mut App| s.review_step(true))
+                .build(k)
+                .key("review-next"),
+        );
+    }
+    c
+}
+
+/// One hunk: path and stats, the thread's note, the diff (or its excerpt while loading), its
+/// comments and the line comments under their lines.
+fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
+    let sk = r.skeleton_hunk(id);
+    let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
+    let mut head =
+        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
+    if let Some(h) = sk {
+        head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
+        head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
+    }
+    let hid = id.to_string();
+    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("review-comment-hunk-{id}"), move |s| {
+        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
+    }));
+    let mut c = col()
+        .key(format!("review-hunk-{id}"))
+        .w_full()
+        .min_w(0.0)
+        .radius(8.0)
+        .border(1.0, k.c.border_weak)
+        .fill(k.c.surface_raised_base)
+        .clip_rounded(8.0)
+        .child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
+    if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
+        c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
+    }
+    let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
+    if let Some(hd) = header.filter(|h| !h.is_empty()) {
+        c = c.child(col().w_full().px(10.0).py(3.0).fill(k.c.surface_weak).child(ui::line(text(hd).font(k.ty.small.mono()).color(k.c.text_faint))));
+    }
+    let hunk_comments = |a: &ReviewAnchor| a.hunk_id.as_deref() == Some(id) && a.start_line.is_none();
+    match r.hunks.get(id) {
+        Some(h) => {
+            let lines = diff_lines(h);
+            let line_comments: Vec<&ReviewComment> = r.comments_on(|a| a.hunk_id.as_deref() == Some(id) && a.start_line.is_some()).collect();
+            let composing = r.composer.as_ref().filter(|c| c.anchor.hunk_id.as_deref() == Some(id) && c.anchor.start_line.is_some());
+            let mut placed = vec![false; line_comments.len()];
+            let mut composer_placed = false;
+            let mut body = col().w_full().py(2.0);
+            for (i, l) in lines.iter().enumerate().take(HUNK_LINES) {
+                body = body.child(diff_row(k, r, id, i, l));
+                for (j, cm) in line_comments.iter().enumerate() {
+                    if !placed[j] && anchor_end_index(&cm.anchor, &lines) == Some(i) {
+                        placed[j] = true;
+                        body = body.child(col().w_full().px(10.0).py(4.0).child(comment_card(k, r, cm)));
+                    }
+                }
+                if let Some(cp) = composing
+                    && !composer_placed
+                    && anchor_end_index(&cp.anchor, &lines) == Some(i)
+                {
+                    composer_placed = true;
+                    body = body.child(col().w_full().px(10.0).py(4.0).child(composer(k, cp)));
+                }
+                if r.selection.as_ref().is_some_and(|sel| sel.hunk == id && sel.to == i) && composing.is_none() {
+                    body = body.child(selection_bar(k, r));
+                }
+            }
+            if lines.len() > HUNK_LINES {
+                body = body.child(col().px(10.0).py(4.0).child(faint(k, format!("{} more lines not drawn.", lines.len() - HUNK_LINES))));
+            }
+            for (j, cm) in line_comments.iter().enumerate() {
+                if !placed[j] {
+                    body = body.child(col().w_full().px(10.0).py(4.0).child(comment_card(k, r, cm)));
+                }
+            }
+            if let Some(cp) = composing.filter(|_| !composer_placed) {
+                body = body.child(col().w_full().px(10.0).py(4.0).child(composer(k, cp)));
+            }
+            c = c.child(body);
+        }
+        None => {
+            let mut body = col().w_full().px(10.0).py(6.0).gap(2.0);
+            for l in sk.map_or(&[][..], |h| &h.excerpt[..]) {
+                body = body.child(ui::para(text(l.clone()).font(k.ty.mono).color(k.c.text_faint)));
+            }
+            let loading = r.loading.contains(id);
+            body = body.child(faint(k, if loading { "Loading the hunk…" } else { "This hunk is not in the branch any more." }));
+            c = c.child(body);
+        }
+    }
+    let notes: Vec<El> = comments(k, r, hunk_comments);
+    let comp = composer_if(k, r, hunk_comments);
+    if !notes.is_empty() || comp.is_some() {
+        c = c.child(col().w_full().gap(6.0).px(10.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak).children(notes).children(comp));
+    }
+    c
+}
+
+fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine) -> El {
+    let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
+    let (fill, mark_color) = match l.mark {
+        '+' => (Some(k.c.success.bg), k.c.success.icon),
+        '-' => (Some(k.c.danger.bg), k.c.danger.icon),
+        _ => (None, k.c.text_faint),
+    };
+    let num = |n: Option<u32>| text(n.map_or_else(String::new, |n| n.to_string())).font(k.ty.mono).color(k.c.text_faint).w(34.0);
+    let h = hunk.to_string();
+    let mut line = row()
+        .key(format!("review-line-{hunk}-{i}"))
+        .role("button")
+        .label(format!("Pick line {}", l.new.or(l.old).unwrap_or(0)))
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .px(6.0)
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| s.review_pick_line(&h, i))
+        .child(num(l.old))
+        .child(num(l.new))
+        .child(text(l.mark.to_string()).font(k.ty.mono).color(mark_color).w(10.0))
+        .child(ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base)).grow(1.0));
+    if picked {
+        line = line.fill(k.c.info.bg).border_sides([0.0, 0.0, 0.0, 2.0], k.c.info.icon);
+    } else if let Some(f) = fill {
+        line = line.fill(f);
+    }
+    line
+}
+
+/// Under a picked line or range: comment on it, or drop the pick.
+fn selection_bar(k: &Kit, r: &Review) -> El {
+    let Some(sel) = &r.selection else { return el() };
+    let label =
+        r.hunks.get(&sel.hunk).map(|h| line_anchor(&sel.hunk, &diff_lines(h), sel.from, sel.to)).and_then(|a| lines_label(&a)).unwrap_or_default();
+    let hint = if sel.from == sel.to { "Click another line to pick a range." } else { "" };
+    row()
+        .key("review-selection")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .px(10.0)
+        .py(4.0)
+        .fill(k.c.surface_weak)
+        .child(small(k, format!("Comment on {label}"), ButtonVariant::Outline, "review-comment-lines", |s| s.review_compose_lines()))
+        .child(ui::line(text(hint).font(k.ty.small).color(k.c.text_faint)).grow(1.0))
+        .child(small(k, "Clear", ButtonVariant::GhostMuted, "review-selection-clear", |s| {
+            if let Some(r) = s.review.as_mut() {
+                r.selection = None;
+            }
+        }))
+}
+
+fn comments<'a>(k: &Kit, r: &'a Review, f: impl Fn(&ReviewAnchor) -> bool + 'a) -> Vec<El> {
+    r.comments_on(f).map(|c| comment_card(k, r, c)).collect()
+}
+
+/// The composer when it points where `f` says (and is not editing a draft shown elsewhere).
+fn composer_if(k: &Kit, r: &Review, f: impl Fn(&ReviewAnchor) -> bool) -> Option<El> {
+    r.composer.as_ref().filter(|c| c.editing.is_none() && f(&c.anchor)).map(|c| composer(k, c))
+}
+
+fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
+    if let Some(cp) = r.composer.as_ref().filter(|cp| cp.editing.as_deref() == Some(c.id.as_str())) {
+        return composer(k, cp);
+    }
+    let sent = c.sent_at.is_some();
+    let mut head = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(Badge::new(if sent { "Sent" } else { "Draft" }).variant(if sent { BadgeVariant::Subtle } else { BadgeVariant::Accent }).build(k));
+    if let Some(l) = lines_label(&c.anchor) {
+        head = head.child(text(l).font(k.ty.small).color(k.c.text_faint));
+    }
+    head = head.child(el().grow(1.0));
+    if !sent {
+        let (e, d) = (c.id.clone(), c.id.clone());
+        head = head
+            .child(small(k, "Edit", ButtonVariant::GhostMuted, format!("review-edit-{}", c.id), move |s| s.review_edit_comment(&e)))
+            .child(small(k, "Delete", ButtonVariant::GhostMuted, format!("review-delete-{}", c.id), move |s| s.review_delete_comment(&d)));
+    }
+    col()
+        .key(format!("review-comment-{}", c.id))
+        .w_full()
+        .gap(4.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(8.0)
+        .border(1.0, if sent { k.c.border_weak } else { k.c.text_accent })
+        .fill(k.c.surface_raised_base)
+        .child(head)
+        .child(ui::para(text(c.text.clone()).font(k.ty.ui).color(if sent { k.c.text_muted } else { k.c.text_base })).selectable(true))
+        .children(c.replies.iter().map(|rp| reply(k, rp)))
+}
+
+/// The thread's answer to a sent comment (`review.reply`), indented under it.
+fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
+    col()
+        .w_full()
+        .gap(2.0)
+        .pl(8.0)
+        .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_weak)
+        .child(text("Thread replied").font(k.ty.small).color(k.c.text_faint))
+        .child(crate::links::markdown(rp.text.clone()).selectable(true).build(k))
+}
+
+fn composer(k: &Kit, c: &Composer) -> El {
+    let where_ = match (&c.anchor.group_id, &c.anchor.hunk_id, lines_label(&c.anchor)) {
+        (_, Some(_), Some(l)) => format!("On {l}"),
+        (_, Some(_), None) => "On this hunk".into(),
+        _ => "On this group".into(),
+    };
+    let has_text = !c.field.text.trim().is_empty();
+    let field = TextArea::new(&c.field)
+        .label("Review comment")
+        .placeholder("Your comment for the thread (⌘↩ to save as a draft, Esc to cancel)")
+        .width(None)
+        .auto_grow(2, 8)
+        .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").composer.as_mut().expect("composer open").field)
+        .on_submit(|s: &mut App, _: &mut Tx| s.review_compose_submit())
+        .on_key(|s: &mut App, ev, _| {
+            if ev.key == Key::Escape {
+                s.review_compose_cancel();
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key(COMPOSER_KEY);
+    let buttons = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(ui::line(text(where_).font(k.ty.small).color(k.c.text_faint)).grow(1.0))
+        .child(small(k, "Cancel", ButtonVariant::Ghost, "review-compose-cancel", |s| s.review_compose_cancel()))
+        .child(
+            Button::new(if c.editing.is_some() { "Save" } else { "Add draft" })
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Small)
+                .disabled(!has_text)
+                .shortcut("cmd+enter")
+                .on_press(|s: &mut App| s.review_compose_submit())
+                .build(k)
+                .key("review-compose-add"),
+        );
+    col().key("review-composer").w_full().gap(6.0).child(field).child(buttons)
+}
+
+/// Pinned at the bottom: drafts to send, the outcome of the last action, the gate's warning,
+/// and Approve / Request changes tied to the agent's question.
+fn footer(s: &App, k: &Kit, r: &Review) -> El {
+    let mut c = col().key("review-footer").w_full().gap(6.0).px(12.0).py(10.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
+    let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref());
+    let drafts = r.drafts().len();
+    if drafts > 0 && verdict.is_none() {
+        c = c.child(
+            row()
+                .key("review-drafts")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    ui::line(text(format!("{drafts} draft comment{}", if drafts == 1 { "" } else { "s" })).font(k.ty.small).color(k.c.text_muted))
+                        .grow(1.0),
+                )
+                .child(
+                    Button::new(format!("Send {drafts} comment{}", if drafts == 1 { "" } else { "s" }))
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .disabled(r.busy)
+                        .help("Send the drafts to the thread as one message, with the code they point at")
+                        .on_press(|s: &mut App| s.review_send_comments())
+                        .build(k)
+                        .key("review-send"),
+                ),
+        );
+    }
+    if let Some(o) = &r.outcome {
+        c = c.child(
+            ui::para(text(o.text.clone()).font(k.ty.small).color(if o.ok { k.c.success.icon } else { k.c.danger.icon })).key("review-outcome"),
+        );
+    }
+    if let Some(gate) = r.gate.as_ref().filter(|_| verdict.is_none()) {
+        let names: Vec<String> = gate.iter().map(|id| section_title(r, &Step::Group(id.clone()))).collect();
+        let n = names.len();
+        let msg =
+            format!("{n} high-risk group{} not reviewed: {}. Approve anyway, or review first.", if n == 1 { "" } else { "s" }, names.join(", "));
+        c = c.child(
+            row()
+                .key("review-gate")
+                .w_full()
+                .gap(8.0)
+                .px(10.0)
+                .py(6.0)
+                .radius(8.0)
+                .fill(k.c.warning.bg)
+                .border(1.0, k.c.warning.border)
+                .child(text("⚠").font(k.ty.small).color(k.c.warning.icon))
+                .child(ui::para(text(msg).font(k.ty.small).color(k.c.warning.fg)).grow(1.0)),
+        );
+    }
+    let item = verdict_item(s, &r.thread_id, r.item_id.as_deref());
+    let about = match (item, verdict) {
+        (_, Some(v)) => {
+            let what = if v.kind == "approved" { if v.overrode { "Approved anyway" } else { "Approved" } } else { "Changes requested" };
+            format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
+        }
+        (Some((agent, i)), _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
+        (None, _) => "No open question from the agent; the verdict is recorded.".into(),
+    };
+    if verdict.is_some() {
+        // Decided: the verdict state replaces the buttons.
+        return c.child(
+            row()
+                .key("review-verdict")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(text(if verdict.is_some_and(|v| v.kind == "approved") { "✓" } else { "↩" }).font(k.ty.small).color(k.c.success.icon))
+                .child(ui::line(text(about).font(k.ty.small).color(k.c.text_muted)).grow(1.0).min_w(120.0)),
+        );
+    }
+    let anyway = r.gate.is_some();
+    let approve = Button::new(if r.busy {
+        "Sending…"
+    } else if anyway {
+        "Approve anyway"
+    } else {
+        "Approve"
+    })
+    .variant(if anyway { ButtonVariant::Warning } else { ButtonVariant::Submit })
+    .control_size(ControlSize::Small)
+    .disabled(r.busy)
+    .on_press(|s: &mut App| s.review_approve())
+    .build(k)
+    .key("review-approve");
+    let changes = Button::new(if drafts > 0 { format!("Request changes ({drafts})") } else { "Request changes".into() })
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .disabled(r.busy)
+        .help("Send the drafts to the thread and answer the agent: changes requested")
+        .on_press(|s: &mut App| s.review_request_changes())
+        .build(k)
+        .key("review-request-changes");
+    c.child(
+        row()
+            .key("review-verdict")
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .flex_wrap()
+            .child(ui::line(text(about).font(k.ty.small).color(k.c.text_faint)).grow(1.0).min_w(120.0))
+            .child(changes)
+            .child(approve),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Value {
+        json!({
+            "agentId": "b", "threadId": "b-3", "baseRef": "main", "branch": "helm/b-3", "base": "aaaaaaa1", "head": "bbbbbbb2", "link": "helm://review/b-3",
+            "guide": { "version": 1, "threadId": "b-3", "base": "a", "head": "b", "source": "author", "title": "T", "overview": "O",
+                "groups": [
+                    { "id": "g1", "title": "Core", "summary": "s", "attention": "judgment", "risk": "high", "why": "w", "hunks": [{ "id": "a.ts#1" }] },
+                    { "id": "g2", "title": "Edge", "summary": "s", "attention": "skim", "risk": "low", "why": "w", "hunks": [{ "id": "b.ts#2" }] }
+                ],
+                "mechanical": [{ "id": "m1", "reason": "lockfile", "kind": "lockfile", "hunks": ["l#1", "l#2", "l#3"], "sample": ["l#2"] }],
+                "checks": [], "createdAt": "" },
+            "skeleton": { "version": 1, "baseRef": "main", "branch": "helm/b-3", "base": "a", "head": "b", "commits": 2, "files": [],
+                "totals": { "files": 3, "hunks": 5, "added": 10, "removed": 2, "mechanical": 3 } },
+            "state": { "version": 1, "threadId": "b-3", "head": "b", "reviewedGroups": [], "reviewedHunks": [], "comments": [], "updatedAt": "" }
+        })
+    }
+
+    fn open() -> App {
+        let mut s = App::default();
+        s.open_review("b-3", None);
+        let (_, params, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(params["threadId"], "b-3");
+        let mut tx = Tx::default();
+        done(&mut s, &mut tx, Ok(fixture()));
+        s
+    }
+
+    #[test]
+    fn parses_review_links() {
+        assert_eq!(parse_link("helm://review/board-3"), Some("board-3".into()));
+        assert_eq!(parse_link(" helm://review/helm-105 "), Some("helm-105".into()));
+        for bad in ["helm://review/", "helm://review/a/b", "helm://artifact/b/x", "https://x", "helm://review/a?b"] {
+            assert_eq!(parse_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_review_link_opens_the_review_in_the_panel() {
+        let mut s = App::default();
+        s.open_link("helm://review/b-3");
+        assert_eq!(s.review.as_ref().map(|r| r.thread_id.as_str()), Some("b-3"));
+        assert!(s.artifacts.panel.is_none());
+        assert_eq!(s.calls.borrow()[0].0, "review.get");
+    }
+
+    #[test]
+    fn j_steps_through_sections_and_r_marks_and_advances() {
+        let mut s = open();
+        let key = |t: &str, shift: bool| KeyEvent { key: Key::Text(t.into()), mods: rune::Mods { shift, ..Default::default() } };
+        assert!(s.review_key(&key("j", false)));
+        assert_eq!(s.review.as_ref().unwrap().step, Step::Group("g1".into()));
+        // Entering a group loads its hunks.
+        let calls: Vec<(String, Value)> = s.calls.borrow().iter().map(|c| (c.0.clone(), c.1.clone())).collect();
+        assert!(calls.iter().any(|(m, p)| m == "review.get" && p["hunks"] == json!(["a.ts#1"])), "{calls:?}");
+        assert!(s.review_key(&key("r", false)));
+        let r = s.review.as_ref().unwrap();
+        assert!(r.reviewed("g1"));
+        assert_eq!(r.step, Step::Group("g2".into()));
+        assert!(s.calls.borrow().iter().any(|c| c.0 == "review.setState" && c.1["reviewed"]["groups"] == json!(["g1"])));
+        assert!(s.review_key(&key("R", true)));
+        assert!(!s.review.as_ref().unwrap().reviewed("g2"));
+        s.review_step(true);
+        assert_eq!(s.review.as_ref().unwrap().step, Step::Mechanical("m1".into()));
+        assert_eq!(s.review.as_ref().unwrap().shown_hunks(&Step::Mechanical("m1".into())), vec!["l#2".to_string()]);
+        // Hidden: reviewed groups and mechanical sections leave the rail (the open one stays).
+        let r = s.review.as_mut().unwrap();
+        r.hide_reviewed = true;
+        r.hide_mechanical = true;
+        r.step = Step::Overview;
+        assert_eq!(r.steps(), vec![Step::Overview, Step::Group("g2".into())]);
+    }
+
+    #[test]
+    fn approve_warns_once_about_unreviewed_high_risk_groups_then_overrides() {
+        let mut s = open();
+        s.calls.borrow_mut().clear();
+        s.review_approve();
+        assert_eq!(s.review.as_ref().unwrap().gate, Some(vec!["g1".to_string()]));
+        assert!(s.calls.borrow().is_empty(), "the first click only warns");
+        s.review_approve();
+        let calls = s.calls.borrow();
+        assert_eq!(calls[0].0, "review.setState");
+        assert_eq!(calls[0].1["verdict"], "approved");
+        assert_eq!(calls[0].1["override"], true);
+    }
+
+    #[test]
+    fn approve_without_high_risk_left_goes_straight_through() {
+        let mut s = open();
+        s.review_mark("g1", true);
+        s.calls.borrow_mut().clear();
+        s.review_approve();
+        let calls = s.calls.borrow();
+        assert_eq!(calls[0].1["verdict"], "approved");
+        assert!(calls[0].1.get("override").is_none());
+    }
+
+    #[test]
+    fn line_picks_become_new_side_anchors() {
+        let h = ReviewHunkText {
+            id: "a#1".into(),
+            old_start: 10,
+            new_start: 10,
+            lines: vec![" a".into(), "-b".into(), "+c".into(), "+d".into(), " e".into()],
+            ..Default::default()
+        };
+        let lines = diff_lines(&h);
+        assert_eq!((lines[1].old, lines[1].new), (Some(11), None));
+        assert_eq!((lines[2].old, lines[2].new), (None, Some(11)));
+        assert_eq!((lines[4].old, lines[4].new), (Some(12), Some(13)));
+        let a = line_anchor("a#1", &lines, 1, 3);
+        assert_eq!((a.start_line, a.end_line, a.side.as_deref()), (Some(11), Some(12), None));
+        let a = line_anchor("a#1", &lines, 1, 1);
+        assert_eq!((a.start_line, a.end_line, a.side.as_deref()), (Some(11), None, Some("old")));
+        assert_eq!(anchor_end_index(&line_anchor("a#1", &lines, 2, 3), &lines), Some(3));
+        let mut s = App::default();
+        s.review = Some(Review::new("t", None));
+        s.review_pick_line("a#1", 3);
+        s.review_pick_line("a#1", 1);
+        assert_eq!(s.review.as_ref().unwrap().selection, Some(Selection { hunk: "a#1".into(), from: 1, to: 3 }));
+    }
+
+    #[test]
+    fn drafts_are_saved_through_set_state_and_sent_in_one_call() {
+        let mut s = open();
+        s.calls.borrow_mut().clear();
+        s.review_compose(ReviewAnchor { group_id: Some("g1".into()), ..Default::default() });
+        s.review.as_mut().unwrap().composer.as_mut().unwrap().field = TextEdit::new("why retry?");
+        s.review_compose_submit();
+        {
+            let calls = s.calls.borrow();
+            assert_eq!(calls[0].1["comment"]["anchor"], json!({ "groupId": "g1" }));
+            assert_eq!(calls[0].1["comment"]["text"], "why retry?");
+        }
+        assert_eq!(s.review.as_ref().unwrap().drafts().len(), 1);
+        s.review_send_comments();
+        let calls = s.calls.borrow();
+        assert_eq!(calls[1].0, "artifact.sendComments");
+        assert_eq!(calls[1].1, json!({ "agentId": "b", "id": "b-3", "review": true }));
+    }
+}

@@ -2226,3 +2226,200 @@ pub fn markup_idle(s: &mut App) {
         shot.open = false;
     }
 }
+
+// ---------------------------------------------------------------- guided review
+
+/// board-3's branch as helmd serves it: the author's guide (two judgment groups, one skim, a
+/// lockfile section), its skeleton, and state with one group reviewed and a draft.
+fn review_got() -> crate::protocol::ReviewGetResult {
+    let hunk = |id: &str, path: &str, header: &str, old_start: u32, new_start: u32, added: u32, removed: u32, excerpt: &[&str]| {
+        json!({ "id": id, "path": path, "header": header, "oldStart": old_start, "oldLines": 6, "newStart": new_start, "newLines": 8,
+                "added": added, "removed": removed, "excerpt": excerpt })
+    };
+    let lock_hunks: Vec<String> = (1..=14).map(|i| format!("package-lock.json#{i:08x}")).collect();
+    serde_json::from_value(json!({
+        "agentId": "board", "threadId": "board-3", "baseRef": "main", "branch": "helm/board-3",
+        "base": "4be1c09a7d", "head": "9d04e77c21", "link": "helm://review/board-3",
+        "guide": {
+            "version": 1, "threadId": "board-3", "base": "4be1c09a7d", "head": "9d04e77c21", "source": "author",
+            "title": "Fix the flaky checkout e2e test",
+            "overview": "The checkout test clicked **Pay** before the payment iframe had loaded, so about one run in five submitted an empty form.\n\n- The page object now waits for the iframe's `load` event before it returns.\n- The submit retries once when the iframe reloads mid-click.\n- A new helper, `waitForFrame`, is shared with the cart test.\n\nStart with the retry: it is the only change that could hide a real failure.",
+            "groups": [
+                { "id": "retry", "title": "Retry the submit once", "summary": "One retry when the iframe reloads during the click.", "attention": "judgment", "risk": "high",
+                  "why": "A retry can **mask a real failure**. It only fires on `frame detached`, and the second failure still fails the test.",
+                  "hunks": [{ "id": "e2e/pages/checkout.ts#1a2b3c4d", "note": "The retry: only on frame detach, once." }] },
+                { "id": "wait", "title": "Wait for the payment iframe", "summary": "The page object waits for `load` before it returns.", "attention": "judgment", "risk": "medium",
+                  "why": "Changes when every checkout test starts; a slow sandbox now waits instead of racing.",
+                  "hunks": [{ "id": "e2e/helpers/frames.ts#5e6f7a8b" }, { "id": "e2e/pages/checkout.ts#9c0d1e2f" }] },
+                { "id": "cart", "title": "Cart test uses the helper", "summary": "Same wait, shared.", "attention": "skim", "risk": "low",
+                  "why": "A straight swap of the inline wait for the helper.", "hunks": [{ "id": "e2e/cart.spec.ts#3a4b5c6d" }] }
+            ],
+            "mechanical": [ { "id": "lockfile", "reason": "Lockfile: @playwright/test 1.48 → 1.49", "kind": "lockfile", "hunks": lock_hunks, "sample": [lock_hunks[0].clone(), lock_hunks[7].clone()] } ],
+            "checks": ["npx playwright test checkout --repeat-each 20: 20 passed", "npm test: 214 passed"],
+            "createdAt": "2026-11-24T17:20:00Z"
+        },
+        "skeleton": {
+            "version": 1, "baseRef": "main", "branch": "helm/board-3", "base": "4be1c09a7d", "head": "9d04e77c21", "commits": 3,
+            "files": [
+                { "path": "e2e/pages/checkout.ts", "status": "modified", "binary": false, "added": 14, "removed": 3, "hunks": [
+                    hunk("e2e/pages/checkout.ts#1a2b3c4d", "e2e/pages/checkout.ts", "async submit(page: Page) {", 40, 41, 9, 2, &["+  for (let attempt = 0; attempt < 2; attempt++) {"]),
+                    hunk("e2e/pages/checkout.ts#9c0d1e2f", "e2e/pages/checkout.ts", "async open(page: Page) {", 12, 12, 5, 1, &["+  await waitForFrame(page, \"payment\");"]) ] },
+                { "path": "e2e/helpers/frames.ts", "status": "added", "binary": false, "added": 11, "removed": 0, "hunks": [
+                    hunk("e2e/helpers/frames.ts#5e6f7a8b", "e2e/helpers/frames.ts", "", 0, 1, 11, 0, &["+export async function waitForFrame("]) ] },
+                { "path": "e2e/cart.spec.ts", "status": "modified", "binary": false, "added": 1, "removed": 4, "hunks": [
+                    hunk("e2e/cart.spec.ts#3a4b5c6d", "e2e/cart.spec.ts", "test(\"cart total\", async ({ page }) => {", 18, 18, 1, 4, &["-  await page.waitForTimeout(500);"]) ] }
+            ],
+            "totals": { "files": 4, "hunks": 18, "added": 112, "removed": 61, "mechanical": 14 }
+        },
+        "state": { "version": 1, "threadId": "board-3", "head": "9d04e77c21", "reviewedGroups": ["cart"], "reviewedHunks": [],
+                   "comments": [
+                       { "id": "c1", "anchor": { "hunkId": "e2e/pages/checkout.ts#1a2b3c4d", "startLine": 45, "endLine": 46 },
+                         "text": "Log the first failure before retrying, so a flake still shows in the report.", "createdAt": "2026-11-24T17:42:00Z" },
+                       { "id": "c0", "anchor": { "groupId": "wait" }, "text": "Is 10s enough on the CI sandbox?", "createdAt": "2026-11-24T17:30:00Z", "sentAt": "2026-11-24T17:31:00Z",
+                         "replies": [{ "text": "It waits up to 10s but returns as soon as `load` fires; CI sandbox p99 is about 3s.", "createdAt": "2026-11-24T17:36:00Z" }] }
+                   ],
+                   "updatedAt": "2026-11-24T17:42:00Z" },
+        "hunks": [],
+        "stale": null
+    }))
+    .unwrap()
+}
+
+fn review_hunks() -> Vec<crate::protocol::ReviewHunkText> {
+    serde_json::from_value(json!([
+        { "id": "e2e/pages/checkout.ts#1a2b3c4d", "path": "e2e/pages/checkout.ts", "header": "async submit(page: Page) {", "oldStart": 40, "newStart": 41, "lines": [
+            "   async submit(page: Page) {",
+            "-    await this.payButton(page).click();",
+            "-    await page.waitForURL(/\\/confirmation/);",
+            "+    for (let attempt = 0; attempt < 2; attempt++) {",
+            "+      try {",
+            "+        await this.payButton(page).click();",
+            "+        await page.waitForURL(/\\/confirmation/, { timeout: 15_000 });",
+            "+        return;",
+            "+      } catch (err) {",
+            "+        if (attempt === 1 || !String(err).includes(\"frame was detached\")) throw err;",
+            "+      }",
+            "+    }",
+            "   }" ] },
+        { "id": "e2e/pages/checkout.ts#9c0d1e2f", "path": "e2e/pages/checkout.ts", "header": "async open(page: Page) {", "oldStart": 12, "newStart": 12, "lines": [
+            "   async open(page: Page) {",
+            "     await page.goto(\"/checkout\");",
+            "-    await page.waitForTimeout(1000);",
+            "+    await waitForFrame(page, \"payment\");",
+            "   }" ] },
+        { "id": "e2e/helpers/frames.ts#5e6f7a8b", "path": "e2e/helpers/frames.ts", "oldStart": 0, "newStart": 1, "lines": [
+            "+import type { Page } from \"@playwright/test\";",
+            "+",
+            "+/** Wait until the named iframe has fired `load`. */",
+            "+export async function waitForFrame(page: Page, name: string, timeout = 10_000) {",
+            "+  const handle = await page.waitForSelector(`iframe[name=${name}]`, { timeout });",
+            "+  const frame = await handle.contentFrame();",
+            "+  await frame?.waitForLoadState(\"load\", { timeout });",
+            "+}" ] },
+        { "id": "package-lock.json#00000001", "path": "package-lock.json", "oldStart": 1204, "newStart": 1204, "lines": [
+            "     \"node_modules/@playwright/test\": {",
+            "-      \"version\": \"1.48.2\",",
+            "+      \"version\": \"1.49.0\"," ] },
+        { "id": "package-lock.json#00000008", "path": "package-lock.json", "oldStart": 3310, "newStart": 3310, "lines": [
+            "     \"node_modules/playwright-core\": {",
+            "-      \"integrity\": \"sha512-Yx…Q==\",",
+            "+      \"integrity\": \"sha512-Kb…w==\"," ] }
+    ]))
+    .unwrap()
+}
+
+/// Board asks for the verdict on board-3 with a review link (the needs-you item helmd answers).
+fn review_need(s: &mut App) {
+    let status = s.status.as_mut().expect("agent() sets status");
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n-review", "text": "Review board-3 (fix flaky checkout test) before I merge it?", "threadId": "board-3",
+          "link": "helm://review/board-3", "askedAt": "2026-11-24T17:40:00Z",
+          "options": [ { "label": "Approve", "description": "I merge it into main" }, { "label": "Request changes" } ] }
+    ]))
+    .unwrap();
+}
+
+fn review_open(s: &mut App, step: crate::review::Step) {
+    agent(s);
+    review_need(s);
+    s.open_review("board-3", Some("n-review".into()));
+    let r = s.review.as_mut().expect("open_review sets it");
+    r.got = Some(review_got());
+    for h in review_hunks() {
+        r.hunks.insert(h.id.clone(), h);
+    }
+    r.step = step;
+}
+
+/// The review's cover: overview, checks, the plan; the rail and the verdict bar.
+pub fn review(s: &mut App) {
+    review_open(s, crate::review::Step::Overview);
+}
+
+/// A high-risk group: why, the diff, a draft line comment under its lines, a range picked.
+pub fn review_group(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    if let Some(r) = s.review.as_mut() {
+        r.selection = Some(crate::review::Selection { hunk: "e2e/pages/checkout.ts#1a2b3c4d".into(), from: 9, to: 10 });
+    }
+}
+
+/// Writing a group comment, a sent one above it; the second hunk still loading.
+pub fn review_comment(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    s.review_compose(crate::protocol::ReviewAnchor { group_id: Some("wait".into()), ..Default::default() });
+    if let Some(r) = s.review.as_mut() {
+        if let Some(c) = r.composer.as_mut() {
+            c.field = rune::TextEdit::new("Make the timeout an env var so CI can raise it.");
+        }
+        r.hunks.remove("e2e/pages/checkout.ts#9c0d1e2f");
+        r.loading.insert("e2e/pages/checkout.ts#9c0d1e2f".into());
+    }
+}
+
+/// A mechanical section: its reason, the spot-check sample, "Show all 14 hunks".
+pub fn review_mechanical(s: &mut App) {
+    review_open(s, crate::review::Step::Mechanical("lockfile".into()));
+}
+
+/// Approve held back: the high-risk group is unreviewed, "Approve anyway" in its place.
+pub fn review_gate(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    s.review_approve();
+}
+
+/// helmd's flat guide on a branch that moved since: both banners; a narrow panel (stepper).
+pub fn review_flat(s: &mut App) {
+    review_open(s, crate::review::Step::Overview);
+    s.inspector.set_width(420.0);
+    if let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
+        g.guide.source = "flat".into();
+        g.guide.title = String::new();
+        g.stale = Some(crate::protocol::ReviewStale { guide_head: "4be1c09a7d".into(), head: "9d04e77c21".into() });
+    }
+}
+
+/// Approved: the outcome line above the verdict bar.
+pub fn review_done(s: &mut App) {
+    review_open(s, crate::review::Step::Group("cart".into()));
+    if let Some(r) = s.review.as_mut() {
+        r.outcome = Some(crate::review::Outcome {
+            ok: true,
+            text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),
+        });
+        if let Some(g) = r.got.as_mut() {
+            g.state.verdict = Some(crate::protocol::ReviewVerdict { kind: "approved".into(), at: "2026-11-24T18:40:00Z".into(), overrode: false });
+            for c in g.state.comments.iter_mut() {
+                c.sent_at.get_or_insert_with(|| "2026-11-24T18:40:00Z".into());
+            }
+        }
+    }
+}
+
+/// The agent view with a review request: Review on the needs-you item and on board-3's row.
+pub fn needs_review(s: &mut App) {
+    agent(s);
+    review_need(s);
+    s.thread = None;
+    s.inspector.set_open(false);
+}

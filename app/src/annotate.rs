@@ -416,7 +416,7 @@ impl Notes {
     }
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
     format!("c{:x}{:x}", crate::activity::now_ms(), N.fetch_add(1, Ordering::Relaxed))
 }

@@ -169,6 +169,20 @@ import {
 } from "./tasks.ts";
 import { ModelsListParams, ModelsListResult } from "./models.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
+import {
+	ReviewGetParams,
+	ReviewGetResult,
+	ReviewReplyParams,
+	ReviewReplyResult,
+	ReviewSetStateParams,
+	ReviewSetStateResult,
+	ReviewSkeletonParams,
+	ReviewSkeletonResult,
+	ReviewStateParams,
+	ReviewStateResult,
+	ReviewSubmitGuideParams,
+	ReviewSubmitGuideResult,
+} from "./review.ts";
 import { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
 export { PendingRestart };
@@ -1639,6 +1653,30 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactResolveProposalParams,
 		result: ArtifactResolveProposalResult,
 	}),
+	"review.get": Schema.Struct({
+		params: ReviewGetParams,
+		result: ReviewGetResult,
+	}),
+	"review.skeleton": Schema.Struct({
+		params: ReviewSkeletonParams,
+		result: ReviewSkeletonResult,
+	}),
+	"review.submitGuide": Schema.Struct({
+		params: ReviewSubmitGuideParams,
+		result: ReviewSubmitGuideResult,
+	}),
+	"review.state": Schema.Struct({
+		params: ReviewStateParams,
+		result: ReviewStateResult,
+	}),
+	"review.setState": Schema.Struct({
+		params: ReviewSetStateParams,
+		result: ReviewSetStateResult,
+	}),
+	"review.reply": Schema.Struct({
+		params: ReviewReplyParams,
+		result: ReviewReplyResult,
+	}),
 	"output.add": Schema.Struct({
 		params: OutputAddParams,
 		result: OutputAddResult,
@@ -1818,6 +1856,16 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.resolveProposal": USER,
 	"output.add": ["cli", "agent", "thread"],
 	"output.list": ALL,
+
+	// Guided review (src/daemon/review): everyone reads within their own agent (a thread only its
+	// own review); a thread submits the guide for its own branch; the user marks and decides.
+	"review.get": ALL,
+	"review.skeleton": ALL,
+	"review.submitGuide": ["cli", "thread"],
+	"review.state": ALL,
+	"review.setState": USER,
+	// The thread answers the user's review comments (a question) on its own review.
+	"review.reply": ["cli", "agent", "thread"],
 };
 
 export const HELM_METHODS = Object.keys(METHOD_ROLES) as HelmMethod[];

@@ -18,6 +18,7 @@ import { HelmEvent } from "./events.ts";
 import { JsonRpcMessage } from "./jsonrpc.ts";
 import { EventNotificationParams, HelmMethods, PROTOCOL_VERSION } from "./methods.ts";
 import { Agent, Digest, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "./model.ts";
+import { ReviewGuide, ReviewGuideSubmission, ReviewSkeleton, ReviewState } from "./review.ts";
 import { Task } from "./tasks.ts";
 import { WorkLogEntry, WorkSummary } from "./work.ts";
 
@@ -46,6 +47,13 @@ export const Protocol = Schema.Struct({
 		output: OutputFile,
 		workLog: WorkLogEntry,
 		workSummary: WorkSummary,
+		reviewGuide: ReviewGuide,
+		reviewState: ReviewState,
+	}),
+	/** Guided review shapes no method result carries (`review.submitGuide` takes the submission untyped). */
+	review: Schema.Struct({
+		skeleton: ReviewSkeleton,
+		submission: ReviewGuideSubmission,
 	}),
 }).annotate({ identifier: "HelmProtocol" });
 

@@ -47,6 +47,8 @@ Before investigating something from scratch, history_search your agent's history
 
 When the user has to run a command themselves (a browser or 2FA login, a credential, something you may not run), propose it with \`propose_command\` instead of asking for it in prose: the user runs it from a card with one click, and you get its exit status and the end of its output as a \`[helm]\` message (which may come after your turn ends).
 
+When you finish with commits on a branch that is to be merged, write a review guide before you report: call \`review_skeleton\`, then \`review_guide\`. The guide covers the whole branch diff against its base: group hunks by meaning, never per commit; start with an overview; do not invent risks; name the checks you ran in \`checks\`. If it is refused, fix the listed errors and submit once more, and put its \`helm://review/<threadId>\` link in your report. Answer a question left as a review comment with \`review_reply\`.
+
 When you need a decision that is not yours to make, call ask_agent, then end your turn with a short message that restates the question; the answer comes as your next message. Do not ask what you can find out or reasonably decide yourself.
 
 You cannot start other Helm threads. The agent's standing rules for threads follow in <${THREAD_RULES_SECTION}>; where they differ from this text, they win.

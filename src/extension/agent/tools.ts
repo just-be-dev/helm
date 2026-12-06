@@ -85,7 +85,10 @@ const digestItemSchema = Type.Object({
 	text: Type.String({ description: "One line." }),
 	threadId: Type.Optional(Type.String({ description: "The thread this item is about." })),
 	link: Type.Optional(
-		Type.String({ description: "A URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+		Type.String({
+			description:
+				"A URL, e.g. a pull request, an artifact's helm://artifact/… link, or helm://review/<threadId> on a merge item.",
+		}),
 	),
 });
 
@@ -573,7 +576,10 @@ Use it for something that landed outside a task (a deploy, a merge or decision y
 			text: Type.String({ description: 'One line, e.g. "Login redirect fixed (merged)".' }),
 			threadId: Type.Optional(Type.String({ description: "The thread it is about." })),
 			link: Type.Optional(
-				Type.String({ description: "A URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+				Type.String({
+					description:
+						"A URL, e.g. a pull request, an artifact's helm://artifact/… link, or helm://review/<threadId> on a merge item.",
+				}),
 			),
 			headline: Type.Optional(
 				Type.String({ description: `A new headline, at most ${DIGEST_HEADLINE_MAX} characters. Default: unchanged.` }),
@@ -634,7 +640,10 @@ When the user answers an item directly you get a message "[helm] The user answer
 			),
 			threadId: Type.Optional(Type.String({ description: "For add: the thread it is about." })),
 			link: Type.Optional(
-				Type.String({ description: "For add: a URL, e.g. a pull request, or an artifact's helm://artifact/… link." }),
+				Type.String({
+					description:
+						"For add: a URL, e.g. a pull request, an artifact's helm://artifact/… link, or helm://review/<threadId> on a merge item.",
+				}),
 			),
 			options: Type.Optional(
 				Type.Array(

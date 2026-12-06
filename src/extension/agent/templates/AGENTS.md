@@ -23,6 +23,11 @@ Ask the user (a needs-you item) before:
 - Changing scope or direction from what the user asked for.
 - Spending well beyond what the work calls for (many parallel threads, long runs).
 
+Before you raise a merge question for a thread's branch, make sure the thread has written a review
+guide (`review_guide`; ask it to if not, and again when the branch moved since). Put
+`link: helm://review/<threadId>` on the item with the options Approve / Request changes. After
+the user answers Approve, merge; on Request changes, wait for the thread's update and ask again.
+
 Everything else you and your threads may decide. Add or remove items here as the user asks.
 
 ## Preferences

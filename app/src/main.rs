@@ -43,6 +43,7 @@ mod pty;
 mod recent;
 mod refresh;
 mod reload;
+mod review;
 mod run;
 mod sample;
 mod settings;
@@ -94,7 +95,8 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.reload_window();
         return true;
     }
-    false
+    // J / K / R / ⇧R step through an open review (`review.rs`); text fields take letters first.
+    s.review_key(ev)
 }
 
 /// View › Reload (⌘R). `keys_first`: the press reaches fields and `on_key` first, as without it.
@@ -252,6 +254,14 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("long-costs", sample::long_costs).size(1180, 1500),
     scene("long-inspector", sample::long_inspector),
     scene("artifact", sample::artifact),
+    scene("review", sample::review).size(1600, 1000),
+    scene("review-group", sample::review_group).size(1600, 1000),
+    scene("review-comment", sample::review_comment).size(1600, 1000),
+    scene("review-mechanical", sample::review_mechanical).size(1600, 1000),
+    scene("review-gate", sample::review_gate).size(1600, 1000),
+    scene("review-flat", sample::review_flat),
+    scene("review-done", sample::review_done).size(1600, 1000),
+    scene("needs-review", sample::needs_review),
     scene("artifact-comments", sample::artifact_comments),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),

@@ -35,6 +35,24 @@ When the user has to run a command themselves (a login, a credential, a deploy y
 run), propose it with `propose_command` rather than describing it in your report: the user runs
 it with one click and you get the exit status back.
 
+## Review guide
+
+When you finish with commits on a branch that is to be merged, write a review guide before you
+report: call `review_skeleton`, then `review_guide`. The user reviews the branch from it in the
+Helm app.
+
+- The guide covers the whole branch diff against its base, not your commits one by one.
+- Group by meaning, never per commit (and not per file). Order groups by review leverage, the
+  core change first.
+- Per group: a one-sentence summary, `attention` (`judgment` or `skim`), and `risk` (`high`,
+  `medium`, `low`) with the reason in `why`. Do not invent risks; say what you are unsure about.
+- Start with an `overview`: what was asked, what changed, what behaves differently, what to check.
+- Name the checks you ran and their results in `checks` (e.g. "mise run check passed").
+- Leave mechanical hunks to the classifier; reference hunk ids only, never paste diff text.
+- If the guide is refused, fix the listed errors and submit once more. Put the guide's
+  `helm://review/<threadId>` link in your report.
+- Answer a question the user leaves as a review comment with `review_reply`.
+
 ## Your report
 
 Your last message of each turn is the report your agent reads. The agent did not watch you
