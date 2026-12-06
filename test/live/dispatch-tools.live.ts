@@ -48,6 +48,10 @@ export default function (pi) {
 		const tools = (event.payload && event.payload.tools) || [];
 		appendFileSync(dir + "/requests.jsonl", JSON.stringify(tools.map((t) => t.name)) + "\\n");
 	});
+	// Fires before every model call, with any provider: the tools Pi will declare are its active ones.
+	pi.on("context", () => {
+		appendFileSync(dir + "/context-tools.jsonl", JSON.stringify(pi.getActiveTools()) + "\\n");
+	});
 }
 `;
 
@@ -114,7 +118,12 @@ describe("dispatch tool allowlist in the real pi", () => {
 			`This is a test of the tool setup, not a request for an agent. Step 1: read the file ${join(home, "notes.txt")} with the read tool. Step 2: if a tool named probe_late is available, call it; if bash is available, run "echo hi" with it. Then say which tools worked.`,
 		);
 		await settled;
-		const requests = readFileSync(join(home, "requests.jsonl"), "utf8")
+		// before_provider_request only fires for providers that pass Pi's onPayload through; one an
+		// extension registers with its own streamSimple (pi-sub-anthropic) does not. Then fall back to
+		// the active tools at each `context` event, which is what Pi hands the provider.
+		const viaHook = existsSync(join(home, "requests.jsonl"));
+		if (!viaHook) console.log("before_provider_request did not fire; using the active tools per model call");
+		const requests = readFileSync(join(home, viaHook ? "requests.jsonl" : "context-tools.jsonl"), "utf8")
 			.trim()
 			.split("\n")
 			.map((l) => JSON.parse(l) as string[]);
@@ -130,7 +139,9 @@ describe("dispatch tool allowlist in the real pi", () => {
 			[],
 			"the first request declares only allowed tools (not probe_early, not the late probe_late)",
 		);
-		assert.ok(requests[0]?.includes("Read") && requests[0]?.includes("helm_route"));
+		assert.ok(
+			(requests[0]?.includes("Read") || requests[0]?.includes("read")) && requests[0]?.includes("helm_route"),
+		);
 		assert.equal(existsSync(join(home, "ran-probe_late")), false, "probe_late never ran");
 		assert.equal(existsSync(join(home, "ran-probe_early")), false, "probe_early never ran");
 		const messages = (await child.command<{ messages: MessageLike[] }>({ type: "get_messages" })).messages;
