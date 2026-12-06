@@ -300,6 +300,33 @@ fn shown(e: &ElementInfo) -> bool {
     !e.exiting && !e.virtual_extent && e.opacity > 0.01 && !ours(e) && e.path != "kit-root"
 }
 
+/// The index of the root's child (the window's content, or a layer over it) that `e` is in.
+fn layer_of(elements: &[ElementInfo], e: &ElementInfo) -> Option<usize> {
+    let mut at = e.parent?;
+    let mut i = elements.iter().position(|x| std::ptr::eq(x, e))?;
+    while let Some(up) = elements[at].parent {
+        i = at;
+        at = up;
+    }
+    Some(i)
+}
+
+/// The index of the deepest element under `(x, y)` in the topmost layer drawn there. Layers are
+/// the root's children in paint order: the window's content first, then sheets, dialogs, the
+/// lightbox and popovers over it. Depth alone would let the content under a modal win, as its
+/// elements sit deeper than the modal's.
+pub fn under(elements: &[ElementInfo], x: f32, y: f32) -> Option<usize> {
+    let hits: Vec<usize> = elements.iter().enumerate().filter(|(_, e)| shown(e) && contains(e.visible, x, y)).map(|(i, _)| i).collect();
+    let top = hits.iter().filter_map(|&i| layer_of(elements, &elements[i])).max()?;
+    hits.into_iter().filter(|&i| layer_of(elements, &elements[i]) == Some(top)).max_by_key(|&i| (depth(&elements[i]), i))
+}
+
+/// Whether `e` is in a layer over the window's content (the root's first child).
+fn in_modal(elements: &[ElementInfo], e: &ElementInfo) -> bool {
+    let first = elements.iter().position(|x| x.parent.is_some_and(|p| elements[p].path == "kit-root") && shown(x));
+    layer_of(elements, e).is_some_and(|l| Some(l) != first)
+}
+
 fn depth(e: &ElementInfo) -> usize {
     e.path.matches('/').count()
 }
@@ -412,7 +439,7 @@ fn known_ids(s: &App) -> (Vec<String>, Vec<String>) {
 /// ancestor with an interactive role or a key of the app's. A text inside a huge keyed block
 /// (a paragraph of a long reply) still picks the block, with the paragraph's words in `text`.
 pub fn pick(elements: &[ElementInfo], x: f32, y: f32, agents: &[String], threads: &[String]) -> Option<Target> {
-    let deepest = elements.iter().enumerate().filter(|(_, e)| shown(e) && contains(e.visible, x, y)).max_by_key(|(i, e)| (depth(e), *i))?.0;
+    let deepest = under(elements, x, y)?;
     let mut at = Some(deepest);
     let mut chosen = None;
     while let Some(i) = at {
@@ -425,7 +452,16 @@ pub fn pick(elements: &[ElementInfo], x: f32, y: f32, agents: &[String], threads
         at = e.parent;
     }
     let e = &elements[chosen.unwrap_or(deepest)];
-    let chain = chain_of(&e.path);
+    let mut chain = chain_of(&e.path);
+    if in_modal(elements, e) {
+        // Name the surface: `modal › dialog › dialog-d1-layer › …`.
+        let area = area_of(&e.path);
+        let mut head = vec!["modal".to_string()];
+        if area != "window" {
+            head.push(area);
+        }
+        chain.splice(0..0, head);
+    }
     let mut text = text_in(elements, e);
     let under = &elements[deepest];
     if chosen != Some(deepest)
@@ -1151,7 +1187,7 @@ impl App {
 
 /// The path of the innermost scroll viewport under `(x, y)` (our own layer aside).
 pub fn scroller_at(elements: &[ElementInfo], x: f32, y: f32) -> Option<String> {
-    let deepest = elements.iter().enumerate().filter(|(_, e)| shown(e) && contains(e.visible, x, y)).max_by_key(|(i, e)| (depth(e), *i))?.0;
+    let deepest = under(elements, x, y)?;
     let mut at = Some(deepest);
     while let Some(i) = at {
         let e = &elements[i];
@@ -1268,15 +1304,28 @@ pub fn toolbar_button(s: &App, k: &Kit) -> El {
         .key("toolbar-annotate")
 }
 
+/// One of the app's `rune_kit::Dialog` sheets, or the lightbox's `Preview`, is up: an `El::modal`
+/// that makes everything else inert, our own layer too unless it is a modal over it.
+pub fn modal_open(s: &App) -> bool {
+    !s.dispatch.dialogs.is_empty()
+        || s.need.as_ref().is_some_and(|p| !p.quiet)
+        || s.tasks.sheet.is_some()
+        || s.cancel_plan.is_some()
+        || s.archive.is_some()
+        || s.viewing.is_some()
+}
+
 /// The mode's layer, pushed over everything else (`view.rs`).
-pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, layer: &mut Vec<El>) {
+pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, out: &mut Vec<El>) {
     let m = &s.markup;
     if !m.on {
         if let Some(n) = &m.sent_note {
-            layer.push(toast(k, n));
+            out.push(toast(k, n));
         }
         return;
     }
+    let mut items = Vec::new();
+    let layer = &mut items;
     let capturing = m.capture.is_some();
     let picking = m.picking && !m.passthrough && !capturing;
     let red = accent(k);
@@ -1306,7 +1355,7 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, layer: &mut Vec<El>) {
     if picking {
         if let Some(h) = &m.hover {
             layer.push(outline(format!("{PREFIX}hover"), h.rect, k.c.text_accent, k.c.text_accent.alpha(0.10)));
-            layer.push(hover_label(k, h));
+            layer.push(hover_label(k, h, s.lightbox.window));
         }
         if let Some((a, b)) = m.drag {
             layer.push(outline(format!("{PREFIX}drag"), rect_of(a, b), k.c.text_accent, k.c.text_accent.alpha(0.10)));
@@ -1326,20 +1375,30 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, layer: &mut Vec<El>) {
         }
         layer.push(bar(s, k));
     }
+    // While it takes the pointer or a note, the mode is the window's topmost modal: an open
+    // dialog, sheet or lightbox (`El::modal`) would otherwise make our catcher and note box inert,
+    // and Esc would dismiss it rather than step back here. Rune traps input in the last modal
+    // mounted, and ours is pushed last (`view.rs`).
+    if (m.catching() || m.editing.is_some()) && modal_open(s) {
+        out.push(el().key(format!("{PREFIX}layer")).absolute(0.0, 0.0).w_full().h_full().children(items).on_key(note_key).modal_trap());
+    } else {
+        out.extend(items);
+    }
 }
 
-fn hover_label(k: &Kit, h: &Target) -> El {
+fn hover_label(k: &Kit, h: &Target, window: [f32; 2]) -> El {
     let label = if h.text.is_empty() { h.kind.clone() } else { format!("{} · {}", h.kind, cut(&h.text, 48)) };
     let y = if h.rect[1] >= 22.0 { h.rect[1] - 22.0 } else { h.rect[1] + h.rect[3] + 4.0 };
     row()
         .key(format!("{PREFIX}hover-label"))
         .absolute(h.rect[0].max(4.0), y)
-        .max_w(420.0)
+        // Kept inside the window: a pick near its right edge truncates the label.
+        .max_w(if window[0] > 0.0 { (window[0] - h.rect[0].max(4.0) - 4.0).clamp(80.0, 420.0) } else { 420.0 })
         .px(6.0)
         .py(2.0)
         .radius(4.0)
         .fill(k.c.text_accent)
-        .child(text(label).font(k.ty.small).color(rune::oklch(0.99, 0.0, 0.0)).truncate())
+        .child(text(label).font(k.ty.small).color(rune::oklch(0.99, 0.0, 0.0)).truncate().min_w(0.0).shrink())
         .inert()
 }
 

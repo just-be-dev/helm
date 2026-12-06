@@ -2218,6 +2218,26 @@ pub fn markup(s: &mut App) {
     ];
 }
 
+/// Annotating over a modal: Dispatch's dialog open, the pointer on one of its options (the
+/// outline and its label over the dialog, the path naming the modal). The rect is the option's
+/// at the snapshot size (1180×760).
+pub fn markup_dialog(s: &mut App) {
+    dialog(s);
+    use crate::markup::Target;
+    let m = &mut s.markup;
+    m.on = true;
+    m.picking = true;
+    m.hover = Some(Target {
+        kind: "button".into(),
+        text: "Docs".into(),
+        key: Some("dialog-option-1".into()),
+        area: "dialog".into(),
+        chain: ["modal", "dialog", "dialog-d1-layer", "dialog-d1-dialog", "dialog-option-1"].map(String::from).to_vec(),
+        rect: [396.0, 385.0, 388.0, 24.0],
+        ..Default::default()
+    });
+}
+
 /// [`markup`] after Esc: the app in use, the three annotations kept in the bar's draft.
 pub fn markup_idle(s: &mut App) {
     markup(s);
