@@ -1315,7 +1315,7 @@ pub fn modal_open(s: &App) -> bool {
         || s.viewing.is_some()
 }
 
-/// The mode's layer, pushed over everything else (`view.rs`).
+/// The mode's layer, pushed over everything else (`view/mod.rs`).
 pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, out: &mut Vec<El>) {
     let m = &s.markup;
     if !m.on {
@@ -1378,7 +1378,7 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, out: &mut Vec<El>) {
     // While it takes the pointer or a note, the mode is the window's topmost modal: an open
     // dialog, sheet or lightbox (`El::modal`) would otherwise make our catcher and note box inert,
     // and Esc would dismiss it rather than step back here. Rune traps input in the last modal
-    // mounted, and ours is pushed last (`view.rs`).
+    // mounted, and ours is pushed last (`view/mod.rs`).
     if (m.catching() || m.editing.is_some()) && modal_open(s) {
         out.push(el().key(format!("{PREFIX}layer")).absolute(0.0, 0.0).w_full().h_full().children(items).on_key(note_key).modal_trap());
     } else {

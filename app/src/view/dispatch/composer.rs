@@ -1,0 +1,200 @@
+//! Dispatch pane: the composer, its attachment chips and the @mention popup.
+
+use crate::attach;
+use crate::mention::{Address, RowKind};
+use crate::state::{App, View};
+use crate::ui::{self};
+use crate::view::PLUS;
+use crate::view::dot;
+use rune::{Align, El, Side, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, TextArea, glyphs};
+
+pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
+    let disabled = !s.connected();
+    let field = TextArea::new(&s.draft)
+        .label("Message")
+        .placeholder(placeholder.to_string())
+        .plain()
+        .width(None)
+        .auto_grow(1, 8)
+        .scroll_bar(true)
+        .disabled(disabled)
+        .on_edit(|s: &mut App| &mut s.draft)
+        .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
+        .on_key(|s: &mut App, ev, _| s.mention_key(ev))
+        .on_input_paste(|s: &mut App, content, _| s.paste(content))
+        .build(k)
+        .key("composer-field");
+    let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
+    if let Some(err) = &s.attachments.error {
+        actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).grow(1.0).shrink());
+    } else if let Some(err) = &s.dispatch_error {
+        actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).grow(1.0).shrink());
+        if s.connected() && s.dispatch.status != "ready" {
+            actions = actions.child(
+                Button::new("Retry")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.retry_dispatch())
+                    .build(k)
+                    .key("retry"),
+            );
+        }
+    } else if let Some(n) = s.notice.as_ref().filter(|n| n.is_error()) {
+        // A failure stays until dismissed (`notice.rs`).
+        actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
+        actions = actions.child(el().grow(1.0));
+    } else if let Some(address) = s.mention_address() {
+        // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates an agent.
+        let (hint, color) = match address {
+            Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
+            Address::Create(name) => (format!("creates agent “{name}”"), k.c.warning.icon),
+            Address::Archived(name) => (format!("@{name} is archived: /agent unarchive it first"), k.c.danger.icon),
+            Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
+            Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
+        };
+        actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
+    } else if let Some(n) = &s.notice {
+        // "Sent to Board.": a few seconds, then the usual hint again (`notice.rs`).
+        actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
+        actions = actions.child(el().grow(1.0));
+    } else {
+        let hint = match &s.view {
+            View::Agent(id) => format!("sends /to {id}"),
+            View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
+            View::AgentSettings(id) => format!("sends /to {id}"),
+            View::Settings | View::Costs => String::new(),
+        };
+        actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
+    }
+    if s.dispatch.busy && s.view == View::Dispatch {
+        actions = actions.child(
+            Button::new("Stop")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut App| s.abort())
+                .build(k)
+                .key("composer-stop"),
+        );
+    }
+    let empty = s.draft.text.trim().is_empty() && s.attachments.is_empty();
+    actions = actions.child(
+        Button::new(if s.sending { "Sending…" } else { "Send" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(empty || disabled || s.sending)
+            .on_press_tx(|s: &mut App, tx| s.submit(tx))
+            .build(k)
+            .key("composer-send"),
+    );
+    let mut boxed = col()
+        .key("composer")
+        .role("group")
+        .label("Composer")
+        .w_full()
+        .max_w(820.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, if s.drop_over { k.c.border_focus } else { k.c.border_base })
+        .radius(k.radius.lg);
+    if let Some(chips) = attachment_chips(s, k) {
+        boxed = boxed.child(chips);
+    }
+    boxed = boxed.child(field).child(actions);
+    // Drop image files anywhere on the composer (Finder, a browser, a screenshot thumbnail).
+    col()
+        .key("composer-drop")
+        .w_full()
+        .items_center()
+        .px(20.0)
+        .pb(16.0)
+        .pt(8.0)
+        .child(boxed)
+        .on_drop_files(|s: &mut App, files, _| s.attach_files(files))
+        .accepts_extensions(attach::EXTENSIONS)
+        .on_drop_hover(|s: &mut App, over, _| s.drop_over = over)
+}
+
+/// The images waiting in the composer: thumbnails above the field, each with a remove button.
+fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
+    if s.attachments.is_empty() {
+        return None;
+    }
+    let mut r = row().key("composer-attachments").role("list").label("Attached images").w_full().gap(8.0).px(10.0).pt(10.0).flex_wrap();
+    for a in &s.attachments.items {
+        let key = a.key;
+        let what = attach::describe(Some(&a.name), a.pixel_size());
+        let thumb = el()
+            .key(format!("attachment-{key}-thumb"))
+            .size(attach::THUMB, attach::THUMB)
+            .radius(8.0)
+            .fill(k.c.surface_weak)
+            .border(1.0, k.c.border_weak)
+            .pixels_fit(&a.thumb, rune::SurfaceFit::Fill)
+            .role("button")
+            .label(format!("Open image {what}"))
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .help(format!("{what} · {} · {}", attach::size_label(a.bytes.len()), crate::lightbox::ENLARGE))
+            .on_press(move |s: &mut App| s.view_attachment(key));
+        let remove = IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(format!("Remove {}", a.name))
+            .help("Remove")
+            .on_press(move |s: &mut App| s.remove_attachment(key))
+            .build(k)
+            .key(format!("attachment-{key}-remove"));
+        let chip = row()
+            .key(format!("attachment-{key}"))
+            .role("listitem")
+            .max_w(240.0)
+            .shrink()
+            .gap(6.0)
+            .padding(4.0)
+            .pr(2.0)
+            .radius(10.0)
+            .center_y()
+            .fill(k.c.surface_weak)
+            .border(1.0, k.c.border_weak)
+            .child(thumb)
+            .child(
+                col()
+                    .gap(2.0)
+                    .w(120.0)
+                    .shrink()
+                    .child(ui::line(text(a.name.clone()).font(k.ty.small_medium).color(k.c.text_base)))
+                    .child(ui::line(text(attach::size_label(a.bytes.len())).font(k.ty.small).color(k.c.text_faint))),
+            )
+            .child(remove);
+        r = r.child(chip);
+    }
+    Some(r)
+}
+
+/// The `@` popup above the Dispatch composer (see `mention.rs`). It takes no focus: the field keeps
+/// typing, and its `on_key` moves the highlight, inserts (Tab, Enter) and closes (Esc).
+pub(in crate::view) fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    let Some((query, rows)) = s.mention() else { return };
+    let active = s.mention_highlight(&query, rows.len());
+    let items: Vec<PopupItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let item = PopupItem::new(i.to_string(), r.label.clone()).description(r.description.clone());
+            match r.kind {
+                RowKind::Agent { .. } => item,
+                RowKind::Create { .. } => item.leading(rune::icon(&PLUS, 14.0).color(k.c.warning.icon)),
+                RowKind::Archived { .. } => item.leading(dot(k.c.danger.icon)),
+            }
+        })
+        .collect();
+    PopupList::new("mentions", "composer")
+        .anchored("composer", Side::Top, Align::Start, 6.0)
+        .width(460.0)
+        .items(items)
+        .active(Some(active))
+        .label("Agents")
+        .on_active(|s: &mut App, i| s.hover_mention(i))
+        .on_choose(|s: &mut App, id, _| s.choose_mention(id.parse().unwrap_or(0)))
+        .build(k, layer);
+}

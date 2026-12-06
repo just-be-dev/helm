@@ -41,7 +41,7 @@ it again).
 
 **What changed outside `feed.rs`:** the app mirrors `inReplyTo` on `helm-reply` details (already on
 the wire, `#[serde(default)]`); `needs::Panel` has a `quiet` flag (answer sent from the strip, no
-dialog); `reload::Restore` has `transcript`; a few `view.rs` helpers became `pub(crate)`. No helmd
+dialog); `reload::Restore` has `transcript`; a few `view/` helpers became `pub(crate)`. No helmd
 or protocol change. The prototype (`feed_proto.rs`, scenes `feed-a`/`feed-b`) is gone; its
 mockups below are kept as design history.
 

@@ -2168,7 +2168,19 @@ mod tests {
     #[test]
     fn no_glyph_the_font_lacks() {
         // The image count was an emoji (U+1F5BC) the app's font has no glyph for.
-        for src in [include_str!("feed.rs"), include_str!("view.rs")] {
+        let mut sources = vec![include_str!("feed.rs").to_string()];
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    sources.push(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        for src in &sources {
             assert!(!src.chars().any(|c| c as u32 > 0xFFFF || c == '\u{FFFD}'), "an astral-plane character (emoji)");
         }
         let d = RoutedDetails { agent_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };

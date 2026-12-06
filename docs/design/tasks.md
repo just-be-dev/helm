@@ -44,7 +44,7 @@ Paths below are relative to the repo.
   items carry an optional `threadId` (`model.ts:214`). The agent writes all of it with
   `digest_set`, except `deployments`, which helmd owns. The system prompt asks for "one line per
   active piece of work, with its thread id" (`src/extension/agent/prompt.ts:70-77`). The app
-  shows it in `agent_pane` (`app/src/view.rs:1478`, "In progress" at `:1537`), above a flat
+  shows it in `agent_pane` (`app/src/view/agent.rs`), above a flat
   "Threads" list built from `agent.get`'s `workThreads` (`app/src/protocol.rs:425`).
 - **Resumes happen by hand.** helm-24 ("Highlights + comments") broke during a restart, so the
   agent started helm-27 "(resume)", with a brief that explains which branch to start from. To

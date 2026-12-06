@@ -1,0 +1,217 @@
+//! The window: rune-kit's shell (sidebar, main pane, inspector) in the OpenCode theme.
+//!
+//! - Sidebar: Dispatch, then each agent (state, headline, needs-you count); helmd's state below.
+//! - Main: the Dispatch transcript and composer, or an agent's digest and threads.
+//! - Inspector: a thread's transcript.
+
+use crate::state::{App, View};
+use crate::view::agent::agent_pane;
+use crate::view::dialogs::dialog_sheet;
+use crate::view::dispatch::dispatch_pane;
+use crate::view::dispatch::mention_popup;
+use crate::view::dispatch::need_sheet;
+use crate::view::inspector::inspector;
+use crate::view::sidebar::sidebar;
+use rune::{Color, Cx, El, Icon, col, el};
+use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+
+mod agent;
+mod dialogs;
+mod dispatch;
+mod inspector;
+mod sidebar;
+mod text;
+
+pub(crate) use dispatch::{
+    activity_strip, command_frame, composer, empty_dispatch, level_color, lifecycle_mark, needs_card, reply_tag, route_label, state_mark,
+    stream_view, working,
+};
+pub(crate) use sidebar::avatar;
+pub(crate) use text::one_line;
+
+static CHAT: Icon = Icon {
+    name: "helm-chat",
+    view: 16.0,
+    body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11H4.5C3.67 11 3 10.33 3 9.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+static WHEEL: Icon = Icon {
+    name: "helm-wheel",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="4.5" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
+static PLUS: Icon = Icon {
+    name: "helm-plus",
+    view: 16.0,
+    body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
+static STOP: Icon = Icon { name: "helm-stop", view: 16.0, body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/>"# };
+
+static TOOLS: Icon = Icon {
+    name: "helm-tools",
+    view: 16.0,
+    body: r#"<path d="M4 4H12M4 8H12M4 12H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
+};
+
+/// The app icon on Apple's 1024-point grid: an 824-point rounded square, the wheel in it.
+pub fn icon_view() -> El {
+    let top = rune::oklch(0.42, 0.09, 230.0);
+    let bottom = rune::oklch(0.24, 0.06, 250.0);
+    let tile = col()
+        .key("icon-tile")
+        .size(824.0, 824.0)
+        .radius(185.0)
+        .gradient(top, bottom)
+        .shadow(12.0, 28.0, rune::oklcha(0.0, 0.0, 0.0, 0.35))
+        .center()
+        .child(rune::icon(&WHEEL, 600.0).color(rune::oklch(0.97, 0.02, 85.0)));
+    col().key("icon").w_full().h_full().center().child(tile)
+}
+
+pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    if s.icon_only {
+        return icon_view();
+    }
+    let k = rune_theme_opencode::kit(cx.system_dark());
+    let mut layer = Vec::new();
+    let main = match &s.view {
+        View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
+        View::Dispatch => crate::feed::pane(s, k),
+        View::Agent(id) => agent_pane(s, k, id),
+        View::AgentSettings(id) => crate::agent_settings::pane(s, k, id, &mut layer),
+        View::Settings => crate::settings::settings_pane(s, k),
+        View::Costs => crate::costs::costs_pane(s, k),
+    };
+    let title = match &s.view {
+        View::Dispatch => "Dispatch".to_string(),
+        View::Agent(id) => agent_name(s, id),
+        View::AgentSettings(id) => agent_name(s, id),
+        View::Settings => "Settings".to_string(),
+        View::Costs => "Costs".to_string(),
+    };
+    let mut toolbar = Toolbar::new().title(title);
+    if s.view == View::Dispatch {
+        if s.dispatch.busy {
+            toolbar = toolbar.trailing(
+                IconButton::new(&STOP)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label("Stop the Dispatch model")
+                    .help("Stop")
+                    .on_press(|s: &mut App| s.abort())
+                    .build(k)
+                    .key("toolbar-stop"),
+            );
+        }
+        let to_feed = s.feed.transcript;
+        toolbar = toolbar
+            .trailing(
+                Button::new(if to_feed { "Feed" } else { "Transcript" })
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .help(if to_feed { "Show Dispatch as a feed" } else { "Show Dispatch as the full chat transcript" })
+                    .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
+                    .build(k)
+                    .key("toolbar-view"),
+            )
+            .trailing(
+                IconButton::new(&TOOLS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .expanded(s.show_tools)
+                    .label(if s.show_tools { "Hide tool output" } else { "Show tool output" })
+                    .help(if s.show_tools { "Hide tool output" } else { "Show tool output" })
+                    .on_press(|s: &mut App| s.show_tools = !s.show_tools)
+                    .build(k)
+                    .key("toolbar-tools"),
+            );
+    }
+    // Annotate UI, in every view's toolbar (`markup.rs`).
+    toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));
+    mention_popup(s, k, &mut layer);
+    crate::peek::layer(s, k, &mut layer);
+    crate::lightbox::layer(s, k, cx, &mut layer);
+    layer.extend(crate::annotate::floating(s, k, cx));
+    for dialog in s.dispatch.dialogs.iter().take(1) {
+        dialog_sheet(s, k, dialog, &mut layer);
+    }
+    if s.dispatch.dialogs.is_empty() {
+        need_sheet(s, k, &mut layer);
+    }
+    if s.dispatch.dialogs.is_empty() && s.need.as_ref().is_none_or(|p| p.quiet) {
+        crate::tasks::sheet(s, k, &mut layer);
+    }
+    // "Cancel plan"'s confirmation, over the needs-you panel it may come from (`decide.rs`).
+    if s.dispatch.dialogs.is_empty() {
+        crate::decide::cancel_sheet(s, k, &mut layer);
+    }
+    // "Archive agent?" (`archive.rs`).
+    if s.dispatch.dialogs.is_empty() {
+        crate::archive::sheet(s, k, &mut layer);
+    }
+    // Annotating the UI: over everything else (`markup.rs`).
+    crate::markup::layer(s, k, cx, &mut layer);
+    // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
+    if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
+        return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
+    // A narrow window gives an open thread the whole width instead of squeezing three panes.
+    if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
+        return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
+    let shell = SplitView::new(main)
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
+        .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k, cx))
+        .toolbar(toolbar)
+        .titlebar_inset(cx.titlebar_inset())
+        .frame_inset(8.0)
+        .toolbar_in_panel()
+        .sidebar_padding(18.0, 10.0)
+        .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
+        .reduced_motion(cx.is_reduced_motion())
+        .build(k);
+    rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
+        crate::lightbox::measured(s, r);
+        if (s.win_w - r[2]).abs() > 0.5 {
+            s.win_w = r[2];
+        }
+    })
+}
+
+/// Below this window width an open thread replaces the other panes.
+pub(crate) const NARROW: f32 = 760.0;
+
+fn agent_name(s: &App, id: &str) -> String {
+    s.status
+        .as_ref()
+        .and_then(|st| st.agents.iter().find(|c| c.agent_id == id))
+        .map(|c| c.name.clone())
+        .or_else(|| s.agents.get(id).map(|c| c.agent.name.clone()))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn state_color(k: &Kit, state: &str) -> Color {
+    match state {
+        "running" => k.c.text_accent,
+        "needs_input" | "interrupted" => k.c.warning.icon,
+        "paused" => k.c.text_muted,
+        "error" => k.c.danger.icon,
+        "idle" => k.c.success.icon,
+        _ => k.c.text_faint,
+    }
+}
+
+pub fn dot(color: Color) -> El {
+    el().size(7.0, 7.0).radius(3.5).fill(color)
+}

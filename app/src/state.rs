@@ -1,5 +1,5 @@
 //! The app's state and everything that changes it: connection events, helmd events, Dispatch
-//! stream, and what the user does. The view (`view.rs`) only reads it.
+//! stream, and what the user does. The view (`view/`) only reads it.
 
 use std::collections::HashMap;
 

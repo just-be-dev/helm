@@ -76,7 +76,7 @@ starts the runner (the prebuilt one, or a custom crate named in `package.json`'s
 
 ## Scope: app only
 
-The app is the part where Effect + `effect/ui` changes the most: its Rust `state.rs` + `view.rs`
+The app is the part where Effect + `effect/ui` changes the most: its Rust `state.rs` + `view/`
 are already a hand-written Elm loop (`App` state, `Tx` callbacks, `AppHandle::update`), and TS
 lets it share types and logic (mentions, digest rules, task phases) with the extension instead
 of copying them (`mention.rs` is "the app's copy of `src/extension/dispatch/mentions.ts`").
@@ -126,8 +126,8 @@ effect-rune work upstream (the gap it waits on in brackets).
 | Helm app feature (file) | effect-rune 0.2.0 | Notes |
 | --- | --- | --- |
 | helmd JSON-RPC client, reconnect (`client.rs`) | ◐ | Done in the PoC as host functions; push events wait on [4]. |
-| Sidebar of agents, counts, filter (`view.rs`) | ✓ | `kit.list` with search; per-row badges and secondary text wait on [5]. |
-| Agent pane: headline, needs-you, in progress, done, deployments (`view.rs`, `deployments.rs`, `recent.rs`) | ✓ | The PoC renders these. Wrapping without `lines: n` waits on [6]. |
+| Sidebar of agents, counts, filter (`view/sidebar.rs`) | ✓ | `kit.list` with search; per-row badges and secondary text wait on [5]. |
+| Agent pane: headline, needs-you, in progress, done, deployments (`view/agent.rs`, `deployments.rs`, `recent.rs`) | ✓ | The PoC renders these. Wrapping without `lines: n` waits on [6]. |
 | Needs-you answers: options, free text (`needs.rs`) | ✓ | buttons + `kit.textField`. |
 | Dispatch feed: streaming entries, virtual list, stick-to-bottom (`feed.rs`) | ◐ | `virtualList` + `scroll`/`stickBottom` exist; items are markdown [1]. |
 | Markdown everywhere (messages, digests, artifacts; links) (`links.rs`, `thread.rs`) | ✗ [1] | Biggest single gap. |
@@ -135,7 +135,7 @@ effect-rune work upstream (the gap it waits on in brackets).
 | Composer: multi-line editor, `@` mentions popup, paste images (`feed.rs`, `mention.rs`, `attach.rs`) | ✗ [2] | `kit.textField` is single-line. |
 | Artifact highlights + comments, find in document (`annotate.rs`, `find.rs`) | ✗ [7] | Text-range selection events and highlight ranges. |
 | Menus with shortcuts (⌘R, ⇧⌘F, ⌘F, ⌥⌘M) (`main.rs`) | ✗ [3] | No `MenuItem`/key handling in the protocol. |
-| Sheets/modals, inspector pane, fullscreen document (`view.rs`, `tasks.rs`, `fullscreen.rs`) | ✗ [5] | The rune-kit shell and sheets. |
+| Sheets/modals, inspector pane, fullscreen document (`view/`, `tasks.rs`, `fullscreen.rs`) | ✗ [5] | The rune-kit shell and sheets. |
 | Tables, segmented controls, charts (`costs.rs`, `agent_settings.rs`) | ◐ [5] | Rows/cols today; `segmented`, `select` upstream. |
 | Hover help, tooltips | ✓ | `help` style. |
 | Run button: write script, open terminal (`run.rs`, `command.rs`) | ✓ | `RuneShell`/`RuneFiles`, or a host function. |

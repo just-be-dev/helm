@@ -351,7 +351,7 @@ options:
 ### Other Run buttons
 
 The app opens the terminal in two other places: Run on a shell block in a message
-(`view.rs` → `state.run_command` → `run::open_in_terminal`), and a profile's subscription login
+(`view/` → `state.run_command` → `run::open_in_terminal`), and a profile's subscription login
 (`profiles.rs`, `pi auth login` through `run::open_script`). Neither is a proposal, so there is
 no `resultDir` or agent note. Phase 2 reuses the same terminal view for them:
 

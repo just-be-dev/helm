@@ -2135,6 +2135,14 @@ A native desktop window for Helm, written in Rust with [Rune](https://github.com
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
+**The window's code (`app/src/view/`).** `mod.rs` is the root layout (toolbar, split view, sheets, the
+icon scene). `sidebar.rs`, `agent.rs` (the agent pane), `inspector.rs` and `dialogs.rs` draw one
+region each; `text.rs` holds the one-line and money helpers. The Dispatch pane is `dispatch/`:
+`mod.rs` (the pane), `running.rs` (activity strip), `needs_strip.rs` (pinned needs-you and its
+sheet), `transcript.rs` (feed items), `needs_card.rs` (needs-you cards, answer markers),
+`notices.rs` (notices, live stream) and `composer.rs` (input, chips, @mention popup). The Dispatch
+feed's own grouping lives in `feed.rs`.
+
 **Routing lives in helmd.** The app is a thin client: it sends what you type with `dispatch.send`
 and never decides where a message goes. helmd's *Dispatch host* runs Dispatch itself as one more
 supervised Pi child (`pi --mode rpc --session <file>` in `$HELM_HOME/dispatch`, `HELM_ROLE=dispatch`,
