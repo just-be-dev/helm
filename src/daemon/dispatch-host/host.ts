@@ -36,6 +36,7 @@ import {
 import { ensureDir } from "../../store/fs.ts";
 import type { DaemonContext } from "../context.ts";
 import { errorMessage, withTimeout } from "../supervisor/util.ts";
+import { dispatchPiInput, leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { readDispatchTranscript } from "./transcript.ts";
 import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
 import { joinReplyMarker } from "../../protocol/reply-to.ts";
@@ -221,7 +222,11 @@ export class DispatchHost {
 		const model = fresh || last.model !== modelName ? parseModelRef(modelName) : undefined;
 		const passThinking = thinking && (fresh || last.thinking !== thinking) ? (thinking as ThinkingLevel) : undefined;
 
+		// The Helm-wide MCP servers (config.json `pi.mcp`) over Pi's own directory.
+		const piDir = piChildEnv(paths, dispatchPiInput(config.pi.mcp));
+		for (const warning of piDir.warnings) this.ctx.log.warn(`Dispatch host: MCP servers: ${warning}`);
 		const env: Record<string, string> = {
+			...piDir.env,
 			...cacheRetentionEnv(config, "dispatch"),
 			[ENV.role]: "dispatch",
 			[ENV.home]: paths.home,
@@ -245,6 +250,10 @@ export class DispatchHost {
 			dialogHandler: (request) => this.askDialog(request),
 		});
 		this.child = child;
+		const release = leasePiDir(piDir.dir);
+		child.on((event) => {
+			if (event.type === "exit") release();
+		});
 		this.childOff = child.on((event) => {
 			try {
 				this.onChildEvent(child, event);

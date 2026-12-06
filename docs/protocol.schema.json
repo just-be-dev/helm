@@ -545,6 +545,60 @@
 			],
 			"additionalProperties": true
 		},
+		"McpExposure": {
+			"type": "string",
+			"enum": [
+				"direct",
+				"codemode",
+				"deferred",
+				"hidden"
+			]
+		},
+		"PiMcpConfig": {
+			"type": "object",
+			"properties": {
+				"inherit": {
+					"type": "boolean"
+				},
+				"only": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"add": {
+					"type": "object"
+				},
+				"disable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"enable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"exposure": {
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/McpExposure"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"AgentPiConfig": {
+			"type": "object",
+			"properties": {
+				"mcp": {
+					"$ref": "#/$defs/PiMcpConfig"
+				}
+			},
+			"additionalProperties": true
+		},
 		"AgentState": {
 			"type": "string",
 			"enum": [
@@ -599,6 +653,9 @@
 				},
 				"profileChoice": {
 					"$ref": "#/$defs/ProfileChoice"
+				},
+				"pi": {
+					"$ref": "#/$defs/AgentPiConfig"
 				},
 				"threadId": {
 					"type": "string"
@@ -1474,6 +1531,9 @@
 								"type": "string"
 							}
 						},
+						"mcp": {
+							"$ref": "#/$defs/PiMcpConfig"
+						},
 						"cacheRetention": {
 							"type": "object",
 							"properties": {
@@ -1502,6 +1562,7 @@
 						"threadArgs",
 						"threadExcludeTools",
 						"threadExcludeSkills",
+						"mcp",
 						"cacheRetention"
 					],
 					"additionalProperties": true
@@ -2177,6 +2238,156 @@
 			"required": [
 				"agent",
 				"changed"
+			],
+			"additionalProperties": true
+		},
+		"AgentMcpParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"reset": {
+					"type": "boolean"
+				},
+				"only": {
+					"anyOf": [
+						{
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"disable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"enable": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"inherit": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
+		"McpSource": {
+			"type": "string",
+			"enum": [
+				"user",
+				"helm",
+				"agent"
+			]
+		},
+		"McpAgentSetting": {
+			"type": "string",
+			"enum": [
+				"inherit",
+				"on",
+				"off"
+			]
+		},
+		"EffectiveMcpServer": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"transport": {
+					"type": "string"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"exposure": {
+					"type": "string"
+				},
+				"from": {
+					"$ref": "#/$defs/McpSource"
+				},
+				"changedBy": {
+					"$ref": "#/$defs/McpSource"
+				},
+				"agent": {
+					"$ref": "#/$defs/McpAgentSetting"
+				}
+			},
+			"required": [
+				"name",
+				"transport",
+				"enabled",
+				"from",
+				"agent"
+			],
+			"additionalProperties": true
+		},
+		"AgentMcpResult": {
+			"type": "object",
+			"properties": {
+				"agent": {
+					"$ref": "#/$defs/Agent"
+				},
+				"servers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/EffectiveMcpServer"
+					}
+				},
+				"baseDir": {
+					"type": "string"
+				},
+				"agentDir": {
+					"type": "string"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"agent",
+				"servers",
+				"baseDir",
+				"warnings"
+			],
+			"additionalProperties": true
+		},
+		"PiEnvParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"PiEnvResult": {
+			"type": "object",
+			"properties": {
+				"env": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"env"
 			],
 			"additionalProperties": true
 		},
@@ -9691,6 +9902,38 @@
 					],
 					"additionalProperties": true
 				},
+				"agent.mcp": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/AgentMcpParams"
+						},
+						"result": {
+							"$ref": "#/$defs/AgentMcpResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"pi.env": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/PiEnvParams"
+						},
+						"result": {
+							"$ref": "#/$defs/PiEnvResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"agent.archive": {
 					"type": "object",
 					"properties": {
@@ -11318,6 +11561,8 @@
 				"agent.get",
 				"agent.update",
 				"agent.rename",
+				"agent.mcp",
+				"pi.env",
 				"agent.archive",
 				"agent.unarchive",
 				"agent.delete",
@@ -13364,6 +13609,9 @@
 							"items": {
 								"type": "string"
 							}
+						},
+						"mcp": {
+							"$ref": "#/$defs/PiMcpConfig"
 						},
 						"cacheRetention": {
 							"type": "object",

@@ -132,6 +132,7 @@ import {
 	TranscriptItem,
 } from "./model.ts";
 import { NetworkStatus } from "./network.ts";
+import { EffectiveMcpServer } from "./pi-mcp.ts";
 import {
 	ProfileChoiceBy,
 	ProfileCreateParams,
@@ -490,6 +491,53 @@ export const AgentUpdateResult = MutableStruct({
 	projectDirCreated: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "AgentUpdateResult" });
 export interface AgentUpdateResult extends Schema.Schema.Type<typeof AgentUpdateResult> {}
+
+/**
+ * An agent's MCP servers (docs/guide.md "MCP servers per agent"): change its `pi.mcp` (user only;
+ * no change fields reads it) and return the merged list its Pi children get: the user's
+ * `mcp.json`, then config.json's Helm-wide `pi.mcp`, then the agent's own. Changes apply to each of
+ * its threads from its next run (they restart). Publishes `agent.changed` (`updated`) on a change.
+ */
+export const AgentMcpParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	/** Drop the agent's whole `pi.mcp` first (back to the Helm-wide servers). */
+	reset: Schema.optionalKey(Schema.Boolean),
+	/** Keep only these servers on (array), or drop the `only` list (null). */
+	only: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+	/** Turn these off for the agent. */
+	disable: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Turn these on for the agent (also when the user or Helm-wide config turned them off). */
+	enable: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Drop the agent's own setting for these (back to inherited). */
+	inherit: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "AgentMcpParams" });
+export interface AgentMcpParams extends Schema.Schema.Type<typeof AgentMcpParams> {}
+export const AgentMcpResult = MutableStruct({
+	agent: Agent,
+	/** The merged list, in the order Pi sees it. */
+	servers: Schema.mutable(Schema.Array(EffectiveMcpServer)),
+	/** The Pi agent directory the layers start from (the profile's, or `~/.pi/agent`). */
+	baseDir: Schema.String,
+	/** The generated agent directory its children get; absent when no layer changes anything. */
+	agentDir: Schema.optionalKey(Schema.String),
+	/** Names a layer refers to that do not exist, an unreadable mcp.json, and the like. */
+	warnings: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "AgentMcpResult" });
+export interface AgentMcpResult extends Schema.Schema.Type<typeof AgentMcpResult> {}
+
+/**
+ * The environment a Pi that the CLI starts itself needs (cli only): `PI_CODING_AGENT_DIR` of the
+ * generated agent directory for the agent (its profile and MCP servers), or, without `agentId`,
+ * for Dispatch (the Helm-wide MCP servers). Empty when Pi's own directory serves.
+ */
+export const PiEnvParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "PiEnvParams" });
+export interface PiEnvParams extends Schema.Schema.Type<typeof PiEnvParams> {}
+export const PiEnvResult = MutableStruct({
+	env: Schema.Record(Schema.String, Schema.mutableKey(Schema.String)),
+}).annotate({ identifier: "PiEnvResult" });
+export interface PiEnvResult extends Schema.Schema.Type<typeof PiEnvResult> {}
 
 /**
  * Rename an agent (user only): a new display name, and optionally a new alias. The id stays, so
@@ -1311,6 +1359,14 @@ export const HelmMethods = Schema.Struct({
 		params: AgentRenameParams,
 		result: AgentRenameResult,
 	}),
+	"agent.mcp": Schema.Struct({
+		params: AgentMcpParams,
+		result: AgentMcpResult,
+	}),
+	"pi.env": Schema.Struct({
+		params: PiEnvParams,
+		result: PiEnvResult,
+	}),
 	"agent.archive": Schema.Struct({
 		params: AgentArchiveParams,
 		result: AgentArchiveResult,
@@ -1746,6 +1802,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// A thread may read only its own agent (the handler scopes it); the thread module reads it each run.
 	"agent.get": ALL,
 	"agent.update": USER,
+	// The user changes an agent's MCP servers, never the agent itself (self-escalation).
+	"agent.mcp": USER,
+	"pi.env": ["cli"],
 	"agent.rename": USER,
 	"agent.archive": USER,
 	"agent.unarchive": USER,

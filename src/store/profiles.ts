@@ -151,9 +151,19 @@ function ownEntry(name: string): boolean {
  */
 export function prepareProfileAgentDir(dir: string, sharedDir: string): void {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	linkSharedEntries(dir, sharedDir, ownEntry);
+}
+
+/**
+ * Link every entry of `sharedDir` into `dir` except those `skip` names. Existing real files and
+ * directories are left alone (Pi may have created them); links that point elsewhere or at nothing
+ * are replaced or removed. Idempotent. Also used for the generated agent directories
+ * (`src/store/pi-dirs.ts`).
+ */
+export function linkSharedEntries(dir: string, sharedDir: string, skip: (name: string) => boolean): void {
 	const shared = existsSync(sharedDir) ? readdirSync(sharedDir) : [];
 	for (const name of shared) {
-		if (ownEntry(name)) continue;
+		if (skip(name)) continue;
 		const link = join(dir, name);
 		const target = join(sharedDir, name);
 		let stat: ReturnType<typeof lstatSync> | undefined;

@@ -9,6 +9,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { ImageRef } from "./attachments.ts";
+import { AgentPiConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
@@ -216,6 +217,12 @@ export const Agent = MutableStruct({
 	profile: Schema.optionalKey(Schema.String),
 	/** How `profile` was chosen and why. */
 	profileChoice: Schema.optionalKey(ProfileChoice),
+	/**
+	 * Its own Pi config over the user's (`src/protocol/pi-mcp.ts`): MCP servers to add, turn off or
+	 * expose differently. Its threads use it too. Absent: the user's servers after the Helm-wide
+	 * `pi.mcp`. Changed by the user only (`agent.mcp`), never by the agent.
+	 */
+	pi: Schema.optionalKey(AgentPiConfig),
 	/** The agent's own thread id (`<slug>-agent`). */
 	threadId: Schema.String,
 	state: AgentState,

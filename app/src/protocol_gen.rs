@@ -27,6 +27,7 @@ pub struct Agent {
     pub limits: Option<AgentLimits>,
     pub profile: Option<String>,
     pub profile_choice: Option<ProfileChoice>,
+    pub pi: Option<AgentPiConfig>,
     pub thread_id: String,
     pub state: String,
     pub created_at: String,
@@ -85,6 +86,13 @@ pub struct AgentLimits {
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentListResult {
     pub agents: Vec<AgentInfo>,
+}
+
+/// `AgentPiConfig`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentPiConfig {
+    pub mcp: Option<PiMcpConfig>,
 }
 
 /// `AllowedThreadModel`.
@@ -746,6 +754,18 @@ pub struct PendingRestart {
     pub phase: Option<String>,
     pub at: Option<String>,
     pub deadline: Option<String>,
+}
+
+/// `PiMcpConfig`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PiMcpConfig {
+    pub inherit: bool,
+    pub only: Vec<String>,
+    pub add: Option<Value>,
+    pub disable: Vec<String>,
+    pub enable: Vec<String>,
+    pub exposure: BTreeMap<String, String>,
 }
 
 /// `ProfileChoice`.

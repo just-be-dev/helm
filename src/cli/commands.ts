@@ -14,7 +14,14 @@ import { type AgentSettingsInput, agentSettingsPatch, describeAgentSettings } fr
 import { findProfile } from "../protocol/profiles.ts";
 import type { AgentReplyEvent } from "../protocol/events.ts";
 import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
-import type { AgentCreateParams, AgentInfo, AgentSendResult } from "../protocol/methods.ts";
+import type {
+	AgentCreateParams,
+	AgentInfo,
+	AgentMcpParams,
+	AgentMcpResult,
+	AgentSendResult,
+} from "../protocol/methods.ts";
+import { formatEffectiveMcp } from "../protocol/pi-mcp.ts";
 import {
 	DELIVERY_MODES,
 	type DeliveryMode,
@@ -503,6 +510,81 @@ export async function agentRenameCommand(
 }
 
 // ------------------------------------------------------------------ agent set
+
+/** `helm agent mcp <agent> [--disable x,…] [--enable x,…] [--inherit x,…] [--only a,b|--only all] [--reset]`. */
+export async function agentMcpCommand(
+	io: CliIO,
+	ref: string,
+	opts: { json: boolean; disable?: string[]; enable?: string[]; inherit?: string[]; only?: string; reset: boolean },
+): Promise<number> {
+	const list = (values: string[] | undefined): string[] | undefined => {
+		const names = (values ?? [])
+			.flatMap((v) => v.split(","))
+			.map((n) => n.trim())
+			.filter(Boolean);
+		return names.length > 0 ? names : undefined;
+	};
+	const params: AgentMcpParams = {};
+	if (opts.reset) params.reset = true;
+	if (opts.only !== undefined) params.only = opts.only.trim() === "all" ? null : (list([opts.only]) ?? []);
+	const disable = list(opts.disable);
+	const enable = list(opts.enable);
+	const inherit = list(opts.inherit);
+	if (disable) params.disable = disable;
+	if (enable) params.enable = enable;
+	if (inherit) params.inherit = inherit;
+	if (Object.keys(params).length === 0)
+		throw new CliError(
+			"usage: helm agent mcp <agent> [--disable x,…] [--enable x,…] [--inherit x,…] [--only a,b|all] [--reset]",
+		);
+	const result = await withClient(io, async (client) => {
+		const info = await findAgent(client, ref);
+		return client.request("agent.mcp", { ...params, agentId: info.agent.id });
+	});
+	if (opts.json) {
+		printJson(io, result);
+		return 0;
+	}
+	printEffectiveMcp(io, result);
+	io.stdout("Its threads (its own included) get these servers from their next run.\n");
+	return 0;
+}
+
+function printEffectiveMcp(io: CliIO, result: AgentMcpResult): void {
+	const own = result.agent.pi?.mcp;
+	io.stdout(`${result.agent.name} (${result.agent.id}): MCP servers\n`);
+	for (const l of formatEffectiveMcp(result.servers)) io.stdout(`  ${l}\n`);
+	io.stdout(`  its own pi.mcp: ${own ? JSON.stringify(own) : "none (inherits)"}\n`);
+	io.stdout(`  Pi agent dir: ${result.agentDir ?? result.baseDir}\n`);
+	for (const w of result.warnings) io.stdout(`  warning: ${w}\n`);
+}
+
+/** `helm agent show <agent> [--effective]`: its settings; with --effective, the merged MCP servers too. */
+export async function agentShowCommand(
+	io: CliIO,
+	ref: string,
+	opts: { json: boolean; effective: boolean },
+): Promise<number> {
+	const result = await withClient(io, async (client) => {
+		const info = await findAgent(client, ref);
+		const mcp = opts.effective ? await client.request("agent.mcp", { agentId: info.agent.id }) : undefined;
+		return { info, mcp };
+	});
+	if (opts.json) {
+		printJson(io, opts.effective ? { agent: result.info.agent, mcp: result.mcp } : { agent: result.info.agent });
+		return 0;
+	}
+	const agent = result.info.agent;
+	const defaultMaxThreads = loadConfig(cliPaths(io).config).config.limits.maxThreadsPerAgent;
+	io.stdout(`${agent.name} (${agent.id})\n`);
+	for (const l of describeAgentSettings(agent, defaultMaxThreads)) io.stdout(`  ${l}\n`);
+	if (result.mcp) printEffectiveMcp(io, result.mcp);
+	else
+		io.stdout(
+			`  mcp:      ${agent.pi?.mcp ? JSON.stringify(agent.pi.mcp) : "inherits"} (--effective for the merged list)\n`,
+		);
+	return 0;
+}
 
 export async function agentSetCommand(
 	io: CliIO,

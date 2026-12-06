@@ -46,7 +46,8 @@ import { formatRunLine } from "../../protocol/thread-models.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
-import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
+import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
+import { readProfiles } from "../../store/profiles.ts";
 import { truncateText } from "../../store/store.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
@@ -1255,9 +1256,10 @@ export class Supervisor {
 		if (!existsSync(thread.cwd)) throw new Error(`working directory ${thread.cwd} does not exist`);
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
+		const piDir = this.piDirEnv(thread);
 		const env: Record<string, string> = {
 			...this.extraChildEnv(thread),
-			...this.profileEnv(thread),
+			...piDir.env,
 			...(thread.role === "agent" || thread.role === "thread" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,
 			[ENV.home]: paths.home,
@@ -1289,6 +1291,11 @@ export class Supervisor {
 			dialogHandler: cancelDialog,
 		});
 		r.child = child;
+		// The generated agent directory stays (no GC) while this Pi runs.
+		const release = leasePiDir(piDir.dir);
+		child.on((event) => {
+			if (event.type === "exit") release();
+		});
 		r.childGeneration = this.codeGeneration;
 		r.lastQueue = undefined;
 		r.killNote = undefined;
@@ -1340,18 +1347,30 @@ export class Supervisor {
 	}
 
 	/**
-	 * The profile's environment for a thread's Pi process: its agent's profile's agent directory
-	 * (`PI_CODING_AGENT_DIR`), nothing for \`main\`. A profile that no longer exists fails the start
-	 * rather than quietly running on other credentials.
+	 * The Pi agent directory for a thread's Pi process (`PI_CODING_AGENT_DIR`): its agent's profile
+	 * and MCP servers (config.json's Helm-wide `pi.mcp`, then the agent's own), a generated
+	 * directory when they change anything (`src/store/pi-dirs.ts`), nothing for `main` without
+	 * changes. A profile that no longer exists fails the start rather than quietly running on other
+	 * credentials.
 	 */
-	private profileEnv(thread: Thread): Record<string, string> {
-		const profile = this.ctx.store.getAgent(thread.agentId)?.profile;
-		if (profile === undefined || profile === MAIN_PROFILE_ID) return {};
-		if (!readProfiles(this.ctx.paths).profiles.some((c) => c.id === profile))
+	private piDirEnv(thread: Thread): { env: Record<string, string>; dir?: string } {
+		const agent = this.ctx.store.getAgent(thread.agentId);
+		const profile = agent?.profile;
+		if (
+			profile !== undefined &&
+			profile !== MAIN_PROFILE_ID &&
+			!readProfiles(this.ctx.paths).profiles.some((c) => c.id === profile)
+		)
 			throw new Error(
 				`profile ${profile} of agent ${thread.agentId} does not exist; pick another: helm agent set ${thread.agentId} --profile <id>`,
 			);
-		return profileChildEnv(this.ctx.paths, profile);
+		const result = piChildEnv(this.ctx.paths, {
+			profileId: profile,
+			helm: this.ctx.config().pi.mcp,
+			agent: agent?.pi?.mcp,
+		});
+		for (const warning of result.warnings) this.log.warn(`${thread.id}: MCP servers: ${warning}`);
+		return result;
 	}
 
 	/** Stop the child process (if any). The run, if one is tracked, must be handled by the caller. */

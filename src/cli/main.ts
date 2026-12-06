@@ -13,6 +13,8 @@
  *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
  *   helm agent set <agent> --profile <id>
+ *   helm agent show <agent> [--effective] [--json]
+ *   helm agent mcp <agent> [--disable x,…] [--enable x,…] [--inherit x,…] [--only a,b|all] [--reset] [--json]
  *   helm agent rename <agent> <new name…> [--alias a] [--json]
  *   helm agent recent <agent> [--context] [--update] [--json]
  *   helm agent links <agent> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
@@ -46,7 +48,9 @@ import {
 	agentLinksCommand,
 	agentRecentCommand,
 	agentRenameCommand,
+	agentMcpCommand,
 	agentSetCommand,
+	agentShowCommand,
 	agentsCommand,
 	costsCommand,
 	digestCommand,
@@ -95,6 +99,9 @@ Usage:
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
        (the thread model allowlist: models and max thinking its agent may pick for threads)
        [--profile id]           the profile it uses (whose credentials it and its threads use)
+  helm agent show <agent>       its settings [--effective: also the MCP servers its Pi gets, and from where]
+  helm agent mcp <agent>        change its MCP servers (over yours and config.json's pi.mcp; its threads too):
+       [--disable x,…] [--enable x,…] [--inherit x,…] (drop its own setting) [--only a,b|all] [--reset]
   helm agent rename <agent> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
                                 name and alias still reach it [--alias a] (--alias "" removes it)
@@ -144,6 +151,9 @@ Read commands take --json and do not start helmd. helm send takes its options be
 the message; put "--" before a message with words that start with "-".
 Environment: HELM_HOME (default ~/.helm), HELM_PI_BIN, HELM_NODE.
 `;
+
+const MCP_USAGE =
+	"helm agent mcp <agent> [--disable x,…] [--enable x,…] [--inherit x,…] [--only a,b|all] [--reset] [--json]";
 
 const RENAME_USAGE = 'helm agent rename <agent> <new name…> [--alias a | --alias ""] [--json]';
 
@@ -205,6 +215,12 @@ const OPTIONS = {
 	limit: { type: "string" },
 	before: { type: "string" },
 	after: { type: "string" },
+	disable: { type: "string", multiple: true },
+	enable: { type: "string", multiple: true },
+	inherit: { type: "string", multiple: true },
+	only: { type: "string" },
+	reset: { type: "boolean" },
+	effective: { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -234,6 +250,12 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 		"label",
 		"env",
 		"note",
+		"disable",
+		"enable",
+		"inherit",
+		"only",
+		"reset",
+		"effective",
 	],
 	profile: ["name", "description", "id", "default", "api-key", "clear"],
 	threads: ["state", "all"],
@@ -529,6 +551,24 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				});
 			}
 			if (action === "links") return agentLinks(io, ref, extra, values, json);
+			if (action === "mcp") {
+				if (!ref || extra.length > 0) throw new CliError(`usage: ${MCP_USAGE}`);
+				return agentMcpCommand(io, ref, {
+					json,
+					disable: values.disable,
+					enable: values.enable,
+					inherit: values.inherit,
+					only: values.only,
+					reset: values.reset === true,
+				});
+			}
+			if (action === "show") {
+				if (!ref || extra.length > 0) throw new CliError("usage: helm agent show <agent> [--effective] [--json]");
+				return agentShowCommand(io, ref, { json, effective: values.effective === true });
+			}
+			for (const option of ["disable", "enable", "inherit", "only", "reset", "effective"] as const)
+				if (values[option] !== undefined)
+					throw new CliError(`--${option} is for helm agent mcp / show\nusage: ${MCP_USAGE}`);
 			if (action === "rename") {
 				if (!ref || extra.length === 0) throw new CliError(`usage: ${RENAME_USAGE}`);
 				return agentRenameCommand(io, ref, extra.join(" "), { json, alias: values.alias });

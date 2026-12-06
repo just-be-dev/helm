@@ -135,6 +135,14 @@ export async function openDispatch(io: CliIO, extraArgs: string[]): Promise<numb
 	const client = await connectCli(io, { ensure: false });
 	try {
 		await claimDispatchFromHost(client);
+		// The Helm-wide MCP servers (config.json `pi.mcp`): a generated agent directory, made by helmd.
+		// Added after helmd started, so helmd itself never inherits it.
+		try {
+			const { env } = await client.request("pi.env", {});
+			launch.env = { ...launch.env, ...env };
+		} catch {
+			// an older helmd: Pi's own directory, as before
+		}
 	} finally {
 		await client.close();
 	}

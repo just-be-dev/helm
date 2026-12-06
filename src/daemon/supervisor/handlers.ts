@@ -66,7 +66,9 @@ import { frameSplitPart } from "../../protocol/split.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
-import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
+import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } from "../../store/pi-dirs.ts";
+import { editMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
+import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import { ensureProjectDir, expandHome } from "../projects.ts";
@@ -637,6 +639,85 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (renamed) store.rewriteAgentDigestMd(next.id);
 		publishAgent(next, "updated", renamed ? agent : undefined);
 		return { agent: next, ...(checkedDir?.created ? { projectDirCreated: true } : {}) };
+	});
+
+	// ---------------------------------------------------------- MCP servers per agent
+
+	const agentPiInput = (agent: Agent) => ({
+		profileId: agent.profile,
+		helm: ctx.config().pi.mcp,
+		agent: agent.pi?.mcp,
+	});
+
+	/** Remove generated Pi agent directories no agent or Dispatch would get now and no Pi uses. */
+	const collectPiDirs = (): void => {
+		try {
+			const keep = new Set<string>();
+			const dispatchDir = planChildPiDir(ctx.paths, dispatchPiInput(ctx.config().pi.mcp)).dir;
+			if (dispatchDir) keep.add(dispatchDir);
+			for (const agent of store.listAgents()) {
+				if (agent.state === "archived") continue;
+				const dir = planChildPiDir(ctx.paths, agentPiInput(agent)).dir;
+				if (dir) keep.add(dir);
+			}
+			const removed = gcPiDirs(ctx.paths, { keep });
+			if (removed.length > 0) ctx.log.info(`removed ${removed.length} unused Pi agent dir(s)`);
+		} catch (error) {
+			ctx.log.warn("cleaning up Pi agent dirs failed", errorMessage(error));
+		}
+	};
+	collectPiDirs();
+
+	reg.register("agent.mcp", (params, h) => {
+		const names = (value: unknown, what: string): string[] | undefined => {
+			if (value === undefined) return undefined;
+			if (!Array.isArray(value) || !value.every((n) => typeof n === "string" && n.trim()))
+				throw invalidParams(`${what} must be a list of server names`);
+			return value.map((n: string) => n.trim());
+		};
+		const edit: McpEdit = {};
+		if (params.reset === true) edit.reset = true;
+		if (params.only === null) edit.only = null;
+		else if (params.only !== undefined) edit.only = names(params.only, "only");
+		const disable = names(params.disable, "disable");
+		const enable = names(params.enable, "enable");
+		const inherit = names(params.inherit, "inherit");
+		if (disable) edit.disable = disable;
+		if (enable) edit.enable = enable;
+		if (inherit) edit.inherit = inherit;
+		const changing = Object.keys(edit).length > 0;
+		let agent = changing ? writableAgent(h, params.agentId) : readableAgent(h, params.agentId);
+		if (changing) {
+			const mcp = editMcpConfig(agent.pi?.mcp, edit);
+			const before = JSON.stringify(agent.pi?.mcp ?? null);
+			if (JSON.stringify(mcp ?? null) !== before) {
+				const next: Agent = { ...agent, updatedAt: new Date().toISOString() };
+				const { mcp: _old, ...restPi } = agent.pi ?? {};
+				const pi = mcp ? { ...restPi, mcp } : restPi;
+				if (Object.keys(pi).length > 0) next.pi = pi;
+				else delete next.pi;
+				store.saveAgent(next);
+				ctx.log.info(`agent ${agent.id}: MCP servers ${before} -> ${JSON.stringify(mcp ?? null)}`);
+				// Every thread of the agent (its own included) gets the new servers from its next run.
+				for (const t of store.listThreads({ agentId: agent.id })) sup.restartBeforeNextRun(t.id);
+				publishAgent(next, "updated");
+				agent = next;
+				collectPiDirs();
+			}
+		}
+		const plan = planChildPiDir(ctx.paths, agentPiInput(agent));
+		return {
+			agent,
+			servers: plan.servers,
+			baseDir: plan.baseDir,
+			...(plan.dir ? { agentDir: plan.dir } : {}),
+			warnings: plan.warnings,
+		};
+	});
+
+	reg.register("pi.env", (params) => {
+		const input = params.agentId ? agentPiInput(agentOrThrow(params.agentId)) : dispatchPiInput(ctx.config().pi.mcp);
+		return { env: piChildEnv(ctx.paths, input).env };
 	});
 
 	reg.register("agent.rename", (params, h) => {
@@ -1261,8 +1342,15 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		};
 		if (params.withToken === true && h.conn.role === "cli") result.token = ctx.tokens.issue(thread.id);
 		if (h.conn.role === "cli") {
-			const profileEnv = profileChildEnv(ctx.paths, store.getAgent(thread.agentId)?.profile);
-			if (Object.keys(profileEnv).length > 0) result.env = profileEnv;
+			const agent = store.getAgent(thread.agentId);
+			const piDir = piChildEnv(ctx.paths, {
+				profileId: agent?.profile,
+				helm: ctx.config().pi.mcp,
+				agent: agent?.pi?.mcp,
+			});
+			if (Object.keys(piDir.env).length > 0) result.env = piDir.env;
+			// The interactive Pi uses the directory while the holder is connected.
+			h.onClose(leasePiDir(piDir.dir));
 		}
 		return result;
 	});

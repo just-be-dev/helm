@@ -8,6 +8,7 @@ import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
 import { parseThreadModelChoice } from "./thread-models.ts";
 import { ENV } from "./env.ts";
 import { ThreadModelChoice, type ThreadModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
+import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
@@ -169,6 +170,12 @@ export const HelmConfigFile = MutableStruct({
 			 * {@link DEFAULT_THREAD_EXCLUDE_SKILLS}; `[]` keeps every skill.
 			 */
 			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Helm-wide MCP server changes over the user's Pi `mcp.json`, for every agent, thread and
+			 * Dispatch (before each agent's own `pi.mcp`), e.g. `{ "disable": ["sesh"] }`
+			 * (`src/protocol/pi-mcp.ts`, docs/guide.md "MCP servers per agent").
+			 */
+			mcp: Schema.optionalKey(PiMcpConfig),
 			/**
 			 * Anthropic prompt-cache retention per role, passed to Pi as `PI_CACHE_RETENTION`: "long" is the
 			 * 1-hour cache (writes cost 2x base input instead of 1.25x), "short" Pi's 5-minute cache,
@@ -350,6 +357,8 @@ export const HelmConfig = MutableStruct({
 		threadArgs: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
+		/** `{}`: no Helm-wide change. */
+		mcp: PiMcpConfig,
 		cacheRetention: Schema.Record(Schema.Literals(["agent", "thread", "dispatch"]), Schema.mutableKey(CacheRetention)),
 	}),
 	compaction: CompactionConfig,
@@ -463,6 +472,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		threadArgs: [],
 		threadExcludeTools: [...DEFAULT_THREAD_EXCLUDE_TOOLS],
 		threadExcludeSkills: [...DEFAULT_THREAD_EXCLUDE_SKILLS],
+		mcp: {},
 		cacheRetention: { agent: "long", thread: "default", dispatch: "long" },
 	},
 	compaction: {
@@ -755,6 +765,11 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("pi.threadExcludeSkills", pi.threadExcludeSkills, isStringArray, (v) => {
 			config.pi.threadExcludeSkills = v;
 		});
+		if (pi.mcp !== undefined) {
+			const read = readPiMcpConfig(pi.mcp, "pi.mcp");
+			config.pi.mcp = read.config;
+			for (const w of read.warnings) warnings.push(`config.json: ${w}`);
+		}
 		const retention = pi.cacheRetention;
 		if (isRecord(retention)) {
 			unknownKeys("pi.cacheRetention", retention, ["agent", "thread", "dispatch"]);
