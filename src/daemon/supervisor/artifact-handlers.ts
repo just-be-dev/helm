@@ -529,8 +529,8 @@ export function registerArtifactHandlers(
 	);
 
 	reg.register("output.add", (params, h) => {
-		const agent = h.conn.role === "captain" || h.conn.role === "crew";
-		if (!agent && !params.threadId) throw invalidParams("threadId is required");
+		const fromChild = h.conn.role === "captain" || h.conn.role === "crew";
+		if (!fromChild && !params.threadId) throw invalidParams("threadId is required");
 		const thread = actingThread(h, undefined, params.threadId);
 		const { path } = regularFile(params.path);
 		const title =
